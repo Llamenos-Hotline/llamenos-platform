@@ -3745,29 +3745,30 @@ jobs:
             RANGE="$BASE..$HEAD"
           fi
 
-          FILES=$(git diff --name-only --diff-filter=d "$RANGE" -- '*.ts' '*.tsx' \
-            | grep -vE '^(dist/|\.features-gen|\.features-gen-backend|packages/protocol/generated/|packages/i18n/generated/)' \
-            || true)
+          # The list stays in a file: in a step output it reaches the next step
+          # through the environment, where Linux caps one string at 128 KiB (#3730).
+          CHANGED="$RUNNER_TEMP/changed-ts.txt"
+          LINTABLE="$RUNNER_TEMP/lintable-ts.txt"
+          git diff --name-only --diff-filter=d "$RANGE" -- '*.ts' '*.tsx' > "$CHANGED"
+          grep -vE '^(dist/|\.features-gen|\.features-gen-backend|packages/protocol/generated/|packages/i18n/generated/)' \
+            "$CHANGED" > "$LINTABLE" || true
 
           echo "Changed lintable files:"
-          echo "$FILES"
+          cat "$LINTABLE"
 
-          {
-            echo "files<<EOF"
-            echo "$FILES"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+          if [[ -s "$LINTABLE" ]]; then
+            echo "list=$LINTABLE" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Run ESLint on changed files
-        if: steps.changed.outputs.files != ''
+        if: steps.changed.outputs.list != ''
         env:
-          # Via env, never `${{ }}` inside the script: the shell would expand
-          # the `$pubkey` in `users_.$pubkey.tsx` (TanStack route files carry a
-          # literal `$`) to nothing, and ESLint then fails on a path that does
-          # not exist (#2266). A filename is data, not shell source.
-          CHANGED_FILES: ${{ steps.changed.outputs.files }}
+          LINT_LIST: ${{ steps.changed.outputs.list }}
         run: |
-          printf '%s\n' "$CHANGED_FILES" | xargs -r -d '\n' bunx eslint
+          # xargs reads the names from the file, one per line, so no shell parses
+          # them: the `$pubkey` in `users_.$pubkey.tsx` (TanStack route files
+          # carry a literal `$`) stays as written (#2266).
+          xargs -r -d '\n' -a "$LINT_LIST" bunx eslint
 
   # ─── Migration Drift Check ────────────────────────────────────
   migration-drift:
