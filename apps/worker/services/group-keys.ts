@@ -306,8 +306,16 @@ export class GroupKeysService {
     await db.delete(sealedDocumentHeaders).where(and(docScope(scope), inArray(sealedDocumentHeaders.docId, [...docIds])))
   }
 
-  /** Re-wrap: replace one header of one document, compare-and-set on its old epoch (idempotent, resumable). */
-  async replaceHeader(doc: DocScope & { doc: string }, from: { tier: number; rk: number; rid: string; epoch: number }, to: SealedHeader): Promise<boolean> {
+  /**
+   * Re-wrap: replace one header of one document, compare-and-set on its old
+   * epoch (idempotent, resumable). `caller` is the user making the re-wrap: it
+   * must be a member of the header's group as the chain derives it. Nothing here
+   * can tell whether `to` wraps the same key as the header it replaces, so only
+   * someone who reads the group may replace its header — never a role manager
+   * outside it, and never on a platform wildcard (`*`), which the chain does not
+   * know.
+   */
+  async replaceHeader(caller: string, doc: DocScope & { doc: string }, from: { tier: number; rk: number; rid: string; epoch: number }, to: SealedHeader): Promise<boolean> {
     const rows = await this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, doc.hub)
       // Judged on the chain as it stands under the hub's key-write lock, so no
@@ -318,6 +326,9 @@ export class GroupKeysService {
       const current = view.groups.find(g => g.group === to.rid)
       if (!current || current.epoch !== to.epoch) {
         throw new V2RejectedError('stale_epoch', "A re-wrap moves a header to its group's current epoch")
+      }
+      if (!current.members.includes(caller)) {
+        throw new ServiceError(403, `Only a member of group ${to.rid} may re-wrap its header`, 'rewrap_not_a_reader')
       }
       if (view.memberless.has(to.rid)) {
         throw new V2RejectedError('epoch_memberless', `Group ${to.rid}'s current epoch was made while it had no members: no header may name it`)

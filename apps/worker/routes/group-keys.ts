@@ -154,7 +154,9 @@ routes.post('/headers/rewrap',
     // header it replaces. The server holds no secret that opens either. A wrap
     // of another key cannot forge content (the blob's AEAD binds the DEK, so a
     // wrong DEK only fails to open), but it does make the tier unreadable to
-    // that group. The route is therefore a role manager's alone, and every
+    // that group. The route is therefore a role manager's alone, the manager
+    // must be a member of the header's group as the chain derives it
+    // (`replaceHeader` refuses anyone else, `rewrap_not_a_reader`), and every
     // replacement is audited with who made it, so a destructive re-wrap is
     // attributable (docs/protocol/rest/hubs-setup-and-audit.md).
     const { groups } = await services.groupKeys.currentEpochs(hubId)
@@ -162,7 +164,7 @@ routes.post('/headers/rewrap',
     if (!g || g.epoch !== to.epoch) {
       return c.json({ error: "A re-wrap moves a header to its group's current epoch", code: 'stale_epoch' }, 400)
     }
-    const replaced = await services.groupKeys.replaceHeader({ hub: hubId, typeRef: doc.typeRef, doc: doc.doc }, from, to)
+    const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc }, from, to)
     if (replaced) {
       await audit(services.audit, 'sealedHeaderRewrapped', c.get('pubkey'), {
         typeRef: doc.typeRef, doc: doc.doc, tier: to.tier, group: to.rid, fromEpoch: from.epoch, toEpoch: to.epoch,

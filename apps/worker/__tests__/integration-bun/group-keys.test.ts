@@ -896,12 +896,20 @@ describe('the re-wrap queue (§2.7)', () => {
     const firstTo = rewrapOf('first', first)
     const secondTo = rewrapOf('second', second)
 
-    expect(await keys.replaceHeader({ hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: 'first' }, from, firstTo)).toBe(true)
+    // Only a reader of the group may replace its header (#3247 review): the
+    // server cannot tell a re-wrap from a wrap of another key, so a caller the
+    // chain does not count in `members` — vol, who left — is refused and nothing moves.
+    const outsider = await keys.replaceHeader(vol.pubkey, { hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: 'first' }, from, firstTo).catch(e => e)
+    expect(outsider).toBeInstanceOf(ServiceError)
+    expect([(outsider as ServiceError).status, (outsider as ServiceError).code]).toEqual([403, 'rewrap_not_a_reader'])
+    expect((await keys.staleHeaders(hubId)).map(s => [s.doc.doc, s.header.epoch]).sort()).toEqual([['first', 1], ['second', 1]])
+
+    expect(await keys.replaceHeader(admin.pubkey, { hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: 'first' }, from, firstTo)).toBe(true)
 
     // vol2 leaves: epoch 2 awaits rotation, so nothing more is sealed to it.
     await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
     expect([...(await keys.chainView(hubId)).pendingRotation]).toEqual([members])
-    const refused = await keys.replaceHeader({ hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: 'second' }, from, secondTo).catch(e => e)
+    const refused = await keys.replaceHeader(admin.pubkey, { hub: hubId, typeRef: HUB_VALUE_TYPE.tag, doc: 'second' }, from, secondTo).catch(e => e)
     expect(refused).toBeInstanceOf(V2RejectedError)
     expect((refused as V2RejectedError).reason).toBe('rotation_pending')
     // The stale header stays, for the re-wrap after the rotation.
