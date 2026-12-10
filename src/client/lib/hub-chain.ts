@@ -162,8 +162,15 @@ function assertAnchorAdvance(known: ChainHead | null, head: ChainHead): boolean 
  * Remember `links`, just verified in the crate against the anchor, as the
  * chain this device holds, and advance the anchor to `head`. The anchor rule
  * is checked BEFORE the held links are written, so a refused head never
- * replaces them; they are written before the anchor, so the held chain always
- * reaches the anchor — what proving a later restore takes (§5.7).
+ * replaces them.
+ *
+ * The held links are written BEFORE the anchor, so at every point the held
+ * chain reaches the anchor — what proving a later restore takes (§5.7). The
+ * other order would let a held-chain write that fails leave an anchor the held
+ * chain does not reach, and every restore after it would read as a fork. In
+ * this order a failed write leaves the anchor where it was (never lost, only
+ * not advanced): the error propagates, the load records no verdict, and the
+ * next load verifies against the old anchor and writes both again.
  */
 async function rememberVerified(hubId: string, links: HubChainLink[], head: ChainHead): Promise<void> {
   const known = await getHubChainAnchor(hubId)
@@ -224,25 +231,36 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
   // sigchain request is "could not check", and must reject — never be
   // reported as a change nobody authorised.
   const userChains = await userChainsFor(links)
+  let verified: HubChainVerified
+  // Only the crate's own answer is classified as a verdict. Storing what it
+  // verified happens after, outside this classification: a vault error
+  // (`vault: …`) has the shape of a crate code, and reading one as a refusal
+  // would record a healthy chain as refused (#3721 review).
   try {
-    const verified = await hubChainCall('verify', { links, userChains, ...(anchor ? { anchor } : {}) })
-    // The crate verified A chain; it must be THIS hub's, or a server could
-    // answer one hub's request with another hub's valid chain.
-    if (verified.hub !== hubId) {
-      return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
-    }
-    await rememberVerified(hubId, links, verified.head)
-    return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
+    verified = await hubChainCall('verify', { links, userChains, ...(anchor ? { anchor } : {}) })
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err)
-    if (err instanceof HubAnchorForkError) return record(hubId, { kind: 'fork', detail })
     const code = rejectionCode(err)
-    // No closed code: an IPC failure, or the anchor store — not the crate's
-    // verdict on the chain. It propagates as "could not check".
+    // No closed code: an IPC failure — not the crate's verdict on the chain.
+    // It propagates as "could not check".
     if (code === undefined) throw err
+    const detail = err instanceof Error ? err.message : String(err)
     if (code === 'chain_fork') return forkOrBehind(hubId, links, anchor, detail)
     return refused(hubId, code, detail)
   }
+  // The crate verified A chain; it must be THIS hub's, or a server could
+  // answer one hub's request with another hub's valid chain.
+  if (verified.hub !== hubId) {
+    return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
+  }
+  try {
+    await rememberVerified(hubId, links, verified.head)
+  } catch (err) {
+    if (err instanceof HubAnchorForkError) return record(hubId, { kind: 'fork', detail: err.message })
+    // The verdict could not be stored: nothing is recorded, and the load
+    // rejects as "could not check" — sealing waits for a load that stores it.
+    throw err
+  }
+  return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
 }
 
 /**
@@ -273,8 +291,24 @@ async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainH
   }
 }
 
-/** How many times re-submitting the held links is retried after losing the head to another device. */
+/** How many rounds of re-submitting the held links are made before giving up. */
 const RESUBMIT_ATTEMPTS = 3
+
+/**
+ * Thrown when the server accepted the re-submitted links round after round but
+ * still serves a chain that is behind: it is not keeping them. Nothing more is
+ * posted; the server's operator has to look at it.
+ */
+export class HubChainResubmitStalledError extends Error {
+  constructor(readonly hubId: string, readonly behind: HubChainBehind) {
+    super(
+      `The server for hub ${hubId} accepted this device's re-submitted authority-chain links ${RESUBMIT_ATTEMPTS} times `
+      + `but still serves a chain ending at seq ${behind.servedHead.seq}, behind this device's seq ${behind.verified.head.seq}. `
+      + 'It is not keeping the links it accepts: ask the server operator to check the server and its database.',
+    )
+    this.name = 'HubChainResubmitStalledError'
+  }
+}
 
 /**
  * Re-submit the links a server restored from a backup lost (§5.7 "Server
@@ -290,7 +324,9 @@ const RESUBMIT_ATTEMPTS = 3
  */
 export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
   return serialisedForHub(hubId, async () => {
-    for (let attempt = 1; ; attempt++) {
+    // Bounded whether the appends fail or succeed: a server answering 201
+    // without keeping the links must not hold this hub's queue in a loop.
+    for (let attempt = 1; attempt <= RESUBMIT_ATTEMPTS; attempt++) {
       const status = await loadHubChainNow(hubId)
       if (status.kind !== 'behind') return status
       try {
@@ -300,6 +336,11 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
         throw err
       }
     }
+    const after = await loadHubChainNow(hubId)
+    if (after.kind !== 'behind') return after
+    const stalled = new HubChainResubmitStalledError(hubId, after.behind)
+    console.error(`[hub-chain] ${stalled.message}`)
+    throw stalled
   })
 }
 

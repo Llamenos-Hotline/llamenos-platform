@@ -5,7 +5,7 @@ import { useConfig } from '@/lib/config'
 import { useAuth } from '@/lib/auth'
 import { isDeferredRequest } from '@/lib/api/client'
 import { Button } from '@/components/ui/button'
-import { hubChainStatus, loadHubChain, onHubChainStatus, resubmitHeldLinks, type HubChainStatus } from '@/lib/hub-chain'
+import { HubChainResubmitStalledError, hubChainStatus, loadHubChain, onHubChainStatus, resubmitHeldLinks, type HubChainStatus } from '@/lib/hub-chain'
 
 /** A failed check is retried after this many ms times the attempt number, up to the cap. */
 export const UNCHECKED_RETRY_BASE_MS = 3_000
@@ -38,8 +38,10 @@ export function HubChainBanner() {
   const [status, setStatus] = useState<HubChainStatus | undefined>(currentHubId ? hubChainStatus(currentHubId) : undefined)
   // The last check of the active hub's chain could not be performed.
   const [unchecked, setUnchecked] = useState(false)
-  // Re-submitting held links after a restore: running, or the last attempt failed.
-  const [resubmit, setResubmit] = useState<'idle' | 'running' | 'failed'>('idle')
+  // Re-submitting held links after a restore: running, the last attempt
+  // failed, or the server accepted them round after round without keeping
+  // them — a server problem its operator has to look at, not a retry.
+  const [resubmit, setResubmit] = useState<'idle' | 'running' | 'failed' | 'stalled'>('idle')
 
   useEffect(() => { setResubmit('idle') }, [currentHubId])
 
@@ -50,7 +52,7 @@ export function HubChainBanner() {
       () => setResubmit('idle'),
       (err: unknown) => {
         console.error(`[hub-chain] hub ${currentHubId}: re-submitting the held links failed`, err)
-        setResubmit('failed')
+        setResubmit(err instanceof HubChainResubmitStalledError ? 'stalled' : 'failed')
       },
     )
   }
@@ -143,6 +145,7 @@ export function HubChainBanner() {
           <p className="font-medium">{t('hubChain.alert.behindTitle')}</p>
           <p>{t('hubChain.alert.behindBody', { count: status.behind.resubmit.length })}</p>
           {resubmit === 'failed' && <p className="text-destructive">{t('hubChain.alert.behindResubmitFailed')}</p>}
+          {resubmit === 'stalled' && <p className="text-destructive" data-testid="hub-chain-resubmit-stalled">{t('hubChain.alert.behindResubmitStalled')}</p>}
           <Button size="sm" variant="outline" data-testid="hub-chain-resubmit" disabled={resubmit === 'running'} onClick={onResubmit}>
             {resubmit === 'running' ? t('hubChain.alert.behindResubmitting') : t('hubChain.alert.behindResubmit')}
           </Button>

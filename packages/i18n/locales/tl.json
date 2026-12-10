@@ -4885,6 +4885,7 @@
       "behindResubmit": "Ibalik ang mga ito sa server",
       "behindResubmitting": "Ibinabalik…",
       "behindResubmitFailed": "Hindi naibalik. Subukan muli.",
+      "behindResubmitStalled": "Tinanggap ng server ang mga pagbabago pero hindi ito itinago. Hilingin sa operator ng server na suriin ito.",
       "refusedTitle": "May pagbabago sa tala ng awtoridad ng hub na ito na walang nag-awtorisa",
       "sealingStopped": "Walang bagong ie-encrypt sa hub na ito hangga't hindi ito nalulutas ng isang admin. Maaaring ibang kasaysayan ang ipinapakita sa iyo ng server kaysa sa ibang miyembro.",
       "staleSigner": "Ang isang kamakailang pagbabago sa hub na ito ay nilagdaan ng device na inalis na ng may-ari nito ({{count}}).",

@@ -4885,6 +4885,7 @@
       "behindResubmit": "Les restaurer sur le serveur",
       "behindResubmitting": "Restauration…",
       "behindResubmitFailed": "Impossible de les restaurer. Réessayez.",
+      "behindResubmitStalled": "Le serveur a accepté les modifications mais ne les a pas conservées. Demandez à l'opérateur du serveur de le vérifier.",
       "refusedTitle": "Le registre d'autorité de ce centre contient une modification que personne n'a autorisée",
       "sealingStopped": "Rien de nouveau ne sera chiffré dans ce centre tant qu'un administrateur n'aura pas résolu le problème. Le serveur vous montre peut-être un historique différent de celui des autres membres.",
       "staleSigner": "Une modification récente dans ce centre a été signée par un appareil que son propriétaire a depuis supprimé ({{count}}).",

@@ -882,16 +882,34 @@ const HUB_CHAIN_ANCHORS_KEY = 'llamenos-verified-hub-chain-anchors'
  * never taken from the server. A chain the server later serves that does not
  * contain it is a fork, and the hub stops sealing.
  */
-export async function getHubChainAnchor(hubId: string): Promise<{ seq: number; hash: string } | null> {
-  const store = await getSecureStore()
-  const anchors = (await store.get<Record<string, { seq: number; hash: string }>>(HUB_CHAIN_ANCHORS_KEY)) ?? {}
-  return anchors[hubId] ?? null
+export function getHubChainAnchor(hubId: string): Promise<{ seq: number; hash: string } | null> {
+  return getPerHubRecord<{ seq: number; hash: string }>(HUB_CHAIN_ANCHORS_KEY, hubId)
 }
 
-/** Anchor writes are one read-modify-write of one record, so they run one at a
- *  time: two hubs' writes racing would otherwise drop one hub's anchor, and a
- *  hub with no anchor verifies by trust-on-first-use again. */
-let anchorWrites: Promise<unknown> = Promise.resolve()
+/**
+ * The vault records keyed by hub (the anchors, the held chains) are each one
+ * JSON map, so a write is a read-modify-write of the whole record. Every such
+ * write runs one at a time, across both records: two hubs' writes racing would
+ * otherwise drop one hub's entry — and a hub with no anchor verifies by
+ * trust-on-first-use again.
+ */
+let perHubRecordWrites: Promise<unknown> = Promise.resolve()
+
+function setPerHubRecord<T>(name: string, hubId: string, value: T): Promise<void> {
+  const write = perHubRecordWrites.then(async () => {
+    const store = await getSecureStore()
+    const entries = (await store.get<Record<string, T>>(name)) ?? {}
+    await store.set(name, { ...entries, [hubId]: value })
+  })
+  perHubRecordWrites = write.catch(() => undefined)
+  return write
+}
+
+async function getPerHubRecord<T>(name: string, hubId: string): Promise<T | null> {
+  const store = await getSecureStore()
+  const entries = (await store.get<Record<string, T>>(name)) ?? {}
+  return Object.hasOwn(entries, hubId) ? entries[hubId] : null
+}
 
 /**
  * Store `head` as `hubId`'s anchor. Raw storage: the monotonic rule (never a
@@ -899,16 +917,16 @@ let anchorWrites: Promise<unknown> = Promise.resolve()
  * `advanceHubAnchor` in hub-chain.ts — because only it knows the verdict.
  */
 export function setHubChainAnchor(hubId: string, head: { seq: number; hash: string }): Promise<void> {
-  const write = anchorWrites.then(async () => {
-    const store = await getSecureStore()
-    const anchors = (await store.get<Record<string, { seq: number; hash: string }>>(HUB_CHAIN_ANCHORS_KEY)) ?? {}
-    await store.set(HUB_CHAIN_ANCHORS_KEY, { ...anchors, [hubId]: head })
-  })
-  anchorWrites = write.catch(() => undefined)
-  return write
+  return setPerHubRecord(HUB_CHAIN_ANCHORS_KEY, hubId, head)
 }
 
-const HUB_CHAIN_HELD_KEY_PREFIX = 'llamenos-verified-hub-chain:'
+/**
+ * The vault record holding every hub's held chain, keyed by hub id. One fixed
+ * name, because the Rust vault keeps only the names on its allowlist
+ * (`ALLOWED_RECORDS` in apps/desktop/src/vault.rs) and is not a key/value
+ * store a renderer can add records to.
+ */
+const HUB_CHAINS_HELD_KEY = 'llamenos-verified-hub-chain-links'
 
 /**
  * The links of a hub's chain as this device last verified them, from genesis,
@@ -926,17 +944,16 @@ export interface HeldHubChain {
  * own record, kept beside the anchor. A server restored from a backup serves a
  * strict prefix of it; with these links this device can prove that, and
  * re-submit what the server lost, instead of reading the restore as a fork.
- * One record per hub, so no hub's write can drop another's. Raw storage: which
- * links may be held is the caller's (hub-chain.ts) — only verified ones.
+ * Raw storage: which links may be held is the caller's (hub-chain.ts) — only
+ * verified ones. The links name members and their roles, so the record is
+ * removed with the anchors ({@link clearStoredKey}) and by every vault wipe.
  */
-export async function getHubChainHeld(hubId: string): Promise<HeldHubChain | null> {
-  const store = await getSecureStore()
-  return (await store.get<HeldHubChain>(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`)) ?? null
+export function getHubChainHeld(hubId: string): Promise<HeldHubChain | null> {
+  return getPerHubRecord<HeldHubChain>(HUB_CHAINS_HELD_KEY, hubId)
 }
 
-export async function setHubChainHeld(hubId: string, held: HeldHubChain): Promise<void> {
-  const store = await getSecureStore()
-  await store.set(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`, held)
+export function setHubChainHeld(hubId: string, held: HeldHubChain): Promise<void> {
+  return setPerHubRecord(HUB_CHAINS_HELD_KEY, hubId, held)
 }
 
 /** Check if encrypted device keys exist in store. */
@@ -952,6 +969,9 @@ export async function clearStoredKey(): Promise<void> {
   await store.delete(STORE_KEY)
   await store.delete(SIGCHAIN_HEAD_KEY)
   await store.delete(HUB_CHAIN_ANCHORS_KEY)
+  // The held chains name every member of each hub and their roles: they go
+  // with the anchors, never left behind by a reset.
+  await store.delete(HUB_CHAINS_HELD_KEY)
   await lockCrypto()
 }
 

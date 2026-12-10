@@ -12,11 +12,15 @@ const VAULT_PREFIX = '__TEST_MOCK_VAULT__:'
 /** The record the vault keeps the passphrase-encrypted device key under. */
 export const MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY = `${VAULT_PREFIX}llamenos-encrypted-device-keys`
 
-/** The records the real vault accepts (`ALLOWED_RECORDS` in vault.rs). */
+/**
+ * The records the real vault accepts (`ALLOWED_RECORDS` in vault.rs), and
+ * nothing else: src/client/lib/vault-records.test.ts pins the two lists equal.
+ */
 export const MOCK_VAULT_RECORDS = [
   'llamenos-encrypted-device-keys',
   'llamenos-verified-sigchain-head',
   'llamenos-verified-hub-chain-anchors',
+  'llamenos-verified-hub-chain-links',
 ] as const
 
 export function mockVaultStorageKey(name: string): string {

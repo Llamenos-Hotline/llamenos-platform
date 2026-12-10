@@ -4883,6 +4883,7 @@
       "behindResubmit": "Ku soo celi seerfarka",
       "behindResubmitting": "Waa la soo celinayaa…",
       "behindResubmitFailed": "Lama soo celin karin. Isku day mar kale.",
+      "behindResubmitStalled": "Server-ku wuu aqbalay isbeddellada laakiin ma hayn. Weydii hawlwadeenka server-ka inuu hubiyo.",
       "refusedTitle": "Diiwaanka awoodda xaruntan waxaa ku jira isbeddel aan cidna oggolaan",
       "sealingStopped": "Wax cusub laguma sir-dhigi doono xaruntan ilaa maamule xalliyo. Server-ku waxa laga yaabaa inuu ku tusayo taariikh ka duwan tan xubnaha kale.",
       "staleSigner": "Isbeddel dhowaan ka dhacay xaruntan waxaa saxeexay qalab uu milkiiluhu ka saaray ({{count}}).",

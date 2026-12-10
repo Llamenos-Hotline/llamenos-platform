@@ -49,12 +49,21 @@ pub const TOO_MANY_ATTEMPTS: &str = "Too many failed attempts. Keys wiped.";
 /// The passphrase-encrypted device key blob. Rust reads it from here to unlock.
 pub const DEVICE_KEYS_RECORD: &str = "llamenos-encrypted-device-keys";
 
+/// The links of each hub's chain as this device verified them, one map keyed by
+/// hub id (#3717): what proves a server restored from a backup is behind, not
+/// forked. One fixed name, never one per hub, so the allowlist stays closed.
+pub const HUB_CHAIN_LINKS_RECORD: &str = "llamenos-verified-hub-chain-links";
+
 /// The records the webview may keep in the vault. Anything else is refused: the
-/// vault is not a general key/value store a compromised renderer can fill.
-pub const ALLOWED_RECORDS: [&str; 3] = [
+/// vault is not a general key/value store a compromised renderer can fill. The
+/// Playwright IPC mock keeps the same list (`MOCK_VAULT_RECORDS` in
+/// tests/mocks/vault-storage.ts); `src/client/lib/vault-records.test.ts` pins
+/// the two equal, and every record platform.ts stores to this list.
+pub const ALLOWED_RECORDS: [&str; 4] = [
     DEVICE_KEYS_RECORD,
     "llamenos-verified-sigchain-head",
     "llamenos-verified-hub-chain-anchors",
+    HUB_CHAIN_LINKS_RECORD,
 ];
 
 // ── The lockout ──────────────────────────────────────────────────────
@@ -487,6 +496,32 @@ mod tests {
         assert!(vault.set("anything-else", blob()).is_err());
         assert!(vault.get("anything-else").is_err());
         assert!(vault.delete("anything-else").is_err());
+        // A name per hub is not a record either: the held chains are one map
+        // under one name, so the webview cannot mint records by choosing ids.
+        let per_hub = format!("{HUB_CHAIN_LINKS_RECORD}:hub-1");
+        assert!(vault.set(&per_hub, blob()).is_err());
+        assert!(vault.get(&per_hub).is_err());
+    }
+
+    /// The held hub chains (#3717) are kept, beside the anchors, and removed
+    /// on their own and by a wipe: they name members and their roles.
+    #[test]
+    fn the_held_hub_chains_are_kept_and_removed() {
+        let dir = scratch_dir("hub-chain-links");
+        let vault = Vault::new(&dir);
+        let held = serde_json::json!({
+            "hub-1": { "head": { "seq": 2, "hash": "22" }, "links": [{ "seq": 1 }, { "seq": 2 }] },
+        });
+        vault.set(HUB_CHAIN_LINKS_RECORD, held.clone()).unwrap();
+        assert_eq!(vault.get(HUB_CHAIN_LINKS_RECORD).unwrap(), Some(held.clone()));
+
+        vault.delete(HUB_CHAIN_LINKS_RECORD).unwrap();
+        assert_eq!(vault.get(HUB_CHAIN_LINKS_RECORD).unwrap(), None);
+
+        vault.set(HUB_CHAIN_LINKS_RECORD, held).unwrap();
+        vault.wipe().unwrap();
+        assert_eq!(vault.get(HUB_CHAIN_LINKS_RECORD).unwrap(), None);
+        assert!(!dir.join(VAULT_FILE).exists());
     }
 
     #[test]

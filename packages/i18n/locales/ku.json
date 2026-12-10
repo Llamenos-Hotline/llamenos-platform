@@ -4883,6 +4883,7 @@
       "behindResubmit": "Wan li ser serverê vegerîne",
       "behindResubmitting": "Tê vegerandin…",
       "behindResubmitFailed": "Vegerandin pêk nehat. Dîsa biceribîne.",
+      "behindResubmitStalled": "Serverê guhertin qebûl kirin lê ew neparastin. Ji operatorê serverê bixwaze ku serverê kontrol bike.",
       "refusedTitle": "Di tomara desthilatê ya vê navendê de guhertinek heye ku kesî destûr nedaye",
       "sealingStopped": "Heta ku rêveberek vê çareser neke, tiştekî nû di vê navendê de nayê şîfrekirin. Dibe ku server dîrokeke cuda ji ya endamên din nîşanî te bide.",
       "staleSigner": "Guhertineke nû ya vê navendê bi amûreke ku xwediyê wê jê birî hatiye îmzekirin ({{count}}).",
