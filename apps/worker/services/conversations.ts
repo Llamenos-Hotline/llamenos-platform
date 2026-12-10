@@ -33,6 +33,7 @@ import { listAdminPubkeys, listHolderPubkeys } from '../lib/hub-admin'
 import { mayRewrapHistoryTo } from '@shared/history-rewrap-gate'
 import {
   messageDocRef,
+  carrierTransmits,
   threadReadersFor,
   type SealedHeader,
   type SealedTier,
@@ -361,16 +362,6 @@ function storedMetadataType(stored: unknown): unknown {
  */
 export function isThread(row: Pick<ConversationRow, 'id' | 'metadata'>): boolean {
   return storedMetadataType(row.metadata) !== 'report'
-}
-
-/**
- * Whether a carrier transmits a thread's messages in clear: every channel but
- * `web`, whose messages exist only in the app. What a carrier already reads is
- * sealed even while a reader group awaits a removal rotation; what exists only
- * in the app is not (#3247, {@link GroupKeysService.sealToThread}).
- */
-export function carrierTransmits(channelType: string): boolean {
-  return channelType !== 'web'
 }
 
 /**

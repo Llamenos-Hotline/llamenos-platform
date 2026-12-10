@@ -209,6 +209,16 @@ export function threadReadersFor(channel: string, assignedTo: string | null | un
     : [respondersGroup(channel), ADMINS_GROUP]
 }
 
+/**
+ * Whether a carrier transmits a thread's messages in clear: every channel but
+ * `web`, whose messages exist only in the app. What a carrier already reads is
+ * sealed even while a reader group awaits a removal rotation; what exists only
+ * in the app is refused `rotation_pending` until the group is rotated (#3247).
+ */
+export function carrierTransmits(channel: string): boolean {
+  return channel !== 'web'
+}
+
 /** The document type of a notes export (#2961 decision 2): a personal artifact. */
 export const NOTES_EXPORT_TYPE = 'notes-export'
 

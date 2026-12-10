@@ -16,7 +16,8 @@ import {
   type ConversationMessage,
   type HubConversation,
 } from '@/lib/api'
-import { freshGeneration, sealThreadMessage, threadKeySettled } from '@/lib/thread-keys'
+import { freshGeneration, sealReply, threadKeySettled } from '@/lib/thread-keys'
+import { carrierTransmits } from '@protocol/schemas/sealed'
 import { useToast } from '@/lib/toast'
 import { writeFailureMessage } from '@/lib/rekeying'
 import { useNoteSheet } from '@/lib/note-sheet-context'
@@ -146,17 +147,19 @@ function ConversationsPage() {
 
   // Seal the message to the thread's fresh key generation (#2961 §2.7) — the
   // readers are the thread's, never a list this client picks — and send it.
-  // An external channel also carries the plaintext the carrier transmits.
+  // An external channel also carries the plaintext the carrier transmits; while
+  // a reader group awaits a removal rotation that plaintext alone goes, and the
+  // server seals it (#3247, `sealReply`).
   const handleComposerSend = useCallback(async (plaintext: string) => {
     if (!selectedConv || !hasDeviceKey || !publicKey) return
 
     try {
       const id = crypto.randomUUID()
-      const sealed = await sealThreadMessage(selectedConv.hubId, selectedConv, id, plaintext)
+      const sealed = await sealReply(selectedConv.hubId, selectedConv, id, plaintext)
       const msg = await sendConversationMessage(selectedConv.hubId, selectedConv.id, {
         id,
-        sealed,
-        ...(selectedConv.channelType !== 'web' && { plaintextForSending: plaintext }),
+        ...(sealed && { sealed }),
+        ...(carrierTransmits(selectedConv.channelType) && { plaintextForSending: plaintext }),
       })
       setMessages(prev => [msg, ...prev])
     } catch (err) {

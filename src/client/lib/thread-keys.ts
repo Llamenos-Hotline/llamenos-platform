@@ -25,9 +25,11 @@
  * member still holds, as sealed to today's epochs.
  */
 import {
+  carrierTransmits,
   messageDocRef,
   threadReadersFor,
   type SealedHeader,
+  type SealedTier,
   type ThreadGeneration,
   type ThreadGenerationRecord,
 } from '@protocol/schemas/sealed'
@@ -36,6 +38,7 @@ import { getThreadGenerations, postThreadGeneration } from './api'
 import { ApiError, getApiErrorCode } from './api/client'
 import { loadHubChain } from './hub-chain'
 import { openTier } from './group-keys'
+import { isRekeyingRefusal } from './rekeying'
 import { getPublicKeyHex, isUnlocked, KeyLockedError, onLock } from './key-manager'
 import { v2Call } from './platform'
 import { bytesToHex, bytesToUtf8, utf8ToBytes } from '@shared/encoding'
@@ -223,6 +226,25 @@ export async function sealThreadMessage(hubId: string, conv: ThreadConversation,
     plaintextHex: bytesToHex(utf8ToBytes(text)),
     threads: [generation],
   })
+}
+
+/**
+ * Seal a reply this user writes ({@link sealThreadMessage}), or `null` when
+ * the server is to seal it: on a channel a carrier transmits, while a reader
+ * group awaits a removal rotation this device's keyring refuses to mint or
+ * seal for it (`rotation_pending`). The carrier sees that reply in clear, so
+ * refusing it would buy no confidentiality and cost the caller their reply
+ * (#3247): it goes out with only the plaintext the carrier transmits, and the
+ * server seals it to the current epoch as it seals the caller's inbound
+ * message. On a thread no carrier transmits the refusal stands.
+ */
+export async function sealReply(hubId: string, conv: ThreadConversation, messageId: string, text: string): Promise<SealedTier | null> {
+  try {
+    return await sealThreadMessage(hubId, conv, messageId, text)
+  } catch (err) {
+    if (carrierTransmits(conv.channelType) && isRekeyingRefusal(err)) return null
+    throw err
+  }
 }
 
 /** Open a message of `conversationId` with whichever generation or epoch secret this device holds. */

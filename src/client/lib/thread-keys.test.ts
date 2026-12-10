@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   lockListeners: [] as (() => void)[],
   /** Generations whose signer the crate calls no longer current, by `gen`. */
   signerLeft: new Set<number>(),
+  /** The keyring refuses to mint: a reader group awaits a removal rotation. */
+  rotationPending: false,
 }))
 
 vi.mock('./key-manager', () => ({
@@ -35,6 +37,7 @@ vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
   v2Call: vi.fn(async (_user: string, op: string, request: Record<string, unknown>) => {
     mocks.calls.push({ op, request })
+    if (op === 'mintThread' && mocks.rotationPending) throw new Error('rotation_pending: group 11… awaits rotation after a removal')
     if (op === 'mintThread') return generation(request.gen as number, true, [[SMS, 2], [ADMINS, 1]])
     if (op === 'sealTier') return { tier: 6, blob: 'ab', headers: [] }
     if (op === 'threadSignerCurrent') return { current: !mocks.signerLeft.has((request.record as { gen: number }).gen) }
@@ -74,6 +77,7 @@ beforeEach(() => {
   mocks.generations = []
   mocks.state = STATE
   mocks.signerLeft = new Set()
+  mocks.rotationPending = false
   for (const l of mocks.lockListeners) l()
 })
 
@@ -175,5 +179,35 @@ describe('freshGeneration', () => {
     await tk.freshGeneration('hub-1', { ...WAITING, assignedTo: USER })
     const mint = mocks.calls.find(c => c.op === 'mintThread')!
     expect(mint.request.readers).toEqual([{ kind: 'user', subject: USER }, { kind: 'purpose', subject: 'admin' }])
+  })
+})
+
+describe('sealReply while a reader group awaits a removal rotation (#3247)', () => {
+  // The keyring refuses every seal and mint for a pending group. A reply the
+  // carrier transmits in clear is not refused for that: the server seals it.
+  it('on a carrier channel, a keyring refusal leaves the reply to the server to seal', async () => {
+    mocks.generations = [generation(1, false, [[SMS, 2], [ADMINS, 1]])]
+    mocks.rotationPending = true
+    expect(await tk.sealReply('hub-1', WAITING, 'msg-1', 'hello')).toBeNull()
+    expect(mocks.calls.some(c => c.op === 'sealTier')).toBe(false)
+    expect(mocks.posted).toHaveLength(0)
+  })
+
+  it('on a thread no carrier transmits, the refusal stands', async () => {
+    mocks.generations = [generation(1, false, [[SMS, 2], [ADMINS, 1]])]
+    mocks.rotationPending = true
+    await expect(tk.sealReply('hub-1', { ...WAITING, channelType: 'web' }, 'msg-1', 'hello')).rejects.toThrow(/^rotation_pending:/)
+  })
+
+  it('any other failure is not a reason to hand the server the reply', async () => {
+    mocks.state = null
+    const hubChain = await import('./hub-chain')
+    vi.mocked(hubChain.loadHubChain).mockResolvedValueOnce({ kind: 'fork' } as never)
+    await expect(tk.sealReply('hub-1', WAITING, 'msg-1', 'hello')).rejects.toThrow(/not verified/)
+  })
+
+  it('with no refusal, the reply is sealed by this device', async () => {
+    mocks.generations = [generation(1, false, [[SMS, 2], [ADMINS, 1]])]
+    expect(await tk.sealReply('hub-1', WAITING, 'msg-1', 'hello')).toEqual({ tier: 6, blob: 'ab', headers: [] })
   })
 })
