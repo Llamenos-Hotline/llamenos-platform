@@ -53,7 +53,7 @@ vi.mock('./group-keys', () => ({
   nextGroupEpochLink: vi.fn(async () => { mocks.ran.push('nextGroupEpochLink'); return null }),
   nextOwnUserGroupLink: vi.fn(async () => { mocks.ran.push('nextOwnUserGroupLink'); return null }),
   missingRotationPolicies: vi.fn(() => [{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]),
-  noteErasureRevoked: vi.fn((hub: string, user: string) => { mocks.noticed.push(`${hub}:${user}`) }),
+  noteErasureRevoked: vi.fn(async (hub: string, user: string) => { mocks.noticed.push(`${hub}:${user}`) }),
 }))
 vi.mock('./hub-chain', async importOriginal => ({
   ...(await importOriginal<typeof import('./hub-chain')>()),

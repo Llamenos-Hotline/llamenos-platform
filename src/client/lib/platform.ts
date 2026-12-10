@@ -857,6 +857,39 @@ export function updateGrantOutbox(hubId: string, change: (prev: GroupGrant[]) =>
   return write
 }
 
+const ERASURE_NOTICES_KEY = 'llamenos-erasure-revoked'
+
+/** Per hub, the members an admin's device signed out on the server's report of their erasure. */
+export type ErasureNotices = Record<string, string[]>
+
+/** Erasure-notice writes are one read-modify-write of one record, so they run one at a time. */
+let erasureNoticeWrites: Promise<unknown> = Promise.resolve()
+
+/**
+ * The erasure-revoke notices the admin `by` has not dismissed (#2961 Model 3,
+ * #3247), from the secure store: the notice is the record of a server-driven
+ * revoke a server cannot suppress, so it outlives a lock and a restart.
+ */
+export async function getErasureNotices(by: string): Promise<ErasureNotices> {
+  await erasureNoticeWrites
+  const store = await getSecureStore()
+  return (await store.get<Record<string, ErasureNotices>>(ERASURE_NOTICES_KEY))?.[by] ?? {}
+}
+
+/** Replace `by`'s erasure-revoke notices with `change` of them, serialised; returns what was stored. */
+export function updateErasureNotices(by: string, change: (prev: ErasureNotices) => ErasureNotices): Promise<ErasureNotices> {
+  const write = erasureNoticeWrites.then(async () => {
+    const store = await getSecureStore()
+    const all = (await store.get<Record<string, ErasureNotices>>(ERASURE_NOTICES_KEY)) ?? {}
+    const next = change(all[by] ?? {})
+    const { [by]: _dropped, ...rest } = all
+    await store.set(ERASURE_NOTICES_KEY, Object.keys(next).length > 0 ? { ...rest, [by]: next } : rest)
+    return next
+  })
+  erasureNoticeWrites = write.catch(() => undefined)
+  return write
+}
+
 /** Check if encrypted device keys exist in store. */
 export async function hasStoredKey(): Promise<boolean> {
   const store = await getSecureStore()

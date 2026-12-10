@@ -78,7 +78,9 @@ export function GroupKeysBanner() {
         >
           <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
           <p className="flex-1">{t('groupKeys.admin.erasureRevoked', { count: revoked.length, members: revoked.map(shortKey).join(', ') })}</p>
-          <Button variant="ghost" size="sm" data-testid="group-keys-erasure-revoked-dismiss" onClick={() => dismissErasureRevocations(currentHubId)}>
+          <Button variant="ghost" size="sm" data-testid="group-keys-erasure-revoked-dismiss" onClick={() => {
+              dismissErasureRevocations(currentHubId).catch((err: unknown) => console.error('[group-keys] dismissing the erasure-revoke notice failed', err))
+            }}>
             {t('common.dismiss')}
           </Button>
         </div>

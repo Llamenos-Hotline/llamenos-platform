@@ -16,6 +16,8 @@ const SIGNER = 'a'.repeat(64)
 const mocks = vi.hoisted(() => ({
   pages: [] as { links: unknown[]; head: unknown; hasMore: boolean }[],
   anchors: new Map<string, { seq: number; hash: string }>(),
+  /** The secure store's erasure-revoke notices, by admin, then hub. */
+  erasureNotices: new Map<string, Record<string, string[]>>(),
   verify: vi.fn(),
   fetchFails: false,
   /** The users the crate names as the chain's signers (`usersNamed`). */
@@ -129,6 +131,12 @@ vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
   getHubChainAnchor: vi.fn(async (hub: string) => mocks.anchors.get(hub) ?? null),
   setHubChainAnchor: vi.fn(async (hub: string, head: { seq: number; hash: string }) => { mocks.anchors.set(hub, head) }),
+  getErasureNotices: vi.fn(async (by: string) => mocks.erasureNotices.get(by) ?? {}),
+  updateErasureNotices: vi.fn(async (by: string, change: (prev: Record<string, string[]>) => Record<string, string[]>) => {
+    const next = change(mocks.erasureNotices.get(by) ?? {})
+    mocks.erasureNotices.set(by, next)
+    return next
+  }),
   hubChainCall: vi.fn(async (op: string, req: unknown) => {
     if (op === 'usersNamed') return { users: mocks.signers }
     if (op === 'verifyInvite') {

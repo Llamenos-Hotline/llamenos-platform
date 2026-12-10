@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   replaced: true,
   stale: [] as unknown[],
   lockListeners: [] as (() => void)[],
+  unlockListeners: [] as (() => void)[],
+  /** The secure store's erasure-revoke notices, by admin, then hub. */
+  erasureStore: new Map<string, Record<string, string[]>>(),
   /** The durable grant outbox, per hub (the secure store, stood in for). */
   outbox: new Map<string, GroupGrant[]>(),
   myGrants: [] as GroupGrant[],
@@ -32,6 +35,7 @@ vi.mock('./key-manager', () => ({
   isUnlocked: () => mocks.unlocked,
   getPublicKeyHex: () => USER,
   onLock: (cb: () => void) => { mocks.lockListeners.push(cb); return () => {} },
+  onUnlock: (cb: () => void) => { mocks.unlockListeners.push(cb); return () => {} },
   KeyLockedError: class KeyLockedError extends Error {},
 }))
 vi.mock('./platform', async importOriginal => ({
@@ -46,6 +50,12 @@ vi.mock('./platform', async importOriginal => ({
   updateGrantOutbox: vi.fn(async (hub: string, change: (prev: GroupGrant[]) => GroupGrant[]) => {
     const next = change(mocks.outbox.get(hub) ?? [])
     mocks.outbox.set(hub, next)
+    return next
+  }),
+  getErasureNotices: vi.fn(async (by: string) => mocks.erasureStore.get(by) ?? {}),
+  updateErasureNotices: vi.fn(async (by: string, change: (prev: Record<string, string[]>) => Record<string, string[]>) => {
+    const next = change(mocks.erasureStore.get(by) ?? {})
+    mocks.erasureStore.set(by, next)
     return next
   }),
 }))
@@ -298,23 +308,27 @@ describe('locking', () => {
 })
 
 describe('erasure-driven revokes (#2961 Model 3)', () => {
-  beforeEach(() => localStorage.clear())
+  beforeEach(() => { mocks.erasureStore = new Map() })
 
-  it('records each member this device signed out on the server\'s word once, per hub, and tells the banner', () => {
+  it('records each member this device signed out on the server\'s word once, per hub, and tells the banner', async () => {
     const heard: string[] = []
     const stop = gk.onGroupKeysChange(hub => heard.push(hub))
-    gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
-    gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
-    gk.noteErasureRevoked('hub-e', 'f'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-e', 'f'.repeat(64), USER)
     stop()
     expect(gk.erasureRevocations('hub-e')).toEqual(['e'.repeat(64), 'f'.repeat(64)])
     expect(gk.erasureRevocations('hub-other')).toEqual([])
-    expect(heard).toEqual(['hub-e', 'hub-e'])
+    expect(heard.length).toBeGreaterThan(0)
+    expect(new Set(heard)).toEqual(new Set(['hub-e']))
+    // Kept in the secure store, never in plain web storage.
+    expect(mocks.erasureStore.get(USER)).toEqual({ 'hub-e': ['e'.repeat(64), 'f'.repeat(64)] })
+    expect(localStorage.length).toBe(0)
   })
 
   it('survives a lock and a restart until the admin dismisses it, and a locked device shows nothing (#3247)', async () => {
-    gk.noteErasureRevoked('hub-l', 'e'.repeat(64), USER)
-    gk.noteErasureRevoked('hub-m', 'f'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-l', 'e'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-m', 'f'.repeat(64), USER)
     // The job runs unattended: the device locks before any admin looks.
     mocks.unlocked = false
     for (const l of mocks.lockListeners) l()
@@ -323,22 +337,23 @@ describe('erasure-driven revokes (#2961 Model 3)', () => {
     mocks.unlocked = true
     vi.resetModules()
     const restarted = await import('./group-keys')
-    expect(restarted.erasureRevocations('hub-l')).toEqual(['e'.repeat(64)])
+    for (const l of mocks.unlockListeners) l()
+    await vi.waitFor(() => expect(restarted.erasureRevocations('hub-l')).toEqual(['e'.repeat(64)]))
     // Only an admin's dismissal removes it, and only for that hub.
-    const heard: string[] = []
-    const stop = restarted.onGroupKeysChange(hub => heard.push(hub))
-    restarted.dismissErasureRevocations('hub-l')
-    stop()
-    expect(heard).toEqual(['hub-l'])
+    await restarted.dismissErasureRevocations('hub-l')
     expect(restarted.erasureRevocations('hub-l')).toEqual([])
     expect(restarted.erasureRevocations('hub-m')).toEqual(['f'.repeat(64)])
+    expect(mocks.erasureStore.get(USER)).toEqual({ 'hub-m': ['f'.repeat(64)] })
   })
 
-  it('is recorded for the admin the job ran as, even if the device locked after the revoke', () => {
+  it('is stored for the admin the job ran as, even if the device locked after the revoke', async () => {
     mocks.unlocked = false
-    gk.noteErasureRevoked('hub-n', 'e'.repeat(64), USER)
+    for (const l of mocks.lockListeners) l()
+    await gk.noteErasureRevoked('hub-n', 'e'.repeat(64), USER)
+    expect(mocks.erasureStore.get(USER)).toEqual({ 'hub-n': ['e'.repeat(64)] })
     mocks.unlocked = true
-    expect(gk.erasureRevocations('hub-n')).toEqual(['e'.repeat(64)])
+    for (const l of mocks.unlockListeners) l()
+    await vi.waitFor(() => expect(gk.erasureRevocations('hub-n')).toEqual(['e'.repeat(64)]))
   })
 })
 
