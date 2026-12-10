@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "llamenos-desktop"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "arboard",
