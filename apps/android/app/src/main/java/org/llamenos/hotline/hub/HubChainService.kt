@@ -553,7 +553,14 @@ class HubChainService @Inject constructor(
                 }
             }
             if (granted) {
-                rotateForFirstMemberNow(hubId, signer, member)
+                try {
+                    rotateForFirstMemberNow(hubId, signer, member)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The grant stands; the group stays rotation pending for `maintain-groups`.
+                    android.util.Log.w("HubChainService", "hub $hubId: the grant stands; its first-member rotation stopped: ${e.message}")
+                }
                 _verified.value[hubId] ?: signedIn
             } else {
                 signedIn

@@ -91,19 +91,28 @@ struct RotationPendingTests {
     }
 
     @Test func anAdminRotatesAPurposeGroupTheRemovedMemberCouldRead() throws {
-        let admin = try Self.decode(#"{"group":"g","kind":"purpose","subject":"admin","epoch":1,"departed":["u"]}"#)
+        let admin = try Self.decode(#"{"group":"g","kind":"purpose","subject":"admin","epoch":1,"departed":["u"],"firstMembers":[]}"#)
         #expect(admin.awaitsAdminAfterRemoval(of: "u"))
         #expect(!admin.awaitsAdminAfterRemoval(of: "someone-else"))
     }
 
     @Test func aReplacedEscrowKeyLeavesTheGroupAnAdminsToRotate() throws {
-        let escrowed = try Self.decode(#"{"group":"g","kind":"purpose","subject":"members","epoch":3,"departed":[""]}"#)
+        let escrowed = try Self.decode(#"{"group":"g","kind":"purpose","subject":"members","epoch":3,"departed":[""],"firstMembers":[]}"#)
         #expect(escrowed.awaitsAdmin)
     }
 
     @Test func aUserGroupIsNeverAnAdminsToRotate() throws {
-        let theirs = try Self.decode(#"{"group":"g","kind":"user","subject":"u","epoch":1,"departed":["u"]}"#)
+        let theirs = try Self.decode(#"{"group":"g","kind":"user","subject":"u","epoch":1,"departed":["u"],"firstMembers":[]}"#)
         #expect(!theirs.awaitsAdmin)
         #expect(!theirs.awaitsAdminAfterRemoval(of: "u"))
+    }
+
+    /// #2961 ruling on empty groups: a memberless group a grant gave its first member is
+    /// the granting admin's to rotate in the same pass, and no removal's.
+    @Test func aMemberlessGroupsFirstMemberIsAnAdminsToRotate() throws {
+        let fax = try Self.decode(#"{"group":"g","kind":"purpose","subject":"perm:conversations:claim-fax","epoch":1,"departed":[],"firstMembers":["u"]}"#)
+        #expect(fax.awaitsAdminForFirstMember("u"))
+        #expect(!fax.awaitsAdminForFirstMember("someone-else"))
+        #expect(!fax.awaitsAdminAfterRemoval(of: "u"))
     }
 }

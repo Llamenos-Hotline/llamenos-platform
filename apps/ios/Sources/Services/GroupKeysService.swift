@@ -263,18 +263,24 @@ final class GroupKeysService: @unchecked Sendable {
 
     /// A group whose current epoch someone who could hold it is no longer entitled to
     /// (the crate's `rotationPending`). `departed` names them by user key; `""` is an
-    /// escrow key the hub has since replaced or removed.
+    /// escrow key the hub has since replaced or removed. `firstMembers` names the
+    /// members a memberless epoch has since been given: the rotation is what grants
+    /// them (#2961 ruling on empty groups).
     struct RotationPending: Decodable, Sendable, Equatable {
         let group: String
         let kind: String
         let subject: String
         let departed: [String]
+        let firstMembers: [String]
 
         /// An admin's to rotate: any group but a user group, which only its subject signs.
         var awaitsAdmin: Bool { kind != "user" }
 
         /// An admin's to rotate because `user` was removed.
         func awaitsAdminAfterRemoval(of user: String) -> Bool { awaitsAdmin && departed.contains(user) }
+
+        /// An admin's to rotate because a grant made `user` its first member.
+        func awaitsAdminForFirstMember(_ user: String) -> Bool { awaitsAdmin && firstMembers.contains(user) }
     }
 
     private struct Pending: Decodable { let pending: [RotationPending] }
@@ -314,13 +320,20 @@ final class GroupKeysService: @unchecked Sendable {
     }
 
     /// The next `removal` epoch this device signs among the pending groups `due` accepts,
-    /// or nil once none is left (#2961). A user group is left to its subject.
+    /// or nil once none is left (#2961). A user group is left to its subject. A group
+    /// pending because a grant gave its memberless epoch a first member
+    /// (`RotationPending.firstMembers`) is rotated here too, under the same reason.
     func nextRemovalEpochLink(
         hubId: String,
         signerUserHead: HubChainService.Head,
         due: (RotationPending) -> Bool = { _ in true }
     ) throws -> Any? {
         guard let first = try rotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
+        // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
+        // signed with reason `removal`, so the audit trail records a join as a
+        // removal. #3725 adds a first-member reason and has the crate check that the
+        // reason matches the cause the chain derives. It must land before real data:
+        // signed chains cannot be re-signed afterwards.
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: "removal")
     }
 

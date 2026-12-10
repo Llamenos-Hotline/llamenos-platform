@@ -171,7 +171,8 @@ final class AdminJobRunner: @unchecked Sendable {
         case .unattended(let b), .approval(let b): bundles = b
         }
         guard bundles == Array(Set(approved)).sorted() else { throw ApprovalChanged() }
-        try await hubChain.appendIntents(hubId: hubId) { current in
+        // A group these grants give its first member rotates in the same hold.
+        try await hubChain.signMemberIn(hubId: hubId, member: pubkey) { current in
             try grants(hubChain: hubChain, state: current.state, signer: signer, pubkey: pubkey, bundles: bundles)
         }
     }
@@ -274,6 +275,8 @@ final class AdminJobRunner: @unchecked Sendable {
     /// verified inviter record names, only when every one is
     /// ``autoGrantable(_:signer:bundle:vocabulary:)``. Anything else stays
     /// pending for ``approve(hubChain:apiService:hubId:signer:pubkey:approved:)`` or a rejection.
+    /// A group the grants give its first member is rotated in the same hold
+    /// (``HubChainService/signMemberIn(hubId:member:intents:)``).
     static let signPendingMembers = Job(
         id: "sign-pending-members",
         applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
@@ -281,7 +284,7 @@ final class AdminJobRunner: @unchecked Sendable {
             let pending = try await AdminJobRunner.review(hubChain: hubChain, apiService: apiService, hubId: hubId, signer: signer, state: state)
             for item in pending {
                 guard case .unattended(let bundles) = item.decision else { continue }
-                try await hubChain.appendIntents(hubId: hubId) { current in
+                try await hubChain.signMemberIn(hubId: hubId, member: item.member.pubkey) { current in
                     try AdminJobRunner.grants(hubChain: hubChain, state: current.state, signer: signer, pubkey: item.member.pubkey, bundles: bundles)
                 }
             }

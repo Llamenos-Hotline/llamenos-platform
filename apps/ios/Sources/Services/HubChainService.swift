@@ -543,14 +543,19 @@ final class HubChainService: @unchecked Sendable {
     /// A revoke re-keys in the same action (``rotateAfterRemovalNow(hubId:signer:removed:)``):
     /// removing someone IS the authorisation to rotate what they could hold. A grant
     /// rotates nothing — a new member is granted the existing epochs, history included
-    /// (#2961 Model 5). Returns how many groups the re-key did not finish: still rotation
+    /// (#2961 Model 5) — except a group whose current epoch is memberless: the grant that
+    /// gives it its first member makes it rotation pending, and this device, which signed
+    /// that grant and so is online now, rotates it in the same hold
+    /// (``rotateForFirstMemberNow(hubId:signer:member:)``). Returns how many groups the
+    /// re-key did not finish: still rotation
     /// pending, or rotated with the new epoch's grants not yet stored. Android's
     /// `HubChainService.setMemberBundles` and desktop's `setMemberBundles` are the same.
     @discardableResult
     func setMemberBundles(hubId: String, user: String, bundleIds: [String]) async throws -> Int {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         return try await serialised(hubId) {
-            let revoked = RevokeFlag()
+            let revoked = DecisionFlag()
+            let granted = DecisionFlag()
             _ = try await self.appendIntentsNow(hubId: hubId, signer: signer) { verified in
                 let held = Set(verified.state.members.first { $0.user == user }?.bundles ?? [])
                 let wanted = Set(bundleIds)
@@ -558,41 +563,104 @@ final class HubChainService: @unchecked Sendable {
                 let grants: [[String: Any]] = wanted.subtracting(held).sorted().map { ["type": "roleGrant", "user": user, "bundle": $0] }
                 let revokes: [[String: Any]] = held.subtracting(wanted).sorted().map { ["type": "roleRevoke", "user": user, "bundle": $0] }
                 revoked.set(!revokes.isEmpty)
+                granted.set(!grants.isEmpty)
                 return policies + grants + revokes
             }
-            guard revoked.value else { return 0 }
-            return try await self.rotateAfterRemovalNow(hubId: hubId, signer: signer, removed: user)
+            if revoked.value { return try await self.rotateAfterRemovalNow(hubId: hubId, signer: signer, removed: user) }
+            if granted.value { return try await self.rotateForFirstMemberNow(hubId: hubId, signer: signer, member: user) }
+            return 0
         }
     }
 
-    /// Whether the last decision of a write revoked anything (a decision may run more
-    /// than once: a lost head race re-decides on the new head).
-    private final class RevokeFlag: @unchecked Sendable {
+    /// Sign `member` into the hub: append the `role_grant`s `intents` decides
+    /// (``appendIntents(hubId:intents:)``), then, in the same hold of the hub's queue,
+    /// rotate every group those grants gave its first member
+    /// (``rotateForFirstMemberNow(hubId:signer:member:)``). The pending-member paths
+    /// (``AdminJobRunner``'s `sign-pending-members` and an admin's approval) sign through
+    /// here, as ``setMemberBundles(hubId:user:bundleIds:)`` does for a role change.
+    /// Throws only if the grants do not land; the rotation stays pending for
+    /// `maintain-groups` if it cannot.
+    @discardableResult
+    func signMemberIn(
+        hubId: String,
+        member: String,
+        intents: @escaping @Sendable (HubChainVerified) async throws -> [[String: Any]]
+    ) async throws -> HubChainVerified {
+        guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        return try await serialised(hubId) {
+            let granted = DecisionFlag()
+            let signedIn = try await self.appendIntentsNow(hubId: hubId, signer: signer) { current in
+                let wanted = try await intents(current)
+                granted.set(wanted.contains { ($0["type"] as? String) == "roleGrant" && ($0["user"] as? String) == member })
+                return wanted
+            }
+            guard granted.value else { return signedIn }
+            do {
+                _ = try await self.rotateForFirstMemberNow(hubId: hubId, signer: signer, member: member)
+            } catch let cancelled as CancellationError {
+                throw cancelled
+            } catch {
+                // The grant stands; the group stays rotation pending for `maintain-groups`.
+                #if DEBUG
+                print("[hub-chain] hub \(hubId): the grant stands; its first-member rotation stopped: \(error)")
+                #endif
+            }
+            return self.verified(hubId: hubId) ?? signedIn
+        }
+    }
+
+    /// Whether the last decision of a write revoked (or granted) anything (a decision may
+    /// run more than once: a lost head race re-decides on the new head).
+    private final class DecisionFlag: @unchecked Sendable {
         private let lock = NSLock()
-        private var revoked = false
-        func set(_ value: Bool) { lock.withLock { revoked = value } }
-        var value: Bool { lock.withLock { revoked } }
+        private var flag = false
+        func set(_ value: Bool) { lock.withLock { flag = value } }
+        var value: Bool { lock.withLock { flag } }
     }
 
     /// The second half of a removal, inside the same hold of the hub's queue: a `removal`
-    /// epoch for every group `removed` could still hold, each appended with its grants
-    /// (#3247), then whatever grants of them one append could not carry.
+    /// epoch for every group `removed` could still hold, and for every memberless group a
+    /// grant in the same change made them the first member of
+    /// (``rotatePendingNow(hubId:signer:cause:due:)``).
+    private func rotateAfterRemovalNow(hubId: String, signer: String, removed: String) async throws -> Int {
+        try await rotatePendingNow(hubId: hubId, signer: signer, cause: "removal") {
+            $0.awaitsAdminAfterRemoval(of: removed) || $0.awaitsAdminForFirstMember(removed)
+        }
+    }
+
+    /// The second half of a grant, inside the same hold of the hub's queue: rotate every
+    /// group whose memberless epoch the grant gave `member` as its first member (#2961
+    /// ruling on empty groups). The rotation is what grants them: nothing was sealed to
+    /// the memberless epoch. The device that signed the grant is online at that moment,
+    /// so it runs the rotation now; `maintain-groups` is the backstop if it cannot.
+    private func rotateForFirstMemberNow(hubId: String, signer: String, member: String) async throws -> Int {
+        try await rotatePendingNow(hubId: hubId, signer: signer, cause: "grant") { $0.awaitsAdminForFirstMember(member) }
+    }
+
+    /// Inside the same hold of the hub's queue, an epoch for every rotation-pending group
+    /// `due` accepts, each appended with its grants (#3247), then whatever grants of them
+    /// one append could not carry.
     ///
-    /// A refused rotation or grant upload does not undo the removal. The result counts
-    /// every group whose re-key did not finish: still rotation pending, or with grants
-    /// awaiting upload (kept in ``GroupKeysService``'s durable outbox). Every
+    /// A refused rotation or grant upload does not undo the role change (`cause`). The
+    /// result counts every group whose re-key did not finish: still rotation pending, or
+    /// with grants awaiting upload (kept in ``GroupKeysService``'s durable outbox). Every
     /// admin device's `maintain-groups` job and every member device's
     /// `grant-pending-epochs` job (``AdminJobRunner``) finish them.
-    private func rotateAfterRemovalNow(hubId: String, signer: String, removed: String) async throws -> Int {
+    private func rotatePendingNow(
+        hubId: String,
+        signer: String,
+        cause: String,
+        due: @escaping @Sendable (GroupKeysService.RotationPending) -> Bool
+    ) async throws -> Int {
         let keys = groupKeys
         do {
             _ = try await appendKeyringLinksNow(hubId: hubId, signer: signer) { verified, head in
                 guard try self.managesRoles(verified.state, user: signer) else { return nil }
-                return try keys.nextRemovalEpochLink(hubId: hubId, signerUserHead: head) { $0.awaitsAdminAfterRemoval(of: removed) }
+                return try keys.nextRemovalEpochLink(hubId: hubId, signerUserHead: head, due: due)
             }
         } catch {
             #if DEBUG
-            print("[hub-chain] hub \(hubId): the removal stands; a key rotation is pending: \(error)")
+            print("[hub-chain] hub \(hubId): the \(cause) stands; a key rotation is pending: \(error)")
             #endif
         }
         do {
@@ -604,7 +672,7 @@ final class HubChainService: @unchecked Sendable {
             print("[hub-chain] hub \(hubId): some grants of the new epochs are not yet stored: \(error)")
             #endif
         }
-        let rotations = try keys.rotationPending(hubId: hubId).filter { $0.awaitsAdminAfterRemoval(of: removed) }.map(\.group)
+        let rotations = try keys.rotationPending(hubId: hubId).filter(due).map(\.group)
         return Set(rotations).union(keys.awaitingGrants(hubId: hubId)).count
     }
 
