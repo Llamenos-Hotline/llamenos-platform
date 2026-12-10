@@ -8,6 +8,7 @@
  */
 
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
+import hubChainVocabulary from '../protocol/hub-chain-permissions.json'
 
 // --- Permission Catalog ---
 
@@ -240,6 +241,125 @@ export const PERMISSION_CATALOG = {
 
 export type Permission = keyof typeof PERMISSION_CATALOG
 
+// --- Catalogue versions (#3648) ---
+//
+// The catalogue grows; a hub's authority must not change because it did. Each
+// version of the catalogue is listed in packages/protocol/hub-chain-permissions.json
+// (`catalogVersions`): what it introduces, oldest first. A hub's chain pins the
+// version it is evaluated under, and each chain bundle records the version it
+// was signed under. A role the server resolves from a bundle confers the
+// role's permissions BOUNDED to that version ({@link boundToCatalog}): a
+// permission a later version introduces reaches the role only when an admin
+// re-signs the bundle after the chain adopted that version — never because a
+// wildcard in the role definition now covers it.
+
+/** The newest catalogue version: the one a hub founded now is pinned to. */
+export const CATALOG_VERSION: number = Math.max(...hubChainVocabulary.catalogVersions.map(v => v.version))
+
+const INTRODUCED_IN: ReadonlyMap<string, number> = new Map(
+  hubChainVocabulary.catalogVersions.flatMap(v => v.permissions.map(p => [p, v.version] as const)),
+)
+
+/**
+ * The catalogue version that introduced `permission`. An id the catalogue does
+ * not list (an uncatalogued guard reached only by a wildcard) is treated as a
+ * version-1 id, exactly as before versioning: the bound withholds what a later
+ * version introduced, and nothing else.
+ */
+export function permissionIntroducedIn(permission: string): number {
+  return INTRODUCED_IN.get(permission) ?? 1
+}
+
+const PURPOSE_INTRODUCED_IN: ReadonlyMap<string, number> = new Map(
+  hubChainVocabulary.catalogVersions.flatMap(v => v.readerPurposes.map(p => [p, v.version] as const)),
+)
+
+/**
+ * The catalogue version that introduced reader purpose `purpose`. A hub chain
+ * at an older version has no such purpose group, and an escrow setter there
+ * need not hold its permissions — the crate's `escrow_set` rule, mirrored.
+ */
+export function readerPurposeIntroducedIn(purpose: string): number {
+  const v = PURPOSE_INTRODUCED_IN.get(purpose)
+  if (v === undefined) throw new Error(`Reader purpose ${purpose} is in no catalogue version`)
+  return v
+}
+
+/**
+ * `granted` as it stands under catalogue `version`: an explicit id survives if
+ * that version had it; a wildcard (`domain:*`, `*`) survives unchanged when no
+ * later version added anything under it, and otherwise is replaced by the ids
+ * under it that `version` had. Under the newest version this is `granted`
+ * itself, so a hub whose bundles are current behaves exactly as before.
+ *
+ * THE bounded expansion (#3648): a hub role's authority
+ * ({@link assignmentPermissions}) and every question asked OF that authority
+ * in wildcard form ({@link boundedShortfall}) go through this one function, so
+ * a resolved set and the requirement it is tested against are bounded alike.
+ * A wildcard survives only where nothing later was added under it because
+ * some guards name ids the catalogue does not list (they are reachable only by
+ * a wildcard), and replacing the wildcard by catalogued ids would strip them.
+ */
+export function boundToCatalog(granted: readonly string[], version: number): string[] {
+  const all = Object.keys(PERMISSION_CATALOG)
+  const out = new Set<string>()
+  for (const g of granted) {
+    if (g === '*' || g.endsWith(':*')) {
+      const covered = all.filter(p => permissionGranted([g], p))
+      if (covered.every(p => permissionIntroducedIn(p) <= version)) out.add(g)
+      else for (const p of covered) if (permissionIntroducedIn(p) <= version) out.add(p)
+    } else if (permissionIntroducedIn(g) <= version) {
+      out.add(g)
+    }
+  }
+  return [...out]
+}
+
+/**
+ * What `granted` (an already-bounded authority, e.g. {@link resolveHubPermissions})
+ * lacks of `required` (role definitions, possibly in wildcard form) under
+ * catalogue `version`: the entries of `boundToCatalog(required, version)` that
+ * `granted` does not confer. Empty means it holds all of it.
+ *
+ * Never test a literal `domain:*` against a resolved hub authority: a role
+ * bounded to an older version than the newest holds the domain's ids, not the
+ * wildcard, once a later version added under it. Ask this instead, at the
+ * hub's catalogue version — the same expansion the authority was built with.
+ *
+ * Only the WILDCARDS of `required` are bounded. An id named explicitly is
+ * required as itself even when `version` predates it: an authority bounded to
+ * `version` cannot hold it, so naming it is beyond the caller, and dropping it
+ * would let a role definition carry an id nobody granting it holds.
+ */
+export function boundedShortfall(granted: readonly string[], required: readonly string[], version: number): string[] {
+  const held = [...granted]
+  const wildcard = (p: string) => p === '*' || p.endsWith(':*')
+  const asked = [...boundToCatalog(required.filter(wildcard), version), ...required.filter(p => !wildcard(p))]
+  return [...new Set(asked)].filter(p => !permissionGranted(held, p))
+}
+
+/**
+ * One user's roles in one hub, as the server caches them from the hub's chain
+ * (`users.hub_roles`). `catalogVersions` holds, per role id, the catalogue
+ * version of the chain bundle it was resolved from; a role without an entry is
+ * bounded to version 1 — the narrowest reading, never the newest.
+ */
+export interface HubRoleAssignment {
+  hubId: string
+  roleIds: string[]
+  catalogVersions?: Record<string, number>
+}
+
+/** A crate-served catalogue version (a chain's, or a bundle's): absent is version 1. */
+export function catalogVersionOf(x: { catalogVersion?: number }): number {
+  return x.catalogVersion ?? 1
+}
+
+/** The catalogue version `roleId`'s authority is bounded to in `assignment`. */
+export function assignmentCatalogVersion(assignment: Pick<HubRoleAssignment, 'catalogVersions'>, roleId: string): number {
+  return assignment.catalogVersions?.[roleId] ?? 1
+}
+
 /** Human-readable labels for permission domains, used in the permission picker UI. */
 /** Permission group domain keys. Display labels live in i18n at permissions.groups.* */
 export const PERMISSION_GROUP_DOMAINS = [
@@ -436,14 +556,17 @@ export function permissionGranted(grantedPermissions: string[], required: string
 }
 
 /**
- * The concrete catalog permissions `granted` confers: `*` is every permission,
- * `domain:*` every permission of that domain, anything else itself (when it is
- * a catalog permission). Sorted and unique. This is the form a hub-chain bundle
- * commits (#2963): chain links name concrete ids only, never a wildcard.
+ * The concrete catalog permissions `granted` confers under catalogue version
+ * `catalogVersion` (#3648): `*` is every permission, `domain:*` every permission
+ * of that domain, anything else itself (when it is a catalog permission) —
+ * each only if that version had it. Sorted and unique. This is the form a
+ * hub-chain bundle commits (#2963): chain links name concrete ids only, never a
+ * wildcard. The version is required: a bundle for an existing hub is expanded
+ * at the version its chain is at, never silently at the newest.
  */
-export function expandPermissions(granted: readonly string[]): string[] {
+export function expandPermissions(granted: readonly string[], catalogVersion: number): string[] {
   const all = Object.keys(PERMISSION_CATALOG) as Permission[]
-  return all.filter(p => permissionGranted([...granted], p)).sort()
+  return all.filter(p => permissionIntroducedIn(p) <= catalogVersion && permissionGranted([...granted], p)).sort()
 }
 
 /**
@@ -467,7 +590,7 @@ export function isInstanceLevel(permission: string): boolean {
  * ({@link resolveHubPermissions}).
  */
 export function instancePermissions(granted: readonly string[]): string[] {
-  return expandPermissions(granted).filter(isInstanceLevel)
+  return expandPermissions(granted, CATALOG_VERSION).filter(isInstanceLevel)
 }
 
 /**
@@ -541,6 +664,24 @@ export function rolesConferHubAdmin(roleIds: readonly string[], catalog: RoleCat
 export function rolesGrantAll(roleIds: readonly string[], required: readonly string[], catalog: RoleCatalog): boolean {
   const granted = roleIds.flatMap(id => permissionsOfRole(id, catalog))
   return required.every(permission => permissionGranted(granted, permission))
+}
+
+/**
+ * The permissions a hub assignment's roles confer, each role bounded to the
+ * catalogue version of the chain bundle it was resolved from
+ * ({@link boundToCatalog}). THE resolution of a user's authority inside a hub:
+ * {@link resolveHubPermissions} and the server's admin and reader predicates
+ * both build on it.
+ */
+export function assignmentPermissions(
+  assignment: Pick<HubRoleAssignment, 'roleIds' | 'catalogVersions'>,
+  catalog: RoleCatalog,
+): string[] {
+  const out = new Set<string>()
+  for (const id of assignment.roleIds) {
+    for (const p of boundToCatalog(permissionsOfRole(id, catalog), assignmentCatalogVersion(assignment, id))) out.add(p)
+  }
+  return [...out]
 }
 
 // --- Reader purposes (PROTOCOL §2.4.2) ---
@@ -628,7 +769,7 @@ export function isSuperAdmin(globalRoles: string[], allRoleDefs: Role[]): boolea
  */
 export function hasHubPermission(
   globalRoles: string[],
-  hubRoles: { hubId: string; roleIds: string[] }[],
+  hubRoles: readonly HubRoleAssignment[],
   allRoleDefs: Role[],
   hubId: string,
   permission: string,
@@ -650,7 +791,7 @@ export function hasHubPermission(
  */
 export function resolveHubRoleIds(
   globalRoles: string[],
-  hubRoles: { hubId: string; roleIds: string[] }[],
+  hubRoles: readonly HubRoleAssignment[],
   allRoleDefs: Role[],
   hubId: string,
 ): string[] {
@@ -689,11 +830,22 @@ export function roleUsableIn(roleId: string, allRoleDefs: ReadonlyArray<Pick<Rol
  */
 export function resolveHubPermissions(
   globalRoles: string[],
-  hubRoles: { hubId: string; roleIds: string[] }[],
+  hubRoles: readonly HubRoleAssignment[],
   allRoleDefs: Role[],
   hubId: string,
 ): string[] {
-  return resolvePermissions(resolveHubRoleIds(globalRoles, hubRoles, allRoleDefs, hubId), allRoleDefs)
+  const perms = new Set<string>()
+  if (isSuperAdmin(globalRoles, allRoleDefs)) {
+    for (const p of resolvePermissions(globalRoles.filter(id => roleUsableIn(id, allRoleDefs, hubId)), allRoleDefs)) perms.add(p)
+  }
+  // The hub's own assignment: each role bounded to its chain bundle's
+  // catalogue version (#3648), so a grown catalogue never widens it unsigned.
+  const assignment = hubRoles.find(hr => hr.hubId === hubId)
+  if (assignment) {
+    const usable = { ...assignment, roleIds: assignment.roleIds.filter(id => roleUsableIn(id, allRoleDefs, hubId)) }
+    for (const p of assignmentPermissions(usable, allRoleDefs)) perms.add(p)
+  }
+  return [...perms]
 }
 
 /**
@@ -704,7 +856,7 @@ export function resolveHubPermissions(
  */
 export function resolveAllRoleIds(
   globalRoles: string[],
-  hubRoles: { hubId: string; roleIds: string[] }[],
+  hubRoles: readonly HubRoleAssignment[],
 ): string[] {
   const roleIds = new Set<string>(globalRoles)
   for (const assignment of hubRoles) {
@@ -731,7 +883,7 @@ export function resolveAllRoleIds(
  */
 export function hasAnyHubAccess(
   globalRoles: string[],
-  hubRoles: { hubId: string; roleIds: string[] }[],
+  hubRoles: readonly HubRoleAssignment[],
   allRoleDefs: Role[],
 ): boolean {
   if (isSuperAdmin(globalRoles, allRoleDefs)) return true
@@ -746,7 +898,7 @@ export function hasAnyHubAccess(
  */
 export function getUserHubIds(
   globalRoles: string[],
-  hubRoles: { hubId: string; roleIds: string[] }[],
+  hubRoles: readonly HubRoleAssignment[],
   allRoleDefs: Role[],
 ): string[] | null {
   if (isSuperAdmin(globalRoles, allRoleDefs)) return null // all hubs

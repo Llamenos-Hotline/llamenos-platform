@@ -4903,6 +4903,15 @@
       "approved": "Aprovado",
       "rejected": "Rejeitado",
       "failed": "Não foi possível concluir. Tente novamente."
+    },
+    "catalogUpgrade": {
+      "title": "Atualização do catálogo de permissões",
+      "description": "O app agora conhece permissões para as quais as funções deste hub ainda não foram assinadas. Atualizar assina novamente essas funções com o que está listado; nada é adicionado até você confirmar.",
+      "adds": "Adiciona: {{permissions}}",
+      "addsNothing": "Não adiciona nada; só muda a versão do catálogo",
+      "confirm": "Atualizar",
+      "done": "Funções atualizadas",
+      "failed": "Não foi possível concluir a atualização. Revise-a novamente e tente de novo."
     }
   },
   "_same_as_en": [

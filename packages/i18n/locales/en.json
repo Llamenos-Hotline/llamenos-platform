@@ -4947,6 +4947,15 @@
       "approved": "Approved",
       "rejected": "Rejected",
       "failed": "Couldn't complete this. Try again."
+    },
+    "catalogUpgrade": {
+      "title": "Permission catalogue upgrade",
+      "description": "The app now knows permissions this hub's roles have not been signed for. Upgrading re-signs these roles with what is listed; nothing is added until you confirm.",
+      "adds": "Adds: {{permissions}}",
+      "addsNothing": "Adds nothing; only the catalogue version moves",
+      "confirm": "Upgrade",
+      "done": "Roles upgraded",
+      "failed": "Couldn't complete the upgrade. Review it again and retry."
     }
   }
 }

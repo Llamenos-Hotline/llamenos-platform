@@ -4903,6 +4903,15 @@
       "approved": "Đã phê duyệt",
       "rejected": "Đã từ chối",
       "failed": "Không thể hoàn tất. Hãy thử lại."
+    },
+    "catalogUpgrade": {
+      "title": "Nâng cấp danh mục quyền",
+      "description": "Ứng dụng hiện biết các quyền mà vai trò của hub này chưa được ký. Nâng cấp sẽ ký lại các vai trò này với những gì được liệt kê; không có gì được thêm cho đến khi bạn xác nhận.",
+      "adds": "Thêm: {{permissions}}",
+      "addsNothing": "Không thêm gì; chỉ thay đổi phiên bản danh mục",
+      "confirm": "Nâng cấp",
+      "done": "Đã nâng cấp vai trò",
+      "failed": "Không thể hoàn tất nâng cấp. Hãy xem lại và thử lại."
     }
   },
   "_same_as_en": [

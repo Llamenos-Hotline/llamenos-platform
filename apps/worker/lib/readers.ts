@@ -30,7 +30,7 @@
 import { eq, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { devices, hubs, users } from '../db/schema'
-import { READER_PURPOSE_PERMISSIONS, SUBJECT_READER_PURPOSE_PERMISSIONS, type Permission, type RoleCatalog } from '@shared/permissions'
+import { CATALOG_VERSION, READER_PURPOSE_PERMISSIONS, SUBJECT_READER_PURPOSE_PERMISSIONS, permissionIntroducedIn, readerPurposeIntroducedIn, type HubRoleAssignment, type Permission, type RoleCatalog } from '@shared/permissions'
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
 import { HubNotFoundError, ServiceError } from '../services/service-error'
 import { resolveEncryptionPubkeys } from './encryption-keys'
@@ -69,14 +69,25 @@ export const CONTACT_TIER_PERMISSIONS = {
  * include the admin minimum). Otherwise a custom role granting only
  * `hubs:manage-keys` would be a path to reading every note.
  */
-export const HUB_ESCROW_MANAGE_PERMISSIONS: readonly string[] = [
-  ...new Set([
-    'hubs:manage-keys',
-    ...Object.values(READER_PURPOSE_PERMISSIONS).flat(),
-    // The escrow key is a reader of every contact tier too (#2741).
-    ...Object.values(CONTACT_TIER_PERMISSIONS).flat(2),
-  ]),
-]
+export function hubEscrowManagePermissions(catalogVersion: number): string[] {
+  // Under the hub chain's catalogue version (#3648): a purpose, or a
+  // permission, a later version introduced is no reader in this hub yet, so it
+  // is no requirement either — the crate's `escrow_set` rule, bounded the same.
+  const purposes = Object.entries(READER_PURPOSE_PERMISSIONS)
+    .filter(([purpose]) => readerPurposeIntroducedIn(purpose) <= catalogVersion)
+    .flatMap(([, perms]) => perms)
+  return [
+    ...new Set([
+      'hubs:manage-keys',
+      ...purposes,
+      // The escrow key is a reader of every contact tier too (#2741).
+      ...Object.values(CONTACT_TIER_PERMISSIONS).flat(2),
+    ]),
+  ].filter(p => permissionIntroducedIn(p) <= catalogVersion)
+}
+
+/** {@link hubEscrowManagePermissions} under the newest catalogue. */
+export const HUB_ESCROW_MANAGE_PERMISSIONS: readonly string[] = hubEscrowManagePermissions(CATALOG_VERSION)
 
 /** The hub's row as the escrow key needs it; `null` for an unknown hub. */
 async function loadEscrowRow(db: Database, hubId: string): Promise<{ escrowPubkey: string | null } | null> {
@@ -223,19 +234,22 @@ export async function subjectReadersFor(
  * hub" (D1) means the hub's roles, and only those, decide.
  */
 export function assertMayManageHubEscrow(
-  actor: { active: boolean; status?: string; hubRoles?: { hubId: string; roleIds: string[] }[] },
+  actor: { active: boolean; status?: string; hubRoles?: HubRoleAssignment[] },
   hubId: string,
   catalog: RoleCatalog,
+  /** The hub chain's catalogue version (the newest for a hub with no chain). */
+  catalogVersion: number,
 ): void {
   const state = adminStateOf({
     active: actor.active,
     status: actor.status ?? 'active',
     hubRoles: actor.hubRoles ?? [],
   })
-  if (!holdsInHub(state, hubId, HUB_ESCROW_MANAGE_PERMISSIONS, catalog)) {
+  const required = hubEscrowManagePermissions(catalogVersion)
+  if (!holdsInHub(state, hubId, required, catalog)) {
     throw new ServiceError(
       403,
-      `Managing a hub's escrow key requires ${HUB_ESCROW_MANAGE_PERMISSIONS.join(', ')} from roles in that hub`,
+      `Managing a hub's escrow key requires ${required.join(', ')} from roles in that hub`,
     )
   }
 }

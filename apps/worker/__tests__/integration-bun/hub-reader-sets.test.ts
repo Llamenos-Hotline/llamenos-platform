@@ -35,11 +35,12 @@ import { hpkeRecipientPubkey, type HpkeRecipientPubkey } from '../../lib/hpke-re
 import { assertMayManageHubEscrow, HUB_ESCROW_MANAGE_PERMISSIONS } from '../../lib/readers'
 import hubsRoutes from '../../routes/hubs'
 import type { AppEnv } from '../../types'
-import { DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, resolvePermissions, type Role } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, resolvePermissions, type Role } from '@shared/permissions'
 import { HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
 import { hubReadersResponseSchema, type ReaderPurpose } from '@protocol/schemas/hubs'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
+import { HubChainService } from '../../services/hub-chain'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -47,7 +48,8 @@ const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db)
 const settings = createSettingsDomain(db)
 const audit = new AuditService(db)
-const services = { identity, ...settings, audit }
+// hubChain: the escrow routes read the hub chain's catalogue version (#3648).
+const services = { identity, ...settings, audit, hubChain: new HubChainService(db) }
 
 const suite = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 const rand = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('')
@@ -291,14 +293,14 @@ describe('the hub escrow key (D1, A7)', () => {
     it('a hub admin of THAT hub may', async () => {
       const founder = await makePerson('esc-who')
       const hubId = await makeHub('esc-who', founder)
-      assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] }, hubId, await catalog())
+      assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] }, hubId, await catalog(), CATALOG_VERSION)
     })
 
     it('a global super-admin with no role in the hub may NOT (D1)', async () => {
       const founder = await makePerson('esc-sa')
       const hubId = await makeHub('esc-sa', founder)
       const roleCatalog = await catalog()
-      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [] }, hubId, roleCatalog))
+      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [] }, hubId, roleCatalog, CATALOG_VERSION))
       expect(err.status).toBe(403)
     })
 
@@ -307,7 +309,7 @@ describe('the hub escrow key (D1, A7)', () => {
       const hubId = await makeHub('esc-keys', founder)
       const keysOnly = await makeRole(['hubs:manage-keys'])
       const roleCatalog = await catalog()
-      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: [keysOnly] }] }, hubId, roleCatalog))
+      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: [keysOnly] }] }, hubId, roleCatalog, CATALOG_VERSION))
       expect(err.status).toBe(403)
       expect(HUB_ESCROW_MANAGE_PERMISSIONS).toEqual(expect.arrayContaining([
         'hubs:manage-keys', ...READER_PURPOSE_PERMISSIONS.admin, ...READER_PURPOSE_PERMISSIONS['call-history'],
@@ -320,7 +322,7 @@ describe('the hub escrow key (D1, A7)', () => {
       const founderB = await makePerson('esc-other-b')
       const hubB = await makeHub('esc-other-b', founderB)
       const roleCatalog = await catalog()
-      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId: hubA, roleIds: ['role-hub-admin'] }] }, hubB, roleCatalog))
+      const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId: hubA, roleIds: ['role-hub-admin'] }] }, hubB, roleCatalog, CATALOG_VERSION))
       expect(err.status).toBe(403)
     })
   })

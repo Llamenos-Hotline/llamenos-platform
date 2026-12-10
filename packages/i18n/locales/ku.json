@@ -4901,6 +4901,15 @@
       "approved": "Hate pejirandin",
       "rejected": "Redkirî",
       "failed": "Ev nehat temamkirin. Dîsa biceribîne."
+    },
+    "catalogUpgrade": {
+      "title": "Nûkirina katalogê destûran",
+      "description": "Sepan niha destûrên ku rolên vê hubê hê ji bo wan nehatine îmzekirin nas dike. Nûkirin van rolan bi tiştên di lîsteyê de dîsa îmze dike; heta ku tu piştrast nekî tiştek nayê zêdekirin.",
+      "adds": "Zêde dike: {{permissions}}",
+      "addsNothing": "Tiştek zêde nake; tenê guhertoya katalogê diguhere",
+      "confirm": "Nû bike",
+      "done": "Rol hatin nûkirin",
+      "failed": "Nûkirin temam nebû. Dîsa binêre û dîsa biceribîne."
     }
   },
   "_same_as_en": [

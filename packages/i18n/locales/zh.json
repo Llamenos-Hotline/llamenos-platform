@@ -4903,6 +4903,15 @@
       "approved": "已批准",
       "rejected": "已拒绝",
       "failed": "无法完成此操作。请重试。"
+    },
+    "catalogUpgrade": {
+      "title": "权限目录升级",
+      "description": "应用现在知道一些本中心角色尚未签署的权限。升级会按所列内容重新签署这些角色；在你确认之前不会添加任何内容。",
+      "adds": "新增：{{permissions}}",
+      "addsNothing": "不新增任何权限；仅更新目录版本",
+      "confirm": "升级",
+      "done": "角色已升级",
+      "failed": "无法完成升级。请重新查看后再试。"
     }
   },
   "_same_as_en": [

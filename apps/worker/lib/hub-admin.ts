@@ -72,7 +72,7 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import { users, roles as roleDefinitions, hubs } from '../db/schema'
-import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, expandPermissions, isInstanceLevel, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type RoleCatalog } from '@shared/permissions'
+import { DEFAULT_ROLES, HUB_ADMIN_PERMISSIONS, assignmentPermissions, expandPermissions, isInstanceLevel, permissionGranted, roleUsableIn, rolesConferHubAdmin, rolesGrantAll, type HubRoleAssignment, type RoleCatalog } from '@shared/permissions'
 import { ServiceError } from '../services/service-error'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { isRevokedSigningKey } from './revoked-signing-keys'
@@ -83,10 +83,7 @@ import type { HubChainState } from '@protocol/schemas/hub-chain'
 // function. Re-exported: this file stays the home of the invariant.
 export { HUB_ADMIN_PERMISSIONS, rolesConferHubAdmin, type RoleCatalog }
 
-export interface HubRoleAssignment {
-  hubId: string
-  roleIds: string[]
-}
+export type { HubRoleAssignment }
 
 /** The slice of a user row the invariant needs. */
 export interface AdminState {
@@ -110,11 +107,21 @@ export function adminStateOf(row: Pick<typeof users.$inferSelect, 'active' | 'st
 /** A query surface that is either the database or a transaction on it. */
 type Executor = Pick<Database, 'select' | 'execute'>
 
-/** `hubRoles` with the assignment in `hubId` replaced by `roleIds` (added if absent); every other hub is untouched */
-export function replaceHubRole(hubRoles: readonly HubRoleAssignment[], hubId: string, roleIds: readonly string[]): HubRoleAssignment[] {
+/**
+ * `hubRoles` with the assignment in `hubId` replaced by `roleIds` (added if
+ * absent), each role bounded to its entry in `catalogVersions` (#3648); every
+ * other hub is untouched.
+ */
+export function replaceHubRole(
+  hubRoles: readonly HubRoleAssignment[],
+  hubId: string,
+  roleIds: readonly string[],
+  catalogVersions: Readonly<Record<string, number>>,
+): HubRoleAssignment[] {
+  const next: HubRoleAssignment = { hubId, roleIds: [...roleIds], catalogVersions: { ...catalogVersions } }
   return hubRoles.some(hr => hr.hubId === hubId)
-    ? hubRoles.map(hr => (hr.hubId === hubId ? { ...hr, roleIds: [...roleIds] } : hr))
-    : [...hubRoles, { hubId, roleIds: [...roleIds] }]
+    ? hubRoles.map(hr => (hr.hubId === hubId ? next : hr))
+    : [...hubRoles, next]
 }
 
 // ---------------------------------------------------------------------------
@@ -179,22 +186,33 @@ export function hubGrantableRoleIds(
   catalog: RoleCatalog,
   hubId: string,
   /**
-   * The chain's own permission set for each bundle. When given, a role is cached
-   * only if the chain bundle declares every concrete permission the catalog role
-   * confers: the server resolves the cached id against ITS catalog, so a chain
-   * bundle narrower than the catalog role must not inherit the broader set.
+   * The chain's own definition of each bundle: its permission set and the
+   * catalogue version it was signed under (#3648). When given, a role is cached
+   * only if the chain bundle declares every concrete permission the catalog
+   * role confers UNDER THAT VERSION: the server resolves the cached id against
+   * ITS catalog (bounded to the same version), so a chain bundle narrower than
+   * the catalog role must not inherit the broader set — and a catalogue that
+   * grew since the bundle was signed neither strips the role nor widens it.
    */
-  chainPermissions?: ReadonlyMap<string, readonly string[]>,
+  chainBundles?: ReadonlyMap<string, ChainBundle>,
 ): string[] {
   const known = new Set(catalog.map(r => r.id))
   const defs = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
   return roleIds.filter(id => {
     const def = defs.find(r => r.id === id)
     if (def === undefined || !roleUsableIn(id, defs, hubId) || def.permissions.some(isInstanceLevel)) return false
-    if (!chainPermissions) return true
-    const declared = new Set(chainPermissions.get(id) ?? [])
-    return expandPermissions(def.permissions).every(p => declared.has(p))
+    if (!chainBundles) return true
+    const bundle = chainBundles.get(id)
+    if (!bundle) return false
+    const declared = new Set(bundle.permissions)
+    return expandPermissions(def.permissions, bundle.catalogVersion).every(p => declared.has(p))
   })
+}
+
+/** A bundle as a hub's verified chain defines it: what it declares, and under which catalogue version. */
+export interface ChainBundle {
+  permissions: readonly string[]
+  catalogVersion: number
 }
 
 function canAct(state: AdminState): boolean {
@@ -212,13 +230,19 @@ function hubsWhereGranted(state: AdminState, catalog: RoleCatalog, required: rea
 
 /** {@link hubsWhereGranted} for roles alone: whether the user can act is a separate, server-side fact. */
 function hubsWhereRolesGrant(hubRoles: readonly HubRoleAssignment[], catalog: RoleCatalog, required: readonly string[]): string[] {
-  const roleIdsByHub = new Map<string, string[]>()
-  for (const { hubId, roleIds } of hubRoles) {
+  const grantedByHub = new Map<string, Set<string>>()
+  for (const assignment of hubRoles) {
     // Same backstop as resolveHubRoleIds: another hub's role confers nothing here.
-    const usable = roleIds.filter(id => roleUsableIn(id, catalog, hubId))
-    roleIdsByHub.set(hubId, [...(roleIdsByHub.get(hubId) ?? []), ...usable])
+    const usable = { ...assignment, roleIds: assignment.roleIds.filter(id => roleUsableIn(id, catalog, assignment.hubId)) }
+    // Each role bounded to its chain bundle's catalogue version (#3648) — the
+    // same resolution resolveHubPermissions makes for the permission guards.
+    const granted = grantedByHub.get(assignment.hubId) ?? new Set<string>()
+    for (const p of assignmentPermissions(usable, catalog)) granted.add(p)
+    grantedByHub.set(assignment.hubId, granted)
   }
-  return [...roleIdsByHub].filter(([, roleIds]) => rolesGrantAll(roleIds, required, catalog)).map(([hubId]) => hubId)
+  return [...grantedByHub]
+    .filter(([, granted]) => required.every(permission => permissionGranted([...granted], permission)))
+    .map(([hubId]) => hubId)
 }
 
 /** The hubs `state` holds admin authority in. Empty for a user who is inactive or erased. */

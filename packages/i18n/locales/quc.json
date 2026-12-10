@@ -4901,6 +4901,15 @@
       "approved": "Xjikib'axik",
       "rejected": "Xtzelaj",
       "failed": "Man xk'is ta we'. Chatojtob'ej chik."
+    },
+    "catalogUpgrade": {
+      "title": "Ukʼexik ri ucholajil taqanik",
+      "description": "Ri aplikasyon wakamik retaʼm taqanik ri majaʼ kesiʼj chke ri rajawaxik re we hub riʼ. Ri ukʼexik kuxibʼ chi jumul ri rajawaxik rukʼ ri kʼo pa ri cholajil; majun kakʼam bʼik kʼa ta kakojo.",
+      "adds": "Kutzʼaqatisaj: {{permissions}}",
+      "addsNothing": "Majun kutzʼaqatisaj; xa ri ujastaq ri cholajil kakʼexik",
+      "confirm": "Kʼexa",
+      "done": "Xkʼex ri rajawaxik",
+      "failed": "Man xtzʼaqat ta ri ukʼexik. Chawilaʼ chi jumul xuqujeʼ chatij chi jumul."
     }
   },
   "_same_as_en": [

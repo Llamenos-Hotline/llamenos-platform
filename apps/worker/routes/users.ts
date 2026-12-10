@@ -207,7 +207,7 @@ users.post('/',
     const roleIds = requestedRoleIds
 
     // The creator must already hold every permission they grant (prevents privilege escalation)
-    const denied = checkRoleGrant(c, roleIds)
+    const denied = await checkRoleGrant(c, roleIds)
     if (denied) return c.json({ error: denied.error }, denied.status)
 
     const result = await services.identity.createUser({
@@ -262,7 +262,7 @@ users.patch('/:targetPubkey',
     }
     // The editor must already hold every permission they grant (prevents privilege escalation)
     if (body.roles) {
-      const denied = checkRoleGrant(c, body.roles)
+      const denied = await checkRoleGrant(c, body.roles)
       if (denied) return c.json({ error: denied.error }, denied.status)
     }
     // A super-admin is a member of every hub, so any hub's mount can name them —

@@ -5,6 +5,7 @@ import type { AppEnv } from '@worker/types'
 import hubRoutes from '@worker/routes/hubs'
 import { HubNotFoundError, ServiceError } from '@worker/services/service-error'
 import { SealedRecordingDeleteError } from '@worker/services/call-recordings'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 
 
 // ---------------------------------------------------------------------------
@@ -647,13 +648,31 @@ describe('hubs routes', () => {
 
   describe('GET /hubs/:hubId/bundles', () => {
     it('names each hub-grantable bundle with its concrete permissions, never one with instance authority', async () => {
-      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1' })
+      const catalogVersion = vi.fn().mockResolvedValue(1)
+      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1', serviceMock: { hubChain: { catalogVersion } } })
       const res = await app.request('/hubs/hub-1/bundles')
       expect(res.status).toBe(200)
-      const { bundles } = await res.json() as { bundles: Array<{ bundle: string; permissions: string[] }> }
+      const body = await res.json() as { bundles: Array<{ bundle: string; permissions: string[] }>; catalogVersion: number }
+      const { bundles } = body
       expect(bundles.map(b => b.bundle)).toContain('role-volunteer')
       expect(bundles.map(b => b.bundle)).not.toContain('role-super-admin')
       for (const b of bundles) expect(b.permissions.some(p => p.includes('*'))).toBe(false)
+      // Expanded at the version the hub's chain is at (#3648).
+      expect(catalogVersion).toHaveBeenCalledWith('hub-1')
+      expect(body.catalogVersion).toBe(1)
+      const volunteer = DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions
+      expect(bundles.find(b => b.bundle === 'role-volunteer')!.permissions).toEqual(expandPermissions(volunteer, 1))
+    })
+
+    it('expands at a requested catalogue version without reading the chain, and refuses one newer than the server knows (#3648)', async () => {
+      const catalogVersion = vi.fn().mockResolvedValue(1)
+      const { app } = createTestApp({ permissions: ['calls:answer'], hubId: 'hub-1', serviceMock: { hubChain: { catalogVersion } } })
+      const asked = await app.request(`/hubs/hub-1/bundles?catalogVersion=${CATALOG_VERSION}`)
+      expect(asked.status).toBe(200)
+      expect((await asked.json() as { catalogVersion: number }).catalogVersion).toBe(CATALOG_VERSION)
+      expect(catalogVersion).not.toHaveBeenCalled()
+      const tooNew = await app.request(`/hubs/hub-1/bundles?catalogVersion=${CATALOG_VERSION + 1}`)
+      expect(tooNew.status).toBe(400)
     })
   })
 

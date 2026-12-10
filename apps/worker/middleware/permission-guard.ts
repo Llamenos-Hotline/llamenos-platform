@@ -1,6 +1,6 @@
 import { createMiddleware } from 'hono/factory'
 import type { AppEnv } from '../types'
-import { permissionGranted, resolveHubRoleIds } from '@shared/permissions'
+import { CATALOG_VERSION, boundedShortfall, permissionGranted, resolveHubRoleIds } from '@shared/permissions'
 import type { EntityTypeDefinition } from '@protocol/schemas/entity-schema'
 import { createLogger } from '../lib/logger'
 
@@ -67,7 +67,8 @@ export function checkPermission(permissions: string[], required: string): boolea
  * If the entity type has accessRoles (for reads) or editRoles (for writes)
  * defined and non-empty, the user's role slugs must include at least one
  * matching role. If the lists are empty/undefined, access falls back to
- * the generic cases:* permission checks.
+ * the generic permission checks. Holding the whole `cases` domain (asked
+ * through `boundedShortfall`, never as a literal wildcard) passes either list.
  *
  * Expects entityTypeId from either a route param or query string.
  * On success, stores the resolved EntityTypeDefinition in context as 'entityType'.
@@ -86,36 +87,30 @@ export function requireEntityTypeAccess(action: 'read' | 'write') {
       return c.json({ error: 'Entity type not found' }, 404)
     }
 
-    const permissions = c.get('permissions')
-    const user = c.get('user')
-    // Resolve role slugs from the roles that carry authority in this request:
-    // the hub's assignment inside a hub (#1037), global roles otherwise.
-    const allRoles = c.get('allRoles')
+    const restricted = action === 'read' ? entityType.accessRoles : entityType.editRoles
+    if (!restricted || restricted.length === 0) return next()
+
+    // Whoever holds the whole `cases` domain passes entity-type restrictions.
+    // Asked through the bounded expansion (#3648), at the hub's catalogue
+    // version: the caller's authority was resolved through it too, so a hub
+    // admin whose role is bounded to an older version (holding the domain's
+    // ids, not the literal wildcard) gets the answer their grant gives.
     const hubId = c.get('hubId')
+    const version = hubId ? await services.hubChain.catalogVersion(hubId) : CATALOG_VERSION
+    if (boundedShortfall(c.get('permissions'), ['cases:*'], version).length === 0) return next()
+
+    // Otherwise by role slug, from the roles that carry authority in this
+    // request: the hub's assignment inside a hub (#1037), global roles otherwise.
+    const user = c.get('user')
+    const allRoles = c.get('allRoles')
     const roleIds = hubId
       ? resolveHubRoleIds(user.roles, user.hubRoles ?? [], allRoles, hubId)
       : user.roles
     const userRoleSlugs = roleIds
       .map(roleId => allRoles.find(r => r.id === roleId)?.slug)
       .filter((s): s is string => !!s)
-
-    // Admins with wildcard or cases:* bypass entity type restrictions
-    if (permissionGranted(permissions, 'cases:*') || permissionGranted(permissions, '*')) {
-      return next()
-    }
-
-    if (action === 'read') {
-      if (entityType.accessRoles && entityType.accessRoles.length > 0) {
-        if (!userRoleSlugs.some(slug => entityType.accessRoles!.includes(slug))) {
-          return c.json({ error: 'No access to this entity type' }, 403)
-        }
-      }
-    } else {
-      if (entityType.editRoles && entityType.editRoles.length > 0) {
-        if (!userRoleSlugs.some(slug => entityType.editRoles!.includes(slug))) {
-          return c.json({ error: 'Cannot edit this entity type' }, 403)
-        }
-      }
+    if (!userRoleSlugs.some(slug => restricted.includes(slug))) {
+      return c.json({ error: action === 'read' ? 'No access to this entity type' : 'Cannot edit this entity type' }, 403)
     }
 
     await next()

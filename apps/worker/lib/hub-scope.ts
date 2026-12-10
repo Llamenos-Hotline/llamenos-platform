@@ -11,7 +11,7 @@ import { createMiddleware } from 'hono/factory'
 import type { AppEnv } from '../types'
 import type { Services } from '../services'
 import { ServiceError, serviceErrorBody } from '../services/service-error'
-import { findRole, hasAnyHubAccess, hasHubPermission, isSuperAdmin, permissionGranted, resolveHubPermissions, resolvePermissions, roleUsableIn, type Role } from '@shared/permissions'
+import { CATALOG_VERSION, boundedShortfall, findRole, hasAnyHubAccess, hasHubPermission, isSuperAdmin, permissionGranted, resolveHubPermissions, resolvePermissions, roleUsableIn, type Role } from '@shared/permissions'
 
 export type TargetHub =
   | { ok: true; hubId: string | undefined }
@@ -60,29 +60,38 @@ export function resolveTargetHub(
  * hub that is their hub-resolved set, so a hub admin can never mint a
  * super-admin or a role broader than their own.
  *
+ * The granted role's permissions are expanded through the same bounded
+ * expansion the caller's own authority was resolved with (`boundedShortfall`,
+ * #3648), at the hub's catalogue version (the newest outside a hub): a hub
+ * admin whose role is bounded to an older version holds the domain's ids
+ * rather than a literal `domain:*`, and is asked for exactly those — never for
+ * a wildcard their bounded grant cannot spell.
+ *
  * Returns `null` when the grant is allowed, otherwise the error response body
  * and status.
  */
-export function checkRoleGrant(
+export async function checkRoleGrant(
   c: Context<AppEnv>,
   roleIds: readonly string[],
-): { status: 400 | 403; error: string } | null {
+): Promise<{ status: 400 | 403; error: string } | null> {
   const allRoles: Role[] = c.get('allRoles')
   // Scope before authority, so a super-admin's `*` does not skip it: a role a
   // hub owns is granted only inside that hub, never in another and never as a
   // global role that would follow the user everywhere (#2780).
-  const scopeDenied = checkRoleScope(allRoles, roleIds, (c.get('hubId') as string | undefined) ?? null)
+  const hubId = (c.get('hubId') as string | undefined) ?? null
+  const scopeDenied = checkRoleScope(allRoles, roleIds, hubId)
   if (scopeDenied) return scopeDenied
   const callerPermissions = c.get('permissions')
   if (permissionGranted(callerPermissions, '*')) return null
+  if (roleIds.length === 0) return null
+  const version = hubId ? await c.get('services').hubChain.catalogVersion(hubId) : CATALOG_VERSION
   for (const roleId of roleIds) {
     const role = findRole(roleId, allRoles)
     if (!role) return { status: 400, error: `Unknown role: ${roleId}` }
-    for (const perm of resolvePermissions([roleId], allRoles)) {
-      if (!permissionGranted(callerPermissions, perm)) {
-        // By id: a custom role's name is sealed and never in an error body.
-        return { status: 403, error: `Cannot grant role '${role.name ?? role.id}' — you lack permission '${perm}'` }
-      }
+    const [missing] = boundedShortfall(callerPermissions, resolvePermissions([roleId], allRoles), version)
+    if (missing !== undefined) {
+      // By id: a custom role's name is sealed and never in an error body.
+      return { status: 403, error: `Cannot grant role '${role.name ?? role.id}' — you lack permission '${missing}'` }
     }
   }
   return null

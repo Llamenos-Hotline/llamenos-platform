@@ -31,8 +31,14 @@ export async function getHubFounding() {
 }
 
 /** The bundles a role link in `hubId` may name, with the permissions a bundle policy must declare. */
-export async function getHubBundles(hubId: string) {
-  return request<HubFoundingResponse>(`/hubs/${encodeURIComponent(hubId)}/bundles`)
+/**
+ * The bundles a role link in `hubId` may name, expanded at the hub chain's
+ * catalogue version — or at `catalogVersion`, to re-sign them under a newer
+ * catalogue the device is adopting (#3648).
+ */
+export async function getHubBundles(hubId: string, catalogVersion?: number) {
+  const query = catalogVersion === undefined ? '' : `?catalogVersion=${catalogVersion}`
+  return request<HubFoundingResponse>(`/hubs/${encodeURIComponent(hubId)}/bundles${query}`)
 }
 
 // --- Pending members (#3133) ---

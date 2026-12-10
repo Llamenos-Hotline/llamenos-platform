@@ -46,7 +46,7 @@ vi.mock('./api', () => ({
   }),
   createHub: vi.fn(),
   getHubFounding: vi.fn(),
-  getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles })),
+  getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles, catalogVersion: 1 })),
   getPendingHubChainPage: vi.fn(),
   createInvite: vi.fn(async (body: unknown) => { mocks.invitesCreated.push(body); return { invite: { code: (body as { code: string }).code } } }),
   getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
@@ -80,7 +80,7 @@ vi.mock('./platform', async importOriginal => ({
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
-const { assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { assertHubSealable, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
@@ -315,19 +315,30 @@ describe('role writes are signed links built from intent (#3133)', () => {
   const chainAt = (hub: string, seq: number, signerPerms: string[], memberBundles: string[], defined: string[]) => {
     const page = { links: [link(hub, 1)], head: null, hasMore: false }
     mocks.pages = [page, page, page, page]
-    // The chain the crate verifies grows by every link appended.
-    mocks.verify.mockImplementation(() => ({
-      ...verified(hub, seq + mocks.appended.length),
-      state: {
-        bootstrap: 0,
-        founder: SIGNER,
-        bundles: defined.map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
-        members: [
-          { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
-          ...(memberBundles.length ? [{ user: MEMBER, bundles: memberBundles, permissions: [] }] : []),
-        ],
-      },
-    }))
+    // The chain the crate verifies grows by every link appended, and its state
+    // is what those links make it: appendIntents re-verifies after writing and
+    // succeeds only once the chain holds what it was asked to write.
+    mocks.verify.mockImplementation(() => {
+      const bundles = new Set(defined)
+      const held = new Set(memberBundles)
+      for (const { intent } of mocks.appended as { intent: { type: string; bundle: string; user?: string } }[]) {
+        if (intent.type === 'bundlePolicy') bundles.add(intent.bundle)
+        if (intent.type === 'roleGrant' && intent.user === MEMBER) held.add(intent.bundle)
+        if (intent.type === 'roleRevoke' && intent.user === MEMBER) held.delete(intent.bundle)
+      }
+      return {
+        ...verified(hub, seq + mocks.appended.length),
+        state: {
+          bootstrap: 0,
+          founder: SIGNER,
+          bundles: [...bundles].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+          members: [
+            { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
+            ...(held.size ? [{ user: MEMBER, bundles: [...held], permissions: [] }] : []),
+          ],
+        },
+      }
+    })
   }
   const intents = () => (mocks.appended as { intent: unknown }[]).map(l => l.intent)
 
@@ -345,8 +356,8 @@ describe('role writes are signed links built from intent (#3133)', () => {
 
   it('defines an undefined bundle first, with the permissions the client ships for a default role', async () => {
     const hub = newHub()
-    const { DEFAULT_ROLES, expandPermissions } = await import('@shared/permissions')
-    const volunteer = expandPermissions(DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions)
+    const { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } = await import('@shared/permissions')
+    const volunteer = expandPermissions(DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions, CATALOG_VERSION)
     mocks.bundles = [{ bundle: 'role-volunteer', permissions: volunteer }]
     chainAt(hub, 2, ['hubs:manage-members', ...volunteer], [], [])
     await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
@@ -378,6 +389,22 @@ describe('role writes are signed links built from intent (#3133)', () => {
     mocks.appendFails = [new ApiError(409, '{"code":"chain_head_moved"}')]
     await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
     expect(intents()).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+  })
+
+  it('a write is reported done only once the verified chain holds it; one that never shows up fails, naming what is left', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], [], ['role-volunteer'])
+    // The crate keeps verifying a chain without the grant, however often it lands.
+    mocks.verify.mockImplementation(() => ({
+      ...verified(hub, 4 + mocks.appended.length),
+      state: { bootstrap: 0, founder: SIGNER, bundles: [{ bundle: 'role-volunteer', permissions: [], permsHash: H(1) }], members: [{ user: SIGNER, bundles: ['role-hub-admin'], permissions: ['hubs:manage-members'] }] },
+    }))
+    mocks.pages = Array.from({ length: 8 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
+    const err = await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(HubChainWriteIncompleteError)
+    expect((err as InstanceType<typeof HubChainWriteIncompleteError>).remaining).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+    // Bounded: it wrote three times, then stopped and said so.
+    expect(intents()).toHaveLength(3)
   })
 
   it('a chain_last_admin refusal (409) is not retried: re-signing the same intent cannot succeed', async () => {
