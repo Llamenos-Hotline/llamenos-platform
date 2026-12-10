@@ -45,6 +45,9 @@ enum KeychainKey {
     /// `{hubId: {seq, hash}}`: the hub-chain head this device last verified per hub
     /// (#2963). A served chain that does not contain it is a fork; sealing stops.
     static let hubChainAnchors = "hub-chain-anchors"
+    /// Prefix of `hub-chain-held:<hubId>`: the links of the hub's chain this device
+    /// last verified, from genesis (#3717). Proves a restored server merely behind.
+    static let hubChainHeldPrefix = "hub-chain-held:"
 }
 
 // MARK: - KeychainService
