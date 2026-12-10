@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 407 |
-| N/A | 230 |
+| BOUND | 411 |
+| N/A | 232 |
 | UNRESOLVED | 157 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **398**
+Client functions analyzed: **401**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -317,14 +317,17 @@ Server mount targets that could not be statically resolved: **0**
 | `getReportMessages` | src/client/lib/api/reports.ts:32 | GET | `/reports/:param/messages` | N/A | BOUND |  |
 | `sendReportMessage` | src/client/lib/api/reports.ts:39 | POST | `/reports/:param/messages` | BOUND | BOUND |  |
 | `assignReport` | src/client/lib/api/reports.ts:46 | POST | `/reports/:param/assign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `updateReport` | src/client/lib/api/reports.ts:53 | PATCH | `/reports/:param` | BOUND | BOUND |  |
-| `getReportCategories` | src/client/lib/api/reports.ts:60 | GET | `/reports/categories` | N/A | BOUND |  |
-| `getReportTypes` | src/client/lib/api/reports.ts:66 | GET | `/reports/types` | N/A | BOUND |  |
-| `getReportTypesAdmin` | src/client/lib/api/reports.ts:72 | GET | `/settings/report-types` | N/A | BOUND |  |
-| `createReportType` | src/client/lib/api/reports.ts:76 | POST | `/settings/report-types` | BOUND | BOUND |  |
-| `updateReportType` | src/client/lib/api/reports.ts:83 | PATCH | `/settings/report-types/:param` | BOUND | BOUND |  |
-| `archiveReportType` | src/client/lib/api/reports.ts:91 | DELETE | `/settings/report-types/:param` | N/A | BOUND |  |
-| `getReportFiles` | src/client/lib/api/reports.ts:98 | GET | `/reports/:param/files` | N/A | BOUND |  |
+| `listReportsInHub` | src/client/lib/api/reports.ts:57 | GET | `/reports` | N/A | BOUND |  |
+| `getReportAssigneeEnvelopeGaps` | src/client/lib/api/reports.ts:63 | GET | `/reports/:param/assignee-envelopes` | N/A | BOUND |  |
+| `addReportAssigneeEnvelopes` | src/client/lib/api/reports.ts:68 | POST | `/reports/:param/assignee-envelopes` | BOUND | BOUND |  |
+| `updateReport` | src/client/lib/api/reports.ts:75 | PATCH | `/reports/:param` | BOUND | BOUND |  |
+| `getReportCategories` | src/client/lib/api/reports.ts:82 | GET | `/reports/categories` | N/A | BOUND |  |
+| `getReportTypes` | src/client/lib/api/reports.ts:88 | GET | `/reports/types` | N/A | BOUND |  |
+| `getReportTypesAdmin` | src/client/lib/api/reports.ts:94 | GET | `/settings/report-types` | N/A | BOUND |  |
+| `createReportType` | src/client/lib/api/reports.ts:98 | POST | `/settings/report-types` | BOUND | BOUND |  |
+| `updateReportType` | src/client/lib/api/reports.ts:105 | PATCH | `/settings/report-types/:param` | BOUND | BOUND |  |
+| `archiveReportType` | src/client/lib/api/reports.ts:113 | DELETE | `/settings/report-types/:param` | N/A | BOUND |  |
+| `getReportFiles` | src/client/lib/api/reports.ts:120 | GET | `/reports/:param/files` | N/A | BOUND |  |
 | `listRingGroups` | src/client/lib/api/ring-groups.ts:7 | GET | `/ring-groups` | N/A | BOUND |  |
 | `getRingGroup` | src/client/lib/api/ring-groups.ts:11 | GET | `/ring-groups/:param` | N/A | BOUND |  |
 | `createRingGroup` | src/client/lib/api/ring-groups.ts:15 | POST | `/ring-groups` | BOUND | BOUND |  |

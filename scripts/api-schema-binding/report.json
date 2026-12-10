@@ -5172,9 +5172,63 @@
       "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
     },
     {
+      "functionName": "listReportsInHub",
+      "file": "src/client/lib/api/reports.ts",
+      "line": 57,
+      "method": "GET",
+      "pathPattern": "/reports",
+      "serverPath": "/api/hubs/:hubId/reports",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "ReportListResponse",
+        "schemaIdent": "reportListResponseSchema",
+        "schemaTypeAlias": "ReportListResponse"
+      }
+    },
+    {
+      "functionName": "getReportAssigneeEnvelopeGaps",
+      "file": "src/client/lib/api/reports.ts",
+      "line": 63,
+      "method": "GET",
+      "pathPattern": "/reports/:param/assignee-envelopes",
+      "serverPath": "/api/hubs/:hubId/reports/:id/assignee-envelopes",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "AssigneeEnvelopeGapsResponse",
+        "schemaIdent": "assigneeEnvelopeGapsResponseSchema",
+        "schemaTypeAlias": "AssigneeEnvelopeGapsResponse"
+      }
+    },
+    {
+      "functionName": "addReportAssigneeEnvelopes",
+      "file": "src/client/lib/api/reports.ts",
+      "line": 68,
+      "method": "POST",
+      "pathPattern": "/reports/:param/assignee-envelopes",
+      "serverPath": "/api/hubs/:hubId/reports/:id/assignee-envelopes",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "AddAssigneeEnvelopesBody",
+        "schemaIdent": "addAssigneeEnvelopesBodySchema",
+        "schemaTypeAlias": "AddAssigneeEnvelopesBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "AddAssigneeEnvelopesResponse",
+        "schemaIdent": "addAssigneeEnvelopesResponseSchema",
+        "schemaTypeAlias": "AddAssigneeEnvelopesResponse"
+      }
+    },
+    {
       "functionName": "updateReport",
       "file": "src/client/lib/api/reports.ts",
-      "line": 53,
+      "line": 75,
       "method": "PATCH",
       "pathPattern": "/reports/:param",
       "serverPath": "/api/hubs/:hubId/reports/:id",
@@ -5194,7 +5248,7 @@
     {
       "functionName": "getReportCategories",
       "file": "src/client/lib/api/reports.ts",
-      "line": 60,
+      "line": 82,
       "method": "GET",
       "pathPattern": "/reports/categories",
       "serverPath": "/api/hubs/:hubId/reports/categories",
@@ -5211,7 +5265,7 @@
     {
       "functionName": "getReportTypes",
       "file": "src/client/lib/api/reports.ts",
-      "line": 66,
+      "line": 88,
       "method": "GET",
       "pathPattern": "/reports/types",
       "serverPath": "/api/hubs/:hubId/reports/types",
@@ -5228,7 +5282,7 @@
     {
       "functionName": "getReportTypesAdmin",
       "file": "src/client/lib/api/reports.ts",
-      "line": 72,
+      "line": 94,
       "method": "GET",
       "pathPattern": "/settings/report-types",
       "serverPath": "/api/settings/report-types",
@@ -5245,7 +5299,7 @@
     {
       "functionName": "createReportType",
       "file": "src/client/lib/api/reports.ts",
-      "line": 76,
+      "line": 98,
       "method": "POST",
       "pathPattern": "/settings/report-types",
       "serverPath": "/api/settings/report-types",
@@ -5265,7 +5319,7 @@
     {
       "functionName": "updateReportType",
       "file": "src/client/lib/api/reports.ts",
-      "line": 83,
+      "line": 105,
       "method": "PATCH",
       "pathPattern": "/settings/report-types/:param",
       "serverPath": "/api/settings/report-types/:id",
@@ -5285,7 +5339,7 @@
     {
       "functionName": "archiveReportType",
       "file": "src/client/lib/api/reports.ts",
-      "line": 91,
+      "line": 113,
       "method": "DELETE",
       "pathPattern": "/settings/report-types/:param",
       "serverPath": "/api/settings/report-types/:id",
@@ -5302,7 +5356,7 @@
     {
       "functionName": "getReportFiles",
       "file": "src/client/lib/api/reports.ts",
-      "line": 98,
+      "line": 120,
       "method": "GET",
       "pathPattern": "/reports/:param/files",
       "serverPath": "/api/hubs/:hubId/reports/:id/files",
