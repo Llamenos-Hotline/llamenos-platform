@@ -508,45 +508,98 @@ class HubChainService @Inject constructor(
      *
      * A revoke re-keys in the same action ([rotateAfterRemovalNow]): removing someone
      * IS the authorisation to rotate what they could hold. A grant rotates nothing —
-     * a new member is granted the existing epochs, history included (#2961 Model 5).
+     * a new member is granted the existing epochs, history included (#2961 Model 5) —
+     * except a group whose current epoch is memberless: the grant that gives it its
+     * first member makes it rotation pending, and this device, which signed that grant
+     * and so is online now, rotates it in the same hold ([rotateForFirstMemberNow]).
      */
     override suspend fun setMemberBundles(hubId: String, user: String, bundleIds: List<String>): Int {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
         return serialised(hubId) {
             var revoked = false
+            var granted = false
             appendIntentsNow(hubId, signer) { verified ->
                 val held = verified.state.members.firstOrNull { it.user == user }?.bundles?.toSet() ?: emptySet()
                 val wanted = bundleIds.toSet()
+                val grants = (wanted - held).sorted().map { b -> buildJsonObject { put("type", "roleGrant"); put("user", user); put("bundle", b) } }
                 val revokes = (held - wanted).sorted().map { b -> buildJsonObject { put("type", "roleRevoke"); put("user", user); put("bundle", b) } }
                 revoked = revokes.isNotEmpty()
-                missingBundlePolicies(hubId, signer, verified.state, bundleIds) +
-                    (wanted - held).sorted().map { b -> buildJsonObject { put("type", "roleGrant"); put("user", user); put("bundle", b) } } +
-                    revokes
+                granted = grants.isNotEmpty()
+                missingBundlePolicies(hubId, signer, verified.state, bundleIds) + grants + revokes
             }
-            if (revoked) rotateAfterRemovalNow(hubId, signer, user) else 0
+            when {
+                revoked -> rotateAfterRemovalNow(hubId, signer, user)
+                granted -> rotateForFirstMemberNow(hubId, signer, user)
+                else -> 0
+            }
+        }
+    }
+
+    /**
+     * Sign [member] into the hub: append the `role_grant`s [intents] decides
+     * ([appendIntents]), then, in the same hold of the hub's queue, rotate every group
+     * those grants gave its first member ([rotateForFirstMemberNow]). The pending-member
+     * paths ([AdminJobRunner]'s `sign-pending-members` and an admin's approval) sign
+     * through here, as [setMemberBundles] does for a role change. Throws only if the
+     * grants do not land; the rotation stays pending for `maintain-groups` if it cannot.
+     */
+    suspend fun signMemberIn(hubId: String, member: String, intents: suspend (HubChainVerified) -> List<JsonObject>): HubChainVerified {
+        val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
+        return serialised(hubId) {
+            var granted = false
+            val signedIn = appendIntentsNow(hubId, signer) { current ->
+                intents(current).also { wanted ->
+                    granted = wanted.any { it["type"]?.jsonPrimitive?.content == "roleGrant" && it["user"]?.jsonPrimitive?.content == member }
+                }
+            }
+            if (granted) {
+                rotateForFirstMemberNow(hubId, signer, member)
+                _verified.value[hubId] ?: signedIn
+            } else {
+                signedIn
+            }
         }
     }
 
     /**
      * The second half of a removal, inside the same hold of the hub's queue: a
-     * `removal` epoch for every group [removed] could still hold, each appended with
-     * its grants (#3247), then whatever grants of them one append could not carry.
-     *
-     * A refused rotation or grant upload does not undo the removal. The result counts
-     * every group whose re-key did not finish: still rotation pending, or with grants
-     * awaiting upload (kept in [GroupKeysService]'s durable outbox). Every admin
-     * device's `maintain-groups` job and every member device's `grant-pending-epochs`
-     * job ([AdminJobRunner]) finish them.
+     * `removal` epoch for every group [removed] could still hold, and for every
+     * memberless group a grant in the same change made them the first member of
+     * ([rotatePendingNow]).
      */
-    private suspend fun rotateAfterRemovalNow(hubId: String, signer: String, removed: String): Int {
+    private suspend fun rotateAfterRemovalNow(hubId: String, signer: String, removed: String): Int =
+        rotatePendingNow(hubId, signer, "removal") { it.awaitsAdminAfterRemovalOf(removed) || it.awaitsAdminForFirstMember(removed) }
+
+    /**
+     * The second half of a grant, inside the same hold of the hub's queue: rotate every
+     * group whose memberless epoch the grant gave [member] as its first member (#2961
+     * ruling on empty groups). The rotation is what grants them: nothing was sealed to
+     * the memberless epoch. The device that signed the grant is online at that moment,
+     * so it runs the rotation now; `maintain-groups` is the backstop if it cannot.
+     */
+    private suspend fun rotateForFirstMemberNow(hubId: String, signer: String, member: String): Int =
+        rotatePendingNow(hubId, signer, "grant") { it.awaitsAdminForFirstMember(member) }
+
+    /**
+     * Inside the same hold of the hub's queue, an epoch for every rotation-pending group
+     * [due] accepts, each appended with its grants (#3247), then whatever grants of them
+     * one append could not carry.
+     *
+     * A refused rotation or grant upload does not undo the role change ([cause]). The
+     * result counts every group whose re-key did not finish: still rotation pending, or
+     * with grants awaiting upload (kept in [GroupKeysService]'s durable outbox). Every
+     * admin device's `maintain-groups` job and every member device's
+     * `grant-pending-epochs` job ([AdminJobRunner]) finish them.
+     */
+    private suspend fun rotatePendingNow(hubId: String, signer: String, cause: String, due: (GroupKeysService.RotationPending) -> Boolean): Int {
         try {
             appendKeyringLinksNow(hubId, signer) { verified, head ->
-                if (managesRoles(verified.state, signer)) groupKeys.nextRemovalEpochLink(hubId, head) { it.awaitsAdminAfterRemovalOf(removed) } else null
+                if (managesRoles(verified.state, signer)) groupKeys.nextRemovalEpochLink(hubId, head, due) else null
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("HubChainService", "hub $hubId: the removal stands; a key rotation is pending: ${e.message}")
+            android.util.Log.w("HubChainService", "hub $hubId: the $cause stands; a key rotation is pending: ${e.message}")
         }
         try {
             groupKeys.grantPendingEpochs(hubId)
@@ -557,7 +610,7 @@ class HubChainService @Inject constructor(
             // their groups, and the grant-pending-epochs job retries them.
             android.util.Log.w("HubChainService", "hub $hubId: some grants of the new epochs are not yet stored: ${e.message}")
         }
-        val rotations = groupKeys.rotationPending(hubId).filter { it.awaitsAdminAfterRemovalOf(removed) }.map { it.group }
+        val rotations = groupKeys.rotationPending(hubId).filter(due).map { it.group }
         val ungranted = groupKeys.awaitingGrants.value[hubId].orEmpty()
         return (rotations + ungranted).toSet().size
     }

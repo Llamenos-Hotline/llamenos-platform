@@ -184,7 +184,7 @@ class AdminJobRunner @Inject constructor(
                 is Decision.Approval -> d.bundles
             }
             if (bundles != approved.toSortedSet().toList()) throw ApprovalChangedException()
-            hubChain.appendIntents(hubId) { current -> grants(hubChain, current.state, signer, pubkey, bundles) }
+            hubChain.signMemberIn(hubId, pubkey) { current -> grants(hubChain, current.state, signer, pubkey, bundles) }
         }
 
         /** Whether [signer] holds a role grant in the verified [state]: a member of the hub. */
@@ -242,12 +242,13 @@ class AdminJobRunner @Inject constructor(
         }
 
         /**
-         * Rotate every group a departed member or a replaced escrow key can still read
-         * (#2961 Models 3 and 7, A3): a `removal` epoch each, built and signed by the
-         * crate's keyring. The backstop of desktop's `maintain-groups`: a removal rotates
-         * in the removing admin's own action ([HubChainService.setMemberBundles]), and
-         * this catches what that missed — a refused append, an erasure, an escrow change,
-         * a removal made on another device. [GRANT_PENDING_EPOCHS] then hands it out.
+         * Rotate every group a departed member or a replaced escrow key can still read,
+         * or a memberless group has since been given a first member (#2961 Models 3 and
+         * 7, A3): a `removal` epoch each, built and signed by the crate's keyring. The
+         * backstop of desktop's `maintain-groups`: a removal or a first member's grant
+         * rotates in the signing admin's own action ([HubChainService.setMemberBundles],
+         * [HubChainService.signMemberIn]), and this catches what that missed — a refused
+         * append, an erasure, an escrow change, a change made on another device. [GRANT_PENDING_EPOCHS] then hands it out.
          */
         val MAINTAIN_GROUPS = Job(
             id = "maintain-groups",
@@ -288,7 +289,8 @@ class AdminJobRunner @Inject constructor(
         /**
          * The first job: sign pending members in — a `role_grant` per bundle a
          * verified inviter record names, only when every one is [autoGrantable].
-         * Anything else stays pending for [approve] or a rejection.
+         * Anything else stays pending for [approve] or a rejection. A group the grants
+         * give its first member is rotated in the same hold ([HubChainService.signMemberIn]).
          */
         val SIGN_PENDING_MEMBERS = Job(
             id = "sign-pending-members",
@@ -296,7 +298,7 @@ class AdminJobRunner @Inject constructor(
             run = { hubChain, apiService, hubId, signer, state ->
                 for (item in review(hubChain, apiService, hubId, signer, state)) {
                     val decision = item.decision as? Decision.Unattended ?: continue
-                    hubChain.appendIntents(hubId) { current -> grants(hubChain, current.state, signer, item.member.pubkey, decision.bundles) }
+                    hubChain.signMemberIn(hubId, item.member.pubkey) { current -> grants(hubChain, current.state, signer, item.member.pubkey, decision.bundles) }
                 }
             },
         )

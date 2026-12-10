@@ -82,14 +82,25 @@ class GroupKeysService @Inject constructor(
     /**
      * A group whose current epoch someone who could hold it is no longer entitled
      * to (the crate's `rotationPending`). [departed] names them by user key.
+     * [firstMembers] names the members a memberless epoch has since been given:
+     * the rotation is what grants them (#2961 ruling on empty groups).
      */
     @Serializable
-    data class RotationPending(val group: String, val kind: String, val subject: String = "", val departed: List<String>) {
+    data class RotationPending(
+        val group: String,
+        val kind: String,
+        val subject: String = "",
+        val departed: List<String>,
+        val firstMembers: List<String> = emptyList(),
+    ) {
         /** An admin's to rotate: any group but a user group, which only its subject signs. */
         val awaitsAdmin: Boolean get() = kind != "user"
 
         /** An admin's to rotate because [user] was removed. */
         fun awaitsAdminAfterRemovalOf(user: String): Boolean = awaitsAdmin && user in departed
+
+        /** An admin's to rotate because a grant made [user] its first member. */
+        fun awaitsAdminForFirstMember(user: String): Boolean = awaitsAdmin && user in firstMembers
     }
 
     @Serializable
@@ -288,6 +299,8 @@ class GroupKeysService @Inject constructor(
     /**
      * The next `removal` epoch this device signs among the pending groups [due]
      * accepts, or null once none is left (#2961). A user group is left to its subject.
+     * A group pending because a grant gave its memberless epoch a first member
+     * ([RotationPending.firstMembers]) is rotated here too, under the same reason.
      */
     suspend fun nextRemovalEpochLink(
         hubId: String,
@@ -295,6 +308,11 @@ class GroupKeysService @Inject constructor(
         due: (RotationPending) -> Boolean = { true },
     ): JsonElement? {
         val first = rotationPending(hubId).firstOrNull { it.awaitsAdmin && due(it) } ?: return null
+        // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
+        // signed with reason `removal`, so the audit trail records a join as a
+        // removal. #3725 adds a first-member reason and has the crate check that the
+        // reason matches the cause the chain derives. It must land before real data:
+        // signed chains cannot be re-signed afterwards.
         return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, "removal")
     }
 

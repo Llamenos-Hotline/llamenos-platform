@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -45,7 +47,16 @@ class HubChainRemovalRotationTest {
     private val signer = "a".repeat(64)
     private val member = "b".repeat(64)
 
-    private data class Stale(val group: String, val departed: List<String>, val kind: String = "purpose", val subject: String = group)
+    private data class Stale(
+        val group: String,
+        val departed: List<String>,
+        val kind: String = "purpose",
+        val subject: String = group,
+        val firstMembers: List<String> = emptyList(),
+    )
+
+    /** The users a landed `roleGrant` named, in order. */
+    private val grantedUsers = mutableListOf<String>()
 
     private var stale = listOf<Stale>()
     private var memberBundles = listOf<String>()
@@ -147,8 +158,12 @@ class HubChainRemovalRotationTest {
                 }
                 "heldEpochs" -> """{"held":${array(heldGroups.filter { it in landed() }.map { """{"group":"$it","epoch":2}""" })}}"""
                 "rotationPending" -> {
-                    val pending = stale.filter { it.group !in landed() }
-                        .map { """{"group":"${it.group}","kind":"${it.kind}","subject":"${it.subject}","epoch":1,"departed":${strings(it.departed)}}""" }
+                    // As the crate derives it from the chain: a memberless group is pending
+                    // for its first members only once a grant to one of them has landed.
+                    val pending = stale.filter { it.group !in landed() && (it.departed.isNotEmpty() || it.firstMembers.any { u -> u in grantedUsers }) }
+                        .map {
+                            """{"group":"${it.group}","kind":"${it.kind}","subject":"${it.subject}","epoch":1,"departed":${strings(it.departed)},"firstMembers":${strings(it.firstMembers)}}"""
+                        }
                     """{"pending":${array(pending)}}"""
                 }
                 "rotateGroup" -> {
@@ -176,6 +191,7 @@ class HubChainRemovalRotationTest {
                     val body = parse(call.body)
                     val link = body.getValue("link").jsonObject
                     appended += link["intent"]?.jsonObject?.string("type") ?: "${link.string("reason")}:${link.string("rotate")}"
+                    link["intent"]?.jsonObject?.takeIf { it.string("type") == "roleGrant" }?.let { grantedUsers += it.string("user") }
                     // One transaction: the link and the grants sent with it.
                     granted += body["grants"]?.jsonArray.orEmpty().map { it.jsonObject.string("group") }
                     if (lockAfterRotation && "rotate" in link) {
@@ -257,6 +273,73 @@ class HubChainRemovalRotationTest {
         val pending = setBundles(listOf("role-volunteer"))
         assertEquals(listOf("roleGrant"), appended)
         assertEquals(0, pending)
+    }
+
+    // #2961 ruling on empty groups, invariant 11: a group gets its first member through a
+    // grant an admin client signs, so that admin is online then. It rotates the group in
+    // the same pass. Desktop holds the same cases (`src/client/lib/hub-chain.test.ts`).
+    @Test
+    fun `a grant that gives a memberless group its first member - the same admin pass leaves it NOT pending`() {
+        stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+        val pending = setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        // The rotation is what grants the new member, with its link.
+        assertEquals(listOf("fax"), granted)
+        assertEquals(0, pending)
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+    }
+
+    @Test
+    fun `a first member's grant rotates only the groups it gave them, not one pending for another reason`() {
+        val other = "c".repeat(64)
+        stale = listOf(
+            Stale("fax", emptyList(), firstMembers = listOf(member)),
+            Stale("members", listOf(other)),
+            Stale("sms", emptyList(), firstMembers = listOf(other)),
+        )
+        setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("members"), runBlocking { service.groupKeys.rotationPending(hub) }.map { it.group })
+    }
+
+    @Test
+    fun `a role change that revokes and grants rotates the first-member group with the removal`() {
+        memberBundles = listOf("role-reviewer")
+        stale = listOf(Stale("admin", listOf(member)), Stale("fax", emptyList(), firstMembers = listOf(member)))
+        setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant", "roleRevoke", "removal:admin", "removal:fax"), appended)
+    }
+
+    @Test
+    fun `a refused first-member rotation leaves the grant standing and maintain-groups rotates it`() {
+        stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
+        // The grant lands; the rotation is refused.
+        refusedPost = 2
+        val pending = setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant"), appended)
+        assertEquals(1, pending)
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+    }
+
+    @Test
+    fun `signing a pending member in rotates the groups it gives a first member in the same pass`() {
+        stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
+        val grant = buildJsonObject {
+            put("type", JsonPrimitive("roleGrant"))
+            put("user", JsonPrimitive(member))
+            put("bundle", JsonPrimitive("role-volunteer"))
+        }
+        runBlocking { service.signMemberIn(hub, member) { listOf(grant) } }
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("fax"), granted)
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+        // Nothing granted, nothing rotated.
+        val before = appended.toList()
+        runBlocking { service.signMemberIn(hub, member) { emptyList() } }
+        assertEquals(before, appended)
     }
 
     @Test
