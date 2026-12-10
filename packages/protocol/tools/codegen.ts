@@ -24,6 +24,7 @@ import { fileURLToPath } from 'url'
 import { getSchemaRegistry } from './schema-registry'
 import {
   ADMINS_GROUP,
+  CARRIERLESS_CHANNELS,
   HUB_VALUE_SCHEMA_VERSION,
   HUB_VALUE_TYPE,
   MEMBERS_GROUP,
@@ -879,6 +880,7 @@ function sealedConstantSet(): SealedConstantSet {
     ],
     lists: [
       ['THREAD_CHANNELS', THREAD_CHANNELS],
+      ['CARRIERLESS_CHANNELS', CARRIERLESS_CHANNELS],
       ['SCHEDULED_ROTATION_SUBJECTS', SCHEDULED_ROTATION.subjects],
     ],
     tiers: Object.entries(SEALED_TIER_NUMBER).map(([name, n]): [number, string] => [n, name]),
@@ -918,6 +920,9 @@ function generateKotlinSealedConstants(set: SealedConstantSet): string {
     '',
     '    /** The subject of [channel]\'s responders group (`respondersGroup`). */',
     '    fun respondersSubject(channel: String): String = RESPONDERS_SUBJECT_PREFIX + channel',
+    '',
+    '    /** Whether a carrier transmits [channel]\'s messages in clear (`carrierTransmits`, #3247). */',
+    '    fun carrierTransmits(channel: String): Boolean = channel !in CARRIERLESS_CHANNELS',
     '}',
     '',
   )
@@ -944,6 +949,9 @@ function generateSwiftSealedConstants(set: SealedConstantSet): string {
     '',
     '    /// The subject of `channel`\'s responders group (`respondersGroup`).',
     '    static func respondersSubject(_ channel: String) -> String { respondersSubjectPrefix + channel }',
+    '',
+    '    /// Whether a carrier transmits `channel`\'s messages in clear (`carrierTransmits`, #3247).',
+    '    static func carrierTransmits(_ channel: String) -> Bool { !carrierlessChannels.contains(channel) }',
     '}',
     '',
   )

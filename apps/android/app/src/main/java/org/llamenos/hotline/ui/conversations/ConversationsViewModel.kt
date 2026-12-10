@@ -29,6 +29,7 @@ import org.llamenos.protocol.ConversationListResponse
 import org.llamenos.protocol.SharedConversation
 import org.llamenos.protocol.Message
 import org.llamenos.protocol.MessageListResponse
+import org.llamenos.protocol.SealedConstants
 import org.llamenos.protocol.SharedMemberDirectoryEntryStatus
 import org.llamenos.protocol.SharedReportResponseStatus
 import org.llamenos.protocol.UpdateConversationBody
@@ -378,14 +379,16 @@ class ConversationsViewModel @Inject constructor(
 
             try {
                 // The `message` tier, sealed to the thread's fresh key generation: its
-                // readers are the thread's, never a list this device picks. A reply also
-                // carries the plaintext the carrier transmits (#2500). The server keeps
-                // no plaintext and refuses an external-channel send without it.
+                // readers are the thread's, never a list this device picks. A reply on a
+                // channel a carrier transmits also carries the plaintext the carrier
+                // transmits (#2500); the server keeps no plaintext and refuses an
+                // external-channel send without it. While a reader group awaits a removal
+                // rotation that plaintext alone goes, and the server seals it (#3247).
                 val sealed = threadKeys.seal(hubId, conversation, text)
                 val request = SendMessageRequest(
                     id = sealed.id,
                     sealed = sealed.sealed,
-                    plaintextForSending = text,
+                    plaintextForSending = text.takeIf { SealedConstants.carrierTransmits(conversation.channelType) },
                 )
 
                 apiService.request<Message>(

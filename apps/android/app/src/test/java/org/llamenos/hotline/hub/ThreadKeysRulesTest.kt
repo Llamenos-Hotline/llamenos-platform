@@ -118,6 +118,25 @@ class ThreadKeysRulesTest {
     }
 
     @Test
+    fun `a rotation_pending refusal hands a carrier-channel reply to the server, never an app-only one`() {
+        val pending = org.llamenos.hotline.crypto.CryptoException(
+            "Keyring refused: v2 rejected (rotation_pending): group awaits rotation after a removal",
+            RuntimeException("v2 rejected (rotation_pending): group awaits rotation after a removal"),
+        )
+        for (channel in listOf("sms", "whatsapp", "signal", "rcs")) {
+            assertTrue(channel, ThreadKeysService.serverSeals(channel, pending))
+        }
+        // A web thread's messages exist only in the app: the stall stands.
+        assertFalse(ThreadKeysService.serverSeals("web", pending))
+        // Any other refusal is not a reason to hand the server the reply.
+        val other = org.llamenos.hotline.crypto.CryptoException(
+            "Keyring refused: v2 rejected (stale_epoch): no",
+            RuntimeException("v2 rejected (stale_epoch): no"),
+        )
+        assertFalse(ThreadKeysService.serverSeals("sms", other))
+    }
+
+    @Test
     fun `the banner shows a refused grant first, waiting only for a loaded hub with no epoch`() {
         val alert = GroupKeysService.KeyAlert(hub = "h", group = "g", epoch = 1, code = "grant_pk_mismatch", detail = "")
         assertEquals(

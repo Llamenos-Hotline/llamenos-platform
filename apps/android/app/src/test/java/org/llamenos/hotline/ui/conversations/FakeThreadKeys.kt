@@ -38,6 +38,13 @@ class FakeThreadKeys(
      */
     val openGates = mutableMapOf<String, CompletableDeferred<Unit>>()
 
+    /**
+     * When set, every reply is left to the server to seal ([SealedReply.sealed] `null`),
+     * as [org.llamenos.hotline.hub.ThreadKeysService] does for a carrier-channel reply the
+     * keyring refused while a reader group awaits a removal rotation (#3247).
+     */
+    var serverSeals = false
+
     /** When set, a message of conversation `id` opens as `openedTextFor(id)` instead of [openedText]. */
     var openedTextFor: ((conversationId: String) -> String)? = null
 
@@ -54,7 +61,7 @@ class FakeThreadKeys(
 
     override suspend fun seal(hubId: String, conversation: SharedConversation, text: String): SealedReply {
         sealedFor += conversation
-        return SealedReply(id = REPLY_ID, sealed = SEALED)
+        return SealedReply(id = REPLY_ID, sealed = if (serverSeals) null else SEALED)
     }
 
     companion object {

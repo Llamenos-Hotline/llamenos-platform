@@ -47,8 +47,12 @@ sealed interface ThreadOpenOutcome {
     data class Failed(val code: String) : ThreadOpenOutcome
 }
 
-/** A reply sealed as the `message` tier of a fresh message id. */
-data class SealedReply(val id: String, val sealed: SealedTier)
+/**
+ * A reply as the `message` tier of a fresh message id. [sealed] is `null` when the
+ * server is to seal it ([ThreadKeysService.serverSeals], #3247): it goes out with only
+ * the plaintext the carrier transmits, and the server seals it as it seals inbound.
+ */
+data class SealedReply(val id: String, val sealed: SealedTier?)
 
 /**
  * Conversation thread keys (#2961; wire spec §2.7), as a seam the conversations
@@ -61,7 +65,11 @@ interface ConversationThreadKeys {
     /** Open each message with this device's generation or epoch secrets, by message id. */
     suspend fun open(hubId: String, conversationId: String, messages: List<Message>): Map<String, ThreadOpenOutcome>
 
-    /** Seal a reply as the `message` tier of a fresh message id, to the thread's fresh generation. */
+    /**
+     * Seal a reply as the `message` tier of a fresh message id, to the thread's fresh
+     * generation, or leave it to the server to seal ([SealedReply.sealed] `null`) when
+     * [ThreadKeysService.serverSeals] says so.
+     */
     suspend fun seal(hubId: String, conversation: SharedConversation, text: String): SealedReply
 }
 
@@ -262,19 +270,24 @@ class ThreadKeysService @Inject constructor(
     }
 
     override suspend fun seal(hubId: String, conversation: SharedConversation, text: String): SealedReply {
-        val record = freshGeneration(hubId, conversation, mine = true)
         val id = java.util.UUID.randomUUID().toString()
-        val sealed = json.decodeFromString<SealedTier>(
-            cryptoService.v2Call(
-                buildJsonObject {
-                    put("op", "sealTier")
-                    put("doc", messageDoc(hubId, conversation.id, id))
-                    put("tier", SealedConstants.TIER_MESSAGE_NAME)
-                    put("plaintextHex", text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) })
-                    put("threads", buildJsonArray { add(json.encodeToJsonElement(record)) })
-                }.toString(),
-            ),
-        )
+        val sealed = try {
+            val record = freshGeneration(hubId, conversation, mine = true)
+            json.decodeFromString<SealedTier>(
+                cryptoService.v2Call(
+                    buildJsonObject {
+                        put("op", "sealTier")
+                        put("doc", messageDoc(hubId, conversation.id, id))
+                        put("tier", SealedConstants.TIER_MESSAGE_NAME)
+                        put("plaintextHex", text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) })
+                        put("threads", buildJsonArray { add(json.encodeToJsonElement(record)) })
+                    }.toString(),
+                ),
+            )
+        } catch (e: CryptoException) {
+            if (!serverSeals(conversation.channelType, e)) throw e
+            null
+        }
         return SealedReply(id, sealed)
     }
 
@@ -335,6 +348,20 @@ class ThreadKeysService @Inject constructor(
             groups: List<HubChainGroup>,
             signerCurrent: suspend (SharedGenerationRecord) -> Boolean,
         ): Boolean = isFresh(generation, readers, groups) && signerCurrent(generation.record)
+
+        /**
+         * Whether a reply the keyring refused is the server's to seal (#3247): the
+         * keyring refuses every mint and seal for a reader group awaiting a removal
+         * rotation (`rotation_pending`), but a reply on a channel a carrier transmits is
+         * read by that carrier in clear. Refusing it would buy no confidentiality and
+         * cost the caller their reply, so it goes out with only its plaintext and the
+         * server seals it to the current epoch, as it seals the caller's inbound message.
+         * On a thread no carrier transmits, the refusal stands.
+         */
+        fun serverSeals(channelType: String, refusal: Throwable): Boolean =
+            SealedConstants.carrierTransmits(channelType) && rejectionCode(refusal) == ROTATION_PENDING
+
+        private const val ROTATION_PENDING = "rotation_pending"
 
         /** The crate's closed rejection code of a keyring refusal (`no_held_epoch`, …). */
         fun rejectionCode(e: Throwable): String {

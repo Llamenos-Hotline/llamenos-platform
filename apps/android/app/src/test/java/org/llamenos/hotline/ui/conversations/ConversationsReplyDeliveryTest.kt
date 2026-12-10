@@ -91,7 +91,8 @@ class ConversationsReplyDeliveryTest {
                     )
                 } else {
                     handedToCarrier += plaintext
-                    val sealed = body.getValue("sealed").jsonObject
+                    // Without a client seal the server seals the plaintext it hands the carrier.
+                    val sealed = body["sealed"]?.jsonObject ?: SERVER_SEALED
                     val row = """{"id":"${body.getValue("id").jsonPrimitive.content}","conversationId":"conv-1","direction":"outbound",
                         |"cryptoFormat":2,"encryptedContent":"${sealed.getValue("blob").jsonPrimitive.content}",
                         |"readerEnvelopes":[],"headers":${sealed.getValue("headers")},
@@ -206,6 +207,34 @@ class ConversationsReplyDeliveryTest {
         }
 
     /**
+     * While a reader group awaits a removal rotation, the keyring refuses to seal for it.
+     * A reply the carrier transmits in clear is not refused for that (#3247): it goes out
+     * with only its plaintext, the server seals it, and the carrier is handed the text.
+     */
+    @Test
+    fun `a reply the keyring cannot seal during a rotation still reaches the carrier`() =
+        runTest(UnconfinedTestDispatcher()) {
+            threadKeys.serverSeals = true
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openConversation(vm.uiState.value.conversations.single())
+            advanceUntilIdle()
+
+            vm.sendReply("We hear you.")
+            advanceUntilIdle()
+
+            val sent = Json.parseToJsonElement(
+                routes.bodiesSentTo("POST /api/hubs/hub-a/conversations/conv-1/messages").single(),
+            ).jsonObject
+            assertFalse("no sealed copy is sent when the server seals: $sent", "sealed" in sent)
+            assertEquals(FakeThreadKeys.REPLY_ID, sent.getValue("id").jsonPrimitive.content)
+            assertEquals("We hear you.", sent.getValue("plaintextForSending").jsonPrimitive.content)
+            assertEquals(listOf("We hear you."), handedToCarrier)
+            assertNull(vm.uiState.value.sendError)
+            assertEquals(1, vm.uiState.value.messages.size)
+        }
+
+    /**
      * The thread's readers are a rule (#2961, wire §2.7). A claimed conversation is
      * sealed for its assignee's user group and `admins`. This screen hands the
      * conversation, with its assignee as listed, to the thread keys and never picks
@@ -235,5 +264,8 @@ class ConversationsReplyDeliveryTest {
 
     private companion object {
         val ASSIGNEE_USER = "33".repeat(32)
+        val SERVER_SEALED = Json.parseToJsonElement(
+            """{"blob":"5e5e","headers":[{"ct":"ef02","enc":"${"cd".repeat(32)}","epoch":1,"head":{"hash":"${"aa".repeat(32)}","seq":3},"rid":"${"bb".repeat(16)}","rk":2,"tier":6}],"tier":6}""",
+        ).jsonObject
     }
 }

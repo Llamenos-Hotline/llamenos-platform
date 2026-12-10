@@ -192,6 +192,8 @@ export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 
 
 /** The channels a conversation thread runs on: each has its own responders group. */
 export const THREAD_CHANNELS = ['sms', 'whatsapp', 'signal', 'rcs', 'web'] as const
+/** The thread channels no carrier transmits: their messages exist only in the app ({@link carrierTransmits}). */
+export const CARRIERLESS_CHANNELS = ['web'] as const satisfies ReadonlyArray<(typeof THREAD_CHANNELS)[number]>
 
 /** Every responders group a hub keeps, one per channel; an admin's app creates them with the reader purposes. */
 export const RESPONDER_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = THREAD_CHANNELS.map(respondersGroup)
@@ -216,7 +218,7 @@ export function threadReadersFor(channel: string, assignedTo: string | null | un
  * in the app is refused `rotation_pending` until the group is rotated (#3247).
  */
 export function carrierTransmits(channel: string): boolean {
-  return channel !== 'web'
+  return !(CARRIERLESS_CHANNELS as readonly string[]).includes(channel)
 }
 
 /** The document type of a notes export (#2961 decision 2): a personal artifact. */
