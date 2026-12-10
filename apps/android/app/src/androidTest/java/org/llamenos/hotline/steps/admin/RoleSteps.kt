@@ -8,17 +8,63 @@ import androidx.compose.ui.test.performScrollTo
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.llamenos.hotline.helpers.RoleApi
+import org.llamenos.hotline.helpers.RoleApi.Deletion
 import org.llamenos.hotline.steps.BaseSteps
+import org.llamenos.hotline.ui.admin.permissionGranted
+import java.util.UUID
 
 /**
- * Step definitions for roles.feature scenarios.
+ * Step definitions for the role scenarios.
  *
  * Roles management is server-side RBAC. On Android, role visibility is
- * surfaced through volunteer cards (role badges) and invite role selection.
- * Role CRUD operations are API-level — Android verifies the UI reflects
- * role state correctly rather than performing direct API calls.
+ * surfaced through volunteer cards (role badges) and invite role selection;
+ * the app has no screen that creates or deletes a role. The role-deletion
+ * scenarios (core/role-deletion.feature, shipped to the device) therefore drive
+ * the role API as the signed-in admin through the app's own request pipeline
+ * ([RoleApi]) and read the role list back from the server. Those steps share
+ * [roles], [subject], [deletion] and [rolesBefore], which live as long as the scenario.
  */
 class RoleSteps : BaseSteps() {
+
+    private val roles by lazy { RoleApi.ofTheApp() }
+
+    /** The role the scenario is about: the custom one it made, the one it names, or one that is not there. */
+    private var subject: RoleSubject? = null
+
+    /** What the server answered to the delete the scenario attempted; null until it has attempted one. */
+    private var deletion: Deletion? = null
+
+    /** The role ids the server listed just before the delete. */
+    private var rolesBefore: Set<String> = emptySet()
+
+    private class RoleSubject(val id: String, val listed: Boolean)
+
+    /** Every listed role id: the server's answer, read afresh. */
+    private fun listedRoleIds(): Set<String> = roles.list().map { it.id }.toSet()
+
+    /**
+     * Delete [id] and keep what the server said. The caller must be allowed to manage roles —
+     * judged by its permissions, as the server judges it — or a refusal would say nothing about the role.
+     */
+    private fun attemptDelete(id: String, listed: Boolean) {
+        val held = roles.callerPermissions()
+        assertTrue(
+            "The signed-in admin cannot manage roles (holds $held), so a refusal would be about the caller, not the role",
+            permissionGranted(held, "system:manage-roles"),
+        )
+        rolesBefore = listedRoleIds()
+        subject = RoleSubject(id, listed)
+        deletion = roles.delete(id)
+    }
+
+    private fun theDeletion(): Deletion =
+        checkNotNull(deletion) { "No delete was attempted: the \"I delete/attempt to delete\" step did not run" }
+
+    private fun theSubject(): RoleSubject = checkNotNull(subject) { "The scenario named no role to delete" }
 
     @When("I request the roles list")
     fun iRequestTheRolesList() {
@@ -72,31 +118,48 @@ class RoleSteps : BaseSteps() {
         assertAnyTagDisplayed("admin-tabs", "custom-fields-list", "custom-fields-empty")
     }
 
+    /**
+     * A custom role has no name the server can read (#2780), so [roleName] is the scenario's label
+     * for it and nothing more; the role is the one the server just made and now lists.
+     */
     @Given("a custom role {string} exists")
     fun aCustomRoleExists(roleName: String) {
-        // Precondition — role data should exist server-side
+        val created = roles.createCustom()
+        assertTrue(
+            "The server created role ${created.id} but does not list it",
+            created.id in listedRoleIds(),
+        )
+        subject = RoleSubject(created.id, listed = true)
     }
 
     @When("I delete the {string} role")
     fun iDeleteTheRole(roleName: String) {
-        // Role deletion is API-level
+        attemptDelete(theSubject().id, listed = true)
     }
 
     @Then("the role should be removed")
     fun theRoleShouldBeRemoved() {
-        // Role deletion is API-level — verify app is still rendering
-        assertAnyTagDisplayed("admin-tabs", "dashboard-title", "volunteers-list", "volunteers-empty")
+        val role = theSubject()
+        assertTrue("The role was never listed, so its absence proves nothing", role.listed)
+        assertEquals("The server's answer to the delete", Deletion.Deleted, theDeletion())
+        assertFalse("Role ${role.id} is still listed after the server deleted it", role.id in listedRoleIds())
     }
 
+    /** The role the scenario names, found in the server's list by the name the server reports for it. */
     @When("I attempt to delete the {string} role")
     fun iAttemptToDeleteTheRole(roleName: String) {
-        // Attempting to delete a system role — should fail server-side
+        val named = roles.list().filter { it.name == roleName }
+        assertEquals("Roles the server lists as '$roleName'", 1, named.size)
+        attemptDelete(named.single().id, listed = true)
     }
 
-    @Then("the deletion should fail with a 403 error")
-    fun theDeletionShouldFailWithA403Error() {
-        // 403 is handled server-side — on Android, UI remains unchanged
-        assertAnyTagDisplayed("admin-tabs", "dashboard-title", "volunteers-list")
+    @Then("the deletion should fail with a {int} error")
+    fun theDeletionShouldFailWithAnError(status: Int) {
+        val role = theSubject()
+        val refused = theDeletion() as? Deletion.Refused
+            ?: throw AssertionError("The server deleted role ${role.id}; it should have refused with $status")
+        assertEquals("The status the server refused role ${role.id} with: ${refused.body}", status, refused.status)
+        assertTrue("Role ${role.id} is no longer listed after the server refused to delete it", role.id in listedRoleIds())
     }
 
     @When("I assign the {string} role to the volunteer")
@@ -372,12 +435,17 @@ class RoleSteps : BaseSteps() {
 
     @When("I attempt to delete a role that does not exist")
     fun iAttemptToDeleteARoleThatDoesNotExist() {
-        // API-level operation — role ID doesn't exist
+        val absent = "role-${UUID.randomUUID()}"
+        assertFalse("A role with the id $absent already exists", absent in listedRoleIds())
+        attemptDelete(absent, listed = false)
     }
 
     @Then("I should receive a not found error")
     fun iShouldReceiveANotFoundError() {
-        // Server returns 404 — on Android, admin panel remains unchanged
-        assertAnyTagDisplayed("admin-tabs", "dashboard-title", "volunteers-list", "volunteers-empty")
+        val refused = theDeletion() as? Deletion.Refused
+            ?: throw AssertionError("The server deleted a role that does not exist")
+        assertEquals("The status the server answered a delete of a role that does not exist: ${refused.body}", 404, refused.status)
+        val removed = rolesBefore - listedRoleIds()
+        assertTrue("The refused delete removed roles $removed", removed.isEmpty())
     }
 }

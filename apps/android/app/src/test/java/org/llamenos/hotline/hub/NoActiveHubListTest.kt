@@ -29,6 +29,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.telephony.EndedCallHold
 import org.llamenos.hotline.ui.calls.CallHistoryViewModel
+import org.llamenos.hotline.ui.cases.CaseManagementViewModel
 import org.llamenos.hotline.ui.contacts.ContactsViewModel
 import org.llamenos.hotline.ui.notes.NotesViewModel
 import org.llamenos.hotline.ui.reports.ReportsViewModel
@@ -184,6 +185,47 @@ class NoActiveHubListTest {
         assertTrue(state.contacts.isEmpty())
         assertFalse(state.isLoading)
         assertNoUnscopedHubOwnedRequest()
+    }
+
+    private fun caseManagementViewModel(hubId: String?): CaseManagementViewModel {
+        val hubs = activeHubState(hubId)
+        return CaseManagementViewModel(
+            apiService(hubs),
+            mockk<CryptoService>(relaxed = true),
+            mockk<SessionState>(relaxed = true),
+            hubs,
+        )
+    }
+
+    private fun entityTypeRequests(): List<String> =
+        synchronized(requested) { requested.filter { it.endsWith("/settings/cms/entity-types") } }
+
+    @Test
+    fun `case tabs settle empty without an error when no hub is active`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = caseManagementViewModel(hubId = null)
+
+        vm.loadEntityTypes()
+
+        val state = vm.uiState.value
+        assertNull("No hub is no tabs, not a failure", state.entityTypesError)
+        assertTrue(state.entityTypes.isEmpty())
+        assertFalse(state.isLoadingEntityTypes)
+        assertEquals("The unscoped route answers every hub's types", emptyList<String>(), entityTypeRequests())
+    }
+
+    @Test
+    fun `case tabs are the active hub's entity types, never every hub's`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = caseManagementViewModel(hubId = "hub-1")
+
+        vm.loadEntityTypes()
+
+        val asked = entityTypeRequests()
+        assertTrue("The entity types were never requested", asked.isNotEmpty())
+        assertEquals(
+            "Every request names the hub, because the unscoped route lists the types of all of them",
+            asked.map { "/api/hubs/hub-1/settings/cms/entity-types" },
+            asked,
+        )
     }
 
     @Test

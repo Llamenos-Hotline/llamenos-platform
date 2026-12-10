@@ -616,6 +616,16 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         return (0 until count).any { index -> runCatching { nodes[index].assertIsDisplayed() }.isSuccess }
     }
 
+    /**
+     * The text shown by the node tagged [tag], read from the merged tree, so a button's label (a child
+     * Text) counts. Does not wait: call it after the node is known to exist.
+     */
+    protected fun mergedTextOf(tag: String): String {
+        val node = onNodeWithTag(tag).fetchSemanticsNode()
+        return checkNotNull(node.config.getOrNull(SemanticsProperties.Text)) { "'$tag' shows no text" }
+            .joinToString(" ") { it.text }
+    }
+
     /** Every test tag in the semantics tree right now — what a failed wait was actually looking at. */
     protected fun tagsOnScreen(): String = runCatching {
         composeRule

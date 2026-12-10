@@ -3,6 +3,7 @@ package org.llamenos.hotline.steps.cases
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -173,18 +174,24 @@ class CaseListSteps : BaseSteps() {
 
     @When("I tap an entity type tab")
     fun iTapAnEntityTypeTab() {
-        // Tap the second tab (first entity type after "All")
-        // Tabs are tagged as "case-tab-{name}" where name is the entity type name
+        // Tabs are tagged "case-tab-{name}"; the first is "All", the second the first entity type.
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithTag("case-type-tabs").fetchSemanticsNodes().isNotEmpty()
         }
-        // Get all tab nodes and click the second one (index 1 = first real entity type)
-        val tabNodes = composeRule.onAllNodes(hasTestTagPrefix("case-tab-"))
-            .fetchSemanticsNodes()
-        if (tabNodes.size > 1) {
-            composeRule.onAllNodes(hasTestTagPrefix("case-tab-"))[1].performClick()
-            composeRule.waitForIdle()
+        // The row is composed with "All" before the entity types arrive, so wait for a second tab.
+        // The scenario seeds two entity types; a screen that never shows one cannot exercise this
+        // step, and says so rather than passing over it.
+        try {
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodes(hasTestTagPrefix("case-tab-")).fetchSemanticsNodes().size > 1
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No entity type tab appeared to tap although two entity types were seeded. On screen: ${tagsOnScreen()}", e)
         }
+        val tabs = composeRule.onAllNodes(hasTestTagPrefix("case-tab-")).fetchSemanticsNodes()
+        tappedTab = tabs[1].config[SemanticsProperties.TestTag]
+        composeRule.onAllNodes(hasTestTagPrefix("case-tab-"))[1].performClick()
+        composeRule.waitForIdle()
     }
 
     @When("I tap the first case card")
@@ -259,13 +266,38 @@ class CaseListSteps : BaseSteps() {
 
     @Then("the case list should update")
     fun theCaseListShouldUpdate() {
-        // After a tab filter, the list should reload. We verify the screen
-        // is still showing cases content (list, empty, or loading).
-        composeRule.waitForIdle()
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag("case-list").fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithTag("case-empty-state").fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithTag("cases-loading").fetchSemanticsNodes().isNotEmpty()
+        // Choosing an entity type tab filters the list: the tab becomes the selected one and the
+        // list settles on its result - cards, or the empty state - instead of still loading.
+        val tag = checkNotNull(tappedTab) { "the scenario never tapped an entity type tab" }
+        try {
+            composeRule.waitUntil(10_000) {
+                tabIsSelected(tag) &&
+                    composeRule.onAllNodesWithTag("cases-loading").fetchSemanticsNodes().isEmpty() &&
+                    (
+                        composeRule.onAllNodesWithTag("case-list").fetchSemanticsNodes().isNotEmpty() ||
+                            composeRule.onAllNodesWithTag("case-empty-state").fetchSemanticsNodes().isNotEmpty()
+                        )
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(
+                "The '$tag' tab was tapped but the list did not settle on it. Tabs: ${tabSelection()}. On screen: ${tagsOnScreen()}",
+                e,
+            )
         }
     }
+
+    /** Whether the tab tagged [tag] is on screen and the semantics tree reports it as selected. */
+    private fun tabIsSelected(tag: String): Boolean =
+        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes()
+            .any { it.config.getOrNull(SemanticsProperties.Selected) == true }
+
+    /** Which entity type tabs the semantics tree reports as selected, e.g. `all=false, arrest_case=true`. */
+    private fun tabSelection(): String =
+        composeRule.onAllNodes(hasTestTagPrefix("case-tab-")).fetchSemanticsNodes().joinToString(", ") {
+            "${it.config[SemanticsProperties.TestTag].removePrefix("case-tab-")}=" +
+                it.config.getOrNull(SemanticsProperties.Selected)
+        }
+
+    /** The tag of the entity type tab the scenario tapped. */
+    private var tappedTab: String? = null
 }

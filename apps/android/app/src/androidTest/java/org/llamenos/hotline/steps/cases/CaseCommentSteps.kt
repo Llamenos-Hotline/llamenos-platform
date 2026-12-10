@@ -1,5 +1,8 @@
 package org.llamenos.hotline.steps.cases
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -50,6 +53,7 @@ class CaseCommentSteps : BaseSteps() {
         }
         typeIntoTag("comment-input", text)
         composeRule.waitForIdle()
+        typedComment = text
     }
 
     @And("I submit the comment")
@@ -67,25 +71,29 @@ class CaseCommentSteps : BaseSteps() {
 
     @Then("the timeline should update with the new comment")
     fun theTimelineShouldUpdateWithTheNewComment() {
-        // After submitting, the ViewModel calls loadInteractions which refreshes
-        // the timeline. The new comment should appear as a timeline item.
-        // Wait for timeline items to appear (the API may take a moment)
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodes(hasTestTagPrefix("timeline-item-"))
-                .fetchSemanticsNodes().isNotEmpty() ||
-                composeRule.onAllNodesWithTag("case-timeline-empty").fetchSemanticsNodes().isNotEmpty()
-        }
-        // Verify no action error
-        val hasError = composeRule.onAllNodesWithTag("case-detail-action-error")
-            .fetchSemanticsNodes().isNotEmpty()
-        if (hasError) {
-            throw AssertionError("Comment submission failed: action error is displayed")
-        }
-        // If timeline items exist, the comment was added
-        val hasItems = composeRule.onAllNodes(hasTestTagPrefix("timeline-item-"))
-            .fetchSemanticsNodes().isNotEmpty()
-        if (hasItems) {
-            onAllNodes(hasTestTagPrefix("timeline-item-")).onFirst().assertIsDisplayed()
+        // Submitting saves the comment, reloads the interactions and decrypts each one for display;
+        // so the typed text appears in a timeline entry only if it was saved and can be read back.
+        val typed = checkNotNull(typedComment) { "the scenario never typed a comment" }
+        try {
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodes(hasTestTagPrefix("timeline-content-")).fetchSemanticsNodes()
+                    .any { node ->
+                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == typed }
+                    }
+            }
+        } catch (e: ComposeTimeoutException) {
+            val shown = composeRule.onAllNodes(hasTestTagPrefix("timeline-content-")).fetchSemanticsNodes()
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            val failed = composeRule.onAllNodesWithTag("case-detail-action-error").fetchSemanticsNodes()
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString(" | ") { it.text }
+            throw AssertionError(
+                "No timeline entry shows the comment '$typed'. Entries show $shown. " +
+                    "Action error shown: '${failed.ifEmpty { "none" }}'",
+                e,
+            )
         }
     }
+
+    /** The comment the scenario typed, which the timeline must then show. */
+    private var typedComment: String? = null
 }
