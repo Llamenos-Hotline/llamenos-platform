@@ -17,6 +17,7 @@ import { bytesToHex, bytesToUtf8, hexToBytes, utf8ToBytes } from '@shared/encodi
 import type { AdminHpkeRecipient } from './admin-recipient'
 import type {
   CrateSigchainLink,
+  HubChainLink,
   HubChainOps,
   HubInviteIntent,
   LinkIntentRequest,
@@ -905,6 +906,27 @@ export function setHubChainAnchor(hubId: string, head: { seq: number; hash: stri
   })
   anchorWrites = write.catch(() => undefined)
   return write
+}
+
+const HUB_CHAIN_HELD_KEY_PREFIX = 'llamenos-verified-hub-chain:'
+
+/**
+ * The links of `hubId`'s chain as this device last verified them, from
+ * genesis (#3717, wire spec §5.7 "Server behind"): this device's own record,
+ * kept beside the anchor. A server restored from a backup serves a strict
+ * prefix of it; with these links this device can prove that, and re-submit
+ * what the server lost, instead of reading the restore as a fork. One record
+ * per hub, so no hub's write can drop another's. Raw storage: which links
+ * may be held is the caller's (hub-chain.ts) — only verified ones.
+ */
+export async function getHubChainHeld(hubId: string): Promise<HubChainLink[] | null> {
+  const store = await getSecureStore()
+  return (await store.get<HubChainLink[]>(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`)) ?? null
+}
+
+export async function setHubChainHeld(hubId: string, links: HubChainLink[]): Promise<void> {
+  const store = await getSecureStore()
+  await store.set(`${HUB_CHAIN_HELD_KEY_PREFIX}${hubId}`, links)
 }
 
 /** Check if encrypted device keys exist in store. */

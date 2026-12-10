@@ -14,7 +14,16 @@ const SIGNER = 'a'.repeat(64)
 const mocks = vi.hoisted(() => ({
   pages: [] as { links: unknown[]; head: unknown; hasMore: boolean }[],
   anchors: new Map<string, { seq: number; hash: string }>(),
+  /** The links this device holds per hub (`getHubChainHeld`). */
+  held: new Map<string, unknown[]>(),
+  /**
+   * A server's stored chain per hub: when a hub is here, reads serve it and
+   * appends extend it (compare-and-set on seq, as the server does) — in
+   * place of the canned `pages`.
+   */
+  server: new Map<string, { seq: number; entryHash: string }[]>(),
   verify: vi.fn(),
+  verifyBehind: vi.fn(),
   fetchFails: false,
   /** The users the crate names as the chain's signers (`usersNamed`). */
   signers: [] as string[],
@@ -30,17 +39,29 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./api', () => ({
-  getHubChainPage: vi.fn(async () => {
+  getHubChainPage: vi.fn(async (hub: string) => {
     if (mocks.fetchFails) throw new Error('network down')
+    const stored = mocks.server.get(hub)
+    if (stored) return { links: [...stored], head: null, hasMore: false }
     return mocks.pages.shift() ?? { links: [], head: null, hasMore: false }
   }),
   getSigchain: vi.fn(async (user: string) => {
     if (mocks.sigchainFails) throw mocks.sigchainFails
     return { links: [{ seqNo: 1, signerPubkey: user }] }
   }),
-  appendHubChainLink: vi.fn(async (_hub: string, link: unknown) => {
+  appendHubChainLink: vi.fn(async (hub: string, link: unknown) => {
     const failure = mocks.appendFails.shift()
     if (failure) throw failure
+    const stored = mocks.server.get(hub)
+    if (stored) {
+      const l = link as { seq: number; entryHash: string }
+      // The server stores only a link at its head + 1; anything else loses the head race.
+      if (l.seq !== stored.length + 1) {
+        const { ApiError } = await import('./api/client')
+        throw new ApiError(409, JSON.stringify({ error: 'moved', code: 'chain_head_moved', head: null }))
+      }
+      stored.push(l)
+    }
     mocks.appended.push(link)
     return { head: null }
   }),
@@ -55,6 +76,8 @@ vi.mock('./api', () => ({
 vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
   getHubChainAnchor: vi.fn(async (hub: string) => mocks.anchors.get(hub) ?? null),
+  getHubChainHeld: vi.fn(async (hub: string) => mocks.held.get(hub) ?? null),
+  setHubChainHeld: vi.fn(async (hub: string, links: unknown[]) => { mocks.held.set(hub, links) }),
   setHubChainAnchor: vi.fn(async (hub: string, head: { seq: number; hash: string }) => { mocks.anchors.set(hub, head) }),
   hubChainCall: vi.fn(async (op: string, req: unknown) => {
     if (op === 'usersNamed') return { users: mocks.signers }
@@ -64,6 +87,7 @@ vi.mock('./platform', async importOriginal => ({
       return { hub: 'x', inviter: invite.inviter, inviteCodeHash: H(7), bundles: invite.bundles, anchor: { seq: 1, hash: H(1) } }
     }
     if (op === 'verifySigchain') return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
+    if (op === 'verifyBehind') return mocks.verifyBehind(req)
     return mocks.verify(req)
   }),
   // The crate builds and signs: the stand-in only echoes the intent and the head it makes.
@@ -80,7 +104,7 @@ vi.mock('./platform', async importOriginal => ({
 }))
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
-const { assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { assertHubSealable, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
@@ -99,6 +123,8 @@ beforeEach(() => {
   mocks.signers = []
   mocks.sigchainFails = null
   mocks.verify.mockReset()
+  mocks.verifyBehind.mockReset()
+  mocks.server.clear()
   mocks.appended = []
   mocks.appendFails = []
   mocks.bundles = []
@@ -468,5 +494,146 @@ describe('invites are signed by the inviter (#3142)', () => {
       mocks.sigchainFails = new Error('503')
       await expect(verifyInviteRecords(hub, [record('c'.repeat(64), 'good')])).rejects.toThrow('503')
     })
+  })
+})
+
+describe('a server restored from a backup is behind, not forked (#3717)', () => {
+  type L = ReturnType<typeof link>
+  /** A link at `seq` of a DIFFERENT history: same seq, another hash. */
+  const rewritten = (hub: string, seq: number): L => ({ ...link(hub, seq), entryHash: H(0x1000 + seq) })
+
+  /**
+   * Answer as the crate does — the boundary itself is pinned in the crate
+   * (`hub_chain::verify_hub_behind` tests) and over the real binding in the
+   * worker's hub-chain-restore suite. `verify`: the served chain must hold the
+   * anchor. `verifyBehind`: the served chain must be a strict prefix of the
+   * held one, ending below the anchor.
+   */
+  function crateAnswers(hub: string) {
+    mocks.verify.mockImplementation((req: { links: L[]; anchor?: { seq: number; hash: string } }) => {
+      const { links, anchor } = req
+      if (anchor && links[anchor.seq - 1]?.entryHash !== anchor.hash) throw new Error('chain_fork: the served chain does not contain the trusted head')
+      return verified(hub, links.length)
+    })
+    mocks.verifyBehind.mockImplementation((req: { links: L[]; held: L[]; anchor: { seq: number; hash: string } }) => {
+      const { links, held, anchor } = req
+      if (links.length === 0 || links.length >= anchor.seq) throw new Error('chain_fork: not below the anchor')
+      if (held[anchor.seq - 1]?.entryHash !== anchor.hash || held.length <= links.length) throw new Error('chain_fork: the held chain does not reach the anchor')
+      if (links.some((l, i) => l.entryHash !== held[i].entryHash)) throw new Error(`chain_fork: a different link at seq ${links.findIndex((l, i) => l.entryHash !== held[i].entryHash) + 1}`)
+      return { servedHead: { seq: links.length, hash: links[links.length - 1].entryHash }, resubmit: held.slice(links.length), verified: verified(hub, held.length) }
+    })
+  }
+
+  /** This device verified `seqs` links of `hub` (so it holds them and anchors the last). */
+  async function deviceVerified(hub: string, seqs: number): Promise<L[]> {
+    const chain = Array.from({ length: seqs }, (_, i) => link(hub, i + 1))
+    mocks.server.set(hub, [...chain])
+    expect((await loadHubChain(hub)).kind).toBe('verified')
+    expect(mocks.anchors.get(hub)).toEqual({ seq: seqs, hash: H(seqs) })
+    expect(mocks.held.get(hub)).toEqual(chain)
+    return chain
+  }
+
+  it('reads a strict prefix of the held chain as behind, stops sealing, and resumes once it re-submits the lost links', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 5)
+    // The server is restored to its backup, taken at seq 3.
+    mocks.server.set(hub, chain.slice(0, 3))
+    const status = await loadHubChain(hub)
+    expect(status).toMatchObject({ kind: 'behind', behind: { servedHead: { seq: 3 }, resubmit: chain.slice(3) } })
+    // The anchor did not move back, and the held chain was not cut to the server's.
+    expect(mocks.anchors.get(hub)).toEqual({ seq: 5, hash: H(5) })
+    expect(mocks.held.get(hub)).toEqual(chain)
+    await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
+    // Re-submitting puts exactly the lost links back, in order, on the server's head.
+    const after = await resubmitHeldLinks(hub)
+    expect(after.kind).toBe('verified')
+    expect(mocks.appended).toEqual(chain.slice(3))
+    expect(mocks.server.get(hub)).toEqual(chain)
+    await expect(assertHubSealable(hub)).resolves.toBeUndefined()
+  })
+
+  it('a device that was behind seals again once ANOTHER device re-submitted the links', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 4)
+    mocks.server.set(hub, chain.slice(0, 2))
+    expect((await loadHubChain(hub)).kind).toBe('behind')
+    await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
+    // Another member's device re-submits; this one re-checks at its next seal.
+    mocks.server.set(hub, [...chain])
+    await expect(assertHubSealable(hub)).resolves.toBeUndefined()
+    expect(hubChainStatus(hub)?.kind).toBe('verified')
+    expect(mocks.appended).toEqual([])
+  })
+
+  it('a re-submission racing another device\'s re-submission of the same links finishes on the chain', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 5)
+    mocks.server.set(hub, chain.slice(0, 3))
+    expect((await loadHubChain(hub)).kind).toBe('behind')
+    // Another device lands seq 4 first: this device's seq 4 loses the head race.
+    mocks.server.get(hub)!.push(chain[3])
+    const { ApiError } = await import('./api/client')
+    mocks.appendFails = [new ApiError(409, JSON.stringify({ error: 'moved', code: 'chain_head_moved', head: null }))]
+    expect((await resubmitHeldLinks(hub)).kind).toBe('verified')
+    expect(mocks.server.get(hub)).toEqual(chain)
+  })
+
+  it('a DIFFERENT link at an anchored seq is still a fork: nothing is re-submitted and sealing stays stopped', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 4)
+    // As long as the anchor, but another link at the anchored seq 4.
+    mocks.server.set(hub, [...chain.slice(0, 3), rewritten(hub, 4)])
+    expect((await loadHubChain(hub)).kind).toBe('fork')
+    // Shorter than the anchor, with a different link at seq 2 — a rewrite, not a restore.
+    mocks.server.set(hub, [chain[0], rewritten(hub, 2)])
+    const status = await loadHubChain(hub)
+    expect(status.kind).toBe('fork')
+    expect(status.kind === 'fork' && status.detail).toContain('not a restore')
+    expect(await resubmitHeldLinks(hub)).toMatchObject({ kind: 'fork' })
+    expect(mocks.appended).toEqual([])
+    expect(mocks.server.get(hub)).toEqual([chain[0], rewritten(hub, 2)])
+    await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
+    expect(mocks.anchors.get(hub)).toEqual({ seq: 4, hash: H(4) })
+    expect(mocks.held.get(hub)).toEqual(chain)
+  })
+
+  it('a device holding no links beyond the restored head simply follows the restored chain', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 2)
+    // The server is restored to a backup at seq 3 (this device last saw seq 2), then grows.
+    const restored = [...chain, link(hub, 3)]
+    mocks.server.set(hub, restored)
+    expect((await loadHubChain(hub)).kind).toBe('verified')
+    expect(mocks.anchors.get(hub)).toEqual({ seq: 3, hash: H(3) })
+    expect(mocks.held.get(hub)).toEqual(restored)
+    expect(mocks.verifyBehind).not.toHaveBeenCalled()
+    await expect(assertHubSealable(hub)).resolves.toBeUndefined()
+  })
+
+  it('a device that holds no links for the hub (an invite anchor only) cannot prove a restore: the fork stands', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    mocks.anchors.set(hub, { seq: 4, hash: H(4) })
+    mocks.server.set(hub, [link(hub, 1), link(hub, 2)])
+    expect((await loadHubChain(hub)).kind).toBe('fork')
+    expect(mocks.verifyBehind).not.toHaveBeenCalled()
+  })
+
+  it('a signer\'s user chain that cannot be fetched while proving a restore rejects: no verdict, sealing paused', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 4)
+    mocks.server.set(hub, chain.slice(0, 2))
+    mocks.signers = [SIGNER]
+    mocks.sigchainFails = new Error('503')
+    await expect(loadHubChain(hub)).rejects.toThrow('503')
+    expect(hubChainStatus(hub)?.kind).toBe('verified')
+    expect(mocks.verifyBehind).not.toHaveBeenCalled()
   })
 })

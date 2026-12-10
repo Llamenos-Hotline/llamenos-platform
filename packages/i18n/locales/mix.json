@@ -4878,6 +4878,11 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Tutu ña'a ndatu'un kuu xíní ve'e ya'a ni ndata uvi ña",
+      "behindTitle": "Server ndañu'u ña ndasa'a jáá nuu tutu ña ndíku ve'e ya'a",
+      "behindBody": "Server ndikó ña ndíchi nuu iin tutu ña ndíka'an. Aparato ya'a ndíto vitin {{count}} ña ndasa'a ña ndañu'u. Ma tava ini ka iin ña xaa ve'e ya'a nda ná ndiko server ndíto ña.",
+      "behindResubmit": "Ndiko ña nuu server",
+      "behindResubmitting": "Ndíkó ña…",
+      "behindResubmitFailed": "Ma ní kuu ndiko ña. Ndiko ndato'o.",
       "refusedTitle": "Tutu ña'a ndatu'un kuu xíní ve'e ya'a kúú iin ña ndasama ña ni ma ndíku ni iin ñayiví",
       "sealingStopped": "Ma tava ini ka iin ña xaa ve'e ya'a nda ná ndasa'a iin ña ndíku. Kúú ña server stá'á iin tutu ña'a ña inka nuu ña ndíto inka ñayiví.",
       "staleSigner": "Iin ña ndasama ña ni kuu vitin ve'e ya'a ni chíndee iin aparato ña ni xita ña xíin ña ({{count}}).",

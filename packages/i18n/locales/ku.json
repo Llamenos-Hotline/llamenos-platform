@@ -4878,6 +4878,11 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Tomara desthilatê ya vê navendê du şax bûye",
+      "behindTitle": "Server guhertinên dawî yên tomara desthilatê ya vê navendê winda kirine",
+      "behindBody": "Wisa xuya dike ku server ji paşkeftinekê hatiye vegerandin. Ev amûr hîn jî {{count}} guhertinên winda digire. Heta ku server dîsa wan bigire, tiştek nû di vê navendê de nayê şîfrekirin.",
+      "behindResubmit": "Wan li ser serverê vegerîne",
+      "behindResubmitting": "Tê vegerandin…",
+      "behindResubmitFailed": "Vegerandin pêk nehat. Dîsa biceribîne.",
       "refusedTitle": "Di tomara desthilatê ya vê navendê de guhertinek heye ku kesî destûr nedaye",
       "sealingStopped": "Heta ku rêveberek vê çareser neke, tiştekî nû di vê navendê de nayê şîfrekirin. Dibe ku server dîrokeke cuda ji ya endamên din nîşanî te bide.",
       "staleSigner": "Guhertineke nû ya vê navendê bi amûreke ku xwediyê wê jê birî hatiye îmzekirin ({{count}}).",

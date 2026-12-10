@@ -4880,6 +4880,11 @@
   "hubChain": {
     "alert": {
       "forkTitle": "El registro de autoridad de este centro se ha bifurcado",
+      "behindTitle": "El servidor ha perdido cambios recientes del registro de autoridad de este centro",
+      "behindBody": "Parece que el servidor se restauró desde una copia de seguridad. Este dispositivo aún conserva los {{count}} cambios que se perdieron. No se cifrará nada nuevo en este centro hasta que el servidor los tenga de nuevo.",
+      "behindResubmit": "Restaurarlos en el servidor",
+      "behindResubmitting": "Restaurando…",
+      "behindResubmitFailed": "No se pudieron restaurar. Inténtelo de nuevo.",
       "refusedTitle": "El registro de autoridad de este centro contiene un cambio que nadie autorizó",
       "sealingStopped": "No se cifrará nada nuevo en este centro hasta que un administrador lo resuelva. Es posible que el servidor le muestre un historial distinto al de otros miembros.",
       "staleSigner": "Un cambio reciente en este centro fue firmado por un dispositivo que su propietario ya eliminó ({{count}}).",

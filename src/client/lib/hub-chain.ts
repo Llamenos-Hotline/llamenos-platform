@@ -9,7 +9,11 @@
  * - **Anchor:** `{hub, seq, hash}` comes from a trusted source only — this
  *   device's own genesis, or its own previous verification (provisioning and
  *   invite anchors, §5.7, belong to their own payload formats) — never from the
- *   server. A chain that does not contain it is a fork.
+ *   server. A chain that does not contain it is a fork — unless it is a
+ *   strict prefix of the chain this device verified (`held`, kept beside the
+ *   anchor): a server restored from a backup is BEHIND, not forked (#3717).
+ *   The crate decides which (`verifyBehind`); a behind hub offers to
+ *   re-submit the links the server lost ({@link resubmitHeldLinks}).
  * - **Alerts:** a fork, an unauthorised (or otherwise invalid) link, and the
  *   advisory stale-signer finding (D13). **On a fork, or any invalid chain,
  *   this device stops sealing in that hub** ({@link assertHubSealable}).
@@ -22,6 +26,7 @@
 import type {
   ChainHead,
   CrateSigchainLink,
+  HubChainBehind,
   HubChainAlert,
   HubChainConflictResponse,
   HubChainLink,
@@ -33,7 +38,7 @@ import type {
   SignedIntent,
 } from '@protocol/schemas/hub-chain'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain } from './api'
-import { getDevicePubkeys, getHubChainAnchor, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor } from './platform'
+import { getDevicePubkeys, getHubChainAnchor, getHubChainHeld, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor, setHubChainHeld } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
 import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, toCryptoSigchainLink } from './user-identity'
 import type { Hub } from '@shared/types'
@@ -48,6 +53,14 @@ export type HubChainStatus =
   | { kind: 'none' }
   /** The served chain does not contain this device's trusted anchor. Sealing stops. */
   | { kind: 'fork'; detail: string }
+  /**
+   * The served chain is a strict prefix of the chain this device verified: the
+   * server was restored from a backup and lost `behind.resubmit` (§5.7 "Server
+   * behind"). Not a fork, and not verified: sealing waits until the server
+   * holds the links again — this device offers to re-submit them
+   * ({@link resubmitHeldLinks}), or another member's device does.
+   */
+  | { kind: 'behind'; behind: HubChainBehind }
   /** The crate refused the chain — an unauthorised or otherwise invalid link. Sealing stops. */
   | { kind: 'refused'; code: string; detail: string }
 
@@ -130,14 +143,47 @@ function serialisedForHub<T>(hubId: string, step: () => Promise<T>): Promise<T> 
  */
 async function advanceHubAnchor(hubId: string, head: ChainHead): Promise<void> {
   const known = await getHubChainAnchor(hubId)
+  if (assertAnchorAdvance(known, head)) await setHubChainAnchor(hubId, head)
+}
+
+/** Throws for a head below `known` or beside it; whether `head` moves the anchor forward. */
+function assertAnchorAdvance(known: ChainHead | null, head: ChainHead): boolean {
   if (known && head.seq < known.seq) {
     throw new HubAnchorForkError(`the verified head seq ${head.seq} is below the anchor this device holds at seq ${known.seq}`)
   }
   if (known && head.seq === known.seq) {
     if (head.hash !== known.hash) throw new HubAnchorForkError(`a different link at the anchored seq ${known.seq}`)
-    return
+    return false
   }
-  await setHubChainAnchor(hubId, head)
+  return true
+}
+
+/**
+ * Remember `links`, just verified in the crate against the anchor, as the
+ * chain this device holds, and advance the anchor to `head`. The anchor rule
+ * is checked BEFORE the held links are written, so a refused head never
+ * replaces them; they are written before the anchor, so the held chain always
+ * reaches the anchor — what proving a later restore takes (§5.7).
+ */
+async function rememberVerified(hubId: string, links: HubChainLink[], head: ChainHead): Promise<void> {
+  const known = await getHubChainAnchor(hubId)
+  const advances = assertAnchorAdvance(known, head)
+  await setHubChainHeld(hubId, links)
+  if (advances) await setHubChainAnchor(hubId, head)
+}
+
+/**
+ * Extend the held chain by `link` — this device's own, just accepted by the
+ * server — and advance the anchor to `head`. A link that does not extend the
+ * held chain's head is not added; the next verification re-records the chain.
+ */
+async function rememberAppended(hubId: string, link: HubChainLink, head: ChainHead): Promise<void> {
+  const held = await getHubChainHeld(hubId)
+  const last = held?.[held.length - 1]
+  if (held && last && link.seq === last.seq + 1 && link.prevHash === last.entryHash) {
+    await setHubChainHeld(hubId, [...held, link])
+  }
+  await advanceHubAnchor(hubId, head)
 }
 
 /**
@@ -184,7 +230,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
     if (verified.hub !== hubId) {
       return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
     }
-    await advanceHubAnchor(hubId, verified.head)
+    await rememberVerified(hubId, links, verified.head)
     return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err)
@@ -193,9 +239,67 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
     // No closed code: an IPC failure, or the anchor store — not the crate's
     // verdict on the chain. It propagates as "could not check".
     if (code === undefined) throw err
-    if (code === 'chain_fork') return record(hubId, { kind: 'fork', detail })
+    if (code === 'chain_fork') return forkOrBehind(hubId, links, anchor, detail)
     return refused(hubId, code, detail)
   }
+}
+
+/**
+ * A served chain that does not contain this device's anchor: a fork, unless
+ * the crate finds it a strict prefix of the chain this device holds — a
+ * server restored from a backup (§5.7 "Server behind", #3717). The crate
+ * decides (`verifyBehind`), and verifies the held chain from genesis while
+ * it does; a different link at any seq, a held chain that does not reach the
+ * anchor or does not verify, all stay a fork. REJECTS, like the verification
+ * it follows, when a signer's user chain could not be fetched.
+ */
+async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainHead | null, forkDetail: string): Promise<HubChainStatus> {
+  const held = anchor ? await getHubChainHeld(hubId) : null
+  if (!anchor || !held || held.length === 0) return record(hubId, { kind: 'fork', detail: forkDetail })
+  const userChains = await userChainsFor(held)
+  try {
+    const behind = await hubChainCall('verifyBehind', { links, held, userChains, anchor })
+    if (behind.verified.hub !== hubId) {
+      return refused(hubId, 'chain_hub_mismatch', `the held chain is hub ${behind.verified.hub}'s, not ${hubId}'s`)
+    }
+    return record(hubId, { kind: 'behind', behind })
+  } catch (err) {
+    // No closed code: not the crate's verdict, so "could not check".
+    if (rejectionCode(err) === undefined) throw err
+    // The served chain is not a prefix of a chain this device verified: the fork stands.
+    const why = err instanceof Error ? err.message : String(err)
+    return record(hubId, { kind: 'fork', detail: `${forkDetail} (not a restore: ${why})` })
+  }
+}
+
+/** How many times re-submitting the held links is retried after losing the head to another device. */
+const RESUBMIT_ATTEMPTS = 3
+
+/**
+ * Re-submit the links a server restored from a backup lost (§5.7 "Server
+ * behind", #3717): the crate's `behind.resubmit`, in order, each extending
+ * the server's head. They are links this device verified — signed by whoever
+ * signed them — and the server stores each only if it extends its head and
+ * verifies (the same append every link takes), so nothing here can overwrite
+ * a link the server holds. Another device re-submitting first moves the head:
+ * that is progress, and the chain is re-read. Resolves with the verdict after:
+ * `verified` once the server holds this device's chain again, or `fork` if the
+ * server took a DIFFERENT link meanwhile. A hub that is not behind is
+ * re-verified and left as it is.
+ */
+export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
+  return serialisedForHub(hubId, async () => {
+    for (let attempt = 1; ; attempt++) {
+      const status = await loadHubChainNow(hubId)
+      if (status.kind !== 'behind') return status
+      try {
+        for (const link of status.behind.resubmit) await appendHubChainLink(hubId, link)
+      } catch (err) {
+        if (isHeadMoved(err) && attempt < RESUBMIT_ATTEMPTS) continue
+        throw err
+      }
+    }
+  })
 }
 
 /**
@@ -211,7 +315,10 @@ function refused(hubId: string, code: string, detail: string): HubChainStatus {
 /** Thrown when sealing in a hub whose chain is forked or refused. */
 export class HubSealingStoppedError extends Error {
   constructor(readonly hubId: string, readonly status: HubChainStatus) {
-    const why = status.kind === 'fork' ? 'is forked' : status.kind === 'refused' ? 'was refused' : 'is missing'
+    const why = status.kind === 'fork' ? 'is forked'
+      : status.kind === 'refused' ? 'was refused'
+      : status.kind === 'behind' ? 'is behind this device (the server lost links it holds)'
+      : 'is missing'
     super(`Sealing is stopped in hub ${hubId}: its authority chain ${why}`)
     this.name = 'HubSealingStoppedError'
   }
@@ -244,7 +351,9 @@ export async function assertHubSealable(hubId: string): Promise<void> {
   let status = statuses.get(hubId)
   // A verification is good for VERIFIED_TTL_MS: after that, sealing re-checks
   // the chain (a fork served since is caught), and a failed re-check refuses.
-  if (!status || status.kind === 'none' || (status.kind === 'verified' && Date.now() - status.at >= VERIFIED_TTL_MS)) {
+  // A hub that was behind is re-checked too: another member's device may
+  // have re-submitted the lost links since, and then this one seals again.
+  if (!status || status.kind === 'none' || status.kind === 'behind' || (status.kind === 'verified' && Date.now() - status.at >= VERIFIED_TTL_MS)) {
     try {
       status = await loadHubChain(hubId)
     } catch (err) {
@@ -339,11 +448,12 @@ export async function signGenesis(hubId: string, founder: string): Promise<{ gen
 export function completeFounding(hubId: string, genesis: HubChainLink, policies: (prev: ChainHead) => Promise<SignedIntent[]>): Promise<void> {
   return serialisedForHub(hubId, async () => {
     const genesisHead = { seq: genesis.seq, hash: genesis.entryHash }
-    await advanceHubAnchor(hubId, genesisHead)
+    // This device's own genesis is the first link it holds.
+    await rememberVerified(hubId, [genesis], genesisHead)
     for (const { link, head } of await policies(genesisHead)) {
       await appendHubChainLink(hubId, link)
       // The anchor is this device's own signed link, never the server's echo.
-      await advanceHubAnchor(hubId, head)
+      await rememberAppended(hubId, link, head)
     }
   })
 }
@@ -391,7 +501,7 @@ export function appendIntents(
         for (const intent of wanted) {
           const signed = await hubChainSign({ hub: hubId, prev, signerUser: signer, signerUserHead: head, intent })
           await appendHubChainLink(hubId, signed.link)
-          await advanceHubAnchor(hubId, signed.head)
+          await rememberAppended(hubId, signed.link, signed.head)
           prev = signed.head
         }
       } catch (err) {

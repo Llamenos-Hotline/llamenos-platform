@@ -4878,6 +4878,11 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Diiwaanka awoodda xaruntan wuu kala qaybsamay",
+      "behindTitle": "Seerfarku wuxuu lumiyay isbeddelladii u dambeeyay ee diiwaanka awoodda xaruntan",
+      "behindBody": "Waxay u egtahay in seerfarka laga soo celiyay kayd. Qalabkani wali wuu hayaa {{count}} isbeddel ee lumay. Wax cusub laguma sir-qarin doono xaruntan ilaa seerfarku mar kale haysto.",
+      "behindResubmit": "Ku soo celi seerfarka",
+      "behindResubmitting": "Waa la soo celinayaa…",
+      "behindResubmitFailed": "Lama soo celin karin. Isku day mar kale.",
       "refusedTitle": "Diiwaanka awoodda xaruntan waxaa ku jira isbeddel aan cidna oggolaan",
       "sealingStopped": "Wax cusub laguma sir-dhigi doono xaruntan ilaa maamule xalliyo. Server-ku waxa laga yaabaa inuu ku tusayo taariikh ka duwan tan xubnaha kale.",
       "staleSigner": "Isbeddel dhowaan ka dhacay xaruntan waxaa saxeexay qalab uu milkiiluhu ka saaray ({{count}}).",

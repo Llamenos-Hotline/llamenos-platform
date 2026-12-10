@@ -4880,6 +4880,11 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Nahati ang tala ng awtoridad ng hub na ito",
+      "behindTitle": "Nawala sa server ang mga kamakailang pagbabago sa talaan ng awtoridad ng hub na ito",
+      "behindBody": "Mukhang naibalik ang server mula sa isang backup. Hawak pa rin ng device na ito ang {{count}} pagbabagong nawala. Walang bagong ie-encrypt sa hub na ito hanggang makuha ulit ng server ang mga ito.",
+      "behindResubmit": "Ibalik ang mga ito sa server",
+      "behindResubmitting": "Ibinabalik…",
+      "behindResubmitFailed": "Hindi naibalik. Subukan muli.",
       "refusedTitle": "May pagbabago sa tala ng awtoridad ng hub na ito na walang nag-awtorisa",
       "sealingStopped": "Walang bagong ie-encrypt sa hub na ito hangga't hindi ito nalulutas ng isang admin. Maaaring ibang kasaysayan ang ipinapakita sa iyo ng server kaysa sa ibang miyembro.",
       "staleSigner": "Ang isang kamakailang pagbabago sa hub na ito ay nilagdaan ng device na inalis na ng may-ari nito ({{count}}).",
