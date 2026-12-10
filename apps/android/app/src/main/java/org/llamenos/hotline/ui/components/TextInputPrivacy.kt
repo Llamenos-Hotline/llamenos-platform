@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import org.llamenos.hotline.R
+import org.llamenos.hotline.crypto.CacheKeys
 import org.llamenos.hotline.crypto.KeyValueStore
 
 /**
@@ -62,7 +63,7 @@ fun FirstUnlockTextInputNotice(store: KeyValueStore) {
 }
 
 /** Marks the first-unlock notice as read, so it is never shown again on this device. */
-const val KEY_TEXT_INPUT_NOTICE_SEEN = "text-input-notice-seen"
+const val KEY_TEXT_INPUT_NOTICE_SEEN = CacheKeys.TEXT_INPUT_NOTICE_SEEN
 
 @Composable
 internal fun TextInputPrivacyNotice(onDismiss: () -> Unit) {

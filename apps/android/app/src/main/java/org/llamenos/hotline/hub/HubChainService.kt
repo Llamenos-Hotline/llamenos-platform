@@ -638,8 +638,8 @@ class HubChainService @Inject constructor(
             return state.members.firstOrNull { it.user == user }?.permissions
         }
 
-        private const val KEY_ANCHORS = "hub-chain-anchors"
-        private const val KEY_HELD_PREFIX = "hub-chain-held:"
+        internal const val KEY_ANCHORS = "hub-chain-anchors"
+        internal const val KEY_HELD_PREFIX = "hub-chain-held:"
         private const val VERIFIED_TTL_MS = 5 * 60 * 1000L
         private const val APPEND_ATTEMPTS = 3
 

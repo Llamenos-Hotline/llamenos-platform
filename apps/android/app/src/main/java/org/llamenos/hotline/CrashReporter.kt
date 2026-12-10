@@ -12,6 +12,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.llamenos.hotline.crypto.CacheKeys
 import org.llamenos.hotline.crypto.KeyValueStore
 import java.io.File
 import java.io.PrintWriter
@@ -203,7 +204,7 @@ class CrashReporter @Inject constructor(
      * Returns null if no DSN is configured.
      */
     private fun getSentryDsn(): String? {
-        return keystoreService.retrieve(KEY_SENTRY_DSN)
+        return keystoreService.retrieve(CacheKeys.SENTRY_DSN)
     }
 
     /**
@@ -211,9 +212,9 @@ class CrashReporter @Inject constructor(
      */
     fun setSentryDsn(dsn: String?) {
         if (dsn.isNullOrBlank()) {
-            keystoreService.delete(KEY_SENTRY_DSN)
+            keystoreService.delete(CacheKeys.SENTRY_DSN)
         } else {
-            keystoreService.store(KEY_SENTRY_DSN, dsn)
+            keystoreService.store(CacheKeys.SENTRY_DSN, dsn)
         }
     }
 
@@ -326,6 +327,5 @@ class CrashReporter @Inject constructor(
         private const val MAX_CRASH_FILES = 10
         private const val PREFS_NAME = "crash_reporter_prefs"
         private const val KEY_CONSENT = "crash_reporting_enabled"
-        private const val KEY_SENTRY_DSN = "sentry_dsn"
     }
 }
