@@ -34,7 +34,7 @@ const mocks = vi.hoisted(() => ({
   /** Whether the key manager is unlocked: only then does the keyring follow the chain. */
   unlocked: false,
   /** Every group whose current epoch the crate would call stale, until a link rotates it. */
-  stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[] }[],
+  stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[]; firstMembers: string[] }[],
   /**
    * The grants the server stores, in the order it stored them: a rotation's
    * with its link (#3247), the pending-grant job's by upload.
@@ -535,7 +535,7 @@ describe('role writes are signed links built from intent (#3133)', () => {
 
 describe('a removal rotates in the same action (#2961)', () => {
   const MEMBER = 'b'.repeat(64)
-  const group = (id: string, departed: string[], kind = 'purpose') => ({ group: id, kind, subject: id, epoch: 1, departed })
+  const group = (id: string, departed: string[], kind = 'purpose') => ({ group: id, kind, subject: id, epoch: 1, departed, firstMembers: [] as string[] })
   /** A chain where the signer manages roles and MEMBER holds `memberBundles` until revoked. */
   const chainOf = (hub: string, memberBundles: string[], signerPerms = ['hubs:manage-members']) => {
     mocks.unlocked = true

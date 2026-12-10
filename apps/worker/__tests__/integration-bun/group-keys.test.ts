@@ -392,6 +392,95 @@ describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
   })
 })
 
+// #2961 ruling on empty groups: an epoch the chain gave no member at its link
+// is memberless. Nothing is sealed to it, and once the chain gives the group a
+// member it is rotation pending — computed from the chain by the server and
+// every client alike, never announced — until an admin's rotation grants them.
+describe('a group created with no members (#2961 ruling on empty groups)', () => {
+  // A permission no default role confers, so the admin does not hold it.
+  const FAX = 'conversations:claim-fax'
+  const both = (fax: string) => [{ kind: 'purpose' as const, subject: 'admin' }, { group: fax }]
+
+  it('seals nothing to the memberless epoch; a joiner makes it pending, the rotation grants them, and they read', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const hubId = crypto.randomUUID()
+    const genesis = newHubGenesisMock(hubId, admin.seedHex, admin.head, ['role-hub-admin'])
+    const now = new Date().toISOString()
+    await settings.hubs.createHub(
+      { id: hubId, name: `keys ${hubId}`, slug: `keys-${hubId}`, status: 'active', timezone: 'UTC', createdBy: admin.pubkey, createdAt: now, updatedAt: now },
+      { pubkey: admin.pubkey, genesis },
+    )
+    createdHubs.push(hubId)
+    // Nobody may claim fax conversations yet: the permission is in no bundle anyone holds.
+    expect(rolePerms('role-hub-admin')).not.toContain(FAX)
+    await appendSigned(hubId, admin, bundle('role-hub-admin', rolePerms('role-hub-admin')))
+    await appendSigned(hubId, admin, bundle('role-fax', [FAX]))
+    await admin.load(hubId)
+    for (const subject of ['admin', `perm:${FAX}`]) {
+      await appendRotation(hubId, admin.call<V2Rotation>('rotateGroup', {
+        hub: hubId, signerUserHead: admin.head, target: { kind: 'purpose', subject }, reason: 'create',
+      }))
+      await admin.load(hubId)
+    }
+    const view = await keys.chainView(hubId)
+    const fax = view.groups.find(g => g.subject === `perm:${FAX}`)!
+    expect(fax.members).toEqual([])
+    expect([...view.memberless]).toEqual([fax.group])
+    expect([...view.pendingRotation]).toEqual([])
+
+    // Nothing is sealed to it: the client and the server seal to `admin` only.
+    const before = admin.call<SealedTier>('sealTier', { doc: doc(hubId, 'before'), tier: 'summary', plaintextHex: hex('before'), groups: both(fax.group) })
+    expect(before.headers.map(h => h.rid)).not.toContain(fax.group)
+    expect(before.headers.length).toBe(1)
+    const declared = [{ tier: 'summary' as const, groups: both(fax.group) }]
+    await keys.assertHeadersCurrent(hubId, [{ tier: 'summary', headers: before.headers }], declared)
+    const served = await keys.sealFor(hubId, doc(hubId, 'srv'), 'summary', Buffer.from('inbound'), { groups: both(fax.group) })
+    expect(served.headers.map(h => h.rid)).toEqual(before.headers.map(h => h.rid))
+    // A header naming the memberless epoch is refused by the write guard from clear columns.
+    const forged = { ...before.headers[0]!, rid: fax.group, epoch: fax.epoch }
+    expect(((await keys.assertHeadersCurrent(hubId, [{ tier: 'summary', headers: [...before.headers, forged] }], declared).catch(e => e)) as V2RejectedError).reason)
+      .toBe('epoch_memberless')
+    expect(((await keys.assertHeadersExactly(hubId, 'summary', [...before.headers, forged], both(fax.group)).catch(e => e)) as V2RejectedError).reason)
+      .toBe('epoch_memberless')
+    expect(((await keys.sealFor(hubId, doc(hubId, 'srv2'), 'summary', Buffer.from('x'), { groups: [{ group: fax.group }] }).catch(e => e)) as V2RejectedError).reason)
+      .toBe('epoch_memberless')
+
+    // The chain gives it a member: rotation pending, on the server and on both
+    // clients, from the chain alone.
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol.pubkey, bundle: 'role-fax' })
+    await admin.load(hubId)
+    await vol.load(hubId)
+    type Pending = { pending: { group: string; departed: string[]; firstMembers: string[] }[] }
+    const pending = admin.call<Pending>('rotationPending', { hub: hubId }).pending
+    expect(pending).toEqual([expect.objectContaining({ group: fax.group, departed: [], firstMembers: [vol.pubkey] })])
+    expect(vol.call<Pending>('rotationPending', { hub: hubId }).pending.map(p => p.group)).toEqual([fax.group])
+    expect([...(await keys.chainView(hubId)).pendingRotation]).toEqual([fax.group])
+    // Held to the one stall rule a pending group is held to.
+    expect(() => admin.call('sealTier', { doc: doc(hubId, 't'), tier: 'summary', plaintextHex: hex('t'), groups: both(fax.group) }))
+      .toThrow(/^rotation_pending:/)
+
+    // The admin's rotation grants the joiner, with its link.
+    const rotation = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: fax.group }, reason: 'removal' })
+    expect(rotation.grants.map(g => [g.ownerUser, g.epoch])).toEqual([[vol.pubkey, 2]])
+    await chain.append(hubId, rotation.link, { grants: rotation.grants })
+    await admin.load(hubId)
+    const after = await keys.chainView(hubId)
+    expect([...after.memberless]).toEqual([])
+    expect([...after.pendingRotation]).toEqual([])
+
+    // A write now carries both headers, and the joiner reads it.
+    const written = admin.call<SealedTier>('sealTier', { doc: doc(hubId, 'after'), tier: 'summary', plaintextHex: hex('after'), groups: both(fax.group) })
+    expect(written.headers.length).toBe(2)
+    await keys.assertHeadersCurrent(hubId, [{ tier: 'summary', headers: written.headers }], declared)
+    await vol.load(hubId)
+    const adopted = vol.call<{ adopted: unknown[]; alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+    expect(adopted).toEqual({ adopted: [{ group: fax.group, epoch: 2 }], alerts: [] })
+    expect(text(vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'after'), tier: 'summary', blob: written.blob, headers: written.headers }).plaintextHex))
+      .toBe('after')
+  })
+})
+
 /** Every grant row addressed to a device of `user` in the hub, as stored. */
 const grantRowsOf = (hubId: string, user: string) =>
   db.select({ epoch: groupGrants.epoch, rkeyId: groupGrants.rkeyId }).from(groupGrants)

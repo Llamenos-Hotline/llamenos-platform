@@ -123,7 +123,7 @@ describe('v2 server-event vectors through the server binding', () => {
 })
 
 interface Step { name: string; op: string; request: Record<string, unknown>; expect?: unknown; expectCode?: string }
-interface Fixture { chain: unknown; chain2?: unknown; chainBootstrap?: unknown; chainFounderRevoked?: unknown; serverSteps?: Step[] }
+interface Fixture { chain: unknown; chain2?: unknown; chain3?: unknown; chainBootstrap?: unknown; chainFounderRevoked?: unknown; serverSteps?: Step[] }
 
 const load = (name: string) => loadJson(name) as Fixture
 
@@ -145,7 +145,7 @@ function run(f: Fixture, s: Step): { ok: true; answer: unknown } | { ok: false; 
   }
 }
 
-for (const [file, count] of [['group-grant.json', 19], ['thread-key.json', 7]] as const) {
+for (const [file, count] of [['sealed-document.json', 1], ['group-grant.json', 19], ['thread-key.json', 7]] as const) {
   describe(`${file} serverSteps through ffi_v2`, () => {
     const f = load(file)
     const steps = f.serverSteps ?? []

@@ -77,7 +77,7 @@ describe('GroupKeysBanner', () => {
   it("shows an admin the jobs' outstanding work: unreachable members, rotation and re-wrap pending", () => {
     state.work = {
       unreachable: [{ group: 'g', epoch: 1, user: 'u1', reason: 'no_device_key' }, { group: 'h', epoch: 1, user: 'u1', reason: 'no_device_key' }],
-      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'] }],
+      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [] }],
       rewrapPending: 3,
       grantsPending: [],
       rekeying: [],
@@ -147,7 +147,7 @@ describe('GroupKeysBanner', () => {
   })
 
   it('shows no erasure notice when this device revoked no one on an erasure', () => {
-    state.work = { unreachable: [], rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'] }], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [] }
+    state.work = { unreachable: [], rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [] }], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [] }
     render(<GroupKeysBanner />)
     expect(screen.queryByTestId('group-keys-erasure-revoked')).toBeNull()
     expect(screen.getByTestId('group-keys-alert').textContent).not.toContain('erasureRevoked')
@@ -159,7 +159,7 @@ describe('GroupKeysBanner', () => {
   it('says the hub is re-keying while a removal re-key runs, instead of a generic rotation pending', () => {
     state.work = {
       unreachable: [],
-      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'] }],
+      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [] }],
       rewrapPending: 0,
       grantsPending: [],
       rekeying: ['u2'],
@@ -175,7 +175,7 @@ describe('GroupKeysBanner', () => {
   it('shows a re-key that stopped as an alert, naming the member and what stopped it', () => {
     state.work = {
       unreachable: [],
-      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['e'.repeat(64)] }],
+      rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [] }],
       rewrapPending: 0,
       grantsPending: [],
       rekeying: [],

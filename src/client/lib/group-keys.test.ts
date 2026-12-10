@@ -121,9 +121,9 @@ describe('nextGroupEpochLink', () => {
   })
 
   it('rotates a group a departed member still reads, with reason removal', async () => {
-    const due = { group: GROUP, kind: 'purpose', subject: 'admin', epoch: 1, departed: ['e'.repeat(64)] }
+    const due = { group: GROUP, kind: 'purpose', subject: 'admin', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [] }
     // A user group is its subject's to sign: listed for the admin to see, never rotated here.
-    const theirs = { group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''] }
+    const theirs = { group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [] }
     mocks.answers.rotationPending = { pending: [theirs, due] }
     mocks.answers.rotateGroup = { seq: 9 }
     const have = state({ groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))) })
@@ -211,14 +211,14 @@ describe('nextOwnUserGroupLink', () => {
   it('signs nothing once it exists and is not due a rotation', async () => {
     const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
     // Another member's user group being due is not this device's to sign.
-    mocks.answers.rotationPending = { pending: [{ group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''] }] }
+    mocks.answers.rotationPending = { pending: [{ group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [] }] }
     expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toBeNull()
     expect(mocks.calls.map(c => c.op)).toEqual(['rotationPending'])
   })
 
   it('rotates it, with reason removal, when the crate says it is due', async () => {
     const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
-    mocks.answers.rotationPending = { pending: [{ group: GROUP, kind: 'user', subject: USER, epoch: 1, departed: [''] }] }
+    mocks.answers.rotationPending = { pending: [{ group: GROUP, kind: 'user', subject: USER, epoch: 1, departed: [''], firstMembers: [] }] }
     mocks.answers.rotateGroup = { seq: 7 }
     expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toEqual({ seq: 7 })
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })

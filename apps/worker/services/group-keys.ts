@@ -111,8 +111,8 @@ export class GroupKeysService {
    */
   async chainView(hubId: string, db: Reader = this.db): Promise<ChainView> {
     const chain = await this.chainInput(db, hubId)
-    const { head, groups, pendingRotation } = crate(() => v2ServerCall('currentEpochs', { chain }))
-    return { chain, head, groups, pendingRotation: new Set(pendingRotation) }
+    const { head, groups, pendingRotation, memberless } = crate(() => v2ServerCall('currentEpochs', { chain }))
+    return { chain, head, groups, pendingRotation: new Set(pendingRotation), memberless: new Set(memberless) }
   }
 
   /** Whether a thread of `hubId` may be assigned to `user`, as the crate reads the chain. */
@@ -243,11 +243,12 @@ export class GroupKeysService {
 
   /**
    * Refuse a write whose headers do not cover every declared group at its
-   * current epoch per the chain. One key id, known from the chain: the guard
-   * reads only clear columns.
+   * current epoch per the chain — but a group whose current epoch is
+   * memberless, which no header may name (`epoch_memberless`). One key id,
+   * known from the chain: the guard reads only clear columns.
    */
   async assertHeadersCurrent(hubId: string, tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[], db: Reader = this.db): Promise<void> {
-    checkHeadersCurrent((await this.chainView(hubId, db)).groups, tiers, declared)
+    checkHeadersCurrent(await this.chainView(hubId, db), tiers, declared)
   }
 
   /**
@@ -256,7 +257,7 @@ export class GroupKeysService {
    * thread key) must not carry one more reader, nor an old epoch of one.
    */
   async assertHeadersExactly(hubId: string, tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[], db: Reader = this.db): Promise<void> {
-    checkHeadersExactly((await this.chainView(hubId, db)).groups, tier, headers, groups)
+    checkHeadersExactly(await this.chainView(hubId, db), tier, headers, groups)
   }
 
   /**
@@ -375,7 +376,7 @@ export class GroupKeysService {
     }
     await holdHubForKeyWrite(tx, hubId)
     const view = await this.chainView(hubId, tx)
-    checkHeadersExactly(view.groups, 'hub', sealed.headers, [MEMBERS_GROUP])
+    checkHeadersExactly(view, 'hub', sealed.headers, [MEMBERS_GROUP])
     this.refuseRotationPending(view, sealed.headers.map(h => h.rid))
     await this.putHeaders(tx, { hub: hubId, typeRef: type, doc: docId, schemaVersion: HUB_VALUE_SCHEMA_VERSION }, [sealed])
   }
@@ -449,7 +450,7 @@ export class GroupKeysService {
     if (!r) return null
     const headers = (r.sealed as SealedTier).headers
     try {
-      checkHeadersExactly(view.groups, 'thread-key', headers, readers)
+      checkHeadersExactly(view, 'thread-key', headers, readers)
     } catch (err) {
       if (err instanceof V2RejectedError) return null
       throw err
@@ -485,7 +486,7 @@ export class GroupKeysService {
    */
   async assertUserSealedToGroups(hubId: string, headers: SealedHeader[], readers: GroupRef[], db: Reader = this.db): Promise<void> {
     const view = await this.chainView(hubId, db)
-    checkHeadersExactly(view.groups, 'message', headers, readers)
+    checkHeadersExactly(view, 'message', headers, readers)
     this.refuseRotationPending(view, headers.map(h => h.rid))
   }
 
@@ -577,11 +578,11 @@ export class GroupKeysService {
       throw new V2RejectedError('thread_admins_omitted', 'A thread key is always sealed to admins')
     }
     await holdHubForKeyWrite(tx, hubId)
-    const { chain, groups } = await this.chainView(hubId, tx)
+    const view = await this.chainView(hubId, tx)
     // The crate's guard first, so a generation that omits admins is refused
     // by that name rather than as a missing declared reader.
-    crate(() => v2ServerCall('verifyGeneration', { chain, generation }))
-    checkHeadersExactly(groups, 'thread-key', generation.sealed.headers, readers)
+    crate(() => v2ServerCall('verifyGeneration', { chain: view.chain, generation }))
+    checkHeadersExactly(view, 'thread-key', generation.sealed.headers, readers)
     const current = await this.currentGeneration(threadId, tx)
     if (record.gen !== (current?.gen ?? 0) + 1) {
       throw new ServiceError(409, `Generation ${record.gen} does not follow ${current?.gen ?? 0}`, 'thread_generation_conflict')
@@ -610,38 +611,61 @@ export interface ChainView {
   chain: HubChainInput
   head: { seq: number; hash: string }
   groups: CurrentEpochGroup[]
-  /** The groups awaiting a removal rotation (`rotation_pending`), from the same verification. */
+  /** The groups awaiting a rotation (`rotation_pending`), from the same verification. */
   pendingRotation: ReadonlySet<string>
+  /** The groups whose current epoch is memberless: no header may name one (`epoch_memberless`), from the same verification. */
+  memberless: ReadonlySet<string>
 }
 
-/** The write guard over a chain view: every declared group has a header at its current epoch. */
-function checkHeadersCurrent(groups: CurrentEpochGroup[], tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[]): void {
+/**
+ * The write guard over a chain view: every declared group has a header at its
+ * current epoch, except a group whose current epoch is memberless — the crate
+ * seals nothing to one (#2961 ruling on empty groups), so a header naming one
+ * is refused (`epoch_memberless`), and so is a tier left with no declared
+ * reader at all.
+ */
+function checkHeadersCurrent(view: Pick<ChainView, 'groups' | 'memberless'>, tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[]): void {
   for (const d of declared) {
     const t = tiers.find(x => x.tier === d.tier)
     if (!t) throw new V2RejectedError('missing_tier', `The write carries no ${d.tier} tier`)
+    const memberless = t.headers.find(h => h.rk === 1 && view.memberless.has(h.rid))
+    if (memberless) {
+      throw new V2RejectedError('epoch_memberless', `The ${d.tier} tier has a header for group ${memberless.rid}, whose current epoch was made while it had no members`)
+    }
+    let readers = 0
     for (const ref of d.groups) {
-      const g = resolveGroup(groups, ref)
+      const g = resolveGroup(view.groups, ref)
       if (!g) throw new V2RejectedError('unknown_group', `The chain declares no group for ${JSON.stringify(ref)}`)
+      if (view.memberless.has(g.group)) continue
+      readers++
       const ok = t.headers.some(h => h.rk === 1 && h.rid === g.group && h.epoch === g.epoch && h.tier === SEALED_TIER_NUMBER[d.tier])
       if (!ok) {
         throw new V2RejectedError('stale_epoch', `The ${d.tier} tier has no header for group ${g.group} at its current epoch ${g.epoch}`)
       }
     }
+    if (d.groups.length > 0 && readers === 0) {
+      throw new V2RejectedError('epoch_memberless', `Every declared reader of the ${d.tier} tier has a memberless current epoch`)
+    }
   }
 }
 
 /** {@link checkHeadersCurrent}, and exactly one header per declared group at its current epoch. */
-function checkHeadersExactly(current: CurrentEpochGroup[], tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[]): void {
+function checkHeadersExactly(view: Pick<ChainView, 'groups' | 'memberless'>, tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[]): void {
   // A reader outside the set is the graver fault, and named first: a stale
   // epoch is a client one rotation behind; an extra reader is a wider audience.
+  // A memberless group's epoch is no reader at all.
+  const memberless = headers.find(h => h.rk === 1 && view.memberless.has(h.rid))
+  if (memberless) {
+    throw new V2RejectedError('epoch_memberless', `The ${tier} tier has a header for group ${memberless.rid}, whose current epoch was made while it had no members`)
+  }
   const declared = new Map<string, number>()
   for (const ref of groups) {
-    const g = resolveGroup(current, ref)
-    if (g) declared.set(g.group, g.epoch)
+    const g = resolveGroup(view.groups, ref)
+    if (g && !view.memberless.has(g.group)) declared.set(g.group, g.epoch)
   }
   const extra = headers.find(h => h.rk !== 1 || !declared.has(h.rid) || h.tier !== SEALED_TIER_NUMBER[tier])
   if (extra) throw new V2RejectedError('reader_not_declared', `The ${tier} tier has a header for a reader outside its declared set (rk ${extra.rk}, ${extra.rid})`)
-  checkHeadersCurrent(current, [{ tier, headers }], [{ tier, groups }])
+  checkHeadersCurrent(view, [{ tier, headers }], [{ tier, groups }])
   // Exactly one header per declared group, at its current epoch: a second
   // header for the same group at an OLD epoch would open the tier to every
   // member that epoch had — a member since removed among them.

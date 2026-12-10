@@ -382,8 +382,12 @@ export interface V2ServerOps {
   verifyGrants: { request: { chain: HubChainInput; grants: GroupGrant[] }; answer: { ok: true } }
   /** The grants a `group_epoch` link at the chain's head is appended with: each verified, and together holding its epoch (`epoch_unheld` otherwise). */
   verifyRotationGrants: { request: { chain: HubChainInput; group: string; epoch: number; grants: GroupGrant[] }; answer: { ok: true } }
-  /** `pendingRotation`: what `pendingRotationGroups` answers, from the same verification of the chain. */
-  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[] } }
+  /**
+   * `pendingRotation`: what `pendingRotationGroups` answers, from the same
+   * verification of the chain. `memberless`: the groups whose current epoch
+   * the chain gave no member at its link — a tier carries no header for one.
+   */
+  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[] } }
   sealFor: {
     request: {
       chain: HubChainInput
@@ -423,9 +427,11 @@ export interface V2KeyAlert {
 }
 
 /**
- * A group whose current epoch someone who could hold it is no longer entitled
- * to ("rotation pending"). A `user` group's next epoch is signed by its
- * subject's own device; the rest by anyone who may manage groups.
+ * A group whose current epoch must not be written to until it is rotated
+ * ("rotation pending"): someone who could hold it is no longer entitled to it,
+ * or it was made while the group had no members and the chain has since given
+ * it one. A `user` group's next epoch is signed by its subject's own device;
+ * the rest by anyone who may manage groups.
  */
 export interface V2RotationPending {
   group: string
@@ -434,6 +440,8 @@ export interface V2RotationPending {
   epoch: number
   /** Users by key; `''` for an escrow key since replaced or removed. */
   departed: string[]
+  /** The members a memberless epoch has gained since its link: its rotation is what grants them. */
+  firstMembers: string[]
 }
 
 /**
