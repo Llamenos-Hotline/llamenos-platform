@@ -116,3 +116,85 @@ struct RotationPendingTests {
         #expect(!fax.awaitsAdminAfterRemoval(of: "u"))
     }
 }
+
+/// The group-maintenance a mobile admin runs (#3247): the same jobs, in the same order, as
+/// desktop's `ADMIN_JOBS`, so a hub whose admins use only mobile still gets its purpose
+/// groups, its weekly rotations and its header re-wraps.
+@Suite("Mobile group maintenance")
+struct MobileGroupMaintenanceTests {
+    private static func group(_ id: String, subject: String, epoch: Int = 1) -> String {
+        #"{"group":"\#(id)","kind":"purpose","subject":"\#(subject)","epoch":\#(epoch),"format":2,"members":[],"pk":"","reason":"create"}"#
+    }
+
+    private static func state(groups: [String], rotations: String = "[]") throws -> HubChainState {
+        let json = #"{"bootstrap":0,"bundles":[],"connectors":[],"founder":"f","groups":[\#(groups.joined(separator: ","))],"head":{"hash":"","seq":0},"hub":"h","members":[],"rotations":\#(rotations),"userHeads":[]}"#
+        return try JSONDecoder().decode(HubChainState.self, from: Data(json.utf8))
+    }
+
+    private static func service(clock: UserDefaults) -> GroupKeysService {
+        let crypto = CryptoService()
+        return GroupKeysService(
+            apiService: APIService(cryptoService: crypto, hubContext: HubContext()),
+            cryptoService: crypto,
+            keychainService: KeychainService(),
+            epochClock: clock
+        )
+    }
+
+    private static func freshClock() -> UserDefaults {
+        let suite = "group-maintenance-\(UUID().uuidString)"
+        let clock = UserDefaults(suiteName: suite)!
+        clock.removePersistentDomain(forName: suite)
+        return clock
+    }
+
+    @Test func theJobsAreDesktopsJobsInDesktopsOrder() {
+        #expect(AdminJobRunner.defaultJobs.map(\.id) == [
+            "revoke-erased-members", "sign-pending-members", "maintain-groups",
+            "maintain-own-user-group", "grant-pending-epochs", "rewrap-stale-headers",
+        ])
+    }
+
+    @Test func theHubsPurposeGroupsAreTheReaderPurposesThenEachChannelsResponders() {
+        #expect(GroupKeysService.hubPurposeSubjects(readerPurposes: ["members", "admin"]) == [
+            "admin", "members",
+            "perm:conversations:claim-sms", "perm:conversations:claim-whatsapp", "perm:conversations:claim-signal",
+            "perm:conversations:claim-rcs", "perm:conversations:claim-web",
+        ])
+    }
+
+    @Test func theWeeklyRotationIsDeclaredOnceForAdminAndMembersOnly() throws {
+        let fresh = try Self.state(groups: [
+            Self.group("ga", subject: "admin"), Self.group("gm", subject: "members"),
+            Self.group("gr", subject: "perm:conversations:claim-sms"),
+        ])
+        let wanted = GroupKeysService.missingRotationPolicies(fresh)
+        #expect(wanted.map { $0["group"] as? String } == ["ga", "gm"])
+        #expect(wanted.allSatisfy { $0["type"] as? String == "rotationPolicy" && $0["periodDays"] as? Int == 7 })
+
+        let declared = try Self.state(
+            groups: [Self.group("ga", subject: "admin"), Self.group("gm", subject: "members")],
+            rotations: #"[{"group":"ga","periodDays":7},{"group":"gm","periodDays":7}]"#
+        )
+        #expect(GroupKeysService.missingRotationPolicies(declared).isEmpty)
+    }
+
+    /// The period runs from when THIS device first saw the epoch, never from a time the
+    /// server serves; a new epoch restarts it.
+    @Test func aScheduledRotationIsDueOnlyAPeriodAfterThisDeviceFirstSawTheEpoch() throws {
+        let keys = Self.service(clock: Self.freshClock())
+        let policies = #"[{"group":"ga","periodDays":7}]"#
+        let epoch1 = try Self.state(groups: [Self.group("ga", subject: "admin")], rotations: policies)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let day: TimeInterval = 24 * 60 * 60
+
+        #expect(keys.scheduledRotationDue(hubId: "h", state: epoch1, now: start) == nil)
+        #expect(keys.scheduledRotationDue(hubId: "h", state: epoch1, now: start + 6 * day) == nil)
+        #expect(keys.scheduledRotationDue(hubId: "h", state: epoch1, now: start + 7 * day) == "ga")
+
+        let epoch2 = try Self.state(groups: [Self.group("ga", subject: "admin", epoch: 2)], rotations: policies)
+        #expect(keys.scheduledRotationDue(hubId: "h", state: epoch2, now: start + 8 * day) == nil)
+        #expect(keys.scheduledRotationDue(hubId: "h", state: epoch2, now: start + 14 * day) == nil)
+        #expect(keys.scheduledRotationDue(hubId: "h", state: epoch2, now: start + 15 * day) == "ga")
+    }
+}

@@ -505,6 +505,8 @@ export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, 
   const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
   const own = pending.find(p => p.kind === 'user' && p.subject === signer)
   if (!own) return null
+  // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
+  // included. #3725's reason-matches-cause check in the crate must cover this site too.
   return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: own.group }, reason: 'removal' })
 }
 

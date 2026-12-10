@@ -20,11 +20,14 @@ final class AdminJobRunner: @unchecked Sendable {
     private let lock = NSLock()
     private var running = false
 
-    /// In order, as desktop's `ADMIN_JOBS` and Android's `DEFAULT_JOBS`: removals and
-    /// members first (a group rotates only once its departed member is off the chain, and
-    /// a member must exist before a grant can reach it), then groups and this member's own
-    /// user group (an epoch must exist before it is granted), then grants.
-    static let defaultJobs: [Job] = [revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochs]
+    /// In order, as desktop's `ADMIN_JOBS` and Android's `DEFAULT_JOBS`, job for job:
+    /// removals and members first (a group rotates only once its departed member is off
+    /// the chain, and a member must exist before a grant can reach it), then groups and
+    /// this member's own user group (an epoch must exist before it is granted), then
+    /// grants, then the re-wrap (which needs the new epoch held).
+    static let defaultJobs: [Job] = [
+        revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochs, rewrapStaleHeaders,
+    ]
 
     init(hubChain: HubChainService, apiService: APIService, jobs: [Job] = AdminJobRunner.defaultJobs) {
         self.hubChain = hubChain
@@ -230,22 +233,42 @@ final class AdminJobRunner: @unchecked Sendable {
         return held.sorted().map { ["type": "roleRevoke", "user": pubkey, "bundle": $0] }
     }
 
-    /// Rotate every group a departed member or a replaced escrow key can still read
-    /// (#2961 Models 3 and 7, A3): a `removal` epoch each, built and signed by the crate's
-    /// keyring. The backstop of desktop's `maintain-groups`: a removal rotates in the
-    /// removing admin's own action (``HubChainService/setMemberBundles(hubId:user:bundleIds:)``),
-    /// and this catches what that missed — a refused append, an erasure, an escrow change,
-    /// a removal made on another device. ``grantPendingEpochs`` then hands it out.
+    /// Keep a hub's purpose groups (#2961 Models 3, 5 and 7, A3, decision 4) — the same
+    /// job as desktop's `maintain-groups` and Android's, so a hub whose admins use only
+    /// mobile is fully maintained: create each missing reader-purpose and responders
+    /// group, rotate every group a departed member, a replaced escrow key or a first
+    /// member makes pending, rotate a group whose declared period has passed
+    /// (``GroupKeysService/nextGroupEpochLink(hubId:state:signerUserHead:readerPurposes:now:)``),
+    /// and declare the weekly rotation of `admin` and `members`
+    /// (``GroupKeysService/missingRotationPolicies(_:)``). A removal or a first member's
+    /// grant also rotates in the signing admin's own action
+    /// (``HubChainService/setMemberBundles(hubId:user:bundleIds:)``,
+    /// ``HubChainService/signMemberIn(hubId:member:intents:)``); this catches what that
+    /// missed. ``grantPendingEpochs`` then hands out what is left.
     static let maintainGroups = Job(
         id: "maintain-groups",
         applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
         run: { hubChain, _, hubId, signer, _ in
             let keys = hubChain.groupKeys
+            let readerPurposes = Array(try hubChain.vocabulary().readerPurposes.keys)
             try await hubChain.appendKeyringLinks(hubId: hubId) { verified, head in
                 guard try hubChain.managesRoles(verified.state, user: signer) else { return nil }
-                return try keys.nextRemovalEpochLink(hubId: hubId, signerUserHead: head)
+                return try keys.nextGroupEpochLink(hubId: hubId, state: verified.state, signerUserHead: head, readerPurposes: readerPurposes)
+            }
+            try await hubChain.appendIntents(hubId: hubId) { verified in
+                guard try hubChain.managesRoles(verified.state, user: signer) else { return [] }
+                return GroupKeysService.missingRotationPolicies(verified.state)
             }
         }
+    )
+
+    /// Move headers below their group's current epoch up to it, keeping each DEK
+    /// (#2961 A4) — desktop's `rewrap-stale-headers`. Runs after the grants, because a
+    /// re-wrap needs the new epoch held.
+    static let rewrapStaleHeaders = Job(
+        id: "rewrap-stale-headers",
+        applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
+        run: { hubChain, _, hubId, _, _ in _ = try await hubChain.groupKeys.rewrapStaleHeaders(hubId: hubId) }
     )
 
     /// Create this member's own user group and rotate it when it is due (§5.6: only its

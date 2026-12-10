@@ -231,7 +231,12 @@ final class HubChainService: @unchecked Sendable {
         do {
             try await load(hubId: hubId)
         } catch {
+            // DEBUG only, like every other log line here: `error` is a transport or crate
+            // error (a status and a server body, or a refusal code), never a key, a seed
+            // or a member list, but a release build logs nothing about a hub's chain.
+            #if DEBUG
             print("[hub-keys] hub \(hubId): could not re-verify after a key change: \(error)")
+            #endif
         }
     }
 
@@ -634,6 +639,9 @@ final class HubChainService: @unchecked Sendable {
     /// the memberless epoch. The device that signed the grant is online at that moment,
     /// so it runs the rotation now; `maintain-groups` is the backstop if it cannot.
     private func rotateForFirstMemberNow(hubId: String, signer: String, member: String) async throws -> Int {
+        // TODO(#3725): `cause` only names the log line; the link is signed `removal` (see
+        // ``GroupKeysService/nextRemovalEpochLink(hubId:signerUserHead:due:)``) although
+        // this rotation follows a grant.
         try await rotatePendingNow(hubId: hubId, signer: signer, cause: "grant") { $0.awaitsAdminForFirstMember(member) }
     }
 

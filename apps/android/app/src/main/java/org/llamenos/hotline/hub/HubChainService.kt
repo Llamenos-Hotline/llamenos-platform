@@ -585,6 +585,8 @@ class HubChainService @Inject constructor(
      * so it runs the rotation now; `maintain-groups` is the backstop if it cannot.
      */
     private suspend fun rotateForFirstMemberNow(hubId: String, signer: String, member: String): Int =
+        // TODO(#3725): `cause` only names the log line; the link is signed `removal` (see
+        // [GroupKeysService.nextRemovalEpochLink]) although this rotation follows a grant.
         rotatePendingNow(hubId, signer, "grant") { it.awaitsAdminForFirstMember(member) }
 
     /**

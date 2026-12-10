@@ -272,6 +272,8 @@ class GroupKeysService @Inject constructor(
             return rotate(hubId, signerUserHead, buildJsonObject { put("kind", "user"); put("subject", me) }, "create")
         }
         val own = rotationPending(hubId).firstOrNull { it.kind == "user" && it.subject == me } ?: return null
+        // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
+        // included. #3725's reason-matches-cause check in the crate must cover this site too.
         return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, "removal")
     }
 

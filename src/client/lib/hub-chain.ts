@@ -756,6 +756,8 @@ function rotateAfterRemovalNow(hubId: string, signer: string, removed: string, v
  */
 async function rotateForFirstMember(hubId: string, signer: string, member: string, verified: HubChainVerified): Promise<HubChainVerified> {
   try {
+    // TODO(#3725): `cause` only names the log line; the link is signed `removal` (see
+    // `nextRemovalEpochLink`) although this rotation follows a grant.
     return (await rotatePendingNow(hubId, signer, verified, 'grant', p => p.firstMembers.includes(member))).after
   } catch (err) {
     console.error(`[hub-chain] hub ${hubId}: the grant stands; its first-member rotation stopped`, err)

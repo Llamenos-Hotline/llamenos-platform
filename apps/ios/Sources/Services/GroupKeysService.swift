@@ -70,10 +70,20 @@ final class GroupKeysService: @unchecked Sendable {
     /// Serialises every read-modify-write of the stored erasure-revoke notices.
     private let erasureNoticeLock = NSLock()
 
-    init(apiService: APIService, cryptoService: CryptoService, keychainService: KeychainService) {
+    /// Where this device records when it first saw each group epoch: what a scheduled
+    /// rotation's period is measured from. Not secret; never a time the server serves.
+    private let epochClock: UserDefaults
+
+    init(
+        apiService: APIService,
+        cryptoService: CryptoService,
+        keychainService: KeychainService,
+        epochClock: UserDefaults = .standard
+    ) {
         self.apiService = apiService
         self.cryptoService = cryptoService
         self.keychainService = keychainService
+        self.epochClock = epochClock
     }
 
     /// The grant alerts of the last adoption in `hubId`.
@@ -324,6 +334,8 @@ final class GroupKeysService: @unchecked Sendable {
             return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["kind": "user", "subject": me], reason: "create")
         }
         guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == "user" && $0.subject == me }) else { return nil }
+        // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
+        // included. #3725's reason-matches-cause check in the crate must cover this site too.
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: "removal")
     }
 
@@ -343,6 +355,131 @@ final class GroupKeysService: @unchecked Sendable {
         // reason matches the cause the chain derives. It must land before real data:
         // signed chains cannot be re-signed afterwards.
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: "removal")
+    }
+
+    /// Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
+    /// vocabulary names (`readerPurposes`), sorted, then each channel's responders, which
+    /// a waiting conversation's thread key is sealed to (#2961 decision 1, §2.7).
+    /// Desktop's `HUB_PURPOSE_GROUPS` is the same list; the channels and the responders
+    /// subject come from the generated `SealedConstants`.
+    static func hubPurposeSubjects(readerPurposes: some Collection<String>) -> [String] {
+        readerPurposes.sorted() + SealedConstants.threadChannels.map(SealedConstants.respondersSubject)
+    }
+
+    /// The next `group_epoch` link this device should sign in a hub whose chain it has
+    /// just verified, or nil — desktop's `nextGroupEpochLink`, in the same order: first a
+    /// missing purpose group (reason `create`), then a group a departed member, a replaced
+    /// escrow key or a first member makes pending (``nextRemovalEpochLink(hubId:signerUserHead:due:)``),
+    /// then a group whose declared rotation period has passed (reason `schedule`, decision
+    /// 4). A user group is left to its subject's device.
+    ///
+    /// Without the first step a hub whose admins use only mobile never gets its `admin`
+    /// or responders groups, and the server refuses every inbound message to it.
+    func nextGroupEpochLink(
+        hubId: String,
+        state: HubChainState,
+        signerUserHead: HubChainService.Head,
+        readerPurposes: some Collection<String>,
+        now: Date = Date()
+    ) throws -> Any? {
+        let missing = Self.hubPurposeSubjects(readerPurposes: readerPurposes).first { subject in
+            !state.groups.contains { $0.kind.rawValue == SealedConstants.purposeKind && $0.subject == subject }
+        }
+        if let missing {
+            return try rotate(
+                hubId: hubId, signerUserHead: signerUserHead,
+                target: ["kind": SealedConstants.purposeKind, "subject": missing], reason: "create"
+            )
+        }
+        if let removal = try nextRemovalEpochLink(hubId: hubId, signerUserHead: signerUserHead) { return removal }
+        guard let scheduled = scheduledRotationDue(hubId: hubId, state: state, now: now) else { return nil }
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": scheduled], reason: "schedule")
+    }
+
+    /// The first purpose group whose declared rotation period (a `policy {kind: rotation}`
+    /// link, decision 4) has passed since THIS device first saw its current epoch, or nil.
+    /// Chain links carry no signed time, so the period is measured on the device's own
+    /// clock (`epochClock`), never on a time the server serves. Desktop's
+    /// `scheduledRotationDue` is the same rule.
+    func scheduledRotationDue(hubId: String, state: HubChainState, now: Date) -> String? {
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        for policy in state.rotations {
+            guard policy.periodDays > 0,
+                  let group = state.groups.first(where: { $0.group == policy.group && $0.kind.rawValue == SealedConstants.purposeKind })
+            else { continue }
+            let key = "llamenos:epoch-first-seen:\(hubId):\(group.group):\(group.epoch)"
+            let seen = Int64(epochClock.string(forKey: key) ?? "") ?? 0
+            if seen <= 0 {
+                epochClock.set(String(nowMs), forKey: key)
+                continue
+            }
+            if nowMs - seen >= Int64(policy.periodDays) * Self.dayMs { return group.group }
+        }
+        return nil
+    }
+
+    private static let dayMs: Int64 = 24 * 60 * 60 * 1000
+
+    /// The rotation policies decision 4 declares (`SealedConstants.scheduledRotationSubjects`,
+    /// every `SealedConstants.scheduledRotationPeriodDays` days), as chain intents, for the
+    /// scheduled groups that have none yet. Desktop's `missingRotationPolicies`.
+    static func missingRotationPolicies(_ state: HubChainState) -> [[String: Any]] {
+        state.groups
+            .filter { $0.kind.rawValue == SealedConstants.purposeKind && SealedConstants.scheduledRotationSubjects.contains($0.subject) }
+            .filter { group in !state.rotations.contains { $0.group == group.group } }
+            .map { ["type": "rotationPolicy", "group": $0.group, "periodDays": SealedConstants.scheduledRotationPeriodDays] }
+    }
+
+    /// The A4 header re-wrap (#2961): move each header below its group's current epoch to
+    /// that epoch, keeping the DEK and the blob. The crate builds each new header for the
+    /// SAME group (`to = {group: header.rid}`), so no reader is ever added. Each
+    /// replacement is a compare-and-set on the old epoch, so a lost race is skipped and
+    /// the next run picks up what is still stale. A header this device holds no secret
+    /// for stays pending for a device that does. Returns how many were replaced.
+    /// Desktop's `rewrapStaleHeaders`.
+    @discardableResult
+    func rewrapStaleHeaders(hubId: String) async throws -> Int {
+        let (status, body) = try await apiService.rawRequest(
+            method: "GET", path: APIService.hubPath(hubId, "/api/keys/stale-headers"), body: nil
+        )
+        guard status == 200,
+              let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
+            throw APIError.requestFailed(statusCode: status, body: body)
+        }
+        var replaced = 0
+        for entry in response["stale"] as? [[String: Any]] ?? [] {
+            guard let doc = entry["doc"] as? [String: Any],
+                  let header = entry["header"] as? [String: Any],
+                  let tierNumber = header["tier"] as? Int,
+                  let tier = SealedConstants.tierNames[tierNumber],
+                  header["rk"] as? Int == 1,
+                  let rid = header["rid"] as? String
+            else { continue }
+            let to: Any
+            do {
+                to = try JSONSerialization.jsonObject(with: try cryptoService.v2Call([
+                    "op": "rewrap", "format": SealedConstants.cryptoFormatV2, "doc": doc, "tier": tier,
+                    "header": header, "to": ["group": rid],
+                ]))
+            } catch {
+                // No secret for this header on this device, or the crate refused it: it
+                // stays pending for a device that can, and the next run tries again.
+                #if DEBUG
+                print("[group-keys] hub \(hubId): a stale header was not re-wrapped: \(error)")
+                #endif
+                continue
+            }
+            var from: [String: Any] = ["tier": tierNumber, "rk": 1, "rid": rid]
+            if let epoch = header["epoch"] { from["epoch"] = epoch }
+            let (code, reply) = try await apiService.rawRequest(
+                method: "POST", path: APIService.hubPath(hubId, "/api/keys/headers/rewrap"),
+                body: String(decoding: try JSONSerialization.data(withJSONObject: ["doc": doc, "from": from, "to": to]), as: UTF8.self)
+            )
+            guard (200..<300).contains(code) else { throw APIError.requestFailed(statusCode: code, body: reply) }
+            let answer = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any]
+            if answer?["replaced"] as? Bool == true { replaced += 1 }
+        }
+        return replaced
     }
 
     /// The route takes at most this many grants a request.
