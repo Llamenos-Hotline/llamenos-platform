@@ -25,8 +25,14 @@
 # would be judged on the old one (the same reason secret-scan.yml reads the PR
 # description live, #3127). `edited` re-judges a title change on its own.
 #
-# The head SHA is checked out, not the default `refs/pull/N/merge`: on the merge ref
-# HEAD is a synthetic merge commit and the diff would include main's own changes.
+# The checker comes from the BASE, the thing it judges from the PR head's git objects
+# (#3535). Checking out the head and running its copy of `notes-scope.ts` made the gate
+# fail with a usage error on any branch cut before `check-pr` existed, and would let a
+# branch that edits the checker decide its own verdict: a gate must not execute code
+# supplied by the thing under test. The head is fetched as objects only, never checked
+# out or run; `check-pr` reads it through `git diff`, so the diff is still the PR's
+# own, not the synthetic `refs/pull/N/merge` commit that would include main's changes.
+# The rules (knope.toml) are the base's too, so a PR cannot loosen its own gate.
 #
 # Hosted runner, nothing from the repository's secrets: a fork PR must not execute
 # on our own infrastructure. Not a required check by itself; it informs the author.
@@ -50,10 +56,10 @@ jobs:
       pull-requests: read  # read the live title and body
     timeout-minutes: 10
     steps:
-      - name: Checkout the PR head
+      - name: Checkout the base (the checker and its rules; never the PR head)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.base.ref }}
           # The merge base needs the history of both sides.
           fetch-depth: 0
 
@@ -68,7 +74,6 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           # Title and body are attacker-controlled text: they travel through the
@@ -77,4 +82,8 @@ jobs:
           PR_BODY="$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')"
           export PR_TITLE PR_BODY
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          # The PR head as objects, with its full history: it is judged, not run. Its tip
+          # is read live, like the title, so a re-run after a push judges the push.
+          git fetch --no-tags origin "+refs/pull/${PR}/head:refs/remotes/pull/${PR}/head"
+          HEAD_SHA="$(git rev-parse "refs/remotes/pull/${PR}/head^{commit}")"
           bun scripts/release/notes-scope.ts check-pr "origin/${BASE_REF}" "$HEAD_SHA"

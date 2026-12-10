@@ -688,9 +688,22 @@ host and credentials your carrier issued. The name must be `trunk`: volunteers a
     <param name="register" value="true"/>   <!-- "false" for an IP-authenticated trunk -->
     <param name="username" value="your-carrier-username"/>
     <param name="password" value="your-carrier-password"/>
+    <variables>
+      <!-- Belt and braces: the bridge already sets this on every leg it dials (#3694) -->
+      <variable name="ignore_display_updates" value="true" direction="outbound"/>
+    </variables>
   </gateway>
 </include>
 ```
+
+The `<variables>` block matters for the privacy of the caller. When FreeSWITCH joins two legs
+it can tell each end who the other is, in an `UPDATE` carrying `P-Asserted-Identity` or an
+`INFO` (the SIP profile's `send-display-update`, on by default). The bridge sets
+`ignore_display_updates=true` on every volunteer leg it dials, so the caller's number is not
+sent to the volunteer's carrier or phone whatever your profile says. Setting it on the gateway
+as well keeps that true for any call your own dialplan puts through `trunk`. Leave the SIP
+profile's `send-display-update` and `pass-callee-id` at their defaults: they also serve your
+other legs, and the per-leg variable is what protects these.
 
 Load it and check it, without restarting:
 

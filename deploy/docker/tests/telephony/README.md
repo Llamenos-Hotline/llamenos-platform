@@ -240,8 +240,9 @@ takes several minutes; later runs reuse Docker's cache.
 
 ## What it does not cover
 
-- **FreeSWITCH.** Its adapter plays the same generated-speech URLs through
-  mod_httapi, but no FreeSWITCH runs here.
+- **FreeSWITCH, in this suite.** Its adapter plays the same generated-speech URLs through
+  mod_httapi, but no FreeSWITCH runs in the call suite. One does run in the caller-identity
+  harness below, which covers a single claim and not the call flow.
 - **Intelligibility.** A clip found in the recording is the clip the app
   synthesised; whether a listener understands it is measured separately
   (#1347: ASR over the G.711 channel), not here.
@@ -274,3 +275,23 @@ name only `/etc/hosts` knows, which the unmodified upstream image cannot resolve
 (`0 viable targets`) — while Docker-DNS names still resolve and a name nothing
 resolves still fails. It runs the unmodified image alongside as a control and
 fails if the control stops showing the defect. Needs Docker only.
+
+## The caller's number never reaches a volunteer leg (#3694)
+
+Two small harnesses, one per self-hosted PBX, each starting **one PBX with its identity
+options left at their defaults** and a Bun container that drives the real bridge code
+(`CommandHandler` over a real `EslClient` / `AriClient`) against it. A caller dials the hotline;
+the bridge rings the volunteer; the volunteer's phone — a Yealink-style UA that allows `UPDATE`
+— records every SIP datagram it is sent, which is what the volunteer's carrier and handset
+would see.
+
+| Script | PBX | What it asserts |
+|--------|-----|-----------------|
+| `run-freeswitch-wire.sh` | FreeSWITCH 1.11.3 (digest-pinned) | the bridge's leg gets the hotline number and, after the `ACK`, nothing carrying the caller's number — not when a display update naming the caller is requested for the leg, which a leg **without** `ignore_display_updates` is sent as `UPDATE` + `P-Asserted-Identity` (the control) |
+| `run-asterisk-wire.sh` | Asterisk, the image `Dockerfile.asterisk` builds on | the bridge's leg gets the hotline number and, after the `ACK`, nothing but the `BYE` that ends it; an endpoint that asserts identity (`send_pai`) is sent a re-INVITE naming the caller when the caller is set as its connected line (the control) |
+
+Each ends with a marker that must arrive after anything the PBX would have sent (a DTMF `INFO` on
+FreeSWITCH, the leg's `BYE` on Asterisk), so an absence is a proof and not a race. Each fails if
+its control does not see the leak, so neither can pass because it cannot see. Both use only
+`555-01xx` numbers and no deployed host; `pbx-wire-config.test.ts` (unit tier) keeps their PBX
+configuration at the defaults.

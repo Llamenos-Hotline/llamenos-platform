@@ -13,7 +13,7 @@ import {
   REVIEW_REQUEST_LOGIN, QUEUE_CLEARED_LABEL, ciDiff, type ReviewSetDecision,
 } from './ci.js'
 import {
-  buildProfileReviewPrompt, resolveReviewerLabel, AGENT_REGISTRY_DIR,
+  buildProfileReviewPrompt, resolveReviewerLabel, profileEngineInputs, AGENT_REGISTRY_DIR,
   type ReviewerProfile, type ReviewerResolution,
 } from './specialist.js'
 import { classifyImpact, isGeneratedArtifactPath } from './impact.js'
@@ -169,7 +169,8 @@ export function hasSuccessfulReview(checkRuns: CheckRunInfo[] | undefined, bindi
 
 /**
  * The engine this command's reviewers run on — KIMI, and resolved through
- * `reviewPrimaryEngine()` (review.ts) rather than named as a literal here,
+ * `reviewPrimaryEngine()` (review.ts) rather than named as a literal here
+ * (except a profile that requires claude, `profileEngineInputs`),
  * so this command and the CI gate cannot disagree about which engine
  * produces a `fleet/review` verdict. Both post the SAME check-run name
  * against the same commit; two independent engine decisions would mean the
@@ -408,13 +409,17 @@ async function invokeOneReviewer(
   report: VerifyReport,
   exportDir: string,
   highImpact: boolean,
+  profile?: ReviewerProfile,
 ): Promise<SecondOpinionResult> {
   const run = await invokeVerifierEngine({
     // Consumed only on whichever arm runs claude (see
     // `REVIEW_AND_MERGE_FALLBACK_MODEL`); the kimi arm resolves its own
-    // model and never receives a claude tier.
+    // model and never receives a claude tier. A profile that pins its own
+    // model in its agent definition (`ReviewerProfile.model`) replaces the
+    // command's tier for that profile only.
     authorEngine: 'claude',
     model: REVIEW_AND_MERGE_FALLBACK_MODEL,
+    ...(profile === undefined ? {} : profileEngineInputs(profile)),
     exportDir,
     diff,
     brief,
@@ -475,7 +480,7 @@ async function runProfileReview(
   const report = reportForPrompt(facts)
   return invokeOneReviewer(
     pr, diff, (parts) => buildProfileReviewPrompt(profile, pr, parts, report.changedFiles, exportDir, facts.claim),
-    report, exportDir, true,
+    report, exportDir, true, profile,
   )
 }
 
@@ -1020,9 +1025,14 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
     // review reads oddly, and `reviewAndMergeEngine` resolves a dial
     // (`FLEET_REVIEW_PRIMARY`) rather than a constant — so "it was kimi" is
     // a fact to record per run, never an assumption.
+    // A profile may require an engine of its own (`profileEngineInputs`), so
+    // each reviewer is followed by what actually answered it.
+    const outcomes = reviewers.map((r) => {
+      const engines = [...new Set(r.sessions.map((s) => s.engine))].join('+')
+      return `${r.reviewer}: ${r.verdict}${engines === '' ? '' : ` on ${engines}`}`
+    })
     deps.log(
-      `review-and-merge: PR ${pr} review set on ${reviewAndMergeEngine()} — ${names.join(', ')} ` +
-      `(${composed.results.map((r) => `${r.name}: ${r.verdict}`).join(', ')})`,
+      `review-and-merge: PR ${pr} review set (primary engine ${reviewAndMergeEngine()}) — ${outcomes.join(', ')}`,
     )
     // `composeReviewSet` (ci.ts) is the SAME composition the CI gate
     // applies: ANY FAIL FAILS, and an UNREADABLE is a failure too, so a

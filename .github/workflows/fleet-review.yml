@@ -365,6 +365,9 @@
 # Operator dials (all repo variables, never code changes):
 #   FLEET_REVIEW_PRIMARY    — `kimi` (default) | `claude`; which engine runs
 #                           first. Flipping it back re-pins review to claude.
+#                           Not read by `crypto-security-reviewer`, which
+#                           always runs claude first (`invokeProfileReview`,
+#                           specialist.ts).
 #   FLEET_REVIEW_FALLBACK   — `on` (default) | `off`; disables crossing to
 #                           the other engine on a cannot-run failure
 #                           (either direction — one toggle, because the

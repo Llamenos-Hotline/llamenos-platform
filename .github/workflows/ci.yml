@@ -2613,7 +2613,7 @@ jobs:
 
       - name: Install cargo-ndk
         if: steps.crypto-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-ndk --locked
+        run: cargo install cargo-ndk --version 4.1.2 --locked
 
       - name: Build crypto .so for x86_64 emulator
         if: steps.crypto-cache.outputs.cache-hit != 'true'
@@ -3945,6 +3945,16 @@ jobs:
       # instead of silently shrinking SAST coverage.
       - name: Check CodeQL language coverage
         run: bun scripts/check-codeql-languages.ts
+
+      # A job that can sign, attest or publish must not fetch a program from a registry at
+      # run time without a lockfile (#3693): `npx --yes @cyclonedx/cdxgen` in the release
+      # job meant whatever npm served that day ran with the signing identity. Lists the
+      # privileged jobs it scanned, then fails naming any unpinned `npx`/`bunx`/`pip
+      # install`/`cargo install`. Its own tests (scripts/ci/check-privileged-installs.test.ts)
+      # run in repo-tests and put the removed step back to watch it be refused. Node
+      # built-ins and Bun's YAML parser only, so no `bun install`.
+      - name: Check privileged jobs install nothing unlocked
+        run: bun scripts/ci/check-privileged-installs.ts
 
       # Parallel backend-bdd workers collide on a resource name made unique only
       # by Date.now() (millisecond resolution) — a 409 that surfaces in the merge
