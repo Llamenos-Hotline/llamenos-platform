@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
+import { writeFailureMessage } from '@/lib/rekeying'
 import { useAuth } from '@/lib/auth'
 import { RolesSection as RolesSectionInner } from '@/components/admin-settings/roles-section'
 import {
@@ -11,7 +12,7 @@ import {
   type TemplateSummary,
 } from '@/lib/api'
 import { getActiveHub, NoActiveHubError } from '@/lib/api/client'
-import { readableRoles, sealHubRoleField } from '@/lib/role-vocabulary'
+import { newHubRoleId, readableRoles, sealHubRoleValue } from '@/lib/role-vocabulary'
 import {
   Dialog,
   DialogContent,
@@ -109,10 +110,11 @@ export function HubRolesSection() {
       for (const role of rolesToImport) {
         const key = role.name.trim().toLowerCase()
         if (taken.has(key)) continue
+        const id = newHubRoleId()
         await createHubRole(hubId, {
+          id,
           permissions: role.permissions,
-          encryptedName: await sealHubRoleField(hubId, role.name),
-          ...(role.description ? { encryptedDescription: await sealHubRoleField(hubId, role.description) } : {}),
+          sealed: await sealHubRoleValue(hubId, id, role.name, role.description ?? ''),
         })
         taken.add(key)
         count++
@@ -126,7 +128,7 @@ export function HubRolesSection() {
       setRefreshKey(prev => prev + 1)
     } catch (err) {
       console.error('[roles] importing template roles failed', err)
-      toast(t('common.error', { defaultValue: 'Error' }), 'error')
+      toast(writeFailureMessage(err, t, t('common.error', { defaultValue: 'Error' })), 'error')
     } finally {
       setImporting(false)
     }

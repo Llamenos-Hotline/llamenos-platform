@@ -39,6 +39,8 @@ import { messagingContactHash } from '../lib/messaging-contact-hash'
 import type { Hub } from '@shared/types'
 import type { MessagingChannelType } from '@protocol/schemas/settings'
 import { DEFAULT_HUB_TIMEZONE } from '@protocol/schemas/common'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { ADMINS_GROUP, respondersGroup } from '@protocol/schemas/sealed'
 
 const HOUR_MS = 3_600_000
 
@@ -309,6 +311,14 @@ export async function seedSampleDataset(
   // ── One conversation per configured messaging channel ────────────────────
   const enabled = await services.messagingConfig.getEnabledChannels(env)
   const channels = (Object.keys(SAMPLE_CONVERSATIONS) as MessagingChannelType[]).filter(c => enabled[c])
+  // Each is a thread (#2961 §2.7), sealed to its readers' groups: `admins`,
+  // the channel's responders and its assignee's user group — created as the
+  // admin's and the assignee's apps create them. The admin's app creates the
+  // hub's other groups on first open.
+  const assigneeSeeds = [...new Set(channels.map(c => reader(SAMPLE_CONVERSATIONS[c].assignedTo).pubkey))]
+    .map(pubkey => accounts.find(a => a.pubkey === pubkey)?.seedHex)
+    .filter((seed): seed is string => seed !== undefined)
+  await services.devFixtures.ensureReaderGroups(hubId, adminSeed, assigneeSeeds, [ADMINS_GROUP, ...channels.map(respondersGroup)])
   for (const channel of channels) {
     const sample = SAMPLE_CONVERSATIONS[channel]
     const assignee = reader(sample.assignedTo)
@@ -325,13 +335,14 @@ export async function seedSampleDataset(
     )
     summary.conversations++
     for (const message of sample.messages) {
-      const sealed = sealForReaders(message.text, [cast.admin, assignee], 'message-key')
+      // Sealed by the server to the thread's readers (the assignee's user
+      // group and `admins`), exactly as it seals an inbound message or the
+      // carrier copy of a reply.
       await services.conversations.addMessage({
         conversationId: conversation.id,
         direction: message.direction,
         authorPubkey: message.direction === 'inbound' ? 'system:inbound' : assignee.pubkey,
-        encryptedContent: sealed.encryptedContent,
-        readerEnvelopes: sealed.envelopes,
+        content: { format: CRYPTO_FORMAT_V2, plaintext: message.text },
         status: message.direction === 'outbound' ? 'delivered' : 'sent',
       })
       summary.messages++

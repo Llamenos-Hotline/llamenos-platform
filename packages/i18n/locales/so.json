@@ -2984,6 +2984,7 @@
       "shifts": "Wareegyada Shaqada",
       "contacts": "Xiriiriyayaal",
       "notes": "Qoraallo",
+      "recovery": "Soo celinta",
       "telephony": "Taleefanka",
       "system": "Nidaamka",
       "blasts": "Fariimo Guud",
@@ -4957,5 +4958,28 @@
       "not-a-simulated-call": "Taasi ma aha wicitaan la ku dayday.",
       "unknown-hub": "Xaruntan ma jirto."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Fure loogu talagalay xaruntan waa la diiday ({{count}})",
+      "grantRefusedBody": "Qalabkani ma aqbalin fure loo dhiibay, sababtoo ah wuu ku fashilmay hubin ({{codes}}). Maamule waa inuu eegaa: server-ku waxaa laga yaabaa inuu bixiyay fure aanu diiwaanka xaruntu saxeexin."
+    },
+    "waiting": {
+      "title": "Waxaa la sugayaa in maamule dhammeeyo habaynta",
+      "body": "Qalabka maamule weli ma siin qalabkan furayaasha xaruntan. Ilaa uu siiyo, ma akhrin kartid waxa halkan lagu sir-qariyay."
+    },
+    "admin": {
+      "unreachable": "Xubnaha sugaya in maamule dhammeeyo habaynta: {{count}}. Waxay u baahan yihiin inay ku galaan qalab taageera sir-qarinta hadda jirta.",
+      "escrowRotated": "Noocyada furaha ee uusan daboolin furaha kaydka ee hadda: {{count}}. Waxaa lagu sameeyay fure kayd oo markii dambe la beddelay ama la saaray.",
+      "refused": "Furayaasha aan la wadaagi karin: {{count}} ({{codes}}). Kuwa kale waa la wadaagay.",
+      "rotationPending": "Wareejinta furayaasha ayaa u taagan {{count}} koox: qof baxay, ama furaha dammaanadda ee la beddelay, ayaa weli akhrin kara ilaa furayaasha la wareejiyo.",
+      "grantsPending": "Furayaasha cusub ee {{count}} koox weli lama wadaagin: qalabkan ayaa si ammaan ah u haya oo isku dayi doona inuu mar kale qaybiyo.",
+      "erasureRevoked": "Qalabkan wuxuu saaray {{count}} xubnood sababtoo ah server-ku wuxuu sheegay in la tirtiray ama la joojiyay: {{members}}. Haddii mid ka mid ah aanu sidaas ahayn, mar kale sii gelitaanka.",
+      "rewrapPending": "Dib-u-duubidda ayaa u taagan {{count}} shay: waxay u guuri doonaan furayaasha hadda jira marka xigta ee qalabka maamule shaqeeyo.",
+      "rekeying": "Furayaasha ayaa la beddelayaa ka dib markii {{count}} xubnood laga saaray: u dirista kooxaha ay akhrin karayeen waa la hakiyay ilaa ay dhammaato.",
+      "rekeyFailedTitle": "Beddelka furayaasha ka dib saarista ma dhammaan ({{count}})",
+      "rekeyFailedBody": "Saarista {{member}}: {{error}}. Wax cusub looma diro kooxaha uu akhrin karay ilaa furayaasha la beddelo; qalabkani si toos ah ayuu isugu dayi doonaa mar kale."
+    },
+    "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib."
   }
 }

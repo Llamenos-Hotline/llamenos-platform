@@ -3200,6 +3200,7 @@
       "settings": "Ayarlar",
       "messaging": "Messaging",
       "notes": "Notlar",
+      "recovery": "Kurtarma",
       "hubs": "Merkezler",
       "conversations": "Görüşmeler",
       "contacts": "Kişiler",
@@ -4958,5 +4959,28 @@
       "not-a-simulated-call": "Bu simüle edilmiş bir arama değil.",
       "unknown-hub": "Bu merkez mevcut değil."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Bu merkez için bir anahtar reddedildi ({{count}})",
+      "grantRefusedBody": "Bu cihaz, kendisine verilen bir anahtarı bir denetimden geçemediği için kabul etmedi ({{codes}}). Bir yönetici bunu incelemeli: sunucu, merkezin kaydının imzalamadığı bir anahtar sunmuş olabilir."
+    },
+    "waiting": {
+      "title": "Bir yöneticinin kurulumu tamamlaması bekleniyor",
+      "body": "Bir yöneticinin cihazı bu cihaza henüz bu merkezin anahtarlarını vermedi. Verene kadar burada şifrelenmiş olanları okuyamazsınız."
+    },
+    "admin": {
+      "unreachable": "Bir yöneticinin kurulumu tamamlamasını bekleyen üyeler: {{count}}. Mevcut şifrelemeyi destekleyen bir cihazda oturum açmaları gerekiyor.",
+      "escrowRotated": "Geçerli emanet anahtarının kapsamadığı anahtar sürümleri: {{count}}. Sonradan değiştirilen veya kaldırılan bir emanet anahtarıyla oluşturuldular.",
+      "refused": "Paylaşılamayan anahtarlar: {{count}} ({{codes}}). Diğerleri paylaşıldı.",
+      "rotationPending": "{{count}} grup için anahtar değişimi bekliyor: anahtarlar değiştirilene kadar ayrılan biri veya değiştirilmiş bir emanet anahtarı bunları hâlâ okuyabilir.",
+      "grantsPending": "{{count}} grubun yeni anahtarları henüz paylaşılmadı: bu cihaz onları güvenle saklıyor ve dağıtmayı yeniden deneyecek.",
+      "erasureRevoked": "Sunucu silindiklerini veya devre dışı bırakıldıklarını bildirdiği için bu cihaz {{count}} üyeyi çıkardı: {{members}}. Aralarında durumu böyle olmayan biri varsa ona yeniden erişim verin.",
+      "rewrapPending": "{{count}} öğe için yeniden sarma bekliyor: bir yöneticinin cihazı bir sonraki çalıştığında mevcut anahtarlara taşınacaklar.",
+      "rekeying": "{{count}} üye çıkarıldıktan sonra anahtarlar değiştiriliyor: bitene kadar okuyabildikleri gruplara gönderim duraklatıldı.",
+      "rekeyFailedTitle": "Çıkarma sonrası anahtar değişimi tamamlanmadı ({{count}})",
+      "rekeyFailedBody": "{{member}} çıkarılıyor: {{error}}. Anahtarlar yenilenene kadar okuyabildiği gruplara yeni bir şey gönderilmez; bu cihaz otomatik olarak yeniden dener."
+    },
+    "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin."
   }
 }

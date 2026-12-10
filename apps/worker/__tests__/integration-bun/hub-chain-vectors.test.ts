@@ -67,7 +67,7 @@ describe('hub-chain.json through ffi_hub_chain', () => {
   })
 
   it('refuses every negative with its named code', () => {
-    expect(hub.negatives.length).toBe(19)
+    expect(hub.negatives.length).toBe(22)
     for (const n of hub.negatives) {
       expect({ name: n.name, code: codeOf(() => hubChainCall('verify', input(n))) }).toEqual({ name: n.name, code: n.expect })
     }

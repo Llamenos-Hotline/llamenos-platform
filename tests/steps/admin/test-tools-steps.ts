@@ -21,6 +21,7 @@ import {
   listNotesViaApi,
   sealedNoteFields,
 } from '../../api-helpers'
+import { ensureThreadReaders } from '../../simulation-helpers'
 import { ALWAYS_ON_SHIFT } from '@shared/shifts'
 
 const RESULT = '[data-testid="test-tools-result"]'
@@ -40,7 +41,7 @@ Given('a volunteer is on shift in the active hub', async ({ backendRequest, work
 
 Given('the simulated phone provider is on for the active hub', async ({ backendRequest, workerHub, testToolsWorld }) => {
   await enableMockTelephonyViaApi(backendRequest, workerHub)
-  testToolsWorld.mockProviderEnabled = true
+  testToolsWorld.mockTelephonyHub = workerHub
 })
 
 Then('I should see the Test tools calls and messages panels', async ({ page }) => {
@@ -141,6 +142,8 @@ Then('the simulated call should have a note', async ({ backendRequest, workerHub
 When('the on-shift volunteer claims the simulated conversation', async ({ page, backendRequest, workerHub, testToolsWorld }) => {
   const vol = volunteerOf(testToolsWorld)
   testToolsWorld.ref = await latestRef(page, 'message')
+  // The claimant reads the claimed thread through their own user group, which their app creates (#2961 §2.7).
+  await ensureThreadReaders(backendRequest, { hubId: workerHub, memberSeeds: [vol.deviceKey] })
   const res = await apiPost(backendRequest, `/hubs/${workerHub}/conversations/${testToolsWorld.ref}/claim`, { pubkey: vol.pubkey }, vol.deviceKey)
   expect(res.status, `claiming the simulated conversation: ${JSON.stringify(res.data)}`).toBe(200)
 })

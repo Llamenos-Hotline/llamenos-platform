@@ -40,7 +40,7 @@ accountRoutes.post('/lockdown', requireFreshAuth, async (c) => {
 
 /**
  * POST /api/account/lockdown/complete
- * Client reports completion of PUK rotation and hub key rotations.
+ * Client reports completion of PUK rotation and reader-group rotations.
  */
 accountRoutes.post('/lockdown/complete',
   requireFreshAuth,
@@ -52,8 +52,8 @@ accountRoutes.post('/lockdown/complete',
 
     await services.identity.emitSecurityEvent(pubkey, 'account_lockdown_complete', null, {
       pukRotated: body.pukRotated,
-      hubKeysRotated: body.hubKeysRotated,
-      hubKeysFailed: body.hubKeysFailed,
+      groupsRotated: body.groupsRotated,
+      groupsFailed: body.groupsFailed,
     })
 
     return c.json({ ok: true })

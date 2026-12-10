@@ -1,7 +1,7 @@
 @backend
 Feature: A hub's role vocabulary is never stored in the clear
   As an organisation defining its own roles
-  I want role names and descriptions sealed under my hub's key
+  I want role names and descriptions sealed to my hub's members
   So that the server, its database and its backups cannot read what my people do
 
   # A role vocabulary ("Jail support coordinator", "Legal observer") describes
@@ -11,17 +11,19 @@ Feature: A hub's role vocabulary is never stored in the clear
 
   @backend
   Scenario: A hub role's name and description are stored only as ciphertext
-    When the admin creates a hub role named "Jail support coordinator" described as "Answers the jail line", sealed under the hub key
+    When the admin creates a hub role named "Jail support coordinator" described as "Answers the jail line", sealed to the hub's members
     Then the response status should be 201
     And the stored role has no plaintext name, description or name-derived slug
-    And the stored role's sealed name opens to "Jail support coordinator" only with the hub key
+    And the stored role's sealed value opens to "Jail support coordinator" only for the hub's members
 
+  # Custom roles exist only inside a hub (#2961): the deployment scope has no
+  # route that creates one, named in the clear or not.
   @backend
-  Scenario: A role named in the clear is refused at both scopes
+  Scenario: A role named in the clear is refused, and the deployment creates no custom role
     When the admin creates a hub role with the plaintext name "Legal observer"
     Then the response status should be 400
     When the admin creates a platform role with the plaintext name "Legal observer"
-    Then the response status should be 400
+    Then the response status should be 404
 
   @backend
   Scenario: A hub's role is neither listed nor grantable outside that hub

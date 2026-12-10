@@ -1,21 +1,33 @@
 import { eq, sql } from 'drizzle-orm'
 import type { Database } from '../db'
-import { roles as rolesTable, platformRoleEnvelopes, users } from '../db/schema'
+import { roles as rolesTable, users } from '../db/schema'
 import type { Role } from '@shared/permissions'
 import { isValidPermission } from '@shared/permissions'
+import { HUB_VALUE_TYPE, type HubTier, type StoredSealedTier } from '@protocol/schemas/sealed'
 import { assertRoleChangeKeepsAdmins, isInstanceLevel } from '../lib/hub-admin'
+import type { GroupKeysService } from './group-keys'
 import { ServiceError } from './service-error'
 
 export let _rolesCache: { roles: Role[]; expiresAt: number } | null = null
 
 const ROLES_CACHE_TTL_MS = 30_000
 
+/**
+ * Bumped by every invalidation. A read that began before a write it did not
+ * see must not cache what it read: a role created while `getRoles` was
+ * reading would otherwise be missing from the catalogue for the whole TTL,
+ * and every route that resolves against it (the grantable bundles, a role
+ * grant, a permission check) would refuse it.
+ */
+let _rolesCacheGeneration = 0
+
 export function invalidateRolesCache(): void {
   _rolesCache = null
+  _rolesCacheGeneration++
 }
 
-/** A `roles` row as the shared `Role` shape, without envelopes or counts. */
-function roleFromRow(r: typeof rolesTable.$inferSelect): Role {
+/** A `roles` row as the shared `Role` shape, with its sealed value (null for a seeded role) and no counts. */
+function roleFromRow(r: typeof rolesTable.$inferSelect, sealed: StoredSealedTier | null): Role {
   return {
     id: r.id,
     name: r.name,
@@ -25,8 +37,7 @@ function roleFromRow(r: typeof rolesTable.$inferSelect): Role {
     isDefault: r.isDefault ?? false,
     isSystem: r.isSystem ?? false,
     description: r.description,
-    encryptedName: r.encryptedName,
-    encryptedDescription: r.encryptedDescription,
+    sealed,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   }
@@ -58,11 +69,30 @@ function assertHubPermissions(permissions: readonly string[]): void {
 }
 
 /**
- * The role catalogue (`roles`) and role envelopes: platform and hub roles, the 30s roles cache,
- * and a user's effective permissions.
+ * The role catalogue (`roles`): the seeded deployment-wide roles and each
+ * hub's own roles, the 30s roles cache, and a user's effective permissions.
+ * Custom roles exist only inside a hub (#2177): the deployment offers only
+ * its seeded roles, whose names are public constants.
  */
 export class RolesService {
-  constructor(protected db: Database) {}
+  constructor(protected db: Database, private readonly groupKeys: GroupKeysService) {}
+
+  /** Each row as a `Role`, a hub role with its sealed value. */
+  private async rolesFromRows(rows: (typeof rolesTable.$inferSelect)[]): Promise<Role[]> {
+    // A sealed role is a hub role, and its headers are scoped by its hub.
+    const byHub = new Map<string, { id: string; sealedBlob: string }[]>()
+    for (const r of rows) {
+      if (!r.sealedBlob || r.hubId === null) continue
+      const list = byHub.get(r.hubId) ?? []
+      list.push({ id: r.id, sealedBlob: r.sealedBlob })
+      byHub.set(r.hubId, list)
+    }
+    const sealed = new Map<string, StoredSealedTier>()
+    for (const [hubId, hubRows] of byHub) {
+      for (const [id, tier] of await this.groupKeys.hubValues(hubId, HUB_VALUE_TYPE.role, hubRows, this.db)) sealed.set(id, tier)
+    }
+    return rows.map(r => roleFromRow(r, sealed.get(r.id) ?? null))
+  }
 
   /**
    * Every role definition — deployment-wide and hub-owned alike. This is the
@@ -74,14 +104,8 @@ export class RolesService {
     if (_rolesCache && _rolesCache.expiresAt > now) {
       return { roles: _rolesCache.roles }
     }
+    const generation = _rolesCacheGeneration
     const rows = await this.db.select().from(rolesTable)
-    const envelopesRows = await this.db.select().from(platformRoleEnvelopes)
-    const envelopesByRole = new Map<string, typeof envelopesRows>()
-    for (const e of envelopesRows) {
-      const list = envelopesByRole.get(e.roleId) ?? []
-      list.push(e)
-      envelopesByRole.set(e.roleId, list)
-    }
     const userCounts = await this.db
       .select({ roleId: sql<string>`unnest(${users.roles})`, count: sql<number>`count(*)` })
       .from(users)
@@ -90,17 +114,13 @@ export class RolesService {
     for (const uc of userCounts) {
       countByRole.set(uc.roleId, Number(uc.count))
     }
-    const rolesList: Role[] = rows.map((r) => ({
-      ...roleFromRow(r),
-      envelopes: (envelopesByRole.get(r.id) ?? []).map((e) => ({
-        adminPubkey: e.adminPubkey,
-        encryptedName: e.encryptedName,
-        encryptedDescription: e.encryptedDescription,
-      })),
+    const rolesList: Role[] = (await this.rolesFromRows(rows)).map((r) => ({
+      ...r,
       assignedUserCount: countByRole.get(r.id) ?? 0,
     }))
-    // Don't cache empty results — they indicate a race with reset/ensureInit
-    if (rolesList.length > 0) {
+    // Don't cache empty results — they indicate a race with reset/ensureInit —
+    // nor a read a role write overlapped: it may predate that write.
+    if (rolesList.length > 0 && generation === _rolesCacheGeneration) {
       _rolesCache = { roles: rolesList, expiresAt: now + ROLES_CACHE_TTL_MS }
     }
     return { roles: rolesList }
@@ -119,156 +139,57 @@ export class RolesService {
   }
 
   /**
-   * Create a deployment-wide (platform) role. No plaintext is accepted: the
-   * name and description exist only in the per-admin `envelopes`, and the slug
-   * is the id, because any label a person typed would be the name again.
+   * Create a role owned by `hubId`. Its `{ name, description }` arrives sealed
+   * to the hub's `members` group and passes the write guard; the server holds
+   * no key that opens it (#2780, #2961). The client mints the id, because the
+   * sealed value binds it.
    */
-  async createRole(data: {
-    id?: string
+  async createHubRole(hubId: string, data: {
+    id: string
     permissions: string[]
-    envelopes?: Array<{ adminPubkey: string; encryptedName: string; encryptedDescription: string }>
+    sealed: HubTier
   }): Promise<Role> {
-    const id = data.id ?? `role-${crypto.randomUUID()}`
+    assertHubPermissions(data.permissions)
+    const { id } = data
     const now = new Date()
     await this.db.transaction(async (tx) => {
       // The id is the slug, so the unique index on either refuses a replayed id.
       const inserted = await tx.insert(rolesTable).values({
         id,
         name: null,
-        hubId: null,
+        hubId,
         slug: id,
         permissions: data.permissions,
         isDefault: false,
         isSystem: false,
         description: '',
-        encryptedName: null,
-        encryptedDescription: null,
+        sealedBlob: data.sealed.blob,
         createdAt: now,
         updatedAt: now,
       })
         .onConflictDoNothing()
         .returning({ id: rolesTable.id })
-      if (inserted.length === 0) {
-        throw new ServiceError(409, `Role "${id}" already exists`)
-      }
-      for (const env of data.envelopes ?? []) {
-        await tx.insert(platformRoleEnvelopes).values({
-          roleId: id,
-          adminPubkey: env.adminPubkey,
-          encryptedName: env.encryptedName,
-          encryptedDescription: env.encryptedDescription,
-          createdAt: now,
-          updatedAt: now,
-        })
-      }
-    })
-    invalidateRolesCache()
-    return this.requireRole(id, null)
-  }
-
-  /**
-   * Create a role owned by `hubId`. Its name and description arrive sealed
-   * under that hub's key (`LABEL_HUB_ROLE_ENCRYPT`) and are stored as they
-   * came; the server holds neither the key nor the plaintext (#2780).
-   */
-  async createHubRole(hubId: string, data: {
-    permissions: string[]
-    encryptedName: string
-    encryptedDescription?: string
-  }): Promise<Role> {
-    assertHubPermissions(data.permissions)
-    const id = `role-${crypto.randomUUID()}`
-    const now = new Date()
-    await this.db.insert(rolesTable).values({
-      id,
-      name: null,
-      hubId,
-      slug: id,
-      permissions: data.permissions,
-      isDefault: false,
-      isSystem: false,
-      description: '',
-      encryptedName: data.encryptedName,
-      encryptedDescription: data.encryptedDescription ?? null,
-      createdAt: now,
-      updatedAt: now,
+      if (inserted.length === 0) throw new ServiceError(409, `Role "${id}" already exists`)
+      await this.groupKeys.putHubValue(tx, hubId, HUB_VALUE_TYPE.role, id, data.sealed)
     })
     invalidateRolesCache()
     return this.requireRole(id, hubId)
-  }
-
-  /**
-   * Edit a deployment-wide role's permissions. A hub-owned role is not
-   * reachable here (404): it is edited only under its own hub.
-   */
-  async updateRole(id: string, data: { permissions?: string[] }): Promise<Role> {
-    const existing = await this.requireRole(id, null)
-    if (existing.hubId) throw new ServiceError(404, 'Role not found')
-    await this.writeRoleUpdate(existing, data.permissions, {})
-    return this.requireRole(id, null)
   }
 
   /** Edit a role `hubId` owns: its sealed name/description and its permissions. */
   async updateHubRole(hubId: string, id: string, data: {
     permissions?: string[]
-    encryptedName?: string
-    encryptedDescription?: string | null
+    sealed?: HubTier
   }): Promise<Role> {
     const existing = await this.requireOwnedRole(hubId, id)
     if (data.permissions) assertHubPermissions(data.permissions)
-    const sealed: Record<string, string | null> = {}
-    if (data.encryptedName !== undefined) sealed.encryptedName = data.encryptedName
-    if (data.encryptedDescription !== undefined) sealed.encryptedDescription = data.encryptedDescription
-    await this.writeRoleUpdate(existing, data.permissions, sealed)
+    await this.writeRoleUpdate(existing, data.permissions, data.sealed ? { hubId, sealed: data.sealed } : null)
     return this.requireRole(id, hubId)
-  }
-
-  /** Delete a deployment-wide custom role. */
-  async deleteRole(id: string): Promise<{ ok: true }> {
-    const existing = await this.requireRole(id, null)
-    if (existing.hubId) throw new ServiceError(404, 'Role not found')
-    await this.writeRoleDelete(existing)
-    return { ok: true }
   }
 
   /** Delete a role `hubId` owns. */
   async deleteHubRole(hubId: string, id: string): Promise<{ ok: true }> {
     await this.writeRoleDelete(await this.requireOwnedRole(hubId, id))
-    return { ok: true }
-  }
-
-  /** Re-seal a platform role's name/description for one or more admins. */
-  async addRoleEnvelopes(
-    roleId: string,
-    envelopes: Array<{ adminPubkey: string; encryptedName: string; encryptedDescription: string }>,
-  ): Promise<{ ok: true }> {
-    const existing = await this.requireRole(roleId, null)
-    // A hub role is sealed under its hub key; per-admin envelopes would be a
-    // second reader set beside the hub's, so it never takes them.
-    if (existing.hubId) throw new ServiceError(404, 'Role not found')
-
-    const now = new Date()
-    for (const env of envelopes) {
-      await this.db
-        .insert(platformRoleEnvelopes)
-        .values({
-          roleId,
-          adminPubkey: env.adminPubkey,
-          encryptedName: env.encryptedName,
-          encryptedDescription: env.encryptedDescription,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [platformRoleEnvelopes.roleId, platformRoleEnvelopes.adminPubkey],
-          set: {
-            encryptedName: env.encryptedName,
-            encryptedDescription: env.encryptedDescription,
-            updatedAt: now,
-          },
-        })
-    }
-    invalidateRolesCache()
     return { ok: true }
   }
 
@@ -282,7 +203,7 @@ export class RolesService {
     if (!row || (scope !== null && row.hubId !== null && row.hubId !== scope)) {
       throw new ServiceError(404, 'Role not found')
     }
-    return roleFromRow(row)
+    return (await this.rolesFromRows([row]))[0]!
   }
 
   /** A role `hubId` owns — 404 for a deployment-wide role or another hub's. */
@@ -295,13 +216,14 @@ export class RolesService {
   private async writeRoleUpdate(
     existing: Role,
     permissions: string[] | undefined,
-    sealed: Record<string, string | null>,
+    sealed: { hubId: string; sealed: HubTier } | null,
   ): Promise<void> {
     if (existing.isSystem) {
       throw new ServiceError(403, 'Cannot modify system roles')
     }
-    const updates: Record<string, unknown> = { ...sealed, updatedAt: new Date() }
+    const updates: Partial<typeof rolesTable.$inferInsert> = { updatedAt: new Date() }
     if (permissions) updates.permissions = permissions
+    if (sealed) updates.sealedBlob = sealed.sealed.blob
 
     await this.db.transaction(async (tx) => {
       // A deployment-wide role is shared: an edit can strip admin authority
@@ -312,6 +234,7 @@ export class RolesService {
         .update(rolesTable)
         .set(updates)
         .where(eq(rolesTable.id, existing.id))
+      if (sealed) await this.groupKeys.putHubValue(tx, sealed.hubId, HUB_VALUE_TYPE.role, existing.id, sealed.sealed)
     })
 
     // Invalidate the roles cache so subsequent requests pick up the updated
@@ -327,6 +250,8 @@ export class RolesService {
     await this.db.transaction(async (tx) => {
       await assertRoleChangeKeepsAdmins(tx, existing.id, null)
       await tx.delete(rolesTable).where(eq(rolesTable.id, existing.id))
+      // No header outlives its document.
+      if (existing.hubId) await this.groupKeys.deleteHeaders(tx, { hub: existing.hubId, typeRef: HUB_VALUE_TYPE.role }, [existing.id])
     })
     invalidateRolesCache()
   }

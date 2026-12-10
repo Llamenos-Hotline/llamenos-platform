@@ -139,3 +139,12 @@
 120	llamenos:invite-contact-seal:v1
 121	llamenos:device-name-seal:v1
 122	llamenos:ban-reason:v1
+123	llamenos:v2-content:v1
+124	llamenos:v2-header:v1
+125	llamenos:v2-dek-wrap:v1
+126	llamenos:v2-thread-id:v1
+127	llamenos:v2-thread-key-sig:v1
+128	llamenos:v2-group-grant:v1
+129	llamenos:v2-grant-sig:v1
+130	llamenos:v2-index-commit:v1
+131	llamenos:v2-index-wrap:v1

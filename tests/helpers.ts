@@ -4,7 +4,14 @@ import { TestIds } from './test-ids'
 import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from './api-helpers'
 import { admitPendingMemberViaChain, founderHead } from './hub-chain-helpers'
 import { newHubGenesisMock } from './mocks/hub-chain-mock'
-import type { HubFoundingResponse } from '@protocol/schemas/hub-chain'
+import type {
+  AppendHubChainLinkResponse,
+  ChainHead,
+  HubChainLink,
+  HubChainResponse,
+  HubFoundingResponse,
+  HubErasedMembersResponse,
+} from '@protocol/schemas/hub-chain'
 import type { z } from 'zod'
 import type { EncryptedDeviceKeys } from '../src/client/lib/platform'
 import type {
@@ -12,7 +19,15 @@ import type {
   callPresenceResponseSchema,
 } from '@protocol/schemas/calls'
 import type { ConversationListResponse } from '@protocol/schemas/conversations'
-import type { HubKeyRecipientsResponse } from '@protocol/schemas/hubs'
+import type {
+  AppendHubChainLinkBody,
+  GroupGrantIndex,
+  GroupGrantIndexResponse,
+  GroupGrantsResponse,
+  PostGroupGrantsBody,
+  PostGroupGrantsResponse,
+  StaleHeadersResponse,
+} from '@protocol/schemas/sealed'
 import type { HubIncidentListResponse } from '@protocol/schemas/incidents'
 import type { HubPendingMembersResponse } from '@protocol/schemas/invites'
 import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shifts'
@@ -417,8 +432,12 @@ const volunteerDevices = new Map<string, EncryptedDeviceKeys>()
  * persists it to the secure store, then enters the PIN to unlock.
  *
  * Accepts a raw Ed25519 signing seed hex string (as returned by createUserViaApi).
+ *
+ * `newDevice` imports the seed onto a NEW device instead — one that holds the
+ * user's identity key but its own freshly drawn X-Wing key, which no link of
+ * the user's chain names — and does not record it as the volunteer's device.
  */
-export async function loginAsVolunteer(page: Page, seedHex: string) {
+export async function loginAsVolunteer(page: Page, seedHex: string, opts: { newDevice?: boolean } = {}) {
   const secretHex = seedHex
 
   await page.goto('/login')
@@ -446,8 +465,8 @@ export async function loginAsVolunteer(page: Page, seedHex: string) {
     await platform.persistAndUnlockDeviceKeys(encrypted, pin)
     await platform.lockCrypto()
     return encrypted
-  }, { secretHex, pin: TEST_PIN, installed: volunteerDevices.get(secretHex) ?? null })
-  volunteerDevices.set(secretHex, device)
+  }, { secretHex, pin: TEST_PIN, installed: opts.newDevice ? null : volunteerDevices.get(secretHex) ?? null })
+  if (!opts.newDevice) volunteerDevices.set(secretHex, device)
 
   // Reload to trigger PIN screen
   await page.reload()
@@ -606,7 +625,7 @@ export async function resetTestState(request: APIRequestContext) {
  * The hub-scoped reads the app makes on its own, on a timer, from every page —
  * whatever the spec is about: the dashboard's live-call poll and presence list,
  * the shift status and schedule, the volunteer roster, open incidents, the
- * active conversation list, the hub key and its recipients, and — on every admin
+ * active conversation list, the format-2 keyring's grants, and — on every admin
  * page — whether the host allows call and message simulation.
  *
  * A spec that pins a SYNTHETIC hub (`mockConfigWithHub`) names a hub the real
@@ -626,11 +645,17 @@ type BackgroundHubReads = {
   readonly incidents: HubIncidentListResponse
   readonly conversations: ConversationListResponse
   /**
-   * The hub-key lifecycle (`useHubKeys`, mounted at the root) asks who a hub's key
-   * is shared with. A hub with no members has nobody to wrap for, so the device
-   * generates and installs nothing and just waits, quietly.
+   * The format-2 keyring (src/client/lib/group-keys.ts, #2961) reads the grants
+   * addressed to this user's devices on every hub whose chain verifies. The test
+   * admin's device is the synthetic hub's only member device, and it holds every
+   * epoch it minted there: nobody else has granted it one.
    */
-  readonly 'key/recipients': HubKeyRecipientsResponse
+  readonly 'keys/grants': GroupGrantsResponse
+  /**
+   * The A4 re-wrap job reads the headers below their group's current epoch. A
+   * synthetic hub has sealed nothing, so none is stale.
+   */
+  readonly 'keys/stale-headers': StaleHeadersResponse
   /**
    * The admin sidebar asks whether this host allows call and message simulation
    * (`useSimulationAvailable`) on every admin page, to decide whether to offer
@@ -644,12 +669,20 @@ type BackgroundHubReads = {
   /**
    * The admin-client job runner (src/client/lib/admin-jobs.ts, #3133) runs on
    * every hub whose chain verifies with this device's user managing roles — and
-   * the synthetic chain (`mockSyntheticHubChain`) makes the test admin its
+   * the synthetic chain (`mockSyntheticHubAuthority`) makes the test admin its
    * founder, so the runner asks who is waiting to be signed in. Left to the real
    * backend, that read answers `HUB_NOT_FOUND` and the client drops the pinned
    * hub (#2855). A hub nobody has been invited into has nobody pending.
    */
   readonly 'pending-members': HubPendingMembersResponse
+  /**
+   * The same runner's `revoke-erased-members` job (#2961 Model 3) asks which
+   * members the server reports erased or deactivated. Left to the real
+   * backend, that read answers `HUB_NOT_FOUND` and the client drops the pinned
+   * hub (#2855), so every hub-scoped page after it renders against no hub. A
+   * hub nobody has been invited into has erased nobody.
+   */
+  readonly 'erased-members': HubErasedMembersResponse
 }
 
 const BACKGROUND_HUB_READS: BackgroundHubReads = {
@@ -660,11 +693,11 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
   users: { users: [] },
   incidents: { incidents: [] },
   conversations: { conversations: [], total: 0, page: 1, limit: 200 },
-  'key/recipients': {
-    generation: 0, envelopes: [], members: [], epoch: 0, rotation: null, rotationRequired: false,
-  },
+  'keys/grants': { grants: [] },
+  'keys/stale-headers': { stale: [] },
   'simulated-telephony/status': { available: false, enabled: false },
   'pending-members': { members: [] },
+  'erased-members': { members: [] },
 }
 
 /**
@@ -689,28 +722,11 @@ async function mockBackgroundHubReads(page: Page, hubId: string): Promise<void> 
     })
   }
 
-  // The hub-key read is the one background read whose real answer is a 404 —
-  // and the 404's MESSAGE is what the client acts on. A member of an existing hub
-  // whom nobody has wrapped the key for gets "No key envelope for this user"
-  // (apps/worker/routes/hubs.ts), which the key manager reads as "not held yet".
-  // Left to reach the real backend, the synthetic hub would instead get "Hub not
-  // found", which says the hub does not exist, and the client then drops it from
-  // the membership snapshot (#2855) and loses the active hub the spec pinned.
-  await page.route(new RegExp(`/api/hubs/${hubId}/key(\\?.*)?$`), async (route) => {
-    if (route.request().method() !== 'GET') {
-      await route.fallback()
-      return
-    }
-    await route.fulfill({
-      status: 404,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'No key envelope for this user' }),
-    })
-  })
 }
 
 /**
- * Serve a SYNTHETIC hub's authority chain (#1101, #3133).
+ * Stand in for the server's side of a SYNTHETIC hub's authority chain and
+ * grants (#1101, #3133, #2961).
  *
  * The UI gates every admin panel on the permissions the hub's VERIFIED CHAIN
  * grants the signed-in user, and fails closed — nothing is offered until the
@@ -723,21 +739,87 @@ async function mockBackgroundHubReads(page: Page, hubId: string): Promise<void> 
  * the server designates. The crate verifies it like any other; during the
  * bootstrap the founder holds every permission — the admin-holds-everything
  * answer the server used to give here.
+ *
+ * A founder's device then does what it does in any hub it founded: the
+ * admin-client jobs (src/client/lib/admin-jobs.ts) append the hub's reader
+ * groups, their rotation policies and its own user group to the chain, and
+ * upload the grants that hand those epochs out. Each of those writes is
+ * answered here as the server answers it, so the founder's work lands:
+ *
+ *  - `POST …/chain` is a compare-and-set on the head (§5.1): a link at the next
+ *    seq over the head's hash is appended and the new head returned; any other
+ *    is a `409 chain_head_moved` carrying the head. Signatures are not checked
+ *    here — the device's crate verifies every link it loads, these included.
+ *  - `GET …/chain?from=N` serves every link appended so far from seq N.
+ *  - `POST …/keys/grants` stores the grants (one per `{group, epoch, rkeyId}`)
+ *    and `GET …/keys/grants/index` lists them, so the pending-grant job sees
+ *    what it already granted, as it does against the server.
+ *
+ * Left to the real backend, each write answers `HUB_NOT_FOUND`, and that code
+ * makes the client drop the pinned hub from the membership snapshot (#2855).
  */
-async function mockSyntheticHubChain(page: Page, hubId: string): Promise<void> {
+async function mockSyntheticHubAuthority(page: Page, hubId: string): Promise<void> {
   const head = await founderHead(page.request, ADMIN_SEED)
   const founding = await apiGet<HubFoundingResponse>(page.request, '/hubs/founding', ADMIN_SEED)
   const genesis = newHubGenesisMock(hubId, ADMIN_SEED, head, founding.data.bundles.map(b => b.bundle))
+  const links: HubChainLink[] = [genesis]
+  const grants = new Map<string, GroupGrantIndex>()
+  const chainHead = (): ChainHead => {
+    const last = links[links.length - 1]
+    return { seq: last.seq, hash: last.entryHash }
+  }
   await page.route(new RegExp(`/api/hubs/${hubId}/chain(\\?.*)?$`), async (route) => {
+    const req = route.request()
+    if (req.method() === 'GET') {
+      const from = Number(new URL(req.url()).searchParams.get('from') ?? '1')
+      const body: HubChainResponse = { hubId, links: links.filter(l => l.seq >= from), head: chainHead(), hasMore: false }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+      return
+    }
+    if (req.method() !== 'POST') {
+      await route.fallback()
+      return
+    }
+    const { link, grants: withLink } = req.postDataJSON() as AppendHubChainLinkBody
+    const current = chainHead()
+    if (link.hub !== hubId || link.seq !== current.seq + 1 || link.prevHash !== current.hash) {
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'The chain head moved', code: 'chain_head_moved', head: current }),
+      })
+      return
+    }
+    links.push(link)
+    // The server stores a rotation's grants with its link, in one transaction.
+    for (const { group, epoch, rkeyId } of withLink ?? []) grants.set(`${group}/${epoch}/${rkeyId}`, { group, epoch, rkeyId })
+    const body: AppendHubChainLinkResponse = { head: chainHead() }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  })
+
+  await page.route(new RegExp(`/api/hubs/${hubId}/keys/grants(\\?.*)?$`), async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.fallback()
+      return
+    }
+    const posted = route.request().postDataJSON() as PostGroupGrantsBody
+    let stored = 0
+    for (const { group, epoch, rkeyId } of posted.grants) {
+      const key = `${group}/${epoch}/${rkeyId}`
+      if (grants.has(key)) continue
+      grants.set(key, { group, epoch, rkeyId })
+      stored++
+    }
+    const body: PostGroupGrantsResponse = { stored }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  })
+  await page.route(new RegExp(`/api/hubs/${hubId}/keys/grants/index(\\?.*)?$`), async (route) => {
     if (route.request().method() !== 'GET') {
       await route.fallback()
       return
     }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ hubId, links: [genesis], head: { seq: 1, hash: genesis.entryHash }, hasMore: false }),
-    })
+    const body: GroupGrantIndexResponse = { existing: [...grants.values()] }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }
 
@@ -754,7 +836,7 @@ async function mockSyntheticHubChain(page: Page, hubId: string): Promise<void> {
  */
 export async function mockConfigWithHub(page: Page, hubId = 'test-hub-1'): Promise<void> {
   await mockBackgroundHubReads(page, hubId)
-  await mockSyntheticHubChain(page, hubId)
+  await mockSyntheticHubAuthority(page, hubId)
   const hub = {
     id: hubId, name: 'Test Hub', slug: 'test-hub', description: '', status: 'active',
     createdBy: 'test', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',

@@ -132,7 +132,7 @@ class HubMembershipFailureTest {
 
     /** Loads the hub list the way the unlocked app does when the main screen opens. */
     private val hubRepository: HubRepository by lazy {
-        HubRepository(apiService, mockk<CryptoService>(relaxed = true), activeHubState, mockk(relaxed = true))
+        HubRepository(apiService, activeHubState, mockk(relaxed = true))
     }
 
     private fun shiftsViewModel() =

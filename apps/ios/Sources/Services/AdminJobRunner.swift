@@ -20,7 +20,16 @@ final class AdminJobRunner: @unchecked Sendable {
     private let lock = NSLock()
     private var running = false
 
-    init(hubChain: HubChainService, apiService: APIService, jobs: [Job] = [AdminJobRunner.signPendingMembers]) {
+    /// In order, as desktop's `ADMIN_JOBS` and Android's `DEFAULT_JOBS`, job for job:
+    /// removals and members first (a group rotates only once its departed member is off
+    /// the chain, and a member must exist before a grant can reach it), then groups and
+    /// this member's own user group (an epoch must exist before it is granted), then
+    /// grants, then the re-wrap (which needs the new epoch held).
+    static let defaultJobs: [Job] = [
+        revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochs, rewrapStaleHeaders,
+    ]
+
+    init(hubChain: HubChainService, apiService: APIService, jobs: [Job] = AdminJobRunner.defaultJobs) {
         self.hubChain = hubChain
         self.apiService = apiService
         self.jobs = jobs
@@ -165,15 +174,132 @@ final class AdminJobRunner: @unchecked Sendable {
         case .unattended(let b), .approval(let b): bundles = b
         }
         guard bundles == Array(Set(approved)).sorted() else { throw ApprovalChanged() }
-        try await hubChain.appendIntents(hubId: hubId) { current in
+        // A group these grants give its first member rotates in the same hold.
+        try await hubChain.signMemberIn(hubId: hubId, member: pubkey) { current in
             try grants(hubChain: hubChain, state: current.state, signer: signer, pubkey: pubkey, bundles: bundles)
         }
     }
+
+    /// Whether `signer` holds a role grant in the verified `state`: a member of the hub.
+    static func isMember(_ state: HubChainState, signer: String) -> Bool {
+        state.members.contains { $0.user == signer && !$0.bundles.isEmpty }
+    }
+
+    /// Sign erased members out of the hub (#2961 Model 3), as desktop's
+    /// `revoke-erased-members`. Erasure is the server's act and signs no link: until a
+    /// `role_revoke` lands the chain lists the erased member, no group they read is
+    /// rotation pending, and every epoch they hold stays current. This revokes every
+    /// bundle the verified state shows them holding; ``maintainGroups``, which runs after
+    /// it, then rotates.
+    ///
+    /// Who was erased is the server's word, the one thing here the chain cannot prove. A
+    /// revoke only takes access away, and the crate and the server refuse one that would
+    /// strand the hub. This device never signs out its own user.
+    ///
+    /// That trade rests on someone noticing a revoke the server talked this device into,
+    /// so each one this device signs is shown to its admin
+    /// (``GroupKeysService/noteErasureRevoked(hubId:user:)``): the server's audit entry
+    /// marks it too, but a server lying about an erasure can leave that out, and it
+    /// cannot reach this. Recorded whenever a decision signs a revoke for them — before
+    /// the append, so neither a server's refusal nor its "the head moved" can hide that
+    /// it named them erased.
+    static let revokeErasedMembers = Job(
+        id: "revoke-erased-members",
+        applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
+        run: { hubChain, apiService, hubId, signer, _ in
+            let erased: HubErasedMembersResponse = try await apiService.request(
+                method: "GET", path: APIService.hubPath(hubId, "/api/erased-members")
+            )
+            for user in erased.members where user != signer {
+                do {
+                    try await hubChain.appendIntents(hubId: hubId) { current in
+                        let revokes = try AdminJobRunner.revocations(hubChain: hubChain, state: current.state, signer: signer, pubkey: user)
+                        if !revokes.isEmpty { hubChain.groupKeys.noteErasureRevoked(hubId: hubId, user: user) }
+                        return revokes
+                    }
+                } catch {
+                    #if DEBUG
+                    print("[admin-jobs] revoke-erased-members in hub \(hubId): an erased member stays on the chain: \(error)")
+                    #endif
+                }
+            }
+        }
+    )
+
+    /// The `role_revoke`s that take every bundle `pubkey` holds, from the verified `state`.
+    private static func revocations(hubChain: HubChainService, state: HubChainState, signer: String, pubkey: String) throws -> [[String: Any]] {
+        guard try hubChain.managesRoles(state, user: signer) else { return [] }
+        let held = state.members.first { $0.user == pubkey }?.bundles ?? []
+        return held.sorted().map { ["type": "roleRevoke", "user": pubkey, "bundle": $0] }
+    }
+
+    /// Keep a hub's purpose groups (#2961 Models 3, 5 and 7, A3, decision 4) — the same
+    /// job as desktop's `maintain-groups` and Android's, so a hub whose admins use only
+    /// mobile is fully maintained: create each missing reader-purpose and responders
+    /// group, rotate every group a departed member, a replaced escrow key or a first
+    /// member makes pending, rotate a group whose declared period has passed
+    /// (``GroupKeysService/nextGroupEpochLink(hubId:state:signerUserHead:readerPurposes:now:)``),
+    /// and declare the weekly rotation of `admin` and `members`
+    /// (``GroupKeysService/missingRotationPolicies(_:)``). A removal or a first member's
+    /// grant also rotates in the signing admin's own action
+    /// (``HubChainService/setMemberBundles(hubId:user:bundleIds:)``,
+    /// ``HubChainService/signMemberIn(hubId:member:intents:)``); this catches what that
+    /// missed. ``grantPendingEpochs`` then hands out what is left.
+    static let maintainGroups = Job(
+        id: "maintain-groups",
+        applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
+        run: { hubChain, _, hubId, signer, _ in
+            let keys = hubChain.groupKeys
+            let readerPurposes = Array(try hubChain.vocabulary().readerPurposes.keys)
+            try await hubChain.appendKeyringLinks(hubId: hubId) { verified, head in
+                guard try hubChain.managesRoles(verified.state, user: signer) else { return nil }
+                return try keys.nextGroupEpochLink(hubId: hubId, state: verified.state, signerUserHead: head, readerPurposes: readerPurposes)
+            }
+            try await hubChain.appendIntents(hubId: hubId) { verified in
+                guard try hubChain.managesRoles(verified.state, user: signer) else { return [] }
+                return GroupKeysService.missingRotationPolicies(verified.state)
+            }
+        }
+    )
+
+    /// Move headers below their group's current epoch up to it, keeping each DEK
+    /// (#2961 A4) — desktop's `rewrap-stale-headers`. Runs after the grants, because a
+    /// re-wrap needs the new epoch held.
+    static let rewrapStaleHeaders = Job(
+        id: "rewrap-stale-headers",
+        applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
+        run: { hubChain, _, hubId, _, _ in _ = try await hubChain.groupKeys.rewrapStaleHeaders(hubId: hubId) }
+    )
+
+    /// Create this member's own user group and rotate it when it is due (§5.6: only its
+    /// subject's device signs its epochs). Every member runs it. It is the one job that
+    /// needs no role.
+    static let maintainOwnUserGroup = Job(
+        id: "maintain-own-user-group",
+        applies: { _, state, signer in isMember(state, signer: signer) },
+        run: { hubChain, _, hubId, _, _ in
+            let keys = hubChain.groupKeys
+            try await hubChain.appendKeyringLinks(hubId: hubId) { verified, head in
+                try keys.nextOwnUserGroupLink(hubId: hubId, state: verified.state, signerUserHead: head)
+            }
+        }
+    )
+
+    /// Grant every epoch this device holds and may grant to every member device that has
+    /// none (#2961 Model 5). An admin grants the purpose groups, and every member its own
+    /// user group, so a user's other devices read what is sealed to them.
+    static let grantPendingEpochs = Job(
+        id: "grant-pending-epochs",
+        applies: { _, state, signer in isMember(state, signer: signer) },
+        run: { hubChain, _, hubId, _, _ in try await hubChain.groupKeys.grantPendingEpochs(hubId: hubId) }
+    )
 
     /// The first job: sign pending members in — a `role_grant` per bundle a
     /// verified inviter record names, only when every one is
     /// ``autoGrantable(_:signer:bundle:vocabulary:)``. Anything else stays
     /// pending for ``approve(hubChain:apiService:hubId:signer:pubkey:approved:)`` or a rejection.
+    /// A group the grants give its first member is rotated in the same hold
+    /// (``HubChainService/signMemberIn(hubId:member:intents:)``).
     static let signPendingMembers = Job(
         id: "sign-pending-members",
         applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
@@ -181,7 +307,7 @@ final class AdminJobRunner: @unchecked Sendable {
             let pending = try await AdminJobRunner.review(hubChain: hubChain, apiService: apiService, hubId: hubId, signer: signer, state: state)
             for item in pending {
                 guard case .unattended(let bundles) = item.decision else { continue }
-                try await hubChain.appendIntents(hubId: hubId) { current in
+                try await hubChain.signMemberIn(hubId: hubId, member: item.member.pubkey) { current in
                     try AdminJobRunner.grants(hubChain: hubChain, state: current.state, signer: signer, pubkey: item.member.pubkey, bundles: bundles)
                 }
             }

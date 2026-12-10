@@ -69,14 +69,14 @@ async function makeHub(label: string, founder: string): Promise<string> {
 
 async function makeTeam(hubId: string, createdBy: string): Promise<string> {
   const id = nextId('team')
-  await db.insert(teams).values({ id, hubId, encryptedName: 'x', createdBy })
+  await db.insert(teams).values({ id, hubId, sealedBlob: 'x', createdBy })
   createdTeams.push(id)
   return id
 }
 
 async function makeRole(): Promise<string> {
   const id = nextId('role')
-  await db.insert(roles).values({ id, slug: id, encryptedName: 'x' })
+  await db.insert(roles).values({ id, slug: id })
   createdRoles.push(id)
   return id
 }

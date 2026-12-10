@@ -14,15 +14,7 @@ import {
 } from '../../simulation-helpers'
 import { TestDB } from '../../db-helpers'
 import { getScenarioState } from './common.steps'
-import {
-  adminHpkeRecipient,
-  decryptStoredRecordContent,
-  encryptContent,
-  generateContentKey,
-  openStoredRecordKey,
-  wrapKeyForRecipient,
-} from '../../crypto-helpers'
-import { LABEL_MESSAGE, LABEL_NOTE_KEY } from '@shared/crypto-labels'
+import { openThreadMessageViaApi, sealThreadMessageViaApi } from '../../v2-keyring-helpers'
 
 // ── State ───────────────────────────────────────────────────────────
 
@@ -91,15 +83,13 @@ When(
     const hubId = getScenarioState(world).hubId
     expect(state.conversationId).toBeDefined()
 
-    const admin = adminHpkeRecipient()
-    const contentKey = generateContentKey()
-    const encryptedContent = encryptContent('a sealed reply with nothing for the carrier', contentKey, LABEL_NOTE_KEY)
-    const envelope = await wrapKeyForRecipient(contentKey, admin.pubkeyHex, admin.skHex, LABEL_NOTE_KEY)
+    // Sealed as the app seals it: the `message` tier, to the thread's key (#2961 §2.7).
+    const sealed = await sealThreadMessageViaApi(request, hubId, { id: state.conversationId!, channelType: 'sms' }, 'a sealed reply with nothing for the carrier')
 
     const { status, data } = await apiPost<{ code?: string }>(
       request,
       `/hubs/${hubId}/conversations/${state.conversationId}/messages`,
-      { encryptedContent, readerEnvelopes: [{ pubkey: admin.pubkeyHex, ...envelope }] },
+      sealed,
     )
     state.refusal = { status, code: data?.code }
     setState(world, STATE_KEY, state)
@@ -147,48 +137,41 @@ Then(
   },
 )
 
-Then('the stored message should have reader envelopes with HPKE fields', async ({ world }) => {
+Then('the stored message is sealed to its thread at format 2', async ({ world }) => {
   const state = getOEState(world)
   expect(state.outboundMessageId).toBeDefined()
 
   const row = await TestDB.getRow('messages', state.outboundMessageId!)
   expect(row).toBeTruthy()
-
-  const envelopes = row!.reader_envelopes as Array<{ pubkey: string; enc: string; ct: string }>
-  expect(Array.isArray(envelopes)).toBe(true)
-  expect(envelopes.length).toBeGreaterThan(0)
-
-  // Each envelope should have the HPKE fields
-  for (const env of envelopes) {
-    expect(env.pubkey).toBeDefined()
-    expect(env.enc).toBeDefined()
-    expect(env.ct).toBeDefined()
-    // enc and ct should be hex-encoded
-    expect(env.enc).toMatch(/^[0-9a-f]+$/i)
-    expect(env.ct).toMatch(/^[0-9a-f]+$/i)
+  // A conversation message is the `message` tier (#2961 §2.7): no per-reader
+  // envelope, and headers that name the thread's key generation or groups.
+  expect(row!.crypto_format).toBe(2)
+  expect(row!.reader_envelopes).toEqual([])
+  const headers = row!.headers as Array<{ tier: number; rk: number; rid: string; epoch: number; enc: string; ct: string }>
+  expect(headers.length).toBeGreaterThan(0)
+  for (const h of headers) {
+    expect(h.tier).toBe(6)
+    expect([1, 2]).toContain(h.rk)
+    expect(h.rid).toMatch(/^[0-9a-f]{32}$/)
+    expect(h.enc).toMatch(/^[0-9a-f]+$/)
+    expect(h.ct).toMatch(/^[0-9a-f]{96}$/)
   }
 })
 
-Then('the stored message should have an envelope for the admin decryption pubkey', async ({ world }) => {
+Then('the admin opens the stored message to what was sent', async ({ request, world }) => {
   const state = getOEState(world)
   expect(state.outboundMessageId).toBeDefined()
   expect(state.plaintextSent).toBeDefined()
-
-  const row = await TestDB.getRow('messages', state.outboundMessageId!)
-  expect(row).toBeTruthy()
-
-  const envelopes = row!.reader_envelopes as Array<{ pubkey: string; enc: string; ct: string }>
-
-  // An envelope that merely exists with a well-shaped pubkey says nothing: the
-  // #1021 defect sealed to an Ed25519 auth key — right count, right 64-hex
-  // shape, openable by nobody. Find the envelope addressed to the admin's
-  // X25519 recipient key and prove it opens to what was sent.
-  const admin = adminHpkeRecipient()
-  const adminEnvelope = envelopes.find(e => e.pubkey === admin.pubkeyHex)
-  expect(
-    adminEnvelope,
-    `no envelope for the admin's X25519 key ${admin.pubkeyHex}; sealed to ${JSON.stringify(envelopes.map(e => e.pubkey))}`,
-  ).toBeTruthy()
-  const messageKey = await openStoredRecordKey(adminEnvelope!.ct, adminEnvelope!.enc, admin.skHex, LABEL_MESSAGE)
-  expect(decryptStoredRecordContent(row!.encrypted_content as string, messageKey)).toBe(state.plaintextSent)
+  const hubId = getScenarioState(world).hubId
+  // A seal that merely exists says nothing: the #1021 defect sealed to a key
+  // nobody held, right shape and openable by nobody. Open it with the admin's
+  // own device keyring and compare it with what was sent.
+  const { status, data } = await apiGet<{ messages: Array<{ id: string; conversationId: string; cryptoFormat: number; encryptedContent: string; headers: never[] }> }>(
+    request,
+    `/hubs/${hubId}/conversations/${state.conversationId}/messages`,
+  )
+  expect(status).toBe(200)
+  const message = data.messages.find(m => m.id === state.outboundMessageId)
+  expect(message, 'the outbound message is listed').toBeTruthy()
+  expect(await openThreadMessageViaApi(request, hubId, message!)).toBe(state.plaintextSent)
 })

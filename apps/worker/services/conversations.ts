@@ -14,6 +14,8 @@ import {
   messages,
   files,
   contactIdentifiers,
+  threadKeyGenerations,
+  users,
   devices,
   deviceVerifications,
 } from '../db/schema'
@@ -21,13 +23,23 @@ import type { ConversationStatus, MessageDeliveryStatus } from '../types'
 import type { IncomingMessage, MessageStatusUpdate } from '../messaging/adapter'
 import type { MessagingChannelType, FileKeyEnvelope, FileOwner } from '@shared/types'
 import type { RecipientEnvelope } from '@shared/types'
-import { encryptMessageForStorage, encryptContactIdentifier, decryptContactIdentifier } from '../lib/crypto'
-import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
-import { getUserHpkeRecipients, messageReaders } from '../lib/device-recipients'
-import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
-import { listAdminPubkeys } from '../lib/hub-admin'
-import { mayRewrapHistoryTo } from '@shared/history-rewrap-gate'
+import { encryptContactIdentifier, decryptContactIdentifier } from '../lib/crypto'
+import { GroupKeysService, V2RejectedError } from './group-keys'
+import { holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
+import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
+import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
+import { listAdminPubkeys, listHolderPubkeys } from '../lib/hub-admin'
+import { mayRewrapHistoryTo } from '@shared/history-rewrap-gate'
+import {
+  messageDocRef,
+  carrierTransmits,
+  threadReadersFor,
+  type SealedHeader,
+  type SealedTier,
+  type ThreadGeneration,
+} from '@protocol/schemas/sealed'
+import { CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { createLogger } from '../lib/logger'
 import {
   conversationMetadataSchema,
@@ -42,36 +54,57 @@ const logger = createLogger('services.conversations')
 // Types
 // ---------------------------------------------------------------------------
 
+/** One X25519 device key of a report's assignee, as the re-wrap gate sees it (#2143). */
+export interface AssigneeRecipientState {
+  pubkey: HpkeRecipientPubkey
+  /** When the key took its current value (ISO 8601). */
+  keySetAt: string
+  /** A verification by the key's owner or a hub admin covers the key as it stands. */
+  confirmed: boolean
+}
+
 /**
- * An inbound message for a hub whose `admin` reader set is empty: no member
- * holding the admin minimum in the hub has a registered device key, and the hub
- * has no escrow key. Nothing could seal it so that an admin can read it.
+ * What a re-wrapping client needs to make a format-1 report's existing
+ * messages readable by its current assignee (PROTOCOL.md §2.4.1). See
+ * `ConversationsService.listReportAssigneeEnvelopeGaps`.
+ */
+export interface AssigneeEnvelopeGaps {
+  assignedTo: string | null
+  /** Every X25519 device key of the assignee, with what the re-wrap gate needs to judge it. */
+  recipients: AssigneeRecipientState[]
+  messages: Array<{
+    id: string
+    /** When the message was written — the age `recipients[].keySetAt` is judged against. */
+    createdAt: string
+    /** The message's existing envelopes, so the re-wrapper can open its own. */
+    readerEnvelopes: RecipientEnvelope[]
+    missingRecipients: HpkeRecipientPubkey[]
+  }>
+}
+
+/**
+ * An inbound message no reader could open: the hub's chain does not yet carry
+ * the groups a new thread is sealed to — the channel's responders
+ * (`perm:conversations:claim-<channel>`) and `admins` — or the hub has no
+ * chain at all. An admin's app creates them (`maintain-groups`, #2961).
  *
- * The decision (#1034): REFUSE, visibly — never accept-and-drop. Before this,
- * the message was sealed to the instance-wide `ADMIN_DECRYPTION_PUBKEY`; on a
- * wizard deployment, where that is unset, the record was stored with no content
- * and no reader and the webhook answered 200, so the text was gone while the
- * provider believed it delivered. Refusal is the A8 rule ("zero readers is an
- * invariant violation: refuse and alert, no fallback") and matches the note
- * write guard (`assertAdminCanRead`, 503). Queueing it instead would mean
- * holding the text server-readable until a reader appeared, which the server
- * must never do (it discards inbound plaintext on receipt).
+ * The decision (#1034): REFUSE, visibly — never accept-and-drop. Zero readers
+ * is an invariant violation: refuse and alert, no fallback (A8). Queueing it
+ * instead would mean holding the text server-readable until a reader appeared,
+ * which the server must never do (it discards inbound plaintext on receipt).
  *
  * Status 503: the webhook router releases its replay slot, so the provider's
  * redelivery is processed rather than answered as a duplicate, and the
- * provider's own delivery log keeps the message and shows the failure. It is
- * thrown before anything is written, so a refused message leaves no empty
- * conversation behind.
- *
- * The setup wizard makes this unreachable on a fresh deployment: the hub it
- * creates is founded by an admin whose device key is already registered
- * (`POST /api/setup/complete`).
+ * provider's own delivery log keeps the message and shows the failure. The
+ * refusal it reports is raised inside the transaction that would have written
+ * the message (`handleIncoming` names it once that has rolled back), so a
+ * refused message leaves no empty conversation behind.
  */
 export class InboundUnreadableError extends ServiceError {
-  constructor(readonly hubId: string) {
+  constructor(readonly hubId: string, readonly reason: string) {
     super(
       503,
-      "Inbound message refused: this hub has no admin able to read it. A hub admin must register a device or set the hub's escrow key",
+      `Inbound message refused: no reader of this hub could open it yet (${reason}). A hub admin must open the app so it creates the hub's reader groups`,
     )
     this.name = 'InboundUnreadableError'
   }
@@ -112,13 +145,31 @@ export interface UpdateConversationInput {
   metadata?: Record<string, unknown>
 }
 
+/**
+ * What a message stores, one shape per conversation type:
+ *
+ * - a thread (every messaging conversation) is format 2 (#2961 §2.7): either
+ *   `sealed` by a client, to the thread's current generation or straight to
+ *   its reader groups, or `plaintext` the server itself received or transmits (an inbound message, the carrier
+ *   copy of a reply), sealed here inside the transaction that holds the
+ *   thread's row — so a claim cannot land between the seal and the write;
+ * - a report is format 1 (`message-key` envelopes) until reports are ported.
+ *
+ * A thread refuses format 1 and a report refuses format 2: there is one
+ * writer per type.
+ */
+export type MessageContent =
+  | { format: typeof CRYPTO_FORMAT_V2; sealed: SealedTier }
+  | { format: typeof CRYPTO_FORMAT_V2; plaintext: string }
+  | { format: typeof CRYPTO_FORMAT_V1; encryptedContent: string; readerEnvelopes: RecipientEnvelope[] }
+
 export interface AddMessageInput {
+  /** Required for a client-sealed message: its content AAD binds the id. */
   id?: string
   conversationId: string
   direction: 'inbound' | 'outbound'
   authorPubkey: string
-  encryptedContent?: string
-  readerEnvelopes?: RecipientEnvelope[]
+  content: MessageContent
   hasAttachments?: boolean
   attachmentIds?: string[]
   externalId?: string
@@ -147,33 +198,6 @@ export interface CreateFileInput {
   }>
   totalSize: number
   totalChunks: number
-}
-
-/**
- * What a re-wrapping client needs to make existing messages readable by the
- * current assignee (#1512). See `ConversationsService.listAssigneeEnvelopeGaps`.
- */
-/** One X25519 device key of an assignee, as the re-wrap gate sees it (#2143). */
-export interface AssigneeRecipientState {
-  pubkey: HpkeRecipientPubkey
-  /** When the key took its current value (ISO 8601). */
-  keySetAt: string
-  /** A verification by the key's owner or a hub admin covers the key as it stands. */
-  confirmed: boolean
-}
-
-export interface AssigneeEnvelopeGaps {
-  assignedTo: string | null
-  /** Every X25519 device key of the assignee, with what the re-wrap gate needs to judge it. */
-  recipients: AssigneeRecipientState[]
-  messages: Array<{
-    id: string
-    /** When the message was written — the age `recipients[].keySetAt` is judged against. */
-    createdAt: string
-    /** The message's existing envelopes, so the re-wrapper can open its own. */
-    readerEnvelopes: RecipientEnvelope[]
-    missingRecipients: HpkeRecipientPubkey[]
-  }>
 }
 
 export interface ConversationStats {
@@ -281,8 +305,10 @@ export function toMessageResponse(row: MessageRow): ConversationMessage {
     conversationId: row.conversationId,
     direction: row.direction,
     ...(row.authorPubkey !== null && { authorPubkey: row.authorPubkey }),
+    cryptoFormat: row.cryptoFormat,
     encryptedContent: row.encryptedContent,
     readerEnvelopes: row.readerEnvelopes as RecipientEnvelope[],
+    headers: row.headers as SealedHeader[],
     createdAt: row.createdAt.toISOString(),
     ...(row.status !== null && { status: row.status }),
     ...(row.hasAttachments !== null && { hasAttachments: row.hasAttachments }),
@@ -293,6 +319,49 @@ export function toMessageResponse(row: MessageRow): ConversationMessage {
     ...(row.retryCount !== null && { retryCount: row.retryCount }),
     ...(row.externalId !== null && { externalId: row.externalId }),
   }
+}
+
+/**
+ * SQL: the row is a report. Drizzle's bun-sql driver can store a jsonb object
+ * as its JSON text (`jsonb_typeof = 'string'`), so both encodings are read —
+ * one predicate for every query that tells reports from threads.
+ */
+function isReportSql() {
+  return sql`(COALESCE(
+    ${conversations.metadata}->>'type',
+    CASE WHEN jsonb_typeof(${conversations.metadata}) = 'string'
+      THEN (${conversations.metadata} #>> '{}')::jsonb->>'type'
+      ELSE NULL
+    END
+  ) IS NOT DISTINCT FROM 'report')`
+}
+
+/**
+ * The stored metadata's `type`, read exactly as `isReportSql` reads it: the
+ * `type` member alone, from either jsonb encoding. Nothing else in the object
+ * is validated, so a row whose other metadata is malformed is classified the
+ * same way here as by every SQL filter.
+ */
+function storedMetadataType(stored: unknown): unknown {
+  let value: unknown = stored
+  if (typeof stored === 'string') {
+    try {
+      value = JSON.parse(stored)
+    } catch {
+      return undefined
+    }
+  }
+  return typeof value === 'object' && value !== null ? (value as { type?: unknown }).type : undefined
+}
+
+/**
+ * Whether a conversation is a thread — every messaging conversation — rather
+ * than a report, whose messages stay format 1 until reports are ported. The
+ * same rule as `isReportSql`, so a row is never a report to one path and a
+ * thread to the other.
+ */
+export function isThread(row: Pick<ConversationRow, 'id' | 'metadata'>): boolean {
+  return storedMetadataType(row.metadata) !== 'report'
 }
 
 /**
@@ -310,26 +379,109 @@ export class ConversationsService {
   constructor(
     protected db: Database,
     protected serverKek?: string,
-    protected adminPubkey?: string,
+    protected keys: GroupKeysService = new GroupKeysService(db),
   ) {}
 
   // --- Conversation CRUD ---
 
+  /**
+   * Create a conversation. A thread (anything but a report) is born with its
+   * server-minted generation 1 (wire §2.7 rule 1), in the same transaction:
+   * a thread nobody could read is never created.
+   */
   async create(input: CreateConversationInput): Promise<ConversationRow> {
-    const [row] = await this.db
-      .insert(conversations)
-      .values({
-        hubId: input.hubId,
-        channelType: input.channelType ?? 'web',
-        contactIdentifierHash: input.contactIdentifierHash ?? '',
-        assignedTo: input.assignedTo,
-        status: input.status ?? 'waiting',
-        metadata: input.metadata ?? null,
-        lastMessageAt: new Date(),
-      })
-      .returning()
+    return this.db.transaction(async (tx) => {
+      await holdHubForKeyWrite(tx, input.hubId)
+      const [row] = await tx
+        .insert(conversations)
+        .values({
+          hubId: input.hubId,
+          channelType: input.channelType ?? 'web',
+          contactIdentifierHash: input.contactIdentifierHash ?? '',
+          assignedTo: input.assignedTo,
+          status: input.status ?? 'waiting',
+          metadata: input.metadata ?? null,
+          lastMessageAt: new Date(),
+        })
+        .returning()
+      if (isThread(row)) {
+        if (row.assignedTo) await this.assertAssigneeCanHoldThread(row.hubId, row.assignedTo, tx)
+        await this.keys.mintGeneration1(tx, row.hubId, row.id, threadReadersFor(row.channelType, row.assignedTo))
+      }
+      return row
+    })
+  }
 
-    return row
+  // --- Thread keys (wire §2.7) ---
+
+  /**
+   * An assignee reads a claimed thread through their own user group (wire
+   * §2.7), so a claim or transfer is refused, naming why, to someone who is not
+   * a member of the hub, or whose user group's current epoch their devices
+   * cannot have: not yet created, or from before they last left. Their app
+   * makes it when they next open it.
+   *
+   * Run it before the caller's transaction locks an existing conversation's row:
+   * the chain is held still to commit, so a removal either is seen here or runs
+   * afterwards and releases what this assignment wrote.
+   */
+  private async assertAssigneeCanHoldThread(hubId: string, assignee: string, db: Pick<Database, 'select' | 'execute'>): Promise<void> {
+    await lockHubChainShared(db, hubId)
+    // An erased account's user group stays on the chain, and its device kept
+    // the secret: nothing may be sealed to it again. FOR SHARE, held by the
+    // caller's transaction to commit: an assignment racing an erasure either
+    // reads the status it commits, or is released by the erasure that waits.
+    const [account] = await db.select({ status: users.status }).from(users).where(eq(users.pubkey, assignee)).for('share')
+    if (account?.status === 'erased') {
+      throw new ServiceError(409, 'The assignee\'s account has been erased', 'assignee_erased')
+    }
+    const status = await this.keys.threadAssignee(hubId, assignee, db)
+    if (status === 'not_member') {
+      throw new ServiceError(409, 'The assignee is not a member of this hub', 'assignee_not_member')
+    }
+    if (status !== 'ready') {
+      throw new ServiceError(409, 'The assignee has no current user group in this hub: they must open the app once before a conversation can be assigned to them', 'assignee_has_no_user_group')
+    }
+  }
+
+  /**
+   * Which of `candidates` a thread of `hubId` may be assigned to now: the same
+   * rule {@link assertAssigneeCanHoldThread} refuses a claim by (a member whose
+   * user group's current epoch their devices can have, and not erased), read
+   * once for the whole roster. Auto-assignment picks only among these, so a
+   * claim it makes is one the claim path accepts.
+   */
+  async threadHolders(hubId: string, candidates: readonly string[]): Promise<string[]> {
+    if (candidates.length === 0) return []
+    const erased = new Set(
+      (await this.db.select({ pubkey: users.pubkey }).from(users)
+        .where(and(inArray(users.pubkey, [...candidates]), eq(users.status, 'erased'))))
+        .map(r => r.pubkey),
+    )
+    const statuses = await this.keys.threadAssignees(hubId, candidates.filter(c => !erased.has(c)))
+    return candidates.filter(c => statuses.get(c) === 'ready')
+  }
+
+  /** Every thread-key generation of a conversation, in order. */
+  async threadGenerations(conversationId: string): Promise<ThreadGeneration[]> {
+    return this.keys.generations(conversationId)
+  }
+
+  /**
+   * Store a client-minted generation of a thread (rules 3, 4): sealed to
+   * exactly the readers the conversation's current assignment names, at their
+   * current epochs. The row lock holds the assignment still while it is
+   * checked and written; a claim or transfer racing it makes one of the two
+   * stale, and the next writer mints again.
+   */
+  async putThreadGeneration(conversationId: string, caller: string, generation: ThreadGeneration): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await this.holdConversationHub(tx, conversationId)
+      const [conv] = await tx.select().from(conversations).where(eq(conversations.id, conversationId)).for('update')
+      if (!conv) throw new ServiceError(404, 'Conversation not found')
+      if (!isThread(conv)) throw new ServiceError(409, 'A report has no thread key')
+      await this.keys.putGeneration(tx, conv.hubId, caller, conv.id, generation, threadReadersFor(conv.channelType, conv.assignedTo))
+    })
   }
 
   async getById(id: string): Promise<ConversationRow> {
@@ -397,27 +549,10 @@ export class ConversationsService {
     // Use a helper that handles both forms: try ->>'type' first (proper JSONB),
     // then fall back to parsing the string value (double-serialized).
     if (filters.type === 'report') {
-      conditions.push(sql`COALESCE(
-        ${conversations.metadata}->>'type',
-        CASE WHEN jsonb_typeof(${conversations.metadata}) = 'string'
-          THEN (${conversations.metadata} #>> '{}')::jsonb->>'type'
-          ELSE NULL
-        END
-      ) = 'report'`)
+      conditions.push(isReportSql())
     } else {
       // `type: 'conversation'` and the default both exclude reports
-      conditions.push(
-        sql`(
-          ${conversations.metadata} IS NULL
-          OR COALESCE(
-            ${conversations.metadata}->>'type',
-            CASE WHEN jsonb_typeof(${conversations.metadata}) = 'string'
-              THEN (${conversations.metadata} #>> '{}')::jsonb->>'type'
-              ELSE NULL
-            END
-          ) IS DISTINCT FROM 'report'
-        )`,
-      )
+      conditions.push(sql`NOT ${isReportSql()}`)
     }
 
     const where = conditions.length > 0 ? and(...conditions) : undefined
@@ -444,6 +579,12 @@ export class ConversationsService {
 
   async update(id: string, input: UpdateConversationInput): Promise<ConversationRow> {
     const current = await this.getById(id) // throws 404 if not found
+    // A conversation's type is fixed when it is created: a thread made a
+    // "report" would take format-1 writes to readers its author names, and the
+    // thread key's reader rule would no longer apply to it.
+    if (input.metadata?.type !== undefined) {
+      throw new ServiceError(400, 'A conversation\'s type is fixed at creation', 'conversation_type_immutable')
+    }
     const updates: Record<string, unknown> = {
       updatedAt: new Date(),
     }
@@ -462,23 +603,34 @@ export class ConversationsService {
       updates.metadata = sql`COALESCE(${conversations.metadata}, '{}'::jsonb) || ${conversations.metadata.mapToDriverValue(input.metadata)}::jsonb`
     }
 
-    const [row] = await this.db
-      .update(conversations)
-      .set(updates)
-      .where(eq(conversations.id, id))
-      .returning()
+    const [row] = await this.db.transaction(async (tx) => {
+      // Whenever an assignee is named, even the one `current` shows: that row
+      // was read outside this transaction and an erasure may have released it.
+      if (input.assignedTo && isThread(current)) {
+        await this.assertAssigneeCanHoldThread(current.hubId, input.assignedTo, tx)
+      }
+      return tx
+        .update(conversations)
+        .set(updates)
+        .where(eq(conversations.id, id))
+        .returning()
+    })
 
     if (!row) throw new ServiceError(404, 'Conversation not found')
     return row
   }
 
   async delete(id: string): Promise<void> {
-    const result = await this.db
-      .delete(conversations)
-      .where(eq(conversations.id, id))
-      .returning({ id: conversations.id })
+    await this.db.transaction(async (tx) => {
+      const result = await tx
+        .delete(conversations)
+        .where(eq(conversations.id, id))
+        .returning({ id: conversations.id })
 
-    if (result.length === 0) throw new ServiceError(404, 'Conversation not found')
+      if (result.length === 0) throw new ServiceError(404, 'Conversation not found')
+      // No key outlives its thread: the generations go with the conversation.
+      await tx.delete(threadKeyGenerations).where(eq(threadKeyGenerations.threadId, id))
+    })
   }
 
   // --- Claim (assign to volunteer) ---
@@ -495,15 +647,19 @@ export class ConversationsService {
    * back and a 409 instead of a false 200.
    */
   async claim(id: string, pubkey: string): Promise<ConversationRow> {
-    const [row] = await this.db
-      .update(conversations)
-      .set({
-        assignedTo: pubkey,
-        status: 'active',
-        updatedAt: new Date(),
-      })
-      .where(and(eq(conversations.id, id), eq(conversations.status, 'waiting')))
-      .returning()
+    const target = await this.getById(id)
+    const [row] = await this.db.transaction(async (tx) => {
+      if (isThread(target)) await this.assertAssigneeCanHoldThread(target.hubId, pubkey, tx)
+      return tx
+        .update(conversations)
+        .set({
+          assignedTo: pubkey,
+          status: 'active',
+          updatedAt: new Date(),
+        })
+        .where(and(eq(conversations.id, id), eq(conversations.status, 'waiting')))
+        .returning()
+    })
 
     if (!row) {
       // Distinguish "doesn't exist" (404) from "already claimed" (409) by
@@ -515,27 +671,73 @@ export class ConversationsService {
     return row
   }
 
-  // --- Assignee re-wrap (#1512) ---
+  /**
+   * {@link holdHubForKeyWrite} for the hub a conversation belongs to, taken
+   * before the transaction locks the conversation's row (a conversation never
+   * changes hub). A missing conversation is left to the caller's 404.
+   */
+  private async holdConversationHub(tx: Pick<Database, 'select' | 'execute'>, conversationId: string): Promise<void> {
+    const [scope] = await tx.select({ hubId: conversations.hubId }).from(conversations).where(eq(conversations.id, conversationId))
+    if (scope) await holdHubForKeyWrite(tx, scope.hubId)
+  }
+
+  // --- Report assignee re-wrap (format 1; PROTOCOL.md §2.4.1) ---
   //
-  // `claim()` (and an admin reassignment through `update()`) changes who the
-  // assignee is, but cannot give them the messages already in the thread: each
-  // message's content key was HPKE-wrapped for the readers known at write time
-  // and then discarded (`encryptMessageForStorage`). An inbound message that
-  // opened a `waiting` conversation has no assignee at all, so it is wrapped for
-  // the platform admin alone, and the volunteer who claims it holds a thread
-  // they cannot read.
-  //
-  // The server cannot close that gap by itself — it holds no key that opens an
-  // envelope, by design. The re-wrap is client-mediated: a reader who CAN open
-  // the message (an admin holding the admin decryption key) unwraps the content
-  // key on their own device, HPKE-seals it to each of the assignee's registered
-  // X25519 device keys under the same LABEL_MESSAGE, and submits the new
-  // envelopes. The server's only part is to say which envelopes are missing and
-  // to append the submitted ones — never to replace or remove an existing
-  // reader, and never to accept a recipient that is not the current assignee.
+  // Report messages are format 1 until reports are ported: each content key is
+  // wrapped for the readers known when it was written (the reporter and the
+  // hub's admins), and the server holds nothing that opens it. So assigning a
+  // report cannot by itself make its history readable by the assignee. A client
+  // that CAN open the messages — an admin's — re-wraps each content key for the
+  // assignee's devices on its own machine and appends the envelopes here.
+  // Conversation threads are format 2 and are never re-wrapped (§2.7): these
+  // methods refuse anything that is not a report, and touch only format-1 rows.
 
   /** Most messages a single gap listing returns; the client loops until empty. */
   static readonly ASSIGNEE_GAP_PAGE = 200
+
+  /** The report `id` in `hubId`, refused as missing when it is not a report. */
+  private async getReportRowForHub(
+    q: Pick<Database, 'select'>,
+    id: string,
+    hubId: string,
+    lock: boolean,
+  ): Promise<ConversationRow> {
+    const query = q
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, id), eq(conversations.hubId, hubId), isReportSql()))
+    const [row] = lock ? await query.for('update') : await query
+    if (!row) throw new ServiceError(404, 'Report not found')
+    return row
+  }
+
+  /**
+   * Refuse to seal a report's content to an assignee the report routes would
+   * not serve it to: someone who can act in the report's hub (active, not
+   * erased or being erased, signing key unrevoked) and whose roles there grant
+   * `reports:read-assigned` or `reports:read-all`. The assign route does not
+   * judge this, so the boundary is here, where content keys would be sealed.
+   */
+  private async assertAssigneeMayReadReport(q: Pick<Database, 'select' | 'execute'>, hubId: string, assignee: string): Promise<void> {
+    for (const permission of ['reports:read-assigned', 'reports:read-all']) {
+      if ((await listHolderPubkeys(q, hubId, [permission])).includes(assignee)) return
+    }
+    throw new ServiceError(409, 'The report\'s assignee cannot read reports in this hub; nothing is re-wrapped to them')
+  }
+
+  /**
+   * The X25519 device keys `caller` has registered. The re-wrapper must be a
+   * reader of every message it submits envelopes for: a holder of the route's
+   * permissions who is not one has no content key, and could only submit
+   * envelopes that open nothing — and, first write winning, keep them there.
+   */
+  private async callerDeviceKeys(q: Pick<Database, 'select'>, caller: string): Promise<Set<string>> {
+    const rows = await q
+      .select({ x25519Pubkey: devices.x25519Pubkey })
+      .from(devices)
+      .where(and(eq(devices.pubkey, caller), isNotNull(devices.x25519Pubkey)))
+    return new Set(rows.flatMap((r) => (r.x25519Pubkey ? [r.x25519Pubkey] : [])))
+  }
 
   /**
    * The assignee's X25519 device keys, each with the facts the re-wrap gate
@@ -543,10 +745,10 @@ export class ConversationsService {
    * verification covers it as it stands (#2143, PROTOCOL.md §2.4.1 "Trust").
    *
    * "Confirmed" means a `device_verifications` row for that device, recorded
-   * by the key's owner or by an admin of the conversation's hub (operator
-   * decision A13), at or after the moment the key took its current value and
-   * against the device's current signing key. A verification that predates a
-   * key overwrite says nothing about the new key, so it does not count.
+   * by the key's owner or by an admin of the report's hub (operator decision
+   * A13), at or after the moment the key took its current value and against
+   * the device's current signing key. A verification that predates a key
+   * overwrite says nothing about the new key, so it does not count.
    *
    * Two devices carrying the same key collapse to one entry, judged by the
    * stricter of the two: the newer `keySetAt`, and confirmed only if both are.
@@ -611,8 +813,8 @@ export class ConversationsService {
   }
 
   /**
-   * Messages in the conversation that lack an envelope for at least one of the
-   * current assignee's registered device keys AND may be re-wrapped to it,
+   * Format-1 messages in the report that lack an envelope for at least one of
+   * the current assignee's registered device keys AND may be re-wrapped to it,
    * oldest first, plus the assignee's device keys with the gate's inputs.
    *
    * A key set after a message was written, and not confirmed, is not a gap for
@@ -623,21 +825,21 @@ export class ConversationsService {
    * entirely: oldest-first paging would otherwise fill with messages the client
    * must skip, and never reach the newer ones it may re-wrap.
    *
-   * Messages with NO envelopes are excluded: they are the deliberately
-   * unreadable records `handleIncoming` stores when no reader existed at all,
-   * and no client holds a key that could re-wrap them.
+   * Messages with NO envelopes are excluded: no client holds a key that could
+   * re-wrap them.
    */
-  async listAssigneeEnvelopeGaps(conversationId: string): Promise<AssigneeEnvelopeGaps> {
-    const conv = await this.getById(conversationId)
-    if (!conv.assignedTo) return { assignedTo: null, recipients: [], messages: [] }
+  async listReportAssigneeEnvelopeGaps(reportId: string, hubId: string): Promise<AssigneeEnvelopeGaps> {
+    const report = await this.getReportRowForHub(this.db, reportId, hubId, false)
+    if (!report.assignedTo) return { assignedTo: null, recipients: [], messages: [] }
+    await this.assertAssigneeMayReadReport(this.db, hubId, report.assignedTo)
 
-    const recipients = await this.loadAssigneeRecipients(conv.assignedTo, conv.hubId)
-    if (recipients.length === 0) return { assignedTo: conv.assignedTo, recipients, messages: [] }
+    const recipients = await this.loadAssigneeRecipients(report.assignedTo, report.hubId)
+    if (recipients.length === 0) return { assignedTo: report.assignedTo, recipients, messages: [] }
 
     const rows = await this.db
       .select({ id: messages.id, createdAt: messages.createdAt, readerEnvelopes: messages.readerEnvelopes })
       .from(messages)
-      .where(eq(messages.conversationId, conversationId))
+      .where(and(eq(messages.conversationId, reportId), eq(messages.cryptoFormat, CRYPTO_FORMAT_V1)))
       .orderBy(messages.createdAt, messages.id)
 
     const gaps: AssigneeEnvelopeGaps['messages'] = []
@@ -656,63 +858,71 @@ export class ConversationsService {
       if (gaps.length >= ConversationsService.ASSIGNEE_GAP_PAGE) break
     }
 
-    return { assignedTo: conv.assignedTo, recipients, messages: gaps }
+    return { assignedTo: report.assignedTo, recipients, messages: gaps }
   }
 
   /**
-   * Append client-produced envelopes that make existing messages readable by
-   * the current assignee. Append-only: an envelope whose recipient already has
-   * one on that message is ignored, and no existing reader is ever replaced or
-   * dropped.
+   * Append client-produced envelopes that make a report's existing format-1
+   * messages readable by its current assignee. Append-only: an envelope whose
+   * recipient already has one on that message is ignored, and no existing
+   * reader is ever replaced or dropped.
    *
    * Every envelope must name one of the CURRENT assignee's registered X25519
    * device keys, and must not name a key set after its message was written
    * unless that key is confirmed (#2143). The client already withholds those
-   * (`mayRewrapHistoryTo`); refusing them here too is defence in depth against a
-   * session that submits envelopes directly, and it is no more than that: the
-   * timestamps and confirmations are the server's own claims. The conversation row is locked for the duration, so a
-   * reassignment cannot land between the recipient check and the write and
-   * leave the previous assignee holding envelopes on messages they no longer
-   * own. Rejecting the whole batch on one bad entry is deliberate: a partial
-   * write would leave the client unable to tell which half landed.
+   * (`mayRewrapHistoryTo`); refusing them here too is defence in depth against
+   * a session that submits envelopes directly, and it is no more than that:
+   * the timestamps and confirmations are the server's own claims. The report
+   * row is locked for the duration, so a reassignment cannot land between the
+   * recipient check and the write and leave the previous assignee holding
+   * envelopes on messages they no longer own. Rejecting the whole batch on one
+   * bad entry is deliberate: a partial write would leave the client unable to
+   * tell which half landed.
    *
    * First write wins, on purpose. The server cannot open an envelope, so it
    * cannot tell a correct re-wrap from a wrong one; letting a later submission
    * replace an earlier one would let any holder of this authority overwrite a
-   * working envelope — including one the server itself sealed at arrival — with
-   * garbage. A wrong envelope therefore stays wrong for that device key; the
-   * recovery is a new device key, which reopens the gap for re-wrapping.
+   * working envelope with garbage. A wrong envelope therefore stays wrong for
+   * that device key; the recovery is a new device key, which reopens the gap.
+   * Only a reader of a message may submit for it (`callerDeviceKeys`), and the
+   * assignee must be someone the report routes serve the report to.
    */
-  async addAssigneeEnvelopes(
-    conversationId: string,
+  async addReportAssigneeEnvelopes(
+    reportId: string,
+    hubId: string,
+    /** The submitting user: they must hold an envelope on every message named. */
+    caller: string,
     entries: ReadonlyArray<{ messageId: string; envelope: RecipientEnvelope }>,
   ): Promise<{ added: number; assignedTo: string }> {
     return this.db.transaction(async (tx) => {
-      const [conv] = await tx
-        .select({ assignedTo: conversations.assignedTo, hubId: conversations.hubId })
-        .from(conversations)
-        .where(eq(conversations.id, conversationId))
-        .for('update')
-      if (!conv) throw new ServiceError(404, 'Conversation not found')
-      if (!conv.assignedTo) throw new ServiceError(409, 'Conversation has no assignee')
+      await holdHubForKeyWrite(tx, hubId)
+      const report = await this.getReportRowForHub(tx, reportId, hubId, true)
+      if (!report.assignedTo) throw new ServiceError(409, 'Report has no assignee')
+      const assignedTo = report.assignedTo
+      await this.assertAssigneeMayReadReport(tx, hubId, assignedTo)
 
       const recipients = new Map(
-        (await this.loadAssigneeRecipients(conv.assignedTo, conv.hubId, tx)).map((r) => [r.pubkey as string, r]),
+        (await this.loadAssigneeRecipients(assignedTo, hubId, tx)).map((r) => [r.pubkey as string, r]),
       )
       for (const { envelope } of entries) {
         if (!recipients.has(envelope.pubkey)) {
-          throw new ServiceError(400, 'Envelope recipient is not a registered device key of the conversation assignee')
+          throw new ServiceError(400, 'Envelope recipient is not a registered device key of the report assignee')
         }
       }
 
       const messageIds = [...new Set(entries.map((e) => e.messageId))]
       const rows = await tx
-        .select({ id: messages.id, createdAt: messages.createdAt, readerEnvelopes: messages.readerEnvelopes })
+        .select({
+          id: messages.id,
+          createdAt: messages.createdAt,
+          readerEnvelopes: messages.readerEnvelopes,
+          cryptoFormat: messages.cryptoFormat,
+        })
         .from(messages)
-        .where(and(eq(messages.conversationId, conversationId), inArray(messages.id, messageIds)))
+        .where(and(eq(messages.conversationId, reportId), inArray(messages.id, messageIds)))
         .for('update')
       if (rows.length !== messageIds.length) {
-        throw new ServiceError(404, 'Message not found in conversation')
+        throw new ServiceError(404, 'Message not found in report')
       }
 
       const createdAtById = new Map(rows.map((r) => [r.id, r.createdAt]))
@@ -731,9 +941,16 @@ export class ConversationsService {
       }
 
       const byId = new Map(rows.map((r) => [r.id, [...(r.readerEnvelopes as RecipientEnvelope[])]]))
-      for (const [id, envelopes] of byId) {
-        if (envelopes.length === 0) {
-          throw new ServiceError(409, `Message ${id} has no readers; there is no content key to re-wrap`)
+      const callerKeys = await this.callerDeviceKeys(tx, caller)
+      for (const row of rows) {
+        if (!byId.get(row.id)!.some((e) => callerKeys.has(e.pubkey))) {
+          throw new ServiceError(403, `Message ${row.id}: the submitter is not one of its readers, so holds no content key to re-wrap`)
+        }
+        if (row.cryptoFormat !== CRYPTO_FORMAT_V1) {
+          throw new ServiceError(409, `Message ${row.id} is not format 1; a format-2 record is never re-wrapped`, 'format_mismatch')
+        }
+        if (byId.get(row.id)!.length === 0) {
+          throw new ServiceError(409, `Message ${row.id} has no readers; there is no content key to re-wrap`)
         }
       }
 
@@ -751,35 +968,39 @@ export class ConversationsService {
         await tx
           .update(messages)
           .set({ readerEnvelopes: byId.get(id)! })
-          .where(and(eq(messages.id, id), eq(messages.conversationId, conversationId)))
+          .where(and(eq(messages.id, id), eq(messages.conversationId, reportId)))
       }
 
-      return { added, assignedTo: conv.assignedTo }
+      return { added, assignedTo }
     })
   }
 
   // --- Messages ---
 
   async addMessage(input: AddMessageInput): Promise<MessageRow> {
-    // Verify conversation exists (throws 404 if not found)
-    const conversation = await this.getById(input.conversationId)
     const attachmentIds = [...new Set(input.attachmentIds ?? [])]
 
     // Atomic pair (#1144): the increment itself (`messageCount + 1`) is
     // SQL-atomic, but the insert-then-update pair was not — a failure
     // between the two statements left messageCount permanently drifted
     // from the actual row count. Wrapping both in one transaction makes
-    // the pair all-or-nothing.
+    // the pair all-or-nothing. The conversation row is locked first, so the
+    // readers a format-2 message is checked or sealed against are the ones
+    // its thread has when it is written.
     const [msg] = await this.db.transaction(async (tx) => {
+      await this.holdConversationHub(tx, input.conversationId)
+      const [conversation] = await tx.select().from(conversations).where(eq(conversations.id, input.conversationId)).for('update')
+      if (!conversation) throw new ServiceError(404, 'Conversation not found')
+      const id = input.id ?? crypto.randomUUID()
+      const stored = await this.messageColumns(tx, conversation, id, input.content, input.direction)
       const [inserted] = await tx
         .insert(messages)
         .values({
-          id: input.id ?? undefined,
+          id,
           conversationId: input.conversationId,
           direction: input.direction,
           authorPubkey: input.authorPubkey,
-          encryptedContent: input.encryptedContent ?? '',
-          readerEnvelopes: input.readerEnvelopes,
+          ...stored,
           hasAttachments: input.hasAttachments ?? false,
           attachmentIds,
           externalId: input.externalId,
@@ -825,6 +1046,61 @@ export class ConversationsService {
     })
 
     return msg
+  }
+
+  /**
+   * Refuse, before anything is sent or written, content `addMessage` would
+   * refuse: the outbound route checks here before the carrier sees the reply.
+   */
+  async checkMessageContent(conversationId: string, id: string, content: MessageContent): Promise<void> {
+    const conversation = await this.getById(conversationId)
+    await this.messageColumns(this.db, conversation, id, content, 'outbound')
+  }
+
+  /**
+   * The stored columns of one message, by its conversation's type. A thread's
+   * content is format 2: a client's seal must reach exactly the thread's
+   * readers (through a fresh generation, or straight to the groups), and
+   * server-held plaintext is sealed here, to the fresh generation or the
+   * groups ({@link GroupKeysService.sealToThread}). A report's is format 1.
+   *
+   * While a reader group awaits a removal rotation, a user's message is
+   * refused (`rotation_pending`) only on a thread no carrier transmits: a
+   * reply the carrier sends the caller is sealed to the current epoch and
+   * stored, exactly like the caller's inbound message ({@link carrierTransmits}).
+   */
+  private async messageColumns(
+    tx: Pick<Database, 'select'>,
+    conversation: ConversationRow,
+    id: string,
+    content: MessageContent,
+    direction: 'inbound' | 'outbound',
+  ): Promise<{ cryptoFormat: number; encryptedContent: string; readerEnvelopes: RecipientEnvelope[]; headers: SealedHeader[] }> {
+    if (!isThread(conversation)) {
+      if (content.format !== CRYPTO_FORMAT_V1) throw new ServiceError(400, 'A report\'s messages are format 1 until reports are ported', 'format_mismatch')
+      return { cryptoFormat: CRYPTO_FORMAT_V1, encryptedContent: content.encryptedContent, readerEnvelopes: content.readerEnvelopes, headers: [] }
+    }
+    if (content.format !== CRYPTO_FORMAT_V2) throw new ServiceError(400, 'A conversation\'s messages are sealed to its thread key (format 2)', 'format_mismatch')
+    const readers = threadReadersFor(conversation.channelType, conversation.assignedTo)
+    const doc = messageDocRef(conversation.hubId, conversation.id, id)
+    const pending = { refusePending: direction === 'outbound' && !carrierTransmits(conversation.channelType) }
+    let sealed: SealedTier
+    if ('sealed' in content) {
+      sealed = content.sealed
+      if (sealed.headers.every(h => h.rk === 1)) {
+        await this.keys.assertUserSealedToGroups(conversation.hubId, sealed.headers, readers, tx, pending)
+      } else {
+        await this.keys.assertSealedToFreshThread(conversation.hubId, conversation.id, sealed, readers, tx, pending)
+      }
+    } else {
+      const plaintext = new TextEncoder().encode(content.plaintext)
+      try {
+        sealed = await this.keys.sealToThread(conversation.hubId, conversation.id, doc, plaintext, readers, tx, pending)
+      } finally {
+        plaintext.fill(0)
+      }
+    }
+    return { cryptoFormat: CRYPTO_FORMAT_V2, encryptedContent: sealed.blob, readerEnvelopes: [], headers: sealed.headers }
   }
 
   async listMessages(
@@ -949,14 +1225,6 @@ export class ConversationsService {
      * never be filed under a hash its own hub's key did not produce.
      */
     contactHash: string,
-    /**
-     * The hub's `admin` reader set — `readersFor(hubId, 'admin')`, resolved by
-     * the caller before it acts on the message so a refusal happens ahead of
-     * every side effect. Branded, so an Ed25519 auth key cannot be supplied by
-     * mistake (#1283). Never the instance-wide `ADMIN_DECRYPTION_PUBKEY`: the
-     * platform operator is not a reader of hub content (D1, #1034).
-     */
-    adminReaders: readonly HpkeRecipientPubkey[],
     /** The hub the webhook URL named; the router refuses a message that names none (#2395). */
     hubId: string,
   ): Promise<{
@@ -968,109 +1236,117 @@ export class ConversationsService {
     if (!this.serverKek) {
       throw new ServiceError(500, 'Server KEK not configured')
     }
-    // Refused BEFORE anything is written: no conversation stub, no contact
-    // identifier, no empty message row. See `InboundUnreadableError`.
-    if (adminReaders.length === 0) throw new InboundUnreadableError(hubId)
+    try {
+      return await this.receiveIncoming(incoming, contactHash, hubId, this.serverKek)
+    } catch (err) {
+      // Nothing was written: the thread, its generation 1, the contact
+      // identifier and the message share one transaction. See
+      // `InboundUnreadableError`.
+      if (err instanceof V2RejectedError) throw new InboundUnreadableError(hubId, err.reason)
+      if (err instanceof ServiceError && (err.code === 'no_hub_chain' || err.code === 'hub_shredded')) throw new InboundUnreadableError(hubId, err.code)
+      throw err
+    }
+  }
 
-    // Find this sender's existing conversation on this channel, in this hub.
-    const whereConditions = [
-      eq(conversations.hubId, hubId),
-      eq(conversations.channelType, incoming.channelType),
-      eq(conversations.contactIdentifierHash, contactHash),
-      sql`${conversations.status} IN ('active', 'waiting', 'closed')`,
-    ]
+  private async receiveIncoming(
+    incoming: IncomingMessage,
+    contactHash: string,
+    hubId: string,
+    serverKek: string,
+  ): Promise<{ conversationId: string; messageId: string; isNew: boolean; status: string }> {
 
-    const [existingConv] = await this.db
-      .select()
-      .from(conversations)
-      .where(and(...whereConditions))
-      .orderBy(desc(conversations.updatedAt))
-      .limit(1)
+    return this.db.transaction(async (tx) => {
+      // A message's headers and envelopes are what a hub shred clears: held
+      // before any row lock, so a message racing a shred lands before it or is
+      // refused (`hub_shredded`).
+      await holdHubForKeyWrite(tx, hubId)
+      // Find this sender's existing conversation on this channel, in this
+      // hub, and hold its row: the readers the message is sealed to are the
+      // thread's readers at the moment it is written.
+      const [existingConv] = await tx
+        .select()
+        .from(conversations)
+        .where(and(
+          eq(conversations.hubId, hubId),
+          eq(conversations.channelType, incoming.channelType),
+          eq(conversations.contactIdentifierHash, contactHash),
+          sql`${conversations.status} IN ('active', 'waiting', 'closed')`,
+          // A report is never a carrier thread: inbound content is never filed in one.
+          sql`NOT ${isReportSql()}`,
+        ))
+        .orderBy(desc(conversations.updatedAt))
+        .limit(1)
+        .for('update')
 
-    let conv: ConversationRow
-    let isNew = false
+      let conv: ConversationRow
+      let isNew = false
 
-    if (existingConv) {
-      conv = existingConv
-      // Reopen closed conversations when a new message arrives
-      if (conv.status === 'closed') {
-        const [updated] = await this.db
-          .update(conversations)
-          .set({ status: 'waiting', updatedAt: new Date(), lastMessageAt: new Date() })
-          .where(eq(conversations.id, conv.id))
+      if (existingConv) {
+        conv = existingConv
+        // Reopen closed conversations when a new message arrives
+        if (conv.status === 'closed') {
+          const [updated] = await tx
+            .update(conversations)
+            .set({ status: 'waiting', updatedAt: new Date(), lastMessageAt: new Date() })
+            .where(eq(conversations.id, conv.id))
+            .returning()
+          conv = updated
+        }
+      } else {
+        // A new thread, born with its server-minted generation 1 (wire §2.7
+        // rule 1): sealed to the channel's responders and `admins`.
+        const [created] = await tx
+          .insert(conversations)
+          .values({
+            hubId,
+            channelType: incoming.channelType,
+            contactIdentifierHash: contactHash,
+            status: 'waiting',
+            lastMessageAt: new Date(),
+          })
           .returning()
-        conv = updated
+        conv = created
+        isNew = true
+        await this.keys.mintGeneration1(tx, hubId, conv.id, threadReadersFor(conv.channelType, conv.assignedTo))
+
+        // Store encrypted contact identifier for outbound sends
+        await tx.insert(contactIdentifiers).values({
+          conversationId: conv.id,
+          encryptedIdentifier: encryptContactIdentifier(incoming.senderIdentifier, serverKek),
+        })
       }
-    } else {
-      // Create new conversation
-      const [created] = await this.db
-        .insert(conversations)
+
+      // Sealed by the server to the thread's readers (the fresh generation,
+      // or the groups themselves while it is stale), then the plaintext is
+      // discarded. The server holds no secret that opens what it wrote.
+      const id = crypto.randomUUID()
+      const stored = await this.messageColumns(tx, conv, id, { format: CRYPTO_FORMAT_V2, plaintext: incoming.body ?? '' }, 'inbound')
+      const [msg] = await tx
+        .insert(messages)
         .values({
-          hubId,
-          channelType: incoming.channelType,
-          contactIdentifierHash: contactHash,
-          status: 'waiting',
-          lastMessageAt: new Date(),
+          id,
+          conversationId: conv.id,
+          direction: 'inbound',
+          authorPubkey: 'system:inbound',
+          ...stored,
+          hasAttachments: !!(incoming.mediaUrls && incoming.mediaUrls.length > 0),
+          attachmentIds: [],
+          externalId: incoming.externalId,
+          status: 'sent',
         })
         .returning()
+      await tx
+        .update(conversations)
+        .set({ lastMessageAt: new Date(), updatedAt: new Date(), messageCount: sql`${conversations.messageCount} + 1` })
+        .where(eq(conversations.id, conv.id))
 
-      conv = created
-      isNew = true
-
-      // Store encrypted contact identifier for outbound sends
-      await this.setContactIdentifier(
-        conv.id,
-        encryptContactIdentifier(incoming.senderIdentifier, this.serverKek),
-      )
-    }
-
-    // Sealed to the hub's admin readers and the assignee's devices.
-    //
-    // #1021: `conversations.assigned_to` holds the assignee's Ed25519 *identity*
-    // pubkey — the key that signs their auth tokens (see `claim()` and
-    // `POST /conversations/:id/claim`, which store `c.get('pubkey')`). Sealing
-    // to it produced a well-formed envelope that nobody can open: DHKEM(X25519)
-    // accepts any 32 bytes, so it neither threw nor warned. This is the same
-    // defect as #1283, at a second site.
-    //
-    // `devices.x25519_pubkey` is the one column that can supply a real HPKE
-    // recipient for a user, and the desktop now populates it on unlock
-    // (`src/client/lib/device-registration.ts`). `getUserHpkeRecipients` is the
-    // only path from a user id to that key, and the branded type below makes
-    // re-adding a non-X25519 key a compile error rather than silent, permanent
-    // data loss.
-    const assigneeRecipients = conv.assignedTo
-      ? await getUserHpkeRecipients(this.db, conv.assignedTo)
-      : []
-    if (conv.assignedTo && assigneeRecipients.length === 0) {
-      // Never silent: the assigned volunteer will not be able to read this
-      // message, and the only way they ever will is by registering a device.
-      // The hub's admins can, and can relay it.
-      logger.error('assigned volunteer has no X25519 device key; inbound message is readable by hub admins only', {
+      return {
         conversationId: conv.id,
-      })
-    }
-    const encrypted = encryptMessageForStorage(
-      incoming.body ?? '',
-      messageReaders(adminReaders, assigneeRecipients),
-    )
-
-    const msg = await this.addMessage({
-      conversationId: conv.id,
-      direction: 'inbound',
-      authorPubkey: 'system:inbound',
-      encryptedContent: encrypted.encryptedContent,
-      readerEnvelopes: encrypted.readerEnvelopes,
-      hasAttachments: !!(incoming.mediaUrls && incoming.mediaUrls.length > 0),
-      externalId: incoming.externalId,
+        messageId: msg.id,
+        isNew,
+        status: conv.status,
+      }
     })
-
-    return {
-      conversationId: conv.id,
-      messageId: msg.id,
-      isNew,
-      status: conv.status,
-    }
   }
 
   // --- Contact identifier ---

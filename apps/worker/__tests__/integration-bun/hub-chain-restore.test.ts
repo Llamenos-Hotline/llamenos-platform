@@ -34,6 +34,7 @@ import { createDatabase } from '../../db'
 import { erasureRequests, hubChainLinks, hubs, sigchainLinks, users } from '../../db/schema'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
+import { GroupKeysService } from '../../services/group-keys'
 import { bundlePermsHashMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
@@ -43,7 +44,7 @@ import { expectHubRolesMatchChain } from '../helpers/hub-roles-invariant'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
-const chain = new HubChainService(db)
+const chain = new HubChainService(db, new GroupKeysService(db))
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []

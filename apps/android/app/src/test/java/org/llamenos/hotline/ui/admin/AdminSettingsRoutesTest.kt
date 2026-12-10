@@ -180,7 +180,7 @@ class AdminSettingsRoutesTest {
         }
     }
 
-    private fun newViewModel() = AdminViewModel(apiService(), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+    private fun newViewModel() = AdminViewModel(apiService(), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), mockk())
 
     private fun seen() = requests.map { "${it.method} ${it.path?.substringBefore('?')}" }
 

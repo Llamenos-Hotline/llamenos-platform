@@ -542,6 +542,35 @@ pub const LABEL_DEVICE_NAME_SEAL: &str = "llamenos:device-name-seal:v1";
 /// which carries no free text.
 pub const LABEL_BAN_REASON: &str = "llamenos:ban-reason:v1";
 
+// --- Encryption v2 (#2961; wire spec §2, §7) ---
+
+/// First field of every format-2 content AAD (wire spec §2.4, D4).
+pub const LABEL_V2_CONTENT: &str = "llamenos:v2-content:v1";
+
+/// First field of every format-2 header AAD (wire spec §2.4, D4).
+pub const LABEL_V2_HEADER: &str = "llamenos:v2-header:v1";
+
+/// HPKE `info` of a format-2 header: a tier's DEK wrapped to a group epoch or thread key (wire spec §2.7).
+pub const LABEL_V2_DEK_WRAP: &str = "llamenos:v2-dek-wrap:v1";
+
+/// Thread-key `rid` derivation: the first 16 bytes of `H(lp(L) ‖ lp(hub) ‖ lp(doc))` (wire spec §2.7).
+pub const LABEL_V2_THREAD_ID: &str = "llamenos:v2-thread-id:v1";
+
+/// Thread-key generation record signature (wire spec §2.7).
+pub const LABEL_V2_THREAD_KEY_SIG: &str = "llamenos:v2-thread-key-sig:v1";
+
+/// HPKE `info` and AAD prefix of a grant: an epoch secret wrapped to a recipient (wire spec §2.8).
+pub const LABEL_V2_GROUP_GRANT: &str = "llamenos:v2-group-grant:v1";
+
+/// Grant signature by the granter device (wire spec §2.8).
+pub const LABEL_V2_GRANT_SIG: &str = "llamenos:v2-grant-sig:v1";
+
+/// Index-key commitment carried in a `group_epoch` link (wire spec §2.9, D7).
+pub const LABEL_V2_INDEX_COMMIT: &str = "llamenos:v2-index-commit:v1";
+
+/// Index-key wrap to an epoch public key: HPKE `info` and AAD prefix (wire spec §2.9, D7).
+pub const LABEL_V2_INDEX_WRAP: &str = "llamenos:v2-index-wrap:v1";
+
 // =============================================================================
 // LABEL REGISTRY — every label string at a fixed index (u8).
 //
@@ -741,6 +770,24 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_DEVICE_NAME_SEAL, // 121
     // 122: A hub ban's sealed free-text reason (#2191)
     LABEL_BAN_REASON, // 122
+    // 123: wire spec §7 (#2961)
+    LABEL_V2_CONTENT, // 123
+    // 124: wire spec §7 (#2961)
+    LABEL_V2_HEADER, // 124
+    // 125: wire spec §7 (#2961)
+    LABEL_V2_DEK_WRAP, // 125
+    // 126: wire spec §7 (#2961)
+    LABEL_V2_THREAD_ID, // 126
+    // 127: wire spec §7 (#2961)
+    LABEL_V2_THREAD_KEY_SIG, // 127
+    // 128: wire spec §7 (#2961)
+    LABEL_V2_GROUP_GRANT, // 128
+    // 129: wire spec §7 (#2961)
+    LABEL_V2_GRANT_SIG, // 129
+    // 130: wire spec §7 (#2961)
+    LABEL_V2_INDEX_COMMIT, // 130
+    // 131: wire spec §7 (#2961)
+    LABEL_V2_INDEX_WRAP, // 131
 ];
 
 /// Look up a label string by its registry index.

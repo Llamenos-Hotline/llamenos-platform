@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanupMetricsSchema } from '@protocol/schemas/settings'
 import { invalidateRolesCache } from '@worker/services/roles'
 import { createSettingsDomain } from '@worker/services/settings-domain'
+import { GroupKeysService } from '@worker/services/group-keys'
 import { SealedRecordingDeleteError } from '@worker/services/call-recordings'
 import { createMockDb } from './mock-db'
 
@@ -1311,9 +1312,10 @@ describe('RolesService.getRoles', () => {
     await service.roles.getRoles()
     await service.roles.getRoles()
 
-    // DB is queried 3 times on the first call (roles, envelopes, user counts),
-    // then 0 times on the cached second call — total = 3
-    expect(db.select).toHaveBeenCalledTimes(3)
+    // DB is queried 2 times on the first call (roles, user counts; a seeded
+    // role has no sealed value to read headers for), then 0 times on the
+    // cached second call — total = 2
+    expect(db.select).toHaveBeenCalledTimes(2)
   })
 
   it('returns empty roles list when no roles in DB', async () => {
@@ -1325,124 +1327,137 @@ describe('RolesService.getRoles', () => {
   })
 })
 
-describe('RolesService.createRole', () => {
+/** A `hub`-tier value as a hub role's write carries it; the group-keys write guard is stubbed below. */
+const SEALED = { tier: 4, blob: 'ab'.repeat(542), headers: [] }
+
+/** The write guard and header store run against the chain in the integration tier; here they are stubbed. */
+function stubGroupKeys() {
+  return {
+    putHubValue: vi.spyOn(GroupKeysService.prototype, 'putHubValue').mockResolvedValue(),
+    deleteHeaders: vi.spyOn(GroupKeysService.prototype, 'deleteHeaders').mockResolvedValue(),
+    hubValues: vi.spyOn(GroupKeysService.prototype, 'hubValues').mockResolvedValue(new Map()),
+  }
+}
+
+describe('RolesService.createHubRole', () => {
+  beforeEach(() => { vi.restoreAllMocks() })
+
   it('throws 409 when the id already exists', async () => {
     const { db, service } = setup()
+    const stubs = stubGroupKeys()
     // The id's unique index swallowed the insert (ON CONFLICT DO NOTHING
     // returned no row) — this is also what the loser of a concurrent
     // same-id create sees, so it must be a 409, never a 500.
     db.$setInsertResult([])
 
     await expect(
-      service.roles.createRole({ id: 'role-00000000-0000-4000-8000-000000000001', permissions: ['calls:answer'] }),
+      service.roles.createHubRole('hub-a', { id: 'role-00000000-0000-4000-8000-000000000001', permissions: ['calls:answer'], sealed: SEALED }),
     ).rejects.toMatchObject({ status: 409 })
+    expect(stubs.putHubValue).not.toHaveBeenCalled()
   })
 
-  it('stores no plaintext: name null, description empty, slug = id (#2780)', async () => {
+  it('stores the sealed value and the hub as owner, never a plaintext name (#2780, #2961)', async () => {
     const { db, service } = setup()
+    const stubs = stubGroupKeys()
     const id = 'role-00000000-0000-4000-8000-000000000002'
     db.$setInsertResult([{ id }])
-    db.$setSelectResult([makeRole({ id, name: null, slug: id, description: '', hubId: null })])
+    db.$setSelectResult([makeRole({ id, name: null, slug: id, description: '', hubId: 'hub-a', sealedBlob: SEALED.blob })])
 
-    await service.roles.createRole({ id, permissions: ['calls:answer'] })
+    await service.roles.createHubRole('hub-a', { id, permissions: ['calls:answer'], sealed: SEALED })
     const values = (db.insert as ReturnType<typeof vi.fn>).mock.results[0]!.value.values.mock.calls[0]![0]
-    expect(values).toMatchObject({ id, name: null, slug: id, description: '', hubId: null })
-  })
-})
-
-describe('RolesService.createHubRole', () => {
-  it('stores the sealed name as given and the hub as owner, never a plaintext name (#2780)', async () => {
-    const { db, service } = setup()
-    db.$setSelectResult([makeRole({ name: null, description: '', hubId: 'hub-a' })])
-
-    await service.roles.createHubRole('hub-a', { permissions: ['calls:answer'], encryptedName: 'ab'.repeat(40) })
-    const values = (db.insert as ReturnType<typeof vi.fn>).mock.results[0]!.value.values.mock.calls[0]![0]
-    expect(values).toMatchObject({ name: null, description: '', hubId: 'hub-a', encryptedName: 'ab'.repeat(40) })
-    expect(values.slug).toBe(values.id)
+    expect(values).toMatchObject({ id, name: null, slug: id, description: '', hubId: 'hub-a', sealedBlob: SEALED.blob })
+    // ...and its headers pass the write guard as a `hub-role` document of that hub.
+    expect(stubs.putHubValue).toHaveBeenCalledWith(expect.anything(), 'hub-a', 'hub-role', id, SEALED)
   })
 
   it('refuses a permission the catalogue does not define', async () => {
     const { service } = setup()
+    stubGroupKeys()
     await expect(
-      service.roles.createHubRole('hub-a', { permissions: ['calls:answer', 'not:a-permission'], encryptedName: 'ab'.repeat(40) }),
+      service.roles.createHubRole('hub-a', { id: 'role-00000000-0000-4000-8000-000000000003', permissions: ['calls:answer', 'not:a-permission'], sealed: SEALED }),
     ).rejects.toMatchObject({ status: 400 })
   })
 })
 
-describe('RolesService.updateRole', () => {
+describe('RolesService.updateHubRole', () => {
+  beforeEach(() => { vi.restoreAllMocks() })
+
   it('throws 404 when role not found', async () => {
     const { db, service } = setup()
+    stubGroupKeys()
     db.$setSelectResult([])
 
-    await expect(service.roles.updateRole('nonexistent', { permissions: [] })).rejects.toMatchObject({ status: 404 })
+    await expect(service.roles.updateHubRole('hub-a', 'nonexistent', { permissions: [] })).rejects.toMatchObject({ status: 404 })
   })
 
-  it('throws 403 when updating system role', async () => {
+  it('throws 403 when updating a system role', async () => {
     const { db, service } = setup()
-    db.$setSelectResult([makeRole({ isSystem: true })])
+    stubGroupKeys()
+    db.$setSelectResult([makeRole({ isSystem: true, hubId: 'hub-a' })])
 
-    await expect(service.roles.updateRole('role-1', { permissions: ['*'] })).rejects.toMatchObject({ status: 403 })
+    await expect(service.roles.updateHubRole('hub-a', 'role-1', { permissions: ['calls:answer'] })).rejects.toMatchObject({ status: 403 })
   })
 
-  it('does not reach a hub-owned role from the deployment scope', async () => {
-    const { db, service } = setup()
-    db.$setSelectResult([makeRole({ hubId: 'hub-a' })])
-
-    await expect(service.roles.updateRole('role-1', { permissions: [] })).rejects.toMatchObject({ status: 404 })
-  })
-
-  it('writes the row and returns it read back', async () => {
-    // The permission path runs the hub-admin invariant, covered against real
-    // PostgreSQL in the integration tier; this pins the read-back.
-    const { db, service } = setup()
-    db.$setSelectResults([[makeRole()], [makeRole({ updatedAt: new Date() })]])
-
-    const result = await service.roles.updateRole('role-1', {})
-    expect(result.id).toBe('role-1')
-    expect(db.update).toHaveBeenCalled()
-  })
-})
-
-describe('RolesService.updateHubRole', () => {
   it('does not reach another hub\'s role', async () => {
     const { db, service } = setup()
+    stubGroupKeys()
     db.$setSelectResult([makeRole({ hubId: 'hub-b' })])
 
-    await expect(service.roles.updateHubRole('hub-a', 'role-1', { encryptedName: 'ab'.repeat(40) }))
+    await expect(service.roles.updateHubRole('hub-a', 'role-1', { sealed: SEALED }))
       .rejects.toMatchObject({ status: 404 })
   })
 
   it('does not reach a deployment-wide role', async () => {
     const { db, service } = setup()
+    stubGroupKeys()
     db.$setSelectResult([makeRole({ hubId: null })])
 
-    await expect(service.roles.updateHubRole('hub-a', 'role-1', { encryptedName: 'ab'.repeat(40) }))
+    await expect(service.roles.updateHubRole('hub-a', 'role-1', { sealed: SEALED }))
       .rejects.toMatchObject({ status: 404 })
+  })
+
+  it('writes the row, re-guards the new sealed value, and returns it read back', async () => {
+    // The permission path runs the hub-admin invariant, covered against real
+    // PostgreSQL in the integration tier; this pins the read-back.
+    const { db, service } = setup()
+    const stubs = stubGroupKeys()
+    db.$setSelectResults([[makeRole({ hubId: 'hub-a' })], [makeRole({ hubId: 'hub-a', updatedAt: new Date() })]])
+
+    const result = await service.roles.updateHubRole('hub-a', 'role-1', { sealed: SEALED })
+    expect(result.id).toBe('role-1')
+    expect(db.update).toHaveBeenCalled()
+    expect(stubs.putHubValue).toHaveBeenCalledWith(expect.anything(), 'hub-a', 'hub-role', 'role-1', SEALED)
   })
 })
 
-describe('RolesService.deleteRole', () => {
+describe('RolesService.deleteHubRole', () => {
+  beforeEach(() => { vi.restoreAllMocks() })
+
   it('throws 404 when role not found', async () => {
     const { db, service } = setup()
+    stubGroupKeys()
     db.$setSelectResult([])
 
-    await expect(service.roles.deleteRole('nonexistent')).rejects.toMatchObject({ status: 404 })
+    await expect(service.roles.deleteHubRole('hub-a', 'nonexistent')).rejects.toMatchObject({ status: 404 })
   })
 
-  it('throws 403 when deleting default role', async () => {
+  it('throws 403 when deleting a default role', async () => {
     const { db, service } = setup()
-    db.$setSelectResult([makeRole({ isDefault: true })])
+    stubGroupKeys()
+    db.$setSelectResult([makeRole({ isDefault: true, hubId: 'hub-a' })])
 
-    await expect(service.roles.deleteRole('role-1')).rejects.toMatchObject({ status: 403 })
+    await expect(service.roles.deleteHubRole('hub-a', 'role-1')).rejects.toMatchObject({ status: 403 })
   })
 
-  it('deletes non-default role', async () => {
+  it('deletes a non-default role and its headers with it', async () => {
     const { db, service } = setup()
-    db.$setSelectResult([makeRole({ isDefault: false })])
+    const stubs = stubGroupKeys()
+    db.$setSelectResult([makeRole({ isDefault: false, hubId: 'hub-a' })])
 
-    const result = await service.roles.deleteRole('role-1')
+    const result = await service.roles.deleteHubRole('hub-a', 'role-1')
     expect(result).toEqual({ ok: true })
     expect(db.delete).toHaveBeenCalled()
+    expect(stubs.deleteHeaders).toHaveBeenCalledWith(expect.anything(), { hub: 'hub-a', typeRef: 'hub-role' }, ['role-1'])
   })
 })
 

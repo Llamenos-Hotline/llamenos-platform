@@ -28,8 +28,6 @@ import { ServiceError } from '../../services/service-error'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { hubContext } from '../../middleware/hub'
 import contactsRoutes from '../../routes/contacts-v2'
-import { hpkeRecipientPubkey } from '../../lib/hpke-recipient'
-import { HUB_ESCROW_MANAGE_PERMISSIONS } from '../../lib/readers'
 import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { contactEnvelopeRecipientsResponseSchema } from '@protocol/schemas/contacts-v2'
@@ -233,30 +231,17 @@ describe('GET /directory/envelope-recipients: who is a reader of which tier', ()
     expect(deviceless.deviceKey).toBe('')
   })
 
-  it('includes the hub escrow key in every tier', async () => {
-    const founder = await makePerson('cr-esc-founder')
-    const hubId = await makeHub('cr-esc', founder)
-    const escrow = hpkeRecipientPubkey(hexKey('ec'))
-    if (!escrow) throw new Error('fixture key is not a valid recipient key')
-    await identity.setHubEscrowKey(hubId, escrow, undefined)
-    const r = await readers(founder, hubId)
-    for (const tier of [r.summary, r.pii, r.admin]) expect(tier).toContain(escrow)
-  })
-
   it('refuses to name a set with no admin in it (503) rather than answering with the members alone', async () => {
     const founder = await makePerson('cr-none-founder', [], { device: false })
     const hubId = await makeHub('cr-none', founder)
     const writerRole = await makeRole(['contacts:create', 'contacts:view-pii'])
     const holder = await makePerson('cr-none-writer', [{ hubId, roleIds: [writerRole] }])
-    // The founder administers the hub but has no device and there is no escrow key.
+    // The founder administers the hub but has no device.
     const { status, json } = await recipients(holder, hubId)
     expect(status).toBe(503)
     expect(json).not.toHaveProperty('pii')
   })
 
-  it('the escrow key is a reader of contacts, so setting it needs the contact permissions too', () => {
-    expect(HUB_ESCROW_MANAGE_PERMISSIONS).toEqual(expect.arrayContaining(['contacts:view', 'contacts:view-pii']))
-  })
 })
 
 describe('who may ask, and from where', () => {

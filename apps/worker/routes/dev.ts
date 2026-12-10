@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../types'
-import type { Hub, MessagingChannelType, RecipientEnvelope } from '@shared/types'
+import type { Hub, MessagingChannelType } from '@shared/types'
 import { ALWAYS_ON_SHIFT } from '@shared/shifts'
 import { DEFAULT_HUB_TIMEZONE } from '@protocol/schemas/common'
 import { callBanLookup, sealCallerNumber } from '../lib/crypto'
@@ -36,8 +36,10 @@ import type { SignalConfig } from '@shared/types'
 import type { BridgeHealthStatus } from '../messaging/signal/health'
 import { SeedOutcome, type SeedResultBody } from '../lib/test-seed-result'
 import { devSurfacesEnabled, devSurfaceSecretPresented, type DevSurfacesEnv } from '../lib/dev-surfaces'
-import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson } from '@llamenos/crypto/ffi'
+import { CryptoError, ed25519PubkeyFromSeed, hubChainCallJson, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { ADMINS_GROUP, HUB_VALUE_TYPE, MEMBERS_GROUP, THREAD_CHANNELS, respondersGroup, storedSealedTierSchema, type HubValueType } from '@protocol/schemas/sealed'
 
 /**
  * Decode a pubkey (hex only — npub1 bech32 encoding is no longer supported).
@@ -102,6 +104,24 @@ dev.post('/test-crypto/hub-chain', async (c) => {
   const request = await c.req.text()
   try {
     return c.json(JSON.parse(hubChainCallJson(request)))
+  } catch (e) {
+    if (e instanceof CryptoError) return c.json({ error: e.message, code: e.reason ?? 'invalid_input' }, 400)
+    throw e
+  }
+})
+
+// The crate's format-2 operations for the same mock (#2961): the desktop
+// keyring's `v2_call` runs the real `group_keys::call` here (`mockClientCall`,
+// with the mock device's own seeds and the keyring snapshot it carries). Only
+// that op is forwarded; compute only, it reads and writes nothing.
+dev.post('/test-crypto/v2', async (c) => {
+  const denied = devRouteDenied(c)
+  if (denied) return denied
+  const request = await c.req.text()
+  const op = (JSON.parse(request) as { op?: unknown }).op
+  if (op !== 'mockClientCall') return c.json({ error: 'only mockClientCall is forwarded', code: 'invalid_input' }, 400)
+  try {
+    return c.json(JSON.parse(v2ServerCallJson(request)))
   } catch (e) {
     if (e instanceof CryptoError) return c.json({ error: e.message, code: e.reason ?? 'invalid_input' }, 400)
     throw e
@@ -765,9 +785,8 @@ interface SimulateIncomingMessageBody {
 
 interface SimulateOutboundMessageBody {
   conversationId: string
-  /** Client-sealed content, exactly as the send route stores it. */
-  encryptedContent: string
-  readerEnvelopes: RecipientEnvelope[]
+  /** The reply's text, sealed by the server to the thread's readers exactly as the send route seals a carrier copy. */
+  body: string
 }
 
 interface SimulateDeliveryStatusBody {
@@ -977,6 +996,79 @@ dev.post('/test-simulate/incoming-message', async (c) => {
   return c.json({ ok: true, conversationId: result.conversationId, messageId: result.messageId })
 })
 
+// 5a. The reader groups a thread is sealed to (#2961, wire §2.7)
+//
+// A hub can seal a conversation only once its chain carries the thread's
+// reader groups — `admins`, the channel's responders, and an assignee's own
+// user group — which the admin's and each member's apps create on first open
+// (src/client/lib/group-keys.ts). A simulation has no app open, so this plays
+// those jobs through the crate's own client keyring
+// (DevFixtureService.ensureReaderGroups), with the seeds the harness holds.
+// Idempotent: an existing group is left as it is. Never called by the
+// simulated webhook itself, so a hub without them is still refused (#1034).
+dev.post('/test-simulate/thread-readers', async (c) => {
+  const denied = simulationGuard(c)
+  if (denied) return denied
+  const body = await c.req.json().catch(() => ({})) as { hubId?: unknown; adminSeed?: unknown; memberSeeds?: unknown; channels?: unknown }
+  const seedRe = /^[0-9a-f]{64}$/
+  if (typeof body.hubId !== 'string' || typeof body.adminSeed !== 'string' || !seedRe.test(body.adminSeed)) {
+    return c.json({ error: 'hubId and adminSeed (64 hex) are required' }, 400)
+  }
+  const memberSeeds = Array.isArray(body.memberSeeds) ? body.memberSeeds : []
+  const channels = Array.isArray(body.channels) ? body.channels : []
+  if (!memberSeeds.every((x): x is string => typeof x === 'string' && seedRe.test(x))) {
+    return c.json({ error: 'memberSeeds are 64-hex seeds' }, 400)
+  }
+  if (!channels.every((x): x is string => typeof x === 'string' && (THREAD_CHANNELS as readonly string[]).includes(x))) {
+    return c.json({ error: `channels are among ${THREAD_CHANNELS.join(', ')}` }, 400)
+  }
+  await c.get('services').devFixtures.ensureReaderGroups(body.hubId, body.adminSeed, memberSeeds, [ADMINS_GROUP, ...channels.map(respondersGroup)])
+  return c.json({ ok: true })
+})
+
+// 5a'. A hub-vocabulary value sealed and opened by the hub admin's app (#2961)
+//
+// A tag, team or hub role is sealed to the hub's `members` group, which the
+// admin's app creates and grants to every member device (src/client/lib/
+// group-keys.ts). A harness that cannot run the crate in-process — the iOS UI
+// tests — plays that app here, through the same crate client keyring
+// (DevFixtureService), with the admin seed it holds:
+//   `op: 'seal'` ensures the `members` group (granting it to every member
+//     device, a just-launched app's included) and returns `value` sealed as the
+//     `hub` tier of `(hubId, typeRef, docId)` — for the harness to store
+//     through the real route, as the app does;
+//   `op: 'open'` opens a stored tier the way another member would, so a test
+//     can read back what an app under test sealed.
+// `op: 'readers'` only ensures the group and its grants.
+dev.post('/test-simulate/hub-value', async (c) => {
+  const denied = simulationGuard(c)
+  if (denied) return denied
+  const body = await c.req.json().catch(() => ({})) as { hubId?: unknown; adminSeed?: unknown; op?: unknown; typeRef?: unknown; docId?: unknown; value?: unknown; sealed?: unknown }
+  if (typeof body.hubId !== 'string' || typeof body.adminSeed !== 'string' || !/^[0-9a-f]{64}$/.test(body.adminSeed)) {
+    return c.json({ error: 'hubId and adminSeed (64 hex) are required' }, 400)
+  }
+  const fixtures = c.get('services').devFixtures
+  if (body.op === 'readers') {
+    await fixtures.ensureReaderGroups(body.hubId, body.adminSeed, [], [MEMBERS_GROUP])
+    return c.json({ ok: true })
+  }
+  const typeRefs: readonly string[] = Object.values(HUB_VALUE_TYPE)
+  if (typeof body.typeRef !== 'string' || !typeRefs.includes(body.typeRef) || typeof body.docId !== 'string' || body.docId.length === 0) {
+    return c.json({ error: `typeRef (one of ${typeRefs.join(', ')}) and docId are required` }, 400)
+  }
+  const typeRef = body.typeRef as HubValueType
+  if (body.op === 'seal') {
+    if (body.value === undefined) return c.json({ error: 'value is required' }, 400)
+    return c.json({ sealed: await fixtures.sealHubValue(body.hubId, body.adminSeed, typeRef, body.docId, body.value) })
+  }
+  if (body.op === 'open') {
+    const sealed = storedSealedTierSchema.safeParse(body.sealed)
+    if (!sealed.success) return c.json({ error: 'sealed is not a stored sealed tier' }, 400)
+    return c.json({ value: await fixtures.openHubValue(body.hubId, body.adminSeed, typeRef, body.docId, sealed.data) })
+  }
+  return c.json({ error: "op is one of 'readers', 'seal', 'open'" }, 400)
+})
+
 // 5b. Simulate a provider-accepted outbound message
 //
 // The state a real reply is in once the carrier has taken it: stored `sent`,
@@ -994,8 +1086,8 @@ dev.post('/test-simulate/outbound-message', async (c) => {
   if (denied) return denied
 
   const body = await c.req.json() as SimulateOutboundMessageBody
-  if (!body.conversationId || !body.encryptedContent || !Array.isArray(body.readerEnvelopes) || body.readerEnvelopes.length === 0) {
-    return c.json({ error: 'conversationId, encryptedContent and readerEnvelopes are required' }, 400)
+  if (!body.conversationId || typeof body.body !== 'string' || body.body.length === 0) {
+    return c.json({ error: 'conversationId and body are required' }, 400)
   }
 
   const services = c.get('services')
@@ -1009,8 +1101,7 @@ dev.post('/test-simulate/outbound-message', async (c) => {
     conversationId: conversation.id,
     direction: 'outbound',
     authorPubkey: conversation.assignedTo,
-    encryptedContent: body.encryptedContent,
-    readerEnvelopes: body.readerEnvelopes,
+    content: { format: CRYPTO_FORMAT_V2, plaintext: body.body },
     externalId: `sim-${crypto.randomUUID()}`,
     status: 'sent',
   })

@@ -2903,6 +2903,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Khôi phục",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4959,5 +4960,28 @@
       "not-a-simulated-call": "Đó không phải là cuộc gọi mô phỏng.",
       "unknown-hub": "Trung tâm này không tồn tại."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Một khóa của trung tâm này đã bị từ chối ({{count}})",
+      "grantRefusedBody": "Thiết bị này đã không chấp nhận một khóa được trao cho nó vì khóa đó không vượt qua một bước kiểm tra ({{codes}}). Quản trị viên nên xem xét: máy chủ có thể đã đưa ra một khóa mà hồ sơ của trung tâm không ký."
+    },
+    "waiting": {
+      "title": "Đang chờ quản trị viên hoàn tất thiết lập",
+      "body": "Thiết bị của quản trị viên chưa trao cho thiết bị này các khóa của trung tâm này. Cho đến khi đó, bạn không thể đọc những gì được mã hóa ở đây."
+    },
+    "admin": {
+      "unreachable": "Thành viên đang chờ quản trị viên hoàn tất thiết lập: {{count}}. Họ cần đăng nhập trên thiết bị hỗ trợ mã hóa hiện tại.",
+      "escrowRotated": "Phiên bản khóa mà khóa ký quỹ hiện tại không bao phủ: {{count}}. Chúng được tạo dưới một khóa ký quỹ sau đó đã bị thay đổi hoặc gỡ bỏ.",
+      "refused": "Khóa không thể chia sẻ: {{count}} ({{codes}}). Các khóa còn lại đã được chia sẻ.",
+      "rotationPending": "Đang chờ xoay vòng khóa cho {{count}} nhóm: người đã rời đi, hoặc khóa ký quỹ đã bị thay, vẫn có thể đọc chúng cho đến khi khóa được xoay vòng.",
+      "grantsPending": "Khóa mới cho {{count}} nhóm chưa được chia sẻ: thiết bị này giữ chúng an toàn và sẽ thử phân phát lại.",
+      "erasureRevoked": "Thiết bị này đã gỡ {{count}} thành viên vì máy chủ báo rằng họ đã bị xóa hoặc bị vô hiệu hóa: {{members}}. Nếu có ai trong số họ không phải vậy, hãy cấp lại quyền truy cập cho họ.",
+      "rewrapPending": "Đang chờ bọc lại cho {{count}} mục: chúng sẽ chuyển sang các khóa hiện tại vào lần tới thiết bị của quản trị viên chạy.",
+      "rekeying": "Đang đổi khóa sau khi xóa {{count}} thành viên: việc gửi tới các nhóm mà họ có thể đọc được tạm dừng cho đến khi hoàn tất.",
+      "rekeyFailedTitle": "Việc đổi khóa sau khi xóa thành viên chưa hoàn tất ({{count}})",
+      "rekeyFailedBody": "Xóa {{member}}: {{error}}. Không có gì mới được gửi tới các nhóm mà người đó có thể đọc cho đến khi khóa được xoay vòng; thiết bị này sẽ tự động thử lại."
+    },
+    "rekeyingRefusal": "Hub này đang đổi khóa sau khi xóa một thành viên. Chưa gửi gì cả: hãy thử lại sau giây lát."
   }
 }

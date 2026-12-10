@@ -220,7 +220,8 @@ class DashboardViewModel @Inject constructor(
                 // Conversations list will refresh via its own ViewModel
             }
             is LlamenosEvent.ConversationAssigned,
-            is LlamenosEvent.ConversationClosed -> {
+            is LlamenosEvent.ConversationClosed,
+            is LlamenosEvent.ConversationThreadKey -> {
                 // Conversations list will refresh via its own ViewModel
             }
             is LlamenosEvent.VoicemailNew -> {
@@ -243,6 +244,9 @@ class DashboardViewModel @Inject constructor(
             }
             is LlamenosEvent.HubIncidentChanged -> {
                 // Incident doorbell — handled by IncidentRepository
+            }
+            is LlamenosEvent.HubKeysChanged -> {
+                // Hub-keys doorbell — handled by GroupKeysViewModel (re-verifies the hub's chain)
             }
             is LlamenosEvent.Unknown -> {
                 // Forward compatibility — ignore unknown events

@@ -321,7 +321,13 @@ content_aad =
   ‖ lp(utf8(doc_id))
   ‖ u8(tier)
   ‖ u32be(schema_version)          // the definition version the tier was written under
+  ‖ lp(utf8(thread_id))            // tier 6 (message) only: the thread it belongs to (#3247)
 ```
+
+A `message` tier's document names its thread (`DocRef.thread`), and no other tier's does. Binding
+it means a message opens only under the thread it was written in: one the server re-files under
+another thread fails, and a thread header whose `rid` is not the thread being read is refused by
+name (`thread_mismatch`), not opened with another held thread's key.
 
 **Header AAD:** the content AAD, plus `(group, epoch)` from #2961, plus the writer's validated
 chain head from #2963 §2. The head is what makes fork detection work on every document read.
@@ -415,8 +421,10 @@ server seals through `sealFor(hub, purposes[], userGroups[])` (#2961) to the cha
 `pk`. It binds the head it stores. Clients apply the same fork check to it as to any other writer's
 head.
 
-**Storage.** `sealed_document_headers(hub_id, doc_id, tier, rk, rid, epoch, head_seq, head_hash,
-enc, ct)`, with primary key `(doc_id, tier, rk, rid)`. The document row carries `crypto_format`, and
+**Storage.** `sealed_document_headers(hub_id, type_ref, doc_id, schema_version, tier, rk, rid, epoch,
+head_seq, head_hash, enc, ct)`, with primary key `(hub_id, type_ref, doc_id, tier, rk, rid)`. A document
+id is unique only within its type in its hub — tag, team and role ids are client-chosen — so a key of
+`doc_id` alone let one document's write replace another's headers (#3247 review). The document row carries `crypto_format`, and
 no header outlives its document (shredding deletes the headers, per #2961).
 
 - A **re-wrap** is a compare-and-set update of one row, `WHERE epoch = <old>`, so it is idempotent
@@ -437,10 +445,23 @@ no header outlives its document (shredding deletes the headers, per #2961).
   and `admins` (or to the claimant's user group and `admins` after a claim).
 - Each generation is published as a signed record:
   ```
-  { "thread": "<doc_id>", "gen": n, "format": 2, "pk": "<hex KEM pk>", "signer": "<device ed25519 hex>", "sig": "<hex 64 B>" }
-  sig = Ed25519(device, utf8(L_V2_THREAD_KEY_SIG) ‖ 0x00 ‖ u16be(format) ‖ lp(utf8(hub_id)) ‖ lp(utf8(doc_id)) ‖ u32be(gen) ‖ pk)
+  { "thread": "<doc_id>", "gen": n, "format": 2, "pk": "<hex KEM pk>", "signer": "<device ed25519 hex>",
+    "signerUser": "<user ed25519 hex>", "head": {seq, hash}, "signerUserHead": {seq, hash}, "sig": "<hex 64 B>" }
+  sig = Ed25519(device, utf8(L_V2_THREAD_KEY_SIG) ‖ 0x00 ‖ u16be(format) ‖ lp(utf8(hub_id)) ‖ lp(utf8(doc_id)) ‖ u32be(gen) ‖ pk
+                ‖ u64be(head.seq) ‖ head.hash ‖ u64be(signerUserHead.seq) ‖ signerUserHead.hash)
   ```
-  This gives integrity between clients without a chain link, as #2961 states. The server stores the
+  This gives integrity between clients without a chain link, as #2961 states. `head` is the hub-chain
+  head the signer minted at and `signerUserHead` its own user-chain head then. **A signer is judged
+  where it signed** (#3247): the signer is active in `signerUser`'s chain at `signerUserHead`, that
+  head is not below the highest head of `signerUser` the hub chain had seen by `head` (D13, as for a
+  hub link), and `signerUser` holds a hub permission in the chain-derived state at `head`. A device
+  or member removed **before** signing is refused (`thread_unauthorised_signer`); one removed
+  **after** is not, so admins keep reading the thread's history. What is judged **now** is a write:
+  nothing new is sealed to a generation whose signer is no longer entitled
+  (`thread_signer_revoked`), and the server's write guard refuses such an upload.
+- The thread-key tier always carries a header for `admins` at its current epoch: the crate refuses
+  to mint, and the server to store, a generation that omits them (`thread_admins_omitted`). An
+  admin can always read what a user creates. The server stores the
   records with `UNIQUE(thread, gen)`, so a new generation is a compare-and-set: the loser of a race
   gets a 409, re-reads, verifies the winner's record and adopts it.
 - Message tiers (`tier = 6`) are sealed to the thread key's current generation.
@@ -484,7 +505,8 @@ Grants are rows, not links (#2963 §7):
 
 ```
 group_grants(hub_id, group_id, epoch, crypto_format, rkind, rkey_id, owner_user, enc, ct,
-             granter_device, granter_head_seq, granter_head_hash, sig)
+             granter_device, granter_head_seq, granter_head_hash,
+             granter_user_head_seq, granter_user_head_hash, sig)
   rkind: 1 = device encryption key, 2 = the owner's PUK dh key (user groups only, #2961 Model 1), 3 = hub escrow key
   rkey_id = H(rkey): 32 bytes under every suite; the key itself is resolved from the owner's
             user sigchain (rkind 1, 2) or the `escrow_set` link (rkind 3), never from the row
@@ -496,7 +518,8 @@ grant_aad = lp(utf8(L_V2_GROUP_GRANT)) ‖ u16be(crypto_format) ‖ lp(utf8(hub_
                                                      // crypto_format is the epoch's `format` (§5.6)
 ct  = HPKE.Seal(suite(crypto_format), pk = rkey, info = utf8(L_V2_GROUP_GRANT), aad = grant_aad, pt = epoch_sk)
 sig = Ed25519(granter_device, utf8(L_V2_GRANT_SIG) ‖ 0x00 ‖ grant_aad ‖ enc ‖ ct
-              ‖ u64be(granter_head_seq) ‖ granter_head_hash)
+              ‖ u64be(granter_head_seq) ‖ granter_head_hash
+              ‖ u64be(granter_user_head_seq) ‖ granter_user_head_hash)
 ```
 
 **Opening a grant.** The recipient, and every client auditing per A2, must check four things:
@@ -504,8 +527,12 @@ sig = Ed25519(granter_device, utf8(L_V2_GRANT_SIG) ‖ 0x00 ‖ grant_aad ‖ en
 1. `rkey` is active in `owner_user`'s verified user sigchain (rkind 1). The device arrived by a path
    that is not a recovery link still lacking its approvals (#2963 addendum).
 2. `owner_user`'s chain-derived state places them in the group.
-3. `granter_device` is authorised per its user sigchain, and its user may manage this group per the
-   hub chain at `granter_head` (§5.5).
+3. `granter_device` is active in its user's sigchain at `granter_user_head`, which is not below the
+   highest head of that user the hub chain had seen by `granter_head` (D13), and its user may manage
+   this group per the hub chain at `granter_head` (§5.5). Both halves are judged where the grant was
+   signed (#3247): a device removed after signing leaves its grants openable; one removed before is
+   refused (`grant_unauthorised_granter`). Storing a grant is a write, so the server's guard also
+   requires `granter_device` to be active now.
 4. **`suite.pk_from_sk(epoch_sk)` equals the `pk` in the chain's `group_epoch` link for `(group, epoch)`**,
    and the grant's `crypto_format` equals that link's `format`.
    Without check 4, a server could wrap a key of its own choosing to a device's public key, which
@@ -899,6 +926,12 @@ epochs" (#2963 §7).
 later one is `+1`. `subject` and `kind` never change for a group. `format` may only rise from one
 epoch to the next; a lower `format` than the previous epoch's is an invalid link.
 
+*Amended by #2961.* **An epoch's `pk` is new.** A `group_epoch` whose `pk` (compared as decoded key
+bytes) was named by any earlier `group_epoch` in the chain — an earlier epoch of the same group or
+an epoch of any other group — is invalid (`chain_key_reused`, the user chain's rule for a key named
+twice). A rotation that re-publishes a key someone already holds re-keys nothing, so a removal
+epoch carrying the previous epoch's `pk` must not verify.
+
 ### 5.7 Head references (fork consistency, #2963 §2)
 
 Every signed client write names the hub head it validated:
@@ -1153,7 +1186,7 @@ against it proves nothing (#2947). Each negative vector names a **closed rejecti
 | `thread-key.json` | a server-minted generation 1 (`signer: null`), the client-minted generation 2 on first open, a claim to generation 3, and messages sealed to each (§2.7) | `signer: null` at generation 2 or later (`thread_unsigned_generation`); a client seal to the generation-1 record (`thread_unsigned_seal`); a wrong or missing signature at generation ≥ 2 (`thread_bad_signature`); a generation gap; a record whose `format` differs from the row's (`format_mismatch`) |
 | `group-grant.json` | the three grant kinds, with signatures (§2.8); a user chain of `user_init`, `puk_epoch` generation 1, `device_add` D, `puk_epoch` generation 2, `device_remove` D, `puk_epoch` generation 3, and rkind-2 grants over it: an epoch at head 6 naming generation 3, and an epoch at head 4 naming generation 2 (both accepted) | `epoch_sk` that does not match the chain `pk`; a grant `crypto_format` other than the epoch's `format`; a granter lacking permission; a recipient device not in the owner's chain; an epoch at head 6 naming generation 2, and an epoch at head 5 naming generation 2 (both `grant_stale_puk`) |
 | `index-key.json` | an index key, its commitment and its wrap to the epoch `pk` (D7) | a key that does not match its commitment |
-| `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1` |
+| `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1`; an epoch `pk` re-used from the previous epoch or from another group (`chain_key_reused`); a rotation signed by an epoch holder whose role was revoked |
 | `recovery.json` | `recovery_group`, K approvals and `recovery_device_add` (§5.8) | K − 1 approvals; duplicate holders; an approval over different device keys or session; a holder outside the set; an emergency approval standing in for the threshold |
 | `format-migration.json` | a format-1 row (today's bytes, with no blob prefix) and its format-2 re-encryption under fixed seeds (§3) | format `0` or `3`; v2 bytes through the v1 reader and the reverse |
 

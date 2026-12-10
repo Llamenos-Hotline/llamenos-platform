@@ -3,6 +3,7 @@ import { test, expect } from '../console-guard'
 import { loginAsAdmin, TEST_PIN, Timeouts } from '../helpers'
 import { createOwnHubViaApi } from '../api-helpers'
 import { TestIds } from '../test-ids'
+import type { HubListResponse } from '@protocol/schemas/hubs'
 
 /**
  * #1166 — the invite-code screen (/onboarding) and its "Use a different server"
@@ -32,7 +33,7 @@ interface TestWindow {
   __TEST_PLATFORM: typeof import('../../src/client/lib/platform')
   __TEST_API_CONFIG: typeof import('../../src/client/lib/api-config')
   __TEST_GET_ACTIVE_HUB: () => string | null
-  __TEST_HUB_KEYS_SETTLED: () => Promise<void>
+  __TEST_KEYRING_SETTLED: () => Promise<void>
   __TEST_SIMULATE_PACKAGED_TAURI__?: boolean
 }
 
@@ -54,6 +55,34 @@ async function useOwnHub(page: Page, request: APIRequestContext): Promise<string
     (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
   }, hubId)
   return hubId
+}
+
+/**
+ * Narrow the admin's real membership (`GET /api/hubs`) to the hub this test
+ * founded. Every desktop spec signs in as the same admin user, and that user
+ * founds a hub in nearly every spec running in parallel. A founder's device
+ * sets each hub it belongs to up — its reader groups, their rotation policies
+ * and its own user group, about a dozen crate-signed chain links per hub
+ * (src/client/lib/admin-jobs.ts) — so without this the admin-job runner here
+ * would keep working through other tests' hubs for as long as they keep being
+ * founded, and the keyring would never settle. The answer is the server's own,
+ * filtered, so the hub this test reads is exactly what the backend returns.
+ */
+async function keepOnlyOwnHubMembership(page: Page, hubId: string): Promise<void> {
+  await page.route(/\/api\/hubs(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback()
+      return
+    }
+    const response = await route.fetch()
+    if (!response.ok()) {
+      await route.fulfill({ response })
+      return
+    }
+    const body = await response.json() as HubListResponse
+    const own: HubListResponse = { ...body, hubs: body.hubs.filter(h => h.id === hubId) }
+    await route.fulfill({ response, json: own })
+  })
 }
 
 async function readLiveSession(page: Page): Promise<LiveSession> {
@@ -237,13 +266,14 @@ test.describe('invite-code screen on a packaged desktop build (#1166)', () => {
       reason: 'the test signs the session out; a hub poll already in flight reaches the server without a token',
     })
     const hubId = await useOwnHub(page, request)
+    await keepOnlyOwnHubMembership(page, hubId)
     await loginAsAdmin(page)
     await simulatePackagedBuildOnOwnOrigin(page)
-    // The app is still working through its hubs' keys (a chain of requests per hub
-    // that lasts as long as the hub list is long). The token set next is one the
+    // The app is still working through its hub's chain, keyring and admin jobs
+    // (a chain of requests per hub that lasts as long as the hub list is long). The token set next is one the
     // server rejects, so anything launched under it is a 401 that no part of the
     // app could have avoided: it is put in place only once nothing is in flight.
-    await page.evaluate(() => (window as unknown as TestWindow).__TEST_HUB_KEYS_SETTLED())
+    await page.evaluate(() => (window as unknown as TestWindow).__TEST_KEYRING_SETTLED())
     await page.evaluate((tokenKey) => sessionStorage.setItem(tokenKey, 'passkey-session-issued-by-the-old-server'), SESSION_TOKEN_KEY)
     expect(await readLiveSession(page)).toEqual({ cryptoUnlocked: true, activeHub: hubId, sessionToken: 'passkey-session-issued-by-the-old-server' })
 

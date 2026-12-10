@@ -1,0 +1,443 @@
+/**
+ * The desktop's format-2 keyring steps (#2961). The crate's decisions (which
+ * epochs this signer may grant, the four grant checks, the re-wrap itself) are
+ * the crate's and are tested there and through the v2 vectors; what is under
+ * test here is what this module does with the crate's answers.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { HubChainState } from '@protocol/schemas/hub-chain'
+import type { GroupGrant, SealedHeader } from '@protocol/schemas/sealed'
+
+const USER = 'a'.repeat(64)
+const GROUP = 'b'.repeat(32)
+const HEAD = { seq: 4, hash: 'f'.repeat(64) }
+
+const mocks = vi.hoisted(() => ({
+  unlocked: true,
+  calls: [] as { op: string; request: Record<string, unknown> }[],
+  answers: {} as Record<string, unknown>,
+  posted: [] as unknown[][],
+  rewraps: [] as unknown[],
+  replaced: true,
+  stale: [] as unknown[],
+  lockListeners: [] as (() => void)[],
+  unlockListeners: [] as (() => void)[],
+  /** The secure store's erasure-revoke notices, by admin, then hub. */
+  erasureStore: new Map<string, Record<string, string[]>>(),
+  /** The durable grant outbox, per hub (the secure store, stood in for). */
+  outbox: new Map<string, GroupGrant[]>(),
+  myGrants: [] as GroupGrant[],
+  index: [{ group: 'b'.repeat(32), epoch: 1, rkeyId: 'c'.repeat(64) }] as { group: string; epoch: number; rkeyId: string }[],
+  postFails: null as Error | null,
+}))
+
+vi.mock('./key-manager', () => ({
+  isUnlocked: () => mocks.unlocked,
+  getPublicKeyHex: () => USER,
+  onLock: (cb: () => void) => { mocks.lockListeners.push(cb); return () => {} },
+  onUnlock: (cb: () => void) => { mocks.unlockListeners.push(cb); return () => {} },
+  KeyLockedError: class KeyLockedError extends Error {},
+}))
+vi.mock('./platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('./platform')>()),
+  v2Call: vi.fn(async (_user: string, op: string, request: Record<string, unknown>) => {
+    mocks.calls.push({ op, request })
+    const a = mocks.answers[op]
+    if (a instanceof Error) throw a
+    return typeof a === 'function' ? (a as (r: unknown) => unknown)(request) : a
+  }),
+  getGrantOutbox: vi.fn(async (hub: string) => mocks.outbox.get(hub) ?? []),
+  updateGrantOutbox: vi.fn(async (hub: string, change: (prev: GroupGrant[]) => GroupGrant[]) => {
+    const next = change(mocks.outbox.get(hub) ?? [])
+    mocks.outbox.set(hub, next)
+    return next
+  }),
+  getErasureNotices: vi.fn(async (by: string) => mocks.erasureStore.get(by) ?? {}),
+  updateErasureNotices: vi.fn(async (by: string, change: (prev: Record<string, string[]>) => Record<string, string[]>) => {
+    const next = change(mocks.erasureStore.get(by) ?? {})
+    mocks.erasureStore.set(by, next)
+    return next
+  }),
+}))
+vi.mock('./api', () => ({
+  getMyGrants: vi.fn(async () => ({ grants: mocks.myGrants })),
+  getGrantIndex: vi.fn(async () => ({ existing: mocks.index })),
+  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
+    if (mocks.postFails) throw mocks.postFails
+    mocks.posted.push(body.grants)
+    return { stored: body.grants.length }
+  }),
+  getStaleHeaders: vi.fn(async () => ({ stale: mocks.stale })),
+  postRewrap: vi.fn(async (_hub: string, body: unknown) => { mocks.rewraps.push(body); return { replaced: mocks.replaced } }),
+}))
+
+const gk = await import('./group-keys')
+
+function header(over: Partial<SealedHeader> = {}): SealedHeader {
+  return { tier: 4, rk: 1, rid: GROUP, epoch: 1, head: HEAD, enc: '0'.repeat(2240), ct: '0'.repeat(96), ...over }
+}
+
+function state(over: Partial<HubChainState> = {}): HubChainState {
+  return { groups: [], rotations: [], members: [], bundles: [], ...over } as unknown as HubChainState
+}
+
+const purpose = (subject: string, group = GROUP) => ({ group, kind: 'purpose' as const, subject, epoch: 1, format: 2, pk: '00', reason: 'create' as const, members: [] as string[] })
+
+beforeEach(() => {
+  mocks.unlocked = true
+  mocks.calls = []
+  mocks.answers = {}
+  mocks.posted = []
+  mocks.rewraps = []
+  mocks.replaced = true
+  mocks.stale = []
+  mocks.outbox = new Map()
+  mocks.myGrants = []
+  mocks.index = [{ group: GROUP, epoch: 1, rkeyId: 'c'.repeat(64) }]
+  mocks.postFails = null
+})
+
+describe('nextGroupEpochLink', () => {
+  it('creates the first missing reader-purpose group before anything else', async () => {
+    mocks.answers.rotateGroup = { seq: 5 }
+    const all = gk.HUB_PURPOSE_GROUPS.map(g => g.subject)
+    const have = state({ groups: all.slice(1).map((s, i) => purpose(s, String(i).repeat(32))) })
+    expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 5 })
+    expect(mocks.calls).toEqual([{ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { kind: 'purpose', subject: all[0] }, reason: 'create' } }])
+  })
+
+  it("creates every channel's responders group once the reader purposes exist (#2961 §2.7)", async () => {
+    mocks.answers.rotateGroup = { seq: 6 }
+    const have = state({ groups: gk.READER_PURPOSES.map((s, i) => purpose(s, String(i).repeat(32))) })
+    expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 6 })
+    expect(mocks.calls).toEqual([{ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { kind: 'purpose', subject: 'perm:conversations:claim-sms' }, reason: 'create' } }])
+    expect(gk.HUB_PURPOSE_GROUPS.filter(g => g.subject.startsWith('perm:')).map(g => g.subject)).toEqual([
+      'perm:conversations:claim-sms',
+      'perm:conversations:claim-whatsapp',
+      'perm:conversations:claim-signal',
+      'perm:conversations:claim-rcs',
+      'perm:conversations:claim-web',
+    ])
+  })
+
+  it('rotates a group a departed member still reads, with reason removal', async () => {
+    const due = { group: GROUP, kind: 'purpose', subject: 'admin', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [] }
+    // A user group is its subject's to sign: listed for the admin to see, never rotated here.
+    const theirs = { group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [] }
+    mocks.answers.rotationPending = { pending: [theirs, due] }
+    mocks.answers.rotateGroup = { seq: 9 }
+    const have = state({ groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))) })
+    expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 9 })
+    expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
+    expect(gk.groupKeysPendingWork('hub-1')?.rotationPending).toEqual([theirs, due])
+  })
+
+  it('answers null once every group exists and none is pending rotation', async () => {
+    mocks.answers.rotationPending = { pending: [] }
+    const have = state({ groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, String(i).repeat(32))) })
+    expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toBeNull()
+    expect(mocks.calls.map(c => c.op)).toEqual(['rotationPending'])
+  })
+
+  it('refuses while the key is locked', async () => {
+    mocks.unlocked = false
+    await expect(gk.nextGroupEpochLink('hub-1', state(), HEAD)).rejects.toThrow()
+    expect(mocks.calls).toEqual([])
+  })
+})
+
+describe('scheduledRotationDue (decision 4)', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const clock = () => {
+    const seen = new Map<string, string>()
+    return { seen, getItem: (k: string) => seen.get(k) ?? null, setItem: (k: string, v: string) => { seen.set(k, v) } }
+  }
+  const weekly = state({ groups: [purpose('admin')], rotations: [{ group: GROUP, periodDays: 7 }] })
+
+  it('starts the clock the first time this device sees an epoch, and rotates nothing yet', () => {
+    const c = clock()
+    expect(gk.scheduledRotationDue('hub-1', weekly, 1_000, c)).toBeNull()
+    expect([...c.seen.values()]).toEqual(['1000'])
+  })
+
+  it('is due once the declared period has passed on this device', () => {
+    const c = clock()
+    gk.scheduledRotationDue('hub-1', weekly, 1_000, c)
+    expect(gk.scheduledRotationDue('hub-1', weekly, 1_000 + 7 * DAY - 1, c)).toBeNull()
+    expect(gk.scheduledRotationDue('hub-1', weekly, 1_000 + 7 * DAY, c)).toBe(GROUP)
+  })
+
+  it('measures a new epoch from when it is first seen, not from the epoch it replaced', () => {
+    const c = clock()
+    gk.scheduledRotationDue('hub-1', weekly, 1_000, c)
+    const rotated = state({ groups: [{ ...purpose('admin'), epoch: 2 }], rotations: [{ group: GROUP, periodDays: 7 }] })
+    expect(gk.scheduledRotationDue('hub-1', rotated, 1_000 + 8 * DAY, c)).toBeNull()
+  })
+
+  it('never schedules a group with no policy, or a user group', () => {
+    const c = clock()
+    const none = state({ groups: [purpose('admin')], rotations: [] })
+    expect(gk.scheduledRotationDue('hub-1', none, 1_000, c)).toBeNull()
+    const user = state({ groups: [{ ...purpose('x'), kind: 'user' as const }], rotations: [{ group: GROUP, periodDays: 7 }] })
+    gk.scheduledRotationDue('hub-1', user, 1_000, c)
+    expect(gk.scheduledRotationDue('hub-1', user, 1_000 + 30 * DAY, c)).toBeNull()
+  })
+
+  it('makes nextGroupEpochLink rotate with reason schedule once nothing else is pending', async () => {
+    mocks.answers.rotationPending = { pending: [] }
+    mocks.answers.rotateGroup = { seq: 12 }
+    const have = state({
+      groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))),
+      rotations: [{ group: GROUP, periodDays: 7 }],
+    })
+    const key = `${gk.EPOCH_FIRST_SEEN_KEY}:hub-sched:${GROUP}:1`
+    localStorage.setItem(key, String(Date.now() - 8 * DAY))
+    try {
+      expect(await gk.nextGroupEpochLink('hub-sched', have, HEAD)).toEqual({ seq: 12 })
+      expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-sched', signerUserHead: HEAD, target: { group: GROUP }, reason: 'schedule' } })
+    } finally {
+      localStorage.removeItem(key)
+    }
+  })
+})
+
+describe('nextOwnUserGroupLink', () => {
+  it("creates this user's own user group, signed by its own device", async () => {
+    mocks.answers.rotateGroup = { seq: 2 }
+    expect(await gk.nextOwnUserGroupLink('hub-1', state(), HEAD)).toEqual({ seq: 2 })
+    expect(mocks.calls[0]?.request.target).toEqual({ kind: 'user', subject: USER })
+  })
+
+  it('signs nothing once it exists and is not due a rotation', async () => {
+    const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
+    // Another member's user group being due is not this device's to sign.
+    mocks.answers.rotationPending = { pending: [{ group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [] }] }
+    expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toBeNull()
+    expect(mocks.calls.map(c => c.op)).toEqual(['rotationPending'])
+  })
+
+  it('rotates it, with reason removal, when the crate says it is due', async () => {
+    const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
+    mocks.answers.rotationPending = { pending: [{ group: GROUP, kind: 'user', subject: USER, epoch: 1, departed: [''], firstMembers: [] }] }
+    mocks.answers.rotateGroup = { seq: 7 }
+    expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toEqual({ seq: 7 })
+    expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
+  })
+})
+
+describe('missingRotationPolicies (decision 4)', () => {
+  it('declares a weekly rotation for admin and members only, once', () => {
+    const admin = purpose('admin', '1'.repeat(32))
+    const members = purpose('members', '2'.repeat(32))
+    const history = purpose('call-history', '3'.repeat(32))
+    expect(gk.missingRotationPolicies(state({ groups: [admin, members, history] }))).toEqual([
+      { type: 'rotationPolicy', group: admin.group, periodDays: 7 },
+      { type: 'rotationPolicy', group: members.group, periodDays: 7 },
+    ])
+    expect(gk.missingRotationPolicies(state({ groups: [admin, members], rotations: [{ group: admin.group, periodDays: 30 }] }))).toEqual([
+      { type: 'rotationPolicy', group: members.group, periodDays: 7 },
+    ])
+  })
+})
+
+describe('grantPendingEpochs', () => {
+  it('hands the existing index to the crate and uploads its grants in batches the route accepts', async () => {
+    const grants = Array.from({ length: 1001 }, (_, i) => ({ epoch: i }) as unknown as GroupGrant)
+    mocks.answers.pendingGrants = { grants, unreachable: [] }
+    expect(await gk.grantPendingEpochs('hub-1')).toBe(1001)
+    expect(mocks.calls[0]?.request).toEqual({ hub: 'hub-1', existing: [{ group: GROUP, epoch: 1, rkeyId: 'c'.repeat(64) }] })
+    expect(mocks.posted.map(b => b.length)).toEqual([500, 500, 1])
+  })
+
+  it('keeps everything it could not grant for the admin view, never drops it (#1105)', async () => {
+    const unreachable = [
+      { group: GROUP, epoch: 1, user: 'e'.repeat(64), reason: 'no_device_key' },
+      { group: GROUP, epoch: 1, user: '', reason: 'escrow_rotated' },
+    ]
+    mocks.answers.pendingGrants = { grants: [], unreachable }
+    expect(await gk.grantPendingEpochs('hub-2')).toBe(0)
+    expect(mocks.posted).toEqual([])
+    expect(gk.groupKeysPendingWork('hub-2')?.unreachable).toEqual(unreachable)
+  })
+})
+
+describe('rewrapStaleHeaders (A4)', () => {
+  const doc = { hub: 'hub-1', typeRef: 'tag', doc: 'tag-1', schemaVersion: 1 }
+
+  it("re-wraps each group header to its group's current epoch, compare-and-set on the old one", async () => {
+    const old = header({ epoch: 1 })
+    const moved = header({ epoch: 2 })
+    mocks.stale = [{ doc, header: old }]
+    mocks.answers.rewrap = moved
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
+    expect(mocks.calls[0]).toEqual({ op: 'rewrap', request: { format: 2, doc, tier: 'hub', header: old, to: { group: GROUP } } })
+    expect(mocks.rewraps).toEqual([{ doc, from: { tier: 4, rk: 1, rid: GROUP, epoch: 1 }, to: moved }])
+  })
+
+  it('leaves pending a header this device holds no secret for, and one that lost the race', async () => {
+    mocks.stale = [{ doc, header: header() }, { doc: { ...doc, doc: 'tag-2' }, header: header() }]
+    let n = 0
+    mocks.answers.rewrap = () => {
+      if (n++ === 0) throw new Error('no_held_epoch: no secret')
+      return header({ epoch: 2 })
+    }
+    mocks.replaced = false
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 0, pending: 2 })
+    expect(warn).toHaveBeenCalledOnce()
+    expect(gk.groupKeysPendingWork('hub-1')?.rewrapPending).toBe(2)
+    warn.mockRestore()
+  })
+
+  it('never re-wraps a thread-key header: a thread generation is not an epoch', async () => {
+    mocks.stale = [{ doc, header: header({ rk: 2 }) }]
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 0, pending: 1 })
+    expect(mocks.calls).toEqual([])
+  })
+})
+
+describe('locking', () => {
+  it('drops the remembered alerts, held epochs and pending work', async () => {
+    mocks.answers.pendingGrants = { grants: [], unreachable: [{ group: GROUP, epoch: 1, user: USER, reason: 'no_device_key' }] }
+    await gk.grantPendingEpochs('hub-3')
+    expect(gk.groupKeysPendingWork('hub-3')).toBeDefined()
+    for (const l of mocks.lockListeners) l()
+    expect(gk.groupKeysPendingWork('hub-3')).toBeUndefined()
+    expect(gk.heldEpochs('hub-3')).toEqual([])
+  })
+})
+
+describe('erasure-driven revokes (#2961 Model 3)', () => {
+  beforeEach(() => { mocks.erasureStore = new Map() })
+
+  it('records each member this device signed out on the server\'s word once, per hub, and tells the banner', async () => {
+    const heard: string[] = []
+    const stop = gk.onGroupKeysChange(hub => heard.push(hub))
+    await gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-e', 'f'.repeat(64), USER)
+    stop()
+    expect(gk.erasureRevocations('hub-e')).toEqual(['e'.repeat(64), 'f'.repeat(64)])
+    expect(gk.erasureRevocations('hub-other')).toEqual([])
+    expect(heard.length).toBeGreaterThan(0)
+    expect(new Set(heard)).toEqual(new Set(['hub-e']))
+    // Kept in the secure store, never in plain web storage.
+    expect(mocks.erasureStore.get(USER)).toEqual({ 'hub-e': ['e'.repeat(64), 'f'.repeat(64)] })
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('survives a lock and a restart until the admin dismisses it, and a locked device shows nothing (#3247)', async () => {
+    await gk.noteErasureRevoked('hub-l', 'e'.repeat(64), USER)
+    await gk.noteErasureRevoked('hub-m', 'f'.repeat(64), USER)
+    // The job runs unattended: the device locks before any admin looks.
+    mocks.unlocked = false
+    for (const l of mocks.lockListeners) l()
+    expect(gk.erasureRevocations('hub-l')).toEqual([])
+    // Unlocked again in a restarted app: a fresh module, the same device.
+    mocks.unlocked = true
+    vi.resetModules()
+    const restarted = await import('./group-keys')
+    for (const l of mocks.unlockListeners) l()
+    await vi.waitFor(() => expect(restarted.erasureRevocations('hub-l')).toEqual(['e'.repeat(64)]))
+    // Only an admin's dismissal removes it, and only for that hub.
+    await restarted.dismissErasureRevocations('hub-l')
+    expect(restarted.erasureRevocations('hub-l')).toEqual([])
+    expect(restarted.erasureRevocations('hub-m')).toEqual(['f'.repeat(64)])
+    expect(mocks.erasureStore.get(USER)).toEqual({ 'hub-m': ['f'.repeat(64)] })
+  })
+
+  it('is stored for the admin the job ran as, even if the device locked after the revoke', async () => {
+    mocks.unlocked = false
+    for (const l of mocks.lockListeners) l()
+    await gk.noteErasureRevoked('hub-n', 'e'.repeat(64), USER)
+    expect(mocks.erasureStore.get(USER)).toEqual({ 'hub-n': ['e'.repeat(64)] })
+    mocks.unlocked = true
+    for (const l of mocks.unlockListeners) l()
+    await vi.waitFor(() => expect(gk.erasureRevocations('hub-n')).toEqual(['e'.repeat(64)]))
+  })
+})
+
+describe('the grant outbox: a fresh epoch is never only in memory (#2961)', () => {
+  const NEW = 'd'.repeat(32)
+  const grant = (owner: string, rkey: string, group = NEW, epoch = 2) =>
+    ({ hub: 'hub-o', group, epoch, rkeyId: rkey.repeat(64), ownerUser: owner }) as unknown as GroupGrant
+  const mine = grant(USER, '1')
+  const theirs = grant('e'.repeat(64), '2')
+  const input = { links: [], userChains: [] } as never
+
+  it("writes this user's own grants to the outbox BEFORE the upload, and empties it once the server has them", async () => {
+    mocks.answers.pendingGrants = { grants: [mine, theirs], unreachable: [] }
+    let atUpload: GroupGrant[] = []
+    mocks.postFails = null
+    const { postGrants } = await import('./api')
+    vi.mocked(postGrants).mockImplementationOnce(async (_hub, body) => {
+      atUpload = [...(mocks.outbox.get('hub-o') ?? [])]
+      mocks.posted.push(body.grants)
+      return { stored: body.grants.length }
+    })
+    expect(await gk.grantPendingEpochs('hub-o')).toBe(2)
+    expect(atUpload).toEqual([mine])
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+    expect(gk.groupKeysPendingWork('hub-o')?.grantsPending).toEqual([])
+  })
+
+  it('a failed upload rejects, keeps the outbox and shows the rotation as grants pending', async () => {
+    mocks.answers.pendingGrants = { grants: [mine, theirs], unreachable: [] }
+    mocks.postFails = new Error('grant_unknown_group')
+    await expect(gk.grantPendingEpochs('hub-o')).rejects.toThrow('grant_unknown_group')
+    expect(mocks.outbox.get('hub-o')).toEqual([mine])
+    expect(gk.groupKeysPendingWork('hub-o')?.grantsPending).toEqual([NEW])
+    // The next run retries; the server takes it, and the outbox is empty.
+    mocks.postFails = null
+    expect(await gk.grantPendingEpochs('hub-o')).toBe(2)
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+  })
+
+  it('drops an outbox grant once the server index lists it', async () => {
+    mocks.outbox.set('hub-o', [mine])
+    mocks.index = [{ group: NEW, epoch: 2, rkeyId: '1'.repeat(64) }]
+    mocks.answers.pendingGrants = { grants: [], unreachable: [] }
+    await gk.grantPendingEpochs('hub-o')
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+  })
+
+  it('every verification re-adopts the outbox first, so a lock or a restart loses nothing', async () => {
+    mocks.outbox.set('hub-o', [mine])
+    const served = grant(USER, '3', GROUP, 1)
+    mocks.myGrants = [served]
+    mocks.answers.loadHub = {}
+    mocks.answers.adoptGrants = { adopted: [], alerts: [] }
+    mocks.answers.heldEpochs = { held: [{ group: NEW, epoch: 2 }, { group: GROUP, epoch: 1 }] }
+    await gk.syncKeyring('hub-o', input)
+    expect(mocks.calls.find(c => c.op === 'adoptGrants')?.request).toEqual({ hub: 'hub-o', grants: [mine, served] })
+    expect(mocks.outbox.get('hub-o')).toEqual([mine])
+    expect(gk.groupKeysPendingWork('hub-o')?.grantsPending).toEqual([NEW])
+  })
+
+  it('drops an outbox grant whose epoch the keyring does not hold after adoption: it opens nothing here', async () => {
+    mocks.outbox.set('hub-o', [mine])
+    mocks.answers.loadHub = {}
+    mocks.answers.adoptGrants = { adopted: [], alerts: [] }
+    mocks.answers.heldEpochs = { held: [] }
+    await gk.syncKeyring('hub-o', input)
+    expect(mocks.outbox.get('hub-o')).toEqual([])
+  })
+
+  it('a rotation needs no outbox: its grants came with its link, so after a lock the next verification adopts it from the server', async () => {
+    // #3247: the rotation's own grant was stored with its link. The lock right
+    // after the append drops everything this module and the keyring held…
+    for (const l of mocks.lockListeners) l()
+    expect(gk.heldEpochs('hub-o')).toEqual([])
+    // …and the next verification adopts the epoch from what the server serves.
+    mocks.myGrants = [mine]
+    mocks.answers.loadHub = {}
+    mocks.answers.adoptGrants = { adopted: [{ group: NEW, epoch: 2 }], alerts: [] }
+    mocks.answers.heldEpochs = { held: [{ group: NEW, epoch: 2 }] }
+    await gk.syncKeyring('hub-o', input)
+    expect(mocks.calls.find(c => c.op === 'adoptGrants')?.request).toEqual({ hub: 'hub-o', grants: [mine] })
+    expect(gk.heldEpochs('hub-o')).toEqual([{ group: NEW, epoch: 2 }])
+    // Nothing to stash or upload on the way: no pending-grant step runs.
+    expect(mocks.calls.map(c => c.op)).not.toContain('pendingGrants')
+    expect(mocks.outbox.get('hub-o') ?? []).toEqual([])
+  })
+})

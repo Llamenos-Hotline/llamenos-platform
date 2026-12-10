@@ -163,8 +163,13 @@ struct ConversationMessage: Codable, Identifiable, Sendable {
     let id: String
     let conversationId: String
     let direction: String
+    /// 2 for a conversation's message (#2961, wire §2.7): `encryptedContent` is the
+    /// `message` tier's blob and `headers` open it — the thread's key generation, or
+    /// its reader groups. 1 only for a report's message, opened through `readerEnvelopes`.
+    let cryptoFormat: Int
     let encryptedContent: String
     let readerEnvelopes: [RecipientEnvelope]
+    let headers: [SealedHeader]
     let createdAt: String
     let readAt: String?
     /// Delivery state of an outbound message — `pending`, `sent`, `delivered`, `read` or
@@ -205,17 +210,28 @@ struct ConversationMessagesResponse: Codable, Sendable {
 /// Request body for `POST /api/conversations/:id/messages`.
 ///
 /// An outbound message on an SMS / WhatsApp / Signal conversation carries TWO things
-/// (#2500): the sealed copy for the hub's readers (`encryptedContent` + `readerEnvelopes`)
-/// and the plaintext the carrier transmits (`plaintextForSending`). The server keeps no
+/// (#2500): the sealed copy for the thread's readers (`sealed`, the `message` tier of
+/// document `id`, sealed to the thread's key generation — #2961, wire §2.7) and the
+/// plaintext the carrier transmits (`plaintextForSending`). The server keeps no
 /// plaintext, so it cannot rebuild the second from the first, and refuses (422) a send
-/// without it. A required `let` — not an optional — so no call site can leave it out.
+/// without it. Build a reply with `reply(id:sealed:text:channelType:)`, which decides
+/// both from the channel, so no call site chooses.
 struct SendMessageRequest: Encodable, Sendable {
-    let encryptedContent: String
-    /// #1633: `sendMessageBodySchema` (packages/protocol/schemas/conversations.ts)
-    /// names this `readerEnvelopes`. It was `recipientEnvelopes` here, a key the
-    /// schema does not declare — and since it is `.optional()`, one the validator
-    /// dropped instead of rejecting.
-    let readerEnvelopes: [RecipientEnvelope]
+    /// The message's id, chosen here: the sealed tier's content AAD binds it.
+    let id: String
+    /// `nil` while a reader group awaits a removal rotation and the keyring refused to
+    /// seal a reply the carrier transmits: the server seals it, as it seals inbound (#3247).
+    let sealed: SealedTier?
     /// What the carrier transmits. The server hands it to the provider and discards it.
-    let plaintextForSending: String
+    /// `nil` on a thread no carrier transmits: its text exists only in the app.
+    let plaintextForSending: String?
+
+    /// A reply on a `channelType` thread: the plaintext goes only where a carrier transmits it.
+    static func reply(id: String, sealed: SealedTier?, text: String, channelType: String) -> SendMessageRequest {
+        SendMessageRequest(
+            id: id,
+            sealed: sealed,
+            plaintextForSending: SealedConstants.carrierTransmits(channelType) ? text : nil
+        )
+    }
 }

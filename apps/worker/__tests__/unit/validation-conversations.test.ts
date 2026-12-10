@@ -28,6 +28,7 @@ function createWebChannelServices(): AppEnv['Variables']['services'] {
       if (prop === 'conversations') {
         return {
           getByIdForHub: vi.fn().mockResolvedValue(webConv),
+          checkMessageContent: vi.fn().mockResolvedValue(undefined),
           addMessage: vi.fn().mockResolvedValue({ id: 'msg-new' }),
         }
       }
@@ -57,61 +58,50 @@ describe('conversations route validation', () => {
   // POST /conversations/:id/messages (send message)
   // -----------------------------------------------------------------------
   describe('POST /conversations/:id/messages', () => {
-    const VALID_MESSAGE = {
-      encryptedContent: 'deadbeefcafebabe',
-      readerEnvelopes: [VALID_ENVELOPE],
+    /** A `message` tier as a client seals it to the thread's generation (#2961 §2.7): shape only. */
+    const SEALED = {
+      tier: 6,
+      blob: '0002' + 'ab'.repeat(12 + 512 + 16),
+      headers: [{ tier: 6, rk: 2, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }],
     }
+    const VALID_MESSAGE = { id: '6f1f3c2e-8c1d-4b9e-9a51-0e8d3c3b2a10', sealed: SEALED }
 
-    it('rejects empty body', async () => {
+    it('refuses (400) an empty body on the web channel: the client seals it', async () => {
       const app = createApp()
       const res = await sendJSON(app, '/conversations/conv-1/messages', {})
       expect(res.status).toBe(400)
     })
 
-    it('rejects missing encryptedContent', async () => {
+    it('rejects a blob shorter than the smallest padded bucket', async () => {
       const app = createApp()
       const res = await sendJSON(app, '/conversations/conv-1/messages', {
-        readerEnvelopes: [VALID_ENVELOPE],
+        ...VALID_MESSAGE,
+        sealed: { ...SEALED, blob: 'deadbeef' },
       })
       expect(res.status).toBe(400)
     })
 
-    it('rejects empty encryptedContent', async () => {
+    it('rejects a sealed tier with no header', async () => {
       const app = createApp()
       const res = await sendJSON(app, '/conversations/conv-1/messages', {
-        encryptedContent: '',
-        readerEnvelopes: [VALID_ENVELOPE],
+        ...VALID_MESSAGE,
+        sealed: { ...SEALED, headers: [] },
       })
       expect(res.status).toBe(400)
     })
 
-    it('rejects missing readerEnvelopes', async () => {
+    it('rejects a header whose enc is not an X-Wing encapsulation', async () => {
       const app = createApp()
       const res = await sendJSON(app, '/conversations/conv-1/messages', {
-        encryptedContent: 'some-content',
+        ...VALID_MESSAGE,
+        sealed: { ...SEALED, headers: [{ ...SEALED.headers[0]!, enc: VALID_ENVELOPE.enc }] },
       })
       expect(res.status).toBe(400)
     })
 
-    it('rejects empty readerEnvelopes array', async () => {
+    it('rejects an id that is not a UUID', async () => {
       const app = createApp()
-      const res = await sendJSON(app, '/conversations/conv-1/messages', {
-        encryptedContent: 'some-content',
-        readerEnvelopes: [],
-      })
-      expect(res.status).toBe(400)
-    })
-
-    it('rejects envelope with invalid pubkey', async () => {
-      const app = createApp()
-      const res = await sendJSON(app, '/conversations/conv-1/messages', {
-        encryptedContent: 'some-content',
-        readerEnvelopes: [{
-          pubkey: 'bad',
-          enc: VALID_ENVELOPE.enc,
-          ct: '7c63ea2ebd1ba2247b45073ad34df5a434f0f6b5773c8671c4572dc899a02971ff9de896ee6992574dc9c73eacc5d6f8',
-        }],
-      })
+      const res = await sendJSON(app, '/conversations/conv-1/messages', { ...VALID_MESSAGE, id: 'not-a-uuid' })
       expect(res.status).toBe(400)
     })
 

@@ -66,7 +66,7 @@ struct RolesView: View {
         if let existing = viewModelBox.value { return existing }
         let vm = RolesViewModel(
             rolesAPI: RolesAPIService(apiService: appState.apiService),
-            cryptoService: appState.cryptoService,
+            crypto: appState.hubChainService.groupKeys,
             hubIdProvider: { [hubContext = appState.hubContext] in hubContext.activeHubId }
         )
         viewModelBox.value = vm

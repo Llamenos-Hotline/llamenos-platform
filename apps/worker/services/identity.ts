@@ -11,9 +11,7 @@ import { timingSafeCompare } from '../lib/timing-safe'
 import { isHubMember } from '../lib/hub-membership'
 import { openDeviceName, openInviteContact, openPushToken, openUserName, openUserPhone, sealDeviceName, sealInviteContact, sealPushToken, sealUserName, sealUserPhone, type InviteContact } from '../lib/crypto'
 import { buildReaderPubkeys, resolveEncryptionPubkeys } from '../lib/encryption-keys'
-import { getHubKeyRecipients, getHubKeyRotation, markHubKeyRotationDue, rotateHubKey } from '../lib/hub-key'
-import type { HubKeyRecipientsResponse, HubKeyRotateBody, HubKeyRotateResponse, HubKeyRotationResponse } from '@protocol/schemas/hubs'
-import { clearHubEscrowKey, contactReadersFor, getHubEscrowKey, readersFor, setHubEscrowKey, subjectReadersFor, type ContactReaders } from '../lib/readers'
+import { contactReadersFor, readersFor, subjectReadersFor, type ContactReaders } from '../lib/readers'
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
 import type { ReaderPurpose } from '@protocol/schemas/hubs'
 import type { Database } from '../db'
@@ -32,11 +30,11 @@ import {
   securityEvents,
   deviceVerifications,
   authNonces,
-  hubKeys,
   envelopeRevocationJobs,
   deviceKeyClaims,
   hubPendingMembers,
   hubPendingInvites,
+  groupGrants,
 } from '../db/schema'
 import type {
   User,
@@ -48,7 +46,7 @@ import type {
 } from '../types'
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
-import { removeUserRow } from './erasure-user-references'
+import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
 import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
@@ -587,8 +585,8 @@ export class IdentityService {
 
   /**
    * The reader set of `hubId` for `purpose` (PROTOCOL §2.4.2): the device X25519
-   * keys of every member holding the purpose's permissions in that hub, plus the
-   * hub's escrow key. See `lib/readers.ts`.
+   * keys of every member holding the purpose's permissions in that hub. See
+   * `lib/readers.ts`.
    */
   async readersFor(hubId: string, purpose: ReaderPurpose): Promise<HpkeRecipientPubkey[]> {
     return readersFor(this.db, hubId, purpose)
@@ -602,39 +600,9 @@ export class IdentityService {
     return contactReadersFor(this.db, hubId)
   }
 
-  /** What a key holder needs to distribute `hubId`'s key. See `lib/hub-key.ts`. */
-  async getHubKeyRecipients(hubId: string): Promise<HubKeyRecipientsResponse> {
-    return getHubKeyRecipients(this.db, hubId)
-  }
-
-  /** The hub's key epoch and the statement that introduced it. See `lib/hub-key.ts`. */
-  async getHubKeyRotation(hubId: string): Promise<HubKeyRotationResponse> {
-    return getHubKeyRotation(this.db, hubId)
-  }
-
-  /** Replace the hub's key with a fresh one, re-sealing everything. See `lib/hub-key.ts`. */
-  async rotateHubKey(hubId: string, body: HubKeyRotateBody): Promise<HubKeyRotateResponse> {
-    return rotateHubKey(this.db, hubId, body)
-  }
-
-  /** The hub's escrow key, or `undefined` when it has none (404 for an unknown hub). */
-  async getHubEscrowKey(hubId: string): Promise<HpkeRecipientPubkey | undefined> {
-    return getHubEscrowKey(this.db, hubId)
-  }
-
-  /** Install or rotate the hub's escrow key. See `lib/readers.ts` for what is refused. */
-  async setHubEscrowKey(hubId: string, escrowPubkey: HpkeRecipientPubkey, instanceKey: HpkeRecipientPubkey | undefined): Promise<void> {
-    return setHubEscrowKey(this.db, hubId, escrowPubkey, instanceKey)
-  }
-
-  /** Remove the hub's escrow key, unless it is the hub's only admin reader. */
-  async clearHubEscrowKey(hubId: string): Promise<void> {
-    return clearHubEscrowKey(this.db, hubId)
-  }
-
   /**
    * Every key an admin envelope may be addressed to for a record of `hubId`:
-   * the hub's `admin` reader set (its admins' devices and its escrow key, see
+   * the hub's `admin` reader set (its admins' devices, see
    * {@link readersFor}), plus `transitionalInstanceKey`.
    *
    * `transitionalInstanceKey` is the instance-wide `ADMIN_DECRYPTION_PUBKEY`.
@@ -2139,7 +2107,10 @@ export class IdentityService {
 
   /**
    * Revoke a device — atomically: append sigchain link, delete device, emit
-   * security event, and return hub IDs for client-side PUK + hub key rotation.
+   * security event, and return the user's hub IDs.
+   *
+   * No format-2 group epoch is rotated for it and no `group_grants` row of the
+   * device is deleted (#3605).
    *
    * The client signs a `device_remove` sigchain link before calling this endpoint.
    * The server validates hash-chain continuity, persists the link, then deletes
@@ -2281,7 +2252,7 @@ export class IdentityService {
         },
       })
 
-      // Signal client to rotate PUK (excluding revoked device) and hub keys
+      // Tell the client its PUK needs rotating (excluding the revoked device)
       return { hubIds, pukRotationNeeded: true }
     })
   }
@@ -3027,48 +2998,36 @@ export class IdentityService {
  * (#1601; since #3133 a departure is only ever a signed `role_revoke`).
  *
  * The chain dropping the member revokes nothing cryptographically: they keep
- * an HPKE envelope copy on every note, note reply and message they could
- * read, plus the server-held wrap of the hub key. So, atomically with the
- * link (whose `hub_roles` cache write already dropped the hub's roles):
- *
- *   1. Deletes the server-held hub-key wrap for THIS hub. Left behind, it
- *      keeps the departed member on the hub's key-recipient roster —
- *      `getHubKeyEnvelopes` still serves it, the erasure cascade still reads
- *      `hub_keys` as the list of hubs a user belongs to, and the next admin
- *      rotation would re-wrap the new key for someone who is no longer a
- *      member.
- *   2. Enqueues a user-scope envelope revocation job for THIS hub, which the
- *      envelope revocation worker (apps/worker/lib/envelope-revocation-worker.ts) picks
- *      up to strip that member's envelope copies from the hub's records.
+ * an HPKE envelope copy on every format-1 note, note reply and record they
+ * could read. So, atomically with the link (whose `hub_roles` cache write
+ * already dropped the hub's roles), this enqueues a user-scope envelope
+ * revocation job for THIS hub, which the envelope revocation worker
+ * (apps/worker/lib/envelope-revocation-worker.ts) picks up to strip that
+ * member's envelope copies from the hub's records.
  *
  * Scoping is the correctness question: a user may be a member of several
- * hubs at once, so the job carries `hubId` and the wrap delete is filtered by
- * it. Removal from one hub must never strip envelopes in another.
+ * hubs at once, so the job carries `hubId`. Removal from one hub must never
+ * strip envelopes in another.
  *
- * **Ordering relative to hub-key rotation.** The two are independent and
- * neither waits on the other. Rotation is client-driven — only an admin
- * client can mint a new hub key and PUT the re-wraps, because the server
- * never sees the key — and it protects *future* content. The envelope strip
- * queued here protects content that already exists, and is the only half the
- * server can guarantee. It is enqueued inside this transaction (the same
- * reason the erasure cascade's enqueue is inside its own, RACE-10): a crash
- * between the role removal and the enqueue would otherwise commit the
- * removal while silently losing the revocation.
+ * The envelope strip is for format-1 content. It is enqueued inside this
+ * transaction (the same reason the erasure cascade's enqueue is inside its
+ * own, RACE-10): a crash between the role removal and the enqueue would
+ * otherwise commit the removal while silently losing the revocation.
+ *
+ * **Format 2.** The member's grant rows in this hub are deleted here, the
+ * counterpart of deleting their hub-key wrap: an epoch their devices had not
+ * adopted is no longer there to fetch. That takes back nothing they did adopt,
+ * so it protects no later write by itself. The removal rotation does (#2961
+ * Model 3), and only a device can sign it: until an admin's does, the groups
+ * they could read are "rotation pending" and those epochs stay current.
+ *
+ * A thread assigned to them is sealed to their own user group, which nobody
+ * else can rotate, so it is released here as erasure releases it
+ * ({@link releaseAssignedConversations}).
  */
 export async function revokeHubDepartureInTx(tx: Tx, hubId: string, pubkey: string): Promise<void> {
-  // Revoke the server-held hub-key wrap. `returning()` tells us whether one
-  // existed: only then can the departed member have held the hub key.
-  const revokedWraps = await tx
-    .delete(hubKeys)
-    .where(
-      and(eq(hubKeys.hubId, hubId), eq(hubKeys.recipientPubkey, pubkey)),
-    )
-    .returning({ recipientPubkey: hubKeys.recipientPubkey })
-
-  // The departed member may have kept the key the wrap held: the hub's key
-  // must be rotated, and with the wrap gone this flag is the only record of
-  // that (PROTOCOL.md §2.7 "Key Rotation").
-  if (revokedWraps.length > 0) await markHubKeyRotationDue(tx, [hubId])
+  await tx.delete(groupGrants).where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, pubkey)))
+  await releaseAssignedConversations(tx, pubkey, hubId)
 
   // Idempotent: a member may leave, rejoin and leave again before the worker
   // runs, and a second strip of the same (user, hub) would be pure duplicate work —

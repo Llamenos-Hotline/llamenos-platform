@@ -52,7 +52,6 @@ import {
   LABEL_RECOVERY_SHARE_CONTRIBUTE,
   LABEL_WS_CHALLENGE,
 } from '@shared/crypto-labels'
-import * as cryptoLabels from '@shared/crypto-labels'
 import { buildAuthMessage, randomAuthNonce } from '@shared/auth-message'
 import { shamirCommitment } from './shamir-mock'
 import { banDigestBlind, banDigestFinalize } from './ban-digest-mock'
@@ -66,22 +65,6 @@ import type { HubInviteIntent, UnsignedHubLink, UnsignedRecoveryApproval } from 
 
 /** Mirrors `platform.ts` RECOVERY_SHARE_COMMITMENT_MISMATCH / crypto.rs. */
 const RECOVERY_SHARE_COMMITMENT_MISMATCH = 'Share does not match its commitment'
-
-/**
- * Mirrors `encryption::require_registered_label` in the crate, which both
- * `encrypt_hub_field` and `decrypt_hub_field` call before touching the key: a
- * label outside LABEL_REGISTRY is refused rather than bound as AAD. The mock
- * checks against every label string the shared constants declare.
- */
-const REGISTERED_LABELS: ReadonlySet<string> = new Set(
-  Object.entries(cryptoLabels)
-    .filter(([name, value]) => name.startsWith('LABEL_') && typeof value === 'string')
-    .map(([, value]) => value as string),
-)
-
-function requireRegisteredLabel(label: string): void {
-  if (!REGISTERED_LABELS.has(label)) throw new Error('Unknown crypto label: not in LABEL_REGISTRY')
-}
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -161,20 +144,6 @@ function deviceLocalKey(purpose: string): Uint8Array {
 
 // ── Provisioning ephemeral key mock state ────────────────────────────
 let mockProvisioningEphemeral: Uint8Array | null = null
-
-// ── Hub key mock state ───────────────────────────────────────────────
-/**
- * One key per hub, keyed by hub id — mirrors `CryptoState::hub_keys`. Never a
- * single slot: that would seal one hub's data under another hub's key.
- */
-const mockHubKeys = new Map<string, Uint8Array>()
-
-function requireHubKey(hubId: unknown): Uint8Array {
-  if (typeof hubId !== 'string' || !hubId.trim()) throw new Error('Hub id required')
-  const key = mockHubKeys.get(hubId.trim())
-  if (!key) throw new Error('Hub key not loaded')
-  return key
-}
 
 // ── Relay event keys held in mock CryptoState (per hub and epoch, #2999) ──
 const LABEL_BACKUP = 'llamenos:backup'
@@ -667,8 +636,72 @@ async function mockConfiguredOrigin(): Promise<URL | null> {
  * a spec creates itself has no bridge, and sends from the page.
  */
 async function forwardHubChainCall(requestJson: string): Promise<string> {
+  return forwardCrateCall('/api/test-crypto/hub-chain', requestJson)
+}
+
+/**
+ * The desktop keyring for `v2_call` (#2961), carried between calls as the
+ * crate's own snapshot: each call runs the REAL `group_keys::call` on the dev
+ * server (`mockClientCall`) with this mock device's seeds, which the mock
+ * already holds. No format-2 crypto is re-implemented here.
+ */
+let mockV2Snapshot: unknown = { hubs: [] }
+
+/**
+ * The calls on {@link mockV2Snapshot}, one at a time. The real command holds
+ * the keyring's mutex for the whole call (`v2_call_on`, apps/desktop/src/crypto.rs),
+ * so every call starts from the keyring the previous one left. A forwarded call
+ * is a round trip: two in flight would both start from one snapshot, and the
+ * one that answers last would overwrite the other's — a `loadHub` undone by an
+ * `openTier` beside it leaves the keyring on a head the chain has moved past,
+ * and every link it builds after that loses the head race.
+ */
+let mockV2Queue: Promise<unknown> = Promise.resolve()
+
+/** Bumped by `lock_crypto`: a call in flight when the keyring was dropped must not restore it. */
+let mockV2Generation = 0
+
+/**
+ * One client step on {@link mockV2Snapshot}, run by the REAL `group_keys::call`
+ * on the dev server (`mockClientCall`) with this mock device's seeds, one at a
+ * time ({@link mockV2Queue}). The answer, or the crate's error, as the real
+ * command gives them.
+ */
+function mockV2Step(user: string, request: Record<string, unknown>): Promise<unknown> {
+  const call = mockV2Queue.then(async () => {
+    const secrets = requireSecrets()
+    const generation = mockV2Generation
+    const step = JSON.parse(await forwardCrateCall('/api/test-crypto/v2', JSON.stringify({
+      op: 'mockClientCall',
+      device: {
+        signingSeed: bytesToHex(secrets.signingSeed),
+        encryptionSeed: bytesToHex(secrets.encryptionSeed),
+        kemSeed: bytesToHex(secrets.kemSeed),
+      },
+      user,
+      snapshot: mockV2Snapshot,
+      request,
+    }))) as { answer?: unknown; error?: string; snapshot: unknown }
+    if (generation === mockV2Generation) mockV2Snapshot = step.snapshot
+    // Same error shape as apps/desktop `crypto_err`: the closed code first.
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer
+  })
+  mockV2Queue = call.catch(() => undefined)
+  return call
+}
+
+/**
+ * The keyring's user for a step that names none (`sealTier`, `openTier`): this
+ * mock device's own signing key, which is its user only for a device that is
+ * its user chain's genesis — every mock test device is. Neither op reads it.
+ */
+function mockKeyringUser(): string {
+  return bytesToHex(ed25519.getPublicKey(requireSecrets().signingSeed))
+}
+
+async function forwardCrateCall(path: string, requestJson: string): Promise<string> {
   const configured = await mockConfiguredOrigin()
-  const path = '/api/test-crypto/hub-chain'
   const target = new URL(configured ? `${configured.origin}${path}` : path, window.location.origin)
   const request = {
     url: target.toString(),
@@ -692,7 +725,7 @@ async function forwardHubChainCall(requestJson: string): Promise<string> {
     // Same error shape as apps/desktop `crypto_err`: the closed code first.
     throw new Error(body.error.startsWith(`${body.code}:`) ? body.error : `${body.code}: ${body.error}`)
   }
-  if (res.status < 200 || res.status >= 300) throw new Error(`hub-chain call could not reach the crate (HTTP ${res.status})`)
+  if (res.status < 200 || res.status >= 300) throw new Error(`${path} could not reach the crate (HTTP ${res.status})`)
   return JSON.stringify(JSON.parse(res.body))
 }
 
@@ -942,7 +975,8 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   lock_crypto: () => {
     mockSecrets = null
     mockDeviceState = null
-    mockHubKeys.clear()
+    mockV2Snapshot = { hubs: [] }
+    mockV2Generation++
     mockServerEventKeys = []
     mockRecoveryGroupKey = null
     mockProvisioningEphemeral = null
@@ -1152,6 +1186,20 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     const secrets = requireSecrets()
     return JSON.stringify(signHubInviteMock(JSON.parse(a.intentJson as string) as HubInviteIntent, bytesToHex(secrets.signingSeed)))
   },
+
+  v2_call: (a) => mockV2Step(a.user as string, JSON.parse(a.requestJson as string) as Record<string, unknown>)
+    .then(answer => JSON.stringify(answer)),
+
+  // The real commands take and return the tier's plaintext as bytes (#3247); the
+  // dev route's step form carries it as `plaintextHex`, as the vectors do.
+  v2_seal_tier: (a) => mockV2Step(mockKeyringUser(), {
+    op: 'sealTier',
+    ...(JSON.parse(a.requestJson as string) as Record<string, unknown>),
+    plaintextHex: bytesToHex(Uint8Array.from(a.plaintext as number[])),
+  }).then(answer => JSON.stringify(answer)),
+
+  v2_open_tier: (a) => mockV2Step(mockKeyringUser(), { op: 'openTier', ...(JSON.parse(a.requestJson as string) as Record<string, unknown>) })
+    .then(answer => Array.from(hexToBytes((answer as { plaintextHex: string }).plaintextHex))),
 
   recovery_approval_sign_from_state: async (a) => {
     const secrets = requireSecrets()
@@ -1516,7 +1564,6 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   wipe_keys: () => {
     mockSecrets = null
     mockDeviceState = null
-    mockHubKeys.clear()
     mockServerEventKeys = []
     mockPukSeed = null
     mockRecoveryGroupKey = null
@@ -1683,74 +1730,6 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     mockSecrets = { signingSeed, encryptionSeed, kemSeed }
     mockDeviceState = state
     return result
-  },
-
-  // --- Hub key management (key stays in mock state, never enters JS) ---
-
-  // Mirrors CryptoState::load_hub_key_wrap / wrap_hub_key_hex: the wrap is the
-  // wire form (hex enc/ct) of the hub-key shape — fixed here as there, never
-  // taken from the caller.
-  hpke_unwrap_and_set_hub_key: async (a) => {
-    const hubId = a.hubId
-    if (typeof hubId !== 'string' || !hubId.trim()) throw new Error('Hub id required')
-    const secrets = requireSecrets()
-    const envelope: MockHpkeEnvelope = { enc: a.enc as string, ct: a.ct as string }
-    const key = await shapeOpenMock('hub-key', bytesToHex(secrets.encryptionSeed), [], envelope)
-    if (key.length !== 32) throw new Error('Hub key must be 32 bytes')
-    mockHubKeys.set(hubId.trim(), key)
-  },
-
-  generate_hub_key_in_state: (a) => {
-    const hubId = a.hubId
-    if (typeof hubId !== 'string' || !hubId.trim()) throw new Error('Hub id required')
-    mockHubKeys.set(hubId.trim(), randomBytes(32))
-  },
-
-  has_hub_key: (a) => {
-    const hubId = a.hubId
-    if (typeof hubId !== 'string' || !hubId.trim()) throw new Error('Hub id required')
-    return mockHubKeys.has(hubId.trim())
-  },
-
-  forget_hub_key: (a) => {
-    const hubId = a.hubId
-    if (typeof hubId !== 'string' || !hubId.trim()) throw new Error('Hub id required')
-    mockHubKeys.delete(hubId.trim())
-  },
-
-  wrap_hub_key_for_member: async (a) => {
-    const key = requireHubKey(a.hubId)
-    return await shapeSealMock('hub-key', a.recipientPubkeyHex as string, [], key)
-  },
-
-  encrypt_hub_field: (a) => {
-    const hubKey = requireHubKey(a.hubId)
-    const plaintext = a.plaintext as string
-    const label = a.label as string
-    requireRegisteredLabel(label)
-    const nonce = randomBytes(12)
-    const aad = utf8ToBytes(label)
-    const cipher = gcm(hubKey, nonce, aad)
-    const ciphertext = cipher.encrypt(utf8ToBytes(plaintext))
-    const packed = new Uint8Array(12 + ciphertext.length)
-    packed.set(nonce)
-    packed.set(ciphertext, 12)
-    return bytesToHex(packed)
-  },
-
-  decrypt_hub_field: (a) => {
-    const hubKey = requireHubKey(a.hubId)
-    const ciphertextHex = a.ciphertextHex as string
-    const label = a.label as string
-    requireRegisteredLabel(label)
-    const data = hexToBytes(ciphertextHex)
-    if (data.length < 28) throw new Error('Ciphertext too short')
-    const nonce = data.slice(0, 12)
-    const ciphertext = data.slice(12)
-    const aad = utf8ToBytes(label)
-    const cipher = gcm(hubKey, nonce, aad)
-    const plaintext = cipher.decrypt(ciphertext)
-    return new TextDecoder().decode(plaintext)
   },
 
   seal_device_local_from_state: (a) => {

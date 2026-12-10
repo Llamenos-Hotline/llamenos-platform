@@ -3871,6 +3871,7 @@
       "telephony": "Telefonía",
       "reports": "Reporte",
       "notes": "Nota",
+      "recovery": "Recuperación",
       "firehose": "Firehose",
       "messaging": "Messaging",
       "bans": "Bans",
@@ -4963,5 +4964,28 @@
       "not-a-simulated-call": "Llamada yóꞌo su̱ví llamada simulada.",
       "unknown-hub": "Hub yóꞌo kóo."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Ni̱ ma ndíku iin llave ña ve'e ya'a ({{count}})",
+      "grantRefusedBody": "Aparato ya'a ma ni̱ ndíku iin llave ña ni̱ taxi na nu̱ú ña, chi ma ni̱ ya'a ña nu̱ú iin nde'e ({{codes}}). Iin admin kúní nde'e ña: kúú ña server ni̱ taxi iin llave ña ma chíndee tutu ña'a ve'e ya'a."
+    },
+    "waiting": {
+      "title": "Kúu ndátu̱ ña ndí'i iin admin tutu ña'a",
+      "body": "Aparato iin admin táká ña taxi ña llave ve'e ya'a nu̱ú aparato ya'a. Nda tá taxi ña, ma kúu ka'vi miíún ña ndíchi nuu ya'a."
+    },
+    "admin": {
+      "unreachable": "Ñayiví ña ndátu̱ ña ndí'i iin admin tutu ña'a: {{count}}. Kúní kivi na nu̱ú iin aparato ña chíndee ña ndíchi vitin.",
+      "escrowRotated": "Versión llave ña ko̱ chíndee llave custodia ña vitin: {{count}}. Ni kivi na ji̱'in iin llave custodia ña ni nasama á ni xita.",
+      "refused": "Llave ña ko̱ ni kivi taji: {{count}} ({{codes}}). Inka ña ni taji.",
+      "rotationPending": "Kúu ndátu̱ ña nasama llave {{count}} tiin: iin ñayiví ña ni̱ kee, á iin llave escrow ña ni̱ nasama, kúú ka'vi tukú ña nda tá nasama llave.",
+      "grantsPending": "Llave jaá ña {{count}} tiin tu̱ ña'a ka ña: aparato yó'o ndáa va̱'a ña ta nandukú tukú ña taxi ña.",
+      "erasureRevoked": "Aparato yó'o tava {{count}} ñayuu, chi servidor ka̱'a̱n ña xi̱nú ña'a xi ñá activo: {{members}}. Tú iin ñayuu kǒo xi̱nú xi ñá activo, taxi tukú ña ki̱ʼvi̱ ña.",
+      "rewrapPending": "Kúu ndátu̱ ña nachiyo tuku {{count}} ña: ná ya'a ña nu̱ú llave vitin tá kida tuku aparato iin admin.",
+      "rekeying": "Nchiñu llave tándi'i nxiko {{count}} miembro: ña ki'in ña tiñu nuu grupo kuu ka'vi ra nda ña ndi'i.",
+      "rekeyFailedTitle": "Ña nchiñu llave tándi'i nxiko iin miembro ña ndi'i ({{count}})",
+      "rekeyFailedBody": "Xiko {{member}}: {{error}}. Ña ki'in tu'un jaa nuu grupo kuu ka'vi ra nda ña nchiñu llave; aparato yo'o ndukú tuku mií ña."
+    },
+    "rekeyingRefusal": "Hub yo'o nchiñu llave tándi'i nxiko iin miembro. Ña ki'in nda'a: ndukú tuku iin xiin."
   }
 }

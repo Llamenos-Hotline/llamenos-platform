@@ -3,6 +3,7 @@ package org.llamenos.hotline.hub
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -16,9 +17,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -123,6 +126,14 @@ class HubChainCancellationTest {
     }
 
     private lateinit var server: MockWebServer
+
+    /** Whether the server refuses every POST (a chain append). */
+    @Volatile
+    private var refuseAppends = false
+
+    /** The members the server reports erased. */
+    @Volatile
+    private var erased = listOf<String>()
     private val requested = CopyOnWriteArrayList<String>()
     private val holds = ConcurrentHashMap<Pair<String, Int>, Gate>()
     private val ui = AbandonableDispatcher()
@@ -144,11 +155,17 @@ class HubChainCancellationTest {
                     requested.count { it == path }
                 }
                 holds[path to nth]?.pass()
+                if (request.method == "POST" && refuseAppends) {
+                    return MockResponse().setResponseCode(500).setBody("""{"error":"unavailable"}""")
+                }
                 val segments = path.split('/')
                 val body = when {
                     path.endsWith("/chain") -> """{"links":[{"hub":"${segments[3]}"}],"hasMore":false}"""
                     path.endsWith("/pending-members") -> PENDING_MEMBERS(inviter)
                     path.endsWith("/sigchain") -> """{"links":[]}"""
+                    path.endsWith("/erased-members") -> """{"members":${erased.joinToString(",", "[", "]") { "\"$it\"" }}}"""
+                    path.endsWith("/keys/grants") -> """{"grants":[]}"""
+                    path.endsWith("/keys/grants/index") -> """{"existing":[]}"""
                     else -> return MockResponse().setResponseCode(404).setBody("""{"error":"Not Found"}""")
                 }
                 return MockResponse().setResponseCode(200).setBody(body)
@@ -191,10 +208,25 @@ class HubChainCancellationTest {
 
     private val crypto = mockk<CryptoService> {
         every { signingPubkeyHex } returns signer
+        every { isUnlocked } returns true
+        every { unlockedState } returns MutableStateFlow(true)
+        // The keyring every verification now loads (#2961): this device holds no epoch
+        // and no group awaits a rotation, so it adds no link and no grant of its own.
+        coEvery { v2Call(any()) } answers {
+            when (val op = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("op").jsonPrimitive.content) {
+                "loadHub" -> "{}"
+                "adoptGrants" -> """{"alerts":[]}"""
+                "heldEpochs" -> """{"held":[]}"""
+                "rotationPending" -> """{"pending":[]}"""
+                "pendingGrants" -> """{"grants":[]}"""
+                else -> error("unexpected keyring op $op")
+            }
+        }
         coEvery { hubChainCall(any()) } answers {
             val request = Json.parseToJsonElement(firstArg<String>()).jsonObject
             when (val op = request.getValue("op").jsonPrimitive.content) {
                 "usersNamed" -> """{"users":[]}"""
+                "verifySigchain" -> """{"activeDevicePubkeys":["$signer"],"headSeq":1,"headHash":"${"1".repeat(64)}"}"""
                 "verify" -> {
                     val hub = request.getValue("links").jsonArray[0].jsonObject.getValue("hub").jsonPrimitive.content
                     if (hub == "hub-b") hubBVerifying.countDown()
@@ -208,7 +240,7 @@ class HubChainCancellationTest {
     }
 
     private val store = GatedStore()
-    private val service by lazy { HubChainService(apiService, crypto, store) }
+    private val service by lazy { HubChainService(apiService, crypto, store, GroupKeysService(apiService, crypto, store)) }
 
     /** [step] returns: a step stuck on a lock nobody will release fails here. */
     private fun completes(what: String, step: suspend () -> Unit) = runBlocking {
@@ -268,6 +300,23 @@ class HubChainCancellationTest {
         completes("the next verification of the hub") { service.load("hub-a") }
     }
 
+    @Test
+    fun `a keyring append cancelled while re-verifying after its refusal ends cancelled, not as the refusal`() {
+        refuseAppends = true
+        // The chain path's first request verifies, its second is the refused append, and
+        // its third re-verifies after the refusal.
+        val reverify = hold(chainPath("hub-a"), nth = 3)
+        val write = background.async {
+            service.appendKeyringLinks("hub-a") { _, _ -> buildJsonObject { put("link", buildJsonObject { put("rotate", "members") }) } }
+        }
+        reverify.awaitArrival()
+        write.cancel()
+        reverify.open()
+        runBlocking { write.join() }
+        val ended = write.getCompletionExceptionOrNull()
+        assertTrue("the cancelled append ended as $ended", ended is CancellationException)
+    }
+
     // ── A cancelled run stops ──
 
     private val hubs = listOf("hub-a", "hub-b", "hub-c")
@@ -325,6 +374,23 @@ class HubChainCancellationTest {
         val chain = runnerChain()
         coEvery { chain.vocabulary() } coAnswers { stall() }
         assertCancelledRunStops(chain)
+    }
+
+    @Test
+    fun `a run cancelled while signing out one erased member signs out no further one`() {
+        erased = listOf("e".repeat(64), "f".repeat(64))
+        val chain = runnerChain()
+        val revokes = CopyOnWriteArrayList<String>()
+        coEvery { chain.appendIntents(any(), any()) } coAnswers {
+            revokes += firstArg<String>()
+            stall()
+        }
+        runBlocking {
+            val run = background.launch { AdminJobRunner(chain, apiService).run(listOf("hub-a"), signer) }
+            completes("reaching the cancellation point") { reached.await() }
+            run.cancelAndJoin()
+        }
+        assertEquals("a cancelled run went on to the next erased member", 1, revokes.size)
     }
 
     @Test

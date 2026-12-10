@@ -59,11 +59,18 @@ pub const HUB_CHAIN_LINKS_RECORD: &str = "llamenos-verified-hub-chain-links";
 /// Playwright IPC mock keeps the same list (`MOCK_VAULT_RECORDS` in
 /// tests/mocks/vault-storage.ts); `src/client/lib/vault-records.test.ts` pins
 /// the two equal, and every record platform.ts stores to this list.
-pub const ALLOWED_RECORDS: [&str; 4] = [
+pub const ALLOWED_RECORDS: [&str; 6] = [
     DEVICE_KEYS_RECORD,
     "llamenos-verified-sigchain-head",
     "llamenos-verified-hub-chain-anchors",
     HUB_CHAIN_LINKS_RECORD,
+    // This user's own format-2 grants not yet stored by the server (#2961): the
+    // durable copy of a fresh epoch's secret, each HPKE-sealed to a device key.
+    "llamenos-group-key-grant-outbox",
+    // Per admin, the members their device revoked on the server's report of an
+    // erasure, until the admin dismisses the notice (#2961 Model 3, #3247): the
+    // record of a server-driven revoke a server cannot suppress.
+    "llamenos-erasure-revoked",
 ];
 
 // ── The lockout ──────────────────────────────────────────────────────

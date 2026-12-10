@@ -465,11 +465,15 @@ describe('#1633 iOS response models against the real response schemas', () => {
       .toContain('channelType')
   })
 
-  it('the send body and the response it returns agree on the envelope key', () => {
-    // The actual lesson of the regression, asserted directly: one endpoint, one name.
+  it('the send body and the response it returns agree on the sealed message', () => {
+    // The actual lesson of the regression, asserted directly: one endpoint, one
+    // shape. A conversation message is the `message` tier (#2961 §2.7): the
+    // client sends it as `sealed` under the id it bound, and reads it back as
+    // `encryptedContent` (the blob) and `headers`, at `cryptoFormat` 2.
     const body = shapeKeys(conversations.sendMessageBodySchema as unknown as ZodType)
     const response = shapeKeys(conversations.messageResponseSchema as unknown as ZodType)
-    expect(body).toContain('readerEnvelopes')
-    expect(response).toContain('readerEnvelopes')
+    expect(body).toEqual(expect.arrayContaining(['id', 'sealed']))
+    expect(body).not.toContain('readerEnvelopes')
+    expect(response).toEqual(expect.arrayContaining(['id', 'cryptoFormat', 'encryptedContent', 'headers']))
   })
 })

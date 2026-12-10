@@ -1,42 +1,67 @@
-# Llamenos Protocol: Cryptographic operations: reader sets and assignee re-wrap
+# Llamenos Protocol: Cryptographic operations: reader sets and the report assignee re-wrap
 
 > Part of the [Llamenos Interoperability Protocol](../PROTOCOL.md). Section numbers are stable identifiers; the index maps each one to its file.
 
-### 2.4.1 Assignee Re-wrap (Client-Mediated)
+### 2.4.1 Assignee Re-wrap (format-1 reports only)
 
-A message's `message_key` is wrapped only for the readers known when it was
-written (§2.4), and the server discards it. So when a conversation is claimed
-(`POST /conversations/:id/claim`) or reassigned (`PATCH /conversations/:id`),
-the messages already in it are sealed to the admins alone. The server holds no
-secret that opens an envelope, by design, so it cannot add the new assignee.
-Sealing to a wider set up front instead — every eligible volunteer, or the hub
-key — would widen who can read caller content, so the protocol does not do it.
+**Conversation threads are never re-wrapped.** Who reads a conversation is
+decided by its **thread key** (§2.7, "Thread keys"). Each message is the
+`message` tier of its own document, sealed to the thread key's current
+generation. Each generation's secret is itself sealed to a fixed rule
+(`threadReadersFor`): the channel's responders group and `admins` while the
+conversation waits, and the assignee's own user group and `admins` once it is
+claimed or transferred. A claim or transfer does not touch earlier messages.
+The next client to touch the thread mints a new generation, sealed to the new
+rule's groups at their current epochs, and later messages are sealed to that
+generation. The server refuses any other reader set. So what a new assignee
+reads of a thread's history is fixed when it was written: messages sealed under
+a waiting generation are readable by anyone holding an epoch of that channel's
+responders group, which a member holding the channel's claim permission is
+granted. A generation sealed to a previous assignee's user group stays readable
+only by that user and `admins`. No client and no server re-wraps a thread key to
+someone else. The `/conversations/:id/assignee-envelopes` routes, the
+`conversation:envelopes-added` event and the conversation re-wrapper were
+removed with the format-1 conversation messages they repaired (#2961).
 
-The re-wrap therefore runs on a client that can already open the messages: an
-admin client whose device holds an envelope on them (in practice the holder of
-the admin decryption key). Plaintext and `message_key` never reach the server on
-this path. The server only ever **appends** envelopes, so no existing reader
-loses access, and the ciphertext is not touched.
+**Reports are still format 1** (`metadata.type = "report"`; §4.10). A report
+message's content key is wrapped for the readers known when it was written —
+the reporter's devices and the hub's `admin` reader set (§2.4.2) — and the
+server discards it. Assigning a report (`POST /reports/:id/assign`) therefore
+gives the assignee no envelope on anything already written, and the server
+holds no secret that could add one. Until reports are ported to format 2 (and
+their messages migrated, at which point this section and its routes are
+deleted), the assignee is added by a client-mediated re-wrap: an admin client
+whose device holds an envelope on the message opens the content key and seals
+it to the assignee's devices. Plaintext and content keys never reach the server
+on this path. The server only ever **appends** envelopes, so no existing reader
+loses access, and the ciphertext is not touched. It is the one re-wrap of a
+stored record to a new reader the protocol has.
+
+The one header re-wrap format 2 has (#2961 A4, the `rewrap-stale-headers`
+admin job) is a different operation. It moves a header that is below its
+group's current epoch up to that epoch, keeping the DEK and the blob. It never
+names a reader group the document was not already sealed to.
 
 #### Exchange
 
 ```
 Trigger (on the re-wrapping client):
-  - a `conversation:assigned` event from ANY member hub (§3.2) — never gated on
-    the active hub; and
-  - every relay (re)connect: sweep the hub's active conversations
-    (GET /conversations?status=active), so an assignment made while no admin
-    client was online is closed by the first one to come online.
+  - a `conversation:assigned` event (POST /reports/:id/assign) or a
+    `message:new` event (POST /reports/:id/messages) carrying `report: true`,
+    from ANY member hub (§3.2) — never gated on the active hub; and
+  - every relay (re)connect: sweep each member hub's active reports
+    (GET /reports?status=active), so an assignment made while no admin client
+    was online is closed by the first one to come online.
 
-Loop, per conversation:
-  1. gaps = GET /hubs/:hubId/conversations/:id/assignee-envelopes
+Loop, per report:
+  1. gaps = GET /hubs/:hubId/reports/:id/assignee-envelopes
        → { assignedTo,
            recipients: [{ pubkey: x25519_hex, keySetAt: iso8601, confirmed: bool }],
            messages: [{ id, createdAt: iso8601, readerEnvelopes: RecipientEnvelope[],
                         missingRecipients: x25519_hex[] }] }
-     At most 200 messages, oldest first. Messages with NO envelopes are never
-     listed: nobody holds a key that could re-wrap them. Neither is a message
-     whose every missing key is withheld by the gate in step 3.
+     At most 200 format-1 messages, oldest first. Messages with NO envelopes are
+     never listed: nobody holds a key that could re-wrap them. Neither is a
+     message whose every missing key is withheld by the gate in step 3.
      If gaps.messages is empty → done.
 
   2. Refuse an incoherent answer: assignedTo must be set, and every
@@ -54,63 +79,57 @@ Loop, per conversation:
      The envelope is byte-for-byte the §2.4 stored-record format; a reader
      cannot tell a re-wrapped envelope from one sealed at write time.
 
-  4. POST /hubs/:hubId/conversations/:id/assignee-envelopes
+  4. POST /hubs/:hubId/reports/:id/assignee-envelopes
        { envelopes: entry[] }        // 1..1000 per request
        → { added: number }
      All-or-nothing. 400 if any envelope names a key that is not a registered
-     X25519 device key of the CURRENT assignee; 404 if a message is not in the
-     conversation; 409 if the conversation has no assignee or a message has no
-     readers. 400 also if an envelope names a key for which
-     mayRewrapHistoryTo is false (see Trust). An envelope for a recipient that
-     already has one on that message is skipped — first write wins, because the server cannot tell a correct
-     re-wrap from a wrong one.
+     X25519 device key of the CURRENT assignee, or one for which
+     mayRewrapHistoryTo is false (see Trust); 404 if the id is not a report of
+     this hub or a message is not in it; 409 if the report has no assignee, a
+     message has no readers, or a message is not format 1. An envelope for a
+     recipient that already has one on that message is skipped — first write
+     wins, because the server cannot tell a correct re-wrap from a wrong one.
 
   5. If no entry was produced, or added == 0 (another re-wrapper got there
      first), stop. Otherwise go to 1.
 ```
 
-Both routes require `conversations:read-all`; the POST also requires
-`conversations:update` (adding a reader is the same class of authority as
-reassigning). A conversation outside the caller's hub answers 404.
-
-When `added > 0` the server publishes
-`{"type": "conversation:envelopes-added", "conversationId", "assignedTo", "added"}`
-on `KIND_CONVERSATION_ASSIGNED` to the conversation's hub, so the assignee's
-open thread re-reads its messages. It carries ids and a count, never key
-material.
+Both routes require `reports:read-all` and `reports:assign`: the re-wrapper
+must already read every report, and adding a reader is the same authority as
+choosing the assignee. Any id that is not a report of the caller's hub —
+another hub's report, or a conversation thread — answers 404. A successful
+POST writes a `reportAssigneeEnvelopesAdded` audit entry (ids and a count,
+never key material). No event is published: the assignee reads the new
+envelopes the next time their client fetches the report's messages.
 
 Request/response schemas: `assigneeEnvelopeGapsResponseSchema`,
 `addAssigneeEnvelopesBodySchema` and `addAssigneeEnvelopesResponseSchema` in
-`packages/protocol/schemas/conversations.ts` (codegen'd to Swift and Kotlin as
-`AssigneeEnvelopeGapsResponse`, `AddAssigneeEnvelopesBody`,
-`AddAssigneeEnvelopesResponse`). Desktop implementation:
-`src/client/lib/assignee-rewrap.ts` + `platform.ts` `rewrapMessageKey`.
+`packages/protocol/schemas/reports.ts`. Desktop implementation:
+`src/client/lib/report-assignee-rewrap.ts` + `platform.ts` `rewrapMessageKey`.
 
 #### Availability (known dependency, not a defect)
 
 If no admin client is online, the gap stays open until one is: the assignee
-sees the pre-claim messages as `[Encrypted]` until then. This is inherent to a
-zero-knowledge re-wrap: the only parties able to produce the envelope are
-clients that can already read the message. Messages that arrive *after* the
-claim are sealed to the assignee at write time and are unaffected. Platforms
-without a re-wrapper implementation (iOS and Android at the time of writing)
-do not close the gap, so a hub whose admins use only those platforms gets no
-re-wrap.
+sees the report's existing messages as `[Encrypted]` until then. This is
+inherent to a zero-knowledge re-wrap: the only parties able to produce the
+envelope are clients that can already read the message. Messages written
+*after* the assignment are sealed by their writer to the author and the hub's
+admins; the assignee gains them by the same re-wrap, which the report's
+`message:new` event triggers. iOS and Android have no report re-wrapper, so a hub whose admins use
+only those platforms gets no re-wrap until a desktop admin client runs; the
+desktop is the one platform that implements it today.
 
 #### Trust
 
 The keys sealed to come from the server's device registry (`devices.x25519_pubkey`
-of the assignee). That is the same registry every message write path already
-trusts to name a user's readers — the server resolves recipients for inbound
-messages (§2.4 server-side encryption), and clients take the admin recipient
-from server config. A malicious server could list a key of its own as the
+of the assignee). That is the same registry every format-1 write path trusts to
+name a user's readers. A malicious server could list a key of its own as the
 assignee's device and receive content keys for the messages this exchange
 covers. The client refuses answers that are internally inconsistent (step 2),
-but it cannot yet verify a device key independently; that requires the user
-sigchain (§2.11, "Device Authorization (Sigchain)") to be checked before sealing, and when
-it is wired in, the re-wrapper MUST verify each recipient against the
-assignee's sigchain. **That is the M2 gate; until then this is an accepted
-risk** (docs/security/THREAT_MODEL.md, "Recipient Keys Are Server-Listed").
+but it does not verify a format-1 device key against the assignee's user
+sigchain; format-2 grants are the path that does (§2.7). **Until reports are
+ported to format 2 this is an accepted risk** (docs/security/THREAT_MODEL.md,
+"Recipient Keys Are Server-Listed").
 
 What the exchange does enforce is a narrower rule, aimed at a stolen session
 rather than the server. A record is never re-wrapped to a key that was set
@@ -126,16 +145,15 @@ mayRewrapHistoryTo(recipient, recordCreatedAt) =
   a re-registration of the same key). `registered_at` is not used — it does not
   move when a session overwrites an existing device's key.
 - `confirmed` is true when a device verification (SAS) of that device exists
-  from the key's owner or from an admin of the conversation's hub, recorded at
-  or after `keySetAt`, against the device's current signing key.
-- A key that predates the record (the ordinary claim path) is unaffected.
+  from the key's owner or from an admin of the report's hub, recorded at or
+  after `keySetAt`, against the device's current signing key.
+- A key that predates the record (the ordinary assignment path) is unaffected.
 
-The client applies the rule before sealing; the server repeats it when envelopes
-are POSTed. The client is the primary gate — the server's refusal is defence in
-depth. Every input is server-asserted, so a server that backdates `keySetAt` or
-inserts a verification defeats it; it raises the bar for a holder of a stolen
-session, not for a malicious server. Any further automatic re-wrap of history
-MUST use this same predicate (`mayRewrapHistoryTo`,
+The client applies the rule before sealing; the server repeats it when
+envelopes are POSTed. The client is the primary gate — the server's refusal is
+defence in depth. Every input is server-asserted, so a server that backdates
+`keySetAt` or inserts a verification defeats it; it raises the bar for a holder
+of a stolen session, not for a malicious server (`mayRewrapHistoryTo`,
 `packages/shared/history-rewrap-gate.ts`).
 
 ### 2.4.2 Reader Sets
@@ -152,7 +170,6 @@ readersFor(hub, purpose) =
                         u's roles IN hub (users.hub_roles for hub, never the
                           global users.roles) together grant every permission
                           in READER_PURPOSE_PERMISSIONS[purpose] }
-  ∪ { hub.escrow_pubkey }   if the hub has one
 ```
 
 | Purpose        | Permissions held in the hub                | Operator decision |
@@ -167,8 +184,7 @@ they are *about*. A subject reader purpose maps to permissions in
 reader set is the subject's own registered X25519 device keys, present only
 when the subject holds those permissions through their roles in the record's
 hub (same candidate filter as above). It is never a set of all holders, so it
-is not a value of `GET /api/hubs/:hubId/readers?purpose=`, and it is not part of
-the escrow-setter requirement. It only ever ADDS to a hub-wide set; it does not
+is not a value of `GET /api/hubs/:hubId/readers?purpose=`. It only ever ADDS to a hub-wide set; it does not
 replace one.
 
 | Subject purpose    | Subject                          | Permissions held in the hub | Operator decision |
@@ -196,24 +212,21 @@ Rules:
   now all seal to the reader set; the write guard (§4.7) still *accepts* an
   envelope addressed to it, as a separately named transitional recipient, only
   until that guard is removed. It is never returned by `readersFor`.
-- **The escrow key** is an optional X25519 public key whose secret the hub's
-  admins hold offline (D1: "an optional per-hub escrow/recovery key controlled
-  by the hub"). It reads every purpose (A7). It is set, rotated and removed
-  only by a member holding, in that hub's own role assignments,
-  `hubs:manage-keys` **and** every purpose's permissions — nobody may confer
-  read access they do not hold (`PUT`/`DELETE /api/hubs/:hubId/escrow-key`,
-  §4.15). It may not equal any registered device key, any user's Ed25519
-  identity key, or `ADMIN_DECRYPTION_PUBKEY`. Rotation does not re-seal history.
-- **Only X25519 keys.** Every entry is a device encryption key or the escrow
-  key, never an Ed25519 `users.pubkey` (#1021, #1283).
+- **The escrow key is not a format-1 reader.** A hub's escrow (recovery) key
+  is named only by its chain: an `escrow_set` link, and an `rkind` 3 grant of
+  every format-2 group epoch to that key (§2.7, #2961 Model 7). The
+  `hubs.escrow_pubkey` column and the `/api/hubs/:hubId/escrow-key` routes are
+  gone, so a format-1 reader set never contains it.
+- **Only X25519 keys.** Every entry is a device encryption key, never an Ed25519 `users.pubkey` (#1021, #1283).
 - **Zero readers is an invariant violation, never a fallback** (A8: "a write
   with zero readers must never be possible ... refuse, alert the operator, and
   log loudly. Do NOT add a quarantine or 'store unreadable' fallback."). A
-  writer that finds an empty set refuses the write; the server refuses the
-  escrow removal that would empty a hub's `admin` set.
+  writer that finds an empty set refuses the write.
 - **Readers are fixed at write time.** A reader added later (a new admin, a new
-  device) does not gain earlier records; §2.4.1 describes the one re-wrap that
-  exists.
+  device) does not gain earlier records. The one exception is a format-1
+  report's assignee, whom an admin client adds to the report's existing
+  messages (§2.4.1); no other format-1 record, and no format-2 record, is ever
+  re-wrapped to a new reader.
 
 Clients obtain a hub's set from `GET /api/hubs/:hubId/readers?purpose=<purpose>`
 (§4.15), for the record's own hub — never the active hub, if they differ — and
@@ -237,5 +250,5 @@ Clients take this list as the server serves it. A malicious server could list a
 key of its own; verifying each device key against its owner's sigchain (§2.11)
 before sealing is the M2 gate, and until then this is the accepted risk recorded
 in docs/security/THREAT_MODEL.md ("Recipient Keys Are Server-Listed") — the same
-trust every server-resolved recipient list already carries (§2.4.1, "Trust").
+trust every server-resolved recipient list carries.
 

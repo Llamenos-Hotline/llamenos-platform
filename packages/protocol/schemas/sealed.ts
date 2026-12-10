@@ -1,0 +1,545 @@
+/**
+ * Format-2 wire shapes (#2961; wire spec
+ * docs/superpowers/specs/2026-11-24-encryption-v2-wire-format.md §2.7–§2.9).
+ *
+ * These describe only what crosses the wire. Every AAD, label, tier and check
+ * lives in packages/crypto (`sealed`, `grants`, `index_key`, `thread_key`,
+ * `group_keys`): the server validates grants and generation records through
+ * `ffi_v2` before storing them, and every client opens them through its own
+ * crate binding. Every byte string is lowercase hex, length-checked per the
+ * format-2 suite (X-Wing, D16); no `enc` or `ct` here is a bare string.
+ */
+import { z } from 'zod'
+import { hexBytes, hexBytesBetween, hpkeKeyWrapCtSchema, kemEnc, kemPk } from './common'
+import { chainHeadSchema, hubChainLinkSchema, type HubChainInput, type HubChainLink } from './hub-chain'
+
+const hex16Schema = hexBytes(16)
+const hex32Schema = hexBytes(32)
+const ed25519SignatureHexSchema = hexBytes(64)
+/**
+ * Exactly format 2. A bounded integer, not `z.literal(2)`: a numeric literal
+ * becomes a numeric enum that the Swift/Kotlin codegen cannot name.
+ */
+const format2Schema = z.number().int().min(2).max(2)
+/** The §2.1 identifier profile: a slug or lowercase hex. */
+const idSchema = z.string().regex(/^(?:[0-9a-z][0-9a-z-]{0,63}|[0-9a-f]{1,128})$/, 'Outside the identifier profile')
+
+/** The crate's closed tier enum (§2.1), as the client op surface names it. */
+export const sealedTierNameSchema = z.enum(['summary', 'fields', 'pii', 'hub', 'thread-key', 'message', 'export'])
+export type SealedTierName = z.infer<typeof sealedTierNameSchema>
+/**
+ * The tiers the `openTier` op returns to a host. A thread key's secret never
+ * leaves the crate: `openTier` refuses `thread-key` (`thread_key_not_host_readable`)
+ * and a generation is opened only by `adoptThread`.
+ */
+export type HostOpenableTierName = Exclude<SealedTierName, 'thread-key'>
+
+/** The tier numbers the database and headers carry. */
+export const SEALED_TIER_NUMBER = {
+  summary: 1,
+  fields: 2,
+  pii: 3,
+  hub: 4,
+  'thread-key': 5,
+  message: 6,
+  export: 7,
+} as const satisfies Record<SealedTierName, number>
+
+/** `(hub, typeRef, doc, schemaVersion)`: what a content AAD binds besides the tier. */
+export const docRefSchema = z.object({
+  hub: idSchema,
+  typeRef: idSchema,
+  doc: idSchema,
+  schemaVersion: z.number().int().min(0),
+  /** The thread a `message` tier belongs to, and only that tier: the content AAD binds it (§2.7). */
+  thread: idSchema.optional(),
+})
+export type DocRef = z.infer<typeof docRefSchema>
+
+/** One header (§2.7). `rk` 1 = group epoch, 2 = thread key. */
+export const sealedHeaderSchema = z.object({
+  tier: z.number().int().min(1).max(7),
+  rk: z.number().int().min(1).max(2),
+  rid: hex16Schema,
+  epoch: z.number().int().min(1),
+  head: chainHeadSchema,
+  enc: kemEnc(2),
+  ct: hpkeKeyWrapCtSchema,
+})
+export type SealedHeader = z.infer<typeof sealedHeaderSchema>
+
+/** The crate's smallest padded bucket (`padding.rs`): every bucket is a power of two from here. */
+const MIN_PADDED_BUCKET = 512
+
+/** The padded bucket `plaintextBytes` lands in: `[u32 length ‖ plaintext ‖ padding]`, rounded up to a power of two. */
+export function paddedBucketFor(plaintextBytes: number): number {
+  let bucket = MIN_PADDED_BUCKET
+  while (bucket < 4 + plaintextBytes) bucket *= 2
+  return bucket
+}
+
+/** The size of a sealed blob whose plaintext is at most `plaintextBytes`: format prefix 2 + nonce 12 + bucket + tag 16. */
+export function sealedBlobBytesFor(plaintextBytes: number): number {
+  return 2 + 12 + paddedBucketFor(plaintextBytes) + 16
+}
+
+/**
+ * The largest plaintext each sealed document type may carry, in bytes. A write
+ * whose blob is larger than that plaintext's bucket is refused: the server
+ * cannot read the blob, so its size is the only thing it can bound.
+ *
+ * - `message`: a message's text is at most 65536 UTF-16 units (the same cap
+ *   `plaintextForSending` carries), which is at most 3 bytes each in UTF-8.
+ * - `tag`, `team`: their label/name and category/description were each capped
+ *   at 65536 hex characters (32 KiB) before format 2; one document holds both.
+ * - `hub-role`: its name and description were each capped at 4096 hex
+ *   characters (#2780); one document holds both, so 4 KiB of plaintext.
+ * - `thread-key`: a generation's secret is a 32-byte X-Wing seed.
+ */
+export const SEALED_PLAINTEXT_MAX_BYTES = {
+  message: 3 * 65536,
+  tag: 65536 - 4,
+  team: 65536 - 4,
+  'hub-role': 4096 - 4,
+  'thread-key': 32,
+} as const
+
+/** Whether `blobHex` is no larger than a blob sealing `maxPlaintextBytes` of plaintext. */
+export function sealedBlobWithin(blobHex: string, maxPlaintextBytes: number): boolean {
+  return blobHex.length <= 2 * sealedBlobBytesFor(maxPlaintextBytes)
+}
+
+/**
+ * The most headers one sealed tier carries. A header is per reader GROUP, not
+ * per device: every document the server accepts names one to three groups (a
+ * thread key, a user group and `admins`, `members`), and each write guard then
+ * checks them exactly. Sixteen bounds what is parsed before that check.
+ */
+export const MAX_SEALED_HEADERS = 16
+
+/** The smallest blob any tier has: the smallest bucket. */
+const MIN_SEALED_BLOB_BYTES = sealedBlobBytesFor(0)
+
+/**
+ * A sealed tier: `hex(u16be(format) ‖ nonce ‖ ct ‖ tag)` and one header per reader.
+ *
+ * The blob is bounded by the largest document type any write carries (a
+ * `message`, {@link SEALED_PLAINTEXT_MAX_BYTES}); each write guard then holds
+ * its own type to its own bound ({@link sealedBlobWithin}).
+ */
+export const sealedTierSchema = z.object({
+  tier: z.number().int().min(1).max(7),
+  blob: hexBytesBetween(MIN_SEALED_BLOB_BYTES, sealedBlobBytesFor(SEALED_PLAINTEXT_MAX_BYTES.message)),
+  headers: z.array(sealedHeaderSchema).min(1).max(MAX_SEALED_HEADERS),
+})
+export type SealedTier = z.infer<typeof sealedTierSchema>
+
+/**
+ * A `hub`-tier document as a write carries it (#2961 "The hub key today, and
+ * the move"): hub vocabulary — a tag, team, hub role or shift name — sealed
+ * to the `members` group's current epoch. The server's write guard refuses it
+ * unless a header exists for `members` at that epoch per the chain.
+ */
+export const hubTierSchema = sealedTierSchema.extend({ tier: z.number().int().min(4).max(4) })
+export type HubTier = z.infer<typeof hubTierSchema>
+
+/** A sealed document as a read returns it: its format, its blob and every header it holds. */
+export const storedSealedTierSchema = sealedTierSchema.extend({ format: format2Schema })
+export type StoredSealedTier = z.infer<typeof storedSealedTierSchema>
+
+/** The document type of each hub-vocabulary value: what its content AAD binds as `typeRef`. */
+export const HUB_VALUE_TYPE = {
+  tag: 'tag',
+  team: 'team',
+  role: 'hub-role',
+} as const
+export type HubValueType = (typeof HUB_VALUE_TYPE)[keyof typeof HUB_VALUE_TYPE]
+
+/** The definition version hub-vocabulary documents are written under (a re-wrap rebuilds the AAD from it). */
+export const HUB_VALUE_SCHEMA_VERSION = 1
+
+/** The `members` group (#2961 decision 1): every user holding a role grant in the hub. */
+export const MEMBERS_GROUP = { kind: 'purpose', subject: 'members' } as const
+/** The `admins` group: the `admin` reader purpose. */
+export const ADMINS_GROUP = { kind: 'purpose', subject: 'admin' } as const
+
+/** The type and definition version a thread's `message` documents are sealed under (the content AAD binds both). */
+export const MESSAGE_DOC_TYPE = 'message'
+export const MESSAGE_SCHEMA_VERSION = 1
+
+/**
+ * The `message` document `messageId` of `thread` in `hub`. The thread is bound
+ * in the content AAD, so a message opens under its own thread only.
+ */
+export function messageDocRef(hub: string, thread: string, messageId: string): DocRef {
+  return { hub, typeRef: MESSAGE_DOC_TYPE, doc: messageId, schemaVersion: MESSAGE_SCHEMA_VERSION, thread }
+}
+
+/**
+ * The responders of a channel (#2961 decision 1): the holders of
+ * `conversations:claim-<channel>` in the hub, as a `perm:` purpose group.
+ */
+export function respondersGroup(channel: string): { kind: 'purpose'; subject: string } {
+  return { kind: 'purpose', subject: `perm:conversations:claim-${channel}` }
+}
+
+/**
+ * The purpose groups a scheduled rotation is declared for when an admin's app
+ * creates them, and its period (#2961 decision 4). Every platform's
+ * `maintain-groups` job declares exactly this.
+ */
+export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 7 } as const
+
+/** The channels a conversation thread runs on: each has its own responders group. */
+export const THREAD_CHANNELS = ['sms', 'whatsapp', 'signal', 'rcs', 'web'] as const
+/** The thread channels no carrier transmits: their messages exist only in the app ({@link carrierTransmits}). */
+export const CARRIERLESS_CHANNELS = ['web'] as const satisfies ReadonlyArray<(typeof THREAD_CHANNELS)[number]>
+
+/** Every responders group a hub keeps, one per channel; an admin's app creates them with the reader purposes. */
+export const RESPONDER_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = THREAD_CHANNELS.map(respondersGroup)
+
+/**
+ * Who a conversation's thread key is sealed to (wire §2.7): the channel's
+ * responders and `admins` while it waits — responders may read before claim —
+ * and the assignee's own user group and `admins` once it is claimed or
+ * transferred. The server refuses a generation sealed to any other set, and
+ * every client checks the set it is asked to seal to against this rule.
+ */
+export function threadReadersFor(channel: string, assignedTo: string | null | undefined): Array<{ kind: 'purpose' | 'user'; subject: string }> {
+  return assignedTo
+    ? [{ kind: 'user', subject: assignedTo }, ADMINS_GROUP]
+    : [respondersGroup(channel), ADMINS_GROUP]
+}
+
+/**
+ * Whether a carrier transmits a thread's messages in clear: every channel but
+ * `web`, whose messages exist only in the app. What a carrier already reads is
+ * sealed even while a reader group awaits a removal rotation; what exists only
+ * in the app is refused `rotation_pending` until the group is rotated (#3247).
+ */
+export function carrierTransmits(channel: string): boolean {
+  return !(CARRIERLESS_CHANNELS as readonly string[]).includes(channel)
+}
+
+/** The document type of a notes export (#2961 decision 2): a personal artifact. */
+export const NOTES_EXPORT_TYPE = 'notes-export'
+
+/**
+ * A notes export file: the `export` tier sealed to the exporting user's own
+ * per-hub user group (#2961 decision 2), and the document it binds — what
+ * opening it again needs. Nothing in it is readable without that user's epoch.
+ */
+export const notesExportFileSchema = z.object({
+  doc: docRefSchema,
+  // A file the user keeps, never a write: nothing parses it with this schema
+  // (its inferred type only), so the write bound on `blob` never refuses an
+  // export. Parsing one would: an export of many notes outgrows any one document.
+  sealed: storedSealedTierSchema,
+})
+export type NotesExportFile = z.infer<typeof notesExportFileSchema>
+
+/** A grant row (§2.8). */
+export const groupGrantSchema = z.object({
+  hub: idSchema,
+  group: hex16Schema,
+  epoch: z.number().int().min(1),
+  format: format2Schema,
+  rkind: z.number().int().min(1).max(3),
+  rkeyId: hex32Schema,
+  /** Empty for an escrow grant. */
+  ownerUser: z.union([hex32Schema, z.literal('')]),
+  pukGeneration: z.number().int().min(0),
+  enc: kemEnc(2),
+  ct: hpkeKeyWrapCtSchema,
+  granterUser: hex32Schema,
+  granterDevice: hex32Schema,
+  granterHead: chainHeadSchema,
+  /** The granter's user-chain head at signing: check 3 judges its device there (§2.8). */
+  granterUserHead: chainHeadSchema,
+  sig: ed25519SignatureHexSchema,
+})
+export type GroupGrant = z.infer<typeof groupGrantSchema>
+
+/** `POST /api/hubs/:hubId/grants`: grants an admin device made. */
+export const postGroupGrantsBodySchema = z.object({ grants: z.array(groupGrantSchema).min(1).max(500) })
+export type PostGroupGrantsBody = z.infer<typeof postGroupGrantsBodySchema>
+
+/**
+ * `POST /api/hubs/:hubId/chain`: one signed link. A `group_epoch` link is sent
+ * WITH its epoch's grants (`rotateGroup`'s answer), and the server stores both
+ * in one transaction: an epoch is never on the chain with nobody able to open
+ * it, whatever happens to the signing device after the append (#3247). Each
+ * grant is of that link's group and epoch, made by its signer, and verified
+ * against the chain the link extends — and the server REFUSES the link
+ * (`epoch_unheld`, naming what is missing) unless they reach an active device
+ * of its signer (of any member, for a signer the chain does not place in the
+ * group) and the escrow key whenever the epoch names one. The grants route's
+ * limit applies: a larger rotation sends the signer's own and the escrow
+ * grants here (the crate orders them first) and the rest through
+ * `POST …/keys/grants`.
+ */
+export const appendHubChainLinkBodySchema = z.object({
+  link: hubChainLinkSchema,
+  grants: z.array(groupGrantSchema).max(500).optional(),
+})
+export type AppendHubChainLinkBody = z.infer<typeof appendHubChainLinkBodySchema>
+
+/** `GET /api/hubs/:hubId/grants`: the grants addressed to the caller's devices, or (`all=1`, group managers) every grant's index. */
+export const groupGrantsResponseSchema = z.object({ grants: z.array(groupGrantSchema) })
+export type GroupGrantsResponse = z.infer<typeof groupGrantsResponseSchema>
+
+/** `POST /api/hubs/:hubId/keys/grants`: how many of the grants were new. */
+export const postGroupGrantsResponseSchema = z.object({ stored: z.number().int().min(0) })
+export type PostGroupGrantsResponse = z.infer<typeof postGroupGrantsResponseSchema>
+
+/** One group as the chain's current state names it. */
+export const currentEpochGroupSchema = z.object({
+  group: hex16Schema,
+  kind: z.enum(['purpose', 'user', 'connector']),
+  subject: z.string(),
+  epoch: z.number().int().min(1),
+  format: z.number().int(),
+  members: z.array(z.string()),
+})
+export type CurrentEpochGroup = z.infer<typeof currentEpochGroupSchema>
+
+/** `GET /api/hubs/:hubId/keys/epochs`: every group's current epoch, per the chain. */
+export const currentEpochsResponseSchema = z.object({ head: chainHeadSchema, groups: z.array(currentEpochGroupSchema) })
+export type CurrentEpochsResponse = z.infer<typeof currentEpochsResponseSchema>
+
+/** One existing grant, as the pending-grant job needs it. */
+export const groupGrantIndexSchema = z.object({ group: hex16Schema, epoch: z.number().int().min(1), rkeyId: hex32Schema })
+export type GroupGrantIndex = z.infer<typeof groupGrantIndexSchema>
+
+export const groupGrantIndexResponseSchema = z.object({ existing: z.array(groupGrantIndexSchema) })
+export type GroupGrantIndexResponse = z.infer<typeof groupGrantIndexResponseSchema>
+
+/** An index-key wrap row (§2.9). */
+export const indexKeyWrapSchema = z.object({
+  hub: idSchema,
+  group: hex16Schema,
+  version: z.number().int().min(1),
+  epoch: z.number().int().min(1),
+  enc: kemEnc(2),
+  ct: hpkeKeyWrapCtSchema,
+})
+export type IndexKeyWrap = z.infer<typeof indexKeyWrapSchema>
+
+/**
+ * A thread-key generation record (§2.7). `signer`, `signerUser`, `head`,
+ * `signerUserHead` and `sig` are null only at generation 1. The two heads are
+ * where the signer is judged: its permission at `head`, its device at
+ * `signerUserHead` — a later removal does not reach back into history.
+ */
+export const threadGenerationRecordSchema = z.object({
+  thread: idSchema,
+  gen: z.number().int().min(1),
+  format: format2Schema,
+  pk: kemPk(2),
+  signer: hex32Schema.nullable(),
+  signerUser: hex32Schema.nullable(),
+  head: chainHeadSchema.nullable(),
+  signerUserHead: chainHeadSchema.nullable(),
+  sig: ed25519SignatureHexSchema.nullable(),
+})
+export type ThreadGenerationRecord = z.infer<typeof threadGenerationRecordSchema>
+
+/** A generation: its record and its sealed secret (the `thread_key` tier). */
+export const threadGenerationSchema = z.object({
+  record: threadGenerationRecordSchema,
+  sealed: sealedTierSchema,
+})
+export type ThreadGeneration = z.infer<typeof threadGenerationSchema>
+
+/** `GET /api/hubs/:hubId/keys/stale-headers`: headers below their group's current epoch, with their documents. */
+export const staleHeadersResponseSchema = z.object({ stale: z.array(z.object({ doc: docRefSchema, header: sealedHeaderSchema })) })
+export type StaleHeadersResponse = z.infer<typeof staleHeadersResponseSchema>
+
+/**
+ * `POST /api/hubs/:hubId/keys/headers/rewrap`: one header moved to its group's
+ * current epoch. The document is named whole — `(hub, typeRef, doc)` — because
+ * a document id is unique only within its type in its hub.
+ */
+export const rewrapHeaderBodySchema = z.object({
+  doc: docRefSchema,
+  from: z.object({ tier: z.number().int(), rk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }),
+  to: sealedHeaderSchema,
+})
+export type RewrapHeaderBody = z.infer<typeof rewrapHeaderBodySchema>
+
+export const rewrapHeaderResponseSchema = z.object({ replaced: z.boolean() })
+export type RewrapHeaderResponse = z.infer<typeof rewrapHeaderResponseSchema>
+
+/** `GET /api/conversations/:id/thread-keys`: every generation, in order. */
+export const threadGenerationsResponseSchema = z.object({ generations: z.array(threadGenerationSchema) })
+export type ThreadGenerationsResponse = z.infer<typeof threadGenerationsResponseSchema>
+
+/** `POST /api/conversations/:id/thread-keys`: a client-minted generation. 409 if another won the race. */
+export const postThreadGenerationBodySchema = z.object({ generation: threadGenerationSchema })
+export type PostThreadGenerationBody = z.infer<typeof postThreadGenerationBodySchema>
+
+/** A group a writer names: by id, or by kind and subject. */
+export const groupRefSchema = z.union([
+  z.object({ group: hex16Schema }),
+  z.object({ kind: z.enum(['purpose', 'user']), subject: z.string() }),
+])
+export type GroupRef = z.infer<typeof groupRefSchema>
+
+/** The server-written thread-key generation 1: public material only (§2.7 rule 1). */
+export interface MintedGeneration1 {
+  pk: string
+  record: ThreadGenerationRecord
+  sealed: SealedTier
+}
+
+/**
+ * The request of `group_keys::server_seal_for` (`ffi_v2_seal_for`): server-written
+ * content sealed to chain-signed keys. The plaintext is NOT a field: it crosses the
+ * FFI as its own byte buffer, so it never becomes a hex string (#3247).
+ */
+export interface V2ServerSealForRequest {
+  chain: HubChainInput
+  doc: DocRef
+  tier: SealedTierName
+  groups?: GroupRef[]
+  threads?: ThreadGenerationRecord[]
+}
+
+/**
+ * The request and answer of each `group_keys::server_call` op — the server's
+ * one format-2 entry point (`ffi_v2`). The server holds no epoch secret.
+ */
+export interface V2ServerOps {
+  verifyGrant: { request: { chain: HubChainInput; grant: GroupGrant }; answer: { ok: true } }
+  verifyGrants: { request: { chain: HubChainInput; grants: GroupGrant[] }; answer: { ok: true } }
+  /** The grants a `group_epoch` link at the chain's head is appended with: each verified, and together holding its epoch (`epoch_unheld` otherwise). */
+  verifyRotationGrants: { request: { chain: HubChainInput; group: string; epoch: number; grants: GroupGrant[] }; answer: { ok: true } }
+  /**
+   * `pendingRotation`: what `pendingRotationGroups` answers, from the same
+   * verification of the chain. `memberless`: the groups whose current epoch
+   * the chain gave no member at its link — a tier carries no header for one.
+   */
+  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[] } }
+  mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[] }; answer: MintedGeneration1 }
+  verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
+  /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */
+  threadSignerCurrent: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { current: boolean } }
+  threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
+  rkeyId: { request: { format: number; rkey: string }; answer: { rkeyId: string } }
+  threadAssignee: { request: { chain: HubChainInput; user: string }; answer: { status: V2ThreadAssignee } }
+  /** Every group whose current epoch a departed party can still hold: no user's write is sealed to it. */
+  pendingRotationGroups: { request: { chain: HubChainInput }; answer: { groups: string[] } }
+}
+
+/**
+ * Whether a thread may be assigned to a user, who reads it through their own
+ * user group (wire §2.7). `awaiting_epoch`: they left the hub since that
+ * group's current epoch, whose grants went with them.
+ */
+export type V2ThreadAssignee = 'ready' | 'not_member' | 'no_user_group' | 'awaiting_epoch'
+
+/** An alert from adopting a grant or generation: the closed code, shown to the user (#2961 A2). */
+export interface V2KeyAlert {
+  hub: string
+  group: string
+  epoch: number
+  code: string
+  detail: string
+}
+
+/**
+ * A group whose current epoch must not be written to until it is rotated
+ * ("rotation pending"): someone who could hold it is no longer entitled to it,
+ * or it was made while the group had no members and the chain has since given
+ * it one. A `user` group's next epoch is signed by its subject's own device;
+ * the rest by anyone who may manage groups.
+ */
+export interface V2RotationPending {
+  group: string
+  kind: 'purpose' | 'user' | 'connector'
+  subject: string
+  epoch: number
+  /** Users by key; `''` for an escrow key since replaced or removed. */
+  departed: string[]
+  /** The members a memberless epoch has gained since its link: its rotation is what grants them. */
+  firstMembers: string[]
+}
+
+/**
+ * A grant a pending-grant job did not write (#1105). `reason` is
+ * `no_device_key`, `escrow_rotated` (the epoch names an escrow key since
+ * replaced or removed), `epoch_unheld` (the audit of the server's grant index:
+ * a current epoch with no grant to an active device of its signer — `user` —
+ * or to the escrow key it names — `user` empty; #3247) or the closed code the
+ * crate refused that one grant with.
+ */
+export interface V2Unreachable {
+  group: string
+  epoch: number
+  /** The recipient's user; empty for the escrow key. */
+  user: string
+  reason: string
+}
+
+/**
+ * A rotation the crate made (`rotateGroup`): the signed `group_epoch` link and
+ * its epoch's grants, signed against the chain the link extends — this user's
+ * own devices first, then the escrow key, then every other member device.
+ */
+export interface V2Rotation {
+  link: HubChainLink
+  grants: GroupGrant[]
+  unreachable: V2Unreachable[]
+}
+
+/**
+ * `sealTier` on a host (desktop `v2_seal_tier`, mobile `mobileV2SealTier`): the
+ * record content is the command's own byte argument, never hex inside this JSON,
+ * so no copy of it lives in a string the crate cannot zeroize (#3247). The
+ * answer is the {@link SealedTier}.
+ */
+export interface V2SealTierRequest { doc: DocRef; tier: SealedTierName; groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }
+
+/**
+ * `openTier` on a host (desktop `v2_open_tier`, mobile `mobileV2OpenTier`): the
+ * answer is the record content as bytes. A thread-key tier is refused
+ * (`thread_key_not_host_readable`).
+ */
+export interface V2OpenTierRequest { format: number; doc: DocRef; tier: HostOpenableTierName; blob: string; headers: SealedHeader[] }
+
+/**
+ * The request and answer of each `group_keys::call` op on a host's JSON entry
+ * point (desktop `v2_call`, mobile `mobileV2`). Epoch and thread secrets never
+ * leave the crate. Sealing and opening a tier carry record content and are their
+ * own byte commands ({@link V2SealTierRequest}, {@link V2OpenTierRequest}).
+ */
+export interface V2ClientOps {
+  loadHub: { request: { chain: HubChainInput }; answer: { head: { seq: number; hash: string } } }
+  adoptGrants: { request: { hub: string; grants: GroupGrant[] }; answer: { adopted: { group: string; epoch: number }[]; alerts: V2KeyAlert[] } }
+  heldEpochs: { request: { hub: string }; answer: { held: { group: string; epoch: number }[]; forked: boolean } }
+  rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
+  rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
+  rotateGroup: {
+    request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: 'create' | 'removal' | 'schedule' | 'device' }
+    /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */
+    answer: V2Rotation
+  }
+  pendingGrants: { request: { hub: string; existing: GroupGrantIndex[] }; answer: { grants: GroupGrant[]; unreachable: V2Unreachable[] } }
+  mintThread: { request: { hub: string; thread: string; gen: number; readers: GroupRef[] }; answer: ThreadGeneration }
+  adoptThread: { request: { hub: string; generation: ThreadGeneration }; answer: { gen: number } }
+  /** The crate rule the server's freshness check shares: `false` once the signer left. */
+  threadSignerCurrent: { request: { hub: string; record: ThreadGenerationRecord }; answer: { current: boolean } }
+  threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }
+  openIndexKey: { request: { wrap: IndexKeyWrap }; answer: { commitVerified: true; version: number } }
+}
+
+/**
+ * The crate's step form of the client surface — its own tests, the vectors and
+ * the desktop test build's mock (`mockClientCall`) — where a tier's plaintext is
+ * carried as `plaintextHex`, as the vectors record it. Never a production host's
+ * surface: hosts seal and open through the byte commands.
+ */
+export interface V2ClientStepOps extends V2ClientOps {
+  sealTier: { request: V2SealTierRequest & { plaintextHex: string }; answer: SealedTier }
+  openTier: { request: V2OpenTierRequest; answer: { plaintextHex: string } }
+}

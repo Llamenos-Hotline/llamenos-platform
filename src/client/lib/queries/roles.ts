@@ -1,9 +1,6 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   listRoles,
-  createRole,
-  updateRole,
-  deleteRole,
   getPermissionsCatalog,
 } from '@/lib/api'
 
@@ -29,36 +26,5 @@ export function usePermissionsCatalog() {
     queryKey: roleKeys.permissions(),
     queryFn: () => getPermissionsCatalog(),
     staleTime: 5 * 60 * 1000,
-  })
-}
-
-export function useCreateRole() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: createRole,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: roleKeys.all })
-    },
-  })
-}
-
-export function useUpdateRole() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Parameters<typeof updateRole>[1] }) =>
-      updateRole(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: roleKeys.all })
-    },
-  })
-}
-
-export function useDeleteRole() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: deleteRole,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: roleKeys.all })
-    },
   })
 }

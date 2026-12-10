@@ -225,6 +225,25 @@ fun VolunteersTab(
                 }
             }
 
+            // A removal that could not re-key everything it should have (#2961).
+            if (uiState.rotationPendingGroups > 0) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .testTag("rotation-pending-notice"),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.group_keys_admin_rotation_pending, uiState.rotationPendingGroups.toString()),
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+
             // Error
             if (uiState.volunteersError != null) {
                 Card(

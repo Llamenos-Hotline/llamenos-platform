@@ -48,32 +48,10 @@ private final class MembershipStubURLProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
-// MARK: - RecordingHubCrypto
-
-/// Crypto mock recording which hub IDs had loadHubKey called.
-/// NSLock because eager key loading runs in concurrent task-group children.
-private final class RecordingHubCrypto: HubCryptoServiceProtocol, @unchecked Sendable {
-    private let lock = NSLock()
-    var cachedHubIds: Set<String> = []
-    private var _loadedHubIds: [String] = []
-    var loadedHubIds: [String] { lock.withLock { _loadedHubIds } }
-
-    func hasHubKey(hubId: String) -> Bool {
-        lock.withLock { cachedHubIds.contains(hubId) }
-    }
-
-    func loadHubKey(hubId: String, envelope: HubKeyEnvelopeResponse) throws {
-        lock.withLock { _loadedHubIds.append(hubId) }
-    }
-}
-
 // MARK: - FailingHubListAPI
 
 /// API mock whose hub-list request always fails.
 private final class FailingHubListAPI: HubAPIServiceProtocol {
-    func getHubKey(_ hubId: String) async throws -> HubKeyEnvelopeResponse {
-        throw URLError(.badServerResponse)
-    }
     func hp(_ path: String) -> String { path }
     func activeHubPath(_ path: String) throws -> String { throw APIError.noActiveHub }
     func request<T: Decodable>(method: String, path: String, body: (any Encodable)?) async throws -> T {
@@ -117,8 +95,7 @@ private func hubListJSON(_ ids: [String], timezones: [String: String] = [:]) -> 
 ///
 ///   - behaviour: `HubMembershipService.loadMembership` fetches the list over
 ///     the real APIService request path, reconciles the active hub against
-///     membership (mirroring Android's HubRepository.loadInitialHub, #1340),
-///     and eager-loads hub keys;
+///     membership (mirroring Android's HubRepository.loadInitialHub, #1340);
 ///   - wiring: `AppState.didUnlock` / `didCompleteOnboarding` schedule the load
 ///     (via the DEBUG `loadMemberHubsHandlerForTesting` seam).
 ///
@@ -153,19 +130,17 @@ final class HubMembershipServiceTests: XCTestCase {
 
     /// Scenario: "Hub keys load for every member hub when the session starts".
     /// Drives the REAL APIService request path against the stub: with the loader
-    /// call removed, no request is ever made and nothing is decrypted.
-    func testHubKeysLoadForEveryMemberHubWhenTheSessionStarts() async throws {
+    /// call removed, no request is ever made. Key material is not loaded here —
+    /// the keyring follows each member hub's chain verification (#2961) — so
+    /// the membership load asks for no hub key at all.
+    func testMembershipLoadsEveryMemberHubWhenTheSessionStarts() async throws {
         let api = try makeStubbedAPI()
         MembershipStubURLProtocol.reset([
             "/api/hubs": hubListJSON(["hub-001", "hub-002", "hub-003"]),
-            "/api/hubs/hub-001/key": #"{"envelope":{"ct":"11","enc":"22","pubkey":"33"}}"#,
-            "/api/hubs/hub-002/key": #"{"envelope":{"ct":"11","enc":"22","pubkey":"33"}}"#,
-            "/api/hubs/hub-003/key": #"{"envelope":{"ct":"11","enc":"22","pubkey":"33"}}"#,
         ])
 
         let ctx = HubContext()
-        let crypto = RecordingHubCrypto()
-        let service = HubMembershipService(apiService: api, cryptoService: crypto, hubContext: ctx)
+        let service = HubMembershipService(apiService: api, hubContext: ctx)
 
         let loaded = await service.loadMembership()
 
@@ -177,9 +152,9 @@ final class HubMembershipServiceTests: XCTestCase {
             MembershipStubURLProtocol.paths().contains("GET /api/hubs"),
             "The membership load must GET /api/hubs. Requests: \(MembershipStubURLProtocol.paths())"
         )
-        XCTAssertEqual(
-            Set(crypto.loadedHubIds), ["hub-001", "hub-002", "hub-003"],
-            "Every member hub's key must be loaded — an unloaded hub is unreadable"
+        XCTAssertFalse(
+            MembershipStubURLProtocol.paths().contains { $0.hasSuffix("/key") },
+            "No client fetches a hub key: the hub key is gone (#2961). Requests: \(MembershipStubURLProtocol.paths())"
         )
     }
 
@@ -196,7 +171,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-departed")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
 
         let loaded = await service.loadMembership()
@@ -221,7 +196,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-B")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
 
         let loaded = await service.loadMembership()
@@ -241,7 +216,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-departed")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
 
         let loaded = await service.loadMembership()
@@ -257,7 +232,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-kept")
         let service = HubMembershipService(
-            apiService: FailingHubListAPI(), cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: FailingHubListAPI(), hubContext: ctx
         )
 
         let loaded = await service.loadMembership()
@@ -273,7 +248,7 @@ final class HubMembershipServiceTests: XCTestCase {
     func testMembershipLoadFailureIsRecordedForHubOwnedReads() async {
         let ctx = HubContext()
         let service = HubMembershipService(
-            apiService: FailingHubListAPI(), cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: FailingHubListAPI(), hubContext: ctx
         )
 
         await service.loadMembership()
@@ -293,7 +268,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.recordMembershipLoad(failure: URLError(.cannotConnectToHost))
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
 
         let loaded = await service.loadMembership()
@@ -309,7 +284,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let api = APIService(cryptoService: CryptoService(), hubContext: ctx)
         XCTAssertNil(api.baseURL, "precondition: no hub URL configured")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
 
         let loaded = await service.loadMembership()
@@ -323,7 +298,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.recordMembershipLoad(failure: URLError(.cannotConnectToHost))
         let service = HubMembershipService(
-            apiService: FailingHubListAPI(), cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: FailingHubListAPI(), hubContext: ctx
         )
 
         service.reset()
@@ -338,7 +313,7 @@ final class HubMembershipServiceTests: XCTestCase {
             "/api/hubs": hubListJSON(["hub-A"]),
         ])
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: HubContext()
+            apiService: api, hubContext: HubContext()
         )
 
         let loaded = await service.loadMembership()
@@ -370,7 +345,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-A")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
 
         XCTAssertNil(service.activeHubTimezone, "No zone is known before the hub list has loaded")
@@ -401,7 +376,7 @@ final class HubMembershipServiceTests: XCTestCase {
         let ctx = HubContext()
         ctx.setActiveHub("hub-A")
         let service = HubMembershipService(
-            apiService: api, cryptoService: RecordingHubCrypto(), hubContext: ctx
+            apiService: api, hubContext: ctx
         )
         _ = await service.loadMembership()
         XCTAssertEqual(service.activeHubTimezone, hubZone)

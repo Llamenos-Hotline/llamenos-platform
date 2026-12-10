@@ -8,7 +8,8 @@
  * real routes — nothing here is mocked, so neither half can be silenced.
  */
 import { test, expect } from './console-guard'
-import { useScenarioHub, TestIds, Timeouts } from './helpers'
+import { loginAsVolunteer, useScenarioHub, TestIds, Timeouts } from './helpers'
+import { createBrowserVolunteerViaApi, createHubViaApi } from './api-helpers'
 
 const isHeartbeat = (url: string, hubId: string) => url.endsWith(`/api/hubs/${hubId}/shifts/heartbeat`)
 const isMyStatus = (url: string, hubId: string) => url.endsWith(`/api/hubs/${hubId}/shifts/my-status`)
@@ -24,7 +25,19 @@ test.describe('Shift heartbeat sender', () => {
       if (res.request().method() === 'GET' && res.url().includes('/shifts/my-status')) statusReads.push(res.url())
     })
 
-    const hubId = await useScenarioHub(page, request, 'heartbeat-off-shift')
+    // A user no other spec can clock in: a fresh volunteer whose only hub is this
+    // one. The shared admin is not that user — every spec signs in as it, and one
+    // that clocks it in to its own hub (voice-desktop's answer test) leaves a live
+    // clock-in the sender is right to keep alive, multi-hub axiom and all.
+    const hubId = await createHubViaApi(request, `heartbeat-off-shift-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+    const volunteer = await createBrowserVolunteerViaApi(request, { hubId })
+    await page.addInitScript((id) => {
+      (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
+    }, hubId)
+    await loginAsVolunteer(page, volunteer.seedHex)
+    await expect
+      .poll(() => page.evaluate(() => window.__TEST_GET_ACTIVE_HUB?.() ?? null), { timeout: Timeouts.AUTH })
+      .toBe(hubId)
 
     // The sender decides from the server's answer; once that answer is in, a heartbeat
     // would already have gone out (it runs on mount).

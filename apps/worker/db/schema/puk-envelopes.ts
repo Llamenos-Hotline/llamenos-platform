@@ -18,7 +18,7 @@ import {
 import type { KeyEnvelope } from '@protocol/schemas/common'
 import { jsonb } from '../bun-jsonb'
 import { users } from './users'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // puk_envelopes
@@ -53,7 +53,7 @@ export const pukEnvelopes = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('puk_envelopes', table.cryptoFormat),

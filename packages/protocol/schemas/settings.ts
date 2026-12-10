@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { hubChainLinkSchema } from './hub-chain'
 import { hubIdSchema } from './hubs'
 import { DEFAULT_HUB_TIMEZONE, ianaTimezoneSchema } from './common'
+import { hubTierSchema, storedSealedTierSchema } from './sealed'
 
 // --- Inferred types ---
 
@@ -57,20 +58,11 @@ export type CustomFieldDefinition = z.infer<typeof customFieldDefinitionSchema>
 
 // --- Response schemas ---
 
-export const roleEnvelopeSchema = z.object({
-  adminPubkey: z.string(),
-  encryptedName: z.string(),
-  encryptedDescription: z.string(),
-})
-
-export type RoleEnvelope = z.infer<typeof roleEnvelopeSchema>
-
 export const roleResponseSchema = z.object({
   id: z.string(),
   /**
    * Plaintext only for the seeded default roles (public constants). Every
-   * custom role is null: a hub role's name is `encryptedName`, sealed under its
-   * hub key with `LABEL_HUB_ROLE_ENCRYPT`; a platform role's is in `envelopes`.
+   * custom role is a hub role, and null here: its name lives in `sealed`.
    */
   name: z.string().nullable(),
   /** The owning hub; null/absent for a deployment-wide role. */
@@ -81,9 +73,12 @@ export const roleResponseSchema = z.object({
   isDefault: z.boolean(),
   isSystem: z.boolean(),
   description: z.string(),
-  encryptedName: z.string().nullable().optional(),
-  encryptedDescription: z.string().nullable().optional(),
-  envelopes: z.array(roleEnvelopeSchema).optional(),
+  /**
+   * A hub role's `{ name, description }` as one `hub`-tier document (type
+   * `hub-role`), sealed to that hub's `members` group (#2961). Null for a
+   * seeded role, whose name is a public constant.
+   */
+  sealed: storedSealedTierSchema.nullable().optional(),
   assignedUserCount: z.number().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -418,59 +413,30 @@ export const customRoleIdSchema = z.string().regex(
 )
 
 /**
- * A hub-key-sealed field: hex(nonce_12 ‖ ciphertext ‖ tag_16), the
- * `encrypt_hub_field` wire format. At least the 28 bytes of nonce and tag.
- */
-const hubSealedFieldSchema = z.string().regex(/^[0-9a-f]{56,4096}$/, 'Must be a hub-key-sealed hex field')
-
-/**
- * Create a deployment-wide (platform) role. Its name and description travel
- * only inside `envelopes`; the body is strict, so a plaintext `name`, `slug` or
- * `description` is refused rather than silently stored or dropped (#2780).
- */
-export const createRoleSchema = z.object({
-  id: customRoleIdSchema.optional(),
-  permissions: z.array(z.string()),
-  envelopes: z.array(roleEnvelopeSchema).optional(),
-}).strict()
-
-/** Edit a deployment-wide role. Its name changes through `/roles/:id/envelopes`. */
-export const updateRoleSchema = z.object({
-  permissions: z.array(z.string()).optional(),
-}).strict()
-
-/**
- * Create a hub-owned role under `/hubs/:hubId/settings/roles`. Name and
- * description are sealed client-side under the hub key with
- * `LABEL_HUB_ROLE_ENCRYPT`; the server never sees either in the clear (#2780).
+ * Create a hub-owned role under `/hubs/:hubId/settings/roles`. Custom roles
+ * exist only inside a hub (#2177): the deployment offers only its seeded
+ * roles. The client mints the id because the sealed value binds it, and its
+ * `{ name, description }` is sealed to the hub's `members` group (#2961) —
+ * the server never sees either in the clear (#2780).
  */
 export const createHubRoleSchema = z.object({
+  id: customRoleIdSchema,
   permissions: z.array(z.string()),
-  encryptedName: hubSealedFieldSchema,
-  encryptedDescription: z.optional(hubSealedFieldSchema),
+  sealed: hubTierSchema,
 }).strict()
 
 /**
  * Edit a hub-owned role. Written out rather than derived with `.partial()`:
- * an omitted key leaves its column alone, and `encryptedDescription: null`
- * clears the description. (`z.optional(x)` rather than `x.optional()` on the
- * `encrypted*` keys: `local/no-plaintext-in-encrypted-field` recognises a schema
- * declaration by its `z.` root.)
+ * an omitted key leaves its column alone. A new `sealed` replaces the whole
+ * `{ name, description }` value under a fresh DEK (D5).
  */
 export const updateHubRoleSchema = z.object({
   permissions: z.array(z.string()).optional(),
-  encryptedName: z.optional(hubSealedFieldSchema),
-  encryptedDescription: z.optional(z.nullable(hubSealedFieldSchema)),
+  sealed: hubTierSchema.optional(),
 }).strict()
 
-export type CreateRoleBody = z.infer<typeof createRoleSchema>
-export type UpdateRoleBody = z.infer<typeof updateRoleSchema>
 export type CreateHubRoleBody = z.infer<typeof createHubRoleSchema>
 export type UpdateHubRoleBody = z.infer<typeof updateHubRoleSchema>
-
-export const addRoleEnvelopesSchema = z.object({
-  envelopes: z.array(roleEnvelopeSchema).min(1),
-})
 
 export const webauthnSettingsSchema = z.object({
   requireForAdmins: z.boolean().optional(),

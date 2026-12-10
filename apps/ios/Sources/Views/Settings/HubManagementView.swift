@@ -13,7 +13,6 @@ struct HubManagementView: View {
         if let existing = viewModelBox.value { return existing }
         let vm = HubManagementViewModel(
             apiService: appState.apiService,
-            cryptoService: appState.cryptoService,
             hubContext: appState.hubContext,
             hubChain: appState.hubChainService
         )

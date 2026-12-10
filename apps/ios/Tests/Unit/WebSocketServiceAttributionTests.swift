@@ -114,3 +114,30 @@ struct WebSocketServiceAttributionTests {
         #expect(result?.event == .unknown)
     }
 }
+
+// MARK: - Hub keys doorbell (KIND_HUB_KEYS, #2961)
+
+@MainActor
+struct HubKeysDoorbellParsingTests {
+
+    @Test func aTypelessHubKeysDoorbellIsRecognisedByKind() {
+        let ws = WebSocketService(cryptoService: CryptoService())
+        ws.decryptionHandler = { _, _ in #"{"change":"grants"}"# }
+
+        let result = ws.decryptPayload("enc", epoch: 1, hubId: "hub-B", kind: WebSocketService.kindHubKeys)
+
+        #expect(result?.hubId == "hub-B")
+        #expect(result?.event == .hubKeys)
+    }
+
+    @Test func aHubKeysDoorbellCarryingMoreThanChangeIsDropped() {
+        let ws = WebSocketService(cryptoService: CryptoService())
+        ws.decryptionHandler = { _, _ in #"{"change":"chain","group":"members","epoch":2}"# }
+
+        #expect(ws.decryptPayload("enc", epoch: 1, hubId: "hub-B", kind: WebSocketService.kindHubKeys) == nil)
+    }
+
+    @Test func hubKeysKindIsSubscribedOnEveryMemberHub() {
+        #expect(AppState.relayEventKinds.contains(WebSocketService.kindHubKeys))
+    }
+}

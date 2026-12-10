@@ -144,8 +144,8 @@ export async function performLockdown() {
 
 export async function completeLockdown(data: {
   pukRotated: boolean
-  hubKeysRotated: string[]
-  hubKeysFailed: string[]
+  groupsRotated: string[]
+  groupsFailed: string[]
 }) {
   return request<{ ok: boolean }>('/account/lockdown/complete', {
     method: 'POST',

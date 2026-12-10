@@ -45,6 +45,7 @@ import {
   sealedNoteFields,
   validNoteBody,
   ADMIN_SEED,
+  listHubRolesViaApi,
 } from '../../api-helpers'
 import { inviteFieldsViaChain } from '../../hub-chain-helpers'
 
@@ -427,9 +428,12 @@ Then('the invite list should not contain the revoked code', async ({ request, wo
 
 // ─── Roles ──────────────────────────────────────────────────────────
 
-When('an admin creates a custom role {string} with permissions {string}', async ({ request, world }, name: string, permsStr: string) => {
+When('an admin creates a custom role {string} with permissions {string}', async ({ request, world, workerHub }, name: string, permsStr: string) => {
   const permissions = permsStr.split(',')
+  // Custom roles exist only in a hub (#2961).
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
+    name,
     permissions,
   })
   getCrudState(world).roleId = role.id
@@ -445,40 +449,45 @@ function createdRoleId(world: Record<string, unknown>, name: string): string {
   return state.roleId!
 }
 
-Then('the roles list should contain {string}', async ({ request, world }, name: string) => {
+Then('the roles list should contain {string}', async ({ request, world, workerHub }, name: string) => {
   const id = createdRoleId(world, name)
-  const roles = await listRolesViaApi(request)
+  const roles = await listHubRolesViaApi(request, workerHub)
   const role = roles.find(r => r.id === id)
   expect(role).toBeTruthy()
   expect(role!.name, 'a custom role\'s name is never stored in the clear').toBeNull()
 })
 
-Then('the roles list should not contain {string}', async ({ request, world }, name: string) => {
+Then('the roles list should not contain {string}', async ({ request, world, workerHub }, name: string) => {
   const id = createdRoleId(world, name)
-  const roles = await listRolesViaApi(request)
+  const roles = await listHubRolesViaApi(request, workerHub)
   expect(roles.some(r => r.id === id)).toBeFalsy()
 })
 
-When('the admin updates the role permissions to {string}', async ({ request, world }, permsStr: string) => {
+When('the admin updates the role permissions to {string}', async ({ request, world, workerHub }, permsStr: string) => {
   const permissions = permsStr.split(',')
-  await updateRoleViaApi(request, getCrudState(world).roleId!, { permissions })
+  await updateRoleViaApi(request, workerHub, getCrudState(world).roleId!, { permissions })
 })
 
-Then('the role should have {int} permissions', async ({ request, world }, count: number) => {
-  const roles = await listRolesViaApi(request)
+Then('the role should have {int} permissions', async ({ request, world, workerHub }, count: number) => {
+  const roles = await listHubRolesViaApi(request, workerHub)
   const role = roles.find(r => r.id === getCrudState(world).roleId)
   expect(role).toBeDefined()
   expect(role!.permissions.length).toBe(count)
 })
 
-When('the admin deletes the custom role', async ({ request, world }) => {
-  const { status, data } = await deleteRoleViaApi(request, getCrudState(world).roleId!)
+When('the admin deletes the custom role', async ({ request, world, workerHub }) => {
+  const { status, data } = await deleteRoleViaApi(request, workerHub, getCrudState(world).roleId!)
   expect(status, `DELETE role failed: ${JSON.stringify(data)}`).toBe(200)
 })
 
-When('an admin attempts to delete the system {string} role', async ({ request, world }, roleId: string) => {
-  const { status } = await deleteRoleViaApi(request, roleId)
+When('an admin attempts to delete the system {string} role', async ({ request, world, workerHub }, roleId: string) => {
+  const { status } = await deleteRoleViaApi(request, workerHub, roleId)
   getSharedState(world).lastResponse = { status, data: null }
+})
+
+Then('the system {string} role should still be listed', async ({ request }, roleId: string) => {
+  const roles = await listRolesViaApi(request)
+  expect(roles.some(r => r.id === roleId)).toBe(true)
 })
 
 // ─── Custom Fields ──────────────────────────────────────────────────

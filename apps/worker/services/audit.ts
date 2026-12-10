@@ -69,7 +69,11 @@ function isEncryptedDetails(details: unknown): details is { [ENCRYPTED_DETAILS_K
 export interface AuditCryptoDeps {
   /** SERVER_SECRET — unwraps the stored key so the server can decrypt details for admin reads. */
   serverSecret: Uint8Array
-  /** Admin X25519 recipients a freshly created key is wrapped for. */
+  /**
+   * Admin X25519 recipients a freshly created key is wrapped for. Called
+   * inside the append transaction — the caller's, when `log` is given one — so
+   * it must not query the root pool (the pool gate refuses it there, #1208).
+   */
   resolveAdminRecipients: () => Promise<string[]>
   /** audit_user_keys row access (owned by ErasureService). */
   keyStore: Pick<ErasureService, 'getAuditUserKey' | 'ensureAuditUserKey' | 'backfillAuditUserKeyEnvelopes' | 'lockAuditActor'>
@@ -101,7 +105,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
     'ivrUpdated', 'customFieldsUpdated', 'spamSettingsUpdated',
     'callSettingsUpdated', 'callHistoryAccessUpdated', 'mockTelephonyToggled',
     'providerRecordingPostureEnforced', 'sipTrunkProvisioned',
-    'hubEscrowKeySet', 'hubEscrowKeyCleared', 'hubKeyRotated', 'hubChainLinkAppended',
+    'hubChainLinkAppended', 'groupGrantsStored', 'sealedHeaderRewrapped', 'seededRoleReset',
   ],
   shifts: [
     'shiftCreated', 'shiftUpdated', 'shiftDeleted',
@@ -115,9 +119,8 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
   notes: ['noteCreated', 'noteUpdated'],
   messaging: [
     'messageSent', 'conversationClaimed', 'conversationClosed',
-    'conversationAssigneeEnvelopesAdded',
     'messageSimulated', 'conversationUpdated', 'reportCreated', 'reportAssigned',
-    'reportUpdated',
+    'reportUpdated', 'reportAssigneeEnvelopesAdded',
   ],
   teams: [
     'teamCreated', 'teamUpdated', 'teamDeleted',
@@ -151,6 +154,9 @@ export interface AuditListFilters {
 }
 
 export type AuditEntry = typeof auditLog.$inferSelect
+
+/** What the per-user key path runs on: the append's transaction. */
+type AuditTx = Pick<Database, 'select' | 'update' | 'transaction'>
 
 export interface ChainVerificationResult {
   valid: boolean
@@ -285,8 +291,12 @@ export class AuditService {
    *
    * Null when the user is erased: their key was shredded and must never be
    * re-minted (ErasureService.ensureAuditUserKey).
+   *
+   * Every read and write runs on `tx`, the append's transaction: when `log`
+   * is given the caller's transaction, a query on the root pool from here
+   * would be refused by the pool gate and abort the caller's write (#3668).
    */
-  private async ensureUserAuditKey(userPubkey: string): Promise<Uint8Array | null> {
+  private async ensureUserAuditKey(userPubkey: string, tx: AuditTx): Promise<Uint8Array | null> {
     const deps = this.cryptoDeps
     if (!deps) throw new Error('ensureUserAuditKey requires crypto deps')
 
@@ -313,11 +323,11 @@ export class AuditService {
         encryptedKey: sealAuditKeyForServer(key, userPubkey, deps.serverSecret),
         adminEnvelopes: recipients.length === 0 ? [] : wrapAuditKeyForAdmins(key, recipients, userPubkey),
       }
-    })
+    }, tx)
     if (!row) return null
     const key = openServerSealedAuditKey(row.encryptedKey, userPubkey, deps.serverSecret)
     if (Array.isArray(row.adminEnvelopes) && row.adminEnvelopes.length === 0) {
-      await this.backfillAdminEnvelopes(key, userPubkey, deps)
+      await this.backfillAdminEnvelopes(key, userPubkey, deps, tx)
     }
     return key
   }
@@ -329,19 +339,25 @@ export class AuditService {
    * the audit write in progress must not fail because the repair did, and with
    * still no recipient there is nothing to attach (the creation path already
    * logged that).
+   *
+   * In a savepoint of `tx`: a failed statement aborts the transaction it runs
+   * in, so catching the error is only best effort if the failure is rolled
+   * back to here and the append can go on.
    */
   private async backfillAdminEnvelopes(
     key: Uint8Array,
     userPubkey: string,
     deps: AuditCryptoDeps,
+    tx: AuditTx,
   ): Promise<void> {
     try {
       const recipients = await deps.resolveAdminRecipients()
       if (recipients.length === 0) return
-      await deps.keyStore.backfillAuditUserKeyEnvelopes(
+      await tx.transaction(savepoint => deps.keyStore.backfillAuditUserKeyEnvelopes(
         userPubkey,
         wrapAuditKeyForAdmins(key, recipients, userPubkey),
-      )
+        savepoint,
+      ))
     } catch (err) {
       logger.error('audit user key admin-envelope backfill failed', {
         userPubkey,
@@ -411,6 +427,8 @@ export class AuditService {
     hubId?: string | null,
     /** Explicit timestamp — only for seeding the historical sample dataset. Append order is `seq`; the timestamp no longer needs to be chronological. */
     at?: Date,
+    /** The caller's transaction, when the entry must commit or roll back with the change it records. */
+    within: Pick<Database, 'transaction'> = this.db,
   ): Promise<AuditEntry> {
     // Validate actorPubkey format: 'system' or 64-char hex
     if (actorPubkey !== 'system' && !/^[0-9a-f]{64}$/.test(actorPubkey)) {
@@ -433,9 +451,13 @@ export class AuditService {
     // possible; hashing the ciphertext would tie verification to a random
     // nonce and prove nothing about the underlying event.
     const keyedActor = this.cryptoDeps && actorPubkey !== 'system' ? this.cryptoDeps : null
-    const userKey = keyedActor ? await this.ensureUserAuditKey(actorPubkey) : null
 
-    return await this.db.transaction(async (tx) => {
+    return await within.transaction(async (tx) => {
+      // On the append's transaction, never the root pool: inside a caller's
+      // transaction the root pool refuses the query and the caller's write
+      // aborts with it (#3668). A key made here commits with the entry.
+      const userKey = keyedActor ? await this.ensureUserAuditKey(actorPubkey, tx) : null
+
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${chainLockKey(hubId)}))`)
 
       // An erased actor's entry is written the way erasure leaves that user's

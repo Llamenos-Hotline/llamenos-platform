@@ -26,33 +26,6 @@ class CryptoServiceNostrDecryptTest {
         assertFalse(cryptoService.nativeLibLoaded)
     }
 
-    // ---- Hub event decrypt API contract ----
-
-    @Test
-    fun `hub keys injected in test mode are isolated per hub`() {
-        cryptoService.injectHubKeyForTest("hub-a", "aa".repeat(32))
-        cryptoService.injectHubKeyForTest("hub-b", "bb".repeat(32))
-        assertTrue(cryptoService.hasHubKey("hub-a"))
-        assertTrue(cryptoService.hasHubKey("hub-b"))
-        assertFalse(cryptoService.hasHubKey("hub-c"))
-    }
-
-    @Test
-    fun `clearHubKeys clears all injected test keys`() {
-        cryptoService.injectHubKeyForTest("hub-a", "aa".repeat(32))
-        cryptoService.injectHubKeyForTest("hub-b", "bb".repeat(32))
-        cryptoService.clearHubKeys()
-        assertFalse(cryptoService.hasHubKey("hub-a"))
-        assertFalse(cryptoService.hasHubKey("hub-b"))
-    }
-
-    @Test
-    fun `lock clears test hub keys`() {
-        cryptoService.injectHubKeyForTest("hub-1", "aa".repeat(32))
-        cryptoService.lock()
-        assertFalse(cryptoService.hasHubKey("hub-1"))
-    }
-
     // ---- setServerEventKeys hard-fail ----
 
     @Test

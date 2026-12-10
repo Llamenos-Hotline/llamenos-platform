@@ -9,9 +9,11 @@
  * verification, `device_verifications`); a key that was already registered when
  * the record was written may receive it freely — that is the normal claim path.
  *
- * The client applies this as the gate (`mayRewrapHistoryTo` in
- * `src/client/lib/assignee-rewrap.ts`); the worker applies the same function
- * again when envelopes are submitted (`ConversationsService.addAssigneeEnvelopes`).
+ * Its one user is the format-1 report re-wrap (§2.4.1): format-2 records are
+ * never re-wrapped to a new reader. The client applies this as the gate
+ * (`src/client/lib/report-assignee-rewrap.ts`); the worker applies the same
+ * function again when envelopes are submitted
+ * (`ConversationsService.addReportAssigneeEnvelopes`).
  * That second application is defence in depth, not a boundary: `keySetAt`,
  * `confirmed` and the record's `createdAt` are all asserted by the server, so
  * against a malicious server the rule does nothing. It raises the bar for an

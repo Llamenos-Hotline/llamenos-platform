@@ -23,6 +23,7 @@ function makeWorktree(envFile: string | null): string {
   cpSync(join(REPO, 'scripts/dev-bun.sh'), join(root, 'scripts/dev-bun.sh'))
   cpSync(join(REPO, 'scripts/lib/worktree-db.sh'), join(root, 'scripts/lib/worktree-db.sh'))
   cpSync(join(REPO, 'scripts/lib/server-hash-keys.sh'), join(root, 'scripts/lib/server-hash-keys.sh'))
+  cpSync(join(REPO, 'scripts/lib/dev-server-secret.sh'), join(root, 'scripts/lib/dev-server-secret.sh'))
   if (envFile !== null) writeFileSync(join(root, '.env'), envFile)
   return root
 }

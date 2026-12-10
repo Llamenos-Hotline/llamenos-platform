@@ -104,12 +104,13 @@ async function freePort(): Promise<number> {
  * response proves the whole startup sequence has run. `--no-env-file` keeps the
  * repo's `.env` out: the server sees exactly the environment given here, plus
  * `extraEnv`. `whileServing` runs against the live server before shutdown.
+ * Resolves to everything the server wrote to stdout and stderr.
  */
 async function bootServer(
   databaseUrl: string,
   adminPubkey: string | undefined,
   opts: { extraEnv?: Record<string, string>; whileServing?: (base: string) => Promise<void> } = {},
-): Promise<void> {
+): Promise<string> {
   const port = await freePort()
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '',
@@ -153,8 +154,9 @@ async function bootServer(
   child.stdout.on('data', (chunk) => { output += chunk })
   child.stderr.on('data', (chunk) => { output += chunk })
   let exitCode: number | null | undefined
+  // 'close', not 'exit': it fires once both pipes are drained, so `output` is whole.
   const exited = new Promise<void>((resolve) => {
-    child.once('exit', (code) => {
+    child.once('close', (code) => {
       exitCode = code
       resolve()
     })
@@ -172,7 +174,7 @@ async function bootServer(
       const live = await fetch(`http://127.0.0.1:${port}/api/health/live`).catch(() => null)
       if (live?.ok) {
         await opts.whileServing?.(`http://127.0.0.1:${port}`)
-        return
+        break
       }
       await new Promise((resolve) => setTimeout(resolve, 200))
     }
@@ -185,6 +187,7 @@ async function bootServer(
     await exited
     await waitForPortClosed(port)
   }
+  return output
 }
 
 /** The server exits only after its shutdown handler; a reboot must not overlap it. */
@@ -224,6 +227,20 @@ afterEach(async () => {
 }, BOOT_TIMEOUT_MS)
 
 const DEFAULT_ROLE_IDS = DEFAULT_ROLES.map((r) => r.id).sort()
+
+/** The server's structured log lines announcing a seeded role reset. */
+function resetLines(output: string): Record<string, unknown>[] {
+  return output
+    .split('\n')
+    .filter((line) => line.includes('Seeded role reset to its template'))
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+}
+
+async function seededRoleResets(sql: postgres.Sql) {
+  const rows = await sql<{ hub_id: string | null; actor_pubkey: string; details: unknown }[]>`
+    SELECT hub_id, actor_pubkey, details FROM audit_log WHERE action = 'seededRoleReset' ORDER BY seq`
+  return [...rows]
+}
 
 describe('server startup: one role per secret', () => {
   it('refuses to boot without the ban-hash-key secret file', async () => {
@@ -365,6 +382,100 @@ describe('server startup initialisation', () => {
         SELECT roles, active FROM users WHERE pubkey = ${ADMIN_PUBKEY}`
       expect(admin.active).toBe(false)
       expect(admin.roles).toEqual(['role-super-admin', 'role-volunteer'])
+    })
+  }, BOOT_TIMEOUT_MS * 4)
+
+  it('rebooting brings each seeded role\'s permissions to this release\'s template, both ways', async () => {
+    const url = await freshMigratedDatabase()
+    await bootServer(url, ADMIN_PUBKEY)
+
+    const template = (id: string) => DEFAULT_ROLES.find((r) => r.id === id)!.permissions
+    // What an older release seeded: role-hub-admin before #3292 added recovery
+    // (manage/view/approve), and a role-volunteer carrying a permission a
+    // release has since taken away.
+    const preRecovery = template('role-hub-admin').filter((p) => !p.startsWith('recovery:'))
+    expect(preRecovery.length).toBeLessThan(template('role-hub-admin').length)
+    const withdrawn = [...template('role-volunteer'), 'bans:create-platform']
+    await withDb(url, async (sql) => {
+      await sql`UPDATE roles SET permissions = ${preRecovery} WHERE id = 'role-hub-admin'`
+      await sql`UPDATE roles SET permissions = ${withdrawn}, description = 'edited by operator' WHERE id = 'role-volunteer'`
+      await sql`INSERT INTO roles (id, slug, permissions) VALUES ('role-custom', 'role-custom', ${['calls:read']})`
+    })
+
+    await bootServer(url, ADMIN_PUBKEY)
+
+    await withDb(url, async (sql) => {
+      const rows = await sql<{ id: string; permissions: string[]; description: string }[]>`
+        SELECT id, permissions, description FROM roles ORDER BY id`
+      const byId = new Map(rows.map((r) => [r.id, r]))
+      for (const r of DEFAULT_ROLES) expect(byId.get(r.id)?.permissions, r.id).toEqual(r.permissions)
+      expect(byId.get('role-hub-admin')?.permissions).toEqual(
+        expect.arrayContaining(['recovery:manage', 'recovery:view', 'recovery:approve']),
+      )
+      expect(byId.get('role-volunteer')?.permissions).not.toContain('bans:create-platform')
+      // Only permissions are a release's: the rest of a seeded row, and a custom role, are the operator's.
+      expect(byId.get('role-volunteer')?.description).toBe('edited by operator')
+      expect(byId.get('role-custom')?.permissions).toEqual(['calls:read'])
+    })
+  }, BOOT_TIMEOUT_MS * 4)
+
+  it('resets a seeded role edited in the database, and audits and logs exactly what differed', async () => {
+    const url = await freshMigratedDatabase()
+    const firstBoot = await bootServer(url, ADMIN_PUBKEY)
+    // Seeding is not a reset: nothing differed.
+    expect(resetLines(firstBoot)).toEqual([])
+
+    const template = (id: string) => DEFAULT_ROLES.find((r) => r.id === id)!.permissions
+    const [withheld, ...kept] = template('role-volunteer')
+    await withDb(url, async (sql) => {
+      expect(await seededRoleResets(sql)).toEqual([])
+      // An operator's edit made behind the server's back: one permission taken away, two granted.
+      await sql`UPDATE roles SET permissions = ${[...kept, 'bans:create-platform', 'system:manage-hubs']}
+        WHERE id = 'role-volunteer'`
+      // The same set in another order grants nothing different, so it is not a change.
+      await sql`UPDATE roles SET permissions = ${[...template('role-hub-admin')].reverse()} WHERE id = 'role-hub-admin'`
+    })
+
+    const reset = { roleId: 'role-volunteer', added: [withheld], removed: ['bans:create-platform', 'system:manage-hubs'] }
+    const secondBoot = await bootServer(url, ADMIN_PUBKEY)
+
+    await withDb(url, async (sql) => {
+      const [row] = await sql<{ permissions: string[] }[]>`SELECT permissions FROM roles WHERE id = 'role-volunteer'`
+      expect(row.permissions).toEqual(template('role-volunteer'))
+      // One entry, on the platform chain, for the one role that changed.
+      expect(await seededRoleResets(sql)).toEqual([{ hub_id: null, actor_pubkey: 'system', details: reset }])
+    })
+    expect(resetLines(secondBoot)).toHaveLength(1)
+    expect(resetLines(secondBoot)[0]).toMatchObject({ level: 'warn', ...reset })
+
+    // Nothing differs now, so the next boot writes and says nothing.
+    const thirdBoot = await bootServer(url, ADMIN_PUBKEY)
+    expect(resetLines(thirdBoot)).toEqual([])
+    await withDb(url, async (sql) => {
+      expect(await seededRoleResets(sql)).toHaveLength(1)
+    })
+  }, BOOT_TIMEOUT_MS * 4)
+
+  it('refuses to boot when bringing a seeded role to its template would leave a hub with no admin', async () => {
+    const url = await freshMigratedDatabase()
+    await bootServer(url, ADMIN_PUBKEY)
+
+    // A hub whose only admin holds that authority through an older release's
+    // role-volunteer, edited to carry the admin minimum.
+    const edited = [...DEFAULT_ROLES.find((r) => r.id === 'role-volunteer')!.permissions, 'settings:manage', 'notes:read-all']
+    await withDb(url, async (sql) => {
+      await sql`INSERT INTO hubs (id, name, slug, created_by) VALUES ('hub-strand', 'Strand', 'strand', ${ADMIN_PUBKEY})`
+      await sql`UPDATE users SET hub_roles = ${sql.json([{ hubId: 'hub-strand', roleIds: ['role-volunteer'] }])} WHERE pubkey = ${ADMIN_PUBKEY}`
+      await sql`UPDATE roles SET permissions = ${edited} WHERE id = 'role-volunteer'`
+    })
+
+    const refusal = await bootServer(url, ADMIN_PUBKEY).then(() => null, (e: unknown) => e as Error)
+    expect(refusal?.message).toMatch(/Cannot bring seeded role role-volunteer to this release's permissions/)
+
+    // Nothing was stripped: the hub keeps the admin it had.
+    await withDb(url, async (sql) => {
+      const [volunteer] = await sql<{ permissions: string[] }[]>`SELECT permissions FROM roles WHERE id = 'role-volunteer'`
+      expect(volunteer.permissions).toEqual(edited)
     })
   }, BOOT_TIMEOUT_MS * 4)
 

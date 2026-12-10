@@ -183,6 +183,30 @@ and used without entering the webview, Swift or Kotlin.
 
 Hub-scoped team management for contact assignment.
 
+**Hub values.** A team's name and description, a tag's label and category (§4.52) and a hub role's name and description (§4.12) are each one **hub value**: a JSON document sealed by the client as the `hub` tier (4) to the hub's `members` group (§2.7). The server stores it and reads none of it. `SealedTier` and `SealedHeader` are in §4.9.
+
+```
+HubTier          = SealedTier with "tier": 4        // what a write carries
+StoredSealedTier = HubTier plus "format": 2         // what a read returns
+
+type (the AAD's typeRef) | doc id  | plaintext
+"team"                   | team id | { "name": string, "description"?: string | null }
+"tag"                    | tag id  | { "label": string, "category"?: string | null }
+"hub-role"               | role id | { "name": string, "description": string }
+
+// The content AAD binds { "hub": hubId, "typeRef": type, "doc": id, "schemaVersion": 1 },
+// so the client mints the id before it seals.
+```
+
+A write carries the whole value under a fresh DEK; a tier is never patched. **Write guard:** every header is at tier 4 and one of them is for the `members` group at its current epoch per the hub chain. Otherwise nothing is stored:
+
+```
+400 { "code": "tier_mismatch" }   -- a header of another tier
+400 { "code": "stale_epoch" }     -- no header for `members` at its current epoch: re-read, re-seal, retry
+400 { "code": "unknown_group" }   -- the chain declares no `members` group
+409 { "code": "no_hub_chain" | "hub_shredded" }
+```
+
 ```
 GET    /api/hubs/:hubId/teams
 Permission: teams:read
@@ -190,8 +214,9 @@ Response: { "teams": Team[] }
 
 POST   /api/hubs/:hubId/teams
 Permission: teams:manage
-Body: { "id"?: string, "encryptedName": hex, "encryptedDescription"?: hex }
+Body: { "id": uuid, "sealed": HubTier }
 Response: Team
+Error: the write guard above
 
 GET    /api/hubs/:hubId/teams/:teamId
 Permission: teams:read
@@ -199,8 +224,9 @@ Response: Team
 
 PATCH  /api/hubs/:hubId/teams/:teamId
 Permission: teams:manage
-Body: { "encryptedName"?: hex, "encryptedDescription"?: hex }
+Body: { "sealed": HubTier }       // required
 Response: Team
+Error: 404, or the write guard above
 
 DELETE /api/hubs/:hubId/teams/:teamId
 Permission: teams:manage
@@ -212,7 +238,7 @@ Response: { "members": TeamMember[] }
 
 POST   /api/hubs/:hubId/teams/:teamId/members
 Permission: teams:manage
-Body: { "pubkeys": string[] }
+Body: { "pubkeys": string[] }     // at least one
 Response: { "ok": true }
 
 DELETE /api/hubs/:hubId/teams/:teamId/members/:userPubkey
@@ -225,35 +251,54 @@ Response: { "assignments": ContactTeamAssignment[] }
 
 POST   /api/hubs/:hubId/teams/:teamId/contacts
 Permission: teams:manage
-Body: { "contactIds": string[] }
+Body: { "contactIds": string[] }  // at least one
 Response: { "ok": true }
+Error: 404 a contact that is not this hub's
 
 DELETE /api/hubs/:hubId/teams/:teamId/contacts/:contactId
 Permission: teams:manage
 Response: { "ok": true }
+
+Team = {
+  "id": string, "hubId": string, "sealed": StoredSealedTier, "createdBy": pubkey,
+  "memberCount": int, "contactCount": int, "createdAt": string, "updatedAt": string
+}
+TeamMember            = { "teamId", "userPubkey", "addedBy", "createdAt": string }
+ContactTeamAssignment = { "id", "contactId", "teamId", "hubId", "assignedBy", "createdAt": string }
 ```
 
 ### 4.52 Tags
 
-Hub-scoped tags for contact categorization.
+Hub-scoped tags for contact categorization. `name` is a plaintext slug the server stores and reads; the label a person sees is in `sealed` (a hub value, §4.51).
 
 ```
 GET    /api/hubs/:hubId/tags
 Permission: tags:view
-Response: { "tags": Tag[] }
+Response: { "tags": Tag[] }       // ordered by `name`
 
 POST   /api/hubs/:hubId/tags
 Permission: tags:create
-Body: { "id"?: string, "name": string, "encryptedLabel": hex, "color"?: string, "encryptedCategory"?: hex }
+Body: {
+  "id": uuid,
+  "name": string,                 // 1..100, lowercase a-z, 0-9 and inner hyphens
+  "color"?: "#rrggbb",            // default "#6b7280"
+  "sealed": HubTier
+}
 Response: Tag
+Error: the write guard (§4.51)
 
 PATCH  /api/hubs/:hubId/tags/:tagId
 Permission: tags:manage
-Body: { "name"?: string, "encryptedLabel"?: hex, "color"?: string, "encryptedCategory"?: hex }
+Body: { "color"?: "#rrggbb", "sealed"?: HubTier }   // `name` is fixed at creation
 Response: Tag
+Error: 404, or the write guard (§4.51)
 
 DELETE /api/hubs/:hubId/tags/:tagId
 Permission: tags:manage
-Response: { "removedFromContacts": number }
-```
+Response: { "removedFromContacts": number }         // currently always 0
 
+Tag = {
+  "id": string, "hubId": string, "name": string, "color": string,
+  "sealed": StoredSealedTier, "createdBy": pubkey, "createdAt": string
+}
+```

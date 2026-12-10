@@ -31,11 +31,12 @@
  * a foreign key to `users` has no entry here, so adding a table with
  * `references(() => users.pubkey, …)` forces this decision in the same diff.
  */
-import { and, eq, isNull, type SQL } from 'drizzle-orm'
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
 import type { Database } from '../db'
 import { ERASED_ACTOR } from './audit'
 import {
+  conversations,
   devices,
   hubPendingMembers,
   inviteCodes,
@@ -210,6 +211,34 @@ export async function scrubErasedUserFromOtherRows(
   await tx.update(hubPendingMembers).set({ invitedBy: null }).where(eq(hubPendingMembers.invitedBy, userPubkey))
   // `added_by` is NOT NULL; the sentinel audit entries already use says "a removed account".
   await tx.update(teamMembers).set({ addedBy: ERASED_ACTOR }).where(eq(teamMembers.addedBy, userPubkey))
+
+  await releaseAssignedConversations(tx, userPubkey)
+}
+
+/**
+ * Release every conversation assigned to `userPubkey`: in one hub when they are
+ * removed from it, in every hub when they are erased.
+ *
+ * A claimed thread is sealed to its assignee's own user group (wire §2.7),
+ * whose epochs only the assignee's device may sign: left assigned, everything
+ * that arrives would stay readable with a key they hold. Released, its readers
+ * are the channel's responders and `admins` again, and an active one waits for
+ * a claim.
+ */
+export async function releaseAssignedConversations(
+  tx: Pick<Database, 'update'>,
+  userPubkey: string,
+  hubId?: string,
+): Promise<void> {
+  const theirs = eq(conversations.assignedTo, userPubkey)
+  await tx
+    .update(conversations)
+    .set({
+      assignedTo: null,
+      status: sql`CASE WHEN ${conversations.status} = 'active' THEN 'waiting' ELSE ${conversations.status} END`,
+      updatedAt: new Date(),
+    })
+    .where(hubId === undefined ? theirs : and(theirs, eq(conversations.hubId, hubId)))
 }
 
 /**

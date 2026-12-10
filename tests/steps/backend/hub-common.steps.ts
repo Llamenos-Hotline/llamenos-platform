@@ -64,8 +64,11 @@ Given('I am a hub admin', async ({ world }) => {
 
 Given('I am a hub admin for hub {string}', async ({ request, world }, hubName: string) => {
   const actor = getHubActor(world)
-  // Create a role with hub-admin-level permissions
+  const hubId = actor.hubMap.get(hubName)
+  if (!hubId) throw new Error(`no hub named ${hubName} in this scenario`)
+  // A hub role with hub-admin-level permissions: custom roles exist only in a hub (#2961)
   const role = await createRoleViaApi(request, {
+    hubId,
     permissions: [
       'telephony:manage-providers',
       'telephony:view-providers',
@@ -79,10 +82,7 @@ Given('I am a hub admin for hub {string}', async ({ request, world }, hubName: s
     roleIds: [],
   })
   // Add user as hub member with the role (hub-scoped, not global)
-  const hubId = actor.hubMap.get(hubName)
-  if (hubId) {
-    await addHubMemberViaApi(request, hubId, user.pubkey, [role.id])
-  }
+  await addHubMemberViaApi(request, hubId, user.pubkey, [role.id])
   actor.actorSeed = user.seedHex
   actor.isSuperAdmin = false
 })

@@ -80,26 +80,32 @@ Given('I am a provider setup volunteer', async ({ request, world }) => {
   setState(world, KEY, state)
 })
 
-Given('I am a volunteer with telephony:view-providers permission', async ({ request, world }) => {
+Given('I am a volunteer with telephony:view-providers permission', async ({ request, world, workerHub }) => {
+  // Custom roles exist only in a hub (#2961): the permission is held in the worker hub.
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: ['telephony:view-providers', 'telephony:view-numbers'],
   })
   const vol = await createUserViaApi(request, {
     name: uniqueName('ps-view-vol'),
     roleIds: [role.id],
+    hubId: workerHub,
   })
   const state = getPS(world)
   state.volunteerSeed = vol.seedHex
   setState(world, KEY, state)
 })
 
-Given('I am a volunteer with telephony:manage-providers permission', async ({ request, world }) => {
+Given('I am a volunteer with telephony:manage-providers permission', async ({ request, world, workerHub }) => {
+  // Custom roles exist only in a hub (#2961): this is a hub provider administrator.
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: ['telephony:manage-providers', 'telephony:view-providers'],
   })
   const vol = await createUserViaApi(request, {
     name: uniqueName('ps-manage-vol'),
     roleIds: [role.id],
+    hubId: workerHub,
   })
   const state = getPS(world)
   state.volunteerSeed = vol.seedHex
@@ -277,7 +283,7 @@ When('I GET the provider status for {string} under that hub', async ({ request, 
   const ps = getPS(world)
   const hubId = ps.hubId
   if (!hubId) throw new Error('No hub ID in state')
-  const { status, data } = await apiGet(request, `/hubs/${hubId}/provider-setup/status/${provider}`, ADMIN_SEED)
+  const { status, data } = await apiGet(request, `/hubs/${hubId}/provider-setup/status/${provider}`, ps.volunteerSeed ?? ADMIN_SEED)
   ps.lastStatus = status
   ps.lastData = data
   setState(world, KEY, ps)

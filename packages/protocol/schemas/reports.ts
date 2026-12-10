@@ -111,3 +111,83 @@ export const updateReportBodySchema = z.object({
   conversionStatus: conversionStatusEnum.optional(),
 })
 export type UpdateReportBody = z.input<typeof updateReportBodySchema>
+
+// --- Report assignee re-wrap (#1512, #2046; PROTOCOL.md §2.4.1) ---
+//
+// The client-mediated exchange that makes a format-1 report's existing
+// messages readable by its newly assigned reviewer. Report messages stay
+// format 1 until reports are ported; conversation threads are format 2 and are
+// never re-wrapped. The server never sees a content key or plaintext on this
+// path: a client that can already open a message unwraps its content key
+// locally and seals it to the assignee's device keys.
+
+/**
+ * One X25519 device key of the assignee, with what the re-wrap gate needs to
+ * decide whether history may be sealed to it (PROTOCOL.md §2.4.1 "Trust").
+ */
+export const assigneeRecipientSchema = z.object({
+  pubkey: pubkeySchema,
+  /** When the key last took its current value (ISO 8601). Not `registeredAt`. */
+  keySetAt: z.string(),
+  /**
+   * True when a device verification (SAS) by the key's owner or a hub admin
+   * covers the key as it stands now.
+   */
+  confirmed: z.boolean(),
+})
+
+export type AssigneeRecipient = z.infer<typeof assigneeRecipientSchema>
+
+/** One format-1 report message the current assignee cannot yet open. */
+export const assigneeEnvelopeGapSchema = z.object({
+  id: z.string(),
+  /** When the message was written (ISO 8601): the age the recipient keys are judged against. */
+  createdAt: z.string(),
+  /** The message's existing envelopes, so the re-wrapper can open its own. */
+  readerEnvelopes: z.array(recipientEnvelopeSchema),
+  /** The assignee's X25519 device keys this message has no envelope for. */
+  missingRecipients: z.array(pubkeySchema),
+})
+
+export type AssigneeEnvelopeGap = z.infer<typeof assigneeEnvelopeGapSchema>
+
+/**
+ * `GET /reports/:id/assignee-envelopes` — at most 200 gaps, oldest
+ * first. The re-wrapper posts envelopes and asks again until `messages` is
+ * empty.
+ */
+export const assigneeEnvelopeGapsResponseSchema = z.object({
+  assignedTo: pubkeySchema.nullable(),
+  /** Every X25519 device key of the assignee — the keys that may be sealed to, subject to the gate. */
+  recipients: z.array(assigneeRecipientSchema),
+  messages: z.array(assigneeEnvelopeGapSchema),
+})
+
+export type AssigneeEnvelopeGapsResponse = z.infer<typeof assigneeEnvelopeGapsResponseSchema>
+
+/** One client-sealed envelope addressed to one of the assignee's device keys. */
+export const assigneeEnvelopeEntrySchema = z.object({
+  messageId: z.string().min(1).max(64),
+  envelope: recipientEnvelopeSchema,
+})
+
+export type AssigneeEnvelopeEntry = z.infer<typeof assigneeEnvelopeEntrySchema>
+
+/**
+ * `POST /reports/:id/assignee-envelopes` — append-only, all-or-nothing.
+ * Every envelope must name a registered X25519 device key of the CURRENT
+ * assignee, and none may name a key set after its message was written unless
+ * that key is confirmed (the same rule the re-wrapping client applies).
+ */
+export const addAssigneeEnvelopesBodySchema = z.object({
+  envelopes: z.array(assigneeEnvelopeEntrySchema).min(1).max(1000),
+})
+
+export type AddAssigneeEnvelopesBody = z.infer<typeof addAssigneeEnvelopesBodySchema>
+
+export const addAssigneeEnvelopesResponseSchema = z.object({
+  /** Envelopes actually written; a recipient that already had one is skipped. */
+  added: z.number().int().nonnegative(),
+})
+
+export type AddAssigneeEnvelopesResponse = z.infer<typeof addAssigneeEnvelopesResponseSchema>

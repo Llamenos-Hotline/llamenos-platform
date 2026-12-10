@@ -87,7 +87,7 @@ async function setWindow(hubId: string, category: string, days: number) {
     .where(sql`${schema.retentionSettings.hubId} = ${hubId} AND ${schema.retentionSettings.category} = ${category}`)
 }
 
-/** A conversation with a message, a contact identifier and one file whose blobs are in `store`. */
+/** A conversation with a message, a contact identifier, a thread-key generation and one file whose blobs are in `store`. */
 async function seedConversation(store: ListableStore, hubId: string, lastActivity: Date) {
   const [conv] = await fresh.db.insert(schema.conversations).values({
     hubId, createdAt: lastActivity, lastMessageAt: lastActivity, messageCount: 1,
@@ -96,6 +96,7 @@ async function seedConversation(store: ListableStore, hubId: string, lastActivit
     conversationId: conv.id, direction: 'inbound', encryptedContent: 'ciphertext', createdAt: lastActivity,
   })
   await fresh.db.insert(schema.contactIdentifiers).values({ conversationId: conv.id, encryptedIdentifier: 'sealed-number' })
+  await fresh.db.insert(schema.threadKeyGenerations).values({ hubId, threadId: conv.id, gen: 1, pk: 'p', sealed: {} })
   const [file] = await fresh.db.insert(schema.files).values({
     hubId, ownerKind: 'conversation', conversationId: conv.id, uploadedBy: 'x', status: 'complete',
   }).returning()
@@ -138,7 +139,7 @@ describe('a new hub has a lifetime for every category (the stage-1 gate)', () =>
 })
 
 describe('the conversation skeleton goes together, blobs included', () => {
-  it('purges an expired conversation, its messages, identifier and files, and leaves no blob', async () => {
+  it('purges an expired conversation, its messages, identifier, thread keys and files, and leaves no blob', async () => {
     const hubId = await createHub()
     const store = new ListableStore()
     const { retention } = build(store)
@@ -152,7 +153,9 @@ describe('the conversation skeleton goes together, blobs included', () => {
     expect(await rowCount('messages', `conversation_id = '${old.convId}'`)).toBe(0)
     expect(await rowCount('contact_identifiers', `conversation_id = '${old.convId}'`)).toBe(0)
     expect(await rowCount('files', `id = '${old.fileId}'`)).toBe(0)
+    expect(await rowCount('thread_key_generations', `thread_id = '${old.convId}'`)).toBe(0)
     expect(await rowCount('conversations', `id = '${recent.convId}'`)).toBe(1)
+    expect(await rowCount('thread_key_generations', `thread_id = '${recent.convId}'`)).toBe(1)
     // Storage: the bucket listing holds nothing of the old file, and all of the recent one.
     expect(store.keysUnder(`files/${old.fileId}/`)).toEqual([])
     expect(store.keysUnder(`files/${recent.fileId}/`)).toHaveLength(4)
@@ -579,19 +582,23 @@ describe('purgeHub leaves what the hub shred leaves: nothing (#1620 gap 2)', () 
 })
 
 describe('an administrator deleting a user runs the erasure cascade (#1620 gap 3)', () => {
-  it('removes the hub-key wrap (which has no foreign key to users), the audit key and the row, and queues the revocation', async () => {
+  it('removes the group-epoch grants (which have no foreign key to users), the audit key and the row, and queues the revocation', async () => {
     const hubId = await createHub()
     const pubkey = crypto.randomUUID().replace(/-/g, '').padEnd(64, '0')
     await fresh.db.insert(schema.users).values({
       pubkey, hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
     } as never)
-    await fresh.db.insert(schema.hubKeys).values({ hubId, recipientPubkey: pubkey, enc: 'enc', ct: 'ct' })
+    await fresh.db.insert(schema.groupGrants).values({
+      hubId, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32), ownerUser: pubkey,
+      enc: 'enc', ct: 'ct', granterUser: pubkey, granterDevice: '22'.repeat(32), granterHeadSeq: 1,
+      granterHeadHash: '33'.repeat(32), granterUserHeadSeq: 1, granterUserHeadHash: '35'.repeat(32), sig: '44'.repeat(64),
+    })
 
     await fresh.erasure.executeErasure(pubkey, 'ab'.repeat(32), 'account deleted by an administrator', fresh.audit, 'delete')
 
     expect(await rowCount('users', `pubkey = '${pubkey}'`)).toBe(0)
-    // The bare `DELETE FROM users` left this behind: a wrap addressed to a pubkey with no row.
-    expect(await rowCount('hub_keys', `recipient_pubkey = '${pubkey}'`)).toBe(0)
+    // The bare `DELETE FROM users` left this behind: a grant addressed to a pubkey with no row.
+    expect(await rowCount('group_grants', `owner_user = '${pubkey}'`)).toBe(0)
     expect(await rowCount('envelope_revocation_jobs', `user_id = '${pubkey}' AND hub_id = '${hubId}'`)).toBe(1)
   })
 

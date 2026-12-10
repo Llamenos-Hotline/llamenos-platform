@@ -14,6 +14,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
 import * as schema from '../../db/schema'
+import { GroupKeysService } from '../../services/group-keys'
 
 // Same rationale as the execute suite: vitest cannot load the native FFI.
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
@@ -86,17 +87,17 @@ async function seedUser(hubIds: string[]): Promise<{ pubkey: string }> {
   return u
 }
 
-async function seedHubKey(hubId: string): Promise<void> {
+/** A group-epoch grant: a hub's format-2 key material (#2961). */
+async function seedGrant(hubId: string): Promise<void> {
   const recipient = reader()
-  await fresh.db.insert(schema.hubKeys).values({
-    hubId,
-    recipientPubkey: recipient.pubkey,
-    enc: 'enc',
-    ct: 'ct',
+  await fresh.db.insert(schema.groupGrants).values({
+    hubId, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32), ownerUser: recipient.pubkey,
+    enc: 'enc', ct: 'ct', granterUser: recipient.pubkey, granterDevice: '22'.repeat(32), granterHeadSeq: 1,
+    granterHeadHash: '33'.repeat(32), granterUserHeadSeq: 1, granterUserHeadHash: '35'.repeat(32), sig: '44'.repeat(64),
   })
 }
 
-/** A K-of-N recovery group with real share rows — the hub-key reconstruction path. */
+/** A K-of-N recovery group with real share rows — the hub recovery-secret reconstruction path. */
 async function seedRecoveryGroup(
   hubId: string,
   opts: { threshold: number; totalShares: number },
@@ -126,17 +127,17 @@ describe('hub isolation', () => {
     const hubB = await createHub()
     const noteA = await seedReadableNote(fresh.db, hubA, user, 'hub A note')
     const noteB = await seedReadableNote(fresh.db, hubB, user, 'hub B note')
-    await seedHubKey(hubA)
-    await seedHubKey(hubB)
+    await seedGrant(hubA)
+    await seedGrant(hubB)
 
     const seeded = await seedUser([hubA, hubB])
     const pukBefore = await fresh.db.select().from(schema.pukEnvelopes)
     const rolesBefore = await fresh.db.select().from(schema.userRoleEnvelopes)
     const auditKeysBefore = await fresh.db.select().from(schema.auditUserKeys)
-    const hubKeysBBefore = await fresh.db
+    const grantsBBefore = await fresh.db
       .select()
-      .from(schema.hubKeys)
-      .where(eq(schema.hubKeys.hubId, hubB))
+      .from(schema.groupGrants)
+      .where(eq(schema.groupGrants.hubId, hubB))
 
     await fresh.shred.execute(hubA, EXECUTOR, fresh.audit, fresh.providerMedia)
 
@@ -148,8 +149,8 @@ describe('hub isolation', () => {
     expect(await fresh.db.select().from(schema.userRoleEnvelopes)).toEqual(rolesBefore)
     expect(await fresh.db.select().from(schema.auditUserKeys)).toEqual(auditKeysBefore)
     expect(
-      await fresh.db.select().from(schema.hubKeys).where(eq(schema.hubKeys.hubId, hubB)),
-    ).toEqual(hubKeysBBefore)
+      await fresh.db.select().from(schema.groupGrants).where(eq(schema.groupGrants.hubId, hubB)),
+    ).toEqual(grantsBBefore)
 
     // The seeded user still exists, keeps hub B, and lost only hub A.
     const [u] = await fresh.db
@@ -159,18 +160,18 @@ describe('hub isolation', () => {
     expect(u, 'shred must never delete a user').toBeDefined()
     expect((u!.hubRoles as { hubId: string }[]).map(r => r.hubId)).toEqual([hubB])
 
-    // Hub A's note is unreadable and its hub key is gone.
+    // Hub A's note is unreadable and its group grants are gone.
     const [gone] = await fresh.db
       .select()
       .from(schema.notes)
       .where(eq(schema.notes.id, noteA.note.id))
     expect(gone!.authorEnvelope).toBeNull()
     expect(
-      await fresh.db.select().from(schema.hubKeys).where(eq(schema.hubKeys.hubId, hubA)),
+      await fresh.db.select().from(schema.groupGrants).where(eq(schema.groupGrants.hubId, hubA)),
     ).toEqual([])
   })
 
-  it('destroys the recovery shares that could reconstruct the hub key', async () => {
+  it('destroys the recovery shares that could reconstruct the hub recovery secret', async () => {
     const hubId = await createHub()
     await seedRecoveryGroup(hubId, { threshold: 3, totalShares: 5 })
     await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
@@ -179,7 +180,7 @@ describe('hub isolation', () => {
         .select()
         .from(schema.hubRecoveryGroupShares)
         .where(eq(schema.hubRecoveryGroupShares.hubId, hubId)),
-      'a threshold of these reconstructs the hub key — destroying hub_keys without them is not a shred',
+      'a threshold of these reconstructs the hub recovery secret — destroying the grants without them is not a shred',
     ).toEqual([])
     expect(
       await fresh.db
@@ -189,26 +190,22 @@ describe('hub isolation', () => {
     ).toEqual([])
   })
 
-  it('cannot be undone by replaying a cached hub-key envelope write', async () => {
+  it('cannot be undone by replaying a cached grant write', async () => {
     const hubId = await createHub()
-    await seedHubKey(hubId)
-    const { generation } = await fresh.hubKeys.getHubKeyEnvelopes(hubId)
-    const cached = await fresh.db
-      .select()
-      .from(schema.hubKeys)
-      .where(eq(schema.hubKeys.hubId, hubId))
+    await seedGrant(hubId)
+    const cached = await new GroupKeysService(fresh.db).grantIndex(hubId)
+    expect(cached).toHaveLength(1)
 
     await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
 
+    // A shredded hub refuses every grant, header and generation before it
+    // looks at what is offered, so nothing can be re-granted against it.
     await expect(
-      fresh.hubKeys.setHubKeyEnvelopes(hubId, {
-        expectedGeneration: generation,
-        envelopes: cached.map((r) => ({ pubkey: r.recipientPubkey, enc: r.enc, ct: r.ct })),
-      }),
-      'a replayed envelope write resurrected the shredded key',
-    ).rejects.toThrow(/shredded|generation/)
+      new GroupKeysService(fresh.db).chainInput(fresh.db, hubId),
+      'a shredded hub still accepted key material',
+    ).rejects.toThrow(/shredded/)
     expect(
-      await fresh.db.select().from(schema.hubKeys).where(eq(schema.hubKeys.hubId, hubId)),
+      await fresh.db.select().from(schema.groupGrants).where(eq(schema.groupGrants.hubId, hubId)),
     ).toEqual([])
   })
 })

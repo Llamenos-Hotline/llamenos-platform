@@ -182,41 +182,12 @@ private func ffiMobileRecoveryGroupGenerateKeypair() -> RecoveryGroupKeypair {
     mobileRecoveryGroupGenerateKeypair()
 }
 
-// V3 Draft encryption (hub-key-based, secrets stay in Rust)
-private func ffiMobileEncryptDraft(plaintext: String, hubId: String) throws -> String {
-    try mobileEncryptDraft(plaintext: plaintext, hubId: hubId)
-}
-
-private func ffiMobileDecryptDraft(packedHex: String, hubId: String) throws -> String {
-    try mobileDecryptDraft(packedHex: packedHex, hubId: hubId)
-}
-
 // V3 Ed25519 signing (stateful — uses device signing key)
 private func ffiMobileSign(messageHex: String) throws -> String {
     try mobileSign(messageHex: messageHex)
 }
 
-// Hub key + server event key management (keys stored in Rust, never in Swift)
-private func ffiMobileSetHubKey(hubId: String, keyHex: String) throws {
-    try mobileSetHubKey(hubId: hubId, keyHex: keyHex)
-}
-
-private func ffiMobileHasHubKey(hubId: String) -> Bool {
-    mobileHasHubKey(hubId: hubId)
-}
-
-private func ffiMobileClearHubKeys() {
-    mobileClearHubKeys()
-}
-
-private func ffiMobileEncryptHubField(plaintext: String, hubId: String, label: String) throws -> String {
-    try mobileEncryptHubField(plaintext: plaintext, hubId: hubId, label: label)
-}
-
-private func ffiMobileDecryptHubField(packedHex: String, hubId: String, label: String) throws -> String {
-    try mobileDecryptHubField(packedHex: packedHex, hubId: hubId, label: label)
-}
-
+// Server event key management (keys stored in Rust, never in Swift)
 private func ffiMobileSetServerEventKeys(keys: [ServerEventKey]) throws {
     try mobileSetServerEventKeys(keys: keys)
 }
@@ -249,7 +220,7 @@ enum CryptoServiceError: LocalizedError, Equatable {
 
 /// Central cryptographic service using the v3 device key model.
 ///
-/// Device secrets, hub keys, and server event keys are held exclusively in Rust memory.
+/// Device secrets, group-epoch and thread keys, and server event keys are held exclusively in Rust memory.
 /// The Swift layer only sees public keys and operation results — secrets NEVER leave Rust.
 @Observable
 final class CryptoService: @unchecked Sendable {
@@ -340,7 +311,7 @@ final class CryptoService: @unchecked Sendable {
     /// Public keys are retained for locked-state UI display ("Locked as ...").
     func lock() {
         ffiMobileLock()
-        // mobile_lock() already clears hub keys and server event keys in Rust
+        // mobile_lock() clears server event keys and the format-2 keyring in Rust
     }
 
     // MARK: - Auth Token (Ed25519)
@@ -648,44 +619,35 @@ final class CryptoService: @unchecked Sendable {
     }
     #endif
 
-    // MARK: - Hub Key Management (keys stored in Rust, never in Swift)
+    // MARK: - Format-2 group keys (#2961; wire spec §2.7–§2.9)
 
-    /// Returns true if a key for the given hub is stored in Rust.
-    func hasHubKey(hubId: String) -> Bool {
-        ffiMobileHasHubKey(hubId: hubId)
+    /// One format-2 operation on this device's keyring in Rust (`group_keys::call`),
+    /// JSON in and JSON out — the same entry point as desktop's `v2_call` and
+    /// Android's `mobileV2`. Epoch and thread secrets stay in Rust; a refusal is a
+    /// `CryptoError` whose message starts with its closed rejection code. The
+    /// keyring's user is this device's user (its user chain's genesis key).
+    func v2Call(_ request: [String: Any]) throws -> Data {
+        guard isUnlocked, let user = signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        return Data(try mobileV2(user: user, requestJson: json).utf8)
     }
 
-    /// Unwrap a hub key envelope using HPKE and store in Rust CryptoState.
-    /// Hub key never enters Swift memory — goes directly from HPKE open to Rust storage.
-    ///
-    /// The hub-key shape fixes the label and AAD in Rust — the same call Android
-    /// makes (`mobile_load_hub_key`) — and the key goes straight to Rust state.
-    func loadHubKey(hubId: String, envelope: HubKeyEnvelopeResponse) throws {
-        guard !hasHubKey(hubId: hubId) else { return }
+    /// Seal one tier of a document (`sealTier`): `request` is `{doc, tier,
+    /// groups, threads}` and `plaintext` the record content, which crosses into
+    /// Rust as bytes — never as hex inside the JSON (#3247). Answers the sealed
+    /// tier's JSON.
+    func v2SealTier(_ request: [String: Any], plaintext: Data) throws -> Data {
         guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
-        try mobileLoadHubKey(hubId: hubId, enc: envelope.envelope.enc, ct: envelope.envelope.ct)
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        return Data(try mobileV2SealTier(requestJson: json, plaintext: plaintext).utf8)
     }
 
-    /// Evict all hub keys from Rust memory. Called on lock and logout.
-    func clearHubKeys() {
-        ffiMobileClearHubKeys()
-    }
-
-    // MARK: - Hub Field Encryption
-
-    /// Seal a small hub-scoped field (tag label, tag category) under the hub key
-    /// held in Rust. `label` is the domain-separation constant bound as AAD
-    /// (e.g. `CryptoLabels.LABEL_TAG_ENCRYPT`); Rust refuses an unregistered one.
-    /// Returns `hex(nonce_12 || ciphertext || tag_16)` — the desktop wire format.
-    func encryptHubField(plaintext: String, hubId: String, label: String) throws -> String {
-        try ffiMobileEncryptHubField(plaintext: plaintext, hubId: hubId, label: label)
-    }
-
-    /// Open a hub-scoped field. Returns nil on any failure (no key for the hub,
-    /// wrong key or label, corrupted data) — matching desktop's `decryptHubField`,
-    /// so callers fall back to the raw stored value.
-    func decryptHubField(ciphertextHex: String, hubId: String, label: String) -> String? {
-        try? ffiMobileDecryptHubField(packedHex: ciphertextHex, hubId: hubId, label: label)
+    /// Open one tier of a document (`openTier`): `request` is `{format, doc,
+    /// tier, blob, headers}`; the record content comes back as bytes (#3247).
+    func v2OpenTier(_ request: [String: Any]) throws -> Data {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        return try mobileV2OpenTier(requestJson: json)
     }
 
     // MARK: - Relay events (spec D9, #2999)
@@ -890,22 +852,6 @@ final class CryptoService: @unchecked Sendable {
         return data
     }
 
-    // MARK: - Draft Encryption (hub-key-based)
-
-    /// Encrypt a draft note using the hub key stored in Rust.
-    /// The hub key never leaves Rust memory.
-    func encryptDraft(plaintext: String, hubId: String) throws -> String {
-        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
-        return try ffiMobileEncryptDraft(plaintext: plaintext, hubId: hubId)
-    }
-
-    /// Decrypt a draft note using the hub key stored in Rust.
-    /// The hub key never leaves Rust memory.
-    func decryptDraft(packedHex: String, hubId: String) throws -> String {
-        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
-        return try ffiMobileDecryptDraft(packedHex: packedHex, hubId: hubId)
-    }
-
     // MARK: - Hex Utility
 
     private func sha256Hex(_ data: Data) -> String {
@@ -928,11 +874,8 @@ final class CryptoService: @unchecked Sendable {
     // MARK: - Test Support
 
     #if DEBUG
-    /// Store a hub key directly in Rust for testing (bypasses FFI envelope decryption).
-    func storeHubKeyForTesting(hubId: String, keyHex: String) {
-        try? ffiMobileSetHubKey(hubId: hubId, keyHex: keyHex)
-    }
-
+    /// Generate a throwaway admin-test device identity in Rust, protected by `XCTEST_MOCK_PIN`
+    /// (or the default test PIN), so a UI test launch holds a real device key.
     func setMockIdentity() {
         let pin = ProcessInfo.processInfo.environment["XCTEST_MOCK_PIN"] ?? "12345678"
         let deviceId = "xctest-device-\(UUID().uuidString)"

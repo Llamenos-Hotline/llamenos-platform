@@ -685,8 +685,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_clear_ephemeral_key(
     ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_clear_hub_keys(
-    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_clear_server_event_keys(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_clear_wake_key(
@@ -705,19 +703,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_decrypt_call_metadata(
     ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_decrypt_draft(
-    ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_decrypt_hub_field(
-    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_decrypt_message(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_ecdh_complete(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_ed25519_verify(
-    ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_encrypt_draft(
-    ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_encrypt_hub_field(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_encrypt_message(
     ): Short
@@ -732,8 +722,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_llamenos_core_checksum_func_mobile_generate_wake_key(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_get_device_state(
-    ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_has_hub_key(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_has_wake_key(
     ): Short
@@ -752,8 +740,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_llamenos_core_checksum_func_mobile_is_unlocked(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_is_valid_pin(
-    ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_load_hub_key(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_load_wake_key(
     ): Short
@@ -793,8 +779,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_seal_shift_field(
     ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_set_hub_key(
-    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_set_server_event_keys(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_shape_open(
@@ -816,6 +800,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_llamenos_core_checksum_func_mobile_unlock(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_user_init_payload(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_v2(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_v2_open_tier(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_verify_auth_token(
     ): Short
@@ -884,8 +874,6 @@ external fun uniffi_llamenos_core_fn_func_mobile_build_auth_message(`pubkeyHex`:
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_clear_ephemeral_key(uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
-external fun uniffi_llamenos_core_fn_func_mobile_clear_hub_keys(uniffi_out_err: UniffiRustCallStatus, 
-): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_clear_server_event_keys(uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_clear_wake_key(uniffi_out_err: UniffiRustCallStatus, 
@@ -904,20 +892,12 @@ external fun uniffi_llamenos_core_fn_func_mobile_create_backup(`pin`: RustBuffer
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_decrypt_call_metadata(`encryptedContent`: RustBuffer.ByValue,`envelopes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_decrypt_draft(`packedHex`: RustBuffer.ByValue,`hubId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_decrypt_hub_field(`packedHex`: RustBuffer.ByValue,`hubId`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_decrypt_message(`encryptedContent`: RustBuffer.ByValue,`envelopes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_ecdh_complete(`theirPubkeyHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_ed25519_verify(`messageHex`: RustBuffer.ByValue,`signatureHex`: RustBuffer.ByValue,`pubkeyHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
-external fun uniffi_llamenos_core_fn_func_mobile_encrypt_draft(`plaintext`: RustBuffer.ByValue,`hubId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_encrypt_hub_field(`plaintext`: RustBuffer.ByValue,`hubId`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_encrypt_message(`plaintext`: RustBuffer.ByValue,`readerPubkeys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_export_wake_key_hex(uniffi_out_err: UniffiRustCallStatus, 
@@ -932,8 +912,6 @@ external fun uniffi_llamenos_core_fn_func_mobile_generate_wake_key(uniffi_out_er
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_get_device_state(uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_has_hub_key(`hubId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Byte
 external fun uniffi_llamenos_core_fn_func_mobile_has_wake_key(uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 external fun uniffi_llamenos_core_fn_func_mobile_hub_chain(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -952,8 +930,6 @@ external fun uniffi_llamenos_core_fn_func_mobile_is_unlocked(uniffi_out_err: Uni
 ): Byte
 external fun uniffi_llamenos_core_fn_func_mobile_is_valid_pin(`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
-external fun uniffi_llamenos_core_fn_func_mobile_load_hub_key(`hubId`: RustBuffer.ByValue,`enc`: RustBuffer.ByValue,`ct`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_load_wake_key(`secretHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_lock(uniffi_out_err: UniffiRustCallStatus, 
@@ -992,8 +968,6 @@ external fun uniffi_llamenos_core_fn_func_mobile_seal_case(`purpose`: RustBuffer
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_seal_shift_field(`purpose`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,`readerPubkeys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_set_hub_key(`hubId`: RustBuffer.ByValue,`keyHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_set_server_event_keys(`keys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_shape_open(`shape`: RustBuffer.ByValue,`aadFields`: RustBuffer.ByValue,`envelope`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1015,6 +989,12 @@ external fun uniffi_llamenos_core_fn_func_mobile_sign(`messageHex`: RustBuffer.B
 external fun uniffi_llamenos_core_fn_func_mobile_unlock(`data`: RustBuffer.ByValue,`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_user_init_payload(uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_v2(`user`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_v2_open_tier(`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_v2_seal_tier(`requestJson`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_verify_auth_token(`token`: RustBuffer.ByValue,`method`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -1214,9 +1194,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_clear_ephemeral_key() != 9718.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_clear_hub_keys() != 49932.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_clear_server_event_keys() != 4711.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1244,12 +1221,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_decrypt_call_metadata() != 6684.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_decrypt_draft() != 61700.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_decrypt_hub_field() != 13981.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_decrypt_message() != 49000.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1257,12 +1228,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_ed25519_verify() != 35261.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_encrypt_draft() != 30232.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_encrypt_hub_field() != 34062.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_encrypt_message() != 47681.toShort()) {
@@ -1284,9 +1249,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_get_device_state() != 13863.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_has_hub_key() != 39831.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_has_wake_key() != 11945.toShort()) {
@@ -1314,9 +1276,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_is_valid_pin() != 59853.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_load_hub_key() != 59873.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_load_wake_key() != 41647.toShort()) {
@@ -1376,9 +1335,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_seal_shift_field() != 23967.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_set_hub_key() != 25956.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_set_server_event_keys() != 43749.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1410,6 +1366,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2() != 38450.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 43843.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 54446.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646.toShort()) {
@@ -3189,6 +3154,14 @@ sealed class CryptoException(message: String): kotlin.Exception(message) {
         class BackupMissingXwingSeed(message: String) : CryptoException(message)
         
     /**
+     * A format-2 object (sealed document, header, grant, index key, thread key)
+     * refused by one of its closed rules (wire spec §2, §6.2): `format_mismatch`,
+     * `unknown_format`, `grant_pk_mismatch`, `thread_unsigned_seal`, …; see
+     * [`crate::sealed`], [`crate::grants`], [`crate::thread_key`].
+     */
+        class V2Rejected(message: String) : CryptoException(message)
+        
+    /**
      * The hub has no admin reader to seal to. See [`crate::readers`].
      */
         class NoAdminReader(message: String) : CryptoException(message)
@@ -3231,7 +3204,8 @@ public object FfiConverterTypeCryptoError : FfiConverterRustBuffer<CryptoExcepti
             23 -> CryptoException.SigchainRejected(FfiConverterString.read(buf))
             24 -> CryptoException.HubChainRejected(FfiConverterString.read(buf))
             25 -> CryptoException.BackupMissingXwingSeed(FfiConverterString.read(buf))
-            26 -> CryptoException.NoAdminReader(FfiConverterString.read(buf))
+            26 -> CryptoException.V2Rejected(FfiConverterString.read(buf))
+            27 -> CryptoException.NoAdminReader(FfiConverterString.read(buf))
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
         
@@ -3343,8 +3317,12 @@ public object FfiConverterTypeCryptoError : FfiConverterRustBuffer<CryptoExcepti
                 buf.putInt(25)
                 Unit
             }
-            is CryptoException.NoAdminReader -> {
+            is CryptoException.V2Rejected -> {
                 buf.putInt(26)
+                Unit
+            }
+            is CryptoException.NoAdminReader -> {
+                buf.putInt(27)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -4123,18 +4101,6 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
-         * Clear all hub keys from Rust memory.
-         */ fun `mobileClearHubKeys`()
-        = 
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_clear_hub_keys(
-    
-        _status)
-}
-    
-    
-
-        /**
          * Clear the relay-event keys from Rust memory.
          */ fun `mobileClearServerEventKeys`()
         = 
@@ -4272,36 +4238,6 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
-         * Decrypt a draft using the stored hub key for the given hub.
-         * The hub key is looked up from MOBILE_STATE and passed to `decrypt_draft`.
-         */
-    @Throws(CryptoException::class) fun `mobileDecryptDraft`(`packedHex`: kotlin.String, `hubId`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(CryptoException) { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_decrypt_draft(
-    
-        FfiConverterString.lower(`packedHex`),FfiConverterString.lower(`hubId`),_status)
-}
-    )
-    }
-    
-
-        /**
-         * Open a field sealed by `mobile_encrypt_hub_field` (or the desktop
-         * `encrypt_hub_field`) under the stored hub key.
-         */
-    @Throws(CryptoException::class) fun `mobileDecryptHubField`(`packedHex`: kotlin.String, `hubId`: kotlin.String, `label`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(CryptoException) { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_decrypt_hub_field(
-    
-        FfiConverterString.lower(`packedHex`),FfiConverterString.lower(`hubId`),FfiConverterString.lower(`label`),_status)
-}
-    )
-    }
-    
-
-        /**
          * Decrypt a conversation message (`LABEL_MESSAGE`) as this device, whether a
          * client or the server sealed it. Takes all of the message's reader envelopes.
          */
@@ -4341,37 +4277,6 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_ed25519_verify(
     
         FfiConverterString.lower(`messageHex`),FfiConverterString.lower(`signatureHex`),FfiConverterString.lower(`pubkeyHex`),_status)
-}
-    )
-    }
-    
-
-        /**
-         * Encrypt a draft using the stored hub key for the given hub.
-         * The hub key is looked up from MOBILE_STATE and passed to `encrypt_draft`.
-         */
-    @Throws(CryptoException::class) fun `mobileEncryptDraft`(`plaintext`: kotlin.String, `hubId`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(CryptoException) { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_encrypt_draft(
-    
-        FfiConverterString.lower(`plaintext`),FfiConverterString.lower(`hubId`),_status)
-}
-    )
-    }
-    
-
-        /**
-         * Seal a small hub-scoped field (tag label, tag category, team name) under the
-         * stored hub key. `label` is bound as AAD and must be a registered
-         * domain-separation label. The hub key never leaves Rust.
-         */
-    @Throws(CryptoException::class) fun `mobileEncryptHubField`(`plaintext`: kotlin.String, `hubId`: kotlin.String, `label`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(CryptoException) { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_encrypt_hub_field(
-    
-        FfiConverterString.lower(`plaintext`),FfiConverterString.lower(`hubId`),FfiConverterString.lower(`label`),_status)
 }
     )
     }
@@ -4487,19 +4392,6 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_get_device_state(
     
         _status)
-}
-    )
-    }
-    
-
-        /**
-         * Check if a hub key is stored.
-         */ fun `mobileHasHubKey`(`hubId`: kotlin.String): kotlin.Boolean {
-            return FfiConverterBoolean.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_has_hub_key(
-    
-        FfiConverterString.lower(`hubId`),_status)
 }
     )
     }
@@ -4652,25 +4544,6 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 }
     )
     }
-    
-
-        /**
-         * Unwrap a hub key from the server's stored wrap and hold it in state, per hub.
-         *
-         * `enc` and `ct` are the wrap exactly as `GET /api/hubs/:hubId/key` returns it:
-         * lowercase **hex**, the one wire encoding (spec D2; base64url and uppercase are
-         * refused as `invalid_format`, never normalised). The label and AAD are the
-         * hub-key shape's, fixed by the crate (spec D1) — the same shape the desktop
-         * loader opens — so no client names a protocol constant.
-         */
-    @Throws(CryptoException::class) fun `mobileLoadHubKey`(`hubId`: kotlin.String, `enc`: kotlin.String, `ct`: kotlin.String)
-        = 
-    uniffiRustCallWithError(CryptoException) { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_load_hub_key(
-    
-        FfiConverterString.lower(`hubId`),FfiConverterString.lower(`enc`),FfiConverterString.lower(`ct`),_status)
-}
-    
     
 
         /**
@@ -4979,19 +4852,6 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
-         * Store a hub symmetric key in Rust memory (never exposed to Swift/Kotlin).
-         */
-    @Throws(CryptoException::class) fun `mobileSetHubKey`(`hubId`: kotlin.String, `keyHex`: kotlin.String)
-        = 
-    uniffiRustCallWithError(CryptoException) { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_set_hub_key(
-    
-        FfiConverterString.lower(`hubId`),FfiConverterString.lower(`keyHex`),_status)
-}
-    
-    
-
-        /**
          * Replace the relay-event keys held in Rust with the server's list (one entry per
          * hub the user belongs to and epoch it hands out, `GET /api/auth/me`). The keys
          * never come back out (#2999).
@@ -5152,6 +5012,62 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_user_init_payload(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * One format-2 operation on this device's keyring (`group_keys::call`), JSON
+         * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
+         * "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+         * "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
+         * and opening a tier carry record content, so they are their own calls
+         * taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).
+         * `user` is this device's user (its user chain's genesis key). Epoch and thread
+         * secrets stay in Rust; a refusal is a `CryptoError` whose message starts with
+         * its closed rejection code.
+         */
+    @Throws(CryptoException::class) fun `mobileV2`(`user`: kotlin.String, `requestJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_v2(
+    
+        FfiConverterString.lower(`user`),FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Open one tier of a document with this device's keyring (`openTier`):
+         * `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+         * record content as bytes (#3247). A thread-key tier is refused
+         * (`thread_key_not_host_readable`).
+         */
+    @Throws(CryptoException::class) fun `mobileV2OpenTier`(`requestJson`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_v2_open_tier(
+    
+        FfiConverterString.lower(`requestJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Seal one tier of a document with this device's keyring (`sealTier`):
+         * `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
+         * content, as bytes — never hex inside the JSON (#3247). Zeroized here once
+         * sealed. Returns the sealed tier as JSON.
+         */
+    @Throws(CryptoException::class) fun `mobileV2SealTier`(`requestJson`: kotlin.String, `plaintext`: kotlin.ByteArray): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_v2_seal_tier(
+    
+        FfiConverterString.lower(`requestJson`),FfiConverterByteArray.lower(`plaintext`),_status)
 }
     )
     }

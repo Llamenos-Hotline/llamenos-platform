@@ -157,7 +157,8 @@ struct ConversationsView: View {
             apiService: appState.apiService,
             cryptoService: appState.cryptoService,
             webSocketService: appState.webSocketService,
-            hubContext: hubContext
+            hubContext: hubContext,
+            threadKeys: appState.threadKeysService
         )
         viewModelBox.value = vm
         return vm

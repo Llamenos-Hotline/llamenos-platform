@@ -25,9 +25,9 @@ Every file below is part of the normative specification.
 | 1 | [authentication.md](authentication.md) | Signature auth, session tokens, WebAuthn |
 | 2, 2.1–2.2 | [crypto/labels-and-envelopes.md](crypto/labels-and-envelopes.md) | Domain-separation constants, label registry, HPKE envelopes |
 | 2.3–2.4 | [crypto/notes-and-messages.md](crypto/notes-and-messages.md) | Per-note and per-message encryption |
-| 2.4.1–2.4.2 | [crypto/reader-sets-and-rewrap.md](crypto/reader-sets-and-rewrap.md) | Client-mediated assignee re-wrap, hub reader sets |
+| 2.4.1–2.4.2 | [crypto/reader-sets-and-rewrap.md](crypto/reader-sets-and-rewrap.md) | Client-mediated assignee re-wrap (format-1 reports), hub reader sets |
 | 2.5–2.6 | [crypto/call-records-and-key-storage.md](crypto/call-records-and-key-storage.md) | Call record metadata, PIN-encrypted key storage |
-| 2.7–2.9 | [crypto/hub-keys-and-ws-encryption.md](crypto/hub-keys-and-ws-encryption.md) | Hub key management and rotation, WebSocket event encryption, server keypair |
+| 2.7–2.9 | [crypto/hub-keys-and-ws-encryption.md](crypto/hub-keys-and-ws-encryption.md) | Group keys, grants, headers, thread keys and rotation (format 2), WebSocket event encryption, server keypair |
 | 2.10–2.12 | [crypto/hmac-and-device-keys.md](crypto/hmac-and-device-keys.md) | HMAC operations, per-device key storage, audit log hash chain |
 | 2.13–2.17 | [crypto/transcripts-drafts-exports-uploads.md](crypto/transcripts-drafts-exports-uploads.md) | Legacy V1 note decryption, transcription, drafts, exports, encrypted file uploads |
 | 2.18–2.20 | [crypto/case-records-and-availability.md](crypto/case-records-and-availability.md) | Case record and comment encryption, availability reasons and shift override notes, hub ban reasons |

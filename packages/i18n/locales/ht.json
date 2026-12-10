@@ -2903,6 +2903,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Rekiperasyon",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4959,5 +4960,28 @@
       "not-a-simulated-call": "Sa a se pa yon apèl simile.",
       "unknown-hub": "Hub sa a pa egziste."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Yo refize yon kle pou sant sa a ({{count}})",
+      "grantRefusedBody": "Aparèy sa a pa t aksepte yon kle yo te ba li, paske kle a pa t pase yon verifikasyon ({{codes}}). Yon administratè ta dwe gade sa: sèvè a ka te ofri yon kle dosye sant lan pa siyen."
+    },
+    "waiting": {
+      "title": "N ap tann yon administratè fini konfigirasyon an",
+      "body": "Aparèy yon administratè poko bay aparèy sa a kle sant sa a. Jiskaske li fè sa, ou pa ka li sa ki chifre isit la."
+    },
+    "admin": {
+      "unreachable": "Manm k ap tann yon administratè fini konfigirasyon an: {{count}}. Yo bezwen konekte sou yon aparèy ki sipòte chifreman aktyèl la.",
+      "escrowRotated": "Vèsyon kle ke kle depo aktyèl la pa kouvri: {{count}}. Yo te fèt ak yon kle depo ki te chanje oswa retire apre sa.",
+      "refused": "Kle ki pa t ka pataje: {{count}} ({{codes}}). Lòt yo te pataje.",
+      "rotationPending": "Wotasyon kle an atant pou {{count}} gwoup: yon moun ki te kite, oswa yon kle sekès yo ranplase, ka toujou li yo jiskaske yo chanje kle yo.",
+      "grantsPending": "Nouvo kle pou {{count}} gwoup poko pataje: aparèy sa a kenbe yo an sekirite epi l ap eseye distribye yo ankò.",
+      "erasureRevoked": "Aparèy sa a retire {{count}} manm paske sèvè a di yo te efase oswa dezaktive: {{members}}. Si youn nan yo pa t konsa, ba li aksè ankò.",
+      "rewrapPending": "Re-anvlòp an atant pou {{count}} eleman: y ap pase sou kle aktyèl yo pwochen fwa aparèy yon administratè mache.",
+      "rekeying": "N ap chanje kle yo apre yo retire {{count}} manm: voye bay gwoup yo te ka li yo kanpe jiskaske sa fini.",
+      "rekeyFailedTitle": "Chanjman kle apre yon retrè pa fini ({{count}})",
+      "rekeyFailedBody": "Retire {{member}}: {{error}}. Pa gen anyen nouvo ki voye bay gwoup li te ka li yo jiskaske kle yo chanje; aparèy sa a ap eseye ankò otomatikman."
+    },
+    "rekeyingRefusal": "Hub sa a ap chanje kle li apre yo retire yon manm. Anyen pa t voye: eseye ankò nan yon ti moman."
   }
 }

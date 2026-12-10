@@ -13,6 +13,12 @@
  *  - `POST /test-create-hub`, the declarative `POST /test-seed` members and
  *    `seedSampleDataset` all end with hubs whose chain lists their members;
  *  - `POST /test-add-hub-member` is gone.
+ *  - `ensureReaderGroups` grants a device that joins after the hub's reader
+ *    groups exist (#2961): a mobile app's own device, enrolled after a scenario
+ *    hub's groups were created.
+ *  - `POST /test-simulate/hub-value` seals a hub-vocabulary value to the
+ *    `members` group that an enrolled app device opens, and opens what such a
+ *    device sealed (the iOS UI tests' tag scenarios, #2961).
  *
  * MUST run under `bun test` (bun:ffi, bun-jsonb):
  *   bun run test:worker:integration-bun -- dev-fixtures
@@ -21,8 +27,13 @@
 import { afterAll, describe, expect, it } from 'bun:test'
 import { eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { ed25519 } from '@noble/curves/ed25519.js'
+import { ed25519, x25519 } from '@noble/curves/ed25519.js'
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import { v2ServerCallJson } from '@llamenos/crypto/ffi'
+import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, MEMBERS_GROUP, respondersGroup, type HubTier } from '@protocol/schemas/sealed'
+import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { hubs, sigchainLinks, users } from '../../db/schema'
@@ -160,6 +171,97 @@ describe('DevFixtureService', () => {
   })
 })
 
+/** A user with one device on its chain whose X-Wing key the test holds: an app's own device. */
+async function makeDevice(name: string) {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  await db.insert(users).values({ pubkey })
+  createdUsers.push(pubkey)
+  const payloadJson = userInitPayloadMock(
+    signingSeed, `${name}-dev`, bytesToHex(x25519.getPublicKey(encryptionSeed)), bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
+  )
+  const timestamp = new Date().toISOString()
+  const link = createSigchainLinkMock(signingSeed, crypto.randomUUID(), `${name}-dev`, 1, null, timestamp, payloadJson)
+  await db.transaction(tx => appendValidatedSigchainLink(tx, pubkey, {
+    seqNo: 1, linkType: 'genesis', payload: JSON.parse(payloadJson), signature: link.signature, prevHash: null,
+    hash: link.entryHash, signerDeviceId: link.signerDeviceId, signerPubkey: link.signerPubkey, timestamp,
+  }))
+  let snapshot: unknown = { hubs: [] }
+  const call = <T>(op: string, request: Record<string, unknown>): T => {
+    const step = JSON.parse(v2ServerCallJson(JSON.stringify({
+      op: 'mockClientCall',
+      device: { signingSeed: bytesToHex(signingSeed), encryptionSeed: bytesToHex(encryptionSeed), kemSeed: bytesToHex(kemSeed) },
+      user: pubkey, snapshot, request: { op, ...request },
+    }))) as { answer?: T; error?: string; snapshot: unknown }
+    snapshot = step.snapshot
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer as T
+  }
+  return { pubkey, call }
+}
+
+describe('DevFixtureService.ensureReaderGroups', () => {
+  it('grants the epochs of groups it created earlier to a device that joins later', async () => {
+    const founder = await makeIdentity('fixture-readers-admin')
+    const hub = hubRow('fixture-readers')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    const purposes = [ADMINS_GROUP, respondersGroup('sms')]
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], purposes)
+    const created = await services.groupKeys.currentEpochs(hub.id)
+    const responders = created.groups.find(g => g.kind === 'purpose' && g.subject === respondersGroup('sms').subject)!
+    expect(responders).toBeDefined()
+
+    // The app's device enrols after the groups exist, as a responder.
+    const app = await makeDevice('fixture-readers-app')
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, app.pubkey, ['role-volunteer'])
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], purposes)
+
+    // Nothing was rotated to reach it: the epoch is the one created first.
+    const after = await services.groupKeys.currentEpochs(hub.id)
+    expect(after.groups.find(g => g.group === responders.group)!.epoch).toBe(responders.epoch)
+    // Its own keyring adopts the grant and holds that epoch.
+    app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hub.id) })
+    const { alerts } = app.call<{ alerts: unknown[] }>('adoptGrants', { hub: hub.id, grants: await services.groupKeys.grantsFor(hub.id, app.pubkey) })
+    expect(alerts).toEqual([])
+    const { held } = app.call<{ held: Array<{ group: string; epoch: number }> }>('heldEpochs', { hub: hub.id })
+    expect(held).toContainEqual({ group: responders.group, epoch: responders.epoch })
+  }, 20_000)
+
+  // The sample seeder purges its hub and founds it again under the same id on
+  // every seed. A keyring this process kept from the hub's previous chain holds
+  // that chain's head; the crate refuses to load a chain without it as a fork.
+  // The new chain is as long as the old one here, so a staleness test on chain
+  // LENGTH keeps the old keyring, and every seed after the first was refused
+  // with `chain_fork` (#2961 merge group).
+  it('starts a fresh keyring for a hub purged and founded again on a chain as long as the old one', async () => {
+    const founder = await makeIdentity('fixture-refound-admin')
+    const member = await makeIdentity('fixture-refound-member')
+    // A purge removes the users who belonged to the purged hub alone; a second
+    // hub keeps the founder, as the seeder puts its sample accounts back.
+    await services.devFixtures.foundHub(hubRow('fixture-refound-other'), founder.seedHex)
+    const hub = hubRow('fixture-refound')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], [ADMINS_GROUP])
+    const first = await services.hubChain.allLinks(db, hub.id)
+
+    await services.hubs.purgeHub(hub.id, services.callRecordings)
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    // Two role links where the first chain had its two group links: the same
+    // length, a different link at the old head's seq.
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, member.pubkey, ['role-volunteer'])
+    const refounded = await services.hubChain.allLinks(db, hub.id)
+    expect(refounded.length).toBe(first.length)
+    expect(refounded.at(-1)?.entryHash).not.toBe(first.at(-1)?.entryHash)
+
+    await services.devFixtures.ensureReaderGroups(hub.id, founder.seedHex, [], [ADMINS_GROUP])
+    const { groups } = await services.groupKeys.currentEpochs(hub.id)
+    expect(groups.some(g => g.kind === ADMINS_GROUP.kind && g.subject === ADMINS_GROUP.subject)).toBe(true)
+    expect(groups.some(g => g.kind === 'user' && g.subject === founder.pubkey)).toBe(true)
+  }, 20_000)
+})
+
 function devApp() {
   const app = new Hono<AppEnv>()
   app.use('*', async (c, next) => { c.set('services', services); await next() })
@@ -207,6 +309,83 @@ describe('the dev surface', () => {
   it('has no unsigned way to add a hub member: POST /test-add-hub-member is gone', async () => {
     const res = await devApp().request('/test-add-hub-member', {
       method: 'POST', headers, body: JSON.stringify({ pubkey: 'ab'.repeat(32), hubId: crypto.randomUUID() }),
+    }, ENV)
+    expect(res.status).toBe(404)
+  })
+})
+
+describe('POST /test-simulate/hub-value', () => {
+  const post = (body: Record<string, unknown>) => devApp().request('/test-simulate/hub-value', {
+    method: 'POST', headers, body: JSON.stringify(body),
+  }, ENV)
+
+  /** A founded hub with an app device signed in as a member, whose keyring the test holds. */
+  async function hubWithApp(name: string) {
+    const founder = await makeIdentity(`${name}-admin`)
+    const hub = hubRow(name)
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    const app = await makeDevice(`${name}-app`)
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, app.pubkey, ['role-volunteer'])
+    return { founder, hubId: hub.id, app }
+  }
+
+  const tagDoc = (hub: string, doc: string) => ({ hub, typeRef: HUB_VALUE_TYPE.tag, doc, schemaVersion: HUB_VALUE_SCHEMA_VERSION })
+
+  it('seals a value to the members group that a member app device, granted by the same call, opens', async () => {
+    const { founder, hubId, app } = await hubWithApp('fixture-hubvalue-seal')
+    const docId = crypto.randomUUID()
+    const res = await post({ hubId, adminSeed: founder.seedHex, op: 'seal', typeRef: 'tag', docId, value: { label: 'Urgent', category: null } })
+    expect(res.status).toBe(200)
+    const { sealed } = await res.json() as { sealed: HubTier }
+
+    const members = (await services.groupKeys.currentEpochs(hubId)).groups.find(g => g.kind === 'purpose' && g.subject === 'members')!
+    expect(members).toBeDefined()
+    expect(sealed.tier).toBe(4)
+    expect(sealed.headers.map(h => [h.rk, h.rid, h.epoch])).toEqual([[1, members.group, members.epoch]])
+
+    app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hubId) })
+    const { alerts } = app.call<{ alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: await services.groupKeys.grantsFor(hubId, app.pubkey) })
+    expect(alerts).toEqual([])
+    const { plaintextHex } = app.call<{ plaintextHex: string }>('openTier', {
+      format: 2, doc: tagDoc(hubId, docId), tier: 'hub', blob: sealed.blob, headers: sealed.headers,
+    })
+    expect(JSON.parse(Buffer.from(plaintextHex, 'hex').toString('utf8'))).toEqual({ label: 'Urgent', category: null })
+  }, 30_000)
+
+  it('opens a value a member app device sealed, as another member would, and refuses one bound to another document', async () => {
+    const { founder, hubId, app } = await hubWithApp('fixture-hubvalue-open')
+    const granted = await post({ hubId, adminSeed: founder.seedHex, op: 'readers' })
+    expect(granted.status).toBe(200)
+    app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hubId) })
+    app.call('adoptGrants', { hub: hubId, grants: await services.groupKeys.grantsFor(hubId, app.pubkey) })
+    const docId = crypto.randomUUID()
+    const sealed = app.call<HubTier>('sealTier', {
+      doc: tagDoc(hubId, docId), tier: 'hub',
+      plaintextHex: Buffer.from(JSON.stringify({ label: 'Made on iOS' }), 'utf8').toString('hex'), groups: [MEMBERS_GROUP],
+    })
+
+    const opened = await post({ hubId, adminSeed: founder.seedHex, op: 'open', typeRef: 'tag', docId, sealed: { ...sealed, format: 2 } })
+    expect(opened.status).toBe(200)
+    expect((await opened.json() as { value: unknown }).value).toEqual({ label: 'Made on iOS' })
+
+    // The content AAD binds the document: the same tier read as another tag does not open.
+    const other = await post({ hubId, adminSeed: founder.seedHex, op: 'open', typeRef: 'tag', docId: crypto.randomUUID(), sealed: { ...sealed, format: 2 } })
+    expect(other.status).not.toBe(200)
+  }, 30_000)
+
+  it('refuses a body it cannot act on', async () => {
+    const admin = await makeIdentity('fixture-hubvalue-refuse')
+    const hubId = crypto.randomUUID()
+    expect((await post({ hubId, adminSeed: 'nothex', op: 'readers' })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'seal', typeRef: 'not-a-type', docId: 'd', value: {} })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'seal', typeRef: 'tag', docId: 'd' })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'open', typeRef: 'tag', docId: 'd', sealed: { blob: 'ab' } })).status).toBe(400)
+    expect((await post({ hubId, adminSeed: admin.seedHex, op: 'unknown', typeRef: 'tag', docId: 'd' })).status).toBe(400)
+  })
+
+  it('is not served without the test secret', async () => {
+    const res = await devApp().request('/test-simulate/hub-value', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'readers' }),
     }, ENV)
     expect(res.status).toBe(404)
   })

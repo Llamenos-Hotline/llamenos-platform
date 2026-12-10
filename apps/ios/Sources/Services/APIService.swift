@@ -138,6 +138,26 @@ extension JSONEncoder.DateEncodingStrategy {
 }
 
 extension APIError {
+    /// The `code` an error body names (`errorResponseSchema.code`), or nil when it names
+    /// none. A status is not one thing: a 409 is a lost race, or a refusal that retrying
+    /// cannot change. Android's `ApiException.errorCode`.
+    static func errorCode(body: String) -> String? {
+        guard let data = body.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return object["code"] as? String
+    }
+
+    /// A chain append lost its compare-and-set to another writer (409 `chain_head_moved`):
+    /// re-read, re-sign, try again. Every other 409 is a refusal on the write's merits —
+    /// `chain_last_admin`, a shredded hub — that repeating cannot change. Android's
+    /// `ApiException.isChainHeadMoved`.
+    static func isChainHeadMoved(status: Int, body: String) -> Bool {
+        status == 409 && errorCode(body: body) == HubChainConflictResponseCode.chainHeadMoved.rawValue
+    }
+}
+
+extension APIError {
     /// A `DecodingError`'s `localizedDescription` is "The data couldn't be read
     /// because it isn't in the correct format" for every case, which names neither
     /// the field nor the type that failed. The coding path and the case are what
@@ -817,17 +837,6 @@ final class APIService: @unchecked Sendable {
             path: hp("/api/settings/cms/report-types")
         )
         return response.reportTypes
-    }
-
-    // MARK: - Hub Key
-
-    /// Fetch the HPKE-wrapped hub key envelope for the given hub.
-    /// Path is NOT wrapped with hp() — it uses the explicit hubId parameter.
-    func getHubKey(_ hubId: String) async throws -> HubKeyEnvelopeResponse {
-        return try await request(
-            method: "GET",
-            path: "/api/hubs/\(hubId)/key"
-        )
     }
 
     // MARK: - Telephony / SIP

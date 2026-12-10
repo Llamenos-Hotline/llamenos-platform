@@ -1,10 +1,10 @@
 import { Hono, type Context } from 'hono'
-import type { AppEnv, Env } from '../types'
+import type { AppEnv } from '../types'
 import type { MessagingChannelType, WhatsAppConfig } from '@shared/types'
 import type { MessagingAdapter, IncomingMessage } from './adapter'
 import { getMessagingAdapterFromService } from '../lib/service-factories'
 import { audit } from '../services/audit'
-import { KIND_MESSAGE_NEW, KIND_CONVERSATION_ASSIGNED, KIND_MESSAGE_REACTION, KIND_TYPING_INDICATOR } from '@shared/event-kinds'
+import { KIND_MESSAGE_NEW, KIND_MESSAGE_REACTION, KIND_TYPING_INDICATOR } from '@shared/event-kinds'
 import { publishEvent } from '../lib/ws-events'
 import { createPushDispatcherFromService } from '../lib/push-dispatch'
 import { createLogger } from '../lib/logger'
@@ -23,7 +23,7 @@ import { ServiceError } from '../services/service-error'
 import { isIpInCidrs } from '../middleware/webhook-ip-allowlist'
 import { getClientIp } from '../lib/client-ip'
 import { webhookAuth } from '../middleware/webhook-auth'
-import { hasHubPermission } from '@shared/permissions'
+import { tryAutoAssign } from './auto-assign'
 
 const logger = createLogger('messaging')
 
@@ -75,9 +75,15 @@ messaging.get('/rcs/webhook', async (c) => {
  * webhookAuth provides content-type enforcement, IP allowlisting, and replay protection.
  * Each adapter additionally validates its own provider-specific webhook signature.
  */
+/**
+ * The replay-ledger key `webhookAuth` claims a messaging delivery under. The
+ * router claims a second slot under the channel. A refusal hands both back.
+ */
+const MESSAGING_WEBHOOK_PROVIDER = 'messaging'
+
 messaging.post('/:channel/webhook',
   webhookAuth({
-    provider: 'messaging',
+    provider: MESSAGING_WEBHOOK_PROVIDER,
     // Twilio, SignalWire and Plivo deliver SMS form-encoded (their adapters
     // read `formData()`); JSON alone 415'd every one of those messages at a
     // URL the provider had accepted, so inbound SMS was lost silently (#2068).
@@ -269,17 +275,6 @@ messaging.post('/:channel/webhook',
   // adapter hashes, so there is no second value that could disagree with it.
   const senderHash = messagingContactHash(incoming.senderIdentifier, hubId, c.env.MESSAGING_HASH_KEY)
 
-  // Who can read it, resolved before anything acts on the message (#1034): the
-  // hub's own admin readers — its admins' registered devices and its escrow
-  // key. With none, the message is refused here, ahead of every side effect,
-  // rather than stored where no admin could ever open it. A STOP is still
-  // honoured, exactly as on a switched-off channel.
-  const adminReaders = await services.identity.readersFor(hubId, 'admin')
-  if (adminReaders.length === 0) {
-    if (isOptOut(incoming.body)) await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
-    return refuseUnreadableInbound(c, channel, hubId, bodyText)
-  }
-
   // Identity trust tracking: record/refresh the sender's Signal identity on
   // first (and every subsequent) contact. SignalIdentityService.recordIdentity
   // already existed with full trust-level logic (TOFU/auto/manual) and a
@@ -308,6 +303,38 @@ messaging.post('/:channel/webhook',
     }
   }
 
+  // A STOP is honoured before anything else (TCPA compliance), on a switched-off
+  // channel too (above), and even when the message itself is then refused.
+  if (isOptOut(incoming.body)) {
+    await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
+    // Still forward to conversation for logging
+  }
+
+  // Forward to ConversationsService for processing.
+  //
+  // #1140: `hubId` must be forwarded. It is read from `?hub=` above and used for
+  // the relay event and the push below, but was omitted here — so every inbound
+  // conversation was created with `hub_id = NULL`, and
+  // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
+  //
+  // A hub whose chain does not yet carry the thread's reader groups (the
+  // channel's responders and `admins`) cannot seal it: `handleIncoming`
+  // refuses inside its transaction, before anything is written. A STOP was
+  // already recorded above, so it is honoured even then; nothing else acts on a
+  // refused message.
+  let convResult: Awaited<ReturnType<typeof services.conversations.handleIncoming>>
+  try {
+    convResult = await services.conversations.handleIncoming(incoming, senderHash, hubId)
+  } catch (err) {
+    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId, bodyText, err.reason)
+    throw err
+  }
+
+  // Only a message the hub stored feeds the firehose and the blast keywords. A
+  // refused one is redelivered by the provider, and acting on it here first
+  // would buffer it for the inference agents, and subscribe or opt its sender
+  // back in, on a message no reader can open — once per redelivery.
+
   // Firehose observer: buffer Signal group messages for inference agents
   if (channel === 'signal' && incoming.metadata?.groupId && incoming.body) {
     backgroundTask(c,
@@ -323,51 +350,27 @@ messaging.post('/:channel/webhook',
     )
   }
 
-  // Keyword interception for blast subscribe/unsubscribe
-  if (incoming.body) {
+  // Keyword interception for blast subscribe / opt-in (STOP was filed above)
+  if (incoming.body && !isOptOut(incoming.body)) {
     const normalizedBody = incoming.body.trim().toUpperCase()
-    // STOP is always recognized (TCPA compliance) — on a switched-off channel too, above
-    if (isOptOut(incoming.body)) {
-      await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
-      // Still forward to conversation for logging
-    } else {
-      // START / UNSTOP: the one message that lifts an opt-out, for exactly the
-      // identifiers it carries (never a number merely recorded for the sender).
-      if (OPT_IN_KEYWORDS.has(normalizedBody)) {
-        await services.messagingSuppression.clear(incoming.channelType, carriedIdentifiers(incoming))
-      }
-      // Check if it matches the subscribe keyword
-      try {
-        const settings = await services.blasts.getBlastSettings(hubId)
-        if (normalizedBody === settings.subscribeKeyword.toUpperCase()) {
-          await services.blasts.handleSubscriberKeyword(hubId, {
-            identifier: incoming.senderIdentifier,
-            ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
-            externalId: incoming.externalId,
-            keyword: normalizedBody,
-            channel: incoming.channelType,
-          })
-        }
-      } catch { /* blast settings not configured — ignore */ }
+    // START / UNSTOP: the one message that lifts an opt-out, for exactly the
+    // identifiers it carries (never a number merely recorded for the sender).
+    if (OPT_IN_KEYWORDS.has(normalizedBody)) {
+      await services.messagingSuppression.clear(incoming.channelType, carriedIdentifiers(incoming))
     }
-  }
-
-  // Forward to ConversationsService for processing.
-  //
-  // #1140: `hubId` must be forwarded. It is read from `?hub=` above and used for
-  // the relay event and the push below, but was omitted here — so every inbound
-  // conversation was created with `hub_id = NULL`, and
-  // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
-  //
-  // The reader set re-checked inside `handleIncoming` can only be empty here if
-  // the hub's last readable admin lost their device between the check above and
-  // this call; it is refused the same way.
-  let convResult: Awaited<ReturnType<typeof services.conversations.handleIncoming>>
-  try {
-    convResult = await services.conversations.handleIncoming(incoming, senderHash, adminReaders, hubId)
-  } catch (err) {
-    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId, bodyText)
-    throw err
+    // Check if it matches the subscribe keyword
+    try {
+      const settings = await services.blasts.getBlastSettings(hubId)
+      if (normalizedBody === settings.subscribeKeyword.toUpperCase()) {
+        await services.blasts.handleSubscriberKeyword(hubId, {
+          identifier: incoming.senderIdentifier,
+          ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
+          externalId: incoming.externalId,
+          keyword: normalizedBody,
+          channel: incoming.channelType,
+        })
+      }
+    } catch { /* blast settings not configured — ignore */ }
   }
 
   // Publish new inbound message event to the webhook's hub — clients subscribe per hub
@@ -434,13 +437,18 @@ async function refuseUnreadableInbound(
   channel: string,
   hubId: string,
   bodyText: string,
+  reason: string,
 ): Promise<Response> {
   logger.error(
-    `Inbound ${channel} message REFUSED: hub has no admin reader (no hub admin has a registered device and the hub has no escrow key). ` +
-    'A hub admin must sign in on a device, or set the hub escrow key.',
-    { hubId, channel },
+    `Inbound ${channel} message REFUSED: the hub's chain has no reader group to seal it to (${reason}). ` +
+    'A hub admin must open the app so it creates the hub\'s reader groups.',
+    { hubId, channel, reason },
   )
   try {
+    // Both slots this delivery claimed: webhookAuth's and the router's own.
+    // Either one left claimed answers the provider's redelivery as a duplicate
+    // 200, and the provider stops retrying a message that was never stored.
+    await releaseWebhookReplay(getDb(), MESSAGING_WEBHOOK_PROVIDER, bodyText)
     await releaseWebhookReplay(getDb(), channel, bodyText)
   } catch (err) {
     logger.error('Could not release the replay slot of a refused inbound message; a redelivery will be answered as a duplicate', {
@@ -450,7 +458,7 @@ async function refuseUnreadableInbound(
     })
   }
   c.header('Retry-After', '60')
-  return c.json({ error: 'No admin of this hub can read inbound messages yet' }, 503)
+  return c.json({ error: 'No reader of this hub can open inbound messages yet', code: 'inbound_unreadable' }, 503)
 }
 
 /** Every identifier this message itself carries for its sender. */
@@ -504,95 +512,6 @@ async function subscriberHashesFor(
     if (known?.number) identifiers.push(known.number)
   }
   return { identifiers, ...subscriberHashes(incoming.channelType, identifiers, hubId, messagingHashKey) }
-}
-
-/**
- * Try to auto-assign a new conversation to an available volunteer.
- * This runs in background via backgroundTask() to not delay webhook response.
- */
-async function tryAutoAssign(
-  services: Services,
-  env: Env,
-  conversationId: string,
-  channelType: MessagingChannelType,
-  hubId: string,
-): Promise<void> {
-  try {
-    // 1. Check if auto-assign is enabled
-    const messagingConfig = await services.messagingConfig.getMessagingConfig()
-    if (!messagingConfig?.autoAssign) return
-
-    const maxConcurrent = messagingConfig.maxConcurrentPerUser || 3
-
-    // 2. Get the conversation's hub's on-shift volunteers
-    const onShiftPubkeys = await services.shifts.getCurrentVolunteers(hubId)
-    if (onShiftPubkeys.length === 0) return
-
-    // 3. Get user details to filter by channel capability. No seal is opened to
-    // choose an assignee (#2181): a row whose name or number will not open
-    // cannot stop this conversation being assigned.
-    const { users: allUsers } = await services.identity.listUserFacts()
-    const { roles: roleDefs } = await services.roles.getRoles()
-    // The assignee must be able to claim conversations in the conversation's
-    // hub — a volunteer removed from the hub may linger in its shift roster (#1037).
-    const canClaimHere = (v: (typeof allUsers)[number]) =>
-      hasHubPermission(v.roles, v.hubRoles ?? [], roleDefs, hubId, 'conversations:claim')
-    const onShiftVolunteers = allUsers.filter(v =>
-      onShiftPubkeys.includes(v.pubkey) &&
-      v.active &&
-      !v.onBreak &&
-      v.messagingEnabled !== false &&
-      canClaimHere(v)
-    )
-
-    // Filter by channel capability
-    const eligibleVolunteers = onShiftVolunteers.filter(v => {
-      // If no channels specified, volunteer can handle all
-      if (!v.supportedMessagingChannels || v.supportedMessagingChannels.length === 0) {
-        return true
-      }
-      return v.supportedMessagingChannels.includes(channelType)
-    })
-
-    if (eligibleVolunteers.length === 0) return
-
-    // 4. Load is counted per PERSON, across every hub they belong to — on purpose.
-    // `maxConcurrentPerUser` lives on the deployment-wide messaging config and caps
-    // how many conversations one volunteer is holding at once, which is a limit on
-    // that person's attention, not on one hub's queue: a volunteer at the cap in
-    // hub A has no spare capacity for hub B. Only the count leaves the service, so
-    // no other hub's conversation is disclosed here (#2395).
-    const loads = await services.conversations.getAllVolunteerLoads()
-
-    // 5. Find least-loaded volunteer under max capacity
-    let bestCandidate: string | null = null
-    let lowestLoad = Infinity
-
-    for (const vol of eligibleVolunteers) {
-      const currentLoad = loads[vol.pubkey] || 0
-      if (currentLoad < maxConcurrent && currentLoad < lowestLoad) {
-        lowestLoad = currentLoad
-        bestCandidate = vol.pubkey
-      }
-    }
-
-    if (!bestCandidate) return // All volunteers at capacity
-
-    // 6. Auto-assign the conversation via service
-    await services.conversations.claim(conversationId, bestCandidate)
-
-    // Publish assignment to the conversation's hub — clients subscribe per hub
-    publishEvent(env, KIND_CONVERSATION_ASSIGNED, {
-      type: 'conversation:assigned',
-      conversationId,
-      assignedTo: bestCandidate,
-      autoAssigned: true,
-    }, hubId)
-
-    logger.info('Auto-assigned conversation', { conversationId, assignedTo: bestCandidate.slice(0, 8) })
-  } catch (err) {
-    logger.error('Auto-assignment failed', err)
-  }
 }
 
 /**

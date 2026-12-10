@@ -2903,6 +2903,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Wiederherstellung",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4959,5 +4960,28 @@
       "not-a-simulated-call": "Das ist kein simulierter Anruf.",
       "unknown-hub": "Dieser Hub existiert nicht."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Ein Schlüssel für diesen Hub wurde abgelehnt ({{count}})",
+      "grantRefusedBody": "Dieses Gerät hat einen erhaltenen Schlüssel nicht angenommen, weil er eine Prüfung nicht bestanden hat ({{codes}}). Ein Admin sollte das prüfen: Der Server hat womöglich einen Schlüssel angeboten, den die Hub-Aufzeichnung nicht signiert."
+    },
+    "waiting": {
+      "title": "Warten, bis ein Admin die Einrichtung abschließt",
+      "body": "Das Gerät eines Admins hat diesem Gerät die Schlüssel für diesen Hub noch nicht gegeben. Bis dahin kannst du nicht lesen, was hier verschlüsselt ist."
+    },
+    "admin": {
+      "unreachable": "Mitglieder, die warten, bis ein Admin die Einrichtung abschließt: {{count}}. Sie müssen sich auf einem Gerät anmelden, das die aktuelle Verschlüsselung unterstützt.",
+      "escrowRotated": "Schlüsselversionen, die der aktuelle Treuhandschlüssel nicht abdeckt: {{count}}. Sie wurden unter einem inzwischen geänderten oder entfernten Treuhandschlüssel erstellt.",
+      "refused": "Schlüssel, die nicht geteilt werden konnten: {{count}} ({{codes}}). Die übrigen wurden geteilt.",
+      "rotationPending": "Schlüsselrotation ausstehend für {{count}} Gruppe(n): Wer gegangen ist oder ein ersetzter Treuhandschlüssel kann sie noch lesen, bis die Schlüssel rotiert sind.",
+      "grantsPending": "Neue Schlüssel für {{count}} Gruppe(n) sind noch nicht verteilt: Dieses Gerät bewahrt sie sicher auf und versucht die Verteilung erneut.",
+      "erasureRevoked": "Dieses Gerät hat {{count}} Mitglied(er) entfernt, weil der Server sie als gelöscht oder deaktiviert gemeldet hat: {{members}}. Falls das bei jemandem nicht zutrifft, erteile ihm erneut Zugriff.",
+      "rewrapPending": "Neu-Verpackung ausstehend für {{count}} Eintrag/Einträge: Sie wechseln beim nächsten Lauf auf dem Gerät eines Admins zu den aktuellen Schlüsseln.",
+      "rekeying": "Schlüsselwechsel nach dem Entfernen von {{count}} Mitglied(ern): Senden an die Gruppen, die sie lesen konnten, ist pausiert, bis er abgeschlossen ist.",
+      "rekeyFailedTitle": "Der Schlüsselwechsel nach einer Entfernung wurde nicht abgeschlossen ({{count}})",
+      "rekeyFailedBody": "Entfernen von {{member}}: {{error}}. An die Gruppen, die diese Person lesen konnte, wird nichts Neues gesendet, bis die Schlüssel rotiert sind; dieses Gerät versucht es automatisch erneut."
+    },
+    "rekeyingRefusal": "Dieser Hub wechselt nach dem Entfernen eines Mitglieds seine Schlüssel. Es wurde nichts gesendet: Versuche es gleich noch einmal."
   }
 }
