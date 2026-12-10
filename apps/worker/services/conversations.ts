@@ -29,7 +29,7 @@ import { holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
 import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
-import { listAdminPubkeys } from '../lib/hub-admin'
+import { listAdminPubkeys, listHolderPubkeys } from '../lib/hub-admin'
 import { mayRewrapHistoryTo } from '@shared/history-rewrap-gate'
 import {
   messageDocRef,
@@ -711,6 +711,34 @@ export class ConversationsService {
   }
 
   /**
+   * Refuse to seal a report's content to an assignee the report routes would
+   * not serve it to: someone who can act in the report's hub (active, not
+   * erased or being erased, signing key unrevoked) and whose roles there grant
+   * `reports:read-assigned` or `reports:read-all`. The assign route does not
+   * judge this, so the boundary is here, where content keys would be sealed.
+   */
+  private async assertAssigneeMayReadReport(q: Pick<Database, 'select' | 'execute'>, hubId: string, assignee: string): Promise<void> {
+    for (const permission of ['reports:read-assigned', 'reports:read-all']) {
+      if ((await listHolderPubkeys(q, hubId, [permission])).includes(assignee)) return
+    }
+    throw new ServiceError(409, 'The report\'s assignee cannot read reports in this hub; nothing is re-wrapped to them')
+  }
+
+  /**
+   * The X25519 device keys `caller` has registered. The re-wrapper must be a
+   * reader of every message it submits envelopes for: a holder of the route's
+   * permissions who is not one has no content key, and could only submit
+   * envelopes that open nothing — and, first write winning, keep them there.
+   */
+  private async callerDeviceKeys(q: Pick<Database, 'select'>, caller: string): Promise<Set<string>> {
+    const rows = await q
+      .select({ x25519Pubkey: devices.x25519Pubkey })
+      .from(devices)
+      .where(and(eq(devices.pubkey, caller), isNotNull(devices.x25519Pubkey)))
+    return new Set(rows.flatMap((r) => (r.x25519Pubkey ? [r.x25519Pubkey] : [])))
+  }
+
+  /**
    * The assignee's X25519 device keys, each with the facts the re-wrap gate
    * needs: when the key last took its current value, and whether a device
    * verification covers it as it stands (#2143, PROTOCOL.md §2.4.1 "Trust").
@@ -802,6 +830,7 @@ export class ConversationsService {
   async listReportAssigneeEnvelopeGaps(reportId: string, hubId: string): Promise<AssigneeEnvelopeGaps> {
     const report = await this.getReportRowForHub(this.db, reportId, hubId, false)
     if (!report.assignedTo) return { assignedTo: null, recipients: [], messages: [] }
+    await this.assertAssigneeMayReadReport(this.db, hubId, report.assignedTo)
 
     const recipients = await this.loadAssigneeRecipients(report.assignedTo, report.hubId)
     if (recipients.length === 0) return { assignedTo: report.assignedTo, recipients, messages: [] }
@@ -854,10 +883,14 @@ export class ConversationsService {
    * replace an earlier one would let any holder of this authority overwrite a
    * working envelope with garbage. A wrong envelope therefore stays wrong for
    * that device key; the recovery is a new device key, which reopens the gap.
+   * Only a reader of a message may submit for it (`callerDeviceKeys`), and the
+   * assignee must be someone the report routes serve the report to.
    */
   async addReportAssigneeEnvelopes(
     reportId: string,
     hubId: string,
+    /** The submitting user: they must hold an envelope on every message named. */
+    caller: string,
     entries: ReadonlyArray<{ messageId: string; envelope: RecipientEnvelope }>,
   ): Promise<{ added: number; assignedTo: string }> {
     return this.db.transaction(async (tx) => {
@@ -865,6 +898,7 @@ export class ConversationsService {
       const report = await this.getReportRowForHub(tx, reportId, hubId, true)
       if (!report.assignedTo) throw new ServiceError(409, 'Report has no assignee')
       const assignedTo = report.assignedTo
+      await this.assertAssigneeMayReadReport(tx, hubId, assignedTo)
 
       const recipients = new Map(
         (await this.loadAssigneeRecipients(assignedTo, hubId, tx)).map((r) => [r.pubkey as string, r]),
@@ -906,7 +940,11 @@ export class ConversationsService {
       }
 
       const byId = new Map(rows.map((r) => [r.id, [...(r.readerEnvelopes as RecipientEnvelope[])]]))
+      const callerKeys = await this.callerDeviceKeys(tx, caller)
       for (const row of rows) {
+        if (!byId.get(row.id)!.some((e) => callerKeys.has(e.pubkey))) {
+          throw new ServiceError(403, `Message ${row.id}: the submitter is not one of its readers, so holds no content key to re-wrap`)
+        }
         if (row.cryptoFormat !== CRYPTO_FORMAT_V1) {
           throw new ServiceError(409, `Message ${row.id} is not format 1; a format-2 record is never re-wrapped`, 'format_mismatch')
         }

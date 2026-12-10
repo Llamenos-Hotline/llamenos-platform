@@ -524,11 +524,12 @@ reports.post('/:id/assignee-envelopes',
         description: 'Envelopes appended',
         content: { 'application/json': { schema: resolver(addAssigneeEnvelopesResponseSchema) } },
       },
-      409: { description: 'Report has no assignee, a message has no readers, or a message is not format 1' },
+      409: { description: 'Report has no assignee, its assignee cannot read reports here, a message has no readers, or a message is not format 1' },
       ...authErrors,
       ...notFoundError,
     },
   }),
+  // 403 also when the caller holds no envelope on a message it submitted for.
   requirePermission('reports:read-all', 'reports:assign'),
   validator('json', addAssigneeEnvelopesBodySchema),
   async (c) => {
@@ -537,7 +538,7 @@ reports.post('/:id/assignee-envelopes',
     const hubId = pathHubId(c)
     const body = c.req.valid('json')
 
-    const { added, assignedTo } = await services.conversations.addReportAssigneeEnvelopes(id, hubId, body.envelopes)
+    const { added, assignedTo } = await services.conversations.addReportAssigneeEnvelopes(id, hubId, c.get('pubkey'), body.envelopes)
 
     if (added > 0) {
       await audit(services.audit, 'reportAssigneeEnvelopesAdded', c.get('pubkey'), {

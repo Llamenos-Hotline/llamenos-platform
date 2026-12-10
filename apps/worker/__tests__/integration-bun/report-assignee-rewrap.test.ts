@@ -62,10 +62,15 @@ function makeKeypair() {
 
 const pubkeyFor = (tag: string) => bytesToHex(utf8ToBytes(`${tag}-${suite}`).slice(0, 32)).padEnd(64, '0')
 
-const admin = makeKeypair()
+/** The re-wrapping admin: a user whose device holds an envelope on every report message. */
+const adminUser = { pubkey: pubkeyFor('adm'), device: makeKeypair() }
+const admin = adminUser.device
 const reporter = { pubkey: pubkeyFor('rep'), device: makeKeypair() }
 const reviewer = { pubkey: pubkeyFor('rev'), devices: [makeKeypair(), makeKeypair()] }
 const bystander = { pubkey: pubkeyFor('bys'), device: makeKeypair() }
+/** A hub member whose roles grant no report permission. */
+const outsider = { pubkey: pubkeyFor('out'), device: makeKeypair() }
+const ALL_USERS = [adminUser.pubkey, reporter.pubkey, reviewer.pubkey, bystander.pubkey, outsider.pubkey]
 
 const createdConversations: string[] = []
 
@@ -120,7 +125,7 @@ async function adminClientRewrap(reportId: string, hubId = HUB_ID): Promise<numb
         envelope: { pubkey: recipient, ...shapeSeal('message-key', hexToBytes(recipient), [], contentKey) },
       }))
     })
-    total += (await service.addReportAssigneeEnvelopes(reportId, hubId, entries)).added
+    total += (await service.addReportAssigneeEnvelopes(reportId, hubId, adminUser.pubkey, entries)).added
   }
 }
 
@@ -173,12 +178,21 @@ async function expectServiceError(p: Promise<unknown>, status: number): Promise<
 }
 
 beforeEach(async () => {
-  await db.delete(users).where(inArray(users.pubkey, [reporter.pubkey, reviewer.pubkey, bystander.pubkey]))
-  await db.insert(users).values([{ pubkey: reporter.pubkey }, { pubkey: reviewer.pubkey }, { pubkey: bystander.pubkey }])
+  await db.delete(users).where(inArray(users.pubkey, ALL_USERS))
+  const role = (roleId: string) => [{ hubId: HUB_ID, roleIds: [roleId] }]
+  await db.insert(users).values([
+    { pubkey: adminUser.pubkey, hubRoles: role('role-hub-admin') },
+    { pubkey: reporter.pubkey, hubRoles: role('role-reporter') },
+    { pubkey: reviewer.pubkey, hubRoles: role('role-reviewer') },
+    { pubkey: bystander.pubkey, hubRoles: role('role-reviewer') },
+    { pubkey: outsider.pubkey, hubRoles: role('role-reporter') },
+  ])
   await db.insert(devices).values([
+    { pubkey: adminUser.pubkey, platform: 'desktop', x25519Pubkey: adminUser.device.recipient },
     { pubkey: reporter.pubkey, platform: 'desktop', x25519Pubkey: reporter.device.recipient },
     ...reviewer.devices.map((d) => ({ pubkey: reviewer.pubkey, platform: 'desktop', x25519Pubkey: d.recipient })),
     { pubkey: bystander.pubkey, platform: 'desktop', x25519Pubkey: bystander.device.recipient },
+    { pubkey: outsider.pubkey, platform: 'desktop', x25519Pubkey: outsider.device.recipient },
   ])
 })
 
@@ -186,7 +200,7 @@ afterAll(async () => {
   if (createdConversations.length > 0) {
     await db.delete(conversations).where(inArray(conversations.id, createdConversations))
   }
-  await db.delete(users).where(inArray(users.pubkey, [reporter.pubkey, reviewer.pubkey, bystander.pubkey]))
+  await db.delete(users).where(inArray(users.pubkey, ALL_USERS))
   if (hubsCreated) await db.delete(hubs).where(inArray(hubs.id, [HUB_ID, OTHER_HUB_ID]))
 })
 
@@ -244,7 +258,7 @@ describe('report re-wrap: an assigned reviewer can read the report (#1512)', () 
     const sealFor = (recipient: string) => ({ pubkey: recipient, ...shapeSeal('message-key', hexToBytes(recipient), [], contentKey) })
 
     await expectServiceError(
-      service.addReportAssigneeEnvelopes(reportId, HUB_ID, [
+      service.addReportAssigneeEnvelopes(reportId, HUB_ID, adminUser.pubkey, [
         { messageId, envelope: sealFor(reviewer.devices[0].recipient) },
         { messageId, envelope: sealFor(bystander.device.recipient) },
       ]),
@@ -261,7 +275,7 @@ describe('report re-wrap: an assigned reviewer can read the report (#1512)', () 
     await adminClientRewrap(reportId)
 
     const bogus = shapeSeal('message-key', hexToBytes(reviewer.devices[0].recipient), [], new Uint8Array(32).fill(7))
-    const result = await service.addReportAssigneeEnvelopes(reportId, HUB_ID, [{
+    const result = await service.addReportAssigneeEnvelopes(reportId, HUB_ID, adminUser.pubkey, [{
       messageId,
       envelope: { pubkey: reviewer.devices[0].recipient, ...bogus },
     }])
@@ -272,15 +286,51 @@ describe('report re-wrap: an assigned reviewer can read the report (#1512)', () 
   it('rejects an unassigned report, a message from another report, and a report read through another hub', async () => {
     const { reportId: unassigned, messageIds: [unassignedMsg] } = await report(`waiting ${suite}`)
     const envelope = { pubkey: reviewer.devices[0].recipient, enc: '00'.repeat(32), ct: '00'.repeat(48) }
-    await expectServiceError(service.addReportAssigneeEnvelopes(unassigned, HUB_ID, [{ messageId: unassignedMsg, envelope }]), 409)
+    await expectServiceError(service.addReportAssigneeEnvelopes(unassigned, HUB_ID, adminUser.pubkey, [{ messageId: unassignedMsg, envelope }]), 409)
 
     const { reportId: assigned } = await report(`assigned ${suite}`)
     await assign(assigned, reviewer.pubkey)
-    await expectServiceError(service.addReportAssigneeEnvelopes(assigned, HUB_ID, [{ messageId: unassignedMsg, envelope }]), 404)
+    await expectServiceError(service.addReportAssigneeEnvelopes(assigned, HUB_ID, adminUser.pubkey, [{ messageId: unassignedMsg, envelope }]), 404)
 
     // Another hub's id for the same report is a missing report, on both routes.
     await expectServiceError(service.listReportAssigneeEnvelopeGaps(assigned, OTHER_HUB_ID), 404)
-    await expectServiceError(service.addReportAssigneeEnvelopes(assigned, OTHER_HUB_ID, [{ messageId: unassignedMsg, envelope }]), 404)
+    await expectServiceError(service.addReportAssigneeEnvelopes(assigned, OTHER_HUB_ID, adminUser.pubkey, [{ messageId: unassignedMsg, envelope }]), 404)
+  })
+
+  it('refuses a submitter who is not a reader of the message, and writes nothing', async () => {
+    const { reportId, messageIds: [messageId] } = await report(`non-reader ${suite}`)
+    await assign(reportId, reviewer.pubkey)
+    // The bystander holds no envelope on the message: whatever they submit
+    // cannot be a re-wrap of its content key, and must not occupy the slot.
+    const bogus = shapeSeal('message-key', hexToBytes(reviewer.devices[0].recipient), [], new Uint8Array(32).fill(9))
+    await expectServiceError(
+      service.addReportAssigneeEnvelopes(reportId, HUB_ID, bystander.pubkey, [
+        { messageId, envelope: { pubkey: reviewer.devices[0].recipient, ...bogus } },
+      ]),
+      403,
+    )
+    await expect(readAs(messageId, reviewer.devices[0])).rejects.toThrow('no envelope')
+    // The real re-wrap still lands.
+    await adminClientRewrap(reportId)
+    expect(await readAs(messageId, reviewer.devices[0])).toBe(`non-reader ${suite}`)
+  })
+
+  it('re-wraps nothing to an assignee whose roles in the hub cannot read reports', async () => {
+    const { reportId, messageIds: [messageId] } = await report(`outsider ${suite}`)
+    await assign(reportId, outsider.pubkey)
+    await expectServiceError(service.listReportAssigneeEnvelopeGaps(reportId, HUB_ID), 409)
+
+    const [row] = await db.select().from(messages).where(inArray(messages.id, [messageId]))
+    const own = (row.readerEnvelopes as RecipientEnvelope[]).find((e) => e.pubkey === admin.recipient)!
+    const key = unwrapContentKey(own, admin.secret)
+    const recipient = outsider.device.recipient
+    await expectServiceError(
+      service.addReportAssigneeEnvelopes(reportId, HUB_ID, adminUser.pubkey, [
+        { messageId, envelope: { pubkey: recipient, ...shapeSeal('message-key', hexToBytes(recipient), [], key) } },
+      ]),
+      409,
+    )
+    await expect(readAs(messageId, outsider.device)).rejects.toThrow('no envelope')
   })
 
   it('refuses a conversation thread: format-2 records are never re-wrapped to a new reader', async () => {
@@ -297,7 +347,7 @@ describe('report re-wrap: an assigned reviewer can read the report (#1512)', () 
     createdConversations.push(thread.id)
     await expectServiceError(service.listReportAssigneeEnvelopeGaps(thread.id, HUB_ID), 404)
     await expectServiceError(
-      service.addReportAssigneeEnvelopes(thread.id, HUB_ID, [{
+      service.addReportAssigneeEnvelopes(thread.id, HUB_ID, adminUser.pubkey, [{
         messageId: 'none',
         envelope: { pubkey: reviewer.devices[0].recipient, enc: '00'.repeat(32), ct: '00'.repeat(48) },
       }]),
@@ -362,7 +412,7 @@ describe('report re-wrap gate: a key newer than the message needs confirmation (
     const key = unwrapContentKey(own, admin.secret)
     const recipient = reviewer.devices[0].recipient
     await expectServiceError(
-      service.addReportAssigneeEnvelopes(reportId, HUB_ID, [
+      service.addReportAssigneeEnvelopes(reportId, HUB_ID, adminUser.pubkey, [
         { messageId, envelope: { pubkey: recipient, ...shapeSeal('message-key', hexToBytes(recipient), [], key) } },
       ]),
       400,
