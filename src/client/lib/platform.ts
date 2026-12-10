@@ -1364,6 +1364,40 @@ async function openMessageKey(envelope: RecipientEnvelope): Promise<string> {
 }
 
 /**
+ * Re-wrap a format-1 report message's content key for its assignee (#1512,
+ * #2046; PROTOCOL.md §2.4.1).
+ *
+ * Opens this device's own envelope on the message and seals the same content
+ * key to each of `recipients` — the X25519 device keys of a newly assigned
+ * reviewer, as listed by `GET /reports/:id/assignee-envelopes`. The result is
+ * in the exact stored-record format of §2.4: HPKE under `LABEL_MESSAGE`, empty
+ * AAD, hex `enc`/`ct`. The ciphertext is not touched, so the message stays
+ * readable by every existing reader. Format-2 records are never re-wrapped to
+ * a new reader; this is for format-1 report messages only.
+ *
+ * Returns `null` when this device holds no envelope on the message: it is not
+ * a reader, so it has nothing to re-wrap. Throws when an envelope addressed to
+ * this device does not open — that is a defect, not a permission boundary.
+ *
+ * The device private key never leaves Rust; the content key crosses the IPC
+ * boundary only as `decryptMessage` already does, and it opens nothing this
+ * device cannot already read. Nothing here goes to the server but the new
+ * envelopes.
+ */
+export async function rewrapMessageKey(
+  readerEnvelopes: readonly RecipientEnvelope[],
+  recipients: readonly string[],
+): Promise<RecipientEnvelope[] | null> {
+  const myEnvelope = await findOwnMessageEnvelope(readerEnvelopes)
+  if (!myEnvelope) return null
+
+  const keyHex = await openMessageKey(myEnvelope)
+  return Promise.all(recipients.map(async (pubkey) => {
+    return { pubkey, ...await shapeSeal('message-key', pubkey, keyHex) }
+  }))
+}
+
+/**
  * Decrypt a message by finding our envelope and HPKE-opening the key.
  */
 export async function decryptMessage(

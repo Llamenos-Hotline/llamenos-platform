@@ -3,7 +3,7 @@ import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { requirePermission, checkPermission } from '../middleware/permission-guard'
-import { listReportsQuerySchema, createReportBodySchema, reportMessageBodySchema, assignReportBodySchema, updateReportBodySchema, reportListResponseSchema, reportConversationSchema, reportCategoriesResponseSchema, reportFilesResponseSchema, reportLinkedCasesResponseSchema } from '@protocol/schemas/reports'
+import { listReportsQuerySchema, createReportBodySchema, reportMessageBodySchema, assignReportBodySchema, updateReportBodySchema, reportListResponseSchema, reportConversationSchema, reportCategoriesResponseSchema, reportFilesResponseSchema, reportLinkedCasesResponseSchema, assigneeEnvelopeGapsResponseSchema, addAssigneeEnvelopesBodySchema, addAssigneeEnvelopesResponseSchema } from '@protocol/schemas/reports'
 import { paginationSchema } from '@protocol/schemas/common'
 import { messageListResponseSchema, messageResponseSchema } from '@protocol/schemas/conversations'
 import { okResponseSchema } from '@protocol/schemas/common'
@@ -409,10 +409,13 @@ reports.post('/:id/messages',
       attachmentIds: body.attachmentIds,
     })
 
-    // Publish message event to the report's hub — clients subscribe per hub
+    // Publish message event to the report's hub — clients subscribe per hub.
+    // `report: true` tells an admin client to re-wrap the new message for the
+    // assignee (§2.4.1): its writer sealed it to the author and admins only.
     publishEvent(c.env, KIND_MESSAGE_NEW, {
       type: 'message:new',
       conversationId: id,
+      report: true,
     }, report.hubId)
 
     return c.json(msg)
@@ -453,13 +456,98 @@ reports.post('/:id/assign',
     await audit(services.audit, 'reportAssigned', pubkey, { reportId: id, assignedTo: body.assignedTo }, undefined, updated.hubId)
 
     // Publish assignment event to the report's hub — clients subscribe per hub
+    // `report: true` tells an admin client the assignee's history needs the
+    // format-1 re-wrap (§2.4.1); a thread's assignment never carries it.
     publishEvent(c.env, KIND_CONVERSATION_ASSIGNED, {
       type: 'conversation:assigned',
       conversationId: id,
       assignedTo: body.assignedTo,
+      report: true,
     }, updated.hubId)
 
     return c.json(toConversationResponse(updated))
+  },
+)
+
+// --- Assignee re-wrap (format 1; PROTOCOL.md §2.4.1) ---
+//
+// Report messages are format 1: each content key is wrapped for the readers
+// known when it was written (the reporter and the hub's admins), and the
+// server holds no key that opens it. So assigning a report cannot by itself
+// make its history readable by the assignee. A client that CAN open the
+// messages (an admin's) re-wraps each content key for the assignee's devices
+// on its own machine and appends the envelopes here. Admin clients learn a
+// re-wrap is due from the `conversation:assigned` event `POST /:id/assign`
+// publishes, and sweep assigned reports when the relay (re)connects.
+//
+// Both routes take the authority to read every report AND to assign one: the
+// re-wrapper must already be a reader, and choosing who else reads is the
+// same authority as choosing the assignee.
+
+/**
+ * GET /reports/:id/assignee-envelopes — format-1 messages the current
+ * assignee cannot yet open, and the device keys to wrap them for. Paged: the
+ * re-wrapping client posts the envelopes and asks again until `messages` is
+ * empty.
+ */
+reports.get('/:id/assignee-envelopes',
+  describeRoute({
+    tags: ['Reports'],
+    summary: 'List report messages missing an envelope for the assignee',
+    responses: {
+      200: {
+        description: 'Assignee envelope gaps',
+        content: { 'application/json': { schema: resolver(assigneeEnvelopeGapsResponseSchema) } },
+      },
+      ...authErrors,
+      ...notFoundError,
+    },
+  }),
+  requirePermission('reports:read-all', 'reports:assign'),
+  async (c) => {
+    const services = c.get('services')
+    const gaps = await services.conversations.listReportAssigneeEnvelopeGaps(c.req.param('id'), pathHubId(c))
+    return c.json(gaps)
+  },
+)
+
+/**
+ * POST /reports/:id/assignee-envelopes — append client-re-wrapped envelopes
+ * for the current assignee. Append-only; never replaces a reader.
+ */
+reports.post('/:id/assignee-envelopes',
+  describeRoute({
+    tags: ['Reports'],
+    summary: 'Add re-wrapped report message envelopes for the assignee',
+    responses: {
+      200: {
+        description: 'Envelopes appended',
+        content: { 'application/json': { schema: resolver(addAssigneeEnvelopesResponseSchema) } },
+      },
+      409: { description: 'Report has no assignee, a message has no readers, or a message is not format 1' },
+      ...authErrors,
+      ...notFoundError,
+    },
+  }),
+  requirePermission('reports:read-all', 'reports:assign'),
+  validator('json', addAssigneeEnvelopesBodySchema),
+  async (c) => {
+    const services = c.get('services')
+    const id = c.req.param('id')
+    const hubId = pathHubId(c)
+    const body = c.req.valid('json')
+
+    const { added, assignedTo } = await services.conversations.addReportAssigneeEnvelopes(id, hubId, body.envelopes)
+
+    if (added > 0) {
+      await audit(services.audit, 'reportAssigneeEnvelopesAdded', c.get('pubkey'), {
+        reportId: id,
+        assignedTo,
+        added,
+      }, undefined, hubId)
+    }
+
+    return c.json({ added })
   },
 )
 

@@ -175,11 +175,33 @@ Body: {
 }
 Response: ConversationMessage (cryptoFormat 1)
 // Reports are not ported to format 2: their messages are still opened through `readerEnvelopes`.
+// Publishes {"type": "message:new", "conversationId", "report": true}: an admin client re-wraps
+// the message for the report's assignee (§2.4.1).
 
 POST /api/hubs/:hubId/reports/:id/assign
 Permission: reports:assign
 Body: { "assignedTo": "pubkey_hex" }
 Response: Conversation
+// Publishes {"type": "conversation:assigned", "conversationId", "assignedTo", "report": true}.
+// The report's existing messages are not yet readable by the assignee: an admin client
+// re-wraps them (below, and §2.4.1).
+
+GET /api/hubs/:hubId/reports/:id/assignee-envelopes
+Permission: reports:read-all AND reports:assign
+Response: { "assignedTo": pubkey | null,
+            "recipients": [{ "pubkey", "keySetAt", "confirmed" }],
+            "messages": [{ "id", "createdAt", "readerEnvelopes", "missingRecipients" }] }
+// Format-1 messages the assignee's devices hold no envelope for; at most 200, oldest first.
+// 404 if the id is not a report of this hub (a conversation thread is never re-wrapped).
+
+POST /api/hubs/:hubId/reports/:id/assignee-envelopes
+Permission: reports:read-all AND reports:assign
+Body: { "envelopes": [{ "messageId", "envelope": RecipientEnvelope }] }   // 1..1000
+Response: { "added": number }
+// Append-only, all-or-nothing. 400: an envelope names a key that is not a registered device
+// key of the CURRENT assignee, or one the history gate withholds (§2.4.1 "Trust"). 404: not a
+// report of this hub, or a message not in it. 409: no assignee, a message with no readers, or a
+// message that is not format 1. First write wins for a recipient that already has an envelope.
 
 PATCH /api/hubs/:hubId/reports/:id
 Permission: reports:update

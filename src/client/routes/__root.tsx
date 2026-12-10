@@ -16,6 +16,7 @@ import { CallsProvider, useCalls } from '@/lib/calls-context'
 import { useShiftHeartbeat } from '@/lib/shift-heartbeat'
 import { useVoiceRegistrationSync } from '@/lib/voice'
 import { IncomingCallAnnouncer } from '@/components/call/incoming-call-announcer'
+import { useReportAssigneeRewrap } from '@/lib/report-assignee-rewrap'
 import { CommandPalette, triggerCommandPalette } from '@/components/command-palette'
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog'
 import { NoteSheet } from '@/components/note-sheet'
@@ -315,9 +316,11 @@ function AuthenticatedLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const { currentCall } = useCalls()
   const { onShift, clockedIn, currentShift, nextShift } = useShiftStatus()
-  // Admin clients re-wrap pre-claim messages for a conversation's new assignee
-  // (#2046). Lives here, not on the conversations page: an assignment must be
-  // served whatever screen the admin is on.
+  // Admin clients re-wrap a format-1 report's existing messages for its new
+  // assignee (#2046, PROTOCOL.md §2.4.1). Conversation threads need no re-wrap:
+  // their thread keys decide who reads. Lives here, not on the reports page:
+  // an assignment must be served whatever screen the admin is on.
+  useReportAssigneeRewrap()
   useKeyboardShortcuts()
 
   // Close sidebar on navigation

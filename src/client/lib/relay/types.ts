@@ -62,6 +62,12 @@ export interface MessageNewEvent extends LlamenosEvent {
   type: 'message:new'
   conversationId: string
   channelType: string
+  /**
+   * Present, and true, when the message was written to a report: it is
+   * format 1 and sealed to its author and admins only, so an admin client
+   * re-wraps it for the report's assignee (PROTOCOL.md §2.4.1).
+   */
+  report?: true
 }
 
 /** Conversation assigned */
@@ -69,6 +75,12 @@ export interface ConversationAssignedEvent extends LlamenosEvent {
   type: 'conversation:assigned'
   conversationId: string
   assignedTo: string
+  /**
+   * Present, and true, when the assigned conversation is a report: its
+   * messages are format 1, and an admin client re-wraps them for the assignee
+   * (`report-assignee-rewrap.ts`, PROTOCOL.md §2.4.1). Absent for a thread.
+   */
+  report?: true
 }
 
 /**

@@ -16,6 +16,8 @@ import {
   contactIdentifiers,
   threadKeyGenerations,
   users,
+  devices,
+  deviceVerifications,
 } from '../db/schema'
 import type { ConversationStatus, MessageDeliveryStatus } from '../types'
 import type { IncomingMessage, MessageStatusUpdate } from '../messaging/adapter'
@@ -25,6 +27,10 @@ import { encryptContactIdentifier, decryptContactIdentifier } from '../lib/crypt
 import { GroupKeysService, V2RejectedError } from './group-keys'
 import { holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
+import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
+import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
+import { listAdminPubkeys } from '../lib/hub-admin'
+import { mayRewrapHistoryTo } from '@shared/history-rewrap-gate'
 import {
   messageDocRef,
   threadReadersFor,
@@ -46,6 +52,34 @@ const logger = createLogger('services.conversations')
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+
+/** One X25519 device key of a report's assignee, as the re-wrap gate sees it (#2143). */
+export interface AssigneeRecipientState {
+  pubkey: HpkeRecipientPubkey
+  /** When the key took its current value (ISO 8601). */
+  keySetAt: string
+  /** A verification by the key's owner or a hub admin covers the key as it stands. */
+  confirmed: boolean
+}
+
+/**
+ * What a re-wrapping client needs to make a format-1 report's existing
+ * messages readable by its current assignee (PROTOCOL.md §2.4.1). See
+ * `ConversationsService.listReportAssigneeEnvelopeGaps`.
+ */
+export interface AssigneeEnvelopeGaps {
+  assignedTo: string | null
+  /** Every X25519 device key of the assignee, with what the re-wrap gate needs to judge it. */
+  recipients: AssigneeRecipientState[]
+  messages: Array<{
+    id: string
+    /** When the message was written — the age `recipients[].keySetAt` is judged against. */
+    createdAt: string
+    /** The message's existing envelopes, so the re-wrapper can open its own. */
+    readerEnvelopes: RecipientEnvelope[]
+    missingRecipients: HpkeRecipientPubkey[]
+  }>
+}
 
 /**
  * An inbound message no reader could open: the hub's chain does not yet carry
@@ -302,11 +336,31 @@ function isReportSql() {
 }
 
 /**
+ * The stored metadata's `type`, read exactly as `isReportSql` reads it: the
+ * `type` member alone, from either jsonb encoding. Nothing else in the object
+ * is validated, so a row whose other metadata is malformed is classified the
+ * same way here as by every SQL filter.
+ */
+function storedMetadataType(stored: unknown): unknown {
+  let value: unknown = stored
+  if (typeof stored === 'string') {
+    try {
+      value = JSON.parse(stored)
+    } catch {
+      return undefined
+    }
+  }
+  return typeof value === 'object' && value !== null ? (value as { type?: unknown }).type : undefined
+}
+
+/**
  * Whether a conversation is a thread — every messaging conversation — rather
- * than a report, whose messages stay format 1 until reports are ported.
+ * than a report, whose messages stay format 1 until reports are ported. The
+ * same rule as `isReportSql`, so a row is never a report to one path and a
+ * thread to the other.
  */
 export function isThread(row: Pick<ConversationRow, 'id' | 'metadata'>): boolean {
-  return metadataResponse(row.id, row.metadata)?.type !== 'report'
+  return storedMetadataType(row.metadata) !== 'report'
 }
 
 /**
@@ -624,6 +678,262 @@ export class ConversationsService {
   private async holdConversationHub(tx: Pick<Database, 'select' | 'execute'>, conversationId: string): Promise<void> {
     const [scope] = await tx.select({ hubId: conversations.hubId }).from(conversations).where(eq(conversations.id, conversationId))
     if (scope) await holdHubForKeyWrite(tx, scope.hubId)
+  }
+
+  // --- Report assignee re-wrap (format 1; PROTOCOL.md §2.4.1) ---
+  //
+  // Report messages are format 1 until reports are ported: each content key is
+  // wrapped for the readers known when it was written (the reporter and the
+  // hub's admins), and the server holds nothing that opens it. So assigning a
+  // report cannot by itself make its history readable by the assignee. A client
+  // that CAN open the messages — an admin's — re-wraps each content key for the
+  // assignee's devices on its own machine and appends the envelopes here.
+  // Conversation threads are format 2 and are never re-wrapped (§2.7): these
+  // methods refuse anything that is not a report, and touch only format-1 rows.
+
+  /** Most messages a single gap listing returns; the client loops until empty. */
+  static readonly ASSIGNEE_GAP_PAGE = 200
+
+  /** The report `id` in `hubId`, refused as missing when it is not a report. */
+  private async getReportRowForHub(
+    q: Pick<Database, 'select'>,
+    id: string,
+    hubId: string,
+    lock: boolean,
+  ): Promise<ConversationRow> {
+    const query = q
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, id), eq(conversations.hubId, hubId), isReportSql()))
+    const [row] = lock ? await query.for('update') : await query
+    if (!row) throw new ServiceError(404, 'Report not found')
+    return row
+  }
+
+  /**
+   * The assignee's X25519 device keys, each with the facts the re-wrap gate
+   * needs: when the key last took its current value, and whether a device
+   * verification covers it as it stands (#2143, PROTOCOL.md §2.4.1 "Trust").
+   *
+   * "Confirmed" means a `device_verifications` row for that device, recorded
+   * by the key's owner or by an admin of the report's hub (operator decision
+   * A13), at or after the moment the key took its current value and against
+   * the device's current signing key. A verification that predates a key
+   * overwrite says nothing about the new key, so it does not count.
+   *
+   * Two devices carrying the same key collapse to one entry, judged by the
+   * stricter of the two: the newer `keySetAt`, and confirmed only if both are.
+   */
+  private async loadAssigneeRecipients(
+    assignedTo: string,
+    hubId: string,
+    /** The transaction to read in when the caller holds one — never the root pool from inside it (#1208). */
+    q: Pick<Database, 'select' | 'execute'> = this.db,
+  ): Promise<AssigneeRecipientState[]> {
+    const rows = await q
+      .select({
+        id: devices.id,
+        ed25519Pubkey: devices.ed25519Pubkey,
+        x25519Pubkey: devices.x25519Pubkey,
+        x25519SetAt: devices.x25519SetAt,
+      })
+      .from(devices)
+      .where(and(eq(devices.pubkey, assignedTo), isNotNull(devices.x25519Pubkey)))
+    if (rows.length === 0) return []
+
+    const verifiers = new Set<string>([assignedTo, ...await listAdminPubkeys(q, hubId)])
+    const verifications = await q
+      .select({
+        targetDeviceId: deviceVerifications.targetDeviceId,
+        targetPubkey: deviceVerifications.targetPubkey,
+        verifierPubkey: deviceVerifications.verifierPubkey,
+        verifiedAt: deviceVerifications.verifiedAt,
+      })
+      .from(deviceVerifications)
+      .where(inArray(deviceVerifications.targetDeviceId, rows.map((r) => r.id)))
+
+    const byKey = new Map<HpkeRecipientPubkey, { keySetAt: Date; confirmed: boolean }>()
+    for (const row of rows) {
+      const pubkey = hpkeRecipientPubkey(row.x25519Pubkey)
+      if (!pubkey) continue
+      const confirmed =
+        row.ed25519Pubkey !== null &&
+        verifications.some(
+          (v) =>
+            v.targetDeviceId === row.id &&
+            v.targetPubkey === row.ed25519Pubkey &&
+            verifiers.has(v.verifierPubkey) &&
+            v.verifiedAt.getTime() >= row.x25519SetAt.getTime(),
+        )
+      const seen = byKey.get(pubkey)
+      byKey.set(
+        pubkey,
+        seen
+          ? {
+              keySetAt: seen.keySetAt.getTime() >= row.x25519SetAt.getTime() ? seen.keySetAt : row.x25519SetAt,
+              confirmed: seen.confirmed && confirmed,
+            }
+          : { keySetAt: row.x25519SetAt, confirmed },
+      )
+    }
+    return [...byKey].map(([pubkey, { keySetAt, confirmed }]) => ({
+      pubkey,
+      keySetAt: keySetAt.toISOString(),
+      confirmed,
+    }))
+  }
+
+  /**
+   * Format-1 messages in the report that lack an envelope for at least one of
+   * the current assignee's registered device keys AND may be re-wrapped to it,
+   * oldest first, plus the assignee's device keys with the gate's inputs.
+   *
+   * A key set after a message was written, and not confirmed, is not a gap for
+   * that message (`mayRewrapHistoryTo`; #2143). It is still listed in the
+   * message's `missingRecipients` when the message has some other permitted
+   * gap, so the re-wrapping client sees it and applies the gate itself. A
+   * message whose every missing key is withheld is left out of the page
+   * entirely: oldest-first paging would otherwise fill with messages the client
+   * must skip, and never reach the newer ones it may re-wrap.
+   *
+   * Messages with NO envelopes are excluded: no client holds a key that could
+   * re-wrap them.
+   */
+  async listReportAssigneeEnvelopeGaps(reportId: string, hubId: string): Promise<AssigneeEnvelopeGaps> {
+    const report = await this.getReportRowForHub(this.db, reportId, hubId, false)
+    if (!report.assignedTo) return { assignedTo: null, recipients: [], messages: [] }
+
+    const recipients = await this.loadAssigneeRecipients(report.assignedTo, report.hubId)
+    if (recipients.length === 0) return { assignedTo: report.assignedTo, recipients, messages: [] }
+
+    const rows = await this.db
+      .select({ id: messages.id, createdAt: messages.createdAt, readerEnvelopes: messages.readerEnvelopes })
+      .from(messages)
+      .where(and(eq(messages.conversationId, reportId), eq(messages.cryptoFormat, CRYPTO_FORMAT_V1)))
+      .orderBy(messages.createdAt, messages.id)
+
+    const gaps: AssigneeEnvelopeGaps['messages'] = []
+    for (const row of rows) {
+      const readerEnvelopes = row.readerEnvelopes as RecipientEnvelope[]
+      if (readerEnvelopes.length === 0) continue
+      const present = new Set(readerEnvelopes.map((e) => e.pubkey))
+      const missing = recipients.filter((r) => !present.has(r.pubkey))
+      if (!missing.some((r) => mayRewrapHistoryTo(r, row.createdAt))) continue
+      gaps.push({
+        id: row.id,
+        createdAt: row.createdAt.toISOString(),
+        readerEnvelopes,
+        missingRecipients: missing.map((r) => r.pubkey),
+      })
+      if (gaps.length >= ConversationsService.ASSIGNEE_GAP_PAGE) break
+    }
+
+    return { assignedTo: report.assignedTo, recipients, messages: gaps }
+  }
+
+  /**
+   * Append client-produced envelopes that make a report's existing format-1
+   * messages readable by its current assignee. Append-only: an envelope whose
+   * recipient already has one on that message is ignored, and no existing
+   * reader is ever replaced or dropped.
+   *
+   * Every envelope must name one of the CURRENT assignee's registered X25519
+   * device keys, and must not name a key set after its message was written
+   * unless that key is confirmed (#2143). The client already withholds those
+   * (`mayRewrapHistoryTo`); refusing them here too is defence in depth against
+   * a session that submits envelopes directly, and it is no more than that:
+   * the timestamps and confirmations are the server's own claims. The report
+   * row is locked for the duration, so a reassignment cannot land between the
+   * recipient check and the write and leave the previous assignee holding
+   * envelopes on messages they no longer own. Rejecting the whole batch on one
+   * bad entry is deliberate: a partial write would leave the client unable to
+   * tell which half landed.
+   *
+   * First write wins, on purpose. The server cannot open an envelope, so it
+   * cannot tell a correct re-wrap from a wrong one; letting a later submission
+   * replace an earlier one would let any holder of this authority overwrite a
+   * working envelope with garbage. A wrong envelope therefore stays wrong for
+   * that device key; the recovery is a new device key, which reopens the gap.
+   */
+  async addReportAssigneeEnvelopes(
+    reportId: string,
+    hubId: string,
+    entries: ReadonlyArray<{ messageId: string; envelope: RecipientEnvelope }>,
+  ): Promise<{ added: number; assignedTo: string }> {
+    return this.db.transaction(async (tx) => {
+      await holdHubForKeyWrite(tx, hubId)
+      const report = await this.getReportRowForHub(tx, reportId, hubId, true)
+      if (!report.assignedTo) throw new ServiceError(409, 'Report has no assignee')
+      const assignedTo = report.assignedTo
+
+      const recipients = new Map(
+        (await this.loadAssigneeRecipients(assignedTo, hubId, tx)).map((r) => [r.pubkey as string, r]),
+      )
+      for (const { envelope } of entries) {
+        if (!recipients.has(envelope.pubkey)) {
+          throw new ServiceError(400, 'Envelope recipient is not a registered device key of the report assignee')
+        }
+      }
+
+      const messageIds = [...new Set(entries.map((e) => e.messageId))]
+      const rows = await tx
+        .select({
+          id: messages.id,
+          createdAt: messages.createdAt,
+          readerEnvelopes: messages.readerEnvelopes,
+          cryptoFormat: messages.cryptoFormat,
+        })
+        .from(messages)
+        .where(and(eq(messages.conversationId, reportId), inArray(messages.id, messageIds)))
+        .for('update')
+      if (rows.length !== messageIds.length) {
+        throw new ServiceError(404, 'Message not found in report')
+      }
+
+      const createdAtById = new Map(rows.map((r) => [r.id, r.createdAt]))
+      for (const { messageId, envelope } of entries) {
+        const recipient = recipients.get(envelope.pubkey)
+        const createdAt = createdAtById.get(messageId)
+        // Both lookups succeed here — membership and message existence were
+        // checked above — and a miss would mean the gate cannot be evaluated,
+        // which refuses rather than writes.
+        if (!recipient || !createdAt || !mayRewrapHistoryTo(recipient, createdAt)) {
+          throw new ServiceError(
+            400,
+            `Envelope recipient key was set after message ${messageId} was written and has not been confirmed`,
+          )
+        }
+      }
+
+      const byId = new Map(rows.map((r) => [r.id, [...(r.readerEnvelopes as RecipientEnvelope[])]]))
+      for (const row of rows) {
+        if (row.cryptoFormat !== CRYPTO_FORMAT_V1) {
+          throw new ServiceError(409, `Message ${row.id} is not format 1; a format-2 record is never re-wrapped`, 'format_mismatch')
+        }
+        if (byId.get(row.id)!.length === 0) {
+          throw new ServiceError(409, `Message ${row.id} has no readers; there is no content key to re-wrap`)
+        }
+      }
+
+      const changed = new Set<string>()
+      let added = 0
+      for (const { messageId, envelope } of entries) {
+        const envelopes = byId.get(messageId)!
+        if (envelopes.some((e) => e.pubkey === envelope.pubkey)) continue
+        envelopes.push({ pubkey: envelope.pubkey, enc: envelope.enc, ct: envelope.ct })
+        changed.add(messageId)
+        added++
+      }
+
+      for (const id of changed) {
+        await tx
+          .update(messages)
+          .set({ readerEnvelopes: byId.get(id)! })
+          .where(and(eq(messages.id, id), eq(messages.conversationId, reportId)))
+      }
+
+      return { added, assignedTo }
+    })
   }
 
   // --- Messages ---
