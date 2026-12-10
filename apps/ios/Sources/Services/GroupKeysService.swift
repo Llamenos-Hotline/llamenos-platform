@@ -67,6 +67,8 @@ final class GroupKeysService: @unchecked Sendable {
     private let outboxLock = NSLock()
     /// Per hub, the groups whose grants sit in the outbox (shown by the banner).
     private var awaiting: [String: Set<String>] = [:]
+    /// Per hub, the key work this device's jobs left unfinished (shown by the banner).
+    private var work: [String: PendingWork] = [:]
     /// Serialises every read-modify-write of the stored erasure-revoke notices.
     private let erasureNoticeLock = NSLock()
 
@@ -105,7 +107,83 @@ final class GroupKeysService: @unchecked Sendable {
         lock.withLock {
             alerts.removeAll()
             loaded.removeAll()
+            work.removeAll()
         }
+    }
+
+    /// One recipient the crate could not grant an epoch to, and why (`unreachable` in the
+    /// crate's `pendingGrants` and `rotateGroup` answers, #1105). `user` is empty for the
+    /// escrow key. `no_device_key`: the member has no device that supports the current
+    /// encryption; `escrow_rotated`: the epoch predates the current escrow key; any other
+    /// reason is a closed refusal code.
+    struct Unreachable: Decodable, Sendable, Equatable {
+        let group: String
+        let epoch: Int
+        let user: String
+        let reason: String
+
+        init(group: String, epoch: Int, user: String, reason: String) {
+            self.group = group
+            self.epoch = epoch
+            self.user = user
+            self.reason = reason
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            group = try c.decode(String.self, forKey: .group)
+            epoch = try c.decode(Int.self, forKey: .epoch)
+            user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+            reason = try c.decode(String.self, forKey: .reason)
+        }
+
+        private enum CodingKeys: String, CodingKey { case group, epoch, user, reason }
+
+        var key: String { "\(group):\(epoch):\(user)" }
+    }
+
+    /// What the key jobs on this device could not finish in a hub, as the last run left it
+    /// (invariant 4: a stall is stated, never silent). Desktop's `GroupKeysPendingWork`.
+    struct PendingWork: Sendable, Equatable {
+        /// What the pending-grant job (or a rotation) could not grant, each with its reason.
+        var unreachable: [Unreachable] = []
+        /// Groups awaiting a rotation an admin signs, per the crate's `rotationPending`.
+        var rotationPending: [RotationPending] = []
+        /// Headers still below their group's current epoch after the last re-wrap run.
+        var rewrapPending = 0
+    }
+
+    /// The key work this device's jobs left unfinished in `hubId`, or nil when no job has
+    /// run there on this device.
+    func pendingWork(hubId: String) -> PendingWork? {
+        lock.withLock { work[hubId] }
+    }
+
+    private func notePending(hubId: String, _ change: (inout PendingWork) -> Void) {
+        lock.withLock {
+            var next = work[hubId] ?? PendingWork()
+            change(&next)
+            work[hubId] = next
+        }
+        // The banner refreshes on the chain-status notification.
+        NotificationCenter.default.post(name: HubChainService.statusDidChange, object: hubId)
+    }
+
+    /// Record what a rotation could not grant (``HubChainService/appendKeyringLinks(hubId:next:)``).
+    /// Added to what is already known: the pending-grant job that follows every rotation
+    /// replaces the list with the crate's whole answer.
+    func noteUnreachable(hubId: String, _ unreachable: [Unreachable]) {
+        guard !unreachable.isEmpty else { return }
+        notePending(hubId: hubId) { work in
+            let known = Set(work.unreachable.map(\.key))
+            work.unreachable += unreachable.filter { !known.contains($0.key) }
+        }
+    }
+
+    /// The `unreachable` list of a crate answer (`pendingGrants`, `rotateGroup`).
+    static func unreachable(of answer: Any?) throws -> [Unreachable] {
+        guard let list = (answer as? [String: Any])?["unreachable"] else { return [] }
+        return try JSONDecoder().decode([Unreachable].self, from: try JSONSerialization.data(withJSONObject: list))
     }
 
     /// The members this device signed out of `hubId` because the server reported their
@@ -339,6 +417,16 @@ final class GroupKeysService: @unchecked Sendable {
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: "removal")
     }
 
+    /// ``rotationPending(hubId:)``, kept for the admin view (``pendingWork(hubId:)``): run on
+    /// the admin paths (the `maintain-groups` job and a removal's re-key), so a group
+    /// awaiting an admin is shown to one. Desktop's `refreshRotationPending`.
+    @discardableResult
+    func refreshRotationPending(hubId: String) throws -> [RotationPending] {
+        let pending = try rotationPending(hubId: hubId)
+        notePending(hubId: hubId) { $0.rotationPending = pending }
+        return pending
+    }
+
     /// The next `removal` epoch this device signs among the pending groups `due` accepts,
     /// or nil once none is left (#2961). A user group is left to its subject. A group
     /// pending because a grant gave its memberless epoch a first member
@@ -348,7 +436,7 @@ final class GroupKeysService: @unchecked Sendable {
         signerUserHead: HubChainService.Head,
         due: (RotationPending) -> Bool = { _ in true }
     ) throws -> Any? {
-        guard let first = try rotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
+        guard let first = try refreshRotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
         // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
         // signed with reason `removal`, so the audit trail records a join as a
         // removal. #3725 adds a first-member reason and has the crate check that the
@@ -452,8 +540,11 @@ final class GroupKeysService: @unchecked Sendable {
               let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
             throw APIError.requestFailed(statusCode: status, body: body)
         }
+        let stale = response["stale"] as? [[String: Any]] ?? []
         var replaced = 0
-        for entry in response["stale"] as? [[String: Any]] ?? [] {
+        // What is still stale is stated (invariant 4), whatever stops this run.
+        defer { notePending(hubId: hubId) { $0.rewrapPending = stale.count - replaced } }
+        for entry in stale {
             guard let doc = entry["doc"] as? [String: Any],
                   let header = entry["header"] as? [String: Any],
                   let tierNumber = header["tier"] as? Int,
@@ -507,6 +598,9 @@ final class GroupKeysService: @unchecked Sendable {
             "op": "pendingGrants", "hub": hubId, "existing": existing,
         ])) as? [String: Any]
         let grants = answer?["grants"] as? [Any] ?? []
+        // Who this run cannot grant, and why: the whole answer, so a member reached since drops off.
+        let unreachable = try Self.unreachable(of: answer)
+        notePending(hubId: hubId) { $0.unreachable = unreachable }
         let stored = Set(existing.map(Self.key))
         let own = grants.filter { Self.field($0, "ownerUser") as? String == me }
         let ownKeys = Set(own.map(Self.key))

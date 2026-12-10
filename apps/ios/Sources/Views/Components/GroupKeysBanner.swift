@@ -13,6 +13,45 @@ enum GroupKeysNotice: Equatable {
     /// Model 3). Who is erased is the server's word; this notice is the record of it a
     /// server cannot suppress. Shown beside, never instead of, the notice from ``of``.
     case erasureRevoked(members: [String])
+    /// The key work this device's jobs left unfinished in the hub (invariant 4: a stall is
+    /// stated, with who it waits on): members waiting for a device that supports the
+    /// current encryption, epochs the current escrow key does not cover, grants the crate
+    /// refused (by code), groups whose rotation is pending, and headers still to be
+    /// re-wrapped. Desktop's admin lines. Shown beside, never instead of, the notice from ``of``.
+    case adminWork(AdminWork)
+
+    struct AdminWork: Equatable {
+        let waitingMembers: Int
+        let escrowRotated: Int
+        let refused: Int
+        let refusedCodes: [String]
+        let rotationPending: Int
+        let rewrapPending: Int
+    }
+
+    /// `unreachable` reason: the member has no device that supports the current encryption.
+    static let noDeviceKey = "no_device_key"
+    /// `unreachable` reason: the epoch was made under an escrow key since changed or removed.
+    static let escrowRotated = "escrow_rotated"
+
+    /// The admin-work notice for a hub, or nil when no job left anything unfinished there.
+    static func adminWork(_ work: GroupKeysService.PendingWork?) -> GroupKeysNotice? {
+        guard let work else { return nil }
+        let refused = work.unreachable.filter { $0.reason != noDeviceKey && $0.reason != escrowRotated }
+        var codes: [String] = []
+        for item in refused where !codes.contains(item.reason) { codes.append(item.reason) }
+        let notice = AdminWork(
+            waitingMembers: Set(work.unreachable.filter { $0.reason == noDeviceKey }.map(\.user)).count,
+            escrowRotated: work.unreachable.filter { $0.reason == escrowRotated }.count,
+            refused: refused.count,
+            refusedCodes: codes,
+            rotationPending: work.rotationPending.count,
+            rewrapPending: work.rewrapPending
+        )
+        let empty = notice.waitingMembers == 0 && notice.escrowRotated == 0 && notice.refused == 0
+            && notice.rotationPending == 0 && notice.rewrapPending == 0
+        return empty ? nil : .adminWork(notice)
+    }
 
     /// The erasure notice for a hub, or nil when this device revoked no one on one.
     static func erasure(revoked: [String]) -> GroupKeysNotice? {
@@ -46,18 +85,21 @@ enum GroupKeysNotice: Equatable {
 /// this device made (a rotation) whose grants the server has not stored yet, which the
 /// outbox keeps and the grant job retries. On the admin device that signed them, it
 /// shows the members it revoked because the server reported them erased — beside, never
-/// instead of, the rest.
+/// instead of, the rest. And it shows the key work this device's jobs
+/// (``AdminJobRunner``) could not finish: members it could not grant and why, groups
+/// whose rotation is pending, headers still to be re-wrapped — so a hub whose admins use
+/// only mobile is never left with a silent stall (invariant 4).
 ///
 /// Browsing context only. The keyring follows every member hub's chain
 /// (``GroupKeysService``, on each ``HubChainService`` verification), whatever hub is on
-/// screen. An admin's outstanding key work (unreachable members, pending rotations and
-/// re-wraps) is shown by desktop's banner.
+/// screen.
 struct GroupKeysBanner: View {
     let hubChain: HubChainService
     let hubId: String?
 
     @State private var notice: GroupKeysNotice?
     @State private var erasure: GroupKeysNotice?
+    @State private var adminWork: GroupKeysNotice?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,8 +133,18 @@ struct GroupKeysBanner: View {
                     body: nil,
                     icon: "key", tint: .orange, kind: "grants-pending"
                 )
-            case .erasureRevoked?, nil:
+            case .erasureRevoked?, .adminWork?, nil:
                 EmptyView()
+            }
+            if case .adminWork(let work)? = adminWork {
+                let lines = Self.adminLines(work)
+                if let first = lines.first {
+                    row(
+                        title: first,
+                        body: lines.count > 1 ? lines.dropFirst().joined(separator: "\n") : nil,
+                        icon: "key", tint: .orange, kind: "admin-work"
+                    )
+                }
             }
         }
         .task(id: hubId) { refresh(hubId) }
@@ -104,10 +156,35 @@ struct GroupKeysBanner: View {
         }
     }
 
+    /// Desktop's admin lines, in its order.
+    static func adminLines(_ work: GroupKeysNotice.AdminWork) -> [String] {
+        var lines: [String] = []
+        if work.waitingMembers > 0 {
+            lines.append(L10n.format("group_keys_admin_unreachable", comment: "Members waiting for a supported device", work.waitingMembers))
+        }
+        if work.escrowRotated > 0 {
+            lines.append(L10n.format("group_keys_admin_escrow_rotated", comment: "Epochs the escrow key does not cover", work.escrowRotated))
+        }
+        if work.refused > 0 {
+            lines.append(L10n.format(
+                "group_keys_admin_refused", comment: "Grants the crate refused",
+                work.refused, work.refusedCodes.joined(separator: ", ")
+            ))
+        }
+        if work.rotationPending > 0 {
+            lines.append(L10n.format("group_keys_admin_rotation_pending", comment: "Groups awaiting a rotation", work.rotationPending))
+        }
+        if work.rewrapPending > 0 {
+            lines.append(L10n.format("group_keys_admin_rewrap_pending", comment: "Headers awaiting a re-wrap", work.rewrapPending))
+        }
+        return lines
+    }
+
     private func refresh(_ hubId: String?) {
-        guard let hubId else { notice = nil; erasure = nil; return }
+        guard let hubId else { notice = nil; erasure = nil; adminWork = nil; return }
         let keys = hubChain.groupKeys
         erasure = GroupKeysNotice.erasure(revoked: keys.erasureRevocations(hubId: hubId))
+        adminWork = GroupKeysNotice.adminWork(keys.pendingWork(hubId: hubId))
         notice = GroupKeysNotice.of(
             alerts: keys.keyAlerts(hubId: hubId),
             loaded: keys.isLoaded(hubId: hubId),

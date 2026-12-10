@@ -622,6 +622,9 @@ final class HubChainService: @unchecked Sendable {
             )
             if code == 201 {
                 appended += 1
+                // Who the landed epoch could not be granted to, and why, for the admin view:
+                // stated, never dropped (invariant 4).
+                groupKeys.noteUnreachable(hubId: hubId, try GroupKeysService.unreachable(of: answer))
                 continue
             }
             // Only a lost head race is re-decided. Any other refusal (`chain_last_admin`, a
@@ -829,7 +832,7 @@ final class HubChainService: @unchecked Sendable {
             print("[hub-chain] hub \(hubId): some grants of the new epochs are not yet stored: \(error)")
             #endif
         }
-        let rotations = try keys.rotationPending(hubId: hubId).filter(due).map(\.group)
+        let rotations = try keys.refreshRotationPending(hubId: hubId).filter(due).map(\.group)
         return Set(rotations).union(keys.awaitingGrants(hubId: hubId)).count
     }
 
