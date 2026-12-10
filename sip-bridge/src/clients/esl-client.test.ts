@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EslClient } from './esl-client'
+import { readFileSync } from 'node:fs'
 import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { BridgeEvent } from '../bridge-client'
 import { CommandHandler } from '../command-handler'
-import type { BridgeConfig } from '../types'
+import { CALLBACK_PATHS, WORKER_PATHS, type BridgeCommand, type BridgeConfig, type WebhookPayload } from '../types'
 import type { WebhookSender } from '../webhook-sender'
 
 // ---- Fake FreeSWITCH Event Socket -------------------------------------------------
@@ -52,7 +53,10 @@ class FakeSocket {
     this.receive(`Content-Type: api/response\nContent-Length: ${body.length}\n\n${body}`)
   }
   event(headers: Record<string, string>): void {
-    const body = `${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n`
+    this.eventBody(`${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n`)
+  }
+  /** One event, body as FreeSWITCH sends it */
+  eventBody(body: string): void {
     this.receive(`Content-Type: text/event-plain\nContent-Length: ${body.length}\n\n${body}`)
   }
   /** Run the full auth + subscribe handshake */
@@ -63,7 +67,51 @@ class FakeSocket {
   }
 }
 
-const SUBSCRIBE = 'event plain CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE RECORD_STOP DTMF\n\n'
+const SUBSCRIBE = 'event plain CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE RECORD_STOP DTMF BACKGROUND_JOB\n\n'
+
+// ---- Recorded events ---------------------------------------------------------------
+// Verbatim event bodies from the FreeSWITCH the wire harness runs, captured while this
+// bridge took a call from 15550142 to 15550100 and rang 15550101 (#3707).
+type Recording =
+  | 'channel-create-inbound'
+  | 'channel-answer-inbound'
+  | 'channel-create-leg'
+  | 'channel-answer-leg'
+  | 'background-job-invalid-gateway'
+
+const recorded = (name: Recording): string => readFileSync(new URL(`./fixtures/esl/${name}.event`, import.meta.url), 'utf8')
+/** The value of a header in a recorded event */
+const header = (name: Recording, key: string): string => {
+  const value = new RegExp(`^${key}: (.*)$`, 'm').exec(recorded(name))?.[1]
+  if (!value) throw new Error(`${name} has no ${key} header`)
+  return value
+}
+const RECORDED_CALLER = header('channel-create-inbound', 'Unique-ID')
+const RECORDED_LEG = header('channel-answer-leg', 'Unique-ID')
+/** A recorded leg event, as FreeSWITCH would send it for the leg `channelId` */
+const legEvent = (name: 'channel-create-leg' | 'channel-answer-leg', channelId: string): string =>
+  recorded(name).replaceAll(RECORDED_LEG, channelId)
+
+/** The `bgapi originate` commands the client sent: the channel ID and job each one named */
+function originations(sock: FakeSocket): Array<{ command: string; channelId: string; jobId: string }> {
+  return sock.written
+    .filter((w) => w.startsWith('bgapi originate '))
+    .map((command) => ({
+      command,
+      channelId: /[{,]origination_uuid=([^,}]+)/.exec(command)?.[1] ?? '',
+      jobId: /^Job-UUID: (\S+)$/m.exec(command)?.[1] ?? '',
+    }))
+}
+
+/** Play a FreeSWITCH that makes the channel for every leg it is asked to originate */
+function placeEveryLeg(sock: FakeSocket): void {
+  const write = sock.write.bind(sock)
+  sock.write = (text: string) => {
+    write(text)
+    const leg = originations(sock).find((o) => o.command === text)
+    if (leg) queueMicrotask(() => sock.eventBody(legEvent('channel-create-leg', leg.channelId)))
+  }
+}
 
 let sockets: FakeSocket[] = []
 
@@ -257,41 +305,142 @@ describe('EslClient', () => {
 
   it('originate puts each SIP header on the INVITE as a sip_h_ channel variable', async () => {
     const sock = await connected(client)
-    const p = client.originate({
+    placeEveryLeg(sock)
+    await client.originate({
+      channelId: 'llamenos-leg-1',
       endpoint: 'sofia/internal/vol_0123456789abcdef',
       callerId: 'Llamenos',
       timeout: 30,
       sipHeaders: { 'X-Llamenos-Push-Ref': '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6' },
     })
-    await flush()
-    sock.apiResponse('+OK leg-uuid-1')
-    await expect(p).resolves.toEqual({ id: 'leg-uuid-1' })
-    const command = sock.written[sock.written.length - 1]
-    expect(command).toContain('{ignore_display_updates=true,origination_caller_id_number=Llamenos,originate_timeout=30,sip_h_X-Llamenos-Push-Ref=3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6}sofia/internal/vol_0123456789abcdef')
+    expect(originations(sock)[0].command).toContain('{ignore_display_updates=true,origination_caller_id_number=Llamenos,originate_timeout=30,sip_h_X-Llamenos-Push-Ref=3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6,origination_uuid=llamenos-leg-1}sofia/internal/vol_0123456789abcdef &park()')
   })
 
   it('originate makes the leg refuse display updates, whatever the SIP profile says (#3694)', async () => {
     const sock = await connected(client)
+    placeEveryLeg(sock)
     // A bare leg, a leg with a caller ID, and a leg with everything: none can opt out.
     for (const params of [
-      { endpoint: 'sofia/gateway/trunk/+15550200' },
-      { endpoint: 'sofia/gateway/trunk/+15550200', callerId: '+15550100', timeout: 30 },
-      { endpoint: 'sofia/internal/vol_0123456789abcdef', callerId: 'Llamenos', timeout: 30, sipHeaders: { 'X-Llamenos-Call-Id': 'c1' } },
+      { channelId: 'llamenos-leg-1', endpoint: 'sofia/gateway/trunk/+15550200' },
+      { channelId: 'llamenos-leg-2', endpoint: 'sofia/gateway/trunk/+15550200', callerId: '+15550100', timeout: 30 },
+      { channelId: 'llamenos-leg-3', endpoint: 'sofia/internal/vol_0123456789abcdef', callerId: 'Llamenos', timeout: 30, sipHeaders: { 'X-Llamenos-Call-Id': 'c1' } },
     ]) {
-      const p = client.originate(params)
-      await flush()
-      sock.apiResponse('+OK leg-uuid')
-      await p
-      const command = sock.written[sock.written.length - 1]
-      expect(command).toMatch(/^api originate \{ignore_display_updates=true[,}]/)
+      await client.originate(params)
+      expect(originations(sock).at(-1)?.command).toMatch(/^bgapi originate \{ignore_display_updates=true[,}]/)
     }
   })
 
   it('originate refuses a SIP header value that could rewrite the dial string', async () => {
-    await connected(client)
+    const sock = await connected(client)
     await expect(
-      client.originate({ endpoint: 'sofia/internal/x', sipHeaders: { 'X-Llamenos-Push-Ref': 'a,absolute_codec_string=PCMU}' } })
+      client.originate({ channelId: 'llamenos-leg-1', endpoint: 'sofia/internal/x', sipHeaders: { 'X-Llamenos-Push-Ref': 'a,absolute_codec_string=PCMU}' } })
     ).rejects.toThrow(/Refusing SIP header value/)
+    expect(originations(sock)).toEqual([])
+  })
+
+  // #3707: the app args must come back on the leg's events, and the connection must stay
+  // usable while the volunteer's phone rings.
+  describe('originate', () => {
+    const params = { channelId: 'llamenos-leg-1', endpoint: 'sofia/gateway/trunk/+15550200', appArgs: 'dialed,parent-1,token-1' }
+
+    it('sends the app args as one channel variable, in the background, under the given channel ID', async () => {
+      const sock = await connected(client)
+      placeEveryLeg(sock)
+      await client.originate(params)
+
+      const [sent] = originations(sock)
+      expect(sent.command).toContain('llamenos_app_args=dialed\\,parent-1\\,token-1')
+      expect(sent.channelId).toBe('llamenos-leg-1')
+      expect(sent.jobId).not.toBe('')
+    })
+
+    it('resolves when the PBX has the leg — still ringing — and takes other commands until then', async () => {
+      const sock = await connected(client)
+      let placed = false
+      const originating = client.originate(params).then(() => {
+        placed = true
+      })
+
+      const other = client.getChannelVar('uuid-1', 'x')
+      sock.apiResponse('value')
+      await expect(other).resolves.toBe('value')
+      await flush()
+      expect(placed).toBe(false)
+
+      sock.eventBody(legEvent('channel-create-leg', params.channelId))
+      await originating
+      expect(placed).toBe(true)
+    })
+
+    it('rejects when the PBX makes no channel for it', async () => {
+      const sock = await connected(client)
+      const originating = client.originate(params)
+      const assertion = expect(originating).rejects.toThrow('originate failed: -ERR INVALID_GATEWAY')
+      const [{ jobId }] = originations(sock)
+      sock.eventBody(recorded('background-job-invalid-gateway').replaceAll(header('background-job-invalid-gateway', 'Job-UUID'), jobId))
+      await assertion
+    })
+
+    it('rejects, and kills the leg in case it is placed later, when the PBX says nothing', async () => {
+      const sock = await connected(client)
+      const originating = client.originate(params)
+      const assertion = expect(originating).rejects.toThrow(/unconfirmed/)
+      await vi.advanceTimersByTimeAsync(10_001)
+      await assertion
+      expect(sock.written.at(-1)).toBe('api uuid_kill llamenos-leg-1\n\n')
+    })
+
+    it('rejects when the connection closes before the leg is confirmed', async () => {
+      const sock = await connected(client)
+      const originating = client.originate(params)
+      const assertion = expect(originating).rejects.toThrow(/closed/)
+      sock.drop()
+      await assertion
+    })
+
+    it('refuses app args that could rewrite the dial string', async () => {
+      const sock = await connected(client)
+      await expect(client.originate({ ...params, appArgs: 'dialed,a},b' })).rejects.toThrow(/Refusing app args/)
+      expect(originations(sock)).toEqual([])
+    })
+  })
+
+  describe('recorded channel events', () => {
+    async function translate(...bodies: string[]): Promise<BridgeEvent[]> {
+      const sock = await connected(client)
+      const seen: BridgeEvent[] = []
+      client.onEvent((e) => seen.push(e))
+      for (const body of bodies) sock.eventBody(body)
+      return seen
+    }
+
+    it('an incoming call enters on CHANNEL_CREATE, with no app args', async () => {
+      const seen = await translate(recorded('channel-create-inbound'), recorded('channel-answer-inbound'))
+      expect(seen).toEqual([
+        expect.objectContaining({ type: 'channel_create', channelId: RECORDED_CALLER, callerNumber: '15550142', calledNumber: '15550100', args: undefined }),
+        expect.objectContaining({ type: 'channel_answer', channelId: RECORDED_CALLER }),
+      ])
+    })
+
+    it("the bridge's leg enters only when answered, carrying the args it was originated with", async () => {
+      expect(await translate(recorded('channel-create-leg'))).toEqual([])
+      const sock = sockets[0]
+      const seen: BridgeEvent[] = []
+      client.onEvent((e) => seen.push(e))
+      sock.eventBody(recorded('channel-answer-leg'))
+      expect(seen).toEqual([
+        expect.objectContaining({ type: 'channel_create', channelId: RECORDED_LEG, args: ['dialed', RECORDED_CALLER, 'volunteer-token-1'] }),
+      ])
+    })
+
+    it('a leg whose answer carries no app args still enters as the leg it is', async () => {
+      const seen = await translate(recorded('channel-answer-leg').replace(/^variable_llamenos_app_args: .*\n/m, ''))
+      expect(seen).toEqual([expect.objectContaining({ type: 'channel_create', channelId: RECORDED_LEG, args: undefined })])
+    })
+
+    it('an outbound channel the bridge did not dial is not announced as a caller', async () => {
+      expect(await translate(legEvent('channel-create-leg', '0b7f2c1e-0000-4000-8000-000000000001'))).toEqual([])
+    })
   })
 
   it('listChannels parses FreeSWITCH `show channels as json`, including the empty reply', async () => {
@@ -358,52 +507,79 @@ describe('EslClient', () => {
       connectionTimeoutMs: 60_000,
     }
 
-    it("sends FreeSWITCH the hotline number as a phone leg's caller ID, and the caller's number in no originate", async () => {
+    let handler: CommandHandler
+    let posts: Array<{ path: string; channelId: string }>
+    let answers: BridgeCommand[]
+
+    beforeEach(() => {
+      posts = []
+      answers = []
+      const worker = {
+        sendWebhookForCommands: async (path: string, payload: WebhookPayload) => {
+          posts.push({ path, channelId: payload.channelId })
+          if (path === WORKER_PATHS.userAnswer) return answers
+          if (path !== WORKER_PATHS.incoming) return []
+          return [{ action: 'queue', queueName: payload.channelId, waitMusicEvent: 'wait_music', exitEvent: 'queue_exit' }]
+        },
+      } as unknown as WebhookSender
+      handler = new CommandHandler(client, worker, handlerConfig)
+    })
+
+    afterEach(() => handler.dispose())
+
+    /** The recorded caller dials the hotline and the handler takes the call */
+    async function inboundCall(): Promise<FakeSocket> {
       const sock = await connected(client)
-      // Play FreeSWITCH: answer every api command with a fresh uuid.
-      let uuids = 0
+      placeEveryLeg(sock)
+      // Answer every api command the handler sends.
       const write = sock.write.bind(sock)
       sock.write = (text: string) => {
         write(text)
-        if (text.startsWith('api ')) queueMicrotask(() => sock.apiResponse(`+OK uuid-${++uuids}`))
+        if (text.startsWith('api ')) queueMicrotask(() => sock.apiResponse('+OK'))
       }
-      const seen: BridgeEvent[] = []
-      client.onEvent((e) => seen.push(e))
-      const worker = { sendWebhookForCommands: async () => [] } as unknown as WebhookSender
-      const handler = new CommandHandler(client, worker, handlerConfig)
-      try {
-        // A caller on +15557770001 dials the hotline +15550100.
-        sock.event({
-          'Event-Name': 'CHANNEL_CREATE',
-          'Unique-ID': 'caller-uuid',
-          'Caller-Caller-ID-Number': '+15557770001',
-          'Caller-Destination-Number': '+15550100',
-        })
-        const inbound = seen.find((e) => e.type === 'channel_create')
-        if (!inbound) throw new Error('the inbound call was not translated')
-        await handler.handleEvent(inbound)
+      client.onEvent((e) => void handler.handleEvent(e))
+      sock.eventBody(recorded('channel-create-inbound'))
+      await flush()
+      return sock
+    }
 
-        await handler.ringVolunteers({
-          parentCallSid: 'caller-uuid',
-          volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
-          appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
-          pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
-        })
+    it("sends FreeSWITCH the hotline number as a phone leg's caller ID, and the caller's number in no originate", async () => {
+      const sock = await inboundCall()
 
-        const originates = sock.written.filter((w) => w.startsWith('api originate '))
-        expect(originates).toHaveLength(2)
-        expect(originates[0]).toContain('origination_caller_id_number=+15550100')
-        expect(originates[0]).toContain(' XML default +15550100')
-        // Both legs refuse the display update FreeSWITCH would send after answer (#3694).
-        expect(originates[0]).toContain('ignore_display_updates=true')
-        expect(originates[1]).toContain('ignore_display_updates=true')
-        expect(originates[1]).toContain('origination_caller_id_number=Llamenos')
-        // The whole command text of every originate, so a variable added later
-        // cannot carry it unnoticed.
-        expect(originates.join('\n')).not.toContain('5557770001')
-      } finally {
-        handler.dispose()
-      }
+      await handler.ringVolunteers({
+        parentCallSid: RECORDED_CALLER,
+        volunteers: [{ pubkey: 'tok-phone', phone: '+15550200' }],
+        appTargets: [{ callToken: 'tok-app', sipEndpoint: 'vol_0123456789abcdef_ring' }],
+        pushRef: '3f9c0e2a7b1d4c58a6e0f1b2c3d4e5f6',
+      })
+
+      const sent = originations(sock).map((o) => o.command)
+      expect(sent).toHaveLength(2)
+      expect(sent[0]).toContain('origination_caller_id_number=15550100')
+      expect(sent[0]).toContain(' XML default 15550100')
+      // Both legs refuse the display update FreeSWITCH would send after answer (#3694).
+      expect(sent[0]).toContain('ignore_display_updates=true')
+      expect(sent[1]).toContain('ignore_display_updates=true')
+      expect(sent[1]).toContain('origination_caller_id_number=Llamenos')
+      // The whole command text of every originate, so a variable added later
+      // cannot carry it unnoticed.
+      expect(sent.join('\n')).not.toContain('15550142')
+    })
+
+    it('joins an answered volunteer leg to the caller, and never announces it as a call (#3707)', async () => {
+      answers = [{ action: 'bridge', queueName: RECORDED_CALLER, record: false }]
+      const sock = await inboundCall()
+      const [legId] = await handler.ringVolunteers({ parentCallSid: RECORDED_CALLER, volunteers: [{ pubkey: 'volunteer-token-1', phone: '15550101' }] })
+
+      sock.eventBody(legEvent('channel-answer-leg', legId))
+      await flush()
+
+      expect(posts).toEqual([
+        { path: WORKER_PATHS.incoming, channelId: RECORDED_CALLER },
+        { path: CALLBACK_PATHS.wait_music, channelId: RECORDED_CALLER },
+        { path: WORKER_PATHS.userAnswer, channelId: legId },
+      ])
+      expect(sock.written).toContain(`api uuid_bridge ${RECORDED_CALLER} ${legId}\n\n`)
     })
   })
 })

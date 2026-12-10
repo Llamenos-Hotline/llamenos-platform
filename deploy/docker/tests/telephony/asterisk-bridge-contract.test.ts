@@ -49,7 +49,6 @@ function fakePbx(overrides: Partial<BridgeClient> = {}) {
   const client = new Proxy({} as BridgeClient, {
     get: (_, method: string) => {
       if (method in overrides) return overrides[method as keyof BridgeClient]
-      if (method === 'originate') return record(method, () => ({ id: `leg-${++seq}` }))
       if (method === 'playMedia') return record(method, () => `pb-${++seq}`)
       if (method === 'bridge') return record(method, () => 'bridge-1')
       return record(method)
@@ -273,9 +272,10 @@ describe('AsteriskAdapter ⇄ sip-bridge CommandHandler', () => {
     const ringBody = await captureRingRequest()
     expect(JSON.stringify(ringBody)).not.toContain('5557770001')
     const legs = await handler.ringVolunteers(ringBody)
+    // The bridge names each leg it dials; that name is the channel the PBX makes.
     expect(pbx.of('originate')).toEqual([
-      [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},token-a` }],
-      [{ endpoint: 'PJSIP/+15550201@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},token-b` }],
+      [{ channelId: legs[0], endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},token-a` }],
+      [{ channelId: legs[1], endpoint: 'PJSIP/+15550201@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},token-b` }],
     ])
     expect(JSON.stringify(pbx.of('originate'))).not.toContain('5557770001')
 
@@ -438,18 +438,20 @@ describe('AsteriskAdapter ⇄ sip-bridge CommandHandler', () => {
 
     it('a partial failure returns the legs that were placed', async () => {
       let attempts = 0
+      const placed: string[] = []
       pbx = fakePbx({
-        originate: (async () => {
+        originate: async ({ channelId }) => {
           if (++attempts === 1) throw new Error('trunk unreachable')
-          return { id: 'leg-ok' }
-        }) as BridgeClient['originate'],
+          placed.push(channelId)
+        },
       })
       const worker = fakeWorker({ enabledLanguages: ['en'] })
       handler = new CommandHandler(pbx.client, worker.webhook, bridgeConfig)
       await handler.handleEvent(incoming)
       bridgeAnswersRing(handler)
 
-      await expect(adapter.ringVolunteers(ringParams)).resolves.toEqual(['leg-ok'])
+      await expect(adapter.ringVolunteers(ringParams)).resolves.toEqual(placed)
+      expect(placed).toHaveLength(1)
     })
 
     // #3181: the endpoint the bridge dials for an in-app leg is the one the

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Measure, on the wire, whether an Asterisk volunteer leg is ever sent the caller's number (#3694).
+# Measure, on the wire, whether an Asterisk volunteer leg is ever sent the caller's number (#3694),
+# and prove the volunteer who answers it is joined to the caller (#3707).
 #
 # The Asterisk counterpart of run-freeswitch-wire.sh: one Asterisk (the image Dockerfile.asterisk
 # builds on, pinned by digest) with a trunk endpoint written the way the app writes it, and
-# asterisk-wire/display-update.wire.ts in a Bun container beside it, driving the real AriClient and
-# CommandHandler while a phone records every SIP message it is sent.
+# asterisk-wire/display-update.wire.ts and then volunteer-leg.wire.ts in a Bun container beside it,
+# driving the real AriClient and CommandHandler while a phone records every SIP message it is sent.
 #
 # Usage: deploy/docker/tests/telephony/run-asterisk-wire.sh [--keep]
 # Needs: Docker, and a network to pull two pinned images. No deployed host, no real number.
@@ -56,4 +57,4 @@ done
 echo "== running the wire harness"
 docker run --rm --network "$RUN_ID" --network-alias harness -e AST_HOST=asterisk -e WIRE_PBX_PASSWORD \
   -v "$ROOT:/repo:ro" -w /repo/deploy/docker/tests/telephony/asterisk-wire \
-  "$BUN_IMAGE" bun display-update.wire.ts
+  "$BUN_IMAGE" sh -c 'bun display-update.wire.ts && bun ../volunteer-leg.wire.ts'

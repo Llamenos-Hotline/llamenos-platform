@@ -129,9 +129,15 @@ async function scenario(volunteerLeg: 'bridge-code' | 'no-variable', askForDispl
     await dialled
 
     if (volunteerLeg === 'bridge-code') {
+      // The bridge's originate returns while the phone is ringing; the leg's own
+      // channel_create is its answer. Listen before ringing, so it cannot be missed.
+      const answers = new Set<string>()
+      let onAnswer = () => {}
+      client.onEvent((e) => { if (e.type === 'channel_create') { answers.add(e.channelId); onAnswer() } })
       const ids = await handler.ringVolunteers({ parentCallSid: callerChannel, volunteers: [{ pubkey: 'volunteer-1', phone: VOLUNTEER }] })
       if (ids.length !== 1) throw new Error('the bridge did not place the volunteer leg')
       legId = ids[0]!
+      await new Promise<void>((resolve) => { onAnswer = () => { if (answers.has(legId)) resolve() }; onAnswer() })
     } else {
       // The same leg, minus the one variable under test.
       legId = await eslOk(`originate {origination_caller_id_number=${HOTLINE},originate_timeout=30}sofia/gateway/trunk/${VOLUNTEER} &park()`)
