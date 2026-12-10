@@ -735,6 +735,7 @@
     "banConfirmTitle": "Bloquear chamador e desligar?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "O chamador foi banido e a chamada terminou, mas não foi possível guardar o seu motivo com segurança. O seu texto continua aqui; pode adicionar um motivo ao banimento mais tarde.",
     "banReasonPlaceholder": "Motivo (opcional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

@@ -4533,6 +4533,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Абонента заблоковано, дзвінок завершено, але причину не вдалося надійно зберегти. Ваш текст залишився тут; причину можна додати до блокування пізніше.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"

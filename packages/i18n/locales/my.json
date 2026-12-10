@@ -4478,6 +4478,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "ခေါ်ဆိုသူကို ပိတ်ပင်ပြီး ဖုန်းလည်း ပြီးဆုံးသွားပါပြီ။ သို့သော် သင့်အကြောင်းပြချက်ကို လုံခြုံစွာ သိမ်းဆည်း၍ မရခဲ့ပါ။ သင့်စာသားက ဤနေရာတွင် ရှိနေဆဲဖြစ်ပြီး ပိတ်ပင်မှုတွင် အကြောင်းပြချက်ကို နောက်မှ ထည့်နိုင်ပါသည်။",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"

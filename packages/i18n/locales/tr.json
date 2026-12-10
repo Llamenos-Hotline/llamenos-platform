@@ -4560,6 +4560,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Arayan engellendi ve görüşme sona erdi, ancak gerekçeniz güvenli şekilde kaydedilemedi. Metniniz hâlâ burada; gerekçeyi engellemeye daha sonra ekleyebilirsiniz.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"

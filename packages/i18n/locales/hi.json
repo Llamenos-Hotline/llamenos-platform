@@ -735,6 +735,7 @@
     "banConfirmTitle": "कॉलर को ब्लॉक करें और फ़ोन काटें?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "कॉल करने वाले को ब्लॉक कर दिया गया है और कॉल समाप्त हो गई है, लेकिन आपका कारण सुरक्षित रूप से सहेजा नहीं जा सका। आपका टेक्स्ट अभी यहीं है; आप बाद में ब्लॉक में कारण जोड़ सकते हैं।",
     "banReasonPlaceholder": "कारण (वैकल्पिक)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

@@ -735,6 +735,7 @@
     "banConfirmTitle": "حظر المتصل وإنهاء المكالمة؟",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "تم حظر المتصل وانتهت المكالمة، لكن تعذّر حفظ السبب بشكل آمن. نصّك ما زال هنا، ويمكنك إضافة السبب إلى الحظر لاحقًا.",
     "banReasonPlaceholder": "السبب (اختياري)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}",

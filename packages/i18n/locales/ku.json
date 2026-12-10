@@ -4408,6 +4408,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Gazîker hate astengkirin û bangê qediya, lê sedema te bi ewlehî nehat tomarkirin. Nivîsa te hê li vir e; tu dikarî sedemê paşê li astengkirinê zêde bikî.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"

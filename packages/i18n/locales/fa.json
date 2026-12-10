@@ -4442,6 +4442,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "تماس‌گیرنده مسدود شد و تماس پایان یافت، اما دلیل شما به‌طور امن ذخیره نشد. متن شما هنوز اینجاست؛ می‌توانید دلیل را بعداً به مسدودسازی اضافه کنید.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"
