@@ -93,7 +93,8 @@ export interface RunResult {
 
 /**
  * Runs a `run:` block under bash — the shell GitHub uses for `run:` on
- * ubuntu-latest — with `$GITHUB_OUTPUT` pointed at a temp file, and returns
+ * ubuntu-latest — with `$GITHUB_OUTPUT` pointed at a temp file and, as on the
+ * runner, `$RUNNER_TEMP` at a scratch directory, and returns
  * the step outputs together with its exit status. Never throws on a non-zero
  * exit: a rail that asserts a step *fails loudly* needs to inspect that.
  */
@@ -112,7 +113,7 @@ export function runShellStep(
   try {
     stdout = execFileSync('bash', ['-eo', 'pipefail', '-c', script], {
       cwd,
-      env: { PATH: process.env['PATH'] ?? '', ...env, GITHUB_OUTPUT: outputFile },
+      env: { PATH: process.env['PATH'] ?? '', RUNNER_TEMP: dir, ...env, GITHUB_OUTPUT: outputFile },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })

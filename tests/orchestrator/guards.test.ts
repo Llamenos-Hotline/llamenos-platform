@@ -1740,7 +1740,7 @@ describe('rail: fleet/review runs once per review request, not on every push', (
   /** The JOB-level `if:`, not a step's — always at exactly four-space
    *  indentation, always before `steps:`, in this file's own convention
    *  (matching `runs-on:`/`permissions:` at the same level). A step-level
-   *  `if:` (e.g. `lint`'s `if: steps.changed.outputs.files != ''`) sits
+   *  `if:` (e.g. `lint`'s `if: steps.changed.outputs.list != ''`) sits
    *  deeper, inside `steps:`, and must never be mistaken for this one. */
   function jobLevelIf(block: string): string {
     const beforeSteps = block.split(/\n {4}steps:\n/)[0] ?? block

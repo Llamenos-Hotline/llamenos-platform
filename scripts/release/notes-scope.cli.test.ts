@@ -10,7 +10,7 @@
  * how. Every one of them fails against the scope-based gate this replaced.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -59,7 +59,9 @@ function judge(title: string, paths: readonly string[], body = ''): Verdict {
   git('add', '.')
   git('commit', '-q', '-m', body === '' ? title || 'wip' : `${title}\n\n${body}`)
 
-  const script = (...args: string[]) => run(['bun', 'scripts/release/notes-scope.ts', ...args], { PR_TITLE: title, PR_BODY: body })
+  const bodyFile = join(dir, 'pr-body.md')
+  writeFileSync(bodyFile, body)
+  const script = (...args: string[]) => run(['bun', 'scripts/release/notes-scope.ts', ...args], { PR_TITLE: title, PR_BODY_FILE: bodyFile })
   return {
     admitted: Number(script('admitted', 'v0.1.0', 'HEAD').stdout.trim()),
     pr: script('check-pr', 'v0.1.0', 'HEAD'),
@@ -155,6 +157,131 @@ describe('the type decides; the scope is only a location', () => {
   })
 })
 
+/**
+ * release-notes-scope.yml's own `run:` block, executed against a real remote with a stand-in
+ * `gh` (#3730). The step used to export the whole PR description; past Linux's 128 KiB limit
+ * on one environment string every later command failed with "Argument list too long", and the
+ * red check read as a scope violation on a change nothing had judged.
+ */
+describe('the pull request workflow step judges a change of any size, and says when it could not', () => {
+  const VIOLATION = '::error title=Release notes scope violation::'
+  const DID_NOT_RUN = '::error title=Release notes scope did not run::'
+  const workflow = Bun.YAML.parse(readFileSync(join(ROOT, '.github/workflows/release-notes-scope.yml'), 'utf8')) as {
+    jobs: Record<string, { steps: { run?: string }[] }>
+  }
+  const script = workflow.jobs['release-notes-scope'].steps.find((s) => s.run?.includes('check-pr'))?.run ?? ''
+
+  // Past the 128 KiB of one environment string, both as a description and as a list of paths.
+  const HUGE_BODY = 'lorem ipsum dolor sit amet consectetur adipiscing elit\n'.repeat(4000)
+  const MANY_PATHS = Array.from(
+    { length: 5000 },
+    (_, i) => `tests/steps/a-large-generated-change-set/with-long-directory-names/case-${String(i).padStart(5, '0')}.ts`,
+  )
+
+  interface Pull {
+    /** Absent: `gh` cannot read it, as when the API call fails. */
+    title?: string
+    body?: string
+    paths: readonly string[]
+    /** False: `refs/pull/7/head` does not exist, so the head cannot be fetched. */
+    headRef?: boolean
+  }
+
+  function runStep(pull: Pull): { code: number; output: string } {
+    const dir = mkdtempSync(join(tmpdir(), 'notes-gate-workflow-'))
+    repos.push(dir)
+    const [origin, work, bin, temp] = ['origin', 'work', 'bin', 'temp'].map((name) => join(dir, name))
+    for (const d of [origin, bin, temp]) mkdirSync(d)
+    const git = (cwd: string, ...args: string[]): void => {
+      const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, env: ENV, stderr: 'pipe' })
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.toString()}`)
+    }
+    const write = (path: string, content: string): void => {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, content)
+    }
+
+    git(origin, 'init', '-q', '-b', 'main')
+    write(join(origin, 'scripts/release/notes-scope.ts'), readFileSync(join(ROOT, 'scripts/release/notes-scope.ts'), 'utf8'))
+    copyFileSync(join(ROOT, 'knope.toml'), join(origin, 'knope.toml'))
+    git(origin, 'add', '.')
+    git(origin, 'commit', '-q', '-m', 'chore: base')
+    git(origin, 'checkout', '-q', '-b', 'pr')
+    for (const path of pull.paths) write(join(origin, path), 'changed\n')
+    git(origin, 'add', '.')
+    git(origin, 'commit', '-q', '-m', 'wip')
+    if (pull.headRef !== false) git(origin, 'update-ref', 'refs/pull/7/head', 'HEAD')
+    git(origin, 'checkout', '-q', 'main')
+    git(dir, 'clone', '-q', '--single-branch', '--branch', 'main', origin, work)
+
+    if (pull.title !== undefined) write(join(dir, 'title'), `${pull.title}\n`)
+    write(join(dir, 'body'), `${pull.body ?? ''}\n`)
+    write(
+      join(bin, 'gh'),
+      `#!/usr/bin/env bash
+case "\${*: -1}" in
+  .title) cat '${join(dir, 'title')}' ;;
+  '.body // ""') cat '${join(dir, 'body')}' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+`,
+    )
+    chmodSync(join(bin, 'gh'), 0o755)
+    write(join(temp, 'step.sh'), script)
+
+    // `bash -e {0}`, the runner's shell for a `run:` step, with the step's `env:` filled in.
+    const r = Bun.spawnSync(['bash', '-e', join(temp, 'step.sh')], {
+      cwd: work,
+      env: { ...ENV, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: 'x', REPO: 'o/r', PR: '7', BASE_REF: 'main', RUNNER_TEMP: temp },
+      stderr: 'pipe',
+    })
+    return { code: r.exitCode, output: r.stdout.toString() + r.stderr.toString() }
+  }
+
+  test('5,000 changed files under a 200 KB description are judged, and a correct title passes', () => {
+    const v = runStep({ title: 'test(calls): a large change', body: HUGE_BODY, paths: MANY_PATHS })
+    expect(v.output).toContain('has a type that fits what it changes')
+    expect(v.output).not.toContain('::error')
+    expect(v.code).toBe(0)
+  })
+
+  test('one shipped file among 5,000 is still refused, as a violation that names it', () => {
+    const v = runStep({ title: 'chore(worker): tidy', body: HUGE_BODY, paths: [...MANY_PATHS, 'apps/worker/lib/call-router.ts'] })
+    expect(v.output).toContain(VIOLATION)
+    expect(v.output).toContain('`apps/worker/lib/call-router.ts`')
+    expect(v.output).not.toContain(DID_NOT_RUN)
+    expect(v.code).toBe(1)
+  })
+
+  test('the whole description is judged: a BREAKING CHANGE footer after 200 KB is read', () => {
+    const v = runStep({ title: 'chore(fleet): tidy', body: `${HUGE_BODY}\nBREAKING CHANGE: the variable is renamed`, paths: ['tests/steps/calls.ts'] })
+    expect(v.output).toContain(VIOLATION)
+    expect(v.output).toContain('changes nothing that ships')
+    expect(v.code).toBe(1)
+  })
+
+  test.each<[string, Pull]>([
+    ['the API cannot be read', { paths: ['tests/steps/calls.ts'] }],
+    ['the PR head cannot be fetched', { title: 'test: x', paths: ['tests/steps/calls.ts'], headRef: false }],
+    ['the checker has nothing to judge', { title: '', paths: ['tests/steps/calls.ts'] }],
+  ])('when %s the step fails saying it did not run, never that the scope was violated', (_case, pull) => {
+    const v = runStep(pull)
+    expect(v.code).not.toBe(0)
+    expect(v.output).toContain(DID_NOT_RUN)
+    expect(v.output).not.toContain(VIOLATION)
+  })
+
+  test('check-pr refuses to judge without the description file, instead of judging an empty one', () => {
+    const r = Bun.spawnSync(['bun', join(ROOT, 'scripts/release/notes-scope.ts'), 'check-pr', 'HEAD'], {
+      env: { ...ENV, PR_TITLE: 'fix: x', PR_BODY_FILE: '' },
+      stderr: 'pipe',
+    })
+    expect(r.exitCode).toBe(2)
+    expect(r.stderr.toString()).toContain(DID_NOT_RUN)
+    expect(r.stderr.toString()).toContain('PR_BODY_FILE')
+  })
+})
+
 describe('the gate cannot pass on a title it cannot read', () => {
   test.each([
     ['', 'no title'],
@@ -209,7 +336,8 @@ describe('the checker comes from the base, never from the branch it judges', () 
     copyFileSync(join(ROOT, 'scripts/release/notes-scope.ts'), join(dir, 'scripts/release/notes-scope.ts'))
     git('add', '.')
     git('commit', '-q', '-m', 'chore: main gains check-pr')
-    return run(['bun', 'scripts/release/notes-scope.ts', 'check-pr', 'main', 'pr'], { PR_TITLE: title, PR_BODY: '' })
+    write('pr-body.md', '')
+    return run(['bun', 'scripts/release/notes-scope.ts', 'check-pr', 'main', 'pr'], { PR_TITLE: title, PR_BODY_FILE: join(dir, 'pr-body.md') })
   }
 
   test('a branch cut before check-pr existed gets a verdict, not a usage error', () => {
