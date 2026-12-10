@@ -475,11 +475,19 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * an admin device first sees the epoch. Several admin devices may all find it
  * due; the first append wins and the rest re-decide against the new epoch.
  */
+/**
+ * Prefix of the clock entry recording when this device first saw an epoch. A
+ * local storage key, not a crypto label, so it stays out of the `llamenos:`
+ * label namespace; iOS's `epochFirstSeenKey` and Android's
+ * `KEY_EPOCH_FIRST_SEEN` use the same name.
+ */
+export const EPOCH_FIRST_SEEN_KEY = 'group-key-epoch-first-seen'
+
 export function scheduledRotationDue(hubId: string, state: HubChainState, now: number, clock: EpochClock = localStorage): string | null {
   for (const policy of state.rotations) {
     const group = state.groups.find(g => g.group === policy.group && g.kind === 'purpose')
     if (!group || policy.periodDays <= 0) continue
-    const key = `llamenos:epoch-first-seen:${hubId}:${group.group}:${group.epoch}`
+    const key = `${EPOCH_FIRST_SEEN_KEY}:${hubId}:${group.group}:${group.epoch}`
     const seen = Number(clock.getItem(key))
     if (!Number.isFinite(seen) || seen <= 0) {
       clock.setItem(key, String(now))

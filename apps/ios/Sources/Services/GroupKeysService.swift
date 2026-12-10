@@ -407,7 +407,7 @@ final class GroupKeysService: @unchecked Sendable {
             guard policy.periodDays > 0,
                   let group = state.groups.first(where: { $0.group == policy.group && $0.kind.rawValue == SealedConstants.purposeKind })
             else { continue }
-            let key = "llamenos:epoch-first-seen:\(hubId):\(group.group):\(group.epoch)"
+            let key = "\(Self.epochFirstSeenKey):\(hubId):\(group.group):\(group.epoch)"
             let seen = Int64(epochClock.string(forKey: key) ?? "") ?? 0
             if seen <= 0 {
                 epochClock.set(String(nowMs), forKey: key)
@@ -419,6 +419,12 @@ final class GroupKeysService: @unchecked Sendable {
     }
 
     private static let dayMs: Int64 = 24 * 60 * 60 * 1000
+
+    /// Prefix of the `epochClock` entry recording when this device first saw an epoch.
+    /// A local storage key, not a crypto label, so it stays out of the `llamenos:` label
+    /// namespace; Android's `KEY_EPOCH_FIRST_SEEN` and desktop's `EPOCH_FIRST_SEEN_KEY`
+    /// use the same name.
+    static let epochFirstSeenKey = "group-key-epoch-first-seen"
 
     /// The rotation policies decision 4 declares (`SealedConstants.scheduledRotationSubjects`,
     /// every `SealedConstants.scheduledRotationPeriodDays` days), as chain intents, for the

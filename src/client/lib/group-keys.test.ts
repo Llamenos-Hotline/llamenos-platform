@@ -190,7 +190,7 @@ describe('scheduledRotationDue (decision 4)', () => {
       groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))),
       rotations: [{ group: GROUP, periodDays: 7 }],
     })
-    const key = `llamenos:epoch-first-seen:hub-sched:${GROUP}:1`
+    const key = `${gk.EPOCH_FIRST_SEEN_KEY}:hub-sched:${GROUP}:1`
     localStorage.setItem(key, String(Date.now() - 8 * DAY))
     try {
       expect(await gk.nextGroupEpochLink('hub-sched', have, HEAD)).toEqual({ seq: 12 })

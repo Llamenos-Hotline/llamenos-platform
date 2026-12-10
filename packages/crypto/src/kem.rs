@@ -201,7 +201,11 @@ mod tests {
     #[test]
     fn seal_refuses_an_unregistered_or_empty_label() {
         let (_, pk) = generate(CRYPTO_FORMAT_V2).unwrap();
-        for info in ["llamenos:not-a-label", ""] {
+        // A near miss of a registered label, derived rather than spelled out, so
+        // the check is exercised on a string one suffix away from a real label.
+        let near_miss = format!("{LABEL_V2_DEK_WRAP}-unregistered");
+        assert!(crate::labels::label_to_id(&near_miss).is_none());
+        for info in [near_miss.as_str(), ""] {
             assert!(
                 matches!(
                     seal_with_rng(CRYPTO_FORMAT_V2, &pk, info, b"aad", &[7u8; 32], &mut OsRng),
