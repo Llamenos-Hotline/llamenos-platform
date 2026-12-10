@@ -4881,6 +4881,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "此中心的授权记录出现了分叉",
+      "behindTitle": "服务器丢失了此中心权限记录的近期更改",
+      "behindBody": "服务器似乎是从备份中恢复的。此设备仍保留着丢失的 {{count}} 项更改。在服务器重新拥有这些更改之前，此中心不会加密任何新内容。",
+      "behindResubmit": "在服务器上恢复",
+      "behindResubmitting": "正在恢复…",
+      "behindResubmitFailed": "无法恢复。请重试。",
+      "behindResubmitStalled": "服务器接受了这些更改，但没有保存。请让服务器运营者检查服务器。",
       "refusedTitle": "此中心的授权记录包含一项未经任何人授权的更改",
       "sealingStopped": "在管理员解决此问题之前，此中心不会加密任何新内容。服务器向您显示的历史记录可能与其他成员不同。",
       "staleSigner": "此中心最近的一项更改由其所有者已移除的设备签署（{{count}}）。",

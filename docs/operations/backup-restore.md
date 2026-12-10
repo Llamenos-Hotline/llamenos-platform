@@ -215,6 +215,61 @@ ansible-playbook playbooks/restore.yml --ask-vault-pass \
 The private key must be reachable from the target host for the decrypt
 step. Remove it again when the restore finishes.
 
+### What a restore loses, and what happens to each hub's authority chain
+
+A restore puts the server back to the moment the backup was taken. Treat
+everything written after that moment as **lost from the server**:
+
+- **Content written after the backup is gone.** That covers notes, call
+  records, messages, reports, files, audit entries and shift changes. The
+  server only ever held it encrypted, so it cannot be rebuilt from anything
+  on the server, and a client that has merely read it does not put it back.
+- **Membership and role changes made after the backup are gone from the
+  server's copy** of each hub's authority chain. The chain is the signed,
+  hash-chained record of who belongs to a hub and what roles they hold, and
+  it is the only source of hub roles. Unlike content, these changes can be
+  put back from members' devices, as described below.
+
+Each member device keeps the chain it last verified for every hub it
+belongs to. After a restore, a device that saw changes made after the
+backup finds that the server's chain **stops short** of what it verified:
+
+1. **The device checks that the server is only behind.** The server's
+   chain must be exactly the start of the chain the device holds, link for
+   link, and the device's own copy must still verify. If so, the device
+   shows *"The server has lost recent changes to this hub's authority
+   record"* and stops encrypting anything new in that hub until the server
+   has them again. This is not a fork alert.
+2. **A member re-submits the lost links.** The banner offers *"Restore them
+   on the server"*. The device sends the links it holds. The server accepts
+   each one only if it extends the server's current chain and verifies, the
+   same check every new link gets. Any member who saw the changes can do
+   this, whoever signed them. It never overwrites a link the server already
+   has.
+3. **Every device resumes.** Once the server has the links again, every
+   device verifies the chain and seals again. That includes devices that
+   showed the banner without re-submitting. A device that had seen nothing
+   newer than the backup never notices the restore: it just follows the
+   restored chain.
+
+**Anything else is still a fork.** A device that finds a *different* link
+at a position it has already verified raises the fork alert and keeps
+encryption stopped in that hub. A restore cannot produce that state, but a
+server rewriting history can, and the two are never treated the same.
+
+**After a restore, let members' devices reconnect before anyone changes a
+role, invites someone or removes a member.** A change written to the
+restored server first takes a position in the chain that devices have
+already seen holding a different link. For those devices the hub is then
+forked, and there is no route back from that. Ask one admin who was active
+since the backup to open the app and restore the lost links. Check that
+their banner has cleared. Then let normal administration resume.
+
+A device that only ever held an invite for the hub, and had never verified
+its chain, holds no links it could re-submit. If the restore removed the
+part of the chain that invite pointed at, that device sees a fork and needs
+a new invite.
+
 ---
 
 ## Verification

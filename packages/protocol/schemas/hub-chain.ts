@@ -188,6 +188,33 @@ export const hubChainInputSchema = z.object({
 })
 export type HubChainInput = z.infer<typeof hubChainInputSchema>
 
+/**
+ * packages/crypto `hub_chain::HubChainBehindInput` (§5.7 "Server behind"): the
+ * served chain, and the chain THIS device verified (`held`, from genesis) — its
+ * own record, never the server's — with its trusted anchor.
+ */
+export const hubChainBehindInputSchema = z.object({
+  links: z.array(hubChainLinkSchema),
+  held: z.array(hubChainLinkSchema),
+  userChains: z.array(z.array(crateSigchainLinkSchema)).optional(),
+  hubChains: z.array(z.array(hubChainLinkSchema)).optional(),
+  anchor: chainHeadSchema,
+  hubAnchors: z.array(hubAnchorSchema).optional(),
+})
+export type HubChainBehindInput = z.infer<typeof hubChainBehindInputSchema>
+
+/**
+ * The crate's answer to `verifyBehind` (`hub_chain::HubChainBehind`): the
+ * served chain is a strict prefix of the held one — a restore, not a rewrite.
+ * `resubmit` is what the server lost, in order; `verified` is the HELD chain.
+ */
+export const hubChainBehindSchema = z.object({
+  servedHead: chainHeadSchema,
+  resubmit: z.array(hubChainLinkSchema),
+  verified: hubChainVerifiedSchema,
+})
+export type HubChainBehind = z.infer<typeof hubChainBehindSchema>
+
 // --- Building links from intent (packages/crypto `hub_chain::LinkIntentRequest`) ---
 
 /**
@@ -374,6 +401,7 @@ export interface HubInviteVerified {
  */
 export interface HubChainOps {
   verify: { request: HubChainInput; answer: HubChainVerified }
+  verifyBehind: { request: HubChainBehindInput; answer: HubChainBehind }
   signingMessage: { request: { unsigned: UnsignedHubLink; signerDevice: string }; answer: { entryHash: string; message: string } }
   assemble: { request: { unsigned: UnsignedHubLink; signerDevice: string; sig: string }; answer: HubChainLink }
   permsHash: { request: { permissions: string[] }; answer: { permsHash: string } }

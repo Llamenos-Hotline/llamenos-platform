@@ -4881,6 +4881,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Hồ sơ thẩm quyền của trung tâm này đã bị phân nhánh",
+      "behindTitle": "Máy chủ đã mất các thay đổi gần đây trong hồ sơ thẩm quyền của trung tâm này",
+      "behindBody": "Có vẻ máy chủ đã được khôi phục từ bản sao lưu. Thiết bị này vẫn giữ {{count}} thay đổi bị mất. Sẽ không có gì mới được mã hóa trong trung tâm này cho đến khi máy chủ có lại chúng.",
+      "behindResubmit": "Khôi phục chúng trên máy chủ",
+      "behindResubmitting": "Đang khôi phục…",
+      "behindResubmitFailed": "Không thể khôi phục. Hãy thử lại.",
+      "behindResubmitStalled": "Máy chủ đã nhận các thay đổi nhưng không lưu lại. Hãy nhờ người vận hành máy chủ kiểm tra.",
       "refusedTitle": "Hồ sơ thẩm quyền của trung tâm này có một thay đổi không ai cho phép",
       "sealingStopped": "Sẽ không có gì mới được mã hóa trong trung tâm này cho đến khi quản trị viên giải quyết. Máy chủ có thể đang hiển thị cho bạn lịch sử khác với các thành viên khác.",
       "staleSigner": "Một thay đổi gần đây trong trung tâm này được ký bởi một thiết bị mà chủ sở hữu đã gỡ bỏ ({{count}}).",

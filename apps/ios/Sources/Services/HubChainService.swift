@@ -9,7 +9,11 @@ import Foundation
 ///   Swift type decodes them, so no signed field can be dropped or re-encoded.
 /// - **Anchor:** `{hub, seq, hash}` comes from this device only (its own genesis,
 ///   its own previous verification) — never from the server. A chain that does
-///   not contain it is a fork.
+///   not contain it is a fork — unless it is a strict prefix of the chain this
+///   device verified (the *held* chain, kept beside the anchor): a server
+///   restored from a backup is BEHIND, not forked (#3717). The crate decides
+///   which (`verifyBehind`); a behind hub offers to re-submit the links the
+///   server lost (``resubmitHeldLinks(hubId:)``).
 /// - **Alerts:** fork, refused (an unauthorised or otherwise invalid link) and the
 ///   advisory stale-signer finding (D13). **Only a verified chain seals**
 ///   (``assertSealable(hubId:)``): a fork, a refused chain, a missing chain or a
@@ -25,6 +29,12 @@ final class HubChainService: @unchecked Sendable {
         case none
         case fork(String)
         case refused(code: String, detail: String)
+        /// The served chain is a strict prefix of the chain this device verified:
+        /// the server was restored from a backup and lost `missing` links (wire
+        /// spec §5.7 "Server behind", #3717). Not a fork, and not verified:
+        /// sealing waits until the server holds them again —
+        /// ``resubmitHeldLinks(hubId:)``, here or on another member's device.
+        case behind(servedSeq: Int, missing: Int)
     }
 
     struct Head: Codable, Equatable { let seq: Int; let hash: String }
@@ -106,17 +116,78 @@ final class HubChainService: @unchecked Sendable {
     func advanceAnchor(hubId: String, head: Head) throws {
         lock.lock(); defer { lock.unlock() }
         var all = try anchors()
-        if let known = all[hubId] {
-            if head.seq < known.seq {
-                throw AnchorFork(description: "the verified head seq \(head.seq) is below the anchor at seq \(known.seq)")
-            }
-            if head.seq == known.seq {
-                if head.hash != known.hash { throw AnchorFork(description: "a different link at the anchored seq \(known.seq)") }
-                return
-            }
-        }
+        guard try Self.advances(all[hubId], to: head) else { return }
         all[hubId] = head
         try keychainService.store(key: KeychainKey.hubChainAnchors, data: try JSONEncoder().encode(all))
+    }
+
+    /// Throws ``AnchorFork`` for a head below `known` or beside it; whether `head` moves the anchor forward.
+    private static func advances(_ known: Head?, to head: Head) throws -> Bool {
+        guard let known else { return true }
+        if head.seq < known.seq {
+            throw AnchorFork(description: "the verified head seq \(head.seq) is below the anchor at seq \(known.seq)")
+        }
+        if head.seq == known.seq {
+            if head.hash != known.hash { throw AnchorFork(description: "a different link at the anchored seq \(known.seq)") }
+            return false
+        }
+        return true
+    }
+
+    // MARK: - The held chain (wire spec §5.7 "Server behind", #3717)
+
+    /// The links of a hub's chain as this device last verified them, from
+    /// genesis, and the head they end at — as the crate named it (a
+    /// verification's head, or the head of a link this device signed), so
+    /// whether a link extends them is decided without reading a link field.
+    struct HeldChain { let head: Head; let links: [Any] }
+
+    /// `hubId`'s held chain — this device's own record, kept beside the anchor,
+    /// so a server restored from a backup can be proved merely behind. Fails
+    /// closed like the anchors: an unreadable value throws.
+    func held(hubId: String) throws -> HeldChain? {
+        guard let data = try keychainService.retrieve(key: KeychainKey.hubChainHeldPrefix + hubId) else { return nil }
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let head = object["head"] as? [String: Any], let seq = head["seq"] as? Int, let hash = head["hash"] as? String,
+              let links = object["links"] as? [Any] else {
+            throw HeldChainUnreadable()
+        }
+        return HeldChain(head: Head(seq: seq, hash: hash), links: links)
+    }
+
+    /// The held chain this device stored cannot be read: "could not check", never "no links".
+    struct HeldChainUnreadable: Error {}
+
+    private func storeHeld(hubId: String, head: Head, links: [Any]) throws {
+        let object: [String: Any] = ["head": ["seq": head.seq, "hash": head.hash], "links": links]
+        try keychainService.store(key: KeychainKey.hubChainHeldPrefix + hubId, data: try JSONSerialization.data(withJSONObject: object))
+    }
+
+    /// Remember `links`, just verified against the anchor, as the chain this
+    /// device holds, and advance the anchor to `head`. The anchor rule is
+    /// checked BEFORE the links are written (a refused head never replaces
+    /// them), and they are written before the anchor, so the held chain always
+    /// reaches it.
+    private func rememberVerified(hubId: String, links: [Any], head: Head) throws {
+        lock.lock(); defer { lock.unlock() }
+        var all = try anchors()
+        let forward = try Self.advances(all[hubId], to: head)
+        try storeHeld(hubId: hubId, head: head, links: links)
+        guard forward else { return }
+        all[hubId] = head
+        try keychainService.store(key: KeychainKey.hubChainAnchors, data: try JSONEncoder().encode(all))
+    }
+
+    /// Extend the held chain by `link` — this device's own, signed by the crate
+    /// on `prev` and just accepted by the server — and advance the anchor to
+    /// `head`. The link extends the held chain when `prev` is the held head;
+    /// both heads are the crate's, so no link field is read. Otherwise it is
+    /// not added, and the next verification re-records the chain.
+    private func rememberAppended(hubId: String, link: Any, prev: Head, head: Head) throws {
+        if let current = try self.held(hubId: hubId), current.head == prev {
+            try storeHeld(hubId: hubId, head: head, links: current.links + [link])
+        }
+        try advanceAnchor(hubId: hubId, head: head)
     }
 
     // MARK: - One entry point per hub (wire spec §5.7)
@@ -232,7 +303,7 @@ final class HubChainService: @unchecked Sendable {
                 return record(hubId, .refused(code: "chain_hub_mismatch", detail: "the served chain is hub \(verified.hub)'s"))
             }
             let head = Head(seq: verified.head.seq, hash: verified.head.hash)
-            try advanceAnchor(hubId: hubId, head: head)
+            try rememberVerified(hubId: hubId, links: links, head: head)
             lock.withLock { verifiedStates[hubId] = verified }
             return record(hubId, .verified(head: head, staleSigners: verified.alerts.count))
         } catch let fork as AnchorFork {
@@ -242,7 +313,80 @@ final class HubChainService: @unchecked Sendable {
         } catch {
             let code = Self.rejectionCode(error)
             let detail = String(describing: error)
-            return record(hubId, code == "chain_fork" ? .fork(detail) : .refused(code: code, detail: detail))
+            if code == "chain_fork" { return try await forkOrBehind(hubId: hubId, links: links, anchor: anchor, forkDetail: detail) }
+            return record(hubId, .refused(code: code, detail: detail))
+        }
+    }
+
+    private struct BehindAnswer: Decodable { let servedHead: Head; let verified: HubChainVerified }
+
+    /// The links the server lost, per behind hub: the crate's `resubmit`, from
+    /// the verification that found the hub behind.
+    private var resubmits: [String: [Any]] = [:]
+
+    /// A served chain without this device's anchor: a fork, unless the crate
+    /// finds it a strict prefix of the held chain — a server restored from a
+    /// backup (wire spec §5.7 "Server behind", #3717). The crate decides
+    /// (`verifyBehind`) and verifies the held chain from genesis while it does;
+    /// a different link at any seq, or a held chain that does not reach the
+    /// anchor or verify, stays a fork. A user chain that cannot be fetched
+    /// throws, as for the verification it follows: "could not check".
+    private func forkOrBehind(hubId: String, links: [Any], anchor: Head?, forkDetail: String) async throws -> Status {
+        guard let anchor, let heldLinks = try self.held(hubId: hubId)?.links, !heldLinks.isEmpty else {
+            return record(hubId, .fork(forkDetail))
+        }
+        let request: [String: Any] = [
+            "op": "verifyBehind",
+            "links": links,
+            "held": heldLinks,
+            "userChains": try await userChains(for: heldLinks),
+            "anchor": ["seq": anchor.seq, "hash": anchor.hash],
+        ]
+        do {
+            let data = try crate(request)
+            let behind = try JSONDecoder().decode(BehindAnswer.self, from: data)
+            guard behind.verified.hub == hubId,
+                  let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let resubmit = object["resubmit"] as? [Any] else {
+                return record(hubId, .refused(code: "chain_hub_mismatch", detail: "the held chain is hub \(behind.verified.hub)'s"))
+            }
+            lock.withLock { resubmits[hubId] = resubmit }
+            return record(hubId, .behind(servedSeq: behind.servedHead.seq, missing: resubmit.count))
+        } catch is DecodingError {
+            return record(hubId, .refused(code: "invalid_input", detail: "unreadable crate answer"))
+        } catch {
+            // Not a strict prefix of a chain this device verified: the fork stands.
+            return record(hubId, .fork("\(forkDetail) (not a restore: \(String(describing: error)))"))
+        }
+    }
+
+    /// Re-submit the links a server restored from a backup lost (wire spec §5.7
+    /// "Server behind", #3717): the crate's `resubmit`, in order, each through
+    /// the ordinary append. The server stores one only if it extends its head
+    /// and verifies, so nothing here can replace a link it holds. Another device
+    /// landing them first moves the head — progress, so the chain is re-read.
+    /// Returns the verdict after: `.verified` once the server holds this
+    /// device's chain again, `.fork` if it took a different link meanwhile.
+    @discardableResult
+    func resubmitHeldLinks(hubId: String) async throws -> Status {
+        try await serialised(hubId) {
+            for attempt in 1...Self.appendAttempts {
+                let status = try await self.loadNow(hubId: hubId)
+                guard case .behind = status else { return status }
+                let lost = self.lock.withLock { self.resubmits[hubId] ?? [] }
+                do {
+                    for link in lost {
+                        let (code, body) = try await self.apiService.rawRequest(
+                            method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
+                            body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link]), as: UTF8.self)
+                        )
+                        guard code == 201 else { throw APIError.requestFailed(statusCode: code, body: body) }
+                    }
+                } catch APIError.requestFailed(let code, let body) where code == 409 && body.contains("chain_head_moved") && attempt < Self.appendAttempts {
+                    continue
+                }
+            }
+            return try await self.loadNow(hubId: hubId)
         }
     }
 
@@ -255,6 +399,8 @@ final class HubChainService: @unchecked Sendable {
         // A verification is good for `verifiedLifetime`: after that, sealing
         // re-checks the chain (a fork served since is caught), and a failed
         // re-check refuses.
+        // A hub that was behind is re-checked too (`default`): another member's
+        // device may have re-submitted the lost links since.
         switch status {
         case .fork?, .refused?:
             break
@@ -346,7 +492,7 @@ final class HubChainService: @unchecked Sendable {
                     for intent in wanted {
                         let signed = try self.sign(hubId: hubId, prev: prev, signer: signer, signerHead: signerHead, intent: intent)
                         try await self.append(hubId: hubId, signed)
-                        try self.advanceAnchor(hubId: hubId, head: signed.head)
+                        try self.rememberAppended(hubId: hubId, link: signed.link, prev: prev, head: signed.head)
                         prev = signed.head
                     }
                 } catch APIError.requestFailed(let code, _) where code == 409 && attempt < Self.appendAttempts {
@@ -548,8 +694,10 @@ final class HubChainService: @unchecked Sendable {
         guard status == 201 || status == 200 else { throw APIError.requestFailed(statusCode: status, body: created) }
         let bundles = founding.bundles
         let genesisHead = genesis.head
+        let genesisLink = genesis.link
         try await serialised(hubId) {
-            try self.advanceAnchor(hubId: hubId, head: genesisHead)
+            // This device's own genesis is the first link it holds.
+            try self.rememberVerified(hubId: hubId, links: [genesisLink], head: genesisHead)
             var prev = genesisHead
             for bundle in bundles {
                 let signed = try self.sign(
@@ -557,7 +705,7 @@ final class HubChainService: @unchecked Sendable {
                     intent: ["type": "bundlePolicy", "bundle": bundle.bundle, "permissions": bundle.permissions]
                 )
                 try await self.append(hubId: hubId, signed)
-                try self.advanceAnchor(hubId: hubId, head: signed.head)
+                try self.rememberAppended(hubId: hubId, link: signed.link, prev: prev, head: signed.head)
                 prev = signed.head
             }
         }

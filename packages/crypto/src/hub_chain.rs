@@ -1539,6 +1539,123 @@ pub fn verify_hub_chain(input: &HubChainInput) -> Result<HubChainVerified, Crypt
     })
 }
 
+/// A served chain that lost links this device holds (§5.7 "Server behind"):
+/// what [`verify_hub_behind`] asks about. `links` is the chain the server
+/// serves; `held` is this device's own record of the chain it last verified
+/// (from genesis), never anything the server supplied for this question.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubChainBehindInput {
+    pub links: Vec<HubChainLink>,
+    pub held: Vec<HubChainLink>,
+    #[serde(default, deserialize_with = "user_chains_any_shape")]
+    pub user_chains: Vec<Vec<SigchainLink>>,
+    #[serde(default)]
+    pub hub_chains: Vec<Vec<HubChainLink>>,
+    /// This device's trusted anchor. Required: with no anchor there is nothing
+    /// a served chain could be behind.
+    pub anchor: ChainHead,
+    #[serde(default)]
+    pub hub_anchors: Vec<HubAnchor>,
+}
+
+/// The server is behind this device: its chain is a strict prefix of the
+/// chain this device holds — a restore from a backup, not a rewrite.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubChainBehind {
+    /// The head the server serves.
+    pub served_head: ChainHead,
+    /// The held links above `served_head`, in order: what the server lost,
+    /// for this device to re-submit. Each extends the one before it, the
+    /// first extends `served_head`.
+    pub resubmit: Vec<HubChainLink>,
+    /// The held chain, verified from genesis against the anchor — what this
+    /// device still trusts. Not the served chain's state.
+    pub verified: HubChainVerified,
+}
+
+/// Decide whether a served chain that does not contain the trusted anchor is
+/// merely BEHIND this device (§5.7): a server restored from a backup serves a
+/// strict prefix of the chain every client verified, and that is recoverable
+/// by re-submitting the lost links. Everything else stays a fork — and that
+/// boundary is the safety property: a restore is recoverable, a rewrite is not.
+///
+/// The served chain is behind only when ALL of these hold:
+/// - it is non-empty and ends below the anchor (a chain that reaches the
+///   anchor's seq either contains it — no question — or holds a different
+///   link there, a fork);
+/// - `held` contains the anchor, and is longer than the served chain;
+/// - every served link is IDENTICAL to the held link at its position — one
+///   different link at any seq, anchored or not, is a fork;
+/// - `held`, verified from genesis against the anchor with the supplied user
+///   chains, is a valid chain.
+///
+/// Anything else is `chain_fork`. Any refusal of `held` itself carries the
+/// crate's own code (an unauthorised link, a bad signature): this device will
+/// not re-submit, or trust, a chain it cannot verify.
+pub fn verify_hub_behind(input: &HubChainBehindInput) -> Result<HubChainBehind, CryptoError> {
+    let served = &input.links;
+    let Some(served_last) = served.last() else {
+        return Err(rej(
+            "chain_fork",
+            "the server serves no chain, so it cannot be behind this device",
+        ));
+    };
+    if served_last.seq >= input.anchor.seq || served.len() as u64 >= input.anchor.seq {
+        return Err(rej(
+            "chain_fork",
+            format!(
+                "the served chain reaches the trusted seq {} without containing the trusted head",
+                input.anchor.seq
+            ),
+        ));
+    }
+    // The held chain must reach the anchor: it is what this device verified.
+    // A held record that does not is not evidence of anything.
+    check_anchor(&input.held, &input.anchor).map_err(|_| {
+        rej(
+            "chain_fork",
+            format!(
+                "this device holds no verified links reaching its trusted seq {}",
+                input.anchor.seq
+            ),
+        )
+    })?;
+    if input.held.len() <= served.len() {
+        return Err(rej(
+            "chain_fork",
+            "the served chain is not shorter than the chain this device holds",
+        ));
+    }
+    for (i, (s, h)) in served.iter().zip(&input.held).enumerate() {
+        if s != h {
+            return Err(rej(
+                "chain_fork",
+                format!(
+                    "the served chain has a different link at seq {} than the chain this device verified",
+                    i + 1
+                ),
+            ));
+        }
+    }
+    let verified = verify_hub_chain(&HubChainInput {
+        links: input.held.clone(),
+        user_chains: input.user_chains.clone(),
+        hub_chains: input.hub_chains.clone(),
+        anchor: Some(input.anchor.clone()),
+        hub_anchors: input.hub_anchors.clone(),
+    })?;
+    Ok(HubChainBehind {
+        served_head: ChainHead {
+            seq: served_last.seq,
+            hash: served_last.entry_hash.clone(),
+        },
+        resubmit: input.held[served.len()..].to_vec(),
+        verified,
+    })
+}
+
 /// The chain-derived state after `links` (§5.4) — [`verify_hub_chain`]
 /// without an anchor, returning the state only.
 pub fn state_after(
@@ -2200,6 +2317,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `op` | request | answer |
 /// |---|---|---|
 /// | `verify` | [`HubChainInput`] | [`HubChainVerified`] |
+/// | `verifyBehind` | [`HubChainBehindInput`] | [`HubChainBehind`]: a served chain that is a strict prefix of the chain this device holds (a restore); anything else is `chain_fork` |
 /// | `signingMessage` | `{unsigned, signerDevice}` | `{entryHash, message}` (hex) |
 /// | `assemble` | `{unsigned, signerDevice, sig}` | [`HubChainLink`] |
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
@@ -2214,6 +2332,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
     Ok(match op {
         "verify" => serde_json::to_value(verify_hub_chain(&parse(request, op)?)?)?,
+        "verifyBehind" => serde_json::to_value(verify_hub_behind(&parse(request, op)?)?)?,
         "signingMessage" => {
             let r: SigningMessageReq = parse(request, op)?;
             let (entry_hash, msg) = hub_link_signing_message(&r.unsigned, &r.signer_device)?;
@@ -2896,6 +3015,199 @@ pub(crate) mod tests {
             hub_anchors: vec![],
         };
         assert_eq!(verify_hub_chain(&input).unwrap_err().code(), "chain_fork");
+    }
+
+    /// A hub of four links by `a` (genesis, two bundle policies, a grant to
+    /// `b`), with the user chains a verifier needs.
+    fn four_link_hub(a: &DeviceSecrets, b: &DeviceSecrets) -> (Builder, Vec<Vec<SigchainLink>>) {
+        let (ca, cb) = (user_chain(a), user_chain(b));
+        let mut c = Builder::new("hub-1");
+        c.push(a, head_of(&ca), genesis_body(&pk(a)))
+            .push(a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
+            .push(a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
+            .push(
+                a,
+                head_of(&ca),
+                serde_json::json!({"type": "role_grant", "user": pk(b), "bundle": "role-volunteer"}),
+            );
+        (c, vec![ca, cb])
+    }
+
+    fn head_at(links: &[HubChainLink], seq: usize) -> ChainHead {
+        ChainHead {
+            seq: seq as u64,
+            hash: links[seq - 1].entry_hash.clone(),
+        }
+    }
+
+    fn behind(
+        served: &[HubChainLink],
+        held: &[HubChainLink],
+        users: &[Vec<SigchainLink>],
+        anchor: ChainHead,
+    ) -> Result<HubChainBehind, CryptoError> {
+        verify_hub_behind(&HubChainBehindInput {
+            links: served.to_vec(),
+            held: held.to_vec(),
+            user_chains: users.to_vec(),
+            hub_chains: vec![],
+            anchor,
+            hub_anchors: vec![],
+        })
+    }
+
+    #[test]
+    fn a_served_strict_prefix_of_the_held_chain_is_behind_and_names_the_lost_links() {
+        let (a, b) = (device(1), device(2));
+        let (c, users) = four_link_hub(&a, &b);
+        let anchor = head_at(&c.links, 4);
+        // The restored server serves seq 1..=2; this device verified 1..=4.
+        let served = &c.links[..2];
+        // The anchor check alone calls this a fork…
+        let plain = verify_hub_chain(&HubChainInput {
+            links: served.to_vec(),
+            user_chains: users.clone(),
+            hub_chains: vec![],
+            anchor: Some(anchor.clone()),
+            hub_anchors: vec![],
+        });
+        assert_eq!(plain.unwrap_err().code(), "chain_fork");
+        // …and the held chain shows it is only behind.
+        let got = behind(served, &c.links, &users, anchor.clone()).unwrap();
+        assert_eq!(got.served_head, head_at(&c.links, 2));
+        assert_eq!(got.resubmit, c.links[2..].to_vec());
+        assert_eq!(got.verified.head, anchor);
+        assert_eq!(got.verified.state.members.len(), 2);
+        // Re-submitted on the served head, the server's chain is the held one
+        // again and verifies against the anchor without any behind question.
+        let mut restored = served.to_vec();
+        restored.extend(got.resubmit.iter().cloned());
+        let v = verify_hub_chain(&HubChainInput {
+            links: restored,
+            user_chains: users.clone(),
+            hub_chains: vec![],
+            anchor: Some(anchor.clone()),
+            hub_anchors: vec![],
+        })
+        .unwrap();
+        assert_eq!(v.head, anchor);
+        // Over the JSON boundary every host calls, the answer is the same.
+        let json = call(
+            "verifyBehind",
+            serde_json::json!({
+                "links": served, "held": c.links, "userChains": users, "anchor": anchor,
+            }),
+        )
+        .unwrap();
+        assert_eq!(json["servedHead"]["seq"], 2);
+        assert_eq!(json["resubmit"].as_array().map(Vec::len), Some(2));
+        assert_eq!(json["verified"]["head"]["seq"], 4);
+    }
+
+    #[test]
+    fn a_different_link_below_the_anchor_in_a_shorter_chain_is_a_fork_not_behind() {
+        let (a, b) = (device(1), device(2));
+        let (c, users) = four_link_hub(&a, &b);
+        let anchor = head_at(&c.links, 4);
+        // A rewrite: same genesis, a DIFFERENT link at seq 2, shorter than the anchor.
+        let ca = &users[0];
+        let mut other = Builder::new("hub-1");
+        other.push(&a, head_of(ca), genesis_body(&pk(&a))).push(
+            &a,
+            head_of(ca),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        );
+        assert_eq!(other.links[0], c.links[0]);
+        assert_ne!(other.links[1], c.links[1]);
+        let err = behind(&other.links, &c.links, &users, anchor.clone()).unwrap_err();
+        assert_eq!(err.code(), "chain_fork");
+        // A served chain that differs at a seq this device anchored — even one
+        // as short as the held chain's own prefix — is never behind.
+        let short_anchor = head_at(&c.links, 2);
+        let err = behind(&other.links[..1], &other.links, &users, short_anchor).unwrap_err();
+        assert_eq!(err.code(), "chain_fork");
+    }
+
+    #[test]
+    fn a_different_link_at_the_anchored_seq_is_a_fork_not_behind() {
+        let (a, b) = (device(1), device(2));
+        let (c, users) = four_link_hub(&a, &b);
+        let anchor = head_at(&c.links, 3);
+        let ca = &users[0];
+        // The server serves seq 1..=3 with a different link at seq 3.
+        let mut other = Builder::new("hub-1");
+        other
+            .push(&a, head_of(ca), genesis_body(&pk(&a)))
+            .push(&a, head_of(ca), bundle_body("role-hub-admin", ADMIN_PERMS))
+            .push(
+                &a,
+                head_of(ca),
+                bundle_body("role-reporter", &["calls:answer"]),
+            );
+        assert_ne!(other.links[2], c.links[2]);
+        for served in [&other.links[..], &c.links[..]] {
+            // Reaching the anchored seq is never "behind": it holds the
+            // anchor (normal verify) or a different link there (a fork).
+            let err = behind(served, &c.links[..3], &users, anchor.clone()).unwrap_err();
+            assert_eq!(err.code(), "chain_fork");
+        }
+        let plain = verify_hub_chain(&HubChainInput {
+            links: other.links.clone(),
+            user_chains: users.clone(),
+            hub_chains: vec![],
+            anchor: Some(anchor),
+            hub_anchors: vec![],
+        });
+        assert_eq!(plain.unwrap_err().code(), "chain_fork");
+    }
+
+    #[test]
+    fn behind_needs_held_links_that_reach_the_anchor_and_verify() {
+        let (a, b) = (device(1), device(2));
+        let (mut c, users) = four_link_hub(&a, &b);
+        let anchor = head_at(&c.links, 4);
+        // No chain served at all: a fork, not a restore this device can repair.
+        assert_eq!(
+            behind(&[], &c.links, &users, anchor.clone())
+                .unwrap_err()
+                .code(),
+            "chain_fork"
+        );
+        // Held links that stop below the anchor prove nothing.
+        assert_eq!(
+            behind(&c.links[..1], &c.links[..3], &users, anchor.clone())
+                .unwrap_err()
+                .code(),
+            "chain_fork"
+        );
+        // A held chain with a different hash at the anchored seq proves nothing.
+        let wrong = ChainHead {
+            seq: 4,
+            hash: "00".repeat(32),
+        };
+        assert_eq!(
+            behind(&c.links[..1], &c.links, &users, wrong)
+                .unwrap_err()
+                .code(),
+            "chain_fork"
+        );
+        // A held chain this device cannot verify is never re-submitted: here
+        // the volunteer grants itself the admin bundle.
+        let cb = users[1].clone();
+        c.push(
+            &b,
+            head_of(&cb),
+            serde_json::json!({"type": "role_grant", "user": pk(&b), "bundle": "role-hub-admin"}),
+        );
+        let forged_anchor = head_at(&c.links, 5);
+        assert_eq!(
+            behind(&c.links[..2], &c.links, &users, forged_anchor)
+                .unwrap_err()
+                .code(),
+            "chain_unauthorised_signer"
+        );
+        // Missing the user chain of the held links' signer: not verifiable, not behind.
+        assert!(behind(&c.links[..2], &c.links[..4], &users[1..], anchor).is_err());
     }
 
     #[test]

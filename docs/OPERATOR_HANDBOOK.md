@@ -912,6 +912,9 @@ docker compose exec postgres psql -U llamenos -d postgres -c "CREATE DATABASE ll
 docker compose exec -T postgres psql -U llamenos -d llamenos < /tmp/restore.sql
 rm -f /tmp/restore.sql
 docker compose start app
+# Then: let members' devices put back the hub authority-chain changes made
+# after the backup BEFORE anyone changes a role. Content written after the
+# backup is lost. See docs/operations/backup-restore.md, "What a restore loses".
 
 # WebSocket relay backup
 docker run --rm -v llamenos_WebSocket-data:/data -v /opt/llamenos/backups:/backup \
