@@ -298,22 +298,47 @@ describe('locking', () => {
 })
 
 describe('erasure-driven revokes (#2961 Model 3)', () => {
+  beforeEach(() => localStorage.clear())
+
   it('records each member this device signed out on the server\'s word once, per hub, and tells the banner', () => {
     const heard: string[] = []
     const stop = gk.onGroupKeysChange(hub => heard.push(hub))
-    gk.noteErasureRevoked('hub-e', 'e'.repeat(64))
-    gk.noteErasureRevoked('hub-e', 'e'.repeat(64))
-    gk.noteErasureRevoked('hub-e', 'f'.repeat(64))
+    gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
+    gk.noteErasureRevoked('hub-e', 'e'.repeat(64), USER)
+    gk.noteErasureRevoked('hub-e', 'f'.repeat(64), USER)
     stop()
     expect(gk.erasureRevocations('hub-e')).toEqual(['e'.repeat(64), 'f'.repeat(64)])
     expect(gk.erasureRevocations('hub-other')).toEqual([])
     expect(heard).toEqual(['hub-e', 'hub-e'])
   })
 
-  it('is forgotten on lock, with the rest of what this module remembers', () => {
-    gk.noteErasureRevoked('hub-l', 'e'.repeat(64))
+  it('survives a lock and a restart until the admin dismisses it, and a locked device shows nothing (#3247)', async () => {
+    gk.noteErasureRevoked('hub-l', 'e'.repeat(64), USER)
+    gk.noteErasureRevoked('hub-m', 'f'.repeat(64), USER)
+    // The job runs unattended: the device locks before any admin looks.
+    mocks.unlocked = false
     for (const l of mocks.lockListeners) l()
     expect(gk.erasureRevocations('hub-l')).toEqual([])
+    // Unlocked again in a restarted app: a fresh module, the same device.
+    mocks.unlocked = true
+    vi.resetModules()
+    const restarted = await import('./group-keys')
+    expect(restarted.erasureRevocations('hub-l')).toEqual(['e'.repeat(64)])
+    // Only an admin's dismissal removes it, and only for that hub.
+    const heard: string[] = []
+    const stop = restarted.onGroupKeysChange(hub => heard.push(hub))
+    restarted.dismissErasureRevocations('hub-l')
+    stop()
+    expect(heard).toEqual(['hub-l'])
+    expect(restarted.erasureRevocations('hub-l')).toEqual([])
+    expect(restarted.erasureRevocations('hub-m')).toEqual(['f'.repeat(64)])
+  })
+
+  it('is recorded for the admin the job ran as, even if the device locked after the revoke', () => {
+    mocks.unlocked = false
+    gk.noteErasureRevoked('hub-n', 'e'.repeat(64), USER)
+    mocks.unlocked = true
+    expect(gk.erasureRevocations('hub-n')).toEqual(['e'.repeat(64)])
   })
 })
 

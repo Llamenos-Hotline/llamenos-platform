@@ -115,9 +115,10 @@ async function verifiedState(hubId: string): Promise<HubChainState> {
 }
 
 /**
- * Whether `generation` serves `conv`'s readers now: signed (generation 1 is
- * the server's, and clients seal nothing to it), and its thread-key tier
- * sealed to exactly the rule's groups, each at its current epoch.
+ * Whether `generation` is sealed to `conv`'s readers now: signed (generation 1
+ * is the server's, and clients seal nothing to it), and its thread-key tier
+ * sealed to exactly the rule's groups, each at its current epoch. Whether its
+ * signer is still current is the crate's to say ({@link servesReaders}).
  */
 export function generationIsFresh(generation: ThreadGeneration, conv: ThreadConversation, state: HubChainState): boolean {
   if (generation.record.signer === null) return false
@@ -126,6 +127,19 @@ export function generationIsFresh(generation: ThreadGeneration, conv: ThreadConv
   if (want.some(g => g === undefined)) return false
   const headers = generation.sealed.headers
   return headers.length === want.length && want.every(g => headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
+}
+
+/**
+ * Whether `generation` serves `conv`'s readers now: {@link generationIsFresh},
+ * and its signer may still have something new sealed to it — the signing
+ * device is active and the signer holds a hub permission (the crate's
+ * `threadSignerCurrent`, the rule the server's freshness check shares, #3247).
+ * A generation whose signer left is stale, so this device mints the next.
+ */
+async function servesReaders(hubId: string, generation: ThreadGeneration, conv: ThreadConversation, state: HubChainState): Promise<boolean> {
+  if (!generationIsFresh(generation, conv, state)) return false
+  const { current } = await v2Call(signer(), 'threadSignerCurrent', { hub: hubId, record: generation.record })
+  return current
 }
 
 /**
@@ -176,10 +190,10 @@ async function freshGenerationNow(hubId: string, conv: ThreadConversation, mine:
       // while it is still the thread's latest (same generation, same key) and
       // still sealed to the rule's groups at their current epochs.
       const own = mintedHere.get(threadKey(hubId, conv.id))
-      if (own && current && own.record.gen === current.record.gen && own.record.pk === current.record.pk && generationIsFresh(own, conv, state)) {
+      if (own && current && own.record.gen === current.record.gen && own.record.pk === current.record.pk && await servesReaders(hubId, own, conv, state)) {
         return own.record
       }
-    } else if (current && generationIsFresh(current, conv, state)) {
+    } else if (current && await servesReaders(hubId, current, conv, state)) {
       return current.record
     }
     const next = await v2Call(me, 'mintThread', {

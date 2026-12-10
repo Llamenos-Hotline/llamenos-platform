@@ -343,11 +343,14 @@ export async function sealThreadMessageViaApi(
     // headers — while it is still the thread's latest (same generation, same
     // key) and still sealed to the rule's groups at their current epochs.
     // Served headers are metadata the server could rewrite; they never decide.
+    // A generation whose signer left is stale too, as the app and the server
+    // call it (the crate's `threadSignerCurrent`, #3247).
     const own = mintedByKeyring.get(`${seedHex}:${hubId}:${conversation.id}`)
     const ownFresh = own !== undefined && current !== undefined &&
       own.record.gen === current.record.gen && own.record.pk === current.record.pk &&
       want.every(g => g !== undefined) && own.sealed.headers.length === want.length &&
-      want.every(g => own.sealed.headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
+      want.every(g => own.sealed.headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch)) &&
+      (await v2CallViaApi(request, seedHex, 'threadSignerCurrent', { hub: hubId, record: own.record })).current
     let record = ownFresh ? own.record : undefined
     if (!record) {
       const next = await v2CallViaApi(request, seedHex, 'mintThread', { hub: hubId, thread: conversation.id, gen: (current?.record.gen ?? 0) + 1, readers })

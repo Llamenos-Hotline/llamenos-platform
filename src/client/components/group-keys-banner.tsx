@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { KeyRound } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { useConfig } from '@/lib/config'
 import {
+  dismissErasureRevocations,
   erasureRevocations,
   groupKeyAlerts,
   groupKeysPendingWork,
@@ -28,7 +30,8 @@ import {
  * - on the admin device that signed them, the members it revoked because the
  *   server reported them erased: who is erased is the server's word, and this
  *   notice is the record of it a server cannot suppress. Shown beside, never
- *   instead of, the notices above.
+ *   instead of, the notices above, and kept on the device — through a lock or
+ *   a restart — until the admin dismisses it.
  *
  * Browsing context only: the keyring itself follows every member hub's chain
  * (`lib/group-keys.ts`), whatever hub is on screen.
@@ -74,7 +77,10 @@ export function GroupKeysBanner() {
           className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
         >
           <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>{t('groupKeys.admin.erasureRevoked', { count: revoked.length, members: revoked.map(shortKey).join(', ') })}</p>
+          <p className="flex-1">{t('groupKeys.admin.erasureRevoked', { count: revoked.length, members: revoked.map(shortKey).join(', ') })}</p>
+          <Button variant="ghost" size="sm" data-testid="group-keys-erasure-revoked-dismiss" onClick={() => dismissErasureRevocations(currentHubId)}>
+            {t('common.dismiss')}
+          </Button>
         </div>
       )
     : null

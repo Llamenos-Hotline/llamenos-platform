@@ -225,7 +225,7 @@ export const revokeErasedMembers: AdminJob = {
         if (revokes.length > 0) signed = true
         return revokes
       }).catch((err: unknown) => report(`[admin-jobs] revoke-erased-members in hub ${hubId}: an erased member stays on the chain`, err))
-      if (signed) noteErasureRevoked(hubId, user)
+      if (signed) noteErasureRevoked(hubId, user, signer)
     }
   },
 }

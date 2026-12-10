@@ -5,7 +5,7 @@
  * lib/group-keys'; it is stood in for here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { GroupKeysPendingWork } from '@/lib/group-keys'
 
 const HUB = 'hub-keys-banner'
@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   held: [] as { group: string; epoch: number }[],
   work: undefined as undefined | GroupKeysPendingWork,
   revoked: [] as string[],
+  dismissed: [] as string[],
 }))
 
 vi.mock('@/lib/config', () => ({ useConfig: () => ({ currentHubId: HUB }) }))
@@ -28,6 +29,7 @@ vi.mock('@/lib/group-keys', () => ({
   heldEpochs: () => state.held,
   groupKeysPendingWork: () => state.work,
   erasureRevocations: () => state.revoked,
+  dismissErasureRevocations: (hub: string) => { state.dismissed.push(hub) },
   onGroupKeysChange: () => () => {},
 }))
 
@@ -39,6 +41,7 @@ beforeEach(() => {
   state.held = [{ group: 'g', epoch: 1 }]
   state.work = undefined
   state.revoked = []
+  state.dismissed = []
 })
 afterEach(() => cleanup())
 
@@ -124,7 +127,15 @@ describe('GroupKeysBanner', () => {
     render(<GroupKeysBanner />)
     const notice = screen.getByTestId('group-keys-erasure-revoked')
     expect(notice.getAttribute('role')).toBe('alert')
-    expect(notice.textContent).toBe(`groupKeys.admin.erasureRevoked {"count":2,"members":"${'e'.repeat(8)}…, ${'f'.repeat(8)}…"}`)
+    expect(notice.querySelector('p')!.textContent).toBe(`groupKeys.admin.erasureRevoked {"count":2,"members":"${'e'.repeat(8)}…, ${'f'.repeat(8)}…"}`)
+  })
+
+  it('is dismissed only by the admin, for the hub on screen (#3247)', () => {
+    state.revoked = ['e'.repeat(64)]
+    render(<GroupKeysBanner />)
+    expect(state.dismissed).toEqual([])
+    fireEvent.click(screen.getByTestId('group-keys-erasure-revoked-dismiss'))
+    expect(state.dismissed).toEqual([HUB])
   })
 
   it('shows the erasure notice beside a refused grant, never hidden behind it', () => {

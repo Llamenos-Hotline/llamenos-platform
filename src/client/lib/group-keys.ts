@@ -70,8 +70,6 @@ const alerts = new Map<string, V2KeyAlert[]>()
 const held = new Map<string, { group: string; epoch: number }[]>()
 /** Per hub, the admin jobs' outstanding work, as the last run left it (admin view). */
 const pendingWork = new Map<string, GroupKeysPendingWork>()
-/** Per hub, the members this device signed out because the server reported them erased. */
-const erasureRevoked = new Map<string, string[]>()
 
 /** What the admin-client jobs could not finish in a hub. */
 export interface GroupKeysPendingWork {
@@ -107,12 +105,13 @@ const listeners = new Set<(hubId: string) => void>()
 
 // Locking drops what this module remembers about the keyring; Rust zeroes the
 // secrets themselves (`lockCrypto`).
+// The erasure-revoke notices are not memory: they stay on this device until an
+// admin dismisses them, and are only hidden while the device is locked.
 onLock(() => {
-  const hubs = [...held.keys(), ...alerts.keys(), ...pendingWork.keys(), ...erasureRevoked.keys()]
+  const hubs = [...held.keys(), ...alerts.keys(), ...pendingWork.keys(), ...Object.keys(erasureNoticesOf(getPublicKeyHex()))]
   alerts.clear()
   held.clear()
   pendingWork.clear()
-  erasureRevoked.clear()
   for (const hubId of new Set(hubs)) changed(hubId)
 })
 
@@ -145,22 +144,62 @@ export function groupKeysPendingWork(hubId: string): GroupKeysPendingWork | unde
   return pendingWork.get(hubId)
 }
 
+/** Where the erasure-revoke notices of the admin `by` are kept on this device. */
+const erasureNoticeKey = (by: string) => `llamenos:erasure-revoked:${by}`
+
+/** The erasure-revoke notices `by` has not dismissed, per hub (none for no user, or unreadable storage). */
+function erasureNoticesOf(by: string | null): Record<string, string[]> {
+  if (!by) return {}
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(erasureNoticeKey(by)) ?? '{}')
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string[]] =>
+      Array.isArray(e[1]) && e[1].every(m => typeof m === 'string')))
+  } catch {
+    return {}
+  }
+}
+
+function storeErasureNotices(by: string, notices: Record<string, string[]>): void {
+  if (Object.keys(notices).length === 0) localStorage.removeItem(erasureNoticeKey(by))
+  else localStorage.setItem(erasureNoticeKey(by), JSON.stringify(notices))
+}
+
 /**
  * The members this device signed out of `hubId` because the server reported
  * their account erased (`revoke-erased-members`, #2961 Model 3). Who is erased
  * is the server's word: a lying one could have this device revoke a real
  * member. The server's audit entry for the removal is the server's to write —
  * or not — so the admin whose device signed it is told here, on the device.
+ * The job runs unattended, so the notice is kept on the device — through a
+ * lock and a restart — until that admin dismisses it
+ * ({@link dismissErasureRevocations}); a locked device shows nothing.
  */
 export function erasureRevocations(hubId: string): readonly string[] {
-  return erasureRevoked.get(hubId) ?? []
+  return erasureNoticesOf(keyringUser())[hubId] ?? []
 }
 
-/** Record that this device signed `user` out of `hubId` on the server's report of their erasure. */
-export function noteErasureRevoked(hubId: string, user: string): void {
-  const prev = erasureRevoked.get(hubId) ?? []
-  if (prev.includes(user)) return
-  erasureRevoked.set(hubId, [...prev, user])
+/**
+ * Record that `by`'s device signed `member` out of `hubId` on the server's
+ * report of their erasure. `by` is the signer the job ran as, so the notice is
+ * kept even if the device locks between the revoke and this call.
+ */
+export function noteErasureRevoked(hubId: string, member: string, by: string): void {
+  const notices = erasureNoticesOf(by)
+  const prev = notices[hubId] ?? []
+  if (prev.includes(member)) return
+  storeErasureNotices(by, { ...notices, [hubId]: [...prev, member] })
+  changed(hubId)
+}
+
+/** The admin has read `hubId`'s erasure-revoke notice: forget it. */
+export function dismissErasureRevocations(hubId: string): void {
+  const by = keyringUser()
+  if (!by) return
+  const notices = erasureNoticesOf(by)
+  if (!(hubId in notices)) return
+  delete notices[hubId]
+  storeErasureNotices(by, notices)
   changed(hubId)
 }
 

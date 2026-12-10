@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   posted: [] as unknown[],
   state: null as unknown,
   lockListeners: [] as (() => void)[],
+  /** Generations whose signer the crate calls no longer current, by `gen`. */
+  signerLeft: new Set<number>(),
 }))
 
 vi.mock('./key-manager', () => ({
@@ -35,6 +37,7 @@ vi.mock('./platform', async importOriginal => ({
     mocks.calls.push({ op, request })
     if (op === 'mintThread') return generation(request.gen as number, true, [[SMS, 2], [ADMINS, 1]])
     if (op === 'sealTier') return { tier: 6, blob: 'ab', headers: [] }
+    if (op === 'threadSignerCurrent') return { current: !mocks.signerLeft.has((request.record as { gen: number }).gen) }
     return { gen: 1 }
   }),
 }))
@@ -70,6 +73,7 @@ beforeEach(() => {
   mocks.posted = []
   mocks.generations = []
   mocks.state = STATE
+  mocks.signerLeft = new Set()
   for (const l of mocks.lockListeners) l()
 })
 
@@ -146,6 +150,23 @@ describe('freshGeneration', () => {
     await waiting
     expect(settled).toBe(true)
     expect(mocks.posted).toHaveLength(1)
+  })
+
+  it('a generation whose signer left is stale, as the server calls it: this device mints the next and seals to that (#3247)', async () => {
+    mocks.generations = [generation(1, false, [[SMS, 2], [ADMINS, 1]]), generation(2, true, [[SMS, 2], [ADMINS, 1]])]
+    expect((await tk.freshGeneration('hub-1', WAITING)).gen).toBe(2)
+    expect(mocks.posted).toHaveLength(0)
+
+    // Generation 2's signing device is removed, or its signer's role revoked.
+    mocks.signerLeft.add(2)
+    expect((await tk.freshGeneration('hub-1', WAITING)).gen).toBe(3)
+    expect(mocks.posted).toHaveLength(1)
+    // This device's own generation: a signer that leaves stales it too.
+    mocks.signerLeft.add(3)
+    await tk.sealThreadMessage('hub-1', WAITING, 'msg-1', 'hello')
+    const seal = mocks.calls.filter(c => c.op === 'sealTier').at(-1)!
+    expect((seal.request.threads as Array<{ gen: number }>)[0]!.gen).toBe(4)
+    expect(mocks.calls.filter(c => c.op === 'threadSignerCurrent').map(c => (c.request.record as { gen: number }).gen)).toEqual([2, 2, 3])
   })
 
   it('mints for the assignee and admins once the thread is claimed', async () => {
