@@ -358,6 +358,14 @@ class HubChainRemovalRotationTest {
         restarted.dismissErasureRevoked(hub)
         assertEquals(null, restarted.erasureRevoked.value[hub])
         assertEquals(null, GroupKeysService(server.apiService, crypto, store).erasureRevoked.value[hub])
+        // A wipe empties the store: the next lock shows nothing, and no stale copy is
+        // written back by a later notice.
+        restarted.noteErasureRevoked(hub, member)
+        store.clear()
+        restarted.reset()
+        assertEquals(emptyMap<String, List<String>>(), restarted.erasureRevoked.value)
+        restarted.noteErasureRevoked("$hub-other", member)
+        assertEquals(mapOf("$hub-other" to listOf(member)), restarted.erasureRevoked.value)
     }
 
     @Test

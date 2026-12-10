@@ -142,9 +142,13 @@ class GroupKeysService @Inject constructor(
 
     private fun changeErasureNotices(change: (Map<String, List<String>>) -> Map<String, List<String>>) {
         synchronized(erasureNoticeLock) {
-            val next = change(_erasureRevoked.value)
-            if (next == _erasureRevoked.value) return
-            if (next.isEmpty()) keyValueStore.delete(KEY_ERASURE_REVOKED) else keyValueStore.store(KEY_ERASURE_REVOKED, json.encodeToString(next))
+            // From the store, never the flow: a wipe or a logout empties the store, and
+            // a stale copy must not write what it removed back.
+            val stored = storedErasureNotices()
+            val next = change(stored)
+            if (next != stored) {
+                if (next.isEmpty()) keyValueStore.delete(KEY_ERASURE_REVOKED) else keyValueStore.store(KEY_ERASURE_REVOKED, json.encodeToString(next))
+            }
             _erasureRevoked.value = next
         }
     }
@@ -172,11 +176,14 @@ class GroupKeysService @Inject constructor(
 
     /**
      * Forget every hub's alerts and held epochs. Called on lock, wipe and logout. The
-     * erasure-revoke notices are not memory: they stay until an admin dismisses them.
+     * erasure-revoke notices are not memory: they stay in the store until an admin
+     * dismisses them, and are re-read from it here, so a wipe or a logout, which empty
+     * the store, leave none shown.
      */
     fun reset() {
         _alerts.value = emptyMap()
         _held.value = emptyMap()
+        synchronized(erasureNoticeLock) { _erasureRevoked.value = storedErasureNotices() }
     }
 
     /**
