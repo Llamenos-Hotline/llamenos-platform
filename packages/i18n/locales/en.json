@@ -4926,6 +4926,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "This hub's authority record has been forked",
+      "behindTitle": "The server has lost recent changes to this hub's authority record",
+      "behindBody": "The server looks like it was restored from a backup. This device still holds the {{count}} changes it lost. Nothing new will be encrypted in this hub until the server has them again.",
+      "behindResubmit": "Restore them on the server",
+      "behindResubmitting": "Restoring…",
+      "behindResubmitFailed": "Couldn't restore them. Try again.",
+      "behindResubmitStalled": "The server accepted the changes but did not keep them. Ask your server operator to check the server.",
       "refusedTitle": "This hub's authority record contains a change nobody authorised",
       "sealingStopped": "Nothing new will be encrypted in this hub until an admin resolves this. The server may be showing you a different history than other members.",
       "staleSigner": "A recent change in this hub was signed by a device its owner has since removed ({{count}}).",

@@ -4882,6 +4882,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Das Berechtigungsprotokoll dieses Hubs hat sich gespalten",
+      "behindTitle": "Der Server hat kürzliche Änderungen am Berechtigungsprotokoll dieses Hubs verloren",
+      "behindBody": "Der Server wurde offenbar aus einer Sicherung wiederhergestellt. Dieses Gerät hat die {{count}} verlorenen Änderungen noch. In diesem Hub wird nichts Neues verschlüsselt, bis der Server sie wieder hat.",
+      "behindResubmit": "Auf dem Server wiederherstellen",
+      "behindResubmitting": "Wird wiederhergestellt…",
+      "behindResubmitFailed": "Wiederherstellen fehlgeschlagen. Bitte erneut versuchen.",
+      "behindResubmitStalled": "Der Server hat die Änderungen angenommen, aber nicht behalten. Bitten Sie den Betreiber des Servers, ihn zu prüfen.",
       "refusedTitle": "Das Berechtigungsprotokoll dieses Hubs enthält eine Änderung, die niemand autorisiert hat",
       "sealingStopped": "In diesem Hub wird nichts Neues verschlüsselt, bis ein Admin das Problem behebt. Der Server zeigt Ihnen möglicherweise einen anderen Verlauf als anderen Mitgliedern.",
       "staleSigner": "Eine kürzliche Änderung in diesem Hub wurde von einem Gerät signiert, das sein Besitzer inzwischen entfernt hat ({{count}}).",

@@ -4882,6 +4882,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Dosye otorite sant sa a divize an de",
+      "behindTitle": "Sèvè a pèdi chanjman resan nan rejis otorite sant sa a",
+      "behindBody": "Sanble yo te restore sèvè a apati yon sovgad. Aparèy sa a toujou genyen {{count}} chanjman ki te pèdi yo. Pa gen anyen nouvo k ap chifre nan sant sa a jiskaske sèvè a genyen yo ankò.",
+      "behindResubmit": "Restore yo sou sèvè a",
+      "behindResubmitting": "N ap restore…",
+      "behindResubmitFailed": "Nou pa t ka restore yo. Eseye ankò.",
+      "behindResubmitStalled": "Sèvè a te aksepte chanjman yo men li pa t kenbe yo. Mande moun k ap jere sèvè a pou l tcheke l.",
       "refusedTitle": "Dosye otorite sant sa a gen yon chanjman pèsonn pa otorize",
       "sealingStopped": "Pa gen anyen nouvo k ap chifre nan sant sa a jiskaske yon administratè rezoud sa. Sèvè a ka ap montre w yon istwa ki diferan de lòt manm yo.",
       "staleSigner": "Yon chanjman resan nan sant sa a te siyen pa yon aparèy pwopriyetè li te deja retire ({{count}}).",

@@ -965,6 +965,47 @@ and it moves under one rule on every platform:
 Stage 2 inherits this rule for every head it persists. *Accepted on the condition that each client
 has a test that interleaves two verifications of one hub and asserts on the stored anchor.*
 
+*Amended by #3717.* **Server behind.** A server restored from a backup serves a chain shorter than
+the anchor of every client that was online since the backup. Under the rule above that reads as a
+fork, and every such client would stop sealing for good. A restore is told apart from a rewrite as
+follows.
+
+- **The held chain.** Beside its anchor, a client persists the links it verified, from genesis (the
+  *held* chain). Each successful verification replaces it with the chain just verified, written
+  before the anchor moves, so the held chain always reaches the anchor. Each link the client appends
+  itself extends it. It is the client's own record and never comes from the server. Its links
+  name the hub's members and their roles, so a client deletes every held chain together with the
+  anchors whenever it drops the identity: logout, an identity reset, the PIN-lockout wipe and
+  the panic or remote wipe.
+- **The decision is the crate's** (`hub_chain::call` op `verifyBehind`). A served chain that does
+  not contain the anchor is **behind** only when all of these hold:
+  1. it is non-empty and ends below the anchor's `seq`;
+  2. the held chain contains the anchor and is longer than the served chain;
+  3. every served link is identical to the held link at its position;
+  4. the held chain verifies from genesis against the anchor.
+
+  Anything else is `chain_fork`. That includes a different link at any `seq` (anchored or not), a
+  held chain that stops short of the anchor, and a client that holds an anchor but no links, such
+  as an invite anchor. A held chain the crate refuses keeps the crate's own code. The answer names
+  the served head, the held links above it (`resubmit`) and the verified held chain.
+- **Behind is neither a fork nor verified.** Sealing waits in that hub. The client offers to
+  re-submit `resubmit`, in order, through the ordinary append (§5.1). The server stores a link only
+  if it extends its head (compare-and-set) and the stored chain plus the link verifies, whoever
+  signed it. A re-submission therefore never replaces a link the server holds. If another device
+  lands the same link first, the head moves: the client re-reads and continues from there. If a
+  *different* link landed, the client now sees a fork.
+- **Every client resumes.** Once the server holds the links again, each client's next verification
+  passes against its unchanged anchor. A client whose anchor is at or below the restored head never
+  sees any of this: it follows the restored chain.
+
+*Residual.* A server can still serve a prefix on purpose. The clients that hold more then stop
+sealing, which is the same availability loss as a fork, but they accept nothing new and their
+anchors do not move. A link written to the restored server before the lost links are re-submitted
+holds a `seq` that some client anchored with a different link, so for that client the hub is a
+fork for good. That is the rewrite this section exists to refuse, and the self-hosting restore
+procedure says to let members' devices reconnect before anyone changes roles. Epoch links and grants
+(stage 2) and user sigchains have their own restore cases; this amendment does not cover them.
+
 *Amended by #3133.* **The invite anchor.** Creating an invite records the bundles the inviter chose
 and the anchor `{hub, seq, hash}` from the inviter's own verified chain. The anchor also travels in
 the invite link itself, which the inviter hands over out of band; that copy, not the server's, is

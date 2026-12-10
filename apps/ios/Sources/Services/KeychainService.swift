@@ -51,6 +51,9 @@ enum KeychainKey {
     static let groupKeyGrantOutbox = "group-key-grant-outbox"
     /// The erasure-revoke notices no admin has dismissed yet, per hub (#3247).
     static let groupKeyErasureRevoked = "group-key-erasure-revoked"
+    /// Prefix of `hub-chain-held:<hubId>`: the links of the hub's chain this device
+    /// last verified, from genesis (#3717). Proves a restored server merely behind.
+    static let hubChainHeldPrefix = "hub-chain-held:"
 }
 
 // MARK: - KeychainService
@@ -173,6 +176,34 @@ final class KeychainService: @unchecked Sendable {
         SecItemDelete(query as CFDictionary)
     }
 
+    /// Delete every item whose account name starts with `prefix` — for records kept
+    /// one per id (`hub-chain-held:<hubId>`), whose names no fixed list can hold.
+    /// Reads account names only, never an item's data, so no biometric prompt.
+    func delete(accountPrefix prefix: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let items = result as? [[String: Any]] else { return }
+        for item in items {
+            if let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix) {
+                delete(key: account)
+            }
+        }
+    }
+
+    /// Delete the hub chains this device verified: the anchors (hub ids and heads)
+    /// and every held chain. The held links name each hub's members and their roles,
+    /// so a device that is signed out or wiped must not keep them (#3717).
+    func deleteHubChainRecords() {
+        delete(key: KeychainKey.hubChainAnchors)
+        delete(accountPrefix: KeychainKey.hubChainHeldPrefix)
+    }
+
     /// Destroy all Keychain items for this app. Called during device wipe sequence.
     func wipeAll() {
         let keys = [
@@ -184,10 +215,12 @@ final class KeychainService: @unchecked Sendable {
             KeychainKey.biometricPIN,
             KeychainKey.pinLockoutAttempts,
             KeychainKey.pinLockoutUntil,
+            KeychainKey.sigchainHead,
         ]
         for key in keys {
             delete(key: key)
         }
+        deleteHubChainRecords()
     }
 
     /// Delete all items for this service. Used during account reset / logout.

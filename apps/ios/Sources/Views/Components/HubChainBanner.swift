@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// The active hub's authority-chain alerts (#2963): a fork or a refused
-/// (unauthorised or invalid) chain — sealing in the hub has stopped — and the
+/// (unauthorised or invalid) chain — sealing in the hub has stopped — a server
+/// behind this device after a restore from a backup (#3717), with the offer to
+/// re-submit the links it lost — and the
 /// advisory stale-signer finding (D13). The verdict itself lives in
 /// ``HubChainService`` and gates sealing for every hub, active or not.
 struct HubChainBanner: View {
@@ -9,6 +11,9 @@ struct HubChainBanner: View {
     let hubId: String?
 
     @State private var status: HubChainService.Status?
+    /// Re-submitting the held links after a restore: running, or the last attempt failed.
+    @State private var resubmitting = false
+    @State private var resubmitFailed = false
 
     var body: some View {
         Group {
@@ -20,6 +25,8 @@ struct HubChainBanner: View {
                     title: NSLocalizedString("hub_chain_alert_refused_title", comment: "Hub chain refused"),
                     kind: code == "chain_unauthorised_signer" ? "unauthorised" : "invalid"
                 )
+            case .behind(_, let missing)?:
+                behind(missing: missing)
             case .verified(_, let stale, _)? where stale > 0:
                 HStack(spacing: 12) {
                     Image(systemName: "exclamationmark.shield").foregroundStyle(.orange).accessibilityHidden(true)
@@ -44,6 +51,46 @@ struct HubChainBanner: View {
             guard let changed = note.object as? String, changed == hubId else { return }
             status = hubChain.status(hubId: changed)
         }
+    }
+
+    private func behind(missing: Int) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark.shield").foregroundStyle(.orange).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(NSLocalizedString("hub_chain_alert_behind_title", comment: "The server lost hub chain links"))
+                    .font(.subheadline.weight(.semibold))
+                Text(L10n.format("hub_chain_alert_behind_body", comment: "The server was restored from a backup", missing))
+                    .font(.footnote)
+                if resubmitFailed {
+                    Text(NSLocalizedString("hub_chain_alert_behind_resubmit_failed", comment: "Re-submitting failed"))
+                        .font(.footnote).foregroundStyle(.red)
+                }
+                Button {
+                    guard let hubId else { return }
+                    resubmitting = true
+                    resubmitFailed = false
+                    Task {
+                        do {
+                            try await hubChain.resubmitHeldLinks(hubId: hubId)
+                        } catch {
+                            resubmitFailed = true
+                        }
+                        resubmitting = false
+                    }
+                } label: {
+                    Text(resubmitting
+                        ? NSLocalizedString("hub_chain_alert_behind_resubmitting", comment: "Re-submitting")
+                        : NSLocalizedString("hub_chain_alert_behind_resubmit", comment: "Re-submit the lost links"))
+                }
+                .buttonStyle(.bordered)
+                .disabled(resubmitting)
+                .accessibilityIdentifier("hub-chain-resubmit")
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(.orange.opacity(0.1))
+        .accessibilityIdentifier("hub-chain-alert-behind")
     }
 
     private func alert(title: String, kind: String) -> some View {

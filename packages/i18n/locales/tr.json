@@ -4880,6 +4880,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Bu merkezin yetki kaydı çatallandı",
+      "behindTitle": "Sunucu bu merkezin yetki kaydındaki son değişiklikleri kaybetti",
+      "behindBody": "Sunucu bir yedekten geri yüklenmiş görünüyor. Bu cihaz kaybolan {{count}} değişikliği hâlâ tutuyor. Sunucu onlara yeniden sahip olana kadar bu merkezde yeni hiçbir şey şifrelenmeyecek.",
+      "behindResubmit": "Sunucuda geri yükle",
+      "behindResubmitting": "Geri yükleniyor…",
+      "behindResubmitFailed": "Geri yüklenemedi. Tekrar deneyin.",
+      "behindResubmitStalled": "Sunucu değişiklikleri kabul etti ancak saklamadı. Sunucu yöneticisinden sunucuyu kontrol etmesini isteyin.",
       "refusedTitle": "Bu merkezin yetki kaydında kimsenin yetkilendirmediği bir değişiklik var",
       "sealingStopped": "Bir yönetici bunu çözene kadar bu merkezde yeni hiçbir şey şifrelenmeyecek. Sunucu size diğer üyelerden farklı bir geçmiş gösteriyor olabilir.",
       "staleSigner": "Bu merkezdeki yakın tarihli bir değişiklik, sahibinin kaldırdığı bir cihazla imzalandı ({{count}}).",
