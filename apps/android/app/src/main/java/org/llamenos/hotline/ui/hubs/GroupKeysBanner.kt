@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -92,7 +93,7 @@ sealed interface GroupKeysNotice {
  */
 @HiltViewModel
 class GroupKeysViewModel @Inject constructor(
-    groupKeys: GroupKeysService,
+    private val groupKeys: GroupKeysService,
     activeHubState: ActiveHubState,
     webSocketService: WebSocketService,
     hubChain: HubChainService,
@@ -102,6 +103,9 @@ class GroupKeysViewModel @Inject constructor(
     val heldEpochs: StateFlow<Map<String, List<GroupKeysService.HeldEpoch>>> = groupKeys.heldEpochs
     val awaitingGrants: StateFlow<Map<String, Set<String>>> = groupKeys.awaitingGrants
     val erasureRevoked: StateFlow<Map<String, List<String>>> = groupKeys.erasureRevoked
+
+    /** The admin has read [hubId]'s erasure-revoke notice; until then it survives a lock and a restart. */
+    fun dismissErasureRevoked(hubId: String) = groupKeys.dismissErasureRevoked(hubId)
 
     init {
         viewModelScope.launch {
@@ -144,7 +148,8 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
     val held by viewModel.heldEpochs.collectAsState()
     val awaiting by viewModel.awaitingGrants.collectAsState()
     val revoked by viewModel.erasureRevoked.collectAsState()
-    hubId?.let { GroupKeysNotice.erasure(it, revoked) }?.let { notice ->
+    val activeHub = hubId
+    if (activeHub != null) GroupKeysNotice.erasure(activeHub, revoked)?.let { notice ->
         Notice(
             tag = "erasure-revoked",
             background = MaterialTheme.colorScheme.tertiaryContainer,
@@ -155,6 +160,7 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
                 notice.members.joinToString(", ") { GroupKeysNotice.shortKey(it) },
             ),
             body = null,
+            onDismiss = { viewModel.dismissErasureRevoked(activeHub) },
         )
     }
     when (val notice = hubId?.let { GroupKeysNotice.of(it, alerts, held, awaiting) }) {
@@ -184,7 +190,7 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
 }
 
 @Composable
-private fun Notice(tag: String, background: Color, foreground: Color, title: String, body: String?) {
+private fun Notice(tag: String, background: Color, foreground: Color, title: String, body: String?, onDismiss: (() -> Unit)? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -195,5 +201,10 @@ private fun Notice(tag: String, background: Color, foreground: Color, title: Str
     ) {
         Text(text = title, color = foreground, style = MaterialTheme.typography.titleSmall)
         if (body != null) Text(text = body, color = foreground, style = MaterialTheme.typography.bodySmall)
+        if (onDismiss != null) {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("group-keys-alert-$tag-dismiss")) {
+                Text(text = stringResource(R.string.common_dismiss), color = foreground)
+            }
+        }
     }
 }

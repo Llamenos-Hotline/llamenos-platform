@@ -350,6 +350,14 @@ class HubChainRemovalRotationTest {
         // Who is erased is the server's word, and its audit entry may not say so: this
         // device does, to the admin whose device signed it.
         assertEquals(listOf(member), service.groupKeys.erasureRevoked.value[hub])
+        // The job runs unattended: the notice survives a lock and a restart, until an
+        // admin dismisses it (#3247).
+        service.groupKeys.reset()
+        val restarted = GroupKeysService(server.apiService, crypto, store)
+        assertEquals(listOf(member), restarted.erasureRevoked.value[hub])
+        restarted.dismissErasureRevoked(hub)
+        assertEquals(null, restarted.erasureRevoked.value[hub])
+        assertEquals(null, GroupKeysService(server.apiService, crypto, store).erasureRevoked.value[hub])
     }
 
     @Test

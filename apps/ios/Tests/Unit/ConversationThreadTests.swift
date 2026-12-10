@@ -114,6 +114,22 @@ struct ConversationThreadTests {
         #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("bb", 1)]), readers: readers, groups: groups))
     }
 
+    @Test func aGenerationWhoseSignerLeftIsStaleAndTheCrateIsAskedOnlyAboutOneFreshByItsHeaders() throws {
+        let readers = ThreadKeysService.threadReaders(channelType: "sms", assignedTo: nil)
+        let groups = [
+            try group("aa", "purpose", "perm:conversations:claim-sms", epoch: 2),
+            try group("bb", "purpose", "admin", epoch: 1),
+        ]
+        let fresh = try generation(signed: true, headers: [("aa", 2), ("bb", 1)])
+        var asked = 0
+        #expect(ThreadKeysService.servesReaders(fresh, readers: readers, groups: groups) { _ in asked += 1; return true })
+        // The signing device was removed, or the signer's role revoked (#3247).
+        #expect(!ThreadKeysService.servesReaders(fresh, readers: readers, groups: groups) { _ in asked += 1; return false })
+        // Stale by its headers: the crate is not asked.
+        #expect(!ThreadKeysService.servesReaders(try generation(signed: true, headers: [("aa", 1), ("bb", 1)]), readers: readers, groups: groups) { _ in asked += 1; return true })
+        #expect(asked == 2)
+    }
+
     // MARK: - Claim
 
     @Test func claimIsOfferedOnAWaitingConversationToTheChannelClaimPermission() throws {

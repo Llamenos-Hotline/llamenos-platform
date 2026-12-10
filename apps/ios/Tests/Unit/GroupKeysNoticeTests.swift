@@ -63,14 +63,22 @@ struct ErasureRevokeNoticeTests {
         #expect(GroupKeysNotice.erasure(revoked: []) == nil)
     }
 
-    @Test func eachMemberIsRecordedOncePerHubAndForgottenOnLock() {
+    @Test func eachMemberIsRecordedOncePerHubAndKeptThroughALockAndARestartUntilDismissed() {
+        let hub = "h-\(UUID().uuidString)"
         let keys = Self.service()
-        keys.noteErasureRevoked(hubId: "h", user: Self.gone)
-        keys.noteErasureRevoked(hubId: "h", user: Self.gone)
-        #expect(keys.erasureRevocations(hubId: "h") == [Self.gone])
-        #expect(keys.erasureRevocations(hubId: "other").isEmpty)
+        keys.noteErasureRevoked(hubId: hub, user: Self.gone)
+        keys.noteErasureRevoked(hubId: hub, user: Self.gone)
+        #expect(keys.erasureRevocations(hubId: hub) == [Self.gone])
+        #expect(keys.erasureRevocations(hubId: "other-\(UUID().uuidString)").isEmpty)
+        // The job runs unattended: a lock, or a restarted app, keeps the notice (#3247).
         keys.reset()
-        #expect(keys.erasureRevocations(hubId: "h").isEmpty)
+        #expect(keys.erasureRevocations(hubId: hub) == [Self.gone])
+        let restarted = Self.service()
+        #expect(restarted.erasureRevocations(hubId: hub) == [Self.gone])
+        // Only an admin's dismissal removes it.
+        restarted.dismissErasureRevoked(hubId: hub)
+        #expect(restarted.erasureRevocations(hubId: hub).isEmpty)
+        #expect(keys.erasureRevocations(hubId: hub).isEmpty)
     }
 }
 

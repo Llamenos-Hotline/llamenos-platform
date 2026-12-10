@@ -59,8 +59,8 @@ final class GroupKeysService: @unchecked Sendable {
     private let outboxLock = NSLock()
     /// Per hub, the groups whose grants sit in the outbox (shown by the banner).
     private var awaiting: [String: Set<String>] = [:]
-    /// Per hub, the members this device signed out because the server reported them erased.
-    private var erasureRevoked: [String: [String]] = [:]
+    /// Serialises every read-modify-write of the stored erasure-revoke notices.
+    private let erasureNoticeLock = NSLock()
 
     init(apiService: APIService, cryptoService: CryptoService, keychainService: KeychainService) {
         self.apiService = apiService
@@ -79,14 +79,14 @@ final class GroupKeysService: @unchecked Sendable {
         lock.withLock { loaded.contains(hubId) }
     }
 
-    /// Forget every hub's alerts, loaded state and erasure revokes. Called on lock, wipe
-    /// and logout (`AppState`): locking zeroizes the keyring in Rust, so what is kept here
-    /// goes too.
+    /// Forget every hub's alerts and loaded state. Called on lock, wipe and logout
+    /// (`AppState`): locking zeroizes the keyring in Rust, so what is kept here goes too.
+    /// The erasure-revoke notices are not memory: they stay in the Keychain until an
+    /// admin dismisses them.
     func reset() {
         lock.withLock {
             alerts.removeAll()
             loaded.removeAll()
-            erasureRevoked.removeAll()
         }
     }
 
@@ -94,23 +94,62 @@ final class GroupKeysService: @unchecked Sendable {
     /// account erased (``AdminJobRunner/revokeErasedMembers``, #2961 Model 3). Who is
     /// erased is the server's word: a lying one could have this device revoke a real
     /// member. The server's audit entry for the removal is the server's to write — or
-    /// not — so the admin whose device signed it is told here, on the device.
+    /// not — so the admin whose device signed it is told here, on the device. The job
+    /// runs unattended, so the notice is kept in the Keychain — through a lock and a
+    /// restart — until an admin dismisses it (``dismissErasureRevoked(hubId:)``, #3247).
     func erasureRevocations(hubId: String) -> [String] {
-        lock.withLock { erasureRevoked[hubId] ?? [] }
+        erasureNoticeLock.withLock { storedErasureNotices()[hubId] ?? [] }
     }
 
     /// Record that this device signed `user` out of `hubId` on the server's report of
     /// their erasure.
     func noteErasureRevoked(hubId: String, user: String) {
-        let added: Bool = lock.withLock {
-            var members = erasureRevoked[hubId] ?? []
-            guard !members.contains(user) else { return false }
+        changeErasureNotices(hubId: hubId) { all in
+            var members = all[hubId] ?? []
+            guard !members.contains(user) else { return }
             members.append(user)
-            erasureRevoked[hubId] = members
+            all[hubId] = members
+        }
+    }
+
+    /// The admin has read `hubId`'s erasure-revoke notice: forget it.
+    func dismissErasureRevoked(hubId: String) {
+        changeErasureNotices(hubId: hubId) { all in all[hubId] = nil }
+    }
+
+    private func changeErasureNotices(hubId: String, _ change: (inout [String: [String]]) -> Void) {
+        let changed: Bool = erasureNoticeLock.withLock {
+            let before = storedErasureNotices()
+            var all = before
+            change(&all)
+            guard all != before else { return false }
+            if all.isEmpty {
+                keychainService.delete(key: KeychainKey.groupKeyErasureRevoked)
+            } else {
+                do {
+                    try keychainService.storeJSON(all, key: KeychainKey.groupKeyErasureRevoked)
+                } catch {
+                    #if DEBUG
+                    print("[group-keys] the erasure-revoke notices could not be stored: \(error)")
+                    #endif
+                }
+            }
             return true
         }
         // The banner refreshes on the chain-status notification.
-        if added { NotificationCenter.default.post(name: HubChainService.statusDidChange, object: hubId) }
+        if changed { NotificationCenter.default.post(name: HubChainService.statusDidChange, object: hubId) }
+    }
+
+    /// The notices no admin has dismissed yet. An unreadable stored value is reported and shows none.
+    private func storedErasureNotices() -> [String: [String]] {
+        do {
+            return try keychainService.retrieveJSON([String: [String]].self, key: KeychainKey.groupKeyErasureRevoked) ?? [:]
+        } catch {
+            #if DEBUG
+            print("[group-keys] the stored erasure-revoke notices are unreadable: \(error)")
+            #endif
+            return [:]
+        }
     }
 
     /// One `(group, epoch)` this device holds.

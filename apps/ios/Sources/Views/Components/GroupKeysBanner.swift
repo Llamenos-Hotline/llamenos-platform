@@ -68,7 +68,8 @@ struct GroupKeysBanner: View {
                         members.count, members.map { $0.truncatedPubkey() }.joined(separator: ", ")
                     ),
                     body: nil,
-                    icon: "person.crop.circle.badge.xmark", tint: .orange, kind: "erasure-revoked"
+                    icon: "person.crop.circle.badge.xmark", tint: .orange, kind: "erasure-revoked",
+                    dismiss: hubId.map { hub in { hubChain.groupKeys.dismissErasureRevoked(hubId: hub) } }
                 )
             }
             switch notice {
@@ -115,18 +116,25 @@ struct GroupKeysBanner: View {
         )
     }
 
-    private func row(title: String, body: String?, icon: String, tint: Color, kind: String) -> some View {
+    private func row(title: String, body: String?, icon: String, tint: Color, kind: String, dismiss: (() -> Void)? = nil) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold))
-                if let body { Text(body).font(.footnote) }
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    if let body { Text(body).font(.footnote) }
+                }
+                Spacer()
             }
-            Spacer()
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("group-keys-alert-\(kind)")
+            if let dismiss {
+                Button(NSLocalizedString("common_dismiss", comment: "Dismiss"), action: dismiss)
+                    .font(.footnote)
+                    .accessibilityIdentifier("group-keys-alert-\(kind)-dismiss")
+            }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(tint.opacity(0.1))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("group-keys-alert-\(kind)")
     }
 }

@@ -93,6 +93,21 @@ final class ThreadKeysService: ConversationThreadKeys {
         }
     }
 
+    /// Whether `generation` serves the thread's readers now: `isFresh`, and its
+    /// signer may still have something new sealed to it (`signerCurrent`, asked
+    /// only of a generation fresh by its headers). A generation whose signing
+    /// device was removed, or whose signer's role was revoked, is stale, so this
+    /// device mints the next (#3247).
+    static func servesReaders(
+        _ generation: ThreadGeneration,
+        readers: [(kind: String, subject: String)],
+        groups: [HubChainGroup],
+        signerCurrent: (SharedRecord) throws -> Bool
+    ) rethrows -> Bool {
+        guard isFresh(generation, readers: readers, groups: groups) else { return false }
+        return try signerCurrent(generation.record)
+    }
+
     /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …).
     static func rejectionCode(_ error: Error) -> String {
         let message = String(describing: error)
@@ -135,6 +150,17 @@ final class ThreadKeysService: ConversationThreadKeys {
 
     private struct PostGeneration: Encodable { let generation: ThreadGeneration }
 
+    private struct SignerCurrent: Decodable { let current: Bool }
+
+    /// The crate's `threadSignerCurrent`: whether a generation's signing device is
+    /// still active and its signer still holds a hub permission. The same rule the
+    /// server's freshness check reads, so the two never disagree about a generation.
+    private func signerCurrent(hubId: String, record: SharedRecord) throws -> Bool {
+        try JSONDecoder().decode(SignerCurrent.self, from: try cryptoService.v2Call([
+            "op": "threadSignerCurrent", "hub": hubId, "record": try Self.jsonObject(record),
+        ])).current
+    }
+
     /// The thread's fresh generation, minting the next one first when the current one is stale.
     private func freshGeneration(hubId: String, conversation: AppConversation, mine: Bool) async throws -> SharedRecord {
         let readers = Self.threadReaders(channelType: conversation.channelType, assignedTo: conversation.assignedVolunteerPubkey)
@@ -150,10 +176,10 @@ final class ThreadKeysService: ConversationThreadKeys {
                 // sealed to the rule's groups at their current epochs.
                 if let own = mintedHere["\(hubId):\(conversation.id)"], let current,
                    own.record.gen == current.record.gen, own.record.pk == current.record.pk,
-                   Self.isFresh(own, readers: readers, groups: state.groups) {
+                   try Self.servesReaders(own, readers: readers, groups: state.groups, signerCurrent: { try signerCurrent(hubId: hubId, record: $0) }) {
                     return own.record
                 }
-            } else if let current, Self.isFresh(current, readers: readers, groups: state.groups) {
+            } else if let current, try Self.servesReaders(current, readers: readers, groups: state.groups, signerCurrent: { try signerCurrent(hubId: hubId, record: $0) }) {
                 return current.record
             }
             let minted = try JSONDecoder().decode(ThreadGeneration.self, from: try cryptoService.v2Call([

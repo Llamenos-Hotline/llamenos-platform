@@ -167,11 +167,11 @@ class ThreadKeysService @Inject constructor(
                 // key) and still be sealed to the rule's groups at their current epochs.
                 val own = mintedLock.withLock { mintedHere[key] }
                 if (own != null && current != null && own.record.gen == current.record.gen &&
-                    own.record.pk == current.record.pk && isFresh(own, readers, state.groups)
+                    own.record.pk == current.record.pk && servesReaders(own, readers, state.groups, signerCurrent(hubId))
                 ) {
                     return own.record
                 }
-            } else if (current != null && isFresh(current, readers, state.groups)) {
+            } else if (current != null && servesReaders(current, readers, state.groups, signerCurrent(hubId))) {
                 return current.record
             }
             val minted = json.decodeFromString<SharedGeneration>(
@@ -198,6 +198,26 @@ class ThreadKeysService @Inject constructor(
             return minted.record
         }
         throw ApiException(409, "the thread's generation kept moving")
+    }
+
+    @Serializable
+    private data class SignerCurrent(val current: Boolean)
+
+    /**
+     * The crate's `threadSignerCurrent`: whether a generation's signing device is still
+     * active and its signer still holds a hub permission. The same rule the server's
+     * freshness check reads, so the two never disagree about a generation (#3247).
+     */
+    private fun signerCurrent(hubId: String): suspend (SharedGenerationRecord) -> Boolean = { record ->
+        json.decodeFromString<SignerCurrent>(
+            cryptoService.v2Call(
+                buildJsonObject {
+                    put("op", "threadSignerCurrent")
+                    put("hub", hubId)
+                    put("record", json.encodeToJsonElement(record))
+                }.toString(),
+            ),
+        ).current
     }
 
     override suspend fun bringCurrent(hubId: String, conversation: SharedConversation) {
@@ -296,6 +316,19 @@ class ThreadKeysService @Inject constructor(
                 headers.any { it.rk == 1 && it.rid == group.group && it.epoch == group.epoch.toLong() }
             }
         }
+
+        /**
+         * Whether [generation] serves the thread's readers now: [isFresh], and its signer
+         * may still have something new sealed to it ([signerCurrent], asked only of a
+         * generation fresh by its headers). A generation whose signing device was removed,
+         * or whose signer's role was revoked, is stale, so this device mints the next.
+         */
+        suspend fun servesReaders(
+            generation: SharedGeneration,
+            readers: List<Reader>,
+            groups: List<HubChainGroup>,
+            signerCurrent: suspend (SharedGenerationRecord) -> Boolean,
+        ): Boolean = isFresh(generation, readers, groups) && signerCurrent(generation.record)
 
         /** The crate's closed rejection code of a keyring refusal (`no_held_epoch`, …). */
         fun rejectionCode(e: Throwable): String {

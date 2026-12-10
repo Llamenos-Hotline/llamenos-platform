@@ -49,6 +49,8 @@ enum KeychainKey {
     /// yet (#2961) — the durable copy of a fresh epoch's secret, each HPKE-sealed to a
     /// device key, re-adopted on every verification until the upload succeeds.
     static let groupKeyGrantOutbox = "group-key-grant-outbox"
+    /// The erasure-revoke notices no admin has dismissed yet, per hub (#3247).
+    static let groupKeyErasureRevoked = "group-key-erasure-revoked"
 }
 
 // MARK: - KeychainService

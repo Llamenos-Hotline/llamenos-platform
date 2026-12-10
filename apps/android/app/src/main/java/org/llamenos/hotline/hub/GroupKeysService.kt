@@ -99,7 +99,8 @@ class GroupKeysService @Inject constructor(
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
     private val _held = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
     private val _awaitingGrants = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
-    private val _erasureRevoked = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    private val _erasureRevoked = MutableStateFlow(storedErasureNotices())
+    private val erasureNoticeLock = Any()
     private val outboxLock = Mutex()
 
     /** The refused grants of each hub's last adoption. */
@@ -124,15 +125,38 @@ class GroupKeysService @Inject constructor(
      * erased ([AdminJobRunner.REVOKE_ERASED_MEMBERS], #2961 Model 3). Who is erased is
      * the server's word: a lying one could have this device revoke a real member. The
      * server's audit entry for the removal is the server's to write — or not — so the
-     * admin whose device signed it is told here, on the device.
+     * admin whose device signed it is told here, on the device. The job runs unattended,
+     * so the notice is kept in the device's store — through a lock and a restart — until
+     * an admin dismisses it ([dismissErasureRevoked], #3247).
      */
     val erasureRevoked: StateFlow<Map<String, List<String>>> = _erasureRevoked.asStateFlow()
 
     /** Record that this device signed [user] out of [hubId] on the server's report of their erasure. */
-    fun noteErasureRevoked(hubId: String, user: String) {
-        _erasureRevoked.update { all ->
-            val prev = all[hubId].orEmpty()
-            if (user in prev) all else all + (hubId to prev + user)
+    fun noteErasureRevoked(hubId: String, user: String) = changeErasureNotices { all ->
+        val prev = all[hubId].orEmpty()
+        if (user in prev) all else all + (hubId to prev + user)
+    }
+
+    /** The admin has read [hubId]'s erasure-revoke notice: forget it. */
+    fun dismissErasureRevoked(hubId: String) = changeErasureNotices { it - hubId }
+
+    private fun changeErasureNotices(change: (Map<String, List<String>>) -> Map<String, List<String>>) {
+        synchronized(erasureNoticeLock) {
+            val next = change(_erasureRevoked.value)
+            if (next == _erasureRevoked.value) return
+            if (next.isEmpty()) keyValueStore.delete(KEY_ERASURE_REVOKED) else keyValueStore.store(KEY_ERASURE_REVOKED, json.encodeToString(next))
+            _erasureRevoked.value = next
+        }
+    }
+
+    /** The notices no admin has dismissed yet. An unreadable stored value is reported and shows none. */
+    private fun storedErasureNotices(): Map<String, List<String>> {
+        val raw = keyValueStore.retrieve(KEY_ERASURE_REVOKED) ?: return emptyMap()
+        return try {
+            json.decodeFromString<Map<String, List<String>>>(raw)
+        } catch (e: kotlinx.serialization.SerializationException) {
+            Log.e(TAG, "the stored erasure-revoke notices are unreadable: ${e.message}")
+            emptyMap()
         }
     }
 
@@ -146,11 +170,13 @@ class GroupKeysService @Inject constructor(
             .launchIn(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
 
-    /** Forget every hub's alerts, held epochs and erasure revokes. Called on lock, wipe and logout. */
+    /**
+     * Forget every hub's alerts and held epochs. Called on lock, wipe and logout. The
+     * erasure-revoke notices are not memory: they stay until an admin dismisses them.
+     */
     fun reset() {
         _alerts.value = emptyMap()
         _held.value = emptyMap()
-        _erasureRevoked.value = emptyMap()
     }
 
     /**
@@ -322,5 +348,6 @@ class GroupKeysService @Inject constructor(
         const val TAG = "GroupKeysService"
         const val GRANT_BATCH = 500
         const val KEY_OUTBOX = "group-key-grant-outbox"
+        const val KEY_ERASURE_REVOKED = "group-key-erasure-revoked"
     }
 }

@@ -1,5 +1,6 @@
 package org.llamenos.hotline.hub
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,6 +72,19 @@ class ThreadKeysRulesTest {
     fun `a claim makes the responders' generation stale`() {
         val readers = ThreadKeysService.threadReaders("sms", USER)
         assertFalse(ThreadKeysService.isFresh(generation("dev", "g-resp" to 1L, "g-admin" to 3L), readers, groups))
+    }
+
+    @Test
+    fun `a generation whose signer left is stale, and the crate is asked only about one fresh by its headers`() = runBlocking {
+        val readers = ThreadKeysService.threadReaders("sms", USER)
+        val asked = mutableListOf<Long>()
+        val fresh = generation("dev", "g-user" to 1L, "g-admin" to 3L)
+        assertTrue(ThreadKeysService.servesReaders(fresh, readers, groups) { asked.add(it.gen.toLong()); true })
+        // The signing device was removed, or the signer's role revoked (#3247).
+        assertFalse(ThreadKeysService.servesReaders(fresh, readers, groups) { asked.add(it.gen.toLong()); false })
+        // Stale by its headers: the crate is not asked.
+        assertFalse(ThreadKeysService.servesReaders(generation("dev", "g-resp" to 1L, "g-admin" to 3L), readers, groups) { asked.add(it.gen.toLong()); true })
+        assertEquals(listOf(2L, 2L), asked)
     }
 
     @Test
