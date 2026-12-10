@@ -329,7 +329,7 @@ describe('Config Routes — response conformance', () => {
     const mockSettings = {
       getEnabledChannels: vi.fn().mockResolvedValue({ voice: true, sms: false, whatsapp: false, signal: false, rcs: false, telegram: false, reports: false }),
       getTelephonyProvider: vi.fn().mockResolvedValue(null),
-      getSetupState: vi.fn().mockResolvedValue({ setupCompleted: true }),
+      getDeployment: vi.fn().mockResolvedValue({ setupCompleted: true }),
     }
     const mockIdentity = {
       hasAdmin: vi.fn().mockResolvedValue({ hasAdmin: true }),

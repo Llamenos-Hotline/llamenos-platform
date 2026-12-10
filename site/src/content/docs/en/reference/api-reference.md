@@ -1034,20 +1034,6 @@ GET /api/settings/permissions
 
 Returns all available permissions organized by domain.
 
-### Setup state
-
-```
-GET /api/settings/setup
-```
-
-**Permission:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**Permission:** `settings:manage`
-
 ---
 
 ## Files
@@ -1367,19 +1353,23 @@ PUT /api/hubs/:hubId/key
 GET /api/setup/state
 ```
 
-**Auth:** Required
+**Permission:** `settings:manage-setup`
+
+Returns the calling admin's own wizard progress: their saved answers, `completedSteps` and `nextStep`. Progress is per admin, and the steps are derived from the answers and the deployment's settings, never stored.
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**Permission:** `settings:manage`
+**Permission:** `settings:manage-setup`
+
+**Body:** `{ "draft": { ... } }`, the calling admin's wizard answers (replaces their own; no other admin's are touched).
 
 ```
 POST /api/setup/complete
 ```
 
-**Permission:** `settings:manage`
+**Permission:** `settings:manage-setup`
 
 **Body:**
 

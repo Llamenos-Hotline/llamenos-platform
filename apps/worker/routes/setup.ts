@@ -9,7 +9,9 @@ import type { SetupQuickSettings } from '@protocol/schemas/settings'
 import { requirePermission } from '../middleware/permission-guard'
 import { audit } from '../services/audit'
 import { validateExternalUrlWithDns } from '../lib/ssrf-guard'
-import { setupStateSchema, setupCompleteBodySchema } from '@protocol/schemas/settings'
+import { setupProgressBodySchema, setupCompleteBodySchema, SETUP_STEP_IDS } from '@protocol/schemas/settings'
+import type { SetupStateResponse } from '@protocol/schemas/setup'
+import { deriveSetupProgress } from '../services/setup-state'
 import {
   setupStateResponseSchema,
   connectionTestResponseSchema,
@@ -78,14 +80,56 @@ async function applyQuickSettings(
   }
 }
 
-// Get setup state (admin only — gated for defense-in-depth)
+/**
+ * Setup holds authority only while it is in progress: until it is complete AND
+ * has founded a hub (a development deployment starts out marked complete with no
+ * hub yet, and its wizard must still run). After that the wizard has nothing to
+ * keep and nothing to resume.
+ */
+/** What an admin is told once setup is over: every step is behind them. */
+const SETUP_OVER: SetupStateResponse = {
+  setupCompleted: true,
+  completedSteps: [...SETUP_STEP_IDS],
+  nextStep: SETUP_STEP_IDS[SETUP_STEP_IDS.length - 1],
+}
+
+async function setupIsOver(services: Services): Promise<boolean> {
+  const { setupCompleted } = await services.setupState.getDeployment()
+  if (!setupCompleted) return false
+  const { hubs } = await services.hubs.getHubs()
+  return hubs.length > 0
+}
+
+/**
+ * Where `pubkey`'s admin is in the wizard: their own saved answers, and the
+ * steps those answers and the deployment's settings put in place. Derived on
+ * every read, never stored.
+ */
+async function progressOf(services: Services, pubkey: string): Promise<SetupStateResponse> {
+  if (await setupIsOver(services)) return SETUP_OVER
+  const { setupCompleted } = await services.setupState.getDeployment()
+  const [draft, telephony, messaging] = await Promise.all([
+    services.setupState.getDraft(pubkey),
+    services.providerConfig.getTelephonyProvider(),
+    services.messagingConfig.getMessagingConfig(),
+  ])
+  const progress = deriveSetupProgress(draft, {
+    telephony: telephony !== null,
+    whatsapp: !!messaging.whatsapp,
+    signal: !!messaging.signal,
+  })
+  return { setupCompleted, ...(draft ? { draft } : {}), ...progress }
+}
+
+// Get the calling admin's own setup progress (admin only — gated for defense-in-depth)
 setup.get('/state', requirePermission('settings:manage-setup'),
   describeRoute({
     tags: ['Setup'],
-    summary: 'Get setup wizard state',
+    summary: 'Get the calling admin\'s setup wizard progress',
+    description: 'Progress is per admin: it holds the answers THIS admin saved and where they are, derived from those answers and the settings the deployment holds. Another admin\'s progress is never visible here.',
     responses: {
       200: {
-        description: 'Current setup state',
+        description: 'The calling admin\'s setup progress',
         content: {
           'application/json': {
             schema: resolver(setupStateResponseSchema),
@@ -96,19 +140,18 @@ setup.get('/state', requirePermission('settings:manage-setup'),
     },
   }),
   async (c) => {
-    const services = c.get('services')
-    const result = await services.setupState.getSetupState()
-    return c.json(result)
+    return c.json(await progressOf(c.get('services'), c.get('pubkey')))
   })
 
-// Update setup state (admin only)
-setup.patch('/state', requirePermission('settings:manage-setup'),
+// Save the calling admin's own wizard answers (admin only)
+setup.put('/state', requirePermission('settings:manage-setup'),
   describeRoute({
     tags: ['Setup'],
-    summary: 'Update setup wizard state',
+    summary: 'Save the calling admin\'s setup wizard answers',
+    description: 'Replaces the answers THIS admin has saved; no other admin\'s are touched. Refused once setup is complete.',
     responses: {
       200: {
-        description: 'Setup state updated',
+        description: 'The calling admin\'s setup progress after the save',
         content: {
           'application/json': {
             schema: resolver(setupStateResponseSchema),
@@ -118,14 +161,17 @@ setup.patch('/state', requirePermission('settings:manage-setup'),
       ...authErrors,
     },
   }),
-  validator('json', setupStateSchema),
+  validator('json', setupProgressBodySchema),
   async (c) => {
     const pubkey = c.get('pubkey')
-    const body = c.req.valid('json')
+    const { draft } = c.req.valid('json')
     const services = c.get('services')
-    const result = await services.setupState.updateSetupState(body as Record<string, unknown> as Parameters<typeof services.setupState.updateSetupState>[0])
-    await audit(services.audit, 'setupStateUpdated', pubkey, body as Record<string, unknown>, undefined, null)
-    return c.json(result)
+    if (await setupIsOver(services)) {
+      return c.json({ error: 'Setup is already complete: there is no wizard progress to save' }, 409)
+    }
+    await services.setupState.saveDraft(pubkey, draft)
+    await audit(services.audit, 'setupStateUpdated', pubkey, {}, undefined, null)
+    return c.json(await progressOf(services, pubkey))
   })
 
 // Complete setup (admin only) — also creates default hub if none exists
@@ -149,7 +195,7 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
   async (c) => {
     const pubkey = c.get('pubkey')
     const services = c.get('services')
-    const { timezone, hub: founded, hotlineName: named, settings: quick } = c.req.valid('json')
+    const { timezone, hub: founded, hotlineName: named, settings: quick, channels } = c.req.valid('json')
 
     // Create default hub if none exists. Deliberately NOT caught here: if hub
     // creation or admin-role assignment fails, the request must fail too —
@@ -158,16 +204,16 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
     // (Issue #1150: this used to swallow the error and mark setup complete
     // anyway.)
     const { hubs } = await services.hubs.getHubs()
-    const state = await services.setupState.getSetupState()
+    const state = await services.setupState.getDeployment()
     // The answers below name the instance and change settings that other
-    // permissions guard (calls, messaging, reports). Setup holds that authority
+    // permissions guard (calls, messaging, reports, which channels exist). Setup holds that authority
     // only while it is in progress, i.e. until it is complete AND has founded a
     // hub (a development deployment starts out marked complete with no hub yet,
     // and its wizard must still be able to name it). After that the name and
     // settings change where they live, by whoever holds that setting's
     // permission. A bare re-completion stays harmless and idempotent.
     if (
-      (named !== undefined || quick !== undefined) &&
+      (named !== undefined || quick !== undefined || channels !== undefined) &&
       hubs.length > 0 &&
       state.setupCompleted
     ) {
@@ -249,22 +295,20 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
       // Recorded before the hub is created, so a hub this founds never exists
       // without the record a retry finds it by. A record whose hub was never
       // created names no hub and is replaced by the next founding.
-      await services.setupState.updateSetupState({ foundingHubId: defaultHub.id })
+      await services.setupState.recordFoundingHub(defaultHub.id)
       await services.hubs.createHub(defaultHub, { pubkey, genesis: founded.genesis })
       quickSettingsHubId = defaultHub.id
     }
 
     if (quick) await applyQuickSettings(services, quick, quickSettingsHubId)
 
-    // The wizard is done: its draft is no longer progress to resume.
-    const result = await services.setupState.updateSetupState({
-      setupCompleted: true,
-      ...(named ? { hotlineName: named } : {}),
-      draft: undefined,
+    // The wizard is done: every admin's answers are spent with it.
+    await services.setupState.completeSetup({
+      hotlineName: named,
+      ...(channels ? { reportsEnabled: channels.includes('reports') } : {}),
     })
-
     await audit(services.audit, 'setupCompleted', pubkey, {}, undefined, null)
-    return c.json(result)
+    return c.json(SETUP_OVER)
   })
 
 // Test Signal bridge connection

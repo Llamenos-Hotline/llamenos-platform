@@ -127,7 +127,6 @@ const DEPLOYMENT_ONLY = [
   'GET /webauthn', 'PATCH /webauthn',
   'GET /messaging', 'PATCH /messaging',
   'POST /messaging/test', 'POST /messaging/telegram/register-webhook',
-  'GET /setup', 'PATCH /setup',
   'GET /report-types', 'POST /report-types', 'PATCH /report-types/:id', 'DELETE /report-types/:id',
   'POST /roles/:id/envelopes',
   'GET /users/:id/effective-permissions',

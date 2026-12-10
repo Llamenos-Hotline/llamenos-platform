@@ -4,7 +4,6 @@ import { systemSettings, providerConfigs } from '../db/schema'
 import type {
   MessagingConfig,
   MessagingChannelType,
-  SetupState,
   EnabledChannels,
 } from '@shared/types'
 import { DEFAULT_MESSAGING_CONFIG } from '@shared/types'
@@ -138,17 +137,12 @@ export class MessagingConfigService {
       .from(providerConfigs)
       .where(isNull(providerConfigs.hubId))
       .limit(1)
-    // These two columns hold partially-written JSON. `getSettings()` upserts the
-    // singleton row with `setup_state = '{}'`, so on every fresh install
-    // `row.setupState` is present but empty — casting it `as SetupState | null`
-    // claimed `selectedChannels` was always an array, and `setupState?.…` guarded
-    // only the null case. `{}` therefore threw a TypeError, `GET /api/config`
-    // caught it and reported every channel disabled, and the desktop — which
-    // gates its whole Conversations page on those flags — showed "No messaging
-    // channels enabled" on a deployment that had channels configured.
-    // `Partial<>` is what the data actually is, and makes the guards mandatory.
+    // `messaging_config` is partially-written JSON: a fresh install stores `{}`,
+    // so every field is optional until a channel is configured, and `Partial<>`
+    // makes the guards below mandatory. (Casting it as complete threw a TypeError
+    // on `{}`, `GET /api/config` reported every channel disabled, and the desktop
+    // showed "No messaging channels enabled" on a deployment that had them.)
     const messagingConfig = row.messagingConfig as Partial<MessagingConfig> | null
-    const setupState = row.setupState as Partial<SetupState> | null
 
     const voiceEnabled =
       !!providerConfig ||
@@ -165,7 +159,7 @@ export class MessagingConfigService {
       signal: messagingConfig?.enabledChannels?.includes('signal') ?? false,
       rcs: messagingConfig?.enabledChannels?.includes('rcs') ?? false,
       telegram: messagingConfig?.enabledChannels?.includes('telegram') ?? false,
-      reports: setupState?.selectedChannels?.includes('reports') ?? false,
+      reports: row.reportsEnabled,
     }
   }
 }

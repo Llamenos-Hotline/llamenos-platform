@@ -24,7 +24,6 @@ import {
   transcriptionSettingsResponseSchema,
   ivrLanguagesSchema,
   ivrLanguageSettingsSchema,
-  setupStateSchema,
   customFieldsBodySchema,
   createReportTypeBodySchema,
   updateReportTypeBodySchema,
@@ -877,59 +876,6 @@ deployment.post('/messaging/telegram/register-webhook',
       return c.json({ error: result.error ?? 'Telegram setWebhook failed' }, 502)
     }
     return c.json({ ok: true })
-  },
-)
-
-// --- Setup state ---
-deployment.get('/setup',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Get setup wizard state',
-    responses: {
-      200: {
-        description: 'Setup state',
-        content: {
-          'application/json': {
-            schema: resolver(setupStateSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('settings:manage-setup'),
-  async (c) => {
-    const services = c.get('services')
-    const result = await services.setupState.getSetupState()
-    return c.json(result)
-  },
-)
-
-deployment.patch('/setup',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Update setup wizard state',
-    responses: {
-      200: {
-        description: 'Setup state updated',
-        content: {
-          'application/json': {
-            schema: resolver(setupStateSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('settings:manage-setup'),
-  validator('json', setupStateSchema),
-  async (c) => {
-    const pubkey = c.get('pubkey')
-    const body = c.req.valid('json')
-    const services = c.get('services')
-    const result = await services.setupState.updateSetupState(body as Record<string, unknown> as Parameters<typeof services.setupState.updateSetupState>[0])
-    await audit(services.audit, 'setupStateUpdated', pubkey, body as Record<string, unknown>, undefined, null)
-    return c.json(result)
   },
 )
 

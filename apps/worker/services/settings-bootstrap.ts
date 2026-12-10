@@ -6,6 +6,7 @@ import {
   hubs as hubsTable,
   hubSettings as hubSettingsTable,
   hubKeys,
+  setupProgress,
   roles as rolesTable,
   customFieldDefinitions,
   entityTypeDefinitions,
@@ -17,7 +18,7 @@ import {
   caseNumberSequences,
 } from '../db/schema'
 import type { SpamSettings, CallSettings } from '../types'
-import type { MessagingConfig, SetupState } from '@shared/types'
+import type { MessagingConfig } from '@shared/types'
 import { DEFAULT_MESSAGING_CONFIG } from '@shared/types'
 import { IVR_LANGUAGES } from '@shared/languages'
 import { DEFAULT_ROLES } from '@shared/permissions'
@@ -115,18 +116,10 @@ export class SettingsBootstrapService {
 
     // Development mode: mark setup complete, enable messaging
     if (mode !== 'default') {
-      const setupState = row.setupState as SetupState | null
-      if (!setupState || !setupState.setupCompleted) {
+      if (!row.setupCompleted) {
         await this.db
           .update(systemSettings)
-          .set({
-            setupState: {
-              setupCompleted: true,
-              completedSteps: ['welcome', 'telephony', 'channels'],
-              pendingChannels: [],
-              selectedChannels: ['voice', 'sms', 'signal', 'reports'],
-            },
-          })
+          .set({ setupCompleted: true, reportsEnabled: true })
           .where(eq(systemSettings.id, SINGLETON_ID))
       }
       const msgConfig = row.messagingConfig as MessagingConfig | null
@@ -167,6 +160,7 @@ export class SettingsBootstrapService {
         captchas,
         caseNumberSequences,
         hubKeys,
+        setupProgress,
         hubSettingsTable,
         hubsTable,
         rolesTable,
