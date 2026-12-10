@@ -1,0 +1,19 @@
+Event-Name: BACKGROUND_JOB
+Core-UUID: 740dab0e-76cb-464e-ad6b-3197adbab754
+FreeSWITCH-Hostname: 5312dcc6f5bc
+FreeSWITCH-Switchname: 5312dcc6f5bc
+FreeSWITCH-IPv4: 172.25.0.2
+FreeSWITCH-IPv6: %3A%3A1
+Event-Date-Local: 2026-12-10%2011%3A59%3A11
+Event-Date-GMT: Thu,%2010%20Dec%202026%2011%3A59%3A11%20GMT
+Event-Date-Timestamp: 1796903951102936
+Event-Calling-File: mod_event_socket.c
+Event-Calling-Function: api_exec
+Event-Calling-Line-Number: 1580
+Event-Sequence: 418
+Job-UUID: c1c09a13-acc9-49fe-8771-091ccc9bc89c
+Job-Command: originate
+Job-Command-Arg: %7Bignore_display_updates%3Dtrue,origination_uuid%3Dllamenos-leg-00000000000000000000000000000000%7Dsofia/gateway/nope/15550101%20%26park()
+Content-Length: 21
+
+-ERR INVALID_GATEWAY

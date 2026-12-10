@@ -295,3 +295,16 @@ FreeSWITCH, the leg's `BYE` on Asterisk), so an absence is a proof and not a rac
 its control does not see the leak, so neither can pass because it cannot see. Both use only
 `555-01xx` numbers and no deployed host; `pbx-wire-config.test.ts` (unit tier) keeps their PBX
 configuration at the defaults.
+
+### The volunteer who answers is joined to the caller (#3707)
+
+Both scripts then run `volunteer-leg.wire.ts` against the same PBX, with phones that ring until
+told to pick up. It asserts that two volunteers ring at once, that the one who answers is bridged
+to the waiting caller while the other stops ringing, and that the worker hears of one incoming
+call (the caller's) and one answer. It also picks up a leg the bridge originated **without** its
+app args, and asserts the leg is hung up and the worker is told nothing.
+
+The bridge names every leg it originates (`llamenos-leg-…`, ARI `channelId` / FreeSWITCH
+`origination_uuid`), and a channel with such a name is never treated as an incoming call. The ESL
+unit tests replay event bodies recorded from the FreeSWITCH above
+(`sip-bridge/src/clients/fixtures/esl/`).

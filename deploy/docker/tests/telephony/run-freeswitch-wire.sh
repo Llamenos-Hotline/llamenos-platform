@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Prove, on the wire, that a FreeSWITCH volunteer leg is never sent the caller's number (#3694).
+# Prove, on the wire, that a FreeSWITCH volunteer leg is never sent the caller's number (#3694),
+# and that the volunteer who answers it is joined to the caller (#3707).
 #
 # Starts ONE FreeSWITCH, configured as an operator who changed nothing
-# (freeswitch-wire/freeswitch.xml), and runs freeswitch-wire/display-update.wire.ts in a
-# Bun container beside it. The harness plays the caller and the volunteer's phone, drives
+# (freeswitch-wire/freeswitch.xml), and runs freeswitch-wire/display-update.wire.ts and then
+# volunteer-leg.wire.ts in a Bun container beside it. The harness plays the caller and the volunteer's phone, drives
 # the real bridge code (EslClient + CommandHandler) over ESL, and records every SIP message
 # the phone receives. See that file's header for the three scenarios, including the control
 # that must see the leak a leg without the variable would have.
@@ -57,4 +58,4 @@ done
 echo "== running the wire harness"
 docker run --rm --network "$RUN_ID" --network-alias harness -e FS_HOST=freeswitch -e WIRE_PBX_PASSWORD \
   -v "$ROOT:/repo:ro" -w /repo/deploy/docker/tests/telephony/freeswitch-wire \
-  "$BUN_IMAGE" bun display-update.wire.ts
+  "$BUN_IMAGE" sh -c 'bun display-update.wire.ts && bun ../volunteer-leg.wire.ts'

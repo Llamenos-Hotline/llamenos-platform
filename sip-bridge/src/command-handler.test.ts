@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AllRingLegsFailedError, CommandHandler, RING_ALL_DIALS_FAILED, legStatusFromCause, ringEndpoint, ringResponse } from './command-handler'
-import type { BridgeClient, BridgeEvent } from './bridge-client'
+import { type BridgeClient, type BridgeEvent, type OriginateParams, newBridgeLegId } from './bridge-client'
 import type { WebhookSender } from './webhook-sender'
 import type { BridgeCommand, BridgeConfig, WebhookPayload } from './types'
 import { logger } from './logger'
@@ -27,7 +27,7 @@ function fakeClient() {
     isConnected: () => true,
     onEvent: () => {},
     offEvent: () => {},
-    originate: track('originate', () => ({ id: `leg-${++seq}` })) as BridgeClient['originate'],
+    originate: track('originate') as BridgeClient['originate'],
     hangup: track('hangup') as BridgeClient['hangup'],
     answer: track('answer') as BridgeClient['answer'],
     bridge: track('bridge', () => 'bridge-1') as BridgeClient['bridge'],
@@ -126,6 +126,9 @@ const answered = (legId: string, token: string, parent = CALLER): BridgeEvent =>
   args: ['dialed', parent, token],
   timestamp: ts,
 })
+/** The leg IDs the bridge chose, in the order it originated them */
+const legIds = (originated: unknown[][]): string[] => originated.map(([opts]) => (opts as OriginateParams).channelId)
+const LEG_ID = expect.stringMatching(/^llamenos-leg-[0-9a-f]{32}$/)
 const hangup = (channelId: string, cause = 16): BridgeEvent => ({ type: 'channel_hangup', channelId, cause, causeText: '', timestamp: ts })
 const dtmf = (digit: string, channelId = CALLER): BridgeEvent => ({ type: 'dtmf_received', channelId, digit, durationMs: 100, timestamp: ts })
 const playbackDone = (playbackId: string, channelId = CALLER, failed = false): BridgeEvent => ({
@@ -479,9 +482,11 @@ describe('CommandHandler', () => {
       })
 
       expect(legs).toHaveLength(2)
+      expect(legs).toEqual(legIds(pbx.of('originate')))
+      expect(new Set(legs).size).toBe(2)
       expect(pbx.of('originate')).toEqual([
-        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-a` }],
-        [{ endpoint: 'PJSIP/+15550201@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-b` }],
+        [{ channelId: LEG_ID, endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-a` }],
+        [{ channelId: LEG_ID, endpoint: 'PJSIP/+15550201@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-b` }],
       ])
       expect(handler.getStatus().ringingChannels).toBe(2)
     })
@@ -507,7 +512,7 @@ describe('CommandHandler', () => {
       await handler.ringVolunteers({ parentCallSid: CALLER, volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] })
 
       expect(pbx.of('originate')).toEqual([
-        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550199', timeout: 30, appArgs: `dialed,${CALLER},tok-a` }],
+        [{ channelId: LEG_ID, endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550199', timeout: 30, appArgs: `dialed,${CALLER},tok-a` }],
       ])
     })
 
@@ -556,12 +561,12 @@ describe('CommandHandler', () => {
 
     it('does not reject when only some volunteer legs fail (partial outage, #1136)', async () => {
       await queuedCaller()
+      const placed: string[] = []
       let calls = 0
-      pbx.client.originate = (async () => {
-        calls++
-        if (calls === 1) throw new Error('trunk unreachable')
-        return { id: 'leg-ok' }
-      }) as BridgeClient['originate']
+      pbx.client.originate = async ({ channelId }) => {
+        if (++calls === 1) throw new Error('trunk unreachable')
+        placed.push(channelId)
+      }
 
       const legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
@@ -571,7 +576,10 @@ describe('CommandHandler', () => {
         ],
       })
 
-      expect(legs).toEqual(['leg-ok'])
+      expect(legs).toEqual(placed)
+      expect(legs).toHaveLength(1)
+      // The refused leg is not left counted as ringing.
+      expect(handler.getStatus().ringingChannels).toBe(1)
     })
 
     describe('/ring response (#1136)', () => {
@@ -596,11 +604,12 @@ describe('CommandHandler', () => {
 
       it('answers a partial failure with the legs that were placed', async () => {
         await queuedCaller()
+        const placed: string[] = []
         let calls = 0
-        pbx.client.originate = (async () => {
+        pbx.client.originate = async ({ channelId }) => {
           if (++calls === 1) throw new Error('trunk unreachable')
-          return { id: 'leg-ok' }
-        }) as BridgeClient['originate']
+          placed.push(channelId)
+        }
 
         const response = await ringResponse(handler, {
           ...request,
@@ -608,7 +617,7 @@ describe('CommandHandler', () => {
         })
 
         expect(response.status).toBe(200)
-        expect(await response.json()).toEqual({ ok: true, channelIds: ['leg-ok'] })
+        expect(await response.json()).toEqual({ ok: true, channelIds: placed })
       })
 
       it('answers any other failure with an uncoded 500', async () => {
@@ -651,8 +660,9 @@ describe('CommandHandler', () => {
       // in-app leg (the app shows only the last four, from its push).
       expect(legs).toHaveLength(2)
       expect(pbx.of('originate')).toEqual([
-        [{ endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-phone` }],
+        [{ channelId: LEG_ID, endpoint: 'PJSIP/+15550200@trunk', callerId: '+15550100', timeout: 30, appArgs: `dialed,${CALLER},tok-phone` }],
         [{
+          channelId: LEG_ID,
           endpoint: 'PJSIP/vol_0123456789abcdef_ring',
           callerId: 'Llamenos',
           timeout: 30,
@@ -684,12 +694,11 @@ describe('CommandHandler', () => {
     it('an in-app endpoint the PBX refuses costs that leg, not the ring', async () => {
       await queuedCaller()
       const logged = vi.spyOn(logger, 'error').mockImplementation(() => {})
-      let attempt = 0
-      pbx.client.originate = (async (opts: { endpoint: string }) => {
-        attempt += 1
+      const placed: string[] = []
+      pbx.client.originate = async (opts) => {
         if (opts.endpoint.startsWith('PJSIP/vol_')) throw new Error('endpoint unreachable')
-        return { id: `leg-ok-${attempt}` }
-      }) as BridgeClient['originate']
+        placed.push(opts.channelId)
+      }
 
       const legs = await handler.ringVolunteers({
         parentCallSid: CALLER,
@@ -698,7 +707,8 @@ describe('CommandHandler', () => {
       })
 
       // The phone leg still rings, and the refusal is reported, not swallowed.
-      expect(legs).toEqual(['leg-ok-1'])
+      expect(legs).toEqual(placed)
+      expect(legs).toHaveLength(1)
       expect(logged.mock.calls.map((args) => args.join(' ')).join('\n')).toContain(
         'Failed to ring in-app volunteer endpoint (PJSIP/vol_0123456789abcdef_ring)'
       )
@@ -1009,6 +1019,102 @@ describe('CommandHandler', () => {
     await handler.handleEvent(answered('leg-x', ''))
     expect(pbx.of('hangup')).toEqual([['leg-x']])
     expect(worker.sent).toEqual([])
+  })
+
+  // #3707: a volunteer who answers must never be treated as a new caller.
+  describe('a leg the bridge originated whose args cannot be recovered', () => {
+    for (const [what, args] of [
+      ['no args at all', undefined],
+      ['empty args', []],
+      ['args that are not a dialled leg', ['sframe']],
+      ['a dialled leg naming nothing', ['dialed']],
+    ] as const) {
+      it(`with ${what}, is hung up and never becomes an incoming call`, async () => {
+        const errors = vi.spyOn(logger, 'error').mockImplementation(() => {})
+        const legId = newBridgeLegId()
+
+        await handler.handleEvent({
+          type: 'channel_create',
+          channelId: legId,
+          callerNumber: '+15550100',
+          calledNumber: '+15550200',
+          ...(args ? { args: [...args] } : {}),
+          timestamp: ts,
+        })
+
+        expect(pbx.of('hangup')).toEqual([[legId]])
+        expect(pbx.of('answer')).toEqual([])
+        expect(worker.sent).toEqual([])
+        expect(handler.getStatus()).toMatchObject({ activeCalls: 0 })
+        const logged = errors.mock.calls.map((call) => call.join(' ')).join('\n')
+        expect(logged).toContain(legId)
+        expect(logged).not.toContain('+1555')
+        errors.mockRestore()
+      })
+    }
+  })
+
+  describe('while a leg is still being originated', () => {
+    /** Holds every originate open until released, as a PBX still setting the leg up */
+    function holdOriginate(): { started: () => string[]; release: () => void } {
+      const started: string[] = []
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      pbx.client.originate = async ({ channelId }) => {
+        started.push(channelId)
+        await held
+      }
+      return { started: () => started, release }
+    }
+    const ring = (): Promise<string[]> =>
+      handler.ringVolunteers({ parentCallSid: CALLER, volunteers: [{ pubkey: 'tok-a', phone: '+15550200' }] })
+
+    it('an answer that beats originate() is kept: the leg later reports completed', async () => {
+      await queuedCaller()
+      worker.reply('/api/telephony/user-answer', [{ action: 'bridge', queueName: CALLER, record: false }])
+      const pbxSide = holdOriginate()
+      const ringing = ring()
+      const [legId] = pbxSide.started()
+      await handler.handleEvent(answered(legId, 'tok-a'))
+      pbxSide.release()
+      await ringing
+
+      expect(pbx.of('hangup')).toEqual([])
+      await handler.handleEvent(hangup(legId))
+      expect(worker.to('/api/telephony/call-status')).toMatchObject([{ payload: { status: 'completed' } }])
+    })
+
+    it('a caller hanging up cancels the leg, which is hung up again once the PBX has it', async () => {
+      await queuedCaller()
+      const pbxSide = holdOriginate()
+      const ringing = ring()
+      const [legId] = pbxSide.started()
+
+      await handler.handleEvent(hangup(CALLER))
+      // The first hangup may find no channel yet.
+      expect(pbx.of('hangup')).toEqual([[legId]])
+      pbxSide.release()
+      await ringing
+
+      expect(pbx.of('hangup')).toEqual([[legId], [legId]])
+      expect(handler.getStatus()).toMatchObject({ ringingChannels: 0 })
+    })
+
+    it('reconciliation leaves it alone: the PBX does not list a channel it has not made', async () => {
+      await queuedCaller()
+      const pbxSide = holdOriginate()
+      const ringing = ring()
+      pbx.client.listChannels = (async () => [{ id: CALLER, state: 'Up', caller: '+1' }]) as BridgeClient['listChannels']
+
+      await handler.handleEvent({ type: 'connection_reset', timestamp: ts })
+      pbxSide.release()
+      await ringing
+
+      expect(worker.to('/api/telephony/call-status')).toEqual([])
+      expect(handler.getStatus()).toMatchObject({ ringingChannels: 1 })
+    })
   })
 })
 

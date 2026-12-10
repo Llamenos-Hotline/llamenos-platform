@@ -15,6 +15,10 @@ export type BridgeEvent =
   | PlaybackFinishedEvent
   | ConnectionResetEvent
 
+/**
+ * A channel entered the bridge application: an inbound call arriving, or a leg the bridge
+ * originated being answered.
+ */
 export interface ChannelCreateEvent {
   type: 'channel_create'
   channelId: string
@@ -99,9 +103,28 @@ export interface ConnectionResetEvent {
   timestamp: string
 }
 
+// ---- Legs the bridge originates ----
+
+/**
+ * The bridge names every leg it originates, on every PBX, with this prefix. The channel ID is
+ * on every event about a channel, so a leg can be told from a caller even when everything
+ * else about the event is missing (#3707).
+ */
+const BRIDGE_LEG_PREFIX = 'llamenos-leg-'
+
+export function newBridgeLegId(): string {
+  return `${BRIDGE_LEG_PREFIX}${crypto.randomUUID().replaceAll('-', '')}`
+}
+
+export function isBridgeLegId(channelId: string): boolean {
+  return channelId.startsWith(BRIDGE_LEG_PREFIX)
+}
+
 // ---- Originate Parameters ----
 
 export interface OriginateParams {
+  /** The ID the new channel takes: from `newBridgeLegId()` */
+  channelId: string
   /** SIP endpoint (e.g., "PJSIP/user@trunk" for Asterisk, "sofia/internal/user" for FreeSWITCH) */
   endpoint: string
   /** Caller ID to display */
@@ -180,8 +203,12 @@ export interface BridgeClient {
 
   // ---- Call Control ----
 
-  /** Originate an outbound call. Returns the channel/call ID. */
-  originate(params: OriginateParams): Promise<{ id: string }>
+  /**
+   * Originate an outbound leg as `params.channelId`. Resolves once the PBX has the leg and it
+   * is ringing — not when it is answered, which arrives as the leg's `channel_create`.
+   * Rejects when the PBX will not place it.
+   */
+  originate(params: OriginateParams): Promise<void>
 
   /** Hang up a channel by ID */
   hangup(channelId: string): Promise<void>
