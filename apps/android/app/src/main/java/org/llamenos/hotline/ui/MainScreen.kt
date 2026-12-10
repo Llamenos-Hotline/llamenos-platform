@@ -36,6 +36,7 @@ import org.llamenos.hotline.ui.components.FirstUnlockTextInputNotice
 import org.llamenos.hotline.ui.components.ImeWarning
 import org.llamenos.hotline.ui.incidents.IncidentBanner
 import org.llamenos.hotline.ui.incidents.IncidentsViewModel
+import org.llamenos.hotline.crypto.CacheKeys
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.ui.conversations.ConversationsScreen
@@ -236,34 +237,33 @@ fun MainScreen(
                         encryptionPubkey = cryptoService.encryptionPubkeyHex ?: "",
                         hubUrl = keystoreService.retrieve(KeystoreService.KEY_HUB_URL) ?: "",
                         connectionState = connectionState,
-                        selectedTheme = keystoreService.retrieve("theme") ?: "system",
+                        selectedTheme = keystoreService.retrieve(CacheKeys.THEME) ?: "system",
                         onThemeChange = { theme ->
-                            keystoreService.store("theme", theme)
+                            keystoreService.store(CacheKeys.THEME, theme)
                         },
-                        selectedLanguage = keystoreService.retrieve("language") ?: "en",
+                        selectedLanguage = keystoreService.retrieve(CacheKeys.LANGUAGE) ?: "en",
                         onLanguageChange = { lang ->
-                            keystoreService.store("language", lang)
+                            keystoreService.store(CacheKeys.LANGUAGE, lang)
                         },
-                        spokenLanguages = (keystoreService.retrieve("spoken_languages") ?: "")
+                        spokenLanguages = (keystoreService.retrieve(CacheKeys.SPOKEN_LANGUAGES) ?: "")
                             .split(",").filter { it.isNotBlank() }.toSet(),
                         onSpokenLanguagesChange = { langs ->
-                            keystoreService.store("spoken_languages", langs.joinToString(","))
+                            keystoreService.store(CacheKeys.SPOKEN_LANGUAGES, langs.joinToString(","))
                         },
-                        notifyCalls = (keystoreService.retrieve("notify_calls") ?: "true") == "true",
-                        notifyShifts = (keystoreService.retrieve("notify_shifts") ?: "true") == "true",
-                        notifyGeneral = (keystoreService.retrieve("notify_general") ?: "true") == "true",
-                        onNotifyCallsChange = { keystoreService.store("notify_calls", it.toString()) },
-                        onNotifyShiftsChange = { keystoreService.store("notify_shifts", it.toString()) },
-                        onNotifyGeneralChange = { keystoreService.store("notify_general", it.toString()) },
-                        transcriptionEnabled = (keystoreService.retrieve("transcription_enabled") ?: "true") == "true",
+                        notifyCalls = (keystoreService.retrieve(CacheKeys.NOTIFY_CALLS) ?: "true") == "true",
+                        notifyShifts = (keystoreService.retrieve(CacheKeys.NOTIFY_SHIFTS) ?: "true") == "true",
+                        notifyGeneral = (keystoreService.retrieve(CacheKeys.NOTIFY_GENERAL) ?: "true") == "true",
+                        onNotifyCallsChange = { keystoreService.store(CacheKeys.NOTIFY_CALLS, it.toString()) },
+                        onNotifyShiftsChange = { keystoreService.store(CacheKeys.NOTIFY_SHIFTS, it.toString()) },
+                        onNotifyGeneralChange = { keystoreService.store(CacheKeys.NOTIFY_GENERAL, it.toString()) },
+                        transcriptionEnabled = (keystoreService.retrieve(CacheKeys.TRANSCRIPTION_ENABLED) ?: "true") == "true",
                         transcriptionCanOptOut = (keystoreService.retrieve("transcription_can_optout") ?: "true") == "true",
-                        onTranscriptionChange = { keystoreService.store("transcription_enabled", it.toString()) },
-                        autoLockMinutes = (keystoreService.retrieve("auto_lock_minutes") ?: "5").toIntOrNull() ?: 5,
-                        onAutoLockChange = { keystoreService.store("auto_lock_minutes", it.toString()) },
-                        debugLogging = (keystoreService.retrieve("debug_logging") ?: "false") == "true",
-                        onDebugLoggingChange = { keystoreService.store("debug_logging", it.toString()) },
+                        onTranscriptionChange = { keystoreService.store(CacheKeys.TRANSCRIPTION_ENABLED, it.toString()) },
+                        autoLockMinutes = (keystoreService.retrieve(CacheKeys.AUTO_LOCK_MINUTES) ?: "5").toIntOrNull() ?: 5,
+                        onAutoLockChange = { keystoreService.store(CacheKeys.AUTO_LOCK_MINUTES, it.toString()) },
+                        debugLogging = (keystoreService.retrieve(CacheKeys.DEBUG_LOGGING) ?: "false") == "true",
+                        onDebugLoggingChange = { keystoreService.store(CacheKeys.DEBUG_LOGGING, it.toString()) },
                         onClearCache = {
-                            // Clear non-essential cached data
                             keystoreService.clearCache()
                         },
                         onLock = onLock,
