@@ -90,6 +90,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_missing_plugin_directory_is_refused_before_core_creation() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("no-mediastreamer2-plugins");
+        let result = VoiceCore::start(VoiceConfig::new(
+            dir.path().join("state"),
+            VENDORED_SDK_SHARE.into(),
+            missing.clone(),
+            Arc::new(|_| {}),
+        ));
+        assert!(
+            matches!(result, Err(VoiceError::Policy(message)) if message.contains("mediastreamer2 plugins missing") && message.contains(missing.to_string_lossy().as_ref()))
+        );
+    }
+
+    #[test]
     fn a_second_core_in_the_same_process_is_refused() {
         let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
