@@ -245,10 +245,22 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
   const root = process.env.E2E_ROOT ?? ''
   const image = process.env.E2E_CLIENT_IMAGE ?? 'll-desktop-sip-e2e-app'
   if (network && !root) throw new Error('E2E_ROOT is required for the containerized installed-AppImage client')
+  const childEnv = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: home,
+    XDG_DATA_HOME: join(home, '.local/share'),
+    XDG_CONFIG_HOME: join(home, '.config'),
+    LD_LIBRARY_PATH: CLIENT_LIB,
+    SIP_E2E_STATE_DIR: join(home, 'voice-state'),
+    ...(process.env.E2E_SIP_RESOURCES_DIR ? { SIP_E2E_RESOURCES_DIR: process.env.E2E_SIP_RESOURCES_DIR } : {}),
+    ...(process.env.E2E_SIP_PLUGINS_DIR ? { SIP_E2E_PLUGINS_DIR: process.env.E2E_SIP_PLUGINS_DIR } : {}),
+    ...env,
+  }
   const args = network
     ? [
         'run', '--rm', '--network', network, '--entrypoint', 'bash',
         '--user', `${process.getuid()}:${process.getgid()}`,
+        ...Object.entries(childEnv).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
         '-v', `${root}:${root}:ro`,
         '-v', `${home}:${home}:rw`,
         '-v', `${EVIDENCE_DIR}:${EVIDENCE_DIR}:rw`,
@@ -260,19 +272,10 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
         '-c', 'ulimit -c 0; exec "$0"', CLIENT,
       ]
     : ['-c', 'ulimit -c 0; exec "$0"', CLIENT]
+  console.log(`SIP_E2E_LAUNCH ${JSON.stringify({ network, image, client: CLIENT, libraryPath: CLIENT_LIB, args })}`)
   const child = spawn(network ? 'docker' : 'bash', args, {
     cwd: home,
-    env: {
-      PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: home,
-      XDG_DATA_HOME: join(home, '.local/share'),
-      XDG_CONFIG_HOME: join(home, '.config'),
-      LD_LIBRARY_PATH: CLIENT_LIB,
-      SIP_E2E_STATE_DIR: join(home, 'voice-state'),
-      ...(process.env.E2E_SIP_RESOURCES_DIR ? { SIP_E2E_RESOURCES_DIR: process.env.E2E_SIP_RESOURCES_DIR } : {}),
-      ...(process.env.E2E_SIP_PLUGINS_DIR ? { SIP_E2E_PLUGINS_DIR: process.env.E2E_SIP_PLUGINS_DIR } : {}),
-      ...env,
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const lines: string[] = []
