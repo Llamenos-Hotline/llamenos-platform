@@ -66,7 +66,7 @@ const EVIDENCE_DIR = process.env.E2E_EVIDENCE_DIR ?? mkdtempSync(join(tmpdir(), 
 const ARI_AUTH = { Authorization: `Basic ${btoa(`${ARI_USERNAME}:${ARI_PASSWORD}`)}` }
 
 /** Carrier numbers under this prefix ring forever (carrier/extensions.conf): the in-app leg is the one that answers. */
-const UNANSWERED_PREFIX = '+1555021'
+const UNANSWERED_PREFIX = '+1202555'
 /** The tone the CLIENT sends, and the tone the CALLER sends — distinct, and far from the hotline's own prompts. */
 const CLIENT_TONE_HZ = 1500
 const CALLER_TONE_HZ = 440
@@ -182,9 +182,9 @@ async function configureKamailioIngressForTest(): Promise<void> {
 
 /** A hub on this Asterisk with its carrier trunk, and one volunteer who takes phone AND in-app calls, on shift. */
 async function provisionOnShiftVolunteer(request: APIRequestContext) {
-  const hotline = uniqueVolunteerNumber('+1555011')
+  const hotline = uniqueVolunteerNumber(UNANSWERED_PREFIX)
   const hub = await apiPost<{ hub: { id: string } }>(request, '/hubs', { name: `Desktop SIP E2E ${hotline}`, phoneNumber: hotline })
-  expect(hub.status, 'the test hotline hub is created').toBe(201)
+  expect(hub.status, `the test hotline hub is created: ${JSON.stringify(hub.data)}`).toBe(201)
   const hubId = hub.data.hub.id
   expect((await apiPatch(request, `/hubs/${hubId}/settings/ivr-languages`, { enabledLanguages: ['en'] })).status).toBe(200)
   const configured = await apiPost(request, '/provider-setup/configure', {
@@ -483,7 +483,7 @@ test('the installed AppImage client answers a real inbound call with two-way aud
     const heardAs = `desktop-${Date.now()}`
     carrierCli(`dialplan set global HEARD_AS ${heardAs}`)
     carrierCli(`dialplan set global CALLER_TONE_HZ ${CALLER_TONE_HZ}`)
-    carrierCli(`dialplan set global CALLER_NUMBER ${uniqueNumber('+1555783')}`)
+    carrierCli(`dialplan set global CALLER_NUMBER ${uniqueVolunteerNumber(UNANSWERED_PREFIX)}`)
     carrierCli(`channel originate Local/${hotline}@place-call extension s@caller-talks`)
 
     await run.waitFor('SIP_E2E_INCOMING', 60_000)
