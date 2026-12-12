@@ -11,17 +11,17 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::os::raw::c_char;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use llamenos_voice_sys::ffi;
 
+use crate::VoiceError;
 use crate::account::{apply_registration, cstr_opt};
 use crate::events::*;
 use crate::offer::answerable_dtls_offer;
-use crate::register::{SipRegistrationParams, APP_CALL_ID_HEADER};
-use crate::VoiceError;
+use crate::register::{APP_CALL_ID_HEADER, SipRegistrationParams};
 
 const ITERATE_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -1099,7 +1099,14 @@ unsafe extern "C" fn on_call_state_changed(
     state: ffi::LinphoneCallState,
     message: *const c_char,
 ) {
-    let Some(id) = sip_call_id(call) else { return };
+    let id = sip_call_id(call);
+    #[cfg(feature = "e2e")]
+    println!(
+        "SIP_E2E_CALL_STATE state={state:?} direction={:?} has_call_id={}",
+        ffi::linphone_call_get_dir(call),
+        id.is_some()
+    );
+    let Some(id) = id else { return };
     let reason = cstr_opt(message).filter(|m| !m.is_empty());
     #[cfg(feature = "e2e")]
     adopt_test_call(call, &id);
