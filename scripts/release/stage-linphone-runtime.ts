@@ -64,6 +64,9 @@ const PLUGINS: Record<BundledTarget, string[]> = {
   'windows-x86_64': ['libmswebrtc.dll', 'libmswasapi.dll'],
 }
 
+/** deb/rpm keep static libraries two levels up; an AppImage keeps them five up. */
+export const PLUGIN_RUNPATH = '$ORIGIN/../..:$ORIGIN/../../../../..'
+
 /** The Visual C++ runtime: never on a clean Windows, so deployed app-locally. */
 export const VC_RUNTIME = /^(msvcp140(_\d+|_atomic_wait|_codecvt_ids)?|vcruntime140(_\d+)?|concrt140)\.dll$/i
 
@@ -221,6 +224,13 @@ function main(): void {
   const pluginOut = join(res, 'lib', 'mediastreamer', 'plugins')
   mkdirSync(pluginOut, { recursive: true })
   for (const path of pluginPaths) copyFileSync(realpathSync(path), join(pluginOut, basename(path)))
+  if (!windows) {
+    for (const name of PLUGINS[target]) {
+      const path = join(pluginOut, name)
+      const r = spawnSync('patchelf', ['--set-rpath', PLUGIN_RUNPATH, path], { encoding: 'utf8' })
+      if (r.error || r.status !== 0) die(`patchelf could not set ${name}'s RUNPATH for deb/rpm and AppImage: ${r.error?.message ?? r.stderr}`)
+    }
+  }
   if (vc.length) {
     const crt = vcRedistCrtDir()
     const have = new Map(readdirSync(crt).map((f) => [f.toLowerCase(), f]))
