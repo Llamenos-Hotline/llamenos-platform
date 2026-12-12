@@ -93,8 +93,12 @@ bash scripts/ci/mac-runner-disk-guard.sh report
 ```
 
 Its `free on … refuse below … warn below … floor is …` lines identify every
-measured volume, its consumers, refusal floor, and warning band. The default
-warning band is the volume's floor plus the guard's configured margin.
+measured volume, its consumers, refusal floor, and warning band. Each is paired
+with a `disk-guard-expected:` declaration, and the disk section ends with
+`disk-guard-report: complete` only when every expected path and measurement
+resolved. A detached, missing, dangling, or unstatable expected write path makes
+`report` exit nonzero with `disk-guard-report: invalid`. The default warning
+band is the volume's floor plus the guard's configured margin.
 
 ### Why launchd verification is required
 
@@ -215,14 +219,18 @@ export WATCHDOG_MAC_REPORT_TIMEOUT='120'
 ```
 
 `WATCHDOG_MAC_HOSTS` is a whitespace-separated list and defaults to `mac` when
-unset, preserving the single-host default. `WATCHDOG_SSH_CONNECT_TIMEOUT`
+unset, preserving the single-host default. The effective list must contain at
+least one alias; whitespace-only configuration is unhealthy and performs no SSH
+checks. `WATCHDOG_SSH_CONNECT_TIMEOUT`
 bounds each SSH connection and defaults to 15 seconds.
 `WATCHDOG_MAC_REPORT_TIMEOUT` bounds the whole per-host report, including its
 CI-owned directory walks, and defaults to 120 seconds.
 
-An unreachable host, timeout, empty report, missing measurement, or malformed,
-non-numeric, or incomplete measurement fails closed and names the alias. Every
-host is attempted even after another fails; all failures are aggregated before
-the single repair-dispatch decision. Repair evidence is delimited per host and
-contains the guard report or bounded connection/report error used for the
-verdict. A healthy host never cancels another host's failure.
+An unreachable host, timeout, empty report, absent completeness declaration,
+omitted expected measurement, or malformed, non-numeric, or incomplete
+measurement fails closed and names the alias. The watchdog requires every
+`disk-guard-expected:` mount to have a complete measurement before accepting the
+report. Every host is attempted even after another fails; all failures are
+aggregated before the single repair-dispatch decision. Repair evidence is
+delimited per host and contains the guard report or bounded connection/report
+error used for the verdict. A healthy host never cancels another host's failure.

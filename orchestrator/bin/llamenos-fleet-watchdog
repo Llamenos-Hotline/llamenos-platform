@@ -32,8 +32,10 @@
 #        WATCHDOG_MAC_HOSTS alias (scripts/ci/mac-runner-disk-guard.sh report),
 #        compared with that report's own
 #        warning and refusal values. The reviewed script is streamed from REPO over
-#        ssh as `bash -s report`. An unreachable host, timeout, empty report, or
-#        malformed measurement is a FAIL, never a pass: the Mac runners gate every
+#        ssh as `bash -s report`. The host list must be nonempty. Each successful
+#        report declares its expected mounts and a complete marker; an unreachable
+#        host, timeout, empty/incomplete report, omitted expected mount, or malformed
+#        measurement is a FAIL, never a pass: the Mac runners gate every
 #        merge, so silence from them is a red condition, not an unknown one
 #        (project_mac_runners_gate_every_merge).
 #
@@ -95,6 +97,9 @@ SSH_CONNECT_TIMEOUT="${WATCHDOG_SSH_CONNECT_TIMEOUT:-15}"
 MAC_REPORT_TIMEOUT="${WATCHDOG_MAC_REPORT_TIMEOUT:-120}"
 MAC_HOSTS_TEXT="${WATCHDOG_MAC_HOSTS:-mac}"
 read -r -a MAC_HOSTS <<< "${MAC_HOSTS_TEXT//$'\n'/ }"
+if ((${#MAC_HOSTS[@]} == 0)); then
+  fail+=("WATCHDOG_MAC_HOSTS has no configured hosts — refusing to call the Mac gates healthy without measuring one")
+fi
 mac_evidence=()
 
 # ── Liveness checks (1–6) ────────────────────────────────────────────────────
@@ -202,8 +207,9 @@ fi
 
 # 9. iOS runner headroom. Stream the reviewed checkout's guard to every host;
 # report needs no remote checkout. Its complete per-volume lines are the sole
-# source of warning bands, refusal floors, and floor consumers. Every host is
-# attempted, and unreadable measurements fail closed without hiding other hosts.
+# source of warning bands, refusal floors, and floor consumers; its expected-mount
+# declarations prove that no write volume was omitted. Every host is attempted,
+# and unreadable or incomplete measurements fail closed without hiding other hosts.
 for MAC_HOST in "${MAC_HOSTS[@]}"; do
   mac_report=""
   mac_rc=0
@@ -226,6 +232,9 @@ for MAC_HOST in "${MAC_HOSTS[@]}"; do
   fi
 
   mac_measurements=0
+  mac_report_complete=0
+  mac_expected_mounts=()
+  mac_measured_mounts=()
   mac_measurement_pattern='^free on (.+): ([0-9]+([.][0-9]+)?) GiB[[:space:]]+\(refuse below ([0-9]+([.][0-9]+)?) GiB, warn below ([0-9]+([.][0-9]+)?) GiB; floor is (.+)\)$'
   while IFS= read -r mac_line; do
     if [[ $mac_line =~ $mac_measurement_pattern ]]; then
@@ -235,6 +244,7 @@ for MAC_HOST in "${MAC_HOSTS[@]}"; do
       mac_warn_gib="${BASH_REMATCH[6]}"
       mac_consumers="${BASH_REMATCH[8]}"
       ((mac_measurements += 1))
+      mac_measured_mounts+=("$mac_mount")
       if awk -v f="$mac_free_gib" -v w="$mac_warn_gib" 'BEGIN { exit !(f < w) }'; then
         mac_refusal_note=""
         if awk -v f="$mac_free_gib" -v r="$mac_refuse_gib" 'BEGIN { exit !(f < r) }'; then
@@ -242,12 +252,34 @@ for MAC_HOST in "${MAC_HOSTS[@]}"; do
         fi
         fail+=("iOS runner disk headroom: $MAC_HOST:$mac_mount: $mac_free_gib GiB free, below the $mac_warn_gib GiB warn band (refusal floor $mac_refuse_gib GiB; floor is $mac_consumers$mac_refusal_note)")
       fi
+    elif [[ $mac_line =~ ^disk-guard-expected:\ (.+)$ ]]; then
+      mac_expected_mounts+=("${BASH_REMATCH[1]}")
+    elif [[ $mac_line == 'disk-guard-report: complete' ]]; then
+      mac_report_complete=1
+    elif [[ $mac_line == disk-guard-report:\ invalid* ]]; then
+      fail+=("iOS runner disk report on $MAC_HOST is explicitly invalid (${mac_line:0:200}) — refusing to call an unmeasured gate healthy")
     elif [[ $mac_line == free\ on* ]]; then
       fail+=("iOS runner disk report on $MAC_HOST has a malformed or incomplete measurement (${mac_line:0:200}) — refusing to call an unmeasured gate healthy")
     fi
   done <<< "$mac_report"
   if (( mac_measurements == 0 )); then
     fail+=("iOS runner disk report on $MAC_HOST has no complete per-volume measurements — refusing to call an unmeasured gate healthy")
+  fi
+  if (( mac_report_complete == 0 || ${#mac_expected_mounts[@]} == 0 )); then
+    fail+=("iOS runner disk report on $MAC_HOST has no complete expected-volume declaration — refusing to call an unmeasured gate healthy")
+  fi
+  mac_missing_text=""
+  for mac_expected in "${mac_expected_mounts[@]}"; do
+    mac_found=0
+    for mac_measured in "${mac_measured_mounts[@]}"; do
+      [[ $mac_measured == "$mac_expected" ]] && { mac_found=1; break; }
+    done
+    if (( mac_found == 0 )); then
+      mac_missing_text="${mac_missing_text}${mac_missing_text:+, }$mac_expected"
+    fi
+  done
+  if [[ -n $mac_missing_text ]]; then
+    fail+=("iOS runner disk report on $MAC_HOST is missing expected measurements: $mac_missing_text — refusing to call an unmeasured gate healthy")
   fi
 done
 

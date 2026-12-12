@@ -14,13 +14,26 @@ const DISK_GUARD = join(REPO, 'scripts/ci/mac-runner-disk-guard.sh')
 const scratch: string[] = []
 
 const INTERNAL_HEALTHY = `── disk (every volume this host's CI writes to; each is held to the floor) ──
+disk-guard-expected: /System/Volumes/Data
 free on /System/Volumes/Data: 20.0 GiB   (refuse below 12.0 GiB, warn below 16.0 GiB; floor is host + temp + sim + agent)
+disk-guard-report: complete
 ── swap ──
 vm.swapusage: healthy fixture
 `
 const SPLIT_HEALTHY = `── disk (every volume this host's CI writes to; each is held to the floor) ──
+disk-guard-expected: /System/Volumes/Data
 free on /System/Volumes/Data: 14.0 GiB   (refuse below 5.0 GiB, warn below 9.0 GiB; floor is host + agent)
+disk-guard-expected: /Volumes/<ci-work-volume>
 free on /Volumes/<ci-work-volume>: 100.0 GiB   (refuse below 7.0 GiB, warn below 11.0 GiB; floor is temp + sim)
+disk-guard-report: complete
+── swap ──
+vm.swapusage: healthy fixture
+`
+const SPLIT_HOST_ONLY = `── disk (every volume this host's CI writes to; each is held to the floor) ──
+disk-guard-expected: /System/Volumes/Data
+free on /System/Volumes/Data: 14.0 GiB   (refuse below 5.0 GiB, warn below 9.0 GiB; floor is host + agent)
+disk-guard-expected: /Volumes/<ci-work-volume>
+disk-guard-report: complete
 ── swap ──
 vm.swapusage: healthy fixture
 `
@@ -30,7 +43,9 @@ const SPLIT_WORK_LOW = SPLIT_HEALTHY.replace(
   'free on /Volumes/<ci-work-volume>: 6.0 GiB   (refuse below 7.0 GiB, warn below 11.0 GiB; floor is temp + sim)',
 )
 const INTERNAL_LOW = INTERNAL_HEALTHY.replace('20.0 GiB', '10.0 GiB')
-const CUSTOM_LOW = `free on /Volumes/<ci-work-volume>: 20.5 GiB   (refuse below 7.5 GiB, warn below 23.5 GiB; floor is operator override)
+const CUSTOM_LOW = `disk-guard-expected: /Volumes/<ci-work-volume>
+free on /Volumes/<ci-work-volume>: 20.5 GiB   (refuse below 7.5 GiB, warn below 23.5 GiB; floor is operator override)
+disk-guard-report: complete
 `
 
 function isoHoursAgo(hours: number): string {
@@ -155,6 +170,7 @@ interface Scenario {
   queue?: number
   sshMode?: 'real'
   macHosts?: string[]
+  macHostsText?: string
   reports?: Record<string, string>
   hostModes?: Record<string, 'fail' | 'timeout' | 'empty'>
   sshConnectTimeout?: string
@@ -208,6 +224,7 @@ function runWatchdog(s: Scenario): RunResult {
     SSH_STUB_MODE: s.sshMode ?? 'fixture',
     SSH_STUB_REPORT_DIR: reportDir,
     ...(s.macHosts ? { WATCHDOG_MAC_HOSTS: s.macHosts.join(' ') } : {}),
+    ...(s.macHostsText !== undefined ? { WATCHDOG_MAC_HOSTS: s.macHostsText } : {}),
     ...(s.sshConnectTimeout ? { WATCHDOG_SSH_CONNECT_TIMEOUT: s.sshConnectTimeout } : {}),
     ...(s.reportTimeout ? { WATCHDOG_MAC_REPORT_TIMEOUT: s.reportTimeout } : {}),
     ...(s.timerActive ? { SYSTEMCTL_STUB_TIMER_ACTIVE: s.timerActive } : {}),
@@ -266,6 +283,18 @@ describe('llamenos-fleet-watchdog outcome checks (#1834)', () => {
     expectHealthy(r)
     expectHostQueried(r, 'mac-split')
     expectHostQueried(r, 'mac-internal')
+  })
+
+  it('rejects a split report whose only measurement is the healthy host volume', () => {
+    const r = runWatchdog({ macHosts: ['mac-split'], reports: { 'mac-split': SPLIT_HOST_ONLY } })
+    expectUnhealthy(r, /iOS runner disk report on mac-split is missing expected measurements: \/Volumes\/<ci-work-volume>/)
+    expectHostQueried(r, 'mac-split')
+  })
+
+  it('fails closed when WATCHDOG_MAC_HOSTS contains only whitespace', () => {
+    const r = runWatchdog({ macHostsText: '  \t  ' })
+    expectUnhealthy(r, /WATCHDOG_MAC_HOSTS has no configured hosts/)
+    expect(r.stubLog).not.toContain('ssh ')
   })
 
   it('merge drought fires: mergeable open PR present, last merge N+1h ago', () => {

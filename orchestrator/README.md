@@ -1316,14 +1316,18 @@ never from a cached label:
    streams the reviewed checkout's script to each alias as `bash -s report`, so
    no remote checkout is configured. Each volume is compared with its report
    line's own warning band; low results also carry that line's refusal floor
-   and floor consumers. Internal-only and split work-volume layouts therefore
-   need no watchdog threshold table.
+   and floor consumers. `disk-guard-expected:` declarations and the final
+   `disk-guard-report: complete` marker prove the report's coverage: every
+   declared mount must have a measurement. Internal-only and split work-volume
+   layouts therefore need no watchdog threshold table.
 
 `WATCHDOG_SSH_CONNECT_TIMEOUT` bounds each SSH connection (default 15 seconds)
 and `WATCHDOG_MAC_REPORT_TIMEOUT` bounds the complete per-host report,
-including its directory walks (default 120 seconds). An unreachable host,
-timeout, empty report, or missing, malformed, non-numeric, or incomplete
-measurement is a FAIL, not a pass. Every host is attempted and all failures
+including its directory walks (default 120 seconds). The effective host list
+must be nonempty; whitespace-only configuration is a FAIL. An unreachable host,
+timeout, empty report, absent completeness declaration, omitted expected mount,
+or missing, malformed, non-numeric, or incomplete measurement is a FAIL, not a
+pass. Every host is attempted and all failures
 are aggregated before the one repair-dispatch decision; a healthy host cannot
 cancel another host's failure. The repair brief contains delimited per-host
 guard reports or bounded errors. Mac monitoring is read-only and never runs

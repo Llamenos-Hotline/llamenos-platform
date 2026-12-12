@@ -62,12 +62,16 @@ code PR unless the evidence below points at a specific defect.
   is not a healthy one. If GitHub or the Mac is down, that IS the incident.
 
 Mac headroom is measured on every alias in `WATCHDOG_MAC_HOSTS`
-(whitespace-separated, default `mac`). The watchdog streams the reviewed
-`scripts/ci/mac-runner-disk-guard.sh report` to each alias as `bash -s report`.
-`WATCHDOG_SSH_CONNECT_TIMEOUT` (default 15 seconds) bounds SSH connection and
-`WATCHDOG_MAC_REPORT_TIMEOUT` (default 120 seconds) bounds each complete report.
-Unreachable, timed out, empty, missing, malformed, non-numeric, or incomplete
-reports fail closed without skipping later hosts. Use the delimited per-host
-report or error below; one healthy host does not clear another host's failure.
+(whitespace-separated, default `mac`); an empty effective list is a failure. The
+watchdog streams the reviewed `scripts/ci/mac-runner-disk-guard.sh report` to
+each alias as `bash -s report`. `WATCHDOG_SSH_CONNECT_TIMEOUT` (default 15
+seconds) bounds SSH connection and `WATCHDOG_MAC_REPORT_TIMEOUT` (default 120
+seconds) bounds each complete report. The report declares each expected mount
+and ends its disk section with `disk-guard-report: complete`; every declaration
+must have a corresponding measurement. Unresolved expected paths make the guard
+report fail. Unreachable, timed out, empty, incomplete, omitted, malformed, or
+non-numeric measurements fail closed without skipping later hosts. Use the
+delimited per-host report or error below; one healthy host does not clear
+another host's failure.
 
 ## Evidence from the watchdog
