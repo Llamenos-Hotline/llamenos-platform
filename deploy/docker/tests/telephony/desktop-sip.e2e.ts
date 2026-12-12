@@ -234,9 +234,27 @@ interface ClientRun {
  * Start the headless client with an isolated HOME/XDG tree, so ANY file
  * liblinphone writes — in its state dir or at an ambient default — is under
  * `home`. Core dumps off: a crash-mode dump would itself hold the password.
+ * With E2E_CLIENT_NETWORK the same paths are mounted into a one-interface
+ * disposable container, preventing the host's interfaces from hiding remote
+ * candidates behind liblinphone's 32-candidate cap.
  */
 function startClient(home: string, env: Record<string, string>): ClientRun {
-  const child = spawn('bash', ['-c', 'ulimit -c 0; exec "$0"', CLIENT], {
+  const network = process.env.E2E_CLIENT_NETWORK ?? ''
+  const root = process.env.E2E_ROOT ?? ''
+  const image = process.env.E2E_CLIENT_IMAGE ?? 'll-desktop-sip-e2e-app'
+  if (network && !root) throw new Error('E2E_ROOT is required for the containerized installed-AppImage client')
+  const args = network
+    ? [
+        'run', '--rm', '--network', network, '--entrypoint', 'bash',
+        '-v', `${root}:${root}:ro`,
+        '-v', `${home}:${home}:rw`,
+        '-v', `${EVIDENCE_DIR}:${EVIDENCE_DIR}:rw`,
+        '-w', home,
+        image,
+        '-c', 'ulimit -c 0; exec "$0"', CLIENT,
+      ]
+    : ['-c', 'ulimit -c 0; exec "$0"', CLIENT]
+  const child = spawn(network ? 'docker' : 'bash', args, {
     cwd: home,
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -268,7 +286,7 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
     parts.forEach(onLine)
   })
   child.stderr.on('data', (chunk: Buffer) => lines.push(...chunk.toString().split('\n').filter(Boolean).map((l) => `stderr: ${l}`)))
-  const exited = new Promise<number | null>((resolve) => child.on('exit', (code, signal) => resolve(signal ? null : code)))
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code, signal) => resolve(signal || (network && code === 134) ? null : code)))
   return {
     lines,
     exited,

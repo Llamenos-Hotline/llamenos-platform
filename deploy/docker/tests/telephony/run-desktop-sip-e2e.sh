@@ -164,6 +164,13 @@ docker volume rm -f \
 NETWORK="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
 GATEWAY="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$NETWORK")"
 export TURN_HOST="$GATEWAY" TURN_LISTENING_IP="$GATEWAY" TURN_RELAY_IP="$GATEWAY" TURN_REALM="$GATEWAY"
+# The client runs beside Asterisk on this network, not on the host: a host with
+# many interfaces fills liblinphone's 32-candidate cap before the PBX's address.
+export E2E_CLIENT_NETWORK="$NETWORK"
+export E2E_ROOT="$ROOT"
+export E2E_CLIENT_IMAGE="$PROJECT-app"
+export E2E_REGISTRAR_DOMAIN="$GATEWAY"
+export SIP_TLS_SANS="127.0.0.1,$GATEWAY"
 # The app is recreated with the relay's address in the iceServers it issues.
 "${COMPOSE[@]}" up -d --wait app asterisk kamailio sip-carrier sip-bridge
 export TURN_MEDIA_PEER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
