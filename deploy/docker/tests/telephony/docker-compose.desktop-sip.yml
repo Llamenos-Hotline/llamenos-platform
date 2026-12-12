@@ -5,8 +5,8 @@
 # Postgres, RustFS, Asterisk, sip-bridge, simulated carrier). What it adds is
 # what a client on the HOST needs:
 #
-#   * Kamailio's TLS port (and only it) on host loopback, with 127.0.0.1 as a certificate SAN
-#     (the client verifies the hostname as well as the chain), and the app
+#   * Kamailio's TLS port (and only it) on host loopback, with 127.0.0.1 as the default certificate SAN
+#     (the client verifies the hostname as well as the chain; the runner adds the bridge gateway), and the app
 #     serving that edge's trust anchor (SIP_TLS_CA_FILE) in /sip-token.
 #   * Nothing else published: the client's media reaches Asterisk ONLY through
 #     the TURN relay (coturn, host networking, from the dev file's telephony
@@ -20,7 +20,7 @@ services:
     ports: !override
       - "127.0.0.1:${E2E_PBX_ARI_PORT:-38088}:8088"
     environment:
-      - SIP_TLS_SANS=127.0.0.1
+      - SIP_TLS_SANS=${SIP_TLS_SANS:-127.0.0.1}
     volumes:
       # The test-only answer-and-echo target (extensions.d/), for the echo call.
       - ./tests/telephony/extensions.d:/etc/asterisk/extensions.d:ro
@@ -33,7 +33,7 @@ services:
 
   kamailio:
     environment:
-      - SIP_TLS_SANS=127.0.0.1
+      - SIP_TLS_SANS=${SIP_TLS_SANS:-127.0.0.1}
     ports: !override
       - "127.0.0.1:${E2E_SIP_TLS_PORT:-5061}:5061/tcp"
 
