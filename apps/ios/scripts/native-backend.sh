@@ -475,21 +475,20 @@ cmd_start() {
   for _ in $(seq 1 90); do
     if curl -sf "http://127.0.0.1:$PORT/api/health/live" >/dev/null 2>&1; then
       log "Server is live (pid $pid, process group $pgid)"
-      # The first dev-route request on a fresh database seeds default roles and
-      # settings; on a CI runner that took 49s, past BaseUITest's 15s hub-creation
-      # timeout, so whichever test class ran first had no hub. Pay it here.
+      # The first request on a fresh database seeds default roles and settings;
+      # on a CI runner that took 49s, past BaseUITest's 15s hub-creation timeout,
+      # so whichever test class ran first had no hub. Pay it here through the same
+      # signed founder API the UI suite uses.
       local started=$SECONDS
-      # The route founds the hub with the test admin's signed genesis, so it needs
-      # the admin's seed and not the pubkey: the tool holds it (#3139).
       (cd "$ROOT" && bun tests/tools/warm-up-backend.ts "http://127.0.0.1:$PORT") \
         || { cat "$SERVER_LOG" >&2; die "warm-up hub creation failed"; }
       log "Warm-up hub created in $((SECONDS - started))s"
       # The UI suite founds every class hub as the test admin, with a signed genesis
       # that names the admin's user-chain head (#3133), and the crate refuses a genesis
       # whose signer has no user chain — which neither the runner nor the app can make
-      # from a raw seed. The warm-up above already gave it one (the dev route builds
-      # it from the seed); this finds it and leaves it alone, and is the same step on
-      # a backend that skipped the warm-up.
+      # from a raw seed. The warm-up above initialised that chain through the real API;
+      # this finds it and leaves it alone, and is the same step on a backend that
+      # skipped the warm-up.
       (cd "$ROOT" && bun tests/tools/ensure-test-admin-identity.ts "http://127.0.0.1:$PORT") \
         || { cat "$SERVER_LOG" >&2; die "giving the test admin its user sigchain failed"; }
       return 0

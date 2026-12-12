@@ -20,8 +20,8 @@ final class HubManagementUITests: BaseUITest {
         XCTAssertFalse(find("hubs-empty").exists, "A member of a hub is not hubless")
     }
 
-    /// The prefix of this class's hub row id: server slug of "ios-<ClassName>-<ms>"
-    /// (apps/worker/routes/dev.ts test-create-hub).
+    /// The prefix of this class's hub row id: server slug of the name BaseUITest
+    /// gives TestAdminHubChain.foundHub, "ios-<ClassName>-<ms>".
     private var classHubRowPrefix: String {
         "hub-row-ios-\(String(describing: type(of: self)).lowercased())-"
     }
