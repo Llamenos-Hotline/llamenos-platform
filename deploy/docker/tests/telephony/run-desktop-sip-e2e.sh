@@ -169,8 +169,10 @@ export TURN_HOST="$GATEWAY" TURN_LISTENING_IP="$GATEWAY" TURN_RELAY_IP="$GATEWAY
 export E2E_CLIENT_NETWORK="$NETWORK"
 export E2E_ROOT="$ROOT"
 export E2E_CLIENT_IMAGE="$PROJECT-app"
-export E2E_REGISTRAR_DOMAIN="$GATEWAY"
-export SIP_TLS_SANS="127.0.0.1,$GATEWAY"
+KAMAILIO_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$E2E_KAMAILIO_CONTAINER")"
+export E2E_REGISTRAR_DOMAIN="$KAMAILIO_IP"
+export SIP_TLS_SANS="127.0.0.1,$KAMAILIO_IP"
+export SIP_EDGE_ADVERTISE="$KAMAILIO_IP:$SIP_TLS_PORT"
 # The app is recreated with the relay's address in the iceServers it issues.
 "${COMPOSE[@]}" up -d --wait --force-recreate app kamailio sip-carrier sip-bridge
 export TURN_MEDIA_PEER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
