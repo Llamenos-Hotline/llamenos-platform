@@ -182,7 +182,7 @@ async function configureKamailioIngressForTest(): Promise<void> {
 
 /** A hub on this Asterisk with its carrier trunk, and one volunteer who takes phone AND in-app calls, on shift. */
 async function provisionOnShiftVolunteer(request: APIRequestContext) {
-  const hotline = uniqueNumber('+1555011')
+  const hotline = uniqueVolunteerNumber('+1555011')
   const hub = await apiPost<{ hub: { id: string } }>(request, '/hubs', { name: `Desktop SIP E2E ${hotline}`, phoneNumber: hotline })
   expect(hub.status, 'the test hotline hub is created').toBe(201)
   const hubId = hub.data.hub.id
