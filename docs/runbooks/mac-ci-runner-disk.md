@@ -28,7 +28,12 @@ directory as `<runner-account>`:
   --name '<runner-name>' \
   --labels 'self-hosted,macOS,ARM64,ios-e2e' \
   --unattended
+mkdir -p _work
 ```
+
+Registration does not create `_work` before its first job. Create the runner's
+standard empty workspace directory now so the existing discovery includes the
+fresh installation; cutover can then move it before any job writes there.
 
 Never commit or paste a real registration token into the repository, an issue,
 or a pull request. Use GitHub's current service setup for the runner account.

@@ -60,6 +60,15 @@ describe('generic Mac CI provisioning contract', () => {
     expect(runbook).toContain('never')
   })
 
+  it('initializes a fresh runner workspace before discovery-dependent commands', () => {
+    const initialize = runbook.indexOf('mkdir -p _work')
+    expect(initialize).toBeGreaterThan(-1)
+    expect(runbook).toContain('before its first job')
+    for (const command of ['runner-health', 'runner-start', 'cutover']) {
+      expect(runbook.indexOf(command)).toBeGreaterThan(initialize)
+    }
+  })
+
   it('keeps the watchdog, runbook, README, and repair brief on multi-host guard reports', () => {
     for (const text of [runbook, watchdog, readme, brief]) {
       expect(text).toContain('WATCHDOG_MAC_HOSTS')
