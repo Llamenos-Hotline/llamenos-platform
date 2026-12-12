@@ -240,13 +240,17 @@ interface ClientRun {
  * disposable container, preventing the host's interfaces from hiding remote
  * candidates behind liblinphone's 32-candidate cap. The host UID traverses the
  * mode-0700 AppImage extraction; libgpg-error is a read-only host dependency of
- * the container's PulseAudio stack, not a modification of the AppImage.
+ * the container's PulseAudio stack, not a modification of the AppImage. Forced
+ * relay also drops direct UDP to the PBX in this disposable network namespace:
+ * a controlling PBX must not nominate its host pair before the relay is valid.
  */
 function startClient(home: string, env: Record<string, string>): ClientRun {
   const network = process.env.E2E_CLIENT_NETWORK ?? ''
   const root = process.env.E2E_ROOT ?? ''
   const image = process.env.E2E_CLIENT_IMAGE ?? 'll-desktop-sip-e2e-app'
+  const isolateRelay = network !== '' && env.SIP_E2E_FORCE_RELAY === '1'
   if (network && !root) throw new Error('E2E_ROOT is required for the containerized installed-AppImage client')
+  if (isolateRelay && !process.env.TURN_MEDIA_PEER_IP) throw new Error('TURN_MEDIA_PEER_IP is required to isolate the relay path')
   const childEnv = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: home,
@@ -257,11 +261,18 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
     ...(process.env.E2E_SIP_RESOURCES_DIR ? { SIP_E2E_RESOURCES_DIR: process.env.E2E_SIP_RESOURCES_DIR } : {}),
     ...(process.env.E2E_SIP_PLUGINS_DIR ? { SIP_E2E_PLUGINS_DIR: process.env.E2E_SIP_PLUGINS_DIR } : {}),
     ...env,
+    ...(isolateRelay
+      ? {
+          E2E_PBX_MEDIA_IP: process.env.TURN_MEDIA_PEER_IP ?? '',
+          E2E_HOST_UID: String(process.getuid()),
+          E2E_HOST_GID: String(process.getgid()),
+        }
+      : {}),
   }
   const args = network
     ? [
         'run', '--rm', '--network', network, '--entrypoint', 'bash',
-        '--user', `${process.getuid()}:${process.getgid()}`,
+        ...(isolateRelay ? ['--cap-add', 'NET_ADMIN', '--user', '0:0'] : ['--user', `${process.getuid()}:${process.getgid()}`]),
         ...Object.entries(childEnv).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
         '-v', `${root}:${root}:ro`,
         '-v', `${home}:${home}:rw`,
@@ -271,7 +282,11 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
           : []),
         '-w', home,
         image,
-        '-c', 'ulimit -c 0; exec "$0"', CLIENT,
+        '-c',
+        isolateRelay
+          ? 'ulimit -c 0; iptables -A OUTPUT -p udp -d "$E2E_PBX_MEDIA_IP" -j DROP && exec setpriv --reuid="$E2E_HOST_UID" --regid="$E2E_HOST_GID" --clear-groups "$0"'
+          : 'ulimit -c 0; exec "$0"',
+        CLIENT,
       ]
     : ['-c', 'ulimit -c 0; exec "$0"', CLIENT]
   console.log(`SIP_E2E_LAUNCH ${JSON.stringify({ network, image, client: CLIENT, libraryPath: CLIENT_LIB, args })}`)

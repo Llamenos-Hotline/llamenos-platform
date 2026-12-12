@@ -166,7 +166,12 @@ export TURN_HOST=172.30.254.10 TURN_LISTENING_IP=172.30.254.10 TURN_RELAY_IP=172
 # many interfaces fills liblinphone's 32-candidate cap before the PBX's address.
 export E2E_CLIENT_NETWORK="$NETWORK"
 export E2E_ROOT="$ROOT"
-export E2E_CLIENT_IMAGE="$PROJECT-app"
+export E2E_CLIENT_IMAGE="$PROJECT-client"
+docker build -t "$E2E_CLIENT_IMAGE" -f - "$ROOT/deploy/docker/tests/telephony" <<EOF
+FROM $PROJECT-app
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends iptables && rm -rf /var/lib/apt/lists/*
+EOF
 "${COMPOSE[@]}" up -d --wait app asterisk kamailio sip-carrier sip-bridge
 export E2E_REGISTRAR_DOMAIN=kamailio
 export SIP_TLS_SANS="127.0.0.1,kamailio"
