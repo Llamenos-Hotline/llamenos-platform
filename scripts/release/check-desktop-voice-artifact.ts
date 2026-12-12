@@ -189,7 +189,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     '  linphone_factory_create_core_3: { args: [FFIType.pointer, FFIType.pointer, FFIType.pointer, FFIType.pointer], returns: FFIType.pointer },',
     "  linphone_core_enable_database: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
     "  linphone_core_enable_lime_x3dh: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
-    "  linphone_core_is_media_filter_supported: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.i32 },",
+    "  linphone_core_is_media_filter_supported: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.u8 },",
     "  linphone_core_unref: { args: [FFIType.pointer], returns: FFIType.void },",
     '})',
     'const c = (s: string) => Buffer.from(`${s}\\0`)',
