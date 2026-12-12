@@ -273,6 +273,8 @@ function checkResources(rep: Report, resDir: string, manifest: Map<string, strin
 }
 
 function linuxPluginDir(root: string, resDir: string, plugins: Map<string, string>): string {
+  // linuxdeploy rewrites RUNPATH to $ORIGIN, so AppImage plugins live in usr/lib;
+  // deb/rpm use the resource-relative directory instead.
   const flat = join(root, 'usr', 'lib')
   return [...plugins.keys()].some((name) => existsSync(join(flat, name)))
     ? flat
