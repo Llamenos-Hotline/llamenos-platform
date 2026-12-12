@@ -236,7 +236,9 @@ interface ClientRun {
  * `home`. Core dumps off: a crash-mode dump would itself hold the password.
  * With E2E_CLIENT_NETWORK the same paths are mounted into a one-interface
  * disposable container, preventing the host's interfaces from hiding remote
- * candidates behind liblinphone's 32-candidate cap.
+ * candidates behind liblinphone's 32-candidate cap. The host UID traverses the
+ * mode-0700 AppImage extraction; libgpg-error is a read-only host dependency of
+ * the container's PulseAudio stack, not a modification of the AppImage.
  */
 function startClient(home: string, env: Record<string, string>): ClientRun {
   const network = process.env.E2E_CLIENT_NETWORK ?? ''
@@ -246,9 +248,13 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
   const args = network
     ? [
         'run', '--rm', '--network', network, '--entrypoint', 'bash',
+        '--user', `${process.getuid()}:${process.getgid()}`,
         '-v', `${root}:${root}:ro`,
         '-v', `${home}:${home}:rw`,
         '-v', `${EVIDENCE_DIR}:${EVIDENCE_DIR}:rw`,
+        ...(existsSync('/usr/lib/x86_64-linux-gnu/libgpg-error.so.0')
+          ? ['-v', '/usr/lib/x86_64-linux-gnu/libgpg-error.so.0:/usr/lib/x86_64-linux-gnu/libgpg-error.so.0:ro']
+          : []),
         '-w', home,
         image,
         '-c', 'ulimit -c 0; exec "$0"', CLIENT,
