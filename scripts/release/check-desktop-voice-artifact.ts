@@ -273,8 +273,15 @@ function checkResources(rep: Report, resDir: string, manifest: Map<string, strin
 }
 
 function linuxPluginDir(root: string, resDir: string, plugins: Map<string, string>): string {
-  // linuxdeploy rewrites RUNPATH to $ORIGIN, so AppImage plugins live in usr/lib;
-  // deb/rpm use the resource-relative directory instead.
+  const nested = join(resDir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins')
+  return [...plugins.keys()].some((name) => existsSync(join(nested, name)))
+    ? nested
+    : join(root, 'usr', 'lib')
+}
+
+function linuxPluginBytesDir(root: string, resDir: string, plugins: Map<string, string>): string {
+  // linuxdeploy may rewrite the nested runtime copy's RUNPATH. The flat copy
+  // retains the staged bytes and sits beside every dependency.
   const flat = join(root, 'usr', 'lib')
   return [...plugins.keys()].some((name) => existsSync(join(flat, name)))
     ? flat
@@ -282,7 +289,7 @@ function linuxPluginDir(root: string, resDir: string, plugins: Map<string, strin
 }
 
 function checkLinuxPlugins(rep: Report, root: string, resDir: string, libDir: string, linked: Map<string, string>, plugins: Map<string, string>): void {
-  const pluginDir = linuxPluginDir(root, resDir, plugins)
+  const pluginDir = linuxPluginBytesDir(root, resDir, plugins)
   checkLibraryBytes(rep, root, pluginDir, plugins, 'plugins')
   const env: NodeJS.ProcessEnv = { ...process.env, LD_LIBRARY_PATH: libDir }
   delete env['LD_PRELOAD']

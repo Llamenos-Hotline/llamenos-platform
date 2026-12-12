@@ -133,6 +133,11 @@ int linphone_core_is_media_filter_supported(void *c, const char *name) { (void)c
     const pluginDir = f.flatPlugin ? join(root, 'usr', 'lib') : join(libDir, 'mediastreamer', 'plugins')
     mkdirSync(pluginDir, { recursive: true })
     writeFileSync(join(pluginDir, 'libmswebrtc.so'), readFileSync(plugin))
+    if (f.flatPlugin) {
+      const runtimeDir = join(libDir, 'mediastreamer', 'plugins')
+      mkdirSync(runtimeDir, { recursive: true })
+      writeFileSync(join(runtimeDir, 'libmswebrtc.so'), readFileSync(plugin))
+    }
   }
   const pluginDigest = createHash('sha256').update(readFileSync(plugin)).digest('hex')
   if (f.pluginManifest) writeFileSync(join(sdk, PLUGIN_MANIFEST), `${f.corruptPluginManifest ? '0'.repeat(64) : pluginDigest}  libmswebrtc.so\n`)
@@ -288,7 +293,7 @@ describe('binary-deps: reads dependency tables from the bytes', () => {
     expect(d.runpath).toEqual([`$ORIGIN/../lib/${PRODUCT}/linphone-sdk/lib`, '$ORIGIN/../lib'])
   })
 
-  test('ELF: the AppImage plugin sits beside its dependencies with the SDK RUNPATH', () => {
+  test('ELF: AppImage checks flat plugin bytes and probes the nested runtime copy', () => {
     const deb = buildDeb({ flatPlugin: true })
     const out = join(scratch, 'elf-plugin')
     sh('dpkg-deb', ['-x', deb, out])

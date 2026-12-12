@@ -21,7 +21,8 @@
       "appimage": {
         "files": {
           "/usr/lib": "vendor/linphone-runtime/linux-x86_64/lib/",
-          "/usr/lib/libmswebrtc.so": "vendor/linphone-runtime/linux-x86_64/appimage/libmswebrtc.so"
+          "/usr/lib/libmswebrtc.so": "vendor/linphone-runtime/linux-x86_64/appimage/libmswebrtc.so",
+          "/usr/lib/Hotline/linphone-sdk/lib/mediastreamer/plugins/libmswebrtc.so": "vendor/linphone-runtime/linux-x86_64/appimage-nested/libmswebrtc.so"
         }
       }
     }

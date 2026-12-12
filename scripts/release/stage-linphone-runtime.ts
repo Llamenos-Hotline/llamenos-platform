@@ -15,7 +15,8 @@
  *                  linphone-sdk/BUNDLED-PLUGINS.txt    (dynamically loaded plugins)
  *                  linphone-sdk/lib/mediastreamer/plugins/* (Windows)
  *                  <dll>…   (Windows: next to the .exe, where the loader looks first)
- *   appimage/    Linux only: libmswebrtc.so for the AppImage's usr/lib directory
+ *   appimage/    Linux only: manifest/dependency copy for AppImage's usr/lib
+ *   appimage-nested/ Linux only: runtime copy for AppImage's resource plugin dir
  *   deb/         Linux only: nested plugins for deb/rpm's linphone-sdk resource dir
  *   lib/         Linux only: the shared libraries. The deb and rpm install them to
  *                /usr/lib/<productName>/linphone-sdk/lib and the AppImage to usr/lib;
@@ -31,9 +32,10 @@
  * library must be named in apps/desktop/linphone-sdk-NOTICES.md:
  * a new library in a future SDK pin fails here until its licence is recorded.
  *
- * The AppImage also gets a usr/lib copy. linuxdeploy rewrites every ELF RUNPATH
- * to $ORIGIN, so the active AppImage plugin must sit beside its dependencies;
- * the nested resource copy remains for deb/rpm.
+ * The AppImage gets a usr/lib copy for byte/dependency checks and a nested copy
+ * for runtime loading. linuxdeploy rewrites every ELF RUNPATH to $ORIGIN, so the
+ * flat copy resolves dependencies while the nested copy keeps unrelated libraries
+ * out of mediastreamer2's plugin scan. deb/rpm use only their nested copy.
  *
  * Windows only: the SDK's DLLs are built against the Visual C++ runtime
  * (MSVCP140.dll, VCRUNTIME140*.dll), which a clean Windows does not have. Those
@@ -231,8 +233,13 @@ function main(): void {
   for (const path of pluginPaths) copyFileSync(realpathSync(path), join(pluginOut, basename(path)))
   if (!windows) {
     const appImageOut = join(out, 'appimage')
+    const appImageNestedOut = join(out, 'appimage-nested')
     mkdirSync(appImageOut, { recursive: true })
-    for (const path of pluginPaths) copyFileSync(realpathSync(path), join(appImageOut, basename(path)))
+    mkdirSync(appImageNestedOut, { recursive: true })
+    for (const path of pluginPaths) {
+      copyFileSync(realpathSync(path), join(appImageOut, basename(path)))
+      copyFileSync(realpathSync(path), join(appImageNestedOut, basename(path)))
+    }
   }
   if (vc.length) {
     const crt = vcRedistCrtDir()
