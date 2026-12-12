@@ -297,6 +297,12 @@ describe('llamenos-fleet-watchdog outcome checks (#1834)', () => {
     expect(r.stubLog).not.toContain('ssh ')
   })
 
+  it('fails closed when WATCHDOG_MAC_HOSTS is explicitly empty', () => {
+    const r = runWatchdog({ macHostsText: '' })
+    expectUnhealthy(r, /WATCHDOG_MAC_HOSTS has no configured hosts/)
+    expect(r.stubLog).not.toContain('ssh ')
+  })
+
   it('merge drought fires: mergeable open PR present, last merge N+1h ago', () => {
     const r = runWatchdog({ prs: [cleanArmed(2442)], mainDate: isoHoursAgo(7.5) })
     expectUnhealthy(r, /merge drought: no merge to main in 7h \(threshold 6h\) while 1 open PR\(s\) are CLEAN\/MERGEABLE/)

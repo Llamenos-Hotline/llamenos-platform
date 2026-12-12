@@ -1324,7 +1324,7 @@ never from a cached label:
 `WATCHDOG_SSH_CONNECT_TIMEOUT` bounds each SSH connection (default 15 seconds)
 and `WATCHDOG_MAC_REPORT_TIMEOUT` bounds the complete per-host report,
 including its directory walks (default 120 seconds). The effective host list
-must be nonempty; whitespace-only configuration is a FAIL. An unreachable host,
+must be nonempty; empty or whitespace-only configuration is a FAIL. An unreachable host,
 timeout, empty report, absent completeness declaration, omitted expected mount,
 or missing, malformed, non-numeric, or incomplete measurement is a FAIL, not a
 pass. Every host is attempted and all failures

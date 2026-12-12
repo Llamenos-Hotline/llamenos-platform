@@ -431,10 +431,12 @@ needs_of() {
 gib_of_mib() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
 
 # The volumes `report` and `reclaim` account for when no job has told us where
-# it writes: the host volume, plus wherever each runner's `_work` and the
-# CoreSimulator device set really are (symlinks followed). Reclaim retains its
-# best-effort discovery. A standalone report must instead name and reject every
-# expected path it cannot resolve, so its consumer never mistakes a partial
+# it writes: the host volume, plus wherever each active runner's `_work` and the
+# CoreSimulator device set really are (symlinks followed). An install without
+# `_work` has never run a job and is skipped, matching mac-ci-work-volume.sh;
+# a present or dangling `_work` makes the installation active. Reclaim retains
+# its best-effort discovery. A standalone report must instead name and reject
+# every active path it cannot resolve, so its consumer never mistakes a partial
 # measurement for a healthy internal-only layout.
 report_invalid_path() {
   log "::error::mac-runner-disk-guard report is incomplete: expected write path $1 is $2"
@@ -457,6 +459,7 @@ ensure_measured_volumes() {
   if [ "$strict" = report ]; then
     for runner in "$HOME"/actions-runner-*; do
       [ -d "$runner" ] || continue
+      [ -e "$runner/_work" ] || [ -L "$runner/_work" ] || continue
       found_runner=1
       paths+=("temp|$runner/_work" "agent|$runner/_diag")
     done
@@ -1469,9 +1472,9 @@ selftest_floor_layout() (
   check_write_paths && gate
 )
 
-# Runs the standalone report's path discovery against a runner installation.
-# `detached` has no _work, `dangling` has a link whose target is gone, and
-# `unstatable` has a directory whose filesystem cannot be resolved.
+# Runs the standalone report's path discovery against runner installations.
+# `inactive` adds configured installs with no _work, `dangling` has a link whose
+# target is gone, and `unstatable` has a directory whose filesystem cannot be resolved.
 selftest_report_path_layout() (
   local root="$1" layout="$2"
   HOME="$root/home"
@@ -1479,12 +1482,20 @@ selftest_report_path_layout() (
   SIM_DEVICES="$HOME/Library/Developer/CoreSimulator/Devices"
   mkdir -p "$VOLUME" "$HOME/actions-runner-ci/_diag" "$SIM_DEVICES"
   case "$layout" in
-    internal) mkdir -p "$HOME/actions-runner-ci/_work" ;;
+    internal | inactive) mkdir -p "$HOME/actions-runner-ci/_work" ;;
     dangling) ln -s "$root/detached-work" "$HOME/actions-runner-ci/_work" ;;
     unstatable) mkdir -p "$HOME/actions-runner-ci/_work" ;;
   esac
+  if [ "$layout" = inactive ]; then
+    mkdir -p "$HOME/actions-runner-ios-3" "$HOME/actions-runner-ios-4"
+    : > "$HOME/actions-runner-ios-3/.runner"
+    : > "$HOME/actions-runner-ios-4/.runner"
+  fi
   mount_point_of() {
     if [ "$layout" = unstatable ] && [ "$1" = "$HOME/actions-runner-ci/_work" ]; then return 0; fi
+    case "$1" in
+      "$HOME"/actions-runner-ios-3/* | "$HOME"/actions-runner-ios-4/*) printf '/fake-stale\n'; return ;;
+    esac
     printf '/fake-host\n'
   }
   ensure_measured_volumes report || exit $?
@@ -1816,7 +1827,7 @@ EOF
 
   log "── selftest: standalone reports fail closed on omitted write volumes ──"
   local report_layout report_out report_rc report_article
-  for report_layout in detached dangling unstatable; do
+  for report_layout in dangling unstatable; do
     report_article=a
     [ "$report_layout" != unstatable ] || report_article=an
     report_rc=0
@@ -1830,6 +1841,16 @@ EOF
       fails=$((fails + 1))
     fi
   done
+  report_rc=0
+  report_out="$(selftest_report_path_layout "$sandbox/report-inactive" inactive 2>&1)" || report_rc=$?
+  if [ "$report_rc" = "0" ] \
+     && [[ "$report_out" == *"VOLUMES=/fake-host"* ]] \
+     && [[ "$report_out" != *"fake-stale"* ]]; then
+    log "  ok    report ignores configured but inactive runner installations"
+  else
+    log "  FAIL  report rejected or measured configured but inactive runner installations (rc=$report_rc): $report_out"
+    fails=$((fails + 1))
+  fi
   report_rc=0
   report_out="$(selftest_report_path_layout "$sandbox/report-internal" internal 2>&1)" || report_rc=$?
   if [ "$report_rc" = "0" ] \

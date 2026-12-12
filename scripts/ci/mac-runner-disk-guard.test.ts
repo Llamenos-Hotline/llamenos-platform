@@ -111,7 +111,7 @@ describe('mac-runner-disk-guard.sh selftest', () => {
     'everything on the internal disk: it is held to the full 12 GiB (#1665), and an idle work volume is not measured',
     'everything on the internal disk with 13 GiB free passes its 12 GiB floor',
     "a consumer is counted once per volume, however many runners' paths land there",
-    'report refuses a detached work volume instead of omitting its measurement',
+    'report ignores configured but inactive runner installations',
     'report refuses a dangling work volume instead of omitting its measurement',
     'report refuses an unstatable work volume instead of omitting its measurement',
     'report accepts a complete internal-only layout',

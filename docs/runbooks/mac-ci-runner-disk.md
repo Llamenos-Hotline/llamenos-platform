@@ -96,9 +96,11 @@ Its `free on … refuse below … warn below … floor is …` lines identify ev
 measured volume, its consumers, refusal floor, and warning band. Each is paired
 with a `disk-guard-expected:` declaration, and the disk section ends with
 `disk-guard-report: complete` only when every expected path and measurement
-resolved. A detached, missing, dangling, or unstatable expected write path makes
-`report` exit nonzero with `disk-guard-report: invalid`. The default warning
-band is the volume's floor plus the guard's configured margin.
+resolved. An installation without `_work` has never run a job and is skipped;
+a present or dangling `_work` makes it active. A missing `_diag`, dangling or
+unstatable `_work`, or other unmeasurable active write path makes `report` exit
+nonzero with `disk-guard-report: invalid`. The default warning band is the
+volume's floor plus the guard's configured margin.
 
 ### Why launchd verification is required
 
@@ -220,8 +222,8 @@ export WATCHDOG_MAC_REPORT_TIMEOUT='120'
 
 `WATCHDOG_MAC_HOSTS` is a whitespace-separated list and defaults to `mac` when
 unset, preserving the single-host default. The effective list must contain at
-least one alias; whitespace-only configuration is unhealthy and performs no SSH
-checks. `WATCHDOG_SSH_CONNECT_TIMEOUT`
+least one alias; empty or whitespace-only configuration is unhealthy and
+performs no SSH checks. `WATCHDOG_SSH_CONNECT_TIMEOUT`
 bounds each SSH connection and defaults to 15 seconds.
 `WATCHDOG_MAC_REPORT_TIMEOUT` bounds the whole per-host report, including its
 CI-owned directory walks, and defaults to 120 seconds.
