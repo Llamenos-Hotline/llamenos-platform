@@ -77,6 +77,17 @@ function annotation(out: string, level: 'error' | 'warning') {
 const reset = () => { for (const f of ['calls.log', 'count']) rmSync(join(dir, f), { force: true }) }
 const attempts = (calls: string) => calls.split('\n').filter((l) => l.startsWith('bun ')).length
 
+function expectFourthAttemptSuccess(r: ReturnType<typeof run>) {
+  expect(r.code).toBe(0)
+  expect(r.calls.trim().split('\n')).toEqual(Array(4).fill('bun install --frozen-lockfile'))
+  const warn = annotation(r.out, 'warning')
+  expect(warn.title).toContain('passed only after 3 failed attempt(s)')
+  expect(warn.message).toContain('attempt 3: STALLED')
+  const attempt4 = r.out.split('\n').find((line) => line.includes('attempt 4/4')) ?? ''
+  expect(attempt4).toContain("3 package(s) in bun's cache")
+  expect(attempt4).toContain('per-job, never restored')
+}
+
 describe('bun-install-bounded.sh', () => {
   test('a healthy install: one attempt, --frozen-lockfile and nothing else, no annotation', () => {
     const r = run('ok')
@@ -97,6 +108,11 @@ describe('bun-install-bounded.sh', () => {
     // Evidence a slow connection and a dead one are told apart by.
     expect(warn.message).toContain('1 package(s) landed in bun')
   })
+
+  test('a fourth attempt resumes the isolated cache after three stalls', () => {
+    const r = run('hang hang hang ok', { BUN_INSTALL_MAX_ATTEMPTS: '4', BUN_INSTALL_ISOLATED_CACHE: '1' })
+    expectFourthAttemptSuccess(r)
+  }, 20_000)
 
   test('every attempt stalling ends in a named failure of this step, not a silent cancel', () => {
     const r = run('hang', { BUN_INSTALL_MAX_ATTEMPTS: '2' })
@@ -185,6 +201,12 @@ describe('bun-install-bounded.sh without a usable GNU timeout (macOS, Windows)',
     expect(r.out).toContain('via the built-in watchdog')
     expect(annotation(r.out, 'warning').message).toContain('STALLED — no completion within 2s')
   })
+
+  test('a fourth attempt resumes the isolated cache after three stalls', () => {
+    const r = run('hang hang hang ok', { BUN_INSTALL_MAX_ATTEMPTS: '4', BUN_INSTALL_ISOLATED_CACHE: '1' })
+    expectFourthAttemptSuccess(r)
+    expect(r.out).toContain('via the built-in watchdog')
+  }, 20_000)
 
   test('every attempt stalling ends in a named failure, and does not wait for a child of bun that outlives it', () => {
     const r = run('hangchild', { BUN_INSTALL_MAX_ATTEMPTS: '2' })

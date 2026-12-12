@@ -38,6 +38,12 @@ const rules = (docs: Doc[]) => [...new Set(checkBunCacheTrust(docs).violations.m
 
 const HOSTED_LINUX = ['.github/workflows/ci.yml', 'repo-tests'] as const // ubuntu-latest, restores the warmed cache
 const MAC = ['.github/workflows/ci.yml', 'ios-build-test'] as const // self-hosted macOS
+const MAC_INSTALL_JOBS = [
+  ['.github/workflows/ci.yml', 'ios-build-test'],
+  ['.github/workflows/ci.yml', 'ios-compile-check'],
+  ['.github/workflows/ios-e2e.yml', 'build'],
+  ['.github/workflows/ios-e2e.yml', 'ui'],
+] as const
 
 describe('the real tree', () => {
   const { violations, stats } = checkBunCacheTrust(real)
@@ -61,6 +67,15 @@ describe('the real tree', () => {
 
   test('no bare `bun install` is left in any workflow or action', () => {
     expect(violations.filter((v) => v.rule === 'R7')).toEqual([])
+  })
+
+  test.each(MAC_INSTALL_JOBS)('%s:%s allows a fourth resumed install attempt into an isolated cache', (file, id) => {
+    const installs = job(real, file, id).steps!.filter((step) => step.uses === './.github/actions/bun-install')
+    expect(installs.length).toBeGreaterThan(0)
+    for (const install of installs) {
+      expect(install.with?.cache).toBe('isolated')
+      expect(install.env?.BUN_INSTALL_MAX_ATTEMPTS).toBe('4')
+    }
   })
 })
 
