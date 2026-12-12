@@ -52,12 +52,12 @@ function run(target: string, pins: string, vendorRoot: string, extra: string[] =
 function windowsPowerShellOnlyPath(): string {
   const bin = join(tmp, 'windows-powershell-only-bin')
   mkdirSync(bin, { recursive: true })
-  for (const command of ['bash', 'git', 'awk', 'cut', 'sha256sum', 'shasum', 'cp', 'mktemp', 'mkdir', 'rm', 'mv', 'curl']) {
+  for (const command of ['bash', 'cat', 'git', 'awk', 'cut', 'sha256sum', 'shasum', 'cp', 'mktemp', 'mkdir', 'rm', 'mv', 'curl']) {
     const executable = Bun.which(command)
     if (executable) symlinkSync(executable, join(bin, command))
   }
   writeFileSync(join(bin, 'tar'), '#!/usr/bin/env bash\nexit 1\n')
-  writeFileSync(join(bin, 'powershell.exe'), `#!/usr/bin/env bash\nset -euo pipefail\nargs=("$@")\ncount=$#\nartifact="\${args[count-2]}"\ndest="\${args[count-1]}"\nexec ${Bun.which('unzip')} -q "$artifact" -d "$dest"\n`)
+  writeFileSync(join(bin, 'powershell.exe'), `#!/usr/bin/env bash\nset -euo pipefail\nwhile (( $# )); do\n  case "$1" in\n    -LiteralPath) artifact="$2"; shift 2 ;;\n    -DestinationPath) dest="$2"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\nexec ${Bun.which('unzip')} -q "$artifact" -d "$dest"\n`)
   chmodSync(join(bin, 'tar'), 0o755)
   chmodSync(join(bin, 'powershell.exe'), 0o755)
   return bin
