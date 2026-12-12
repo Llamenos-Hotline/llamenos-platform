@@ -15,6 +15,7 @@
  *                  linphone-sdk/BUNDLED-PLUGINS.txt    (dynamically loaded plugins)
  *                  linphone-sdk/lib/mediastreamer/plugins/*
  *                  <dll>…   (Windows: next to the .exe, where the loader looks first)
+ *   appimage/    Linux only: libmswebrtc.so for the AppImage's usr/lib directory
  *   lib/         Linux only: the shared libraries. The deb and rpm install them to
  *                /usr/lib/<productName>/linphone-sdk/lib and the AppImage to usr/lib;
  *                apps/desktop/build.rs gives the binary a RUNPATH covering both.
@@ -28,6 +29,10 @@
  * testers, tools, import libraries and unrelated plugins stay out. Every staged
  * library must be named in apps/desktop/linphone-sdk-NOTICES.md:
  * a new library in a future SDK pin fails here until its licence is recorded.
+ *
+ * The AppImage also gets a usr/lib copy. linuxdeploy rewrites every ELF RUNPATH
+ * to $ORIGIN, so the active AppImage plugin must sit beside its dependencies;
+ * the nested resource copy remains for deb/rpm.
  *
  * Windows only: the SDK's DLLs are built against the Visual C++ runtime
  * (MSVCP140.dll, VCRUNTIME140*.dll), which a clean Windows does not have. Those
@@ -63,9 +68,6 @@ const PLUGINS: Record<BundledTarget, string[]> = {
   'linux-x86_64': ['libmswebrtc.so'],
   'windows-x86_64': ['libmswebrtc.dll', 'libmswasapi.dll'],
 }
-
-/** deb/rpm keep static libraries two levels up; an AppImage keeps them five up. */
-export const PLUGIN_RUNPATH = '$ORIGIN/../..:$ORIGIN/../../../../..'
 
 /** The Visual C++ runtime: never on a clean Windows, so deployed app-locally. */
 export const VC_RUNTIME = /^(msvcp140(_\d+|_atomic_wait|_codecvt_ids)?|vcruntime140(_\d+)?|concrt140)\.dll$/i
@@ -225,11 +227,9 @@ function main(): void {
   mkdirSync(pluginOut, { recursive: true })
   for (const path of pluginPaths) copyFileSync(realpathSync(path), join(pluginOut, basename(path)))
   if (!windows) {
-    for (const name of PLUGINS[target]) {
-      const path = join(pluginOut, name)
-      const r = spawnSync('patchelf', ['--set-rpath', PLUGIN_RUNPATH, path], { encoding: 'utf8' })
-      if (r.error || r.status !== 0) die(`patchelf could not set ${name}'s RUNPATH for deb/rpm and AppImage: ${r.error?.message ?? r.stderr}`)
-    }
+    const appImageOut = join(out, 'appimage')
+    mkdirSync(appImageOut, { recursive: true })
+    for (const path of pluginPaths) copyFileSync(realpathSync(path), join(appImageOut, basename(path)))
   }
   if (vc.length) {
     const crt = vcRedistCrtDir()

@@ -18,7 +18,8 @@
       },
       "appimage": {
         "files": {
-          "/usr/lib": "vendor/linphone-runtime/linux-x86_64/lib/"
+          "/usr/lib": "vendor/linphone-runtime/linux-x86_64/lib/",
+          "/usr/lib/libmswebrtc.so": "vendor/linphone-runtime/linux-x86_64/appimage/libmswebrtc.so"
         }
       }
     }

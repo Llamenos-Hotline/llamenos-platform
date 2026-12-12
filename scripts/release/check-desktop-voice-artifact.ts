@@ -272,8 +272,15 @@ function checkResources(rep: Report, resDir: string, manifest: Map<string, strin
   }
 }
 
+function linuxPluginDir(root: string, resDir: string, plugins: Map<string, string>): string {
+  const flat = join(root, 'usr', 'lib')
+  return [...plugins.keys()].some((name) => existsSync(join(flat, name)))
+    ? flat
+    : join(resDir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins')
+}
+
 function checkLinuxPlugins(rep: Report, root: string, resDir: string, libDir: string, linked: Map<string, string>, plugins: Map<string, string>): void {
-  const pluginDir = join(resDir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins')
+  const pluginDir = linuxPluginDir(root, resDir, plugins)
   checkLibraryBytes(rep, root, pluginDir, plugins, 'plugins')
   const env: NodeJS.ProcessEnv = { ...process.env, LD_LIBRARY_PATH: libDir }
   delete env['LD_PRELOAD']
@@ -340,7 +347,7 @@ function checkLinux(rep: Report, root: string, version: string): void {
   if (plugins) checkLinuxPlugins(rep, root, resDir, libDir, manifest ?? new Map(), plugins)
   if (manifest && plugins) {
     checkResources(rep, resDir, manifest, plugins)
-    const filter = probeMediaFilter(lib, libDir, join(resDir, 'linphone-sdk', 'share'), join(resDir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins'))
+    const filter = probeMediaFilter(lib, libDir, join(resDir, 'linphone-sdk', 'share'), linuxPluginDir(root, resDir, plugins))
     rep.check(filter.supported, 'MSWebRTCAEC is registered by the bundled libmswebrtc plugin', `bundled libmswebrtc did not register MSWebRTCAEC: ${filter.error ?? 'filter unsupported'}`)
   }
 

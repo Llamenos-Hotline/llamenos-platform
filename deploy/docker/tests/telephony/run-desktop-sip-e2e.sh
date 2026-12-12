@@ -129,7 +129,7 @@ chmod +x "$EVIDENCE_DIR/appimage/client.AppImage"
 APPIMAGE_ROOT="$EVIDENCE_DIR/appimage/squashfs-root"
 [[ ! -e /opt/linphone-sdk ]] || { echo "/opt/linphone-sdk must be absent for the installed-artifact test" >&2; exit 1; }
 export E2E_SIP_RESOURCES_DIR="$APPIMAGE_ROOT/usr/lib/Hotline/linphone-sdk/share"
-export E2E_SIP_PLUGINS_DIR="$APPIMAGE_ROOT/usr/lib/Hotline/linphone-sdk/lib/mediastreamer/plugins"
+export E2E_SIP_PLUGINS_DIR="$APPIMAGE_ROOT/usr/lib"
 [[ -d "$E2E_SIP_RESOURCES_DIR/belr/grammars" && -f "$E2E_SIP_PLUGINS_DIR/libmswebrtc.so" ]]
 
 # Only the control harness is development-linked. Every liblinphone/

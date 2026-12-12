@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, PRODUCT } from './check-desktop-voice-artifact'
-import { MANIFEST, parseManifest, PLUGIN_MANIFEST, PLUGIN_RUNPATH } from './stage-linphone-runtime'
+import { MANIFEST, parseManifest, PLUGIN_MANIFEST } from './stage-linphone-runtime'
 
 const VERSION = '5.5.39'
 let scratch: string
@@ -46,6 +46,8 @@ interface Fixture {
   corruptManifest: boolean
   /** Ship the dynamically loaded WebRTC AEC plugin and its manifest. */
   plugin: boolean
+  /** AppImage layout: beside the static libraries in usr/lib. */
+  flatPlugin: boolean
   pluginManifest: boolean
   noticesNamesPlugin: boolean
   corruptPluginManifest: boolean
@@ -65,6 +67,7 @@ const GOOD: Fixture = {
   agplText: 'GNU AFFERO GENERAL PUBLIC LICENSE\n',
   corruptManifest: false,
   plugin: true,
+  flatPlugin: false,
   pluginManifest: true,
   noticesNamesPlugin: true,
   corruptPluginManifest: false,
@@ -125,9 +128,9 @@ int linphone_core_is_media_filter_supported(void *c, const char *name) { (void)c
     sh('cc', ['-shared', '-fPIC', '-Wl,-soname,libnot-shipped.so', '-o', join(build, 'libnot-shipped.so'), join(build, 'missing.c')])
     pluginDeps.push('-l:libnot-shipped.so')
   }
-  sh('cc', ['-shared', '-fPIC', '-o', plugin, join(build, 'plugin.c'), ...pluginDeps, '-Wl,--no-as-needed', `-Wl,-rpath,${PLUGIN_RUNPATH}`])
+  sh('cc', ['-shared', '-fPIC', '-o', plugin, join(build, 'plugin.c'), ...pluginDeps, '-Wl,--no-as-needed', '-Wl,-rpath,$ORIGIN'])
   if (f.plugin) {
-    const pluginDir = join(libDir, 'mediastreamer', 'plugins')
+    const pluginDir = f.flatPlugin ? join(root, 'usr', 'lib') : join(libDir, 'mediastreamer', 'plugins')
     mkdirSync(pluginDir, { recursive: true })
     writeFileSync(join(pluginDir, 'libmswebrtc.so'), readFileSync(plugin))
   }
@@ -285,12 +288,15 @@ describe('binary-deps: reads dependency tables from the bytes', () => {
     expect(d.runpath).toEqual([`$ORIGIN/../lib/${PRODUCT}/linphone-sdk/lib`, '$ORIGIN/../lib'])
   })
 
-  test('ELF: plugin RUNPATH covers deb/rpm and AppImage library layouts', () => {
-    const deb = buildDeb()
+  test('ELF: the AppImage plugin sits beside its dependencies with the SDK RUNPATH', () => {
+    const deb = buildDeb({ flatPlugin: true })
     const out = join(scratch, 'elf-plugin')
     sh('dpkg-deb', ['-x', deb, out])
-    const plugin = join(out, 'usr', 'lib', PRODUCT, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins', 'libmswebrtc.so')
-    expect(parseElf(readFileSync(plugin)).runpath).toEqual(PLUGIN_RUNPATH.split(':'))
+    const plugin = join(out, 'usr', 'lib', 'libmswebrtc.so')
+    expect(parseElf(readFileSync(plugin)).runpath).toEqual(['$ORIGIN'])
+    const judged = checkInstaller(deb, VERSION)
+    expect(judged.ok).toBe(true)
+    expect(judged.lines.join('\n')).toContain('usr/lib/libmswebrtc.so')
   })
 
   test('ELF: refuses a truncated file instead of reporting no dependencies', () => {

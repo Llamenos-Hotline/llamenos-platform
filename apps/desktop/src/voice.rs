@@ -551,9 +551,17 @@ mod with_core {
     }
 
     fn select_plugins_dir(
-        bundled: std::path::PathBuf,
+        resource_dir: std::path::PathBuf,
         development: &'static str,
     ) -> Result<std::path::PathBuf, String> {
+        #[cfg(target_os = "linux")]
+        if let Some(app_image_lib) = resource_dir
+            .parent()
+            .filter(|dir| dir.join("libmswebrtc.so").is_file())
+        {
+            return Ok(app_image_lib.to_path_buf());
+        }
+        let bundled = resource_dir.join("linphone-sdk/lib/mediastreamer/plugins");
         if bundled.is_dir() {
             return Ok(bundled);
         }
@@ -570,10 +578,7 @@ mod with_core {
 
     fn plugins_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         select_plugins_dir(
-            app.path()
-                .resource_dir()
-                .map_err(|e| e.to_string())?
-                .join("linphone-sdk/lib/mediastreamer/plugins"),
+            app.path().resource_dir().map_err(|e| e.to_string())?,
             llamenos_voice::VENDORED_SDK_PLUGINS,
         )
     }
@@ -826,12 +831,28 @@ mod with_core {
             let bundled = root.join("linphone-sdk/lib/mediastreamer/plugins");
             std::fs::create_dir_all(&bundled).unwrap();
             assert_eq!(
-                select_plugins_dir(
-                    bundled.clone(),
-                    "/opt/linphone-sdk/lib/mediastreamer/plugins"
-                )
-                .unwrap(),
+                select_plugins_dir(root.clone(), "/opt/linphone-sdk/lib/mediastreamer/plugins")
+                    .unwrap(),
                 bundled
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn an_app_image_uses_the_flat_plugin_beside_its_dependencies() {
+            let root = std::env::temp_dir().join(format!(
+                "llamenos-app-image-plugin-dir-test-{}",
+                std::process::id()
+            ));
+            let resource = root.join("usr/lib/Hotline");
+            std::fs::create_dir_all(resource.join("linphone-sdk/lib/mediastreamer/plugins"))
+                .unwrap();
+            std::fs::write(root.join("usr/lib/libmswebrtc.so"), b"plugin").unwrap();
+            assert_eq!(
+                select_plugins_dir(resource, "/opt/linphone-sdk/lib/mediastreamer/plugins")
+                    .unwrap(),
+                root.join("usr/lib")
             );
             std::fs::remove_dir_all(root).unwrap();
         }
