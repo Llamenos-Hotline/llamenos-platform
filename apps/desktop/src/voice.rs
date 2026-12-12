@@ -550,6 +550,34 @@ mod with_core {
         }
     }
 
+    fn select_plugins_dir(
+        bundled: std::path::PathBuf,
+        development: &'static str,
+    ) -> Result<std::path::PathBuf, String> {
+        if bundled.is_dir() {
+            return Ok(bundled);
+        }
+        #[cfg(debug_assertions)]
+        {
+            Ok(std::path::PathBuf::from(development))
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = development;
+            Err("this build does not bundle mediastreamer2's plugins".into())
+        }
+    }
+
+    fn plugins_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+        select_plugins_dir(
+            app.path()
+                .resource_dir()
+                .map_err(|e| e.to_string())?
+                .join("linphone-sdk/lib/mediastreamer/plugins"),
+            llamenos_voice::VENDORED_SDK_PLUGINS,
+        )
+    }
+
     /// The core, started on first use. Its event sink forwards to the webview
     /// and feeds the lifecycle policy.
     fn ensure_core(app: &AppHandle, s: &mut VoiceShell) -> Result<VoiceHandle, String> {
@@ -565,6 +593,7 @@ mod with_core {
         let core = VoiceCore::start(VoiceConfig::new(
             state_dir,
             resources_dir(app)?,
+            plugins_dir(app)?,
             std::sync::Arc::new(move |ev| on_voice_event(&sink_app, ev)),
         ))
         .map_err(|e| e.to_string())?;
@@ -785,6 +814,41 @@ mod with_core {
         handle(&app)?.post(VoiceCommand::SelectAudioDevice { kind, id });
         Ok(())
     }
+
+    #[cfg(test)]
+    mod plugin_dir_tests {
+        use super::*;
+
+        #[test]
+        fn an_installed_plugin_directory_wins_over_the_development_sdk() {
+            let root = std::env::temp_dir()
+                .join(format!("llamenos-plugin-dir-test-{}", std::process::id()));
+            let bundled = root.join("linphone-sdk/lib/mediastreamer/plugins");
+            std::fs::create_dir_all(&bundled).unwrap();
+            assert_eq!(
+                select_plugins_dir(
+                    bundled.clone(),
+                    "/opt/linphone-sdk/lib/mediastreamer/plugins"
+                )
+                .unwrap(),
+                bundled
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[cfg(debug_assertions)]
+        #[test]
+        fn a_development_build_uses_the_vendored_sdk_plugins() {
+            let missing = std::env::temp_dir().join(format!(
+                "llamenos-no-installed-plugins-{}",
+                std::process::id()
+            ));
+            assert_eq!(
+                select_plugins_dir(missing, "/vendored/lib/mediastreamer/plugins").unwrap(),
+                std::path::PathBuf::from("/vendored/lib/mediastreamer/plugins")
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -823,11 +887,9 @@ mod tests {
         );
         let requests = server.requests.lock().unwrap();
         assert!(requests[0].starts_with("GET /api/telephony/sip-token "));
-        assert!(
-            requests[0]
-                .to_lowercase()
-                .contains("authorization: bearer tok")
-        );
+        assert!(requests[0]
+            .to_lowercase()
+            .contains("authorization: bearer tok"));
     }
 
     #[test]

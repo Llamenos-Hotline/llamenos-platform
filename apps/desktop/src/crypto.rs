@@ -3900,6 +3900,7 @@ mod session_teardown_tests {
         let core = llamenos_voice::VoiceCore::start(llamenos_voice::VoiceConfig::new(
             dir.join("voice-state"),
             std::path::PathBuf::from(llamenos_voice::VENDORED_SDK_SHARE),
+            std::path::PathBuf::from(llamenos_voice::VENDORED_SDK_PLUGINS),
             std::sync::Arc::new(|_| {}),
         ))
         .unwrap();

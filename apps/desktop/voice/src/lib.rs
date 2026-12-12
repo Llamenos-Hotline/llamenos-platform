@@ -38,6 +38,10 @@ pub use crate::stats::AudioStats;
 #[cfg(feature = "linphone")]
 pub const VENDORED_SDK_SHARE: &str = env!("LLAMENOS_VOICE_SDK_SHARE");
 
+/// The vendored SDK's dynamically loaded mediastreamer2 plugins.
+#[cfg(feature = "linphone")]
+pub const VENDORED_SDK_PLUGINS: &str = env!("LLAMENOS_VOICE_SDK_PLUGINS");
+
 /// Why the stack could not do what it was asked. Never carries a credential.
 #[derive(Debug)]
 pub enum VoiceError {

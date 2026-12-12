@@ -6,8 +6,10 @@
  *   Asterisk ──INVITE sip:vol_<pubkey16> over TLS via Kamailio──▶ llamenos-voice
  *   llamenos-voice ──DTLS-SRTP, ICE forced onto the TURN relay──▶ coturn ──▶ Asterisk
  *
- * The client is apps/desktop/voice/examples/sip_e2e — the SAME VoiceCore the
- * desktop shell drives, with file-backed audio instead of a sound card. What is
+ * The control harness is apps/desktop/voice/examples/sip_e2e — the SAME
+ * VoiceCore the desktop shell drives, with file-backed audio instead of a sound
+ * card. Its liblinphone/mediastreamer2 libraries, resources and plugins are the
+ * installed AppImage's own files, with /opt/linphone-sdk absent. What is
  * asserted, and where it is measured:
  *
  *   - audio the CLIENT sent reached the caller: a tone the client plays is
@@ -19,6 +21,8 @@
  *     relay's allocation address;
  *   - the media was DTLS-SRTP: Asterisk's own SIP trace has the SAVPF profile
  *     and a real fingerprint on both sides of the in-app leg;
+ *   - the installed libmswebrtc loaded and MSWebRTCAEC appeared in the media
+ *     graph, through an e2e-only logger that cannot emit SIP messages;
  *   - the credential never touched disk: a client that registers and then
  *     abort()s — no shutdown, no destructors — leaves no file anywhere under its
  *     HOME containing the SIP password or the TURN credential.
@@ -27,7 +31,7 @@
  * correctly is not evidence (the three #1188 defects all looked like that).
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -242,6 +246,8 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
       XDG_CONFIG_HOME: join(home, '.config'),
       LD_LIBRARY_PATH: CLIENT_LIB,
       SIP_E2E_STATE_DIR: join(home, 'voice-state'),
+      ...(process.env.E2E_SIP_RESOURCES_DIR ? { SIP_E2E_RESOURCES_DIR: process.env.E2E_SIP_RESOURCES_DIR } : {}),
+      ...(process.env.E2E_SIP_PLUGINS_DIR ? { SIP_E2E_PLUGINS_DIR: process.env.E2E_SIP_PLUGINS_DIR } : {}),
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -282,6 +288,14 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
       })
     },
   }
+}
+
+function expectWebRtcAudioGraph(run: ClientRun, sipPassword: string): void {
+  const media = run.lines.filter((line) => line.startsWith('SIP_E2E_MEDIA_LOG'))
+  expect(media.some((line) => line.includes('Loading plugin') && line.includes('libmswebrtc')), 'the installed libmswebrtc is dynamically loaded').toBe(true)
+  expect(media.some((line) => line.includes('libmswebrtc') && line.includes('plugin loaded')), 'libmswebrtc reports that it loaded').toBe(true)
+  expect(media.some((line) => line.includes('MSWebRTCAEC')), 'MSWebRTCAEC is selected in the running audio graph').toBe(true)
+  expect(run.lines.join('\n'), 'selective media logging never exposes the SIP password').not.toContain(sipPassword)
 }
 
 function filesUnder(dir: string): string[] {
@@ -350,6 +364,9 @@ function rtpViaRelay(since: string): { got: number; sent: number } {
 
 test.beforeAll(async () => {
   expect(CLIENT, 'E2E_SIP_CLIENT names the built sip_e2e binary (run-desktop-sip-e2e.sh)').not.toBe('')
+  expect(process.env.E2E_SIP_RESOURCES_DIR, 'the installed AppImage resources are selected').toBeTruthy()
+  expect(process.env.E2E_SIP_PLUGINS_DIR, 'the installed AppImage plugins are selected').toBeTruthy()
+  expect(existsSync('/opt/linphone-sdk'), 'the SDK compiled-in build path is absent').toBe(false)
   expect(TURN_RELAY_IP, 'TURN_RELAY_IP names the relay address (run-desktop-sip-e2e.sh)').not.toBe('')
   pbxCli('pjsip set logger on')
   pbxCli('rtp set debug on')
@@ -373,7 +390,7 @@ test('a client that registers and then dies uncleanly leaves the credential on n
   }
 })
 
-test('the desktop media path carries audio both ways through the TURN relay, DTLS-SRTP end to end (echo call)', async ({ request }) => {
+test('the installed AppImage media path carries audio both ways through the TURN relay, DTLS-SRTP end to end (echo call)', async ({ request }) => {
   // The plan's Tier 2 shape (Task 5): the client calls the PBX's echo target,
   // so everything it sends must come back — its OWN recording then proves
   // the path in both directions, with nothing on the far side but Asterisk.
@@ -398,6 +415,7 @@ test('the desktop media path carries audio both ways through the TURN relay, DTL
     await run.waitFor('SIP_E2E_REGISTERED', 60_000)
     await run.waitFor('SIP_E2E_ACTIVE', 60_000)
     expect(await run.exited, `the client measured RTP both ways and exited cleanly:\n${run.lines.join('\n')}`).toBe(0)
+    expectWebRtcAudioGraph(run, sip.password)
 
     // (1) The client's own counters, and the ICE pair the media used.
     const stats = run.lines.find((l) => l.startsWith('SIP_E2E_STATS')) ?? ''
@@ -438,7 +456,7 @@ test('the desktop media path carries audio both ways through the TURN relay, DTL
   }
 })
 
-test('the desktop client answers a real inbound call with two-way audio through the TURN relay', async ({ request }) => {
+test('the installed AppImage client answers a real inbound call with two-way audio through the TURN relay', async ({ request }) => {
   const { hotline, volunteer } = await provisionOnShiftVolunteer(request)
   const { path, sip } = await issueCredential(request, volunteer.seedHex, 'answer')
   const aor = sip.username

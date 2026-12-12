@@ -29,9 +29,12 @@
  *   4. resources — liblinphone aborts at core creation without its belr
  *      grammars, so `<resource dir>/linphone-sdk/share/belr/grammars` must be there;
  *   5. the bundled set — every library in `linphone-sdk/BUNDLED-LIBRARIES.txt`
- *      (written by stage-linphone-runtime.ts from the pinned SDK) is in the
- *      installer with exactly those bytes, and is one the loader actually uses;
- *   6. notices — `linphone-sdk/NOTICES.md` names every bundled library file, and
+ *      is in the installer with exactly those bytes and is in the static import
+ *      closure. `BUNDLED-PLUGINS.txt` separately covers dlopen'ed plugins and
+ *      their own dependencies; they are deliberately not required by the exe;
+ *   6. dynamic filters — a fresh core loads the installed plugin directory and
+ *      registers MSWebRTCAEC, plus MSWASAPIRead/Write on Windows;
+ *   7. notices — `linphone-sdk/NOTICES.md` names every bundled library file, and
  *      the AGPL, GPL and LGPL texts are present.
  *
  * Every bundled library is listed (`LIB` lines) by the path it has INSIDE the
@@ -44,7 +47,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { dependencyNames, readBinaryDeps } from './binary-deps'
-import { MANIFEST, parseManifest, pinnedVersion, VC_RUNTIME } from './stage-linphone-runtime'
+import { MANIFEST, parseManifest, pinnedVersion, PLUGIN_MANIFEST, VC_RUNTIME } from './stage-linphone-runtime'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const CONF = JSON.parse(readFileSync(join(ROOT, 'apps', 'desktop', 'tauri.conf.json'), 'utf8')) as { productName: string }
@@ -169,17 +172,78 @@ export function probeVersion(lib: string, searchDir: string): { version?: string
   return { error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
 }
 
+/** Create a core in a fresh process and prove the dynamic WebRTC plugin registered its AEC filter. */
+export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: string, pluginsDir: string): { supported: boolean; wasapiSupported: boolean; error?: string } {
+  const scratch = mkdtempSync(join(tmpdir(), 'voice-filter-probe-'))
+  const probe = join(scratch, 'probe.ts')
+  const state = join(scratch, 'state')
+  mkdirSync(state)
+  writeFileSync(probe, [
+    "import { dlopen, FFIType } from 'bun:ffi'",
+    'const lib = dlopen(process.argv[2]!, {',
+    '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
+    "  linphone_factory_set_data_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
+    "  linphone_factory_set_config_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
+    "  linphone_factory_set_top_resources_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
+    "  linphone_factory_set_msplugins_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
+    '  linphone_factory_create_core_3: { args: [FFIType.pointer, FFIType.pointer, FFIType.pointer, FFIType.pointer], returns: FFIType.pointer },',
+    "  linphone_core_enable_database: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
+    "  linphone_core_enable_lime_x3dh: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
+    "  linphone_core_is_media_filter_supported: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.i32 },",
+    "  linphone_core_unref: { args: [FFIType.pointer], returns: FFIType.void },",
+    '})',
+    'const c = (s: string) => Buffer.from(`${s}\\0`)',
+    'const factory = lib.symbols.linphone_factory_get()',
+    'lib.symbols.linphone_factory_set_data_dir(factory, c(process.argv[5]!))',
+    'lib.symbols.linphone_factory_set_config_dir(factory, c(process.argv[5]!))',
+    'lib.symbols.linphone_factory_set_top_resources_dir(factory, c(process.argv[3]!))',
+    'lib.symbols.linphone_factory_set_msplugins_dir(factory, c(process.argv[4]!))',
+    'const core = lib.symbols.linphone_factory_create_core_3(factory, null, null, null)',
+    'if (!core) throw new Error("linphone_factory_create_core_3 returned NULL")',
+    'lib.symbols.linphone_core_enable_database(core, 0)',
+    'lib.symbols.linphone_core_enable_lime_x3dh(core, 0)',
+    'console.log(`SUPPORTED=${lib.symbols.linphone_core_is_media_filter_supported(core, c("MSWebRTCAEC"))}`)',
+    'console.log(`WASAPI_READ=${lib.symbols.linphone_core_is_media_filter_supported(core, c("MSWASAPIRead"))}`)',
+    'console.log(`WASAPI_WRITE=${lib.symbols.linphone_core_is_media_filter_supported(core, c("MSWASAPIWrite"))}`)',
+    'lib.symbols.linphone_core_unref(core)',
+    'lib.close()',
+  ].join('\n'))
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  delete env['LD_LIBRARY_PATH']
+  delete env['LD_PRELOAD']
+  if (process.platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
+  const r = run(process.execPath, [probe, lib, resourcesDir, pluginsDir, state], { cwd: searchDir, env })
+  rmSync(scratch, { recursive: true, force: true })
+  const m = /^SUPPORTED=(\d+)$/m.exec(r.stdout)
+  const wasapiRead = /^WASAPI_READ=(\d+)$/m.exec(r.stdout)
+  const wasapiWrite = /^WASAPI_WRITE=(\d+)$/m.exec(r.stdout)
+  if (r.status === 0 && m && wasapiRead && wasapiWrite) return { supported: m[1] !== '0', wasapiSupported: wasapiRead[1] !== '0' && wasapiWrite[1] !== '0' }
+  return { supported: false, wasapiSupported: false, error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
+}
+
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
 /** BUNDLED-LIBRARIES.txt from the installer's resource dir. Missing or empty fails. */
-function readManifest(rep: Report, resDir: string): Map<string, string> | undefined {
-  const p = join(resDir, 'linphone-sdk', MANIFEST)
-  if (!existsSync(p)) { rep.fail(`no linphone-sdk/${MANIFEST} under the resource dir ${resDir}`); return undefined }
+function readManifestFile(rep: Report, resDir: string, file: string): Map<string, string> | undefined {
+  const p = join(resDir, 'linphone-sdk', file)
+  if (!existsSync(p)) { rep.fail(`no linphone-sdk/${file} under the resource dir ${resDir}`); return undefined }
   try { return parseManifest(readFileSync(p, 'utf8')) } catch (e) { rep.fail((e as Error).message); return undefined }
 }
 
+function readManifest(rep: Report, resDir: string): Map<string, string> | undefined {
+  return readManifestFile(rep, resDir, MANIFEST)
+}
+
+function readPluginManifest(rep: Report, resDir: string): Map<string, string> | undefined {
+  return readManifestFile(rep, resDir, PLUGIN_MANIFEST)
+}
+
 /** Every manifest library is in `libDir` with the bytes staging recorded; each one found is listed by its path in the installer. */
-function checkLibraryBytes(rep: Report, root: string, libDir: string, manifest: Map<string, string>): void {
+function checkLibraryBytes(rep: Report, root: string, libDir: string, manifest: Map<string, string>, kind = 'libraries'): void {
+  if (!existsSync(libDir)) {
+    rep.fail(`bundled ${kind} wrong in ${libDir}: ${[...manifest.keys()].map((name) => `${name} (missing)`).join(', ')}`)
+    return
+  }
   const here = new Map(readdirSync(libDir).map((f) => [f.toLowerCase(), f]))
   const bad: string[] = []
   for (const [name, digest] of manifest) {
@@ -189,22 +253,51 @@ function checkLibraryBytes(rep: Report, root: string, libDir: string, manifest: 
     rep.list(`${relative(root, join(libDir, f)).split('\\').join('/')}  sha256:${actual.slice(0, 16)}`)
     if (actual !== digest) bad.push(`${name} (sha256 differs)`)
   }
-  rep.check(bad.length === 0, `all ${manifest.size} bundled libraries present with the staged bytes`, `bundled libraries wrong in ${libDir}: ${bad.join(', ')}`)
+  rep.check(bad.length === 0, `all ${manifest.size} bundled ${kind} present with the staged bytes`, `bundled ${kind} wrong in ${libDir}: ${bad.join(', ')}`)
 }
 
-function checkResources(rep: Report, resDir: string, manifest: Map<string, string>): void {
+function checkResources(rep: Report, resDir: string, manifest: Map<string, string>, plugins: Map<string, string>): void {
   const sdk = join(resDir, 'linphone-sdk')
   const grammars = join(sdk, 'share', 'belr', 'grammars')
   rep.check(existsSync(join(grammars, 'sip_grammar.belr')), 'belr grammars bundled (linphone-sdk/share/belr/grammars)', `no linphone-sdk/share/belr/grammars/sip_grammar.belr under the resource dir ${resDir} — liblinphone aborts at core creation without it`)
   const notices = join(sdk, 'NOTICES.md')
   if (!existsSync(notices)) { rep.fail('linphone-sdk/NOTICES.md is missing'); return }
   const text = readFileSync(notices, 'utf8')
-  const unnamed = [...manifest.keys()].filter((n) => !text.includes(`\`${n}\``))
-  rep.check(unnamed.length === 0, `NOTICES.md names all ${manifest.size} bundled libraries`, `NOTICES.md does not name: ${unnamed.join(', ')}`)
+  const all = new Map([...manifest, ...plugins])
+  const unnamed = [...all.keys()].filter((n) => !text.includes(`\`${n}\``))
+  rep.check(unnamed.length === 0, `NOTICES.md names all ${all.size} bundled libraries and plugins`, `NOTICES.md does not name: ${unnamed.join(', ')}`)
   for (const [file, head] of [['AGPL-3.0.txt', 'GNU AFFERO GENERAL PUBLIC LICENSE'], ['GPL-3.0.txt', 'GNU GENERAL PUBLIC LICENSE'], ['LGPL-2.1.txt', 'GNU LESSER GENERAL PUBLIC LICENSE']] as const) {
     const p = join(sdk, 'licenses', file)
     rep.check(existsSync(p) && readFileSync(p, 'utf8').trimStart().startsWith(head), `licence text ${file}`, `licenses/${file} missing or not the ${head} text`)
   }
+}
+
+function checkLinuxPlugins(rep: Report, root: string, resDir: string, libDir: string, linked: Map<string, string>, plugins: Map<string, string>): void {
+  const pluginDir = join(resDir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins')
+  checkLibraryBytes(rep, root, pluginDir, plugins, 'plugins')
+  const env: NodeJS.ProcessEnv = { ...process.env, LD_LIBRARY_PATH: libDir }
+  delete env['LD_PRELOAD']
+  const notFound: string[] = []
+  const wrong: string[] = []
+  const missingFiles = [...plugins.keys()].filter((name) => !existsSync(join(pluginDir, name)))
+  for (const name of plugins.keys()) {
+    const path = join(pluginDir, name)
+    if (!existsSync(path)) continue
+    const needed = dependencyNames(readBinaryDeps(path))
+    const ldd = run('ldd', [path], { env })
+    const resolved = new Map<string, string>()
+    for (const line of ldd.stdout.split('\n')) {
+      const m = /^\s*(\S+)\s+=>\s+(.*?)\s+\(0x[0-9a-f]+\)\s*$/.exec(line)
+      if (m) resolved.set(m[1]!, m[2]!)
+      const nf = /^\s*(\S+)\s+=>\s+not found/.exec(line)
+      if (nf) notFound.push(`${name}: ${nf[1]!}`)
+    }
+    for (const dep of needed) {
+      const expected = linked.has(dep) ? join(libDir, dep) : plugins.has(dep) ? join(pluginDir, dep) : undefined
+      if (expected && resolved.get(dep) !== expected) wrong.push(`${name}: ${dep} => ${resolved.get(dep) ?? 'not loaded'}`)
+    }
+  }
+  rep.check(missingFiles.length === 0 && notFound.length === 0 && wrong.length === 0, `${[...plugins.keys()].join(', ')} dependency closure resolves inside the installer`, `dynamic plugin dependencies do not resolve: ${[...missingFiles, ...notFound, ...wrong].join(', ')}`)
 }
 
 function checkLinux(rep: Report, root: string, version: string): void {
@@ -232,16 +325,23 @@ function checkLinux(rep: Report, root: string, version: string): void {
   rep.check(!!lib && inside(root, lib), `ldd: ${linked} => ${lib ? relative(root, resolve(lib)) : '?'} (inside the installer)`, `ldd: ${linked} resolves to ${lib ?? 'nothing'}, not to a file inside the installer`)
   if (!lib || !inside(root, lib)) return
 
-  const manifest = readManifest(rep, join(root, 'usr', 'lib', PRODUCT))
+  const resDir = join(root, 'usr', 'lib', PRODUCT)
+  const manifest = readManifest(rep, resDir)
+  const plugins = readPluginManifest(rep, resDir)
+  const libDir = resolve(dirname(lib))
   if (manifest) {
-    const libDir = resolve(dirname(lib))
     checkLibraryBytes(rep, root, libDir, manifest)
-    // The loader, not a file listing, decides what runs: every bundled library
-    // must be one it resolved, from the installer's copy.
+    // The loader, not a file listing, decides what runs: every statically bundled
+    // library must be one it resolved, from the installer's copy.
     const at = (n: string) => resolved.get(n) && resolve(resolved.get(n)!)
     const wrong = [...manifest.keys()].filter((n) => at(n) !== resolve(libDir, n)).map((n) => `${n} => ${at(n) ?? 'not loaded'}`)
     rep.check(wrong.length === 0, `ldd: all ${manifest.size} bundled libraries load from the installer's copy`, `ldd: bundled libraries not loaded from ${relative(root, libDir)}: ${wrong.join(', ')}`)
-    checkResources(rep, join(root, 'usr', 'lib', PRODUCT), manifest)
+  }
+  if (plugins) checkLinuxPlugins(rep, root, resDir, libDir, manifest ?? new Map(), plugins)
+  if (manifest && plugins) {
+    checkResources(rep, resDir, manifest, plugins)
+    const filter = probeMediaFilter(lib, libDir, join(resDir, 'linphone-sdk', 'share'), join(resDir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins'))
+    rep.check(filter.supported, 'MSWebRTCAEC is registered by the bundled libmswebrtc plugin', `bundled libmswebrtc did not register MSWebRTCAEC: ${filter.error ?? 'filter unsupported'}`)
   }
 
   const probe = probeVersion(lib, dirname(lib))
@@ -253,6 +353,39 @@ function systemDll(name: string): boolean {
   if (/^(api|ext)-ms-win-/i.test(name)) return true
   const sys = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', name)
   return existsSync(sys)
+}
+
+function checkWindowsPlugins(rep: Report, root: string, dir: string, linked: Map<string, string>, plugins: Map<string, string>): void {
+  const pluginDir = join(dir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins')
+  checkLibraryBytes(rep, root, pluginDir, plugins, 'plugins')
+  const app = new Map(existsSync(dir) ? readdirSync(dir).map((f) => [f.toLowerCase(), f]) : [])
+  const bundled = new Map([...linked, ...plugins])
+  const missing: string[] = []
+  const unlisted: string[] = []
+  const vcFromSystem: string[] = []
+  const missingFiles = [...plugins.keys()].filter((name) => !existsSync(join(pluginDir, name)))
+  for (const name of plugins.keys()) {
+    const path = join(pluginDir, name)
+    if (!existsSync(path)) continue
+    const queue = dependencyNames(readBinaryDeps(path))
+    const seen = new Set<string>()
+    while (queue.length) {
+      const dep = queue.shift()!
+      const key = dep.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      const f = app.get(key)
+      if (f) {
+        if (!bundled.has(dep) && ![...bundled.keys()].some((n) => n.toLowerCase() === key)) unlisted.push(`${name}: ${dep}`)
+        queue.push(...dependencyNames(readBinaryDeps(join(dir, f))))
+      } else if (VC_RUNTIME.test(dep)) {
+        vcFromSystem.push(`${name}: ${dep}`)
+      } else if (!systemDll(dep)) {
+        missing.push(`${name}: ${dep}`)
+      }
+    }
+  }
+  rep.check(missingFiles.length === 0 && missing.length === 0 && unlisted.length === 0 && vcFromSystem.length === 0, `${[...plugins.keys()].join(', ')} dependency closure resolves inside the installer`, `dynamic plugin DLL dependencies wrong: ${[...missingFiles, ...missing, ...unlisted, ...vcFromSystem].join(', ')}`)
 }
 
 function checkWindows(rep: Report, root: string, version: string): void {
@@ -291,11 +424,18 @@ function checkWindows(rep: Report, root: string, version: string): void {
   rep.check(vcFromSystem.length === 0, 'Visual C++ runtime is deployed app-locally', `Visual C++ runtime DLLs left to the system (a clean Windows has none): ${vcFromSystem.join(', ')}`)
 
   const manifest = readManifest(rep, dir)
+  const plugins = readPluginManifest(rep, dir)
   if (manifest) {
     checkLibraryBytes(rep, root, dir, manifest)
     const unused = [...manifest.keys()].filter((n) => !loaded.has(n.toLowerCase()))
     rep.check(unused.length === 0, `all ${manifest.size} bundled DLLs are in the .exe's import closure`, `bundled DLLs the .exe never loads: ${unused.join(', ')}`)
-    checkResources(rep, dir, manifest)
+  }
+  if (plugins) checkWindowsPlugins(rep, root, dir, manifest ?? new Map(), plugins)
+  if (manifest && plugins) {
+    checkResources(rep, dir, manifest, plugins)
+    const filter = probeMediaFilter(join(dir, here.get('liblinphone.dll')!), dir, join(dir, 'linphone-sdk', 'share'), join(dir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins'))
+    rep.check(filter.supported, 'MSWebRTCAEC is registered by the bundled libmswebrtc plugin', `bundled libmswebrtc did not register MSWebRTCAEC: ${filter.error ?? 'filter unsupported'}`)
+    rep.check(filter.wasapiSupported, 'MSWASAPIRead/Write are registered by the bundled libmswasapi plugin', `bundled libmswasapi did not register WASAPI capture and playback: ${filter.error ?? 'filter unsupported'}`)
   }
 
   const probe = probeVersion(join(dir, here.get('liblinphone.dll')!), dir)

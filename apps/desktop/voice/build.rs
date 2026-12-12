@@ -16,4 +16,10 @@ fn main() {
         share.display()
     );
     println!("cargo:rustc-env=LLAMENOS_VOICE_SDK_LIB={lib}");
+    println!(
+        "cargo:rustc-env=LLAMENOS_VOICE_SDK_PLUGINS={}",
+        std::path::Path::new(&lib)
+            .join("mediastreamer/plugins")
+            .display()
+    );
 }
