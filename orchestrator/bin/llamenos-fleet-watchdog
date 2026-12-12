@@ -28,8 +28,9 @@
 #        non-draft, base-main PRs that are CLEAN/MERGEABLE with NO
 #        autoMergeRequest while the merge queue is empty. This is the #1826
 #        symptom; a sustained non-zero count here went unreported for hours.
-#     9. iOS runner headroom — every volume in scripts/ci/mac-runner-disk-guard.sh
-#        report on every WATCHDOG_MAC_HOSTS alias, compared with that report's own
+#     9. iOS runner headroom — every volume in the disk guard's report on every
+#        WATCHDOG_MAC_HOSTS alias (scripts/ci/mac-runner-disk-guard.sh report),
+#        compared with that report's own
 #        warning and refusal values. The reviewed script is streamed from REPO over
 #        ssh as `bash -s report`. An unreachable host, timeout, empty report, or
 #        malformed measurement is a FAIL, never a pass: the Mac runners gate every
