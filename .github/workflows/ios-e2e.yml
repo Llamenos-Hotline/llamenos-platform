@@ -470,9 +470,12 @@ jobs:
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
+      # The cold cache has 926 entries and resumes between attempts; four attempts
+      # are bounded at 4 x (120 + 15) = 540 seconds. Other callers keep three.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '4'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
@@ -963,9 +966,12 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
+      # The cold cache has 926 entries and resumes between attempts; four attempts
+      # are bounded at 4 x (120 + 15) = 540 seconds. Other callers keep three.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '4'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
