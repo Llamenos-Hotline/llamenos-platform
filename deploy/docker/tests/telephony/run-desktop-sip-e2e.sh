@@ -161,7 +161,7 @@ docker volume rm -f \
 # address is the one permitted peer; the shipped peer ACL otherwise denies
 # every private range, as it should.
 NETWORK="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
-export TURN_HOST=172.30.254.2 TURN_LISTENING_IP=172.30.254.2 TURN_RELAY_IP=172.30.254.2 TURN_REALM=172.30.254.2
+export TURN_HOST=172.30.254.10 TURN_LISTENING_IP=172.30.254.10 TURN_RELAY_IP=172.30.254.10 TURN_REALM=172.30.254.10
 # The client runs beside Asterisk on this network, not on the host: a host with
 # many interfaces fills liblinphone's 32-candidate cap before the PBX's address.
 export E2E_CLIENT_NETWORK="$NETWORK"

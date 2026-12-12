@@ -44,7 +44,7 @@ services:
     network_mode: !reset []
     networks:
       default:
-        ipv4_address: 172.30.254.2
+        ipv4_address: 172.30.254.10
 
 volumes:
   sip-tls-anchor:
