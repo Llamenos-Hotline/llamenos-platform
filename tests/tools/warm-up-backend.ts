@@ -1,33 +1,28 @@
 /**
- * Pay a fresh test backend's first-dev-route cost once, and leave one hub
- * founded by the test admin behind.
+ * Pay a fresh test backend's first-route cost once, and leave one hub founded
+ * by the test admin behind.
  *
  *   bun tests/tools/warm-up-backend.ts [baseURL]
  *
- * The first dev-route request on a fresh database seeds the default roles and
- * settings, which took 49 s on a CI runner — past the iOS UI suite's 15 s
- * hub-creation timeout, so whichever test class ran first had no hub. The
- * request is `POST /api/test-create-hub`, which founds the hub with the test
- * admin's signed genesis (#3139): it takes the admin's SEED, not a pubkey,
- * because a hub with no signed genesis has no members any client recognises.
- * `apps/ios/scripts/native-backend.sh` runs it before
- * `ensure-test-admin-identity.ts`; the route gives the admin its user chain
- * itself, so that script finds one and leaves it alone.
+ * The first request on a fresh database seeds the default roles and settings,
+ * which took 49 s on a CI runner — past the iOS UI suite's 15 s hub-creation
+ * timeout, so whichever test class ran first had no hub. The tool uses the same
+ * signed founder flow as a real client: it initialises the admin's identity if
+ * needed, signs a genesis for `POST /api/hubs`, then commits the founder
+ * bundle-policy links. No development-only route or reset secret is involved.
  */
-import { ADMIN_SIGNING_SEED } from '../crypto-helpers'
+import { request } from '@playwright/test'
+import { createHubViaApi } from '../api-helpers'
 
 const baseURL = process.argv[2] ?? process.env.TEST_HUB_URL ?? 'http://localhost:3000'
-const secret = process.env.DEV_RESET_SECRET ?? 'test-reset-secret'
-
 const started = Date.now()
-const res = await fetch(`${baseURL}/api/test-create-hub`, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'X-Test-Secret': secret },
-  body: JSON.stringify({ name: 'native-backend-warmup', adminSeed: ADMIN_SIGNING_SEED }),
-  signal: AbortSignal.timeout(300_000),
-})
-if (!res.ok) {
-  console.error(`[warm-up-backend] ${baseURL}: POST /api/test-create-hub answered ${res.status}: ${await res.text()}`)
-  process.exit(1)
+const ctx = await request.newContext({ baseURL, timeout: 300_000 })
+try {
+  const hubId = await createHubViaApi(ctx, 'native-backend-warmup')
+  console.log(`[warm-up-backend] ${baseURL}: warm-up hub ${hubId} created in ${Math.round((Date.now() - started) / 1000)}s`)
+} catch (err) {
+  console.error(`[warm-up-backend] ${baseURL}: ${err instanceof Error ? err.message : String(err)}`)
+  process.exitCode = 1
+} finally {
+  await ctx.dispose()
 }
-console.log(`[warm-up-backend] ${baseURL}: warm-up hub created in ${Math.round((Date.now() - started) / 1000)}s`)
