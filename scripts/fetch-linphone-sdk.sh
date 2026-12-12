@@ -125,7 +125,13 @@ fi
 
 mkdir -p "$tmp/x"
 case "$FORMAT" in
-  zip) unzip -q "$artifact" -d "$tmp/x" ;;
+  zip)
+    if tar -tf "$artifact" >/dev/null 2>&1; then
+      tar -xf "$artifact" -C "$tmp/x"
+    else
+      unzip -q "$artifact" -d "$tmp/x"
+    fi
+    ;;
   tar.gz) tar -xzf "$artifact" -C "$tmp/x" ;;
 esac
 staged="$tmp/x/$INNER"
