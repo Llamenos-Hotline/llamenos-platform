@@ -13,9 +13,10 @@
  *                  linphone-sdk/BUNDLED-LIBRARIES.txt  (sha256 + name of every
  *                    statically linked library: the artifact check's import-closure set)
  *                  linphone-sdk/BUNDLED-PLUGINS.txt    (dynamically loaded plugins)
- *                  linphone-sdk/lib/mediastreamer/plugins/*
+ *                  linphone-sdk/lib/mediastreamer/plugins/* (Windows)
  *                  <dll>…   (Windows: next to the .exe, where the loader looks first)
  *   appimage/    Linux only: libmswebrtc.so for the AppImage's usr/lib directory
+ *   deb/         Linux only: nested plugins for deb/rpm's linphone-sdk resource dir
  *   lib/         Linux only: the shared libraries. The deb and rpm install them to
  *                /usr/lib/<productName>/linphone-sdk/lib and the AppImage to usr/lib;
  *                apps/desktop/build.rs gives the binary a RUNPATH covering both.
@@ -223,7 +224,9 @@ function main(): void {
   const libOut = windows ? join(out, 'resources') : join(out, 'lib')
   mkdirSync(libOut, { recursive: true })
   for (const [name, path] of staticLibs) copyFileSync(realpathSync(path), join(libOut, name))
-  const pluginOut = join(res, 'lib', 'mediastreamer', 'plugins')
+  const pluginOut = windows
+    ? join(res, 'lib', 'mediastreamer', 'plugins')
+    : join(out, 'deb')
   mkdirSync(pluginOut, { recursive: true })
   for (const path of pluginPaths) copyFileSync(realpathSync(path), join(pluginOut, basename(path)))
   if (!windows) {

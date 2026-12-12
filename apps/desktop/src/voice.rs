@@ -554,16 +554,16 @@ mod with_core {
         resource_dir: std::path::PathBuf,
         development: &'static str,
     ) -> Result<std::path::PathBuf, String> {
+        let bundled = resource_dir.join("linphone-sdk/lib/mediastreamer/plugins");
+        if bundled.is_dir() {
+            return Ok(bundled);
+        }
         #[cfg(target_os = "linux")]
         if let Some(app_image_lib) = resource_dir
             .parent()
             .filter(|dir| dir.join("libmswebrtc.so").is_file())
         {
             return Ok(app_image_lib.to_path_buf());
-        }
-        let bundled = resource_dir.join("linphone-sdk/lib/mediastreamer/plugins");
-        if bundled.is_dir() {
-            return Ok(bundled);
         }
         #[cfg(debug_assertions)]
         {
@@ -846,8 +846,7 @@ mod with_core {
                 std::process::id()
             ));
             let resource = root.join("usr/lib/Hotline");
-            std::fs::create_dir_all(resource.join("linphone-sdk/lib/mediastreamer/plugins"))
-                .unwrap();
+            std::fs::create_dir_all(&resource).unwrap();
             std::fs::write(root.join("usr/lib/libmswebrtc.so"), b"plugin").unwrap();
             assert_eq!(
                 select_plugins_dir(resource, "/opt/linphone-sdk/lib/mediastreamer/plugins")
