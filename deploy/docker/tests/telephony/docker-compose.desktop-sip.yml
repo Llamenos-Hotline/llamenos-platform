@@ -9,8 +9,7 @@
 #     (the client verifies the hostname as well as the chain; the runner adds the bridge gateway), and the app
 #     serving that edge's trust anchor (SIP_TLS_CA_FILE) in /sip-token.
 #   * Nothing else published: the client's media reaches Asterisk ONLY through
-#     the TURN relay (coturn, host networking, from the dev file's telephony
-#     profile), which the runner points at this stack's bridge network.
+#     the TURN relay (coturn at a static address on this stack's bridge network).
 #
 # Paths are relative to deploy/docker/ (the first compose file's directory).
 services:
@@ -40,5 +39,18 @@ services:
   sip-bridge:
     ports: !reset []
 
+  coturn:
+    # Direct client/PBX access, not the host gateway (unreachable from a container).
+    network_mode: !reset []
+    networks:
+      default:
+        ipv4_address: 172.30.254.2
+
 volumes:
   sip-tls-anchor:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.254.0/24

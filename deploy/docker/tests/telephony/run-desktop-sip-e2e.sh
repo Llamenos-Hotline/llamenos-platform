@@ -149,9 +149,8 @@ docker volume rm -f \
 # address is chosen from it.
 "${COMPOSE[@]}" up --no-start --build app asterisk kamailio sip-carrier sip-bridge
 
-# The relay listens AND relays on this stack's bridge gateway: an address the
-# host owns, that Asterisk can answer, and that the client gathers a host
-# candidate for. It used to listen on loopback. liblinphone gathers a
+# The relay listens AND relays at a static address on this stack's bridge
+# network: an address Asterisk and the containerized client can reach. It used to listen on loopback. liblinphone gathers a
 # loopback candidate only when the call's remote is itself on loopback. That
 # held for the client-placed echo call (Request-URI @127.0.0.1), but not for
 # the PBX's INVITE (remote media on the bridge). There the allocate response
@@ -162,8 +161,7 @@ docker volume rm -f \
 # address is the one permitted peer; the shipped peer ACL otherwise denies
 # every private range, as it should.
 NETWORK="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
-GATEWAY="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$NETWORK")"
-export TURN_HOST="$GATEWAY" TURN_LISTENING_IP="$GATEWAY" TURN_RELAY_IP="$GATEWAY" TURN_REALM="$GATEWAY"
+export TURN_HOST=172.30.254.2 TURN_LISTENING_IP=172.30.254.2 TURN_RELAY_IP=172.30.254.2 TURN_REALM=172.30.254.2
 # The client runs beside Asterisk on this network, not on the host: a host with
 # many interfaces fills liblinphone's 32-candidate cap before the PBX's address.
 export E2E_CLIENT_NETWORK="$NETWORK"
