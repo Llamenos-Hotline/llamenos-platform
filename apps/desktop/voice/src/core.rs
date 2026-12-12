@@ -517,20 +517,19 @@ unsafe extern "C" fn e2e_media_log(
     let Some(message) = cstr_opt(message) else {
         return;
     };
-    if ["libmswebrtc", "MSWebRTCAEC", "libmswasapi", "MSWASAPI"]
-        .iter()
-        .any(|needle| message.contains(needle))
+    let domain = cstr_opt(domain).unwrap_or_default();
+    if matches!(domain.as_str(), "mediastreamer" | "ortp")
+        || ["libmswebrtc", "MSWebRTCAEC", "libmswasapi", "MSWASAPI"]
+            .iter()
+            .any(|needle| message.contains(needle))
     {
-        println!(
-            "SIP_E2E_MEDIA_LOG domain={} message={message}",
-            cstr_opt(domain).unwrap_or_default()
-        );
+        println!("SIP_E2E_MEDIA_LOG domain={domain} message={message}");
     }
 }
 
 /// Tier 2 needs media-graph evidence, while belle-sip's Message level contains
-/// SIP credentials. Discard the default handler and forward only named media
-/// filter lines from the formatted logging callback.
+/// SIP credentials. Discard the default handler and forward only media-domain
+/// lines and named dynamic filters from the formatted logging callback.
 #[cfg(feature = "e2e")]
 unsafe fn configure_e2e_media_logging(factory: *mut ffi::LinphoneFactory) {
     ffi::linphone_core_set_log_handler(Some(discard_default_log));
