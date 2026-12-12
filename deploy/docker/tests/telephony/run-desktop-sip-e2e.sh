@@ -169,6 +169,7 @@ export TURN_HOST="$GATEWAY" TURN_LISTENING_IP="$GATEWAY" TURN_RELAY_IP="$GATEWAY
 export E2E_CLIENT_NETWORK="$NETWORK"
 export E2E_ROOT="$ROOT"
 export E2E_CLIENT_IMAGE="$PROJECT-app"
+"${COMPOSE[@]}" up -d --wait app asterisk kamailio sip-carrier sip-bridge
 KAMAILIO_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$E2E_KAMAILIO_CONTAINER")"
 export E2E_REGISTRAR_DOMAIN="$KAMAILIO_IP"
 export SIP_TLS_SANS="127.0.0.1,$KAMAILIO_IP"
