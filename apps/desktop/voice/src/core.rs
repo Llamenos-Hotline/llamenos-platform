@@ -85,7 +85,7 @@ impl VoiceConfig {
     }
 
     /// For this crate's tests and the Tier 2 harness: the vendored SDK's own
-    /// `share/` directory, as the build found it.
+    /// `share/` and mediastreamer2 plugin directories, as the build found them.
     pub fn with_vendored_resources(state_dir: PathBuf, on_event: EventSink) -> Self {
         Self::new(
             state_dir,
@@ -549,7 +549,8 @@ unsafe fn configure_e2e_media_logging(factory: *mut ffi::LinphoneFactory) {
 unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, VoiceError> {
     // Log mask FIRST, before anything can log: belle-sip prints whole SIP
     // messages (From/To/Contact — the caller) at Message level and below
-    // (iOS `quietLogMask`). Never raised in any build.
+    // (iOS `quietLogMask`). Never raised in a product build; the e2e feature
+    // replaces this with a selective media-only callback below.
     //
     // The mask parameter is C `unsigned int`, but a bindgen enum newtype holds
     // the C enum's underlying type, which is target-defined: `unsigned int`

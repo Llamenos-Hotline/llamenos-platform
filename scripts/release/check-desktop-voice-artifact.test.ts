@@ -8,7 +8,8 @@
 // fails (or always passes) cannot satisfy this file. The cases are the ways a
 // release can look complete and not be: the binary built without `voice`, the
 // library not bundled, a different library on the loader path, bytes that are not
-// the staged ones, the grammars or the notices missing.
+// the staged ones, a dynamic plugin or its dependency closure missing, AEC not
+// registered, the grammars or the notices missing.
 //
 // Needs cc and dpkg-deb (Linux). Missing tools fail the file rather than skip it.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'

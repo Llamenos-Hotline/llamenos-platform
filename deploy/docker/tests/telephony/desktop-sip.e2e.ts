@@ -390,7 +390,7 @@ test('a client that registers and then dies uncleanly leaves the credential on n
   }
 })
 
-test('the installed AppImage media path carries audio both ways through the TURN relay, DTLS-SRTP end to end (echo call)', async ({ request }) => {
+test('the installed AppImage media path carries audio both ways through the TURN relay, with hop-by-hop DTLS-SRTP (echo call)', async ({ request }) => {
   // The plan's Tier 2 shape (Task 5): the client calls the PBX's echo target,
   // so everything it sends must come back — its OWN recording then proves
   // the path in both directions, with nothing on the far side but Asterisk.
