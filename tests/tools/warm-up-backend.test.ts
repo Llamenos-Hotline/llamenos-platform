@@ -26,6 +26,20 @@ interface CreatedHubBody {
   genesis: HubChainLink
 }
 
+type GenesisBody = HubChainLink['body'] & {
+  members: Array<{ user: string; bundles: string[] }>
+}
+
+type BundlePolicyLink = HubChainLink & {
+  body: HubChainLink['body'] & {
+    type: 'policy'
+    kind: 'bundle'
+    bundle: string
+    permissions: string[]
+    permsHash: string
+  }
+}
+
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status })
 }
@@ -93,7 +107,7 @@ describe('warm-up-backend', () => {
           return json({ head: { seq: link.seq, hash: link.entryHash } }, 201)
         }
         if (method === 'GET' && path === `/api/hubs/${createdHub?.id}/users/${adminPubkey}`) {
-          const genesis = createdHub?.genesis.body as { members: Array<{ user: string; bundles: string[] }> }
+          const genesis = createdHub?.genesis.body as GenesisBody
           const founder = genesis.members.find(member => member.user === adminPubkey)
           return founder
             ? json({ pubkey: adminPubkey, name: 'Test admin', roles: founder.bundles })
@@ -127,13 +141,13 @@ describe('warm-up-backend', () => {
         seq: identityLinks[1].seqNo,
         hash: identityLinks[1].hash,
       })
-      const genesisBody = hub.genesis.body as { members: Array<{ user: string; bundles: string[] }> }
+      const genesisBody = hub.genesis.body as GenesisBody
       expect(genesisBody.members).toEqual([{
         user: adminPubkey,
         bundles: ['role-hub-admin', 'role-volunteer'],
       }])
 
-      const policies = calls.filter(call => call.path.endsWith('/chain')).map(call => (call.body as { link: HubChainLink }).link)
+      const policies = calls.filter(call => call.path.endsWith('/chain')).map(call => (call.body as { link: BundlePolicyLink }).link)
       expect(policies.map(link => ({ ...link.body, permsHash: undefined }))).toEqual([
         {
           type: 'policy',
