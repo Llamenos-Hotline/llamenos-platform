@@ -172,7 +172,7 @@ export E2E_CLIENT_IMAGE="$PROJECT-app"
 export E2E_REGISTRAR_DOMAIN="$GATEWAY"
 export SIP_TLS_SANS="127.0.0.1,$GATEWAY"
 # The app is recreated with the relay's address in the iceServers it issues.
-"${COMPOSE[@]}" up -d --wait app asterisk kamailio sip-carrier sip-bridge
+"${COMPOSE[@]}" up -d --wait --force-recreate app kamailio sip-carrier sip-bridge
 export TURN_MEDIA_PEER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
 echo "relay $TURN_RELAY_IP (listening and relaying) → permitted peer (Asterisk) $TURN_MEDIA_PEER_IP"
 "${COMPOSE[@]}" up -d --wait coturn
