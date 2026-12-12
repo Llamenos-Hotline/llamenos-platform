@@ -295,7 +295,8 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
     parts.forEach(onLine)
   })
   child.stderr.on('data', (chunk: Buffer) => lines.push(...chunk.toString().split('\n').filter(Boolean).map((l) => `stderr: ${l}`)))
-  const exited = new Promise<number | null>((resolve) => child.on('exit', (code, signal) => resolve(signal || (network && code === 134) ? null : code)))
+  // Docker maps the harness's SIGABRT to 134 on some hosts and 139 on others.
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code, signal) => resolve(signal || (network && (code === 134 || code === 139)) ? null : code)))
   return {
     lines,
     exited,
