@@ -3896,10 +3896,11 @@ mod session_teardown_tests {
     #[test]
     fn end_session_tells_a_running_core_to_unregister() {
         let voice = VoiceState::default();
-        let dir = scratch_dir("core");
+        let dir = crate::vault::scratch_dir("core");
         let core = llamenos_voice::VoiceCore::start(llamenos_voice::VoiceConfig::new(
             dir.join("voice-state"),
             std::path::PathBuf::from(llamenos_voice::VENDORED_SDK_SHARE),
+            std::path::PathBuf::from(llamenos_voice::VENDORED_SDK_PLUGINS),
             std::sync::Arc::new(|_| {}),
         ))
         .unwrap();

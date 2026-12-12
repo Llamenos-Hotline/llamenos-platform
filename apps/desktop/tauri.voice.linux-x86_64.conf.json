@@ -7,18 +7,21 @@
       "deb": {
         "depends": ["libasound2", "libpulse0", "libudev1"],
         "files": {
-          "/usr/lib/Hotline/linphone-sdk/lib": "vendor/linphone-runtime/linux-x86_64/lib/"
+          "/usr/lib/Hotline/linphone-sdk/lib": "vendor/linphone-runtime/linux-x86_64/lib/",
+          "/usr/lib/Hotline/linphone-sdk/lib/mediastreamer/plugins": "vendor/linphone-runtime/linux-x86_64/deb/"
         }
       },
       "rpm": {
         "depends": ["alsa-lib", "pulseaudio-libs", "systemd-libs"],
         "files": {
-          "/usr/lib/Hotline/linphone-sdk/lib": "vendor/linphone-runtime/linux-x86_64/lib/"
+          "/usr/lib/Hotline/linphone-sdk/lib": "vendor/linphone-runtime/linux-x86_64/lib/",
+          "/usr/lib/Hotline/linphone-sdk/lib/mediastreamer/plugins": "vendor/linphone-runtime/linux-x86_64/deb/"
         }
       },
       "appimage": {
         "files": {
-          "/usr/lib": "vendor/linphone-runtime/linux-x86_64/lib/"
+          "/usr/lib": "vendor/linphone-runtime/linux-x86_64/lib/",
+          "/usr/lib/libmswebrtc.so": "vendor/linphone-runtime/linux-x86_64/appimage/libmswebrtc.so"
         }
       }
     }

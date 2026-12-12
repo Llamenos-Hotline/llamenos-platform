@@ -11,8 +11,12 @@
  *                  linphone-sdk/share/{belr,sounds,linphone}
  *                  linphone-sdk/NOTICES.md, linphone-sdk/licenses/*
  *                  linphone-sdk/BUNDLED-LIBRARIES.txt  (sha256 + name of every
- *                    bundled library: what the artifact check holds the installer to)
+ *                    statically linked library: the artifact check's import-closure set)
+ *                  linphone-sdk/BUNDLED-PLUGINS.txt    (dynamically loaded plugins)
+ *                  linphone-sdk/lib/mediastreamer/plugins/* (Windows)
  *                  <dll>…   (Windows: next to the .exe, where the loader looks first)
+ *   appimage/    Linux only: libmswebrtc.so for the AppImage's usr/lib directory
+ *   deb/         Linux only: nested plugins for deb/rpm's linphone-sdk resource dir
  *   lib/         Linux only: the shared libraries. The deb and rpm install them to
  *                /usr/lib/<productName>/linphone-sdk/lib and the AppImage to usr/lib;
  *                apps/desktop/build.rs gives the binary a RUNPATH covering both.
@@ -21,10 +25,15 @@
  *                resources they would be shipped twice.
  *
  * Only the dependency CLOSURE of the two libraries the app links (liblinphone and
- * bctoolbox — apps/desktop/voice/sys/build.rs) is staged, followed through the
- * binaries' own dependency tables. The SDK's testers, tools and import libraries
- * stay out. Every staged library must be named in apps/desktop/linphone-sdk-NOTICES.md:
+ * bctoolbox — apps/desktop/voice/sys/build.rs) and the mediastreamer2 plugins it
+ * loads is staged, followed through the binaries' own dependency tables. The SDK's
+ * testers, tools, import libraries and unrelated plugins stay out. Every staged
+ * library must be named in apps/desktop/linphone-sdk-NOTICES.md:
  * a new library in a future SDK pin fails here until its licence is recorded.
+ *
+ * The AppImage also gets a usr/lib copy. linuxdeploy rewrites every ELF RUNPATH
+ * to $ORIGIN, so the active AppImage plugin must sit beside its dependencies;
+ * the nested resource copy remains for deb/rpm.
  *
  * Windows only: the SDK's DLLs are built against the Visual C++ runtime
  * (MSVCP140.dll, VCRUNTIME140*.dll), which a clean Windows does not have. Those
@@ -53,6 +62,12 @@ export type BundledTarget = (typeof BUNDLED_TARGETS)[number]
 const ROOTS: Record<BundledTarget, string[]> = {
   'linux-x86_64': ['liblinphone.so', 'libbctoolbox.so'],
   'windows-x86_64': ['liblinphone.dll', 'bctoolbox.dll'],
+}
+
+/** Mediastreamer2 discovers these with dlopen, so they are absent from the exe's import closure. */
+const PLUGINS: Record<BundledTarget, string[]> = {
+  'linux-x86_64': ['libmswebrtc.so'],
+  'windows-x86_64': ['libmswebrtc.dll', 'libmswasapi.dll'],
 }
 
 /** The Visual C++ runtime: never on a clean Windows, so deployed app-locally. */
@@ -90,8 +105,8 @@ interface Closure {
   system: Set<string>
 }
 
-/** Walk the dependency tables from the roots, resolving names inside `libDir` only. */
-export function closure(libDir: string, roots: string[], caseInsensitive: boolean): Closure {
+/** Walk dependency tables from linked roots and explicit dynamically loaded plugins. */
+export function closure(libDir: string, roots: string[], caseInsensitive: boolean, dynamicRoots: string[] = []): Closure {
   const index = new Map<string, string>()
   for (const f of readdirSync(libDir)) index.set(caseInsensitive ? f.toLowerCase() : f, f)
   const lookup = (name: string) => index.get(caseInsensitive ? name.toLowerCase() : name)
@@ -106,6 +121,11 @@ export function closure(libDir: string, roots: string[], caseInsensitive: boolea
     // the binary records the SONAME, so stage under that.
     const deps = readBinaryDeps(join(libDir, f))
     queue.push(deps.format === 'elf' && deps.soname ? deps.soname : f)
+  }
+  for (const path of dynamicRoots) {
+    if (!existsSync(path)) throw new Error(`mediastreamer2 plugin is missing from the pinned SDK: ${path}`)
+    libs.set(basename(path), path)
+    for (const dep of dependencyNames(readBinaryDeps(path))) queue.push(dep)
   }
   while (queue.length) {
     const name = queue.shift()!
@@ -138,8 +158,10 @@ function vcRedistCrtDir(): string {
   die(`no x64 Microsoft.VC*.CRT directory under ${redist}`)
 }
 
-/** Written next to NOTICES.md: `<sha256>  <file name>` for every bundled library. */
+/** Written next to NOTICES.md: `<sha256>  <file name>` for every statically linked library. */
 export const MANIFEST = 'BUNDLED-LIBRARIES.txt'
+/** Dynamic plugins have their own manifest: they must not satisfy the static-loader check. */
+export const PLUGIN_MANIFEST = 'BUNDLED-PLUGINS.txt'
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
@@ -179,15 +201,20 @@ function main(): void {
 
   const windows = target === 'windows-x86_64'
   const libDir = join(sdk, windows ? 'bin' : 'lib')
-  const c = closure(libDir, ROOTS[target], windows)
+  const pluginDir = join(sdk, 'lib', 'mediastreamer', 'plugins')
+  const pluginPaths = PLUGINS[target].map((name) => join(pluginDir, name))
+  const pluginNames = new Set(PLUGINS[target].map((name) => windows ? name.toLowerCase() : name))
+  const c = closure(libDir, ROOTS[target], windows, pluginPaths)
+  const staticLibs = new Map([...c.libs].filter(([name]) => !pluginNames.has(windows ? name.toLowerCase() : name)))
   const vc = windows ? [...c.system].filter((n) => VC_RUNTIME.test(n)) : []
-  const libNames = [...c.libs.keys(), ...vc].sort()
+  const libNames = [...staticLibs.keys(), ...vc].sort()
 
-  console.log(`liblinphone ${pinnedVersion()} runtime for ${target}: ${c.libs.size} SDK libraries${vc.length ? ` + ${vc.length} VC++ runtime` : ''}`)
+  console.log(`liblinphone ${pinnedVersion()} runtime for ${target}: ${staticLibs.size} linked SDK libraries + ${PLUGINS[target].length} dynamic plugins${vc.length ? ` + ${vc.length} VC++ runtime` : ''}`)
   for (const n of libNames) console.log(`  bundle  ${n}`)
+  for (const n of PLUGINS[target]) console.log(`  plugin  ${n}`)
   for (const n of [...c.system].filter((n) => !VC_RUNTIME.test(n)).sort()) console.log(`  system  ${n}`)
 
-  const unlisted = missingFromNotices(libNames)
+  const unlisted = missingFromNotices([...libNames, ...PLUGINS[target]])
   if (unlisted.length) die(`not named in ${NOTICES} (add each with its licence): ${unlisted.join(', ')}`)
   if (listOnly) return
 
@@ -196,7 +223,17 @@ function main(): void {
   const res = join(out, 'resources', 'linphone-sdk')
   const libOut = windows ? join(out, 'resources') : join(out, 'lib')
   mkdirSync(libOut, { recursive: true })
-  for (const [name, path] of c.libs) copyFileSync(realpathSync(path), join(libOut, name))
+  for (const [name, path] of staticLibs) copyFileSync(realpathSync(path), join(libOut, name))
+  const pluginOut = windows
+    ? join(res, 'lib', 'mediastreamer', 'plugins')
+    : join(out, 'deb')
+  mkdirSync(pluginOut, { recursive: true })
+  for (const path of pluginPaths) copyFileSync(realpathSync(path), join(pluginOut, basename(path)))
+  if (!windows) {
+    const appImageOut = join(out, 'appimage')
+    mkdirSync(appImageOut, { recursive: true })
+    for (const path of pluginPaths) copyFileSync(realpathSync(path), join(appImageOut, basename(path)))
+  }
   if (vc.length) {
     const crt = vcRedistCrtDir()
     const have = new Map(readdirSync(crt).map((f) => [f.toLowerCase(), f]))
@@ -219,6 +256,8 @@ function main(): void {
   // resolved by the loader from inside the installer.
   const manifest = libNames.map((n) => `${sha256(join(libOut, n))}  ${n}`).join('\n')
   writeFileSync(join(res, MANIFEST), `${manifest}\n`)
+  const pluginManifest = PLUGINS[target].map((n) => `${sha256(join(pluginOut, n))}  ${n}`).join('\n')
+  writeFileSync(join(res, PLUGIN_MANIFEST), `${pluginManifest}\n`)
   console.log(`staged ${basename(out)} at ${out}`)
 }
 

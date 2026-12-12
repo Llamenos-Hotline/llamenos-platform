@@ -12,8 +12,10 @@
 #      Kamailio's TLS edge on 127.0.0.1:5061, Asterisk, sip-bridge, simulated
 #      carrier), then CoTURN with its relay on this stack's bridge gateway and
 #      Asterisk as its ONE permitted peer.
-#   2. Builds the headless client against the vendored, sha256-verified
-#      liblinphone SDK (scripts/fetch-linphone-sdk.sh linux-x86_64).
+#   2. Builds and extracts the release AppImage from the vendored,
+#      sha256-verified SDK, then runs its installed media path with /opt absent.
+#      Set E2E_SIP_APPIMAGE to reuse an existing build. Only the headless control
+#      harness is development-linked; LD_LIBRARY_PATH selects the AppImage libs.
 #   3. Runs desktop-sip.e2e.ts, which provisions a hub + volunteer through the
 #      API, fetches a REAL /api/telephony/sip-token, and:
 #        - crash mode: registers, abort()s with no shutdown, and searches every
@@ -100,15 +102,43 @@ for port in "$PORT" "$SIP_TLS_PORT" "$E2E_PBX_ARI_PORT" 3478; do
   fi
 done
 
-echo "── the client, against the pinned SDK ──────────────────────────────────"
+echo "── the installed AppImage, against the pinned SDK ─────────────────────"
 if [[ -n "${LLAMENOS_LINPHONE_SDK_TARBALL:-}" ]]; then
   scripts/fetch-linphone-sdk.sh linux-x86_64 --local "$LLAMENOS_LINPHONE_SDK_TARBALL"
 else
   scripts/fetch-linphone-sdk.sh linux-x86_64
 fi
+if [[ -z "${E2E_SIP_APPIMAGE:-}" ]]; then
+  bun scripts/release/stage-linphone-runtime.ts linux-x86_64
+  bun run tauri:build -- --features voice \
+    --config apps/desktop/tauri.voice.linux-x86_64.conf.json \
+    --config '{"bundle":{"createUpdaterArtifacts":false}}' \
+    --bundles appimage
+  mapfile -t appimages < <(find apps/desktop/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -type f | sort)
+  [[ ${#appimages[@]} -eq 1 ]] || { echo "expected one AppImage, found ${#appimages[@]}" >&2; exit 1; }
+  E2E_SIP_APPIMAGE="${appimages[0]}"
+fi
+E2E_SIP_APPIMAGE="$(realpath "$E2E_SIP_APPIMAGE")"
+bun scripts/release/check-desktop-voice-artifact.ts "$E2E_SIP_APPIMAGE"
+mkdir -p "$EVIDENCE_DIR"
+rm -rf "$EVIDENCE_DIR/appimage"
+mkdir -p "$EVIDENCE_DIR/appimage"
+cp "$E2E_SIP_APPIMAGE" "$EVIDENCE_DIR/appimage/client.AppImage"
+chmod +x "$EVIDENCE_DIR/appimage/client.AppImage"
+(cd "$EVIDENCE_DIR/appimage" && ./client.AppImage --appimage-extract >/dev/null)
+APPIMAGE_ROOT="$EVIDENCE_DIR/appimage/squashfs-root"
+[[ ! -e /opt/linphone-sdk ]] || { echo "/opt/linphone-sdk must be absent for the installed-artifact test" >&2; exit 1; }
+export E2E_SIP_RESOURCES_DIR="$APPIMAGE_ROOT/usr/lib/Hotline/linphone-sdk/share"
+export E2E_SIP_PLUGINS_DIR="$APPIMAGE_ROOT/usr/lib"
+[[ -d "$E2E_SIP_RESOURCES_DIR/belr/grammars" && -f "$E2E_SIP_PLUGINS_DIR/libmswebrtc.so" ]]
+
+# Only the control harness is development-linked. Every liblinphone/
+# mediastreamer2 library and resource it uses comes from the installed AppImage.
 cargo build --manifest-path apps/desktop/Cargo.toml -p llamenos-voice --features e2e --example sip_e2e
 export E2E_SIP_CLIENT="$ROOT/apps/desktop/target/debug/examples/sip_e2e"
-export E2E_SIP_CLIENT_LIB="$ROOT/apps/desktop/vendor/linphone-sdk/linux-x86_64/lib"
+export E2E_SIP_CLIENT_LIB="$APPIMAGE_ROOT/usr/lib"
+LD_LIBRARY_PATH="$E2E_SIP_CLIENT_LIB" ldd "$E2E_SIP_CLIENT" >"$EVIDENCE_DIR/client-ldd.log"
+grep -F "$APPIMAGE_ROOT/usr/lib/liblinphone.so" "$EVIDENCE_DIR/client-ldd.log" >/dev/null
 
 echo "── booting the telephony stack ─────────────────────────────────────────"
 mkdir -p "$EVIDENCE_DIR"

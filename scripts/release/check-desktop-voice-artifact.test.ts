@@ -8,7 +8,8 @@
 // fails (or always passes) cannot satisfy this file. The cases are the ways a
 // release can look complete and not be: the binary built without `voice`, the
 // library not bundled, a different library on the loader path, bytes that are not
-// the staged ones, the grammars or the notices missing.
+// the staged ones, a dynamic plugin or its dependency closure missing, AEC not
+// registered, the grammars or the notices missing.
 //
 // Needs cc and dpkg-deb (Linux). Missing tools fail the file rather than skip it.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -19,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, PRODUCT } from './check-desktop-voice-artifact'
-import { MANIFEST, parseManifest } from './stage-linphone-runtime'
+import { MANIFEST, parseManifest, PLUGIN_MANIFEST } from './stage-linphone-runtime'
 
 const VERSION = '5.5.39'
 let scratch: string
@@ -43,6 +44,17 @@ interface Fixture {
   agplText: string
   /** Rewrite the manifest digest (bytes that are not the staged ones). */
   corruptManifest: boolean
+  /** Ship the dynamically loaded WebRTC AEC plugin and its manifest. */
+  plugin: boolean
+  /** AppImage layout: beside the static libraries in usr/lib. */
+  flatPlugin: boolean
+  pluginManifest: boolean
+  noticesNamesPlugin: boolean
+  corruptPluginManifest: boolean
+  /** Give the plugin a DT_NEEDED entry no installer library satisfies. */
+  pluginMissingDependency: boolean
+  /** What the stand-in core reports for MSWebRTCAEC. */
+  webrtcSupported: boolean
 }
 
 const GOOD: Fixture = {
@@ -54,6 +66,13 @@ const GOOD: Fixture = {
   noticesNamesLib: true,
   agplText: 'GNU AFFERO GENERAL PUBLIC LICENSE\n',
   corruptManifest: false,
+  plugin: true,
+  flatPlugin: false,
+  pluginManifest: true,
+  noticesNamesPlugin: true,
+  corruptPluginManifest: false,
+  pluginMissingDependency: false,
+  webrtcSupported: true,
 }
 
 let n = 0
@@ -67,8 +86,24 @@ function buildDeb(over: Partial<Fixture> = {}): string {
   const build = join(dir, 'build')
   for (const d of [join(root, 'DEBIAN'), join(root, 'usr', 'bin'), libDir, join(sdk, 'licenses'), build]) mkdirSync(d, { recursive: true })
 
-  // The stand-in liblinphone: a SONAME and the one symbol the probe calls.
-  writeFileSync(join(build, 'linphone.c'), `const char *linphone_core_get_version(void) { return "${f.version}"; }\n`)
+  // The stand-in liblinphone: the version and core/media-filter symbols the probes call.
+  writeFileSync(join(build, 'linphone.c'), `
+#include <string.h>
+static int core;
+const char *linphone_core_get_version(void) { return "${f.version}"; }
+void *linphone_factory_get(void) { return &core; }
+void linphone_factory_set_data_dir(void *f, const char *p) { (void)f; (void)p; }
+void linphone_factory_set_config_dir(void *f, const char *p) { (void)f; (void)p; }
+void linphone_factory_set_top_resources_dir(void *f, const char *p) { (void)f; (void)p; }
+void linphone_factory_set_msplugins_dir(void *f, const char *p) { (void)f; (void)p; }
+void *linphone_factory_create_core_3(void *f, const char *c, const char *r, void *d) { (void)f; (void)c; (void)r; (void)d; return &core; }
+void linphone_core_enable_database(void *c, int on) { (void)c; (void)on; }
+void linphone_core_enable_lime_x3dh(void *c, int on) { (void)c; (void)on; }
+int linphone_core_start(void *c) { (void)c; return 0; }
+void linphone_core_stop(void *c) { (void)c; }
+void linphone_core_unref(void *c) { (void)c; }
+int linphone_core_is_media_filter_supported(void *c, const char *name) { (void)c; return strcmp(name, "MSWebRTCAEC") == 0 && ${f.webrtcSupported ? 1 : 0}; }
+`)
   const lib = join(build, 'liblinphone.so.10')
   sh('cc', ['-shared', '-fPIC', '-Wl,-soname,liblinphone.so.10', '-o', lib, join(build, 'linphone.c')])
 
@@ -84,11 +119,29 @@ function buildDeb(over: Partial<Fixture> = {}): string {
   if (f.bundled) writeFileSync(join(libDir, 'liblinphone.so.10'), readFileSync(lib))
   const digest = createHash('sha256').update(readFileSync(lib)).digest('hex')
   writeFileSync(join(sdk, MANIFEST), `${f.corruptManifest ? '0'.repeat(64) : digest}  liblinphone.so.10\n`)
+
+  writeFileSync(join(build, 'plugin.c'), `extern const char *linphone_core_get_version(void);\n${f.pluginMissingDependency ? 'extern void missing_dependency(void);' : ''}\nvoid libmswebrtc_init(void) { (void)linphone_core_get_version(); ${f.pluginMissingDependency ? 'missing_dependency();' : ''} }\n`)
+  const plugin = join(build, 'libmswebrtc.so')
+  const pluginDeps = [`-L${build}`, '-l:liblinphone.so.10']
+  if (f.pluginMissingDependency) {
+    writeFileSync(join(build, 'missing.c'), 'void missing_dependency(void) {}\n')
+    sh('cc', ['-shared', '-fPIC', '-Wl,-soname,libnot-shipped.so', '-o', join(build, 'libnot-shipped.so'), join(build, 'missing.c')])
+    pluginDeps.push('-l:libnot-shipped.so')
+  }
+  sh('cc', ['-shared', '-fPIC', '-o', plugin, join(build, 'plugin.c'), ...pluginDeps, '-Wl,--no-as-needed', '-Wl,-rpath,$ORIGIN'])
+  if (f.plugin) {
+    const pluginDir = f.flatPlugin ? join(root, 'usr', 'lib') : join(libDir, 'mediastreamer', 'plugins')
+    mkdirSync(pluginDir, { recursive: true })
+    writeFileSync(join(pluginDir, 'libmswebrtc.so'), readFileSync(plugin))
+  }
+  const pluginDigest = createHash('sha256').update(readFileSync(plugin)).digest('hex')
+  if (f.pluginManifest) writeFileSync(join(sdk, PLUGIN_MANIFEST), `${f.corruptPluginManifest ? '0'.repeat(64) : pluginDigest}  libmswebrtc.so\n`)
   if (f.grammars) {
     mkdirSync(join(sdk, 'share', 'belr', 'grammars'), { recursive: true })
     writeFileSync(join(sdk, 'share', 'belr', 'grammars', 'sip_grammar.belr'), 'grammar')
   }
-  writeFileSync(join(sdk, 'NOTICES.md'), f.noticesNamesLib ? '| liblinphone | `liblinphone.so.10` | AGPL |\n' : '| nothing |\n')
+  const notices = [f.noticesNamesLib ? '| liblinphone | `liblinphone.so.10` | AGPL |' : '| nothing |', f.noticesNamesPlugin ? '| mswebrtc | `libmswebrtc.so` | AGPL |' : '| nothing |'].join('\n')
+  writeFileSync(join(sdk, 'NOTICES.md'), `${notices}\n`)
   writeFileSync(join(sdk, 'licenses', 'AGPL-3.0.txt'), f.agplText)
   writeFileSync(join(sdk, 'licenses', 'GPL-3.0.txt'), '                    GNU GENERAL PUBLIC LICENSE\n')
   writeFileSync(join(sdk, 'licenses', 'LGPL-2.1.txt'), 'GNU LESSER GENERAL PUBLIC LICENSE\n')
@@ -114,6 +167,9 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(out).toContain(`was built with voice: DT_NEEDED liblinphone.so.10`)
     expect(out).toContain(`linphone_core_get_version() = ${VERSION}`)
     expect(out).toContain('all 1 bundled libraries load from the installer')
+    expect(out).toContain('all 1 bundled plugins present with the staged bytes')
+    expect(out).toContain('libmswebrtc.so dependency closure resolves inside the installer')
+    expect(out).toContain('MSWebRTCAEC is registered by the bundled libmswebrtc plugin')
     // Listed by where it is in the unpacked installer, not where staging put it.
     expect(out).toMatch(new RegExp(`^  LIB   usr/lib/${PRODUCT}/linphone-sdk/lib/liblinphone\\.so\\.10  sha256:[0-9a-f]{16}$`, 'm'))
     expect(out).not.toContain('FAIL')
@@ -151,6 +207,42 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
   test('FAILS bundled bytes that are not the staged ones', () => {
     const { ok, out } = judge({ corruptManifest: true })
     expect(out).toContain('liblinphone.so.10 (sha256 differs)')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS the old artifact shape: no dynamically loaded WebRTC plugin', () => {
+    const { ok, out } = judge({ plugin: false })
+    expect(out).toContain('libmswebrtc.so (missing)')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS an installer without the dynamic-plugin manifest', () => {
+    const { ok, out } = judge({ pluginManifest: false })
+    expect(out).toContain(PLUGIN_MANIFEST)
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS plugin bytes that are not the staged ones', () => {
+    const { ok, out } = judge({ corruptPluginManifest: true })
+    expect(out).toContain('libmswebrtc.so (sha256 differs)')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS a plugin whose own dependency closure is incomplete', () => {
+    const { ok, out } = judge({ pluginMissingDependency: true })
+    expect(out).toContain('libnot-shipped.so')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS notices that do not name the dynamically loaded plugin', () => {
+    const { ok, out } = judge({ noticesNamesPlugin: false })
+    expect(out).toContain('NOTICES.md does not name: libmswebrtc.so')
+    expect(ok).toBe(false)
+  })
+
+  test('FAILS when liblinphone cannot register MSWebRTCAEC from the bundled plugin', () => {
+    const { ok, out } = judge({ webrtcSupported: false })
+    expect(out).toContain('MSWebRTCAEC')
     expect(ok).toBe(false)
   })
 
@@ -194,6 +286,17 @@ describe('binary-deps: reads dependency tables from the bytes', () => {
     expect(d.needed).toContain('liblinphone.so.10')
     expect(d.needed).toContain('libc.so.6')
     expect(d.runpath).toEqual([`$ORIGIN/../lib/${PRODUCT}/linphone-sdk/lib`, '$ORIGIN/../lib'])
+  })
+
+  test('ELF: the AppImage plugin sits beside its dependencies with the SDK RUNPATH', () => {
+    const deb = buildDeb({ flatPlugin: true })
+    const out = join(scratch, 'elf-plugin')
+    sh('dpkg-deb', ['-x', deb, out])
+    const plugin = join(out, 'usr', 'lib', 'libmswebrtc.so')
+    expect(parseElf(readFileSync(plugin)).runpath).toEqual(['$ORIGIN'])
+    const judged = checkInstaller(deb, VERSION)
+    expect(judged.ok).toBe(true)
+    expect(judged.lines.join('\n')).toContain('usr/lib/libmswebrtc.so')
   })
 
   test('ELF: refuses a truncated file instead of reporting no dependencies', () => {

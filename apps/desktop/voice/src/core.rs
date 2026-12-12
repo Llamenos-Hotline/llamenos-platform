@@ -61,26 +61,36 @@ pub struct VoiceConfig {
     /// liblinphone does not find them by itself (measured — the Task 1 spike
     /// and this crate's first test run both hit it).
     pub resources_dir: PathBuf,
+    /// Mediastreamer2's dynamically loaded filters (WebRTC AEC; WASAPI on Windows).
+    /// The SDK's compiled-in default points at the build machine and is never used.
+    pub plugins_dir: PathBuf,
     /// Sink for everything the stack reports. Called on the pump thread;
     /// implementations must not block (the shell forwards to `AppHandle::emit`).
     pub on_event: EventSink,
 }
 
 impl VoiceConfig {
-    pub fn new(state_dir: PathBuf, resources_dir: PathBuf, on_event: EventSink) -> Self {
+    pub fn new(
+        state_dir: PathBuf,
+        resources_dir: PathBuf,
+        plugins_dir: PathBuf,
+        on_event: EventSink,
+    ) -> Self {
         Self {
             state_dir,
             resources_dir,
+            plugins_dir,
             on_event,
         }
     }
 
     /// For this crate's tests and the Tier 2 harness: the vendored SDK's own
-    /// `share/` directory, as the build found it.
+    /// `share/` and mediastreamer2 plugin directories, as the build found them.
     pub fn with_vendored_resources(state_dir: PathBuf, on_event: EventSink) -> Self {
         Self::new(
             state_dir,
             PathBuf::from(env!("LLAMENOS_VOICE_SDK_SHARE")),
+            PathBuf::from(env!("LLAMENOS_VOICE_SDK_PLUGINS")),
             on_event,
         )
     }
@@ -488,10 +498,59 @@ fn pump_main(
     }
 }
 
+#[cfg(feature = "e2e")]
+unsafe extern "C" fn discard_default_log(
+    _domain: *const c_char,
+    _level: ffi::BctbxLogLevel,
+    _fmt: *const c_char,
+    _args: *mut ffi::__va_list_tag,
+) {
+}
+
+#[cfg(feature = "e2e")]
+unsafe extern "C" fn e2e_media_log(
+    _service: *mut ffi::LinphoneLoggingService,
+    domain: *const c_char,
+    _level: ffi::LinphoneLogLevel,
+    message: *const c_char,
+) {
+    let Some(message) = cstr_opt(message) else {
+        return;
+    };
+    if ["libmswebrtc", "MSWebRTCAEC", "libmswasapi", "MSWASAPI"]
+        .iter()
+        .any(|needle| message.contains(needle))
+    {
+        println!(
+            "SIP_E2E_MEDIA_LOG domain={} message={message}",
+            cstr_opt(domain).unwrap_or_default()
+        );
+    }
+}
+
+/// Tier 2 needs media-graph evidence, while belle-sip's Message level contains
+/// SIP credentials. Discard the default handler and forward only named media
+/// filter lines from the formatted logging callback.
+#[cfg(feature = "e2e")]
+unsafe fn configure_e2e_media_logging(factory: *mut ffi::LinphoneFactory) {
+    ffi::linphone_core_set_log_handler(Some(discard_default_log));
+    let service = ffi::linphone_logging_service_get();
+    let cbs = ffi::linphone_factory_create_logging_service_cbs(factory);
+    ffi::linphone_logging_service_cbs_set_log_message_written(cbs, Some(e2e_media_log));
+    ffi::linphone_logging_service_add_callbacks(service, cbs);
+    ffi::linphone_logging_service_cbs_unref(cbs);
+    let mask = ffi::LinphoneLogLevel::LinphoneLogLevelMessage.0
+        | ffi::LinphoneLogLevel::LinphoneLogLevelWarning.0
+        | ffi::LinphoneLogLevel::LinphoneLogLevelError.0
+        | ffi::LinphoneLogLevel::LinphoneLogLevelFatal.0;
+    ffi::linphone_logging_service_set_log_level_mask(service, mask as std::os::raw::c_uint);
+}
+
 unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, VoiceError> {
     // Log mask FIRST, before anything can log: belle-sip prints whole SIP
     // messages (From/To/Contact — the caller) at Message level and below
-    // (iOS `quietLogMask`). Never raised in any build.
+    // (iOS `quietLogMask`). Never raised in a product build; the e2e feature
+    // replaces this with a selective media-only callback below.
     //
     // The mask parameter is C `unsigned int`, but a bindgen enum newtype holds
     // the C enum's underlying type, which is target-defined: `unsigned int`
@@ -505,6 +564,8 @@ unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, Vo
     );
 
     let factory = ffi::linphone_factory_get();
+    #[cfg(feature = "e2e")]
+    configure_e2e_media_logging(factory);
     // The compiled-in stores follow the factory dirs, NOT the config path.
     let dir = path_c(&config.state_dir)?;
     ffi::linphone_factory_set_data_dir(factory, dir.as_ptr());
@@ -517,6 +578,14 @@ unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, Vo
     }
     let res = path_c(&config.resources_dir)?;
     ffi::linphone_factory_set_top_resources_dir(factory, res.as_ptr());
+    if !config.plugins_dir.is_dir() {
+        return Err(VoiceError::Policy(format!(
+            "mediastreamer2 plugins missing: no plugin directory at {}",
+            config.plugins_dir.display()
+        )));
+    }
+    let plugins = path_c(&config.plugins_dir)?;
+    ffi::linphone_factory_set_msplugins_dir(factory, plugins.as_ptr());
 
     // NO CONFIG PATH (plan Global Constraints; finding on PR #1798). With a
     // NULL config path liblinphone holds its config — including the auth-info
@@ -532,6 +601,16 @@ unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, Vo
     if core.is_null() {
         return Err(VoiceError::CoreCreate);
     }
+    let aec = CString::new("MSWebRTCAEC").expect("static filter name");
+    if ffi::linphone_core_is_media_filter_supported(core, aec.as_ptr()) == 0 {
+        ffi::linphone_core_unref(core);
+        return Err(VoiceError::Policy(format!(
+            "libmswebrtc did not register MSWebRTCAEC from {}",
+            config.plugins_dir.display()
+        )));
+    }
+    ffi::linphone_core_set_echo_canceller_filter_name(core, aec.as_ptr());
+    ffi::linphone_core_enable_echo_cancellation(core, 1);
 
     // Hygiene defaults (spec §7.3) — liblinphone violates each by default.
     // All set BEFORE start: the stores are opened during start.
@@ -585,7 +664,28 @@ unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, Vo
         ffi::linphone_core_unref(core);
         return Err(VoiceError::CoreStart(started));
     }
+    #[cfg(windows)]
+    select_wasapi_defaults(core);
     Ok(core)
+}
+
+/// Prefer the dynamically loaded WASAPI devices over the legacy MME (winsnd)
+/// devices whenever Windows exposes them. Headless Windows runners may expose
+/// no endpoints; filter registration is still checked by the artifact gate.
+#[cfg(windows)]
+unsafe fn select_wasapi_defaults(core: *mut ffi::LinphoneCore) {
+    let devices = list_audio_devices(core);
+    for (kind, candidates) in [
+        (DeviceKind::Input, devices.input),
+        (DeviceKind::Output, devices.output),
+    ] {
+        if let Some(device) = candidates
+            .iter()
+            .find(|device| device.id.to_ascii_uppercase().starts_with("WASAPI"))
+        {
+            select_audio_device(core, kind, &device.id);
+        }
+    }
 }
 
 unsafe fn restrict_codecs(core: *mut ffi::LinphoneCore) {

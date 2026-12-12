@@ -15,6 +15,9 @@
 //!   SIP_E2E_TALK_SECS   `answer`: how long to hold the call (default 8)
 //!   SIP_E2E_FORCE_RELAY `answer`: `1` lets ICE pair only relay candidates, so
 //!                       the media provably crosses the TURN relay
+//!   SIP_E2E_RESOURCES_DIR / SIP_E2E_PLUGINS_DIR
+//!                       installed-artifact mode: the AppImage's own resources
+//!                       and mediastreamer2 plugins (defaults: the vendored SDK)
 //!
 //! `answer`: register, wait for an inbound call, answer it, hold it for the
 //! talk time while sampling RTP counters, hang up. Prints one `SIP_E2E_*` line
@@ -91,8 +94,14 @@ fn main() {
     }
 
     let (tx, rx) = channel::<VoiceEvent>();
-    let core = VoiceCore::start(VoiceConfig::with_vendored_resources(
+    let resources =
+        std::env::var("SIP_E2E_RESOURCES_DIR").unwrap_or_else(|_| VENDORED_SDK_SHARE.into());
+    let plugins =
+        std::env::var("SIP_E2E_PLUGINS_DIR").unwrap_or_else(|_| VENDORED_SDK_PLUGINS.into());
+    let core = VoiceCore::start(VoiceConfig::new(
         state_dir.into(),
+        resources.into(),
+        plugins.into(),
         std::sync::Arc::new(move |e| {
             let _ = tx.send(e);
         }),
