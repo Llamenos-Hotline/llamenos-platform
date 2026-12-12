@@ -126,10 +126,23 @@ fi
 mkdir -p "$tmp/x"
 case "$FORMAT" in
   zip)
-    if tar -tf "$artifact" >/dev/null 2>&1; then
+    # GitHub's Windows Git-Bash runners have PowerShell's Expand-Archive but no
+    # unzip, and their tar cannot be relied on to extract this ZIP. Prefer the
+    # target platform's built-in extractor; retain guarded fallbacks elsewhere.
+    if command -v powershell.exe >/dev/null 2>&1; then
+      powershell.exe -NoLogo -NoProfile -NonInteractive -Command \
+        '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force' \
+        "$artifact" "$tmp/x" || die 1 "PowerShell Expand-Archive failed for verified $TARGET artifact"
+    elif command -v pwsh >/dev/null 2>&1; then
+      pwsh -NoLogo -NoProfile -NonInteractive -Command \
+        '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force' \
+        "$artifact" "$tmp/x" || die 1 "PowerShell Expand-Archive failed for verified $TARGET artifact"
+    elif tar -tf "$artifact" >/dev/null 2>&1; then
       tar -xf "$artifact" -C "$tmp/x"
-    else
+    elif command -v unzip >/dev/null 2>&1; then
       unzip -q "$artifact" -d "$tmp/x"
+    else
+      die 1 "no ZIP extractor available (need PowerShell Expand-Archive, tar with ZIP support, or unzip)"
     fi
     ;;
   tar.gz) tar -xzf "$artifact" -C "$tmp/x" ;;
