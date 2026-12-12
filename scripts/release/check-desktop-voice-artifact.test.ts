@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, PRODUCT } from './check-desktop-voice-artifact'
-import { MANIFEST, parseManifest, PLUGIN_MANIFEST } from './stage-linphone-runtime'
+import { APPIMAGE_NESTED_RUNPATH, MANIFEST, parseManifest, PLUGIN_MANIFEST, stageAppImageNestedPlugin } from './stage-linphone-runtime'
 
 const VERSION = '5.5.39'
 let scratch: string
@@ -136,7 +136,8 @@ int linphone_core_is_media_filter_supported(void *c, const char *name) { (void)c
     if (f.flatPlugin) {
       const runtimeDir = join(libDir, 'mediastreamer', 'plugins')
       mkdirSync(runtimeDir, { recursive: true })
-      writeFileSync(join(runtimeDir, 'libmswebrtc.so'), readFileSync(plugin))
+      writeFileSync(join(root, 'usr', 'lib', 'liblinphone.so.10'), readFileSync(lib))
+      stageAppImageNestedPlugin(plugin, join(runtimeDir, 'libmswebrtc.so'))
     }
   }
   const pluginDigest = createHash('sha256').update(readFileSync(plugin)).digest('hex')
@@ -293,12 +294,20 @@ describe('binary-deps: reads dependency tables from the bytes', () => {
     expect(d.runpath).toEqual([`$ORIGIN/../lib/${PRODUCT}/linphone-sdk/lib`, '$ORIGIN/../lib'])
   })
 
-  test('ELF: AppImage checks flat plugin bytes and probes the nested runtime copy', () => {
+  test('ELF: AppImage checks flat plugin bytes and resolves the nested runtime copy without LD_LIBRARY_PATH', () => {
     const deb = buildDeb({ flatPlugin: true })
     const out = join(scratch, 'elf-plugin')
     sh('dpkg-deb', ['-x', deb, out])
     const plugin = join(out, 'usr', 'lib', 'libmswebrtc.so')
+    const nested = join(out, 'usr', 'lib', PRODUCT, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins', 'libmswebrtc.so')
     expect(parseElf(readFileSync(plugin)).runpath).toEqual(['$ORIGIN'])
+    expect(parseElf(readFileSync(nested)).runpath).toEqual([APPIMAGE_NESTED_RUNPATH])
+    const env = { ...process.env }
+    delete env['LD_LIBRARY_PATH']
+    const ldd = spawnSync('ldd', [nested], { env, encoding: 'utf8' })
+    expect(ldd.status).toBe(0)
+    expect(ldd.stdout).not.toContain('not found')
+    expect(ldd.stdout).toContain(`usr/lib/${PRODUCT}/linphone-sdk/lib/mediastreamer/plugins/../../../../../liblinphone.so.10`)
     const judged = checkInstaller(deb, VERSION)
     expect(judged.ok).toBe(true)
     expect(judged.lines.join('\n')).toContain('usr/lib/libmswebrtc.so')

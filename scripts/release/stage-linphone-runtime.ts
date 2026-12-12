@@ -33,9 +33,11 @@
  * a new library in a future SDK pin fails here until its licence is recorded.
  *
  * The AppImage gets a usr/lib copy for byte/dependency checks and a nested copy
- * for runtime loading. linuxdeploy rewrites every ELF RUNPATH to $ORIGIN, so the
- * flat copy resolves dependencies while the nested copy keeps unrelated libraries
- * out of mediastreamer2's plugin scan. deb/rpm use only their nested copy.
+ * for runtime loading. The nested copy's RUNPATH reaches back to usr/lib so both
+ * linuxdeploy and the installed loader can resolve its dependencies; linuxdeploy
+ * preserves that entry and appends $ORIGIN. The flat copy retains the staged bytes
+ * while the nested copy keeps unrelated libraries out of mediastreamer2's plugin
+ * scan. deb/rpm use only their nested copy.
  *
  * Windows only: the SDK's DLLs are built against the Visual C++ runtime
  * (MSVCP140.dll, VCRUNTIME140*.dll), which a clean Windows does not have. Those
@@ -167,6 +169,18 @@ export const PLUGIN_MANIFEST = 'BUNDLED-PLUGINS.txt'
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
+/** From usr/lib/<product>/linphone-sdk/lib/mediastreamer/plugins back to usr/lib. */
+export const APPIMAGE_NESTED_RUNPATH = '$ORIGIN/../../../../..'
+
+/** Keep the flat plugin pristine; only the nested runtime copy gets the AppImage RUNPATH. */
+export function stageAppImageNestedPlugin(source: string, destination: string): void {
+  copyFileSync(realpathSync(source), destination)
+  const r = spawnSync('patchelf', ['--set-rpath', APPIMAGE_NESTED_RUNPATH, destination], { encoding: 'utf8' })
+  if (r.error || r.status !== 0) {
+    throw new Error(`patchelf could not set the nested AppImage plugin RUNPATH: ${r.error?.message ?? r.stderr}`)
+  }
+}
+
 /** Parse BUNDLED-LIBRARIES.txt into file name → sha256. */
 export function parseManifest(text: string): Map<string, string> {
   const m = new Map<string, string>()
@@ -238,7 +252,7 @@ function main(): void {
     mkdirSync(appImageNestedOut, { recursive: true })
     for (const path of pluginPaths) {
       copyFileSync(realpathSync(path), join(appImageOut, basename(path)))
-      copyFileSync(realpathSync(path), join(appImageNestedOut, basename(path)))
+      stageAppImageNestedPlugin(path, join(appImageNestedOut, basename(path)))
     }
   }
   if (vc.length) {
