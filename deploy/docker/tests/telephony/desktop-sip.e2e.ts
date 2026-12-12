@@ -41,6 +41,7 @@ import {
   apiGet,
   apiPatch,
   apiPost,
+  apiPut,
   addHubMemberViaApi,
   clockInViaApi,
   createHubViaApi,
@@ -196,6 +197,7 @@ async function provisionOnShiftVolunteer(request: APIRequestContext) {
     },
   })
   expect(configured.status, 'Asterisk provider configuration succeeds').toBe(200)
+  expect((await apiPut(request, '/provider-setup/numbers', { hubId, numbers: [hotline] })).status, 'the hub owns its inbound hotline').toBe(200)
   expect((await apiPost(request, '/provider-setup/create-sip-trunk', { provider: 'asterisk', domain: CARRIER_HOST })).status).toBe(200)
 
   const volunteer = await createUserViaApi(request, { name: 'Desktop SIP E2E Volunteer', phone: uniqueVolunteerNumber(UNANSWERED_PREFIX) })
