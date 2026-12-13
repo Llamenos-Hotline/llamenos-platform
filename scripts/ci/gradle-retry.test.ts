@@ -51,6 +51,12 @@ case "$mode" in
     echo "- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.3.0')"
     case " $* " in *" --info "*) echo "Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.3.0/x.pom)]" ;; esac
     echo "BUILD FAILED in 2s"; exit 1 ;;
+  repository-disabled-429)
+    echo "> Could not resolve all files for configuration ':app:debugAndroidTestCompileClasspath'."
+    echo "   > Could not resolve io.cucumber:query:[12.2.0,13.0.0)."
+    echo "      > Repository MavenRepo is disabled due to earlier error below:"
+    case " $* " in *" --info "*) echo "Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/io/cucumber/query/maven-metadata.xml]" ;; esac
+    echo "BUILD FAILED in 2s"; exit 1 ;;
   timeout) echo "> Could not GET 'https://repo.maven.apache.org/x.pom'. Read timed out"; echo "BUILD FAILED"; exit 1 ;;
   utp-miss)
     echo "> Task :app:connectedDebugAndroidTest FAILED"
@@ -339,6 +345,38 @@ describe('gradle-retry.sh', () => {
     expect(r.invocations).toHaveLength(3)
     expect(r.out).toMatch(/::error title=[^:]*REGISTRY failure%2C not a build error/)
     expect(r.out).toContain('HTTP 429')
+  })
+
+  test('a disabled Maven repository hides its HTTP status, so only the retry runs with --info (#3222)', () => {
+    const r = run(['repository-disabled-429', 'ok'])
+    expect(r.code).toBe(0)
+    expect(r.invocations).toHaveLength(2)
+    expect(r.invocations[0]).not.toContain('--info')
+    expect(r.invocations[1]).toContain('--info')
+    expect(r.invocations[1]).toContain('testDebugUnitTest --console=plain')
+  })
+
+  test('a disabled Maven repository revealed as 429 gets the rate-limit policy and reports the HTTP status (#3222)', () => {
+    const r = run(['repository-disabled-429'], undefined, { GRADLE_RETRY_ATTEMPTS: '3', GRADLE_RATE_LIMIT_BACKOFF_SEC: '1' })
+    expect(r.code).toBe(1)
+    expect(r.invocations).toHaveLength(3)
+    expect(r.invocations[0]).toContain('-Dorg.gradle.internal.repository.max.retries=6')
+    expect(r.invocations[1]).toContain('--info')
+    expect(r.invocations[1]).toContain('-Dorg.gradle.internal.repository.max.retries=6')
+    expect(r.invocations[2]).toContain('--info')
+    expect(r.invocations[2]).toContain('-Dorg.gradle.internal.repository.max.retries=2')
+    expect(r.invocations[2]).toContain('-Dorg.gradle.internal.repository.initial.backoff=5000')
+    expect(r.out).toContain('delay base is 1s')
+    expect(r.out).toContain('retrying in 2s')
+    expect(r.out).toContain('[HTTP 429: https://repo.maven.apache.org/maven2/io/cucumber/query/maven-metadata.xml]')
+    expect(r.out).toMatch(/::error title=[^\n]*REGISTRY failure[^\n]*HTTP 429: https:\/\/repo\.maven\.apache\.org\/maven2\/io\/cucumber\/query\/maven-metadata\.xml/)
+  })
+
+  test('a recovered disabled-repository retry retains the transient-registry warning and summary (#3222)', () => {
+    const r = run(['repository-disabled-429', 'ok'])
+    expect(r.code).toBe(0)
+    expect(r.out).toMatch(/::warning title=[^:]*recovered on attempt 2/)
+    expect(readFileSync(summary, 'utf8')).toContain('transient failure survived')
   })
 
   test('a plain resolution miss is NOT run with --info (its message already names the status) (#3222)', () => {
