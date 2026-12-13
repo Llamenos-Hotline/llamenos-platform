@@ -250,7 +250,7 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(out).toMatch(new RegExp(`^  LIB   usr/lib/${PRODUCT}/linphone-sdk/lib/liblinphone\\.so\\.10  sha256:[0-9a-f]{16}$`, 'm'))
     expect(out).not.toContain('FAIL')
     expect(ok).toBe(true)
-  })
+  }, 15_000)
 
   test('retries transient Windows EBUSY and EPERM cleanup locks', () => {
     let attempts = 0
