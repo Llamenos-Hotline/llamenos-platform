@@ -6,7 +6,7 @@
 // and a package.json the lockfile does not match. The real `timeout` is used, so
 // every stall below is a genuine wall-clock budget expiring.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -224,6 +224,109 @@ describe('bun-install-bounded.sh exclusive install lock', () => {
     }
     expect(() => lstatSync(lock)).toThrow()
   }, 15_000)
+
+  test('concurrent stale reclaimers cannot delete a newly acquired live lock', async () => {
+    const lock = join(dir, 'host-bun-install.lock')
+    const events = join(dir, 'events.log')
+    const staleOwner = '99999999:stale-holder'
+    symlinkSync(staleOwner, lock)
+
+    // Both real script processes validate the same stale owner. The wrappers then
+    // hold the second reclaimer until the first has acquired its replacement lock.
+    writeFileSync(join(dir, 'readlink'), `#!/usr/bin/env bash
+result="$(/usr/bin/readlink "$@")"
+if [ -n "\${RACE_DIR:-}" ] && [ "$result" = "$STALE_OWNER" ]; then
+  count="\$RACE_DIR/readlink-$RUNNER_NAME"
+  n=$(( $(cat "$count" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$count"
+  if [ "$n" -eq 2 ]; then
+    : > "\$RACE_DIR/validated-$RUNNER_NAME"
+    other=a; [ "$RUNNER_NAME" = a ] && other=b
+    waited=0
+    while [ ! -f "\$RACE_DIR/validated-$other" ]; do
+      [ "$waited" -lt 1000 ] || exit 1
+      sleep 0.01
+      waited=$((waited + 1))
+    done
+  fi
+fi
+printf '%s\n' "$result"
+`)
+    writeFileSync(join(dir, 'rm'), `#!/usr/bin/env bash
+if [ -n "\${RACE_DIR:-}" ] && [ "\${1:-}" = -f ] && [ "\${2:-}" = "$BUN_INSTALL_LOCK_FILE" ]; then
+  if [ "$RUNNER_NAME" = b ]; then
+    waited=0
+    while [ ! -L "$BUN_INSTALL_LOCK_FILE" ] || [ "$(/usr/bin/readlink "$BUN_INSTALL_LOCK_FILE" 2>/dev/null)" = "$STALE_OWNER" ]; do
+      [ "$waited" -lt 1000 ] || exit 1
+      sleep 0.01
+      waited=$((waited + 1))
+    done
+    /bin/rm "$@"
+    : > "\$RACE_DIR/deleted-live-b"
+    exit
+  fi
+  /bin/rm "$@"
+  : > "\$RACE_DIR/removed-a"
+  exit
+fi
+exec /bin/rm "$@"
+`)
+    chmodSync(join(dir, 'readlink'), 0o755)
+    chmodSync(join(dir, 'rm'), 0o755)
+
+    const results = await Promise.all(['a', 'b'].map(async (name) => {
+      const p = Bun.spawn(['bash', SCRIPT], {
+        env: {
+          PATH: `${dir}:${process.env.PATH}`,
+          HOME: dir,
+          RUNNER_TEMP: dir,
+          RUNNER_NAME: name,
+          RACE_DIR: dir,
+          STALE_OWNER: staleOwner,
+          GITHUB_STEP_SUMMARY: summary,
+          BUN_INSTALL_CACHE_DIR: join(dir, `cache-${name}`),
+          BUN_INSTALL_ISOLATED_CACHE: '1',
+          BUN_INSTALL_LOCK_FILE: lock,
+          BUN_INSTALL_LOCK_WAIT_SEC: '10',
+          BUN_INSTALL_BUDGET_SEC: '5',
+          STUB_CALLS: join(dir, `calls-${name}.log`),
+          STUB_COUNT: join(dir, `count-${name}`),
+          STUB_EVENTS: events,
+          STUB_PLAN: 'slow',
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(p.stdout).text(),
+        new Response(p.stderr).text(),
+        p.exited,
+      ])
+      return { name, code, out: stdout + stderr }
+    }))
+
+    expect(results.map((r) => r.code)).toEqual([0, 0])
+    expect(existsSync(join(dir, 'deleted-live-b'))).toBe(false)
+    expect(readFileSync(events, 'utf8').trim().split('\n').map((l) => l.split(' ')[0])).toEqual(['start', 'end', 'start', 'end'])
+    expect(() => lstatSync(lock)).toThrow()
+  }, 15_000)
+
+  test('a dead owner is reclaimed and the replacement lock is cleaned up', () => {
+    const lock = join(dir, 'host-bun-install.lock')
+    symlinkSync('99999999:stale-holder', lock)
+    const r = run('ok', { BUN_INSTALL_LOCK_FILE: lock, BUN_INSTALL_LOCK_WAIT_SEC: '1' })
+    expect(r.code).toBe(0)
+    expect(r.calls.trim()).toBe('bun install --frozen-lockfile')
+    expect(r.out).toContain('removed stale exclusive install lock held by dead pid 99999999')
+    expect(() => lstatSync(lock)).toThrow()
+  })
+
+  test('a failed install releases a lock it owns', () => {
+    const lock = join(dir, 'host-bun-install.lock')
+    const r = run('weird', { BUN_INSTALL_LOCK_FILE: lock })
+    expect(r.code).toBe(1)
+    expect(() => lstatSync(lock)).toThrow()
+  })
 
   test('a live lock owner ends in a named failure before bun runs, within the wait budget', () => {
     const lock = join(dir, 'host-bun-install.lock')
