@@ -489,7 +489,7 @@ export function checkInstaller(installer: string, version = pinnedVersion()): Re
   } catch (e) {
     rep.fail((e as Error).message)
   } finally {
-    rmSync(scratch, { recursive: true, force: true })
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
   return { ok: rep.ok, lines: rep.lines }
 }
