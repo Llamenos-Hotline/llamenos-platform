@@ -379,6 +379,7 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     writeFileSync(path, source)
     const reader = cc({
       source: path,
+      flags: ['-nostdinc'],
       symbols: { read_native_pointer: { args: [FFIType.pointer, FFIType.u64], returns: FFIType.u64 } },
     })
     try {

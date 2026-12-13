@@ -174,7 +174,8 @@ export function probeVersion(lib: string, searchDir: string): { version?: string
 }
 
 export const NATIVE_POINTER_READER_SOURCE = `
-#include <stdint.h>
+typedef unsigned char uint8_t;
+typedef unsigned long long uint64_t;
 uint64_t read_native_pointer(void *address, uint64_t offset) {
   uint64_t value = 0;
   for (uint64_t i = 0; i < 8; i++) value |= ((uint64_t)((uint8_t *)address)[offset + i]) << (i * 8);
