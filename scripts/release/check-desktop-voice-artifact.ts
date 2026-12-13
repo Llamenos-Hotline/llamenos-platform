@@ -69,6 +69,7 @@ class Report {
   /** A file found in the installer: listed, never judged by itself. */
   list(msg: string) { this.lines.push(`  LIB   ${msg}`) }
   fail(msg: string) { this.ok = false; this.lines.push(`  FAIL  ${msg}`) }
+  warn(msg: string) { this.lines.push(`  WARN  ${msg}`) }
   check(cond: boolean, okMsg: string, failMsg: string) { if (cond) this.pass(okMsg); else this.fail(failMsg) }
 }
 
@@ -475,7 +476,33 @@ function checkWindows(rep: Report, root: string, version: string): void {
   rep.check(probe.version?.startsWith(version) === true, `bundled liblinphone loads: linphone_core_get_version() = ${probe.version}`, `bundled liblinphone did not load as ${version}: ${probe.version ?? probe.error}`)
 }
 
-export function checkInstaller(installer: string, version = pinnedVersion()): Result {
+interface CleanupOptions {
+  platform?: NodeJS.Platform
+  remove?: (path: string) => void
+  now?: () => number
+  sleep?: (ms: number) => void
+}
+
+function cleanupScratch(scratch: string, options: CleanupOptions): Error | undefined {
+  const platform = options.platform ?? process.platform
+  const remove = options.remove ?? ((path: string) => rmSync(path, { recursive: true, force: true }))
+  const now = options.now ?? Date.now
+  const sleep = options.sleep ?? ((ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms))
+  const deadline = now() + 5000
+  for (;;) {
+    try {
+      remove(scratch)
+      return
+    } catch (e) {
+      const error = e as NodeJS.ErrnoException
+      const retryable = platform === 'win32' && (error.code === 'EBUSY' || error.code === 'EPERM')
+      if (!retryable || now() >= deadline) return error
+      sleep(50)
+    }
+  }
+}
+
+export function checkInstaller(installer: string, version = pinnedVersion(), cleanupOptions: CleanupOptions = {}): Result {
   const rep = new Report()
   const scratch = mkdtempSync(join(tmpdir(), 'voice-artifact-'))
   const root = join(scratch, 'root')
@@ -489,7 +516,8 @@ export function checkInstaller(installer: string, version = pinnedVersion()): Re
   } catch (e) {
     rep.fail((e as Error).message)
   } finally {
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    const cleanupError = cleanupScratch(scratch, cleanupOptions)
+    if (cleanupError) rep.warn(`cleanup failed for temporary artifact directory ${scratch}: ${cleanupError.message}`)
   }
   return { ok: rep.ok, lines: rep.lines }
 }

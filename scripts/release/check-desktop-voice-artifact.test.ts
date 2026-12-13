@@ -163,6 +163,20 @@ function judge(over: Partial<Fixture> = {}) {
   return { ok: r.ok, out: r.lines.join('\n') }
 }
 
+function persistentWindowsLock() {
+  const state = { attempts: 0, now: 0, delays: [] as number[] }
+  const options = {
+    platform: 'win32' as const,
+    now: () => state.now,
+    sleep: (ms: number) => { state.delays.push(ms); state.now += ms },
+    remove: () => {
+      state.attempts++
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+    },
+  }
+  return { state, options }
+}
+
 beforeAll(() => {
   scratch = mkdtempSync(join(tmpdir(), 'voice-artifact-test-'))
 })
@@ -181,6 +195,52 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(out).toMatch(new RegExp(`^  LIB   usr/lib/${PRODUCT}/linphone-sdk/lib/liblinphone\\.so\\.10  sha256:[0-9a-f]{16}$`, 'm'))
     expect(out).not.toContain('FAIL')
     expect(ok).toBe(true)
+  })
+
+  test('retries transient Windows EBUSY and EPERM cleanup locks', () => {
+    let attempts = 0
+    let now = 0
+    const delays: number[] = []
+    const codes = ['EBUSY', 'EPERM']
+    const r = checkInstaller(buildDeb(), VERSION, {
+      platform: 'win32',
+      now: () => now,
+      sleep: (ms) => { delays.push(ms); now += ms },
+      remove: (path) => {
+        attempts++
+        if (attempts <= codes.length) throw Object.assign(new Error(`${codes[attempts - 1]}: resource busy or locked`), { code: codes[attempts - 1] })
+        rmSync(path, { recursive: true, force: true })
+      },
+    })
+    expect(r.ok).toBe(true)
+    expect(attempts).toBe(3)
+    expect(delays).toEqual([50, 50])
+    expect(r.lines.join('\n')).not.toContain('WARN')
+  })
+
+  test('warns about persistent cleanup failure without failing a passing artifact', () => {
+    const cleanup = persistentWindowsLock()
+    const r = checkInstaller(buildDeb(), VERSION, cleanup.options)
+    const out = r.lines.join('\n')
+    expect(r.ok).toBe(true)
+    expect(out).toContain('WARN')
+    expect(out).toContain('cleanup')
+    expect(out).toContain('EBUSY')
+    expect(out).not.toContain('FAIL')
+    expect(cleanup.state.now).toBe(5000)
+    expect(cleanup.state.delays).toHaveLength(100)
+    expect(cleanup.state.delays.every((delay) => delay === 50)).toBe(true)
+  })
+
+  test('keeps a real artifact failure as FAIL despite persistent cleanup failure', () => {
+    const cleanup = persistentWindowsLock()
+    const r = checkInstaller(buildDeb({ linked: false }), VERSION, cleanup.options)
+    const out = r.lines.join('\n')
+    expect(r.ok).toBe(false)
+    expect(out).toContain('built WITHOUT the voice feature')
+    expect(out).toContain('WARN')
+    expect(out).toContain('EBUSY')
+    expect(cleanup.state.now).toBe(5000)
   })
 
   test('FAILS a binary built without voice (the 0.22.0 defect)', () => {
