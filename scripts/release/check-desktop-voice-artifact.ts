@@ -173,17 +173,14 @@ export function probeVersion(lib: string, searchDir: string): { version?: string
   return { error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
 }
 
-export function readLittleEndianPointer(bytes: Uint8Array): number {
-  let value = 0n
-  for (let i = 7; i >= 0; i--) value = (value << 8n) | BigInt(bytes[i]!)
-  return Number(value)
+export const NATIVE_POINTER_READER_SOURCE = `
+#include <stdint.h>
+uint64_t read_native_pointer(void *address, uint64_t offset) {
+  uint64_t value = 0;
+  for (uint64_t i = 0; i < 8; i++) value |= ((uint64_t)((uint8_t *)address)[offset + i]) << (i * 8);
+  return value;
 }
-
-export function copyNativePointer(address: number, offset: number, copy: (destination: Uint8Array, sourceAddress: number) => void): number {
-  const bytes = new Uint8Array(8)
-  copy(bytes, address + offset)
-  return readLittleEndianPointer(bytes)
-}
+`
 
 /** Create a core in a fresh process and prove the bundled WebRTC and WASAPI plugin registrations. */
 export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: string, pluginsDir: string, platform: NodeJS.Platform = process.platform): { supported: boolean; wasapiSupported: boolean; error?: string } {
@@ -191,8 +188,9 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   const probe = join(scratch, 'probe.ts')
   const state = join(scratch, 'state')
   mkdirSync(state)
+  if (platform === 'win32') writeFileSync(join(scratch, 'reader.c'), NATIVE_POINTER_READER_SOURCE)
   writeFileSync(probe, [
-    "import { dlopen, FFIType, ptr, CString } from 'bun:ffi'",
+    "import { cc, dlopen, FFIType, CString } from 'bun:ffi'",
     "import { join } from 'node:path'",
     'const lib = dlopen(process.argv[2]!, {',
     '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
@@ -223,14 +221,11 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     "  const ms = dlopen(join(process.argv[6]!, 'mediastreamer2.dll'), {",
     '    ms_factory_get_snd_card_manager: { args: [FFIType.pointer], returns: FFIType.pointer },',
     '  })',
-    "  const crt = dlopen(process.platform === 'win32' ? 'msvcrt.dll' : process.platform === 'darwin' ? 'libc.dylib' : 'libc.so.6', {",
-    '    memcpy: { args: [FFIType.pointer, FFIType.pointer, FFIType.u64], returns: FFIType.pointer },',
+    '  const nativeReader = cc({',
+    "    source: new URL('./reader.c', import.meta.url),",
+    '    symbols: { read_native_pointer: { args: [FFIType.pointer, FFIType.u64], returns: FFIType.u64 } },',
     '  })',
-    `  const readLittleEndianPointer = ${readLittleEndianPointer.toString()}`,
-    `  const copyNativePointer = ${copyNativePointer.toString()}`,
-    '  const readPtr = (address: number, offset: number) => copyNativePointer(address, offset, (bytes, sourceAddress) => {',
-    '    crt.symbols.memcpy(ptr(bytes), sourceAddress, 8)',
-    '  })',
+    '  const readPtr = (address: number, offset: number) => Number(nativeReader.symbols.read_native_pointer(address, offset))',
     '  const msFactory = lib.symbols.linphone_core_get_ms_factory(core)',
     '  if (!msFactory) throw new Error("linphone_core_get_ms_factory returned NULL")',
     '  const manager = ms.symbols.ms_factory_get_snd_card_manager(msFactory)',
@@ -245,7 +240,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     '    descNode = readPtr(descNode, 8)',
     '  }',
     '  ms.close()',
-    '  crt.close()',
+    '  nativeReader.close()',
     '}',
     'console.log(`WASAPI_DESCRIPTORS=${wasapiDescriptors}`)',
     'lib.symbols.linphone_core_unref(core)',

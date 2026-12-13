@@ -13,7 +13,7 @@
 //
 // Needs cc and dpkg-deb (Linux). Missing tools fail the file rather than skip it.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { dlopen, FFIType, ptr } from 'bun:ffi'
+import { cc, FFIType, ptr } from 'bun:ffi'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -371,33 +371,24 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(result.wasapiSupported).toBe(true)
   })
 
-  test('Windows pointer reader decodes little-endian bytes without DataView', () => {
-    const read = (artifact as unknown as Record<string, unknown>).readLittleEndianPointer
-    expect(typeof read).toBe('function')
-    if (typeof read !== 'function') return
-    const bytes = new Uint8Array([0xff, 0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 0xff]).subarray(1, 9)
-    expect(read(bytes)).toBe(0x12345678)
-    expect(read(new Uint8Array(8))).toBe(0)
-  })
-
-  test('Windows pointer reader copies native pointers without Bun read or view helpers', () => {
-    const read = (artifact as unknown as Record<string, unknown>).copyNativePointer
-    expect(typeof read).toBe('function')
-    if (typeof read !== 'function') return
-    const crt = dlopen(process.platform === 'win32' ? 'msvcrt.dll' : process.platform === 'darwin' ? 'libc.dylib' : 'libc.so.6', {
-      memcpy: { args: [FFIType.pointer, FFIType.pointer, FFIType.u64], returns: FFIType.pointer },
+  test('Windows pointer reader decodes native little-endian pointers without Bun memory reads', () => {
+    const source = (artifact as unknown as Record<string, unknown>).NATIVE_POINTER_READER_SOURCE
+    expect(typeof source).toBe('string')
+    if (typeof source !== 'string') return
+    const path = join(scratch, 'native-pointer-reader.c')
+    writeFileSync(path, source)
+    const reader = cc({
+      source: path,
+      symbols: { read_native_pointer: { args: [FFIType.pointer, FFIType.u64], returns: FFIType.u64 } },
     })
     try {
       const memory = new Uint8Array(40)
       memory.set([0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0], 24)
-      const copy = (destination: Uint8Array, sourceAddress: number) => {
-        crt.symbols.memcpy(ptr(destination), sourceAddress, 8)
-      }
       const base = ptr(memory)
-      expect(read(base + 16, 8, copy)).toBe(0x12345678)
-      expect(read(base + 32, 0, copy)).toBe(0)
+      expect(Number(reader.symbols.read_native_pointer(base, 24))).toBe(0x12345678)
+      expect(Number(reader.symbols.read_native_pointer(base, 32))).toBe(0)
     } finally {
-      crt.close()
+      reader.close()
     }
   })
 
