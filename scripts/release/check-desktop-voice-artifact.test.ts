@@ -19,7 +19,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
-import { BINARY, checkInstaller, findInstallers, PRODUCT } from './check-desktop-voice-artifact'
+import { BINARY, checkInstaller, findInstallers, probeMediaFilter, PRODUCT } from './check-desktop-voice-artifact'
 import { APPIMAGE_NESTED_RUNPATH, MANIFEST, parseManifest, PLUGIN_MANIFEST, stageAppImageNestedPlugin } from './stage-linphone-runtime'
 
 const VERSION = '5.5.39'
@@ -161,6 +161,61 @@ int linphone_core_is_media_filter_supported(void *c, const char *name) { (void)c
 function judge(over: Partial<Fixture> = {}) {
   const r = checkInstaller(buildDeb(over), VERSION)
   return { ok: r.ok, out: r.lines.join('\n') }
+}
+
+function judgeWindowsDescriptorProbe() {
+  const deb = buildDeb()
+  const root = join(scratch, 'windows-descriptor-probe')
+  sh('dpkg-deb', ['-x', deb, root])
+  const sdk = join(root, 'usr', 'lib', PRODUCT, 'linphone-sdk')
+  const libDir = join(sdk, 'lib')
+  const source = join(scratch, 'mediastreamer2.c')
+  writeFileSync(source, `
+typedef struct fixture_list { void *data; struct fixture_list *next; } fixture_list;
+typedef struct fixture_desc {
+  const char *driver_type;
+  void *detect;
+  void *init;
+  void *set_level;
+  void *get_level;
+  void *set_capture;
+  void *set_control;
+  void *get_control;
+  void *create_reader;
+  void *create_writer;
+  void *uninit;
+  void *duplicate;
+  void *unload;
+  void *usage_hint;
+  void *audio_session_activated;
+  void *callkit_enabled;
+  void *audio_route_changed;
+  void *configure;
+  void *reload_requested;
+} fixture_desc;
+static void *fixture_constructor(void *card) { (void)card; return 0; }
+static fixture_desc wasapi = {
+  .driver_type = "WASAPI",
+  .create_reader = fixture_constructor,
+  .create_writer = fixture_constructor,
+};
+static fixture_list node = { &wasapi, 0 };
+static struct {
+  void *factory;
+  fixture_list *cards;
+  fixture_list *descs;
+  char *param_string;
+} manager = { .descs = &node };
+void *ms_factory_get_snd_card_manager(void *factory) { (void)factory; return &manager; }
+`)
+  sh('cc', ['-shared', '-fPIC', '-o', join(libDir, 'mediastreamer2.dll'), source])
+  return probeMediaFilter(
+    join(libDir, 'liblinphone.so.10'),
+    libDir,
+    join(sdk, 'share'),
+    join(libDir, 'mediastreamer', 'plugins'),
+    'win32',
+  )
 }
 
 function persistentWindowsLock() {
@@ -305,6 +360,13 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     const { ok, out } = judge({ noticesNamesPlugin: false })
     expect(out).toContain('NOTICES.md does not name: libmswebrtc.so')
     expect(ok).toBe(false)
+  })
+
+  test('Windows media-filter probe reads a null-terminated WASAPI descriptor list', () => {
+    const result = judgeWindowsDescriptorProbe()
+    expect(result.error).toBeUndefined()
+    expect(result.supported).toBe(true)
+    expect(result.wasapiSupported).toBe(true)
   })
 
   test('FAILS when liblinphone cannot register MSWebRTCAEC from the bundled plugin', () => {

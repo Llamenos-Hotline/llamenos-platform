@@ -174,13 +174,14 @@ export function probeVersion(lib: string, searchDir: string): { version?: string
 }
 
 /** Create a core in a fresh process and prove the bundled WebRTC and WASAPI plugin registrations. */
-export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: string, pluginsDir: string): { supported: boolean; wasapiSupported: boolean; error?: string } {
+export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: string, pluginsDir: string, platform: NodeJS.Platform = process.platform): { supported: boolean; wasapiSupported: boolean; error?: string } {
   const scratch = mkdtempSync(join(tmpdir(), 'voice-filter-probe-'))
   const probe = join(scratch, 'probe.ts')
   const state = join(scratch, 'state')
   mkdirSync(state)
   writeFileSync(probe, [
     "import { dlopen, FFIType, read, CString } from 'bun:ffi'",
+    "import { join } from 'node:path'",
     'const lib = dlopen(process.argv[2]!, {',
     '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
     "  linphone_factory_set_data_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
@@ -206,20 +207,23 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     'lib.symbols.linphone_core_enable_lime_x3dh(core, 0)',
     'console.log(`SUPPORTED=${lib.symbols.linphone_core_is_media_filter_supported(core, c("MSWebRTCAEC"))}`)',
     'let wasapiDescriptors = 0',
-    "if (process.platform === 'win32') {",
-    "  const ms = dlopen(`${process.argv[6]!}\\\\mediastreamer2.dll`, {",
+    `if (${platform === 'win32'}) {`,
+    "  const ms = dlopen(join(process.argv[6]!, 'mediastreamer2.dll'), {",
     '    ms_factory_get_snd_card_manager: { args: [FFIType.pointer], returns: FFIType.pointer },',
     '  })',
+    '  const readPtr = (address: number, offset: number) => Number(read.u64(address, offset))',
     '  const msFactory = lib.symbols.linphone_core_get_ms_factory(core)',
     '  if (!msFactory) throw new Error("linphone_core_get_ms_factory returned NULL")',
     '  const manager = ms.symbols.ms_factory_get_snd_card_manager(msFactory)',
     '  if (!manager) throw new Error("ms_factory_get_snd_card_manager returned NULL")',
-    '  let descNode = read.ptr(manager, 16)',
+    '  let descNode = readPtr(manager, 16)',
     '  for (let i = 0; descNode && i < 256; i++) {',
-    '    const desc = read.ptr(descNode, 0)',
-    '    const driver = new CString(read.ptr(desc, 0)).toString()',
-    "    if (driver === 'WASAPI' && read.ptr(desc, 64) && read.ptr(desc, 72)) wasapiDescriptors++",
-    '    descNode = read.ptr(descNode, 8)',
+    '    const desc = readPtr(descNode, 0)',
+    '    const driverPointer = readPtr(desc, 0)',
+    '    if (!driverPointer) throw new Error("sound-card descriptor has NULL driver_type")',
+    '    const driver = new CString(driverPointer).toString()',
+    "    if (driver === 'WASAPI' && readPtr(desc, 64) && readPtr(desc, 72)) wasapiDescriptors++",
+    '    descNode = readPtr(descNode, 8)',
     '  }',
     '  ms.close()',
     '}',
@@ -230,7 +234,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env['LD_LIBRARY_PATH']
   delete env['LD_PRELOAD']
-  if (process.platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
+  if (platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
   const r = run(process.execPath, [probe, lib, resourcesDir, pluginsDir, state, searchDir], { cwd: searchDir, env })
   rmSync(scratch, { recursive: true, force: true })
   const m = /^SUPPORTED=(\d+)$/m.exec(r.stdout)
