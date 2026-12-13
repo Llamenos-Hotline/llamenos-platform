@@ -179,9 +179,9 @@ export function readLittleEndianPointer(bytes: Uint8Array): number {
   return Number(value)
 }
 
-export function readNativePointer(address: number, offset: number, readByte: (address: number) => number): number {
+export function copyNativePointer(address: number, offset: number, copy: (destination: Uint8Array, sourceAddress: number) => void): number {
   const bytes = new Uint8Array(8)
-  for (let i = 0; i < 8; i++) bytes[i] = readByte(address + offset + i)
+  copy(bytes, address + offset)
   return readLittleEndianPointer(bytes)
 }
 
@@ -192,7 +192,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   const state = join(scratch, 'state')
   mkdirSync(state)
   writeFileSync(probe, [
-    "import { dlopen, FFIType, read, CString } from 'bun:ffi'",
+    "import { dlopen, FFIType, ptr, CString } from 'bun:ffi'",
     "import { join } from 'node:path'",
     'const lib = dlopen(process.argv[2]!, {',
     '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
@@ -223,9 +223,14 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     "  const ms = dlopen(join(process.argv[6]!, 'mediastreamer2.dll'), {",
     '    ms_factory_get_snd_card_manager: { args: [FFIType.pointer], returns: FFIType.pointer },',
     '  })',
+    "  const crt = dlopen(process.platform === 'win32' ? 'msvcrt.dll' : process.platform === 'darwin' ? 'libc.dylib' : 'libc.so.6', {",
+    '    memcpy: { args: [FFIType.pointer, FFIType.pointer, FFIType.u64], returns: FFIType.pointer },',
+    '  })',
     `  const readLittleEndianPointer = ${readLittleEndianPointer.toString()}`,
-    `  const readNativePointer = ${readNativePointer.toString()}`,
-    '  const readPtr = (address: number, offset: number) => readNativePointer(address, offset, (byteAddress) => read.u8(byteAddress))',
+    `  const copyNativePointer = ${copyNativePointer.toString()}`,
+    '  const readPtr = (address: number, offset: number) => copyNativePointer(address, offset, (bytes, sourceAddress) => {',
+    '    crt.symbols.memcpy(ptr(bytes), sourceAddress, 8)',
+    '  })',
     '  const msFactory = lib.symbols.linphone_core_get_ms_factory(core)',
     '  if (!msFactory) throw new Error("linphone_core_get_ms_factory returned NULL")',
     '  const manager = ms.symbols.ms_factory_get_snd_card_manager(msFactory)',
@@ -240,6 +245,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     '    descNode = readPtr(descNode, 8)',
     '  }',
     '  ms.close()',
+    '  crt.close()',
     '}',
     'console.log(`WASAPI_DESCRIPTORS=${wasapiDescriptors}`)',
     'lib.symbols.linphone_core_unref(core)',

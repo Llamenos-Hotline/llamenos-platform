@@ -13,6 +13,7 @@
 //
 // Needs cc and dpkg-deb (Linux). Missing tools fail the file rather than skip it.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { dlopen, FFIType, ptr } from 'bun:ffi'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -379,15 +380,25 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(read(new Uint8Array(8))).toBe(0)
   })
 
-  test('Windows pointer reader uses scalar byte reads at the requested struct offset', () => {
-    const read = (artifact as unknown as Record<string, unknown>).readNativePointer
+  test('Windows pointer reader copies native pointers without Bun read or view helpers', () => {
+    const read = (artifact as unknown as Record<string, unknown>).copyNativePointer
     expect(typeof read).toBe('function')
     if (typeof read !== 'function') return
-    const memory = new Uint8Array(40)
-    memory.set([0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0], 24)
-    const readByte = (address: number) => memory[address]!
-    expect(read(16, 8, readByte)).toBe(0x12345678)
-    expect(read(0, 32, readByte)).toBe(0)
+    const crt = dlopen(process.platform === 'win32' ? 'msvcrt.dll' : process.platform === 'darwin' ? 'libc.dylib' : 'libc.so.6', {
+      memcpy: { args: [FFIType.pointer, FFIType.pointer, FFIType.u64], returns: FFIType.pointer },
+    })
+    try {
+      const memory = new Uint8Array(40)
+      memory.set([0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0], 24)
+      const copy = (destination: Uint8Array, sourceAddress: number) => {
+        crt.symbols.memcpy(ptr(destination), sourceAddress, 8)
+      }
+      const base = ptr(memory)
+      expect(read(base + 16, 8, copy)).toBe(0x12345678)
+      expect(read(base + 32, 0, copy)).toBe(0)
+    } finally {
+      crt.close()
+    }
   })
 
   test('FAILS when liblinphone cannot register MSWebRTCAEC from the bundled plugin', () => {
