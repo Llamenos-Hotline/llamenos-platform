@@ -171,7 +171,7 @@ function judgeWindowsDescriptorProbe() {
   const libDir = join(sdk, 'lib')
   const source = join(scratch, 'mediastreamer2.c')
   writeFileSync(source, `
-typedef struct fixture_list { void *data; struct fixture_list *next; } fixture_list;
+typedef struct fixture_list { struct fixture_list *next; struct fixture_list *prev; void *data; } fixture_list;
 typedef struct fixture_desc {
   const char *driver_type;
   void *detect;
@@ -199,7 +199,9 @@ static fixture_desc wasapi = {
   .create_reader = fixture_constructor,
   .create_writer = fixture_constructor,
 };
-static fixture_list node = { &wasapi, 0 };
+static fixture_list node = { .data = &wasapi };
+fixture_list *bctbx_list_next(const fixture_list *elem) { return elem->next; }
+void *bctbx_list_get_data(const fixture_list *elem) { return elem->data; }
 static struct {
   void *factory;
   fixture_list *cards;
@@ -209,6 +211,7 @@ static struct {
 void *ms_factory_get_snd_card_manager(void *factory) { (void)factory; return &manager; }
 `)
   sh('cc', ['-shared', '-fPIC', '-o', join(libDir, 'mediastreamer2.dll'), source])
+  sh('cc', ['-shared', '-fPIC', '-o', join(libDir, 'bctoolbox.dll'), source])
   return probeMediaFilter(
     join(libDir, 'liblinphone.so.10'),
     libDir,
@@ -250,7 +253,7 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(out).toMatch(new RegExp(`^  LIB   usr/lib/${PRODUCT}/linphone-sdk/lib/liblinphone\\.so\\.10  sha256:[0-9a-f]{16}$`, 'm'))
     expect(out).not.toContain('FAIL')
     expect(ok).toBe(true)
-  }, 15_000)
+  }, 60_000)
 
   test('retries transient Windows EBUSY and EPERM cleanup locks', () => {
     let attempts = 0

@@ -125,6 +125,8 @@ type CoreFilterSupported = unsafe extern "C" fn(*mut c_void, *const c_char) -> u
 type CoreGetMsFactory = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 type CoreUnref = unsafe extern "C" fn(*mut c_void);
 type GetSoundCardManager = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type ListNext = unsafe extern "C" fn(*const c_void) -> *mut c_void;
+type ListGetData = unsafe extern "C" fn(*const c_void) -> *mut c_void;
 
 struct Core {
     pointer: *mut c_void,
@@ -164,8 +166,11 @@ unsafe fn wasapi_descriptors(
     search_dir: &Path,
 ) -> Result<usize, String> {
     let ms = Library::open(&search_dir.join("mediastreamer2.dll"))?;
+    let lists = Library::open(&search_dir.join("bctoolbox.dll"))?;
     let get_manager: GetSoundCardManager =
         unsafe { ms.symbol(b"ms_factory_get_snd_card_manager\0")? };
+    let list_next: ListNext = unsafe { lists.symbol(b"bctbx_list_next\0")? };
+    let list_data: ListGetData = unsafe { lists.symbol(b"bctbx_list_get_data\0")? };
     let factory = unsafe { get_ms_factory(core) };
     if factory.is_null() {
         return Err("linphone_core_get_ms_factory returned NULL".to_string());
@@ -181,7 +186,7 @@ unsafe fn wasapi_descriptors(
         if node.is_null() {
             break;
         }
-        let descriptor = unsafe { read_pointer(node, 0) };
+        let descriptor = unsafe { list_data(node) };
         if descriptor.is_null() {
             return Err("sound-card descriptor list contains NULL".to_string());
         }
@@ -195,7 +200,7 @@ unsafe fn wasapi_descriptors(
         {
             descriptors += 1;
         }
-        node = unsafe { read_pointer(node, 8) };
+        node = unsafe { list_next(node) };
     }
     Ok(descriptors)
 }
