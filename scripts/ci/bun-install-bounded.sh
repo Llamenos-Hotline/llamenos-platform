@@ -79,8 +79,10 @@
 # progress and both can exhaust their retry windows. Setting BUN_INSTALL_LOCK_FILE
 # to the same path on both runners serializes only the installs. The atomic
 # symlink lock records its owner's pid, is released on every exit, and a dead
-# owner's stale link is reclaimed. BUN_INSTALL_LOCK_WAIT_SEC bounds the wait and a
-# timeout fails this step by name before bun runs. Package caches remain per-job.
+# owner's stale link is reclaimed under a kernel-held advisory guard, so two
+# waiters cannot both remove the same stale owner. BUN_INSTALL_LOCK_WAIT_SEC
+# bounds the wait and a timeout fails this step by name before bun runs. Package
+# caches remain per-job.
 #
 # THE BOUND IS PORTABLE (#3312). GNU `timeout` is used when it is present and
 # actually supports --kill-after (the Linux runners). macOS ships no `timeout`
@@ -251,6 +253,58 @@ fail_final() { # <title> <message>
 
 join_reports() { local s; s="$(printf '%s | ' "${REPORTS[@]}")"; printf '%s' "${s% | }"; }
 
+# Serialize only stale reclamation. The guard is a persistent inode whose flock
+# is released by the kernel if its holder dies; it is never itself stale state.
+# Removing AND replacing the link before releasing the guard closes the window in
+# which another reclaimer could validate the old owner and then unlink a new one.
+reclaim_stale_lock() { # <expected-owner> <new-owner> -> acquired|removed|changed|busy
+  python3 - "$LOCK_FILE" "$1" "$2" <<'PY'
+import fcntl
+import os
+import sys
+
+lock, expected, token = sys.argv[1:]
+guard = os.open(lock + ".reclaim", os.O_RDWR | os.O_CREAT, 0o600)
+try:
+    try:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("busy")
+        sys.exit(0)
+    try:
+        current = os.readlink(lock)
+    except OSError:
+        print("changed")
+        sys.exit(0)
+    if current != expected:
+        print("changed")
+        sys.exit(0)
+    try:
+        os.kill(int(expected.split(":", 1)[0]), 0)
+    except ProcessLookupError:
+        pass
+    except (PermissionError, ValueError):
+        print("changed")
+        sys.exit(0)
+    else:
+        print("changed")
+        sys.exit(0)
+    try:
+        os.unlink(lock)
+    except FileNotFoundError:
+        print("changed")
+        sys.exit(0)
+    try:
+        os.symlink(token, lock)
+    except FileExistsError:
+        print("removed")
+    else:
+        print("acquired")
+finally:
+    os.close(guard)
+PY
+}
+
 acquire_lock() {
   [ -n "$LOCK_FILE" ] || return 0
   case "$LOCK_WAIT" in
@@ -263,7 +317,7 @@ acquire_lock() {
       "Could not create $(dirname "$LOCK_FILE"). No dependency install was started."
   fi
 
-  local started=$SECONDS elapsed owner pid nap announced=0
+  local started=$SECONDS elapsed owner pid nap announced=0 verdict rc
   while :; do
     if ln -s "$LOCK_TOKEN" "$LOCK_FILE" 2>/dev/null; then
       LOCK_HELD=1
@@ -276,13 +330,32 @@ acquire_lock() {
     pid="${owner%%:*}"
     case "$pid" in ''|*[!0-9]*) pid="" ;; esac
     if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-      # Remove only the stale link we just read. Another waiter may already
-      # have replaced it, and that new owner must not lose its lock.
-      if [ "$(readlink "$LOCK_FILE" 2>/dev/null || true)" = "$owner" ]; then
-        rm -f "$LOCK_FILE"
-        echo "${STEP}: removed stale exclusive install lock held by dead pid ${pid}."
+      if ! command -v python3 >/dev/null 2>&1; then
+        fail_final "${STEP} — cannot safely reclaim the exclusive install lock" \
+          "python3 is required to serialize stale-lock reclamation. No dependency install was started."
       fi
-      continue
+      verdict="$(reclaim_stale_lock "$owner" "$LOCK_TOKEN")"
+      rc=$?
+      if [ "$rc" -ne 0 ]; then
+        fail_final "${STEP} — cannot safely reclaim the exclusive install lock" \
+          "The stale-lock reclamation guard failed (exit ${rc}). No dependency install was started by this job."
+      fi
+      case "$verdict" in
+        acquired)
+          LOCK_HELD=1
+          echo "${STEP}: removed stale exclusive install lock held by dead pid ${pid}."
+          elapsed=$(( SECONDS - started ))
+          echo "${STEP}: acquired exclusive install lock ${LOCK_FILE} after ${elapsed}s."
+          return 0 ;;
+        removed)
+          echo "${STEP}: removed stale exclusive install lock held by dead pid ${pid}."
+          continue ;;
+        changed) continue ;;
+        busy) ;; # Apply the same bounded wait as for a live lock owner.
+        *)
+          fail_final "${STEP} — cannot safely reclaim the exclusive install lock" \
+            "The stale-lock reclamation guard returned an unrecognised result. No dependency install was started by this job." ;;
+      esac
     fi
 
     elapsed=$(( SECONDS - started ))

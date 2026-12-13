@@ -255,6 +255,8 @@ printf '%s\n' "$result"
     writeFileSync(join(dir, 'rm'), `#!/usr/bin/env bash
 if [ -n "\${RACE_DIR:-}" ] && [ "\${1:-}" = -f ] && [ "\${2:-}" = "$BUN_INSTALL_LOCK_FILE" ]; then
   if [ "$RUNNER_NAME" = b ]; then
+    current="$(/usr/bin/readlink "$BUN_INSTALL_LOCK_FILE" 2>/dev/null || true)"
+    case "$current" in *:b) exec /bin/rm "$@" ;; esac
     waited=0
     while [ ! -L "$BUN_INSTALL_LOCK_FILE" ] || [ "$(/usr/bin/readlink "$BUN_INSTALL_LOCK_FILE" 2>/dev/null)" = "$STALE_OWNER" ]; do
       [ "$waited" -lt 1000 ] || exit 1
