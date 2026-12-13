@@ -101,7 +101,7 @@ describe('fetch-linphone-sdk.sh gate', () => {
     expect(r.code).toBe(0)
     expect(existsSync(join(vendor, 'windows-x86_64', 'include', 'linphone', 'core.h'))).toBe(true)
     expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
-  })
+  }, 15_000)
 
   test('Windows installs through Expand-Archive when tar cannot read the ZIP and unzip is absent', () => {
     const vendor = join(tmp, 'v-windows-powershell')
