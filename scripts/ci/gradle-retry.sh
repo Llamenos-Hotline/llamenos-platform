@@ -89,23 +89,26 @@
 # restored cache — hundreds of requests to the registry that just blipped. The
 # first attempt never refreshes, so a green build costs nothing extra.
 #
-# WHY A PLUGIN MISS IS RETRIED WITH --info (#3222)
-# ------------------------------------------------
-# A plugin that cannot be resolved is reported as
+# WHY A MASKED RESOLUTION FAILURE IS RETRIED WITH --info (#3222)
+# -------------------------------------------------------------
+# Gradle has two resolution messages that hide the registry's answer:
 #
 #   > Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.3.0', apply: false]
 #     was not found in any of the following sources: ... (could not resolve plugin artifact ...)
+#   > Repository MavenRepo is disabled due to earlier error below:
 #
-# whether the repository answered 404, 429, 503 or never answered at all. The
-# status is dropped from that message (measured against Gradle 9.4.0 with a repository
-# that answers 429: `-q` and `--stacktrace` both print the generic text; `--info` alone
-# adds `Failed to get resource: GET. [HTTP 429: <url>]`). Two shards of two merge groups
-# (#3133, #3192) died on it after three attempts that took 27s, 2s and 2s, and nothing in
-# the log said whether the registry had throttled us, timed out, or lied. It also meant the
-# 429 branch below could never engage for a plugin: the very throttle it exists for was
-# invisible to it. So once an attempt fails with that masked message, every later attempt
-# runs with --info. The first attempt stays quiet, so a green build costs nothing extra,
-# and --info is only ever added on a path that has already failed.
+# They look the same whether the repository answered 404, 429, 503 or never answered
+# at all. The status is dropped from that message (measured against Gradle 9.4.0 with
+# a repository that answers 429: `-q` and `--stacktrace` both print the generic text;
+# `--info` alone adds `Failed to get resource: GET. [HTTP 429: <url>]`). Two shards of
+# two merge groups (#3133, #3192) died on the plugin form after three attempts that
+# took 27s, 2s and 2s, and nothing in the log said whether the registry had throttled
+# us, timed out, or lied. The disabled-repository form hid the same evidence for the
+# Cucumber dynamic range. It also meant the 429 branch below could never engage: the
+# very throttle it exists for was invisible to it. So once an attempt fails with either
+# masked message, every later attempt runs with --info. The first attempt stays quiet,
+# so a green build costs nothing extra, and --info is only ever added on a path that
+# has already failed.
 #
 # WHAT IS RETRIED
 # ---------------
@@ -204,7 +207,7 @@ first_failure() {
 
 REPORTS=()
 REFRESH=()   # becomes (--refresh-dependencies) once a remembered "Could not find" is suspected
-DIAG=()      # becomes (--info) once a plugin failure has hidden its HTTP status (#3222)
+DIAG=()      # becomes (--info) once a masked resolution failure has hidden its HTTP status (#3222)
 RATE_LIMITED=0   # becomes 1 once any attempt was answered with a 429 (#2879)
 rc=0
 for attempt in $(seq 1 "$ATTEMPTS"); do
@@ -260,8 +263,10 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
   if [ "${#REFRESH[@]}" -eq 0 ] && grep -qE -f "$CACHED_MISS_PATTERNS" "$log"; then
     REFRESH=(--refresh-dependencies)
   fi
-  # A plugin failure hides its HTTP status (see WHY A PLUGIN MISS IS RETRIED WITH --info).
-  if [ "${#DIAG[@]}" -eq 0 ] && grep -qE 'Plugin \[.*\] was not found in any of the following sources' "$log" \
+  # Masked resolution failures hide their HTTP status (see WHY A MASKED RESOLUTION FAILURE IS RETRIED WITH --info).
+  if [ "${#DIAG[@]}" -eq 0 ] \
+     && { grep -qE 'Plugin \[.*\] was not found in any of the following sources' "$log" \
+          || grep -qE 'Repository .* is disabled due to earlier error' "$log"; } \
      && ! grep -qE '\[HTTP [0-9]{3}:|Received status code' "$log"; then
     DIAG=(--info)
   fi
@@ -278,7 +283,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     delay=$(( base * (1 << (attempt - 1)) ))
     echo "gradle-retry: dependency resolution failed (attempt ${attempt}/${ATTEMPTS}): $(first_failure "$log")"
     [ "$RATE_LIMITED" -eq 1 ] && echo "gradle-retry: the registry answered 429 Too Many Requests — Gradle's own HTTP retries are cut to ${REPO_RETRIES} (initial backoff ${REPO_INITIAL_BACKOFF_MS}ms) and the delay base is ${base}s, so this does not add to the request rate being limited."
-    echo "gradle-retry: retrying in ${delay}s${REFRESH[*]:+ with ${REFRESH[*]} (Gradle remembers a 'Could not find'; a plain re-run would not ask the registry again)}${DIAG[*]:+ with ${DIAG[*]} (a plugin failure hides the registry HTTP status; the retry records it)}."
+    echo "gradle-retry: retrying in ${delay}s${REFRESH[*]:+ with ${REFRESH[*]} (Gradle remembers a 'Could not find'; a plain re-run would not ask the registry again)}${DIAG[*]:+ with ${DIAG[*]} (a masked resolution failure hides the registry HTTP status; the retry records it)}."
     sleep "$delay"
   fi
 done
