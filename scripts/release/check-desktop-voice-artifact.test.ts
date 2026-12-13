@@ -102,6 +102,7 @@ void linphone_core_enable_lime_x3dh(void *c, int on) { (void)c; (void)on; }
 int linphone_core_start(void *c) { (void)c; return 0; }
 void linphone_core_stop(void *c) { (void)c; }
 void linphone_core_unref(void *c) { (void)c; }
+void *linphone_core_get_ms_factory(void *c) { return c; }
 int linphone_core_is_media_filter_supported(void *c, const char *name) { (void)c; return strcmp(name, "MSWebRTCAEC") == 0 && ${f.webrtcSupported ? 1 : 0}; }
 `)
   const lib = join(build, 'liblinphone.so.10')
