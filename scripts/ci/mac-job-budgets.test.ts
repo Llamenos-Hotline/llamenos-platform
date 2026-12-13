@@ -22,7 +22,9 @@ interface Job {
 function job(file: string, id: string): Job {
   const path = join(ROOT, '.github/workflows', file)
   const workflow = Bun.YAML.parse(readFileSync(path, 'utf8')) as { jobs: Record<string, Job> }
-  return workflow.jobs[id]!
+  const found = workflow.jobs[id]
+  if (!found) throw new Error(`missing workflow job: ${file}:${id}`)
+  return found
 }
 
 function requiredMinutes(file: string, id: string, workAndCleanup: number): number {
@@ -31,7 +33,8 @@ function requiredMinutes(file: string, id: string, workAndCleanup: number): numb
   const diskWait = steps.find((step) => step.name?.startsWith("Guard the runner's disk headroom"))?.['timeout-minutes'] ?? 0
   const installs = steps.filter((step) => step.uses === './.github/actions/bun-install')
   expect(installs).toHaveLength(1)
-  const install = installs[0]!
+  const install = installs[0]
+  if (!install) throw new Error(`missing Bun install step: ${file}:${id}`)
   const attempts = Number(install.env?.BUN_INSTALL_MAX_ATTEMPTS)
   const lockWaitSeconds = Number(install.env?.BUN_INSTALL_LOCK_WAIT_SEC)
   const attemptBudgetSeconds = 120
