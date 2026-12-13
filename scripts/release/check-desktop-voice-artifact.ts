@@ -180,7 +180,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   const state = join(scratch, 'state')
   mkdirSync(state)
   writeFileSync(probe, [
-    "import { dlopen, FFIType, toBuffer, CString } from 'bun:ffi'",
+    "import { dlopen, FFIType, toArrayBuffer, CString } from 'bun:ffi'",
     "import { join } from 'node:path'",
     'const lib = dlopen(process.argv[2]!, {',
     '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
@@ -211,7 +211,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     "  const ms = dlopen(join(process.argv[6]!, 'mediastreamer2.dll'), {",
     '    ms_factory_get_snd_card_manager: { args: [FFIType.pointer], returns: FFIType.pointer },',
     '  })',
-    '  const readPtr = (address: number, offset: number) => Number(toBuffer(address, offset, 8).readBigUInt64LE(0))',
+    '  const readPtr = (address: number, offset: number) => Number(new DataView(toArrayBuffer(address, offset, 8)).getBigUint64(0, true))',
     '  const msFactory = lib.symbols.linphone_core_get_ms_factory(core)',
     '  if (!msFactory) throw new Error("linphone_core_get_ms_factory returned NULL")',
     '  const manager = ms.symbols.ms_factory_get_snd_card_manager(msFactory)',
