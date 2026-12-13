@@ -71,6 +71,17 @@
 # between jobs), so the cache a job installs from is one that job itself filled
 # from the registry, with every download verified.
 #
+# CO-TENANT COLD INSTALLS (#3745)
+# -------------------------------
+# The two self-hosted Mac runners share one host and its network. A merge group
+# starts ios-build-test and ios-e2e/build together; their isolated caches cannot
+# share completed downloads, so concurrent cold installs split the measured fetch
+# progress and both can exhaust their retry windows. Setting BUN_INSTALL_LOCK_FILE
+# to the same path on both runners serializes only the installs. The atomic
+# symlink lock records its owner's pid, is released on every exit, and a dead
+# owner's stale link is reclaimed. BUN_INSTALL_LOCK_WAIT_SEC bounds the wait and a
+# timeout fails this step by name before bun runs. Package caches remain per-job.
+#
 # THE BOUND IS PORTABLE (#3312). GNU `timeout` is used when it is present and
 # actually supports --kill-after (the Linux runners). macOS ships no `timeout`
 # and Windows' is a different program, so when the probe fails the same budget is
@@ -95,6 +106,13 @@ STEP="${BUN_INSTALL_STEP_NAME:-Install dependencies}"
 CACHE_STATE="${CACHE_STATE:-not used}"
 # Overridable so the test can drive a stub instead of the real registry.
 BUN="${BUN_BIN:-bun}"
+# Optional host-wide turnstile for co-tenant persistent runners. The lock is a
+# symlink whose target records its owner; symlink creation is atomic even when
+# the lock and RUNNER_TEMP are on different filesystems.
+LOCK_FILE="${BUN_INSTALL_LOCK_FILE:-}"
+LOCK_WAIT="${BUN_INSTALL_LOCK_WAIT_SEC:-1140}"
+LOCK_TOKEN="$$:${GITHUB_RUN_ID:-local}:${GITHUB_RUN_ATTEMPT:-1}:${RUNNER_NAME:-local}"
+LOCK_HELD=0
 
 # The flags are fixed here and nowhere else. The only variation a caller gets is
 # `--ignore-scripts`, which can only make an install do less.
@@ -146,7 +164,13 @@ if [ "${BUN_INSTALL_ISOLATED_CACHE:-0}" = "1" ]; then
 fi
 
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/bun-install-bounded.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+cleanup() {
+  rm -rf "$WORK"
+  if [ "$LOCK_HELD" = "1" ] && [ "$(readlink "$LOCK_FILE" 2>/dev/null || true)" = "$LOCK_TOKEN" ]; then
+    rm -f "$LOCK_FILE"
+  fi
+}
+trap cleanup EXIT
 
 # GNU `timeout` if it exists AND works with --kill-after; otherwise the watchdog.
 TIMEOUT_BIN=""
@@ -226,6 +250,57 @@ fail_final() { # <title> <message>
 }
 
 join_reports() { local s; s="$(printf '%s | ' "${REPORTS[@]}")"; printf '%s' "${s% | }"; }
+
+acquire_lock() {
+  [ -n "$LOCK_FILE" ] || return 0
+  case "$LOCK_WAIT" in
+    ''|*[!0-9]*)
+      fail_final "${STEP} — invalid exclusive install lock wait" \
+        "BUN_INSTALL_LOCK_WAIT_SEC must be a non-negative integer, got '${LOCK_WAIT}'." ;;
+  esac
+  if ! mkdir -p "$(dirname "$LOCK_FILE")"; then
+    fail_final "${STEP} — cannot create the exclusive install lock directory" \
+      "Could not create $(dirname "$LOCK_FILE"). No dependency install was started."
+  fi
+
+  local started=$SECONDS elapsed owner pid nap announced=0
+  while :; do
+    if ln -s "$LOCK_TOKEN" "$LOCK_FILE" 2>/dev/null; then
+      LOCK_HELD=1
+      elapsed=$(( SECONDS - started ))
+      echo "${STEP}: acquired exclusive install lock ${LOCK_FILE} after ${elapsed}s."
+      return 0
+    fi
+
+    owner="$(readlink "$LOCK_FILE" 2>/dev/null || true)"
+    pid="${owner%%:*}"
+    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      # Remove only the stale link we just read. Another waiter may already
+      # have replaced it, and that new owner must not lose its lock.
+      if [ "$(readlink "$LOCK_FILE" 2>/dev/null || true)" = "$owner" ]; then
+        rm -f "$LOCK_FILE"
+        echo "${STEP}: removed stale exclusive install lock held by dead pid ${pid}."
+      fi
+      continue
+    fi
+
+    elapsed=$(( SECONDS - started ))
+    if [ "$elapsed" -ge "$LOCK_WAIT" ]; then
+      fail_final "${STEP} — exclusive install lock was not available within ${LOCK_WAIT}s" \
+        "Another install on this host still holds ${LOCK_FILE} (owner: ${owner:-unreadable}). No dependency install was started by this job; this is a bounded co-tenant wait, not a lockfile or test failure."
+    fi
+    if [ "$announced" -eq 0 ]; then
+      echo "${STEP}: waiting up to ${LOCK_WAIT}s for exclusive install lock ${LOCK_FILE} (owner: ${owner:-unreadable})."
+      announced=1
+    fi
+    nap=$(( LOCK_WAIT - elapsed ))
+    [ "$nap" -le 5 ] || nap=5
+    sleep "$nap"
+  done
+}
+
+acquire_lock
 
 n=0
 while [ "$n" -lt "$MAX_ATTEMPTS" ]; do

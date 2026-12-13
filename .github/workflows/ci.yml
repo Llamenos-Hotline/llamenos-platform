@@ -3110,6 +3110,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       # TMPDIR pinned on every bun/node step for node's and bun's JS temp
       # files; it is NOT what `bun install` uses (see the step above). HOME is
@@ -3128,12 +3131,16 @@ jobs:
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
       # The cold cache has 926 entries and resumes between attempts. One Mac had
-      # 925 entries after three stalls; the other had only 614 after four. Eight
-      # attempts are bounded at 8 x (120 + 15) = 1080 seconds. Other callers keep three.
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 x (120 + 15) = 1080s: 2220s (37 min).
+      # Other callers keep three attempts and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
           BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
@@ -3384,6 +3391,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       - name: Setup Bun (for codegen)
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -3397,12 +3407,16 @@ jobs:
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
       # The cold cache has 926 entries and resumes between attempts. One Mac had
-      # 925 entries after three stalls; the other had only 614 after four. Eight
-      # attempts are bounded at 8 x (120 + 15) = 1080 seconds. Other callers keep three.
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 x (120 + 15) = 1080s: 2220s (37 min).
+      # Other callers keep three attempts and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
           BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated

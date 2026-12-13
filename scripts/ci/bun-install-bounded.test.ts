@@ -6,7 +6,7 @@
 // and a package.json the lockfile does not match. The real `timeout` is used, so
 // every stall below is a genuine wall-clock budget expiring.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -25,6 +25,7 @@ mode="\${plan[$i]}"
 echo "bun install v1.3.5 (1e86cebd)"
 case "$mode" in
   ok) echo "1330 packages installed [9.82s]" ;;
+  slow) echo "start $RUNNER_NAME" >> "$STUB_EVENTS"; sleep 1; echo "1330 packages installed [1.00s]"; echo "end $RUNNER_NAME" >> "$STUB_EVENTS" ;;
   hang) mkdir -p "$BUN_INSTALL_CACHE_DIR/pkg-$n@1.0.0@@@1"; echo "Resolving dependencies"; exec sleep 60 ;;
   hangchild) mkdir -p "$BUN_INSTALL_CACHE_DIR/pkg-$n@1.0.0@@@1"; echo "Resolving dependencies"; sleep 60 & wait ;;
   refused) echo "error: ConnectionRefused downloading tarball is-odd@3.0.1"; exit 1 ;;
@@ -180,6 +181,59 @@ describe('bun-install-bounded.sh', () => {
     expect(err.message).toContain('attempt 1: STALLED')
     expect(err.message).toContain('attempt 2: the lockfile and the tree disagree')
   })
+})
+
+describe('bun-install-bounded.sh exclusive install lock', () => {
+  test('two cold installs on one host never overlap', async () => {
+    const lock = join(dir, 'host-bun-install.lock')
+    const events = join(dir, 'events.log')
+    const results = await Promise.all(['a', 'b'].map(async (name) => {
+      const p = Bun.spawn(['bash', SCRIPT], {
+        env: {
+          PATH: `${dir}:${process.env.PATH}`,
+          HOME: dir,
+          RUNNER_TEMP: dir,
+          RUNNER_NAME: name,
+          GITHUB_STEP_SUMMARY: summary,
+          BUN_INSTALL_CACHE_DIR: join(dir, `cache-${name}`),
+          BUN_INSTALL_ISOLATED_CACHE: '1',
+          BUN_INSTALL_LOCK_FILE: lock,
+          BUN_INSTALL_LOCK_WAIT_SEC: '10',
+          BUN_INSTALL_BUDGET_SEC: '5',
+          STUB_CALLS: join(dir, `calls-${name}.log`),
+          STUB_COUNT: join(dir, `count-${name}`),
+          STUB_EVENTS: events,
+          STUB_PLAN: 'slow',
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(p.stdout).text(),
+        new Response(p.stderr).text(),
+        p.exited,
+      ])
+      return { name, code, out: stdout + stderr }
+    }))
+
+    expect(results.map((r) => r.code)).toEqual([0, 0])
+    expect(readFileSync(events, 'utf8').trim().split('\n').map((l) => l.split(' ')[0])).toEqual(['start', 'end', 'start', 'end'])
+    for (const r of results) {
+      expect(readFileSync(join(dir, `calls-${r.name}.log`), 'utf8').trim()).toBe('bun install --frozen-lockfile')
+      expect(r.out).toContain('per-job, never restored')
+    }
+    expect(() => lstatSync(lock)).toThrow()
+  }, 15_000)
+
+  test('a live lock owner ends in a named failure before bun runs, within the wait budget', () => {
+    const lock = join(dir, 'host-bun-install.lock')
+    symlinkSync(`${process.pid}:test-holder`, lock)
+    const r = run('ok', { BUN_INSTALL_LOCK_FILE: lock, BUN_INSTALL_LOCK_WAIT_SEC: '1' })
+    expect(r.code).toBe(1)
+    expect(r.calls).toBe('')
+    expect(r.seconds).toBeLessThan(10)
+    expect(annotation(r.out, 'error').title).toContain('exclusive install lock was not available within 1s')
+  }, 15_000)
 })
 
 // The Mac has no GNU `timeout`, and Windows' is another program: the same budget

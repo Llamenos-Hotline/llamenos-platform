@@ -69,12 +69,17 @@ describe('the real tree', () => {
     expect(violations.filter((v) => v.rule === 'R7')).toEqual([])
   })
 
-  test.each(MAC_INSTALL_JOBS)('%s:%s allows eight resumed install attempts into an isolated cache', (file, id) => {
-    const installs = job(real, file, id).steps!.filter((step) => step.uses === './.github/actions/bun-install')
+  test.each(MAC_INSTALL_JOBS)('%s:%s serializes eight resumed install attempts with isolated caches', (file, id) => {
+    const steps = job(real, file, id).steps!
+    const lockExport = steps.findIndex((step) => step.run?.includes('BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock'))
+    expect(lockExport).toBeGreaterThanOrEqual(0)
+    const installs = steps.filter((step) => step.uses === './.github/actions/bun-install')
     expect(installs.length).toBeGreaterThan(0)
     for (const install of installs) {
+      expect(lockExport).toBeLessThan(steps.indexOf(install))
       expect(install.with?.cache).toBe('isolated')
       expect(install.env?.BUN_INSTALL_MAX_ATTEMPTS).toBe('8')
+      expect(install.env?.BUN_INSTALL_LOCK_WAIT_SEC).toBe('1140')
     }
   })
 })
