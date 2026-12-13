@@ -379,6 +379,17 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(read(new Uint8Array(8))).toBe(0)
   })
 
+  test('Windows pointer reader uses scalar byte reads at the requested struct offset', () => {
+    const read = (artifact as unknown as Record<string, unknown>).readNativePointer
+    expect(typeof read).toBe('function')
+    if (typeof read !== 'function') return
+    const memory = new Uint8Array(40)
+    memory.set([0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0], 24)
+    const readByte = (address: number) => memory[address]!
+    expect(read(16, 8, readByte)).toBe(0x12345678)
+    expect(read(0, 32, readByte)).toBe(0)
+  })
+
   test('FAILS when liblinphone cannot register MSWebRTCAEC from the bundled plugin', () => {
     const { ok, out } = judge({ webrtcSupported: false })
     expect(out).toContain('MSWebRTCAEC')

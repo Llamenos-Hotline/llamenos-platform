@@ -179,6 +179,12 @@ export function readLittleEndianPointer(bytes: Uint8Array): number {
   return Number(value)
 }
 
+export function readNativePointer(address: number, offset: number, readByte: (address: number) => number): number {
+  const bytes = new Uint8Array(8)
+  for (let i = 0; i < 8; i++) bytes[i] = readByte(address + offset + i)
+  return readLittleEndianPointer(bytes)
+}
+
 /** Create a core in a fresh process and prove the bundled WebRTC and WASAPI plugin registrations. */
 export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: string, pluginsDir: string, platform: NodeJS.Platform = process.platform): { supported: boolean; wasapiSupported: boolean; error?: string } {
   const scratch = mkdtempSync(join(tmpdir(), 'voice-filter-probe-'))
@@ -186,7 +192,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   const state = join(scratch, 'state')
   mkdirSync(state)
   writeFileSync(probe, [
-    "import { dlopen, FFIType, toBuffer, CString } from 'bun:ffi'",
+    "import { dlopen, FFIType, read, CString } from 'bun:ffi'",
     "import { join } from 'node:path'",
     'const lib = dlopen(process.argv[2]!, {',
     '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
@@ -217,10 +223,9 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     "  const ms = dlopen(join(process.argv[6]!, 'mediastreamer2.dll'), {",
     '    ms_factory_get_snd_card_manager: { args: [FFIType.pointer], returns: FFIType.pointer },',
     '  })',
-    '  const readPtr = (address: number, offset: number) => {',
-    '    const bytes = toBuffer(address, offset, 8)',
-    `    return (${readLittleEndianPointer.toString()})(bytes)`,
-    '  }',
+    `  const readLittleEndianPointer = ${readLittleEndianPointer.toString()}`,
+    `  const readNativePointer = ${readNativePointer.toString()}`,
+    '  const readPtr = (address: number, offset: number) => readNativePointer(address, offset, (byteAddress) => read.u8(byteAddress))',
     '  const msFactory = lib.symbols.linphone_core_get_ms_factory(core)',
     '  if (!msFactory) throw new Error("linphone_core_get_ms_factory returned NULL")',
     '  const manager = ms.symbols.ms_factory_get_snd_card_manager(msFactory)',
