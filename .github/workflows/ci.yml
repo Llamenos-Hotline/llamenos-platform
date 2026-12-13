@@ -3024,7 +3024,7 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
-    timeout-minutes: 81
+    timeout-minutes: 118
 
     steps:
       # MANDATORY, and must stay the literal first step — same guard, same
@@ -3081,8 +3081,9 @@ jobs:
       # (#2470, #2518). The wait is a script shared with every other
       # caller, not a step flag, so a caller cannot ship without it —
       # scripts/ci/mac-runner-disk-guard-wait.test.ts fails CI on the bare
-      # guard. The job's timeout-minutes is its own 45 PLUS this step's cap;
-      # change them together.
+      # guard. The job's timeout-minutes is its own 45 PLUS this step's 36-minute
+      # cap and the install's 37-minute ceiling: 45 + 36 + 37 = 118. Change them
+      # together; scripts/ci/mac-job-budgets.test.ts pins the arithmetic.
       - name: Guard the runner's disk headroom (wait out a co-tenant)
         timeout-minutes: 36
         env:
@@ -3343,7 +3344,7 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
-    timeout-minutes: 66
+    timeout-minutes: 103
 
     steps:
       # MANDATORY, and must stay the literal first step. Unlike ios-build-test
@@ -3368,7 +3369,8 @@ jobs:
       # Same guard, same reasoning as ios-build-test's copy: refuse loudly
       # rather than let the shared volume fill and kill the runner agent.
       # It waits for a co-tenant like ios-build-test's copy, for the same
-      # reason (#2533); the job's timeout-minutes is its own 30 PLUS the cap.
+      # reason (#2533). The job's timeout-minutes is its own 30 PLUS this step's
+      # 36-minute cap and the install's 37-minute ceiling: 30 + 36 + 37 = 103.
       - name: Guard the runner's disk headroom (wait out a co-tenant)
         timeout-minutes: 36
         env:
