@@ -173,90 +173,30 @@ export function probeVersion(lib: string, searchDir: string): { version?: string
   return { error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
 }
 
-export const NATIVE_POINTER_READER_SOURCE = `
-typedef unsigned char uint8_t;
-typedef unsigned long long uint64_t;
-uint64_t read_native_pointer(void *address, uint64_t offset) {
-  uint64_t value = 0;
-  for (uint64_t i = 0; i < 8; i++) value |= ((uint64_t)((uint8_t *)address)[offset + i]) << (i * 8);
-  return value;
-}
-`
-
-/** Create a core in a fresh process and prove the bundled WebRTC and WASAPI plugin registrations. */
+/** Create a core in a fresh native process and prove the bundled WebRTC and WASAPI plugin registrations. */
 export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: string, pluginsDir: string, platform: NodeJS.Platform = process.platform): { supported: boolean; wasapiSupported: boolean; error?: string } {
   const scratch = mkdtempSync(join(tmpdir(), 'voice-filter-probe-'))
-  const probe = join(scratch, 'probe.ts')
   const state = join(scratch, 'state')
+  const executable = join(scratch, platform === 'win32' ? 'probe.exe' : 'probe')
+  const source = join(ROOT, 'scripts', 'release', 'probe-desktop-voice.rs')
   mkdirSync(state)
-  if (platform === 'win32') writeFileSync(join(scratch, 'reader.c'), NATIVE_POINTER_READER_SOURCE)
-  writeFileSync(probe, [
-    "import { cc, dlopen, FFIType, CString } from 'bun:ffi'",
-    "import { join } from 'node:path'",
-    'const lib = dlopen(process.argv[2]!, {',
-    '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
-    "  linphone_factory_set_data_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
-    "  linphone_factory_set_config_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
-    "  linphone_factory_set_top_resources_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
-    "  linphone_factory_set_msplugins_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
-    '  linphone_factory_create_core_3: { args: [FFIType.pointer, FFIType.pointer, FFIType.pointer, FFIType.pointer], returns: FFIType.pointer },',
-    "  linphone_core_enable_database: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
-    "  linphone_core_enable_lime_x3dh: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
-    "  linphone_core_is_media_filter_supported: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.u8 },",
-    "  linphone_core_get_ms_factory: { args: [FFIType.pointer], returns: FFIType.pointer },",
-    "  linphone_core_unref: { args: [FFIType.pointer], returns: FFIType.void },",
-    '})',
-    'const c = (s: string) => Buffer.from(`${s}\\0`)',
-    'const factory = lib.symbols.linphone_factory_get()',
-    'lib.symbols.linphone_factory_set_data_dir(factory, c(process.argv[5]!))',
-    'lib.symbols.linphone_factory_set_config_dir(factory, c(process.argv[5]!))',
-    'lib.symbols.linphone_factory_set_top_resources_dir(factory, c(process.argv[3]!))',
-    'lib.symbols.linphone_factory_set_msplugins_dir(factory, c(process.argv[4]!))',
-    'const core = lib.symbols.linphone_factory_create_core_3(factory, null, null, null)',
-    'if (!core) throw new Error("linphone_factory_create_core_3 returned NULL")',
-    'lib.symbols.linphone_core_enable_database(core, 0)',
-    'lib.symbols.linphone_core_enable_lime_x3dh(core, 0)',
-    'console.log(`SUPPORTED=${lib.symbols.linphone_core_is_media_filter_supported(core, c("MSWebRTCAEC"))}`)',
-    'let wasapiDescriptors = 0',
-    `if (${platform === 'win32'}) {`,
-    "  const ms = dlopen(join(process.argv[6]!, 'mediastreamer2.dll'), {",
-    '    ms_factory_get_snd_card_manager: { args: [FFIType.pointer], returns: FFIType.pointer },',
-    '  })',
-    '  const nativeReader = cc({',
-    "    source: new URL('./reader.c', import.meta.url),",
-    '    symbols: { read_native_pointer: { args: [FFIType.pointer, FFIType.u64], returns: FFIType.u64 } },',
-    '  })',
-    '  const readPtr = (address: number, offset: number) => Number(nativeReader.symbols.read_native_pointer(address, offset))',
-    '  const msFactory = lib.symbols.linphone_core_get_ms_factory(core)',
-    '  if (!msFactory) throw new Error("linphone_core_get_ms_factory returned NULL")',
-    '  const manager = ms.symbols.ms_factory_get_snd_card_manager(msFactory)',
-    '  if (!manager) throw new Error("ms_factory_get_snd_card_manager returned NULL")',
-    '  let descNode = readPtr(manager, 16)',
-    '  for (let i = 0; descNode && i < 256; i++) {',
-    '    const desc = readPtr(descNode, 0)',
-    '    const driverPointer = readPtr(desc, 0)',
-    '    if (!driverPointer) throw new Error("sound-card descriptor has NULL driver_type")',
-    '    const driver = new CString(driverPointer).toString()',
-    "    if (driver === 'WASAPI' && readPtr(desc, 64) && readPtr(desc, 72)) wasapiDescriptors++",
-    '    descNode = readPtr(descNode, 8)',
-    '  }',
-    '  ms.close()',
-    '  nativeReader.close()',
-    '}',
-    'console.log(`WASAPI_DESCRIPTORS=${wasapiDescriptors}`)',
-    'lib.symbols.linphone_core_unref(core)',
-    'lib.close()',
-  ].join('\n'))
-  const env: NodeJS.ProcessEnv = { ...process.env }
-  delete env['LD_LIBRARY_PATH']
-  delete env['LD_PRELOAD']
-  if (platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
-  const r = run(process.execPath, [probe, lib, resourcesDir, pluginsDir, state, searchDir], { cwd: searchDir, env })
-  rmSync(scratch, { recursive: true, force: true })
-  const m = /^SUPPORTED=(\d+)$/m.exec(r.stdout)
-  const wasapiDescriptors = /^WASAPI_DESCRIPTORS=(\d+)$/m.exec(r.stdout)
-  if (r.status === 0 && m && wasapiDescriptors) return { supported: m[1] !== '0', wasapiSupported: wasapiDescriptors[1] !== '0' }
-  return { supported: false, wasapiSupported: false, error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
+  try {
+    const build = run('rustc', ['--edition=2021', source, '-o', executable])
+    if (build.status !== 0) {
+      return { supported: false, wasapiSupported: false, error: `native probe compilation failed: ${(build.stderr || build.stdout).trim().slice(-1500)}` }
+    }
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    delete env['LD_LIBRARY_PATH']
+    delete env['LD_PRELOAD']
+    if (platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
+    const r = run(executable, [lib, resourcesDir, pluginsDir, state, searchDir, platform === 'win32' ? '1' : '0'], { cwd: searchDir, env })
+    const m = /^SUPPORTED=(\d+)$/m.exec(r.stdout)
+    const wasapiDescriptors = /^WASAPI_DESCRIPTORS=(\d+)$/m.exec(r.stdout)
+    if (r.status === 0 && m && wasapiDescriptors) return { supported: m[1] !== '0', wasapiSupported: wasapiDescriptors[1] !== '0' }
+    return { supported: false, wasapiSupported: false, error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 }
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')

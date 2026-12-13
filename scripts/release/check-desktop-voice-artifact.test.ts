@@ -13,15 +13,13 @@
 //
 // Needs cc and dpkg-deb (Linux). Missing tools fail the file rather than skip it.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { cc, FFIType, ptr } from 'bun:ffi'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, probeMediaFilter, PRODUCT } from './check-desktop-voice-artifact'
-import * as artifact from './check-desktop-voice-artifact'
 import { APPIMAGE_NESTED_RUNPATH, MANIFEST, parseManifest, PLUGIN_MANIFEST, stageAppImageNestedPlugin } from './stage-linphone-runtime'
 
 const VERSION = '5.5.39'
@@ -364,32 +362,19 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(ok).toBe(false)
   })
 
-  test('Windows media-filter probe reads a null-terminated WASAPI descriptor list', () => {
-    const result = judgeWindowsDescriptorProbe()
-    expect(result.error).toBeUndefined()
-    expect(result.supported).toBe(true)
-    expect(result.wasapiSupported).toBe(true)
-  })
-
-  test('Windows pointer reader decodes native little-endian pointers without Bun memory reads', () => {
-    const source = (artifact as unknown as Record<string, unknown>).NATIVE_POINTER_READER_SOURCE
-    expect(typeof source).toBe('string')
-    if (typeof source !== 'string') return
-    const path = join(scratch, 'native-pointer-reader.c')
-    writeFileSync(path, source)
-    const reader = cc({
-      source: path,
-      flags: ['-nostdinc'],
-      symbols: { read_native_pointer: { args: [FFIType.pointer, FFIType.u64], returns: FFIType.u64 } },
-    })
+  test('Windows media-filter probe traverses WASAPI descriptors in a standalone native child', () => {
+    const unavailableBun = join(scratch, 'unavailable-bun')
+    writeFileSync(unavailableBun, '#!/bin/sh\nexit 97\n')
+    chmodSync(unavailableBun, 0o755)
+    const execPath = process.execPath
+    process.execPath = unavailableBun
     try {
-      const memory = new Uint8Array(40)
-      memory.set([0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0], 24)
-      const base = ptr(memory)
-      expect(Number(reader.symbols.read_native_pointer(base, 24))).toBe(0x12345678)
-      expect(Number(reader.symbols.read_native_pointer(base, 32))).toBe(0)
+      const result = judgeWindowsDescriptorProbe()
+      expect(result.error).toBeUndefined()
+      expect(result.supported).toBe(true)
+      expect(result.wasapiSupported).toBe(true)
     } finally {
-      reader.close()
+      process.execPath = execPath
     }
   })
 
