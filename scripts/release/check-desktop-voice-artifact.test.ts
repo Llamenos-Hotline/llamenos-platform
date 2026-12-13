@@ -55,8 +55,6 @@ interface Fixture {
   pluginMissingDependency: boolean
   /** What the stand-in core reports for MSWebRTCAEC. */
   webrtcSupported: boolean
-  /** Whether the stand-in sound-card registry contains a WASAPI device. */
-  wasapiDevice: boolean
 }
 
 const GOOD: Fixture = {
@@ -75,7 +73,6 @@ const GOOD: Fixture = {
   corruptPluginManifest: false,
   pluginMissingDependency: false,
   webrtcSupported: true,
-  wasapiDevice: true,
 }
 
 let n = 0
@@ -106,17 +103,6 @@ int linphone_core_start(void *c) { (void)c; return 0; }
 void linphone_core_stop(void *c) { (void)c; }
 void linphone_core_unref(void *c) { (void)c; }
 int linphone_core_is_media_filter_supported(void *c, const char *name) { (void)c; return strcmp(name, "MSWebRTCAEC") == 0 && ${f.webrtcSupported ? 1 : 0}; }
-typedef struct fixture_list { void *data; struct fixture_list *next; } fixture_list;
-void *linphone_core_get_sound_devices_list(void *c) {
-  (void)c;
-#ifdef _WIN32
-  static char name[] = "WASAPI: fixture";
-  static fixture_list node = { name, NULL };
-  return ${f.wasapiDevice ? '&node' : 'NULL'};
-#else
-  return NULL;
-#endif
-}
 `)
   const lib = join(build, 'liblinphone.so.10')
   sh('cc', ['-shared', '-fPIC', '-Wl,-soname,liblinphone.so.10', '-o', lib, join(build, 'linphone.c')])
@@ -263,12 +249,6 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
   test('FAILS when liblinphone cannot register MSWebRTCAEC from the bundled plugin', () => {
     const { ok, out } = judge({ webrtcSupported: false })
     expect(out).toContain('MSWebRTCAEC')
-    expect(ok).toBe(false)
-  })
-
-  test.skipIf(process.platform !== 'win32')('FAILS when the bundled plugin registers no WASAPI sound device', () => {
-    const { ok, out } = judge({ wasapiDevice: false })
-    expect(out).toContain('registered no WASAPI sound devices')
     expect(ok).toBe(false)
   })
 

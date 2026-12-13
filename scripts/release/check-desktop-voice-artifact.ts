@@ -33,7 +33,7 @@
  *      closure. `BUNDLED-PLUGINS.txt` separately covers dlopen'ed plugins and
  *      their own dependencies; they are deliberately not required by the exe;
  *   6. dynamic filters — a fresh core loads the installed plugin directory and
- *      registers MSWebRTCAEC and enumerates WASAPI sound devices on Windows;
+ *      registers MSWebRTCAEC and the WASAPI sound-card descriptor on Windows;
  *   7. notices — `linphone-sdk/NOTICES.md` names every bundled library file, and
  *      the AGPL, GPL and LGPL texts are present.
  *
@@ -180,6 +180,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   mkdirSync(state)
   writeFileSync(probe, [
     "import { dlopen, FFIType, read, CString } from 'bun:ffi'",
+    "import { join } from 'node:path'",
     'const lib = dlopen(process.argv[2]!, {',
     '  linphone_factory_get: { args: [], returns: FFIType.pointer },',
     "  linphone_factory_set_data_dir: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.void },",
@@ -190,7 +191,6 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     "  linphone_core_enable_database: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
     "  linphone_core_enable_lime_x3dh: { args: [FFIType.pointer, FFIType.i32], returns: FFIType.void },",
     "  linphone_core_is_media_filter_supported: { args: [FFIType.pointer, FFIType.cstring], returns: FFIType.u8 },",
-    '  linphone_core_get_sound_devices_list: { args: [FFIType.pointer], returns: FFIType.pointer },',
     "  linphone_core_unref: { args: [FFIType.pointer], returns: FFIType.void },",
     '})',
     'const c = (s: string) => Buffer.from(`${s}\\0`)',
@@ -204,15 +204,31 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     'lib.symbols.linphone_core_enable_database(core, 0)',
     'lib.symbols.linphone_core_enable_lime_x3dh(core, 0)',
     'console.log(`SUPPORTED=${lib.symbols.linphone_core_is_media_filter_supported(core, c("MSWebRTCAEC"))}`)',
-    'let node = lib.symbols.linphone_core_get_sound_devices_list(core)',
-    'let wasapiDevices = 0',
-    'for (let i = 0; node && i < 256; i++) {',
-    '  const name = new CString(read.ptr(node, 0)).toString()',
-    '  console.log(`SOUND_DEVICE=${name}`)',
-    "  if (name.startsWith('WASAPI:')) wasapiDevices++",
-    '  node = read.ptr(node, 8)',
+    'let wasapiDescriptors = 0',
+    "if (process.platform === 'win32') {",
+    "  const ms = dlopen(join(process.argv[6]!, 'mediastreamer2.dll'), {",
+    '    ms_factory_new_with_voip: { args: [], returns: FFIType.pointer },',
+    '    ms_factory_get_snd_card_manager: { args: [FFIType.pointer], returns: FFIType.pointer },',
+    '    ms_factory_destroy: { args: [FFIType.pointer], returns: FFIType.void },',
+    '  })',
+    "  const wasapi = dlopen(join(process.argv[4]!, 'libmswasapi.dll'), {",
+    '    libmswasapi_init: { args: [FFIType.pointer], returns: FFIType.void },',
+    '  })',
+    '  const msFactory = ms.symbols.ms_factory_new_with_voip()',
+    '  wasapi.symbols.libmswasapi_init(msFactory)',
+    '  const manager = ms.symbols.ms_factory_get_snd_card_manager(msFactory)',
+    '  let descNode = read.ptr(manager, 16)',
+    '  for (let i = 0; descNode && i < 256; i++) {',
+    '    const desc = read.ptr(descNode, 0)',
+    '    const driver = new CString(read.ptr(desc, 0)).toString()',
+    "    if (driver === 'WASAPI' && read.ptr(desc, 64) && read.ptr(desc, 72)) wasapiDescriptors++",
+    '    descNode = read.ptr(descNode, 8)',
+    '  }',
+    '  ms.symbols.ms_factory_destroy(msFactory)',
+    '  wasapi.close()',
+    '  ms.close()',
     '}',
-    'console.log(`WASAPI_DEVICES=${wasapiDevices}`)',
+    'console.log(`WASAPI_DESCRIPTORS=${wasapiDescriptors}`)',
     'lib.symbols.linphone_core_unref(core)',
     'lib.close()',
   ].join('\n'))
@@ -220,11 +236,11 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   delete env['LD_LIBRARY_PATH']
   delete env['LD_PRELOAD']
   if (process.platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
-  const r = run(process.execPath, [probe, lib, resourcesDir, pluginsDir, state], { cwd: searchDir, env })
+  const r = run(process.execPath, [probe, lib, resourcesDir, pluginsDir, state, searchDir], { cwd: searchDir, env })
   rmSync(scratch, { recursive: true, force: true })
   const m = /^SUPPORTED=(\d+)$/m.exec(r.stdout)
-  const wasapiDevices = /^WASAPI_DEVICES=(\d+)$/m.exec(r.stdout)
-  if (r.status === 0 && m && wasapiDevices) return { supported: m[1] !== '0', wasapiSupported: wasapiDevices[1] !== '0' }
+  const wasapiDescriptors = /^WASAPI_DESCRIPTORS=(\d+)$/m.exec(r.stdout)
+  if (r.status === 0 && m && wasapiDescriptors) return { supported: m[1] !== '0', wasapiSupported: wasapiDescriptors[1] !== '0' }
   return { supported: false, wasapiSupported: false, error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
 }
 
@@ -458,7 +474,7 @@ function checkWindows(rep: Report, root: string, version: string): void {
     checkResources(rep, dir, manifest, plugins)
     const filter = probeMediaFilter(join(dir, here.get('liblinphone.dll')!), dir, join(dir, 'linphone-sdk', 'share'), join(dir, 'linphone-sdk', 'lib', 'mediastreamer', 'plugins'))
     rep.check(filter.supported, 'MSWebRTCAEC is registered by the bundled libmswebrtc plugin', `bundled libmswebrtc did not register MSWebRTCAEC: ${filter.error ?? 'filter unsupported'}`)
-    rep.check(filter.wasapiSupported, 'WASAPI sound devices are registered by the bundled libmswasapi plugin', `bundled libmswasapi registered no WASAPI sound devices: ${filter.error ?? 'no WASAPI devices'}`)
+    rep.check(filter.wasapiSupported, 'WASAPI sound-card capture/playback constructors are registered by the bundled libmswasapi plugin', `bundled libmswasapi did not register its sound-card capture/playback constructors: ${filter.error ?? 'descriptor absent'}`)
   }
 
   const probe = probeVersion(join(dir, here.get('liblinphone.dll')!), dir)
