@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, probeMediaFilter, PRODUCT } from './check-desktop-voice-artifact'
+import * as artifact from './check-desktop-voice-artifact'
 import { APPIMAGE_NESTED_RUNPATH, MANIFEST, parseManifest, PLUGIN_MANIFEST, stageAppImageNestedPlugin } from './stage-linphone-runtime'
 
 const VERSION = '5.5.39'
@@ -367,6 +368,15 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(result.error).toBeUndefined()
     expect(result.supported).toBe(true)
     expect(result.wasapiSupported).toBe(true)
+  })
+
+  test('Windows pointer reader decodes little-endian bytes without DataView', () => {
+    const read = (artifact as unknown as Record<string, unknown>).readLittleEndianPointer
+    expect(typeof read).toBe('function')
+    if (typeof read !== 'function') return
+    const bytes = new Uint8Array([0xff, 0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 0xff]).subarray(1, 9)
+    expect(read(bytes)).toBe(0x12345678)
+    expect(read(new Uint8Array(8))).toBe(0)
   })
 
   test('FAILS when liblinphone cannot register MSWebRTCAEC from the bundled plugin', () => {

@@ -173,6 +173,12 @@ export function probeVersion(lib: string, searchDir: string): { version?: string
   return { error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
 }
 
+export function readLittleEndianPointer(bytes: Uint8Array): number {
+  let value = 0n
+  for (let i = 7; i >= 0; i--) value = (value << 8n) | BigInt(bytes[i]!)
+  return Number(value)
+}
+
 /** Create a core in a fresh process and prove the bundled WebRTC and WASAPI plugin registrations. */
 export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: string, pluginsDir: string, platform: NodeJS.Platform = process.platform): { supported: boolean; wasapiSupported: boolean; error?: string } {
   const scratch = mkdtempSync(join(tmpdir(), 'voice-filter-probe-'))
@@ -213,7 +219,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
     '  })',
     '  const readPtr = (address: number, offset: number) => {',
     '    const bytes = toBuffer(address, offset, 8)',
-    '    return Number(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(0, true))',
+    `    return (${readLittleEndianPointer.toString()})(bytes)`,
     '  }',
     '  const msFactory = lib.symbols.linphone_core_get_ms_factory(core)',
     '  if (!msFactory) throw new Error("linphone_core_get_ms_factory returned NULL")',
