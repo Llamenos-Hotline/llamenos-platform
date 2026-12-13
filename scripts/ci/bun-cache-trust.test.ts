@@ -69,12 +69,12 @@ describe('the real tree', () => {
     expect(violations.filter((v) => v.rule === 'R7')).toEqual([])
   })
 
-  test.each(MAC_INSTALL_JOBS)('%s:%s allows a fourth resumed install attempt into an isolated cache', (file, id) => {
+  test.each(MAC_INSTALL_JOBS)('%s:%s allows eight resumed install attempts into an isolated cache', (file, id) => {
     const installs = job(real, file, id).steps!.filter((step) => step.uses === './.github/actions/bun-install')
     expect(installs.length).toBeGreaterThan(0)
     for (const install of installs) {
       expect(install.with?.cache).toBe('isolated')
-      expect(install.env?.BUN_INSTALL_MAX_ATTEMPTS).toBe('4')
+      expect(install.env?.BUN_INSTALL_MAX_ATTEMPTS).toBe('8')
     }
   })
 })
