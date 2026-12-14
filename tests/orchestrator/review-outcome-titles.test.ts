@@ -217,6 +217,10 @@ const OUTCOMES: readonly (readonly [string, Facts, ReviewOutcomeToken])[] = [
   // under the same budget and exhausts again.
   ['(6b) budget exhausted — the engine ran a full session and reached no verdict',
     reviewed('budget-exhausted', 'failure'), 'NO-VERDICT:budget-exhausted'],
+  ['the shared Fable weekly invocation budget is exhausted',
+    reviewed('review-quota-exhausted', 'failure'), 'NO-VERDICT:review-quota-exhausted'],
+  ['the Fable weekly budget stopped the smoke spawn',
+    smokeFailed('review-quota-exhausted'), 'NO-VERDICT:review-quota-exhausted'],
   // #1485's own shape, once a salvage call recovers what the exhausted
   // session had concluded (review.ts's `salvagePartialVerdict`). Two
   // outcomes, two names, and NEITHER of them green: a partial rejection
@@ -678,6 +682,9 @@ describe('rail: runReviewCi names the result of every return path', () => {
     ['the reviewer used its whole turn budget',
       { secondOpinion: async () => ({ verdict: 'UNREADABLE' as const, text: 'Error: Reached max turns (10)', failureKind: 'budget-exhausted' as const }) },
       'budget-exhausted', false],
+    ['the shared Fable weekly invocation budget was exhausted before spawn',
+      { secondOpinion: async () => ({ verdict: 'UNREADABLE' as const, text: '4/4 Fable reservations spent', failureKind: 'review-quota-exhausted' as const }) },
+      'review-quota-exhausted', false],
     // A salvaged PARTIAL review: still UNREADABLE (the gate's fail-closed
     // shape is untouched), but now carrying what the exhausted session had
     // concluded. `ok` is false for BOTH — a partial pass must never be a

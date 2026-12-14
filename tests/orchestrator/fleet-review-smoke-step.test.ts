@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
@@ -342,10 +342,12 @@ function runStep(
   runMode: 'fail' | 'bad-verdict' | 'bad-model' | 'pass' | 'auth-fail' | 'empty' | 'prose' | 'quota-body' | 'flaky',
   extraEnv: Record<string, string> = {},
   engines: { primary?: 'kimi' | 'claude'; fallback?: 'on' | 'off' } = {},
+  cwd = process.cwd(),
 ): { status: number | null; output: string } {
   const scriptPath = join(scratch, 'step.sh')
   writeFileSync(scriptPath, script)
   const result = spawnSync('bash', ['-e', scriptPath], {
+    cwd,
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -923,5 +925,92 @@ describe('rail: the smoke step tolerates a primary cannot-run via the other engi
     expect(output).toContain('engine-unavailable')
     expect(output).toContain('kimi failed (engine-unavailable) and the claude fallback also failed')
     expect(output).toContain('simulated: Unexpected server error from provider')
+  })
+})
+
+
+describe('Fable smoke invocations share the four-slot ISO-week budget', () => {
+  const model = 'claude-FaBlE-smoke-test'
+  const env = () => ({
+    FLEET_REVIEW_MODEL: model,
+    FLEET_HOME: join(scratch, 'fleet-home'),
+    MOCK_CLAUDE_CALLS: join(scratch, 'fable-claude-calls'),
+  })
+  const callCount = () => existsSync(env().MOCK_CLAUDE_CALLS)
+    ? readFileSync(env().MOCK_CLAUDE_CALLS, 'utf8').split('\n').filter((line) => line === 'call').length : 0
+  const slotCount = () => {
+    const root = join(env().FLEET_HOME, '.llamenos-fleet', 'fable-review-budget')
+    return existsSync(root) ? readdirSync(root).reduce((n, week) => n + readdirSync(join(root, week)).length, 0) : 0
+  }
+
+  it('allows four actual spawns and refuses the fifth with no ledger growth or process', () => {
+    for (let i = 0; i < 4; i++) {
+      const result = runStep(smokeStepScript(), 'pass', env())
+      expect(result.status, result.output).toBe(0)
+    }
+    const fifth = runStep(smokeStepScript(), 'pass', env())
+    expect(fifth.status).toBe(1)
+    expect(fifth.output).toContain(`${FAILED_MARKER} review-quota-exhausted`)
+    expect(fifth.output).toContain('4/4')
+    expect(callCount()).toBe(4)
+    expect(slotCount()).toBe(4)
+  })
+
+  it('a cap refusal takes the healthy non-Fable fallback without another Claude spawn', () => {
+    for (let i = 0; i < 4; i++) runStep(smokeStepScript(), 'pass', env())
+    const fifth = runStep(smokeStepScript(), 'pass', { ...env(), MOCK_KIMI_RUN_MODE: 'pass' }, { primary: 'claude', fallback: 'on' })
+    expect(fifth.status, fifth.output).toBe(0)
+    expect(fifth.output).toContain('engine=kimi fallback; claude unavailable: review-quota-exhausted')
+    expect(callCount()).toBe(4)
+    expect(slotCount()).toBe(4)
+  })
+
+  it('an unreadable first answer cannot spend a fifth slot as an unreadable retry', () => {
+    for (let i = 0; i < 3; i++) runStep(smokeStepScript(), 'pass', env())
+    const fourth = runStep(smokeStepScript(), 'prose', env())
+    expect(fourth.status).toBe(1)
+    expect(fourth.output).toContain(`${FAILED_MARKER} review-quota-exhausted`)
+    expect(callCount()).toBe(4)
+    expect(slotCount()).toBe(4)
+  })
+
+  it('a non-Fable smoke does not create budget state', () => {
+    const result = runStep(smokeStepScript(), 'pass', { FLEET_HOME: env().FLEET_HOME })
+    expect(result.status, result.output).toBe(0)
+    expect(slotCount()).toBe(0)
+  })
+
+  const oldBase = () => {
+    const base = join(scratch, 'old-base')
+    mkdirSync(join(base, 'orchestrator', 'src'), { recursive: true })
+    writeFileSync(join(base, 'orchestrator', 'src', 'review.ts'), `
+      export function reviewerInvocationFor() {
+        const engine = process.env.FLEET_REVIEW_PRIMARY === 'kimi' ? 'kimi' : 'claude'
+        return { engine, binary: engine, model: engine === 'claude' ? process.env.FLEET_REVIEW_MODEL : '' }
+      }
+      export function parseVerdict(text) { return text.trimEnd().endsWith('VERDICT: PASS') ? 'PASS' : 'UNREADABLE' }
+    `)
+    return base
+  }
+
+  it('fails closed before spawn when the trusted base predates the reservation primitive', () => {
+    const result = runStep(smokeStepScript(), 'pass', env(), { primary: 'claude', fallback: 'off' }, oldBase())
+    expect(result.status).toBe(1)
+    expect(result.output).toContain(`${FAILED_MARKER} review-quota-exhausted`)
+    expect(result.output).toContain('review-budget.ts')
+    expect(callCount()).toBe(0)
+  })
+
+  it('also refuses a base-pinned Fable specialist when the smoke models are non-Fable', () => {
+    const base = oldBase()
+    mkdirSync(join(base, '.claude', 'agents'), { recursive: true })
+    writeFileSync(join(base, '.claude', 'agents', 'crypto-security-reviewer.md'),
+      '---\nname: crypto-security-reviewer\nmodel: claude-fable-5-2\n---\nReview.\n')
+    const result = runStep(smokeStepScript(), 'pass', { FLEET_HOME: env().FLEET_HOME },
+      { primary: 'claude', fallback: 'off' }, base)
+    expect(result.status).toBe(1)
+    expect(result.output).toContain('Fable reviewer pin but no shared reservation primitive')
+    expect(callCount()).toBe(0)
+    expect(slotCount()).toBe(0)
   })
 })
