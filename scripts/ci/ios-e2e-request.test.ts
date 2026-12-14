@@ -10,7 +10,7 @@ import {
   validatePullRequest,
   type Api,
   type RequestIo,
-} from './ios-e2e-request.ts'
+} from './ios-e2e-request'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const REPO = 'Llamenos-Hotline/llamenos-platform'

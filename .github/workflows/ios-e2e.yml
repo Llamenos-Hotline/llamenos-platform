@@ -1276,6 +1276,8 @@ jobs:
           # ci-mac-shards.txt on a Mac shard. That is all four now. Must match
           # the `host: mac` entries in the matrix above; guards.test.ts asserts
           # the two agree, and that no entry names a hosted host at all.
+          # One comma-separated CLI argument, not three array entries.
+          # shellcheck disable=SC2054
           extra+=(--mac-shards 0,1,2,3)
           python3 apps/ios/scripts/ui-tests.py shard --index ${{ matrix.shard }} --total ${{ strategy.job-total }} "${extra[@]}" | tee "$RUNNER_TEMP/shard-args.txt"
           test -s "$RUNNER_TEMP/shard-args.txt" || { echo "::error::shard ${{ matrix.shard }} selected no test classes"; exit 1; }
