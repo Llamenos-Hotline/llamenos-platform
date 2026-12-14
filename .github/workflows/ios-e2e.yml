@@ -133,9 +133,9 @@ jobs:
       contents: read
     # 45 minutes for the build itself (measured max 10.0 over 71 green Mac
     # builds), PLUS the disk guard's 36-minute step cap below and the serialized
-    # install's 37-minute ceiling: 45 + 36 + 37 = 118. Neither wait may come out
+    # install's 40-minute ceiling: 45 + 36 + 40 = 121. Neither wait may come out
     # of the build's own budget and turn an honest fast refusal into a timeout.
-    timeout-minutes: 118
+    timeout-minutes: 121
 
     steps:
       # MANDATORY, and must stay the literal first step: this job now runs on
@@ -477,12 +477,14 @@ jobs:
       # 925 entries after three stalls; the other had only 614 after four. Merge
       # groups start two cold installs together, so the host-wide lock exported
       # above gives each one a full fetch window while their caches stay isolated.
-      # A waiter is bounded by 1140s plus 8 x (120 + 15) = 1080s: 2220s (37 min).
-      # Other callers keep three attempts and no lock.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
           BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
           BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
@@ -788,8 +790,8 @@ jobs:
       actions: read
     # The original 65 minutes covered the 50-minute test step and 15 minutes of
     # setup, warm-up, reporting and cleanup. The serialized install adds its full
-    # 37-minute wait-plus-attempts ceiling: 65 + 37 = 102.
-    timeout-minutes: 102
+    # 40-minute wait-plus-attempts ceiling: 65 + 40 = 105.
+    timeout-minutes: 105
 
     strategy:
       fail-fast: false
@@ -984,12 +986,14 @@ jobs:
       # 925 entries after three stalls; the other had only 614 after four. Merge
       # groups start two cold installs together, so the host-wide lock exported
       # above gives each one a full fetch window while their caches stay isolated.
-      # A waiter is bounded by 1140s plus 8 x (120 + 15) = 1080s: 2220s (37 min).
-      # Other callers keep three attempts and no lock.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
           BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
           BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
@@ -1265,7 +1269,7 @@ jobs:
             >"$RUNNER_TEMP/app-shard-${{ matrix.shard }}.log" 2>&1 &
           echo "APP_LOG_PID=$!" >> "$GITHUB_ENV"
 
-      # The job's 102-minute cap includes this 50, the 37-minute serialized
+      # The job's 105-minute cap includes this 50, the 40-minute serialized
       # install ceiling, and the original 15-minute setup/report/cleanup reserve
       # (which also contains the warm-up's 10-minute cap). Shards are balanced by
       # measured time (ui-tests.py shard) at ~37 min per-PR; the nightly adds the

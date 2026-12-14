@@ -28,6 +28,7 @@ case "$mode" in
   slow) echo "start $RUNNER_NAME" >> "$STUB_EVENTS"; sleep 1; echo "1330 packages installed [1.00s]"; echo "end $RUNNER_NAME" >> "$STUB_EVENTS" ;;
   hang) mkdir -p "$BUN_INSTALL_CACHE_DIR/pkg-$n@1.0.0@@@1"; echo "Resolving dependencies"; exec sleep 60 ;;
   hangchild) mkdir -p "$BUN_INSTALL_CACHE_DIR/pkg-$n@1.0.0@@@1"; echo "Resolving dependencies"; sleep 60 & wait ;;
+  hangsecret) mkdir -p "$BUN_INSTALL_CACHE_DIR/pkg-$n@1.0.0@@@1"; echo "Resolving dependencies"; bash -c 'sleep 60; sleep 60' --token=supersecret & wait ;;
   refused) echo "error: ConnectionRefused downloading tarball is-odd@3.0.1"; exit 1 ;;
   integrity:*) echo "error: Integrity check failed for tarball: \${mode#integrity:}"; echo "error: IntegrityCheckFailed extracting tarball from \${mode#integrity:}"; exit 1 ;;
   frozen) echo "Resolving dependencies"; echo "Resolved, downloaded and extracted [20]"; echo "error: lockfile had changes, but lockfile is frozen"; echo "note: try re-running without --frozen-lockfile and commit the updated lockfile"; exit 1 ;;
@@ -43,6 +44,11 @@ beforeEach(() => {
   summary = join(dir, 'summary.md')
   writeFileSync(join(dir, 'bun'), STUB_BUN)
   chmodSync(join(dir, 'bun'), 0o755)
+  writeFileSync(join(dir, 'sample'), `#!/usr/bin/env bash
+echo "sample $*" >> "$STUB_SAMPLES"
+echo "Call graph: stub sample for pid $1"
+`)
+  chmodSync(join(dir, 'sample'), 0o755)
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -58,6 +64,7 @@ function run(plan: string, extra: Record<string, string> = {}) {
       STUB_CALLS: join(dir, 'calls.log'),
       STUB_COUNT: join(dir, 'count'),
       STUB_PLAN: plan,
+      STUB_SAMPLES: join(dir, 'samples.log'),
       BUN_INSTALL_BUDGET_SEC: '2',
       ...extra,
     },
@@ -383,6 +390,19 @@ describe('bun-install-bounded.sh without a usable GNU timeout (macOS, Windows)',
     expect(r.code).toBe(1)
     expect(attempts(r.calls)).toBe(1)
   })
+
+  test('the macOS watchdog samples the install tree before terminating a diagnostic stall', () => {
+    const r = run('hangchild', {
+      BUN_INSTALL_MAX_ATTEMPTS: '1',
+      BUN_INSTALL_BUDGET_SEC: '1',
+      BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1',
+    })
+    expect(r.code).toBe(1)
+    expect(attempts(r.calls)).toBe(2)
+    expect(r.out).toContain('diagnostic install process tree')
+    expect(r.out).toContain('Call graph: stub sample for pid')
+    expect(r.seconds).toBeLessThan(20)
+  }, 20_000)
 })
 
 describe('bun-install-bounded.sh flags', () => {
@@ -394,6 +414,56 @@ describe('bun-install-bounded.sh flags', () => {
     // No other variation is available: a caller cannot pass --no-verify, --force or a changed lockfile.
     expect(run('ok', { BUN_INSTALL_IGNORE_SCRIPTS: '--no-verify' }).calls.trim()).toBe('bun install --frozen-lockfile')
   })
+})
+
+describe('bun-install-bounded.sh same-cache diagnostic attempt', () => {
+  const diagnostic = {
+    BUN_INSTALL_MAX_ATTEMPTS: '2',
+    BUN_INSTALL_BUDGET_SEC: '1',
+    BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1',
+  }
+
+  test('one verbose attempt follows the final normal stall and records cache and live-process evidence before failing honestly', () => {
+    const r = run('hang hang hangsecret', diagnostic)
+    expect(r.code).toBe(1)
+    expect(r.calls.trim().split('\n')).toEqual([
+      'bun install --frozen-lockfile',
+      'bun install --frozen-lockfile',
+      'bun install --frozen-lockfile --verbose',
+    ])
+    expect(r.out).toContain('diagnostic cache before (2 entries, sorted)')
+    expect(r.out).toContain('diagnostic cache after (3 entries, sorted)')
+    expect(r.out).toContain('diagnostic cache entries that landed (1)')
+    expect(r.out).toContain('pkg-3@1.0.0@@@1')
+    expect(r.out).toContain('diagnostic install process tree')
+    expect(r.out).toContain('Call graph: stub sample for pid')
+    expect(r.out).toContain('via the built-in watchdog')
+    expect(r.out).not.toContain('supersecret')
+    expect(r.out).toContain('[REDACTED]')
+    const err = annotation(r.out, 'error')
+    expect(err.title).toContain('did not complete after 2 normal attempts and 1 diagnostic attempt')
+    expect(err.message).toContain('diagnostic attempt: STALLED')
+    expect(err.message).not.toContain('could not finish downloading')
+  }, 20_000)
+
+  test('a diagnostic attempt that completes is a warned success and still captures before/after cache names', () => {
+    const r = run('hang hang ok', diagnostic)
+    expect(r.code).toBe(0)
+    expect(r.calls.trim().split('\n')[2]).toBe('bun install --frozen-lockfile --verbose')
+    expect(r.out).toContain('diagnostic cache before (2 entries, sorted)')
+    expect(r.out).toContain('diagnostic cache after (2 entries, sorted)')
+    expect(r.out).toContain('diagnostic cache entries that landed (0)')
+    expect(annotation(r.out, 'warning').title).toContain('passed only after 2 failed attempt(s)')
+    expect(existsSync(join(dir, 'samples.log'))).toBe(false)
+  }, 20_000)
+
+  test('a final non-stall failure does not get a diagnostic retry', () => {
+    const r = run('hang weird', diagnostic)
+    expect(r.code).toBe(1)
+    expect(attempts(r.calls)).toBe(2)
+    expect(r.calls).not.toContain('--verbose')
+    expect(existsSync(join(dir, 'samples.log'))).toBe(false)
+  }, 20_000)
 })
 
 // A self-hosted runner's HOME survives the job. bun does not re-check a cached

@@ -36,20 +36,22 @@ function requiredMinutes(file: string, id: string, workAndCleanup: number): numb
   const install = installs[0]
   if (!install) throw new Error(`missing Bun install step: ${file}:${id}`)
   const attempts = Number(install.env?.BUN_INSTALL_MAX_ATTEMPTS)
+  const diagnosticAttempts = Number(install.env?.BUN_INSTALL_DIAGNOSTIC_ATTEMPT)
   const lockWaitSeconds = Number(install.env?.BUN_INSTALL_LOCK_WAIT_SEC)
   const attemptBudgetSeconds = 120
   const killGraceSeconds = 15
-  const installSeconds = lockWaitSeconds + attempts * (attemptBudgetSeconds + killGraceSeconds)
-  expect(installSeconds).toBe(2220)
+  expect(diagnosticAttempts).toBe(1)
+  const installSeconds = lockWaitSeconds + (attempts + diagnosticAttempts) * (attemptBudgetSeconds + killGraceSeconds)
+  expect(installSeconds).toBe(2355)
   return workAndCleanup + diskWait + Math.ceil(installSeconds / 60)
 }
 
 describe('self-hosted Mac job budgets include the serialized install window', () => {
   test.each([
-    ['ci.yml', 'ios-build-test', 45, 118],
-    ['ci.yml', 'ios-compile-check', 30, 103],
-    ['ios-e2e.yml', 'build', 45, 118],
-    ['ios-e2e.yml', 'ui', 65, 102],
+    ['ci.yml', 'ios-build-test', 45, 121],
+    ['ci.yml', 'ios-compile-check', 30, 106],
+    ['ios-e2e.yml', 'build', 45, 121],
+    ['ios-e2e.yml', 'ui', 65, 105],
   ])('%s:%s has its original work/cleanup budget plus disk wait and install', (file, id, workAndCleanup, expected) => {
     const required = requiredMinutes(file, id, workAndCleanup)
     expect(required).toBe(expected)
