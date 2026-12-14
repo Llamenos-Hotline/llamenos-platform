@@ -4,12 +4,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   activeMergeGroupFor,
-  parseRequest,
-  preflight,
-  publish,
+  parseRequestLabel,
+  requestLabel,
   validatePullRequest,
   type Api,
-  type RequestIo,
 } from './ios-e2e-request'
 
 const ROOT = join(import.meta.dir, '..', '..')
@@ -17,23 +15,13 @@ const REPO = 'Llamenos-Hotline/llamenos-platform'
 const SHA = 'a'.repeat(40)
 const OTHER_SHA = 'b'.repeat(40)
 
-function io(): RequestIo & { outputs: Record<string, string>; summaries: string[] } {
-  const outputs: Record<string, string> = {}
-  const summaries: string[] = []
-  return {
-    outputs,
-    summaries,
-    output(key, value) { outputs[key] = value },
-    summary(text) { summaries.push(text) },
-  }
-}
-
 class FakeApi implements Api {
-  posts: { path: string; body: unknown }[] = []
   constructor(
     readonly pr: unknown = {
+      number: 123,
       state: 'open',
       html_url: `https://github.com/${REPO}/pull/123`,
+      labels: [],
       head: { sha: SHA, repo: { full_name: REPO } },
     },
     readonly runs: Record<string, unknown[]> = {},
@@ -53,22 +41,13 @@ class FakeApi implements Api {
     }
     throw new Error(`unexpected GET ${path}`)
   }
-
-  async post<T>(path: string, body: unknown): Promise<T> {
-    this.posts.push({ path, body: structuredClone(body) })
-    return {} as T
-  }
 }
 
 function env(overrides: Record<string, string> = {}): Record<string, string> {
   return {
-    PR_NUMBER_INPUT: '123',
-    PR_HEAD_SHA_INPUT: SHA,
-    SHARD_INPUT: 'all',
-    TIER_INPUT: 'full',
+    PR_NUMBER: '123',
+    REQUEST_LABEL: 'ios-e2e-full',
     GITHUB_REPOSITORY: REPO,
-    GITHUB_SERVER_URL: 'https://github.com',
-    GITHUB_RUN_ID: '9876',
     ...overrides,
   }
 }
@@ -82,46 +61,34 @@ function mergeRun(id: number, pr = 123): Record<string, unknown> {
   }
 }
 
-describe('on-demand iOS E2E request parsing', () => {
-  test('all full-tier shards and one explicitly failed shard use the existing Mac matrix shape', () => {
-    expect(parseRequest({ prNumber: '123', headSha: SHA, shard: 'all', tier: 'full' }).shards).toEqual([0, 1, 2, 3])
-    expect(parseRequest({ prNumber: '123', headSha: SHA, shard: '2', tier: 'full' })).toMatchObject({
-      prNumber: 123,
-      headSha: SHA,
-      shards: [2],
-      shardLabel: '2',
-      matrix: '[{"shard":2,"host":"mac"}]',
+describe('on-demand iOS E2E request labels', () => {
+  test('full and smoke labels select every shard in their existing Mac tiers', () => {
+    expect(parseRequestLabel('ios-e2e-full')).toEqual({
+      label: 'ios-e2e-full',
+      tier: 'full',
+      shards: [0, 1, 2, 3],
+      shardLabel: 'all full-tier shards (0, 1, 2, 3)',
+      matrix: '[{"shard":0,"host":"mac"},{"shard":1,"host":"mac"},{"shard":2,"host":"mac"},{"shard":3,"host":"mac"}]',
+    })
+    expect(parseRequestLabel('ios-e2e-smoke')).toMatchObject({ tier: 'smoke', shards: [0, 1] })
+  })
+
+  test.each([0, 1, 2, 3])('shard %i has a bounded one-shard full-tier label', (shard) => {
+    expect(parseRequestLabel(`ios-e2e-shard-${shard}`)).toEqual({
+      label: `ios-e2e-shard-${shard}`,
+      tier: 'full',
+      shards: [shard],
+      shardLabel: `full-tier shard ${shard}`,
+      matrix: `[{"shard":${shard},"host":"mac"}]`,
     })
   })
 
-  test('the smoke tier has two shards and rejects a shard it does not contain', () => {
-    expect(parseRequest({ prNumber: '123', headSha: SHA, shard: 'all', tier: 'smoke' }).shards).toEqual([0, 1])
-    expect(() => parseRequest({ prNumber: '123', headSha: SHA, shard: '2', tier: 'smoke' })).toThrow(/smoke.*0, 1/i)
-  })
-
-  test.each([
-    [{ prNumber: '123', headSha: '', shard: 'all', tier: 'full' }, /both/i],
-    [{ prNumber: '', headSha: SHA, shard: 'all', tier: 'full' }, /both/i],
-    [{ prNumber: '12x', headSha: SHA, shard: 'all', tier: 'full' }, /PR number/i],
-    [{ prNumber: '123', headSha: 'abc', shard: 'all', tier: 'full' }, /40 lowercase/i],
-    [{ prNumber: '123', headSha: SHA, shard: '1,2', tier: 'full' }, /shard/i],
-    [{ prNumber: '123', headSha: SHA, shard: '4', tier: 'full' }, /shard/i],
-    [{ prNumber: '123', headSha: SHA, shard: 'all', tier: 'other' }, /tier/i],
-    [{ prNumber: '', headSha: '', shard: '1', tier: 'full' }, /requires a PR/i],
-  ])('refuses invalid or ambiguous input %#', (input, message) => {
-    expect(() => parseRequest(input)).toThrow(message)
-  })
-
-  test('an ordinary manual dispatch retains its existing matrix selection', () => {
-    expect(parseRequest({ prNumber: '', headSha: '', shard: 'all', tier: 'full' })).toMatchObject({
-      prNumber: undefined,
-      headSha: undefined,
-      matrix: '',
-    })
+  test.each(['', 'ios-e2e', 'ios-e2e-shard-4', 'ios-e2e-shard-1,2', 'full'])('refuses unsupported label %j', (label) => {
+    expect(() => parseRequestLabel(label)).toThrow(/supported request label/i)
   })
 })
 
-describe('PR identity and merge-group preflight', () => {
+describe('PR identity and merge-group request preflight', () => {
   test('accepts only an open same-repository PR whose current head is exact', () => {
     const pr = new FakeApi().pr
     expect(validatePullRequest(pr, REPO, SHA)).toMatchObject({ state: 'open' })
@@ -133,13 +100,48 @@ describe('PR identity and merge-group preflight', () => {
     expect(() => validatePullRequest({ ...pr as object, head: { sha: SHA, repo: null } }, REPO, SHA)).toThrow(/same repository|fork/i)
   })
 
-  test('refuses an active merge-group iOS E2E run for this PR without cancelling it', async () => {
+  test('a valid request adds exactly the selected label with gh pr edit semantics', async () => {
+    const edits: { prNumber: number; label: string }[] = []
+    const result = await requestLabel(env({ REQUEST_LABEL: 'ios-e2e-shard-2' }), new FakeApi(), async (prNumber, label) => {
+      edits.push({ prNumber, label })
+    })
+    expect(edits).toEqual([{ prNumber: 123, label: 'ios-e2e-shard-2' }])
+    expect(result).toMatchObject({
+      pr: { head: { sha: SHA } },
+      request: { label: 'ios-e2e-shard-2', shards: [2] },
+    })
+  })
+
+  test('an existing request label must be removed and re-added for an explicit rerun', async () => {
+    const pr = structuredClone(new FakeApi().pr) as { labels: { name: string }[] }
+    pr.labels = [{ name: 'ios-e2e-full' }]
+    let edited = false
+    await expect(requestLabel(env(), new FakeApi(pr), async () => { edited = true })).rejects.toThrow(/remove-label.*add-label/i)
+    expect(edited).toBe(false)
+  })
+
+  test('a second different request label is refused as ambiguous', async () => {
+    const pr = structuredClone(new FakeApi().pr) as { labels: { name: string }[] }
+    pr.labels = [{ name: 'ios-e2e-shard-1' }]
+    let edited = false
+    await expect(requestLabel(env(), new FakeApi(pr), async () => { edited = true })).rejects.toThrow(/already has.*ios-e2e-shard-1/i)
+    expect(edited).toBe(false)
+  })
+
+  test('invalid PR numbers are refused before any API or label write', async () => {
+    let edited = false
+    await expect(requestLabel(env({ PR_NUMBER: '12x' }), new FakeApi(), async () => { edited = true })).rejects.toThrow(/PR number/i)
+    expect(edited).toBe(false)
+  })
+
+  test('refuses an active merge-group iOS E2E run for this PR without adding a label or cancelling it', async () => {
     const api = new FakeApi(undefined, { queued: [mergeRun(41)] }, {
       41: [{ name: 'ios-e2e / build (mac)', status: 'queued', html_url: 'https://example.test/job/41' }],
     })
     await expect(activeMergeGroupFor(api, 123)).resolves.toMatchObject({ run: { id: 41 } })
-    await expect(preflight(env(), api)).rejects.toThrow(/active merge-group iOS E2E/i)
-    expect(api.posts).toEqual([])
+    let edited = false
+    await expect(requestLabel(env(), api, async () => { edited = true })).rejects.toThrow(/active merge-group iOS E2E/i)
+    expect(edited).toBe(false)
   })
 
   test('another PR, a non-iOS job, or a completed iOS E2E job does not block', async () => {
@@ -151,96 +153,75 @@ describe('PR identity and merge-group preflight', () => {
       44: [{ name: 'ios-e2e / ui (2)', status: 'completed', conclusion: 'failure' }],
     }), 123)).resolves.toBeUndefined()
   })
-
-  test('a valid request writes its exact checkout and matrix before publishing a linked pending status', async () => {
-    const api = new FakeApi()
-    const sink = io()
-    await preflight(env({ SHARD_INPUT: '2' }), api, sink)
-    expect(sink.outputs).toMatchObject({
-      pr_number: '123',
-      pr_head_sha: SHA,
-      shard_matrix: '[{"shard":2,"host":"mac"}]',
-      shard_label: '2',
-    })
-    expect(api.posts).toEqual([{
-      path: `/statuses/${SHA}`,
-      body: {
-        state: 'pending',
-        context: 'ios-e2e/on-demand/pr-123',
-        target_url: `https://github.com/${REPO}/actions/runs/9876`,
-        description: 'PR #123 requested shard 2 at aaaaaaaaaa; run in progress',
-      },
-    }])
-    expect(sink.summaries.join('\n')).toContain(`https://github.com/${REPO}/actions/runs/9876`)
-  })
-
-  test('ordinary dispatch does not call the PR or status APIs', async () => {
-    const api = new FakeApi()
-    const sink = io()
-    await preflight(env({ PR_NUMBER_INPUT: '', PR_HEAD_SHA_INPUT: '' }), api, sink)
-    expect(sink.outputs).toEqual({ pr_number: '', pr_head_sha: '', shard_matrix: '', shard_label: '' })
-    expect(api.posts).toEqual([])
-  })
 })
 
-describe('on-demand result publication', () => {
-  test.each(['success', 'failure'] as const)('publishes %s against the requested head with the same run link', async (outcome) => {
-    const api = new FakeApi()
-    await publish(env({ OUTCOME: outcome, PR_NUMBER: '123', PR_HEAD_SHA: SHA, SHARD_LABEL: '0, 2' }), api)
-    expect(api.posts[0]).toEqual({
-      path: `/statuses/${SHA}`,
-      body: {
-        state: outcome,
-        context: 'ios-e2e/on-demand/pr-123',
-        target_url: `https://github.com/${REPO}/actions/runs/9876`,
-        description: `PR #123 shards 0, 2: ${outcome}; see the linked run`,
-      },
-    })
-  })
-})
-
-describe('workflow routing and least-privilege rails', () => {
+describe('workflow routing, cache scope, and least-privilege rails', () => {
   const workflowText = readFileSync(join(ROOT, '.github/workflows/ios-e2e.yml'), 'utf8')
   const workflow = Bun.YAML.parse(workflowText) as any
   const ciText = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
   const ci = Bun.YAML.parse(ciText) as any
+  const buildCheckout = workflow.jobs.build.steps.find((s: any) => s.uses?.startsWith('actions/checkout@'))
+  const uiCheckout = workflow.jobs.ui.steps.find((s: any) => s.uses?.startsWith('actions/checkout@'))
 
-  test('dispatch takes a PR, exact head and one shard/all; no comment trigger exists', () => {
-    const inputs = workflow.on.workflow_dispatch.inputs
-    expect(inputs['pr-number'].type).toBe('string')
-    expect(inputs['pr-head-sha'].type).toBe('string')
-    expect(inputs.shard.options).toEqual(['all', '0', '1', '2', '3'])
+  test('only an explicit label requests PR execution; dispatch has no PR or shard selectors', () => {
+    expect(workflow.on.pull_request).toEqual({ types: ['labeled'] })
+    expect(workflow.on.workflow_dispatch.inputs['pr-number']).toBeUndefined()
+    expect(workflow.on.workflow_dispatch.inputs['pr-head-sha']).toBeUndefined()
+    expect(workflow.on.workflow_dispatch.inputs.shard).toBeUndefined()
+    expect(workflow.on.pull_request_target).toBeUndefined()
     expect(workflow.on.issue_comment).toBeUndefined()
+    expect(workflow.jobs.preflight.if).toContain("github.event.action == 'labeled'")
+    expect(workflow.jobs.preflight.if).toContain('ios-e2e-full')
+    expect(workflow.jobs.preflight.if).toContain('ios-e2e-shard-3')
   })
 
-  test('only PR dispatches share a per-PR group and cancel; every other run is isolated and non-cancelling', () => {
-    expect(workflow.concurrency.group).toContain("github.event_name == 'workflow_dispatch'")
-    expect(workflow.concurrency.group).toContain("format('ios-e2e-on-demand-pr-{0}', inputs.pr-number)")
+  test('only labeled PR runs share a per-PR group and cancel; merge groups and every other run stay isolated', () => {
+    expect(workflow.concurrency.group).toContain("github.event.action == 'labeled'")
+    expect(workflow.concurrency.group).toContain("format('ios-e2e-on-demand-pr-{0}', github.event.pull_request.number)")
     expect(workflow.concurrency.group).toContain('github.run_id')
-    expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'workflow_dispatch' && inputs.pr-number != '' }}")
+    expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' && github.event.action == 'labeled' }}")
+    expect(workflow.concurrency.group).not.toContain('merge_group')
   })
 
-  test('preflight is dispatch-only and can read PRs/runs and write statuses, while Mac jobs cannot write statuses', () => {
-    expect(workflow.jobs.preflight.if).toBe("github.event_name == 'workflow_dispatch'")
+  test('privileged request and reporting jobs never check out or execute PR code', () => {
+    for (const job of [workflow.jobs.preflight, workflow.jobs['publish-pr-result']]) {
+      expect(job.steps.some((s: any) => s.run !== undefined)).toBe(false)
+      expect(job.steps.some((s: any) => s.uses?.startsWith('actions/checkout@'))).toBe(false)
+      expect(job.steps.every((s: any) => s.uses?.startsWith('actions/github-script@'))).toBe(true)
+    }
     expect(workflow.jobs.preflight.permissions).toEqual({
-      contents: 'read', 'pull-requests': 'read', actions: 'read', statuses: 'write',
+      'pull-requests': 'read', actions: 'read', statuses: 'write',
     })
-    expect(workflow.jobs.build.permissions.statuses).toBeUndefined()
+    expect(workflow.jobs['publish-pr-result'].permissions).toEqual({ statuses: 'write' })
+    expect(workflow.jobs.build.permissions).toEqual({ contents: 'read' })
     expect(workflow.jobs.ui.permissions.statuses).toBeUndefined()
-    expect(workflow.jobs['publish-pr-result'].permissions).toEqual({ contents: 'read', statuses: 'write' })
+    expect(workflow.jobs.ui.permissions['pull-requests']).toBeUndefined()
   })
 
-  test('both existing checkout sites pin the validated PR head only for an on-demand request', () => {
-    const buildCheckout = workflow.jobs.build.steps.find((s: any) => s.uses?.startsWith('actions/checkout@'))
-    const uiCheckout = workflow.jobs.ui.steps.find((s: any) => s.uses?.startsWith('actions/checkout@'))
-    expect(buildCheckout.with.ref).toBe('${{ needs.preflight.outputs.pr_head_sha }}')
-    expect(uiCheckout.with.ref).toBe('${{ needs.build.outputs.pr_head_sha }}')
+  test('labeled jobs use the event merge ref, while ordinary dispatch is pinned to main', () => {
+    for (const checkout of [buildCheckout, uiCheckout]) {
+      expect(checkout.with.ref).toBe("${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}")
+    }
+    expect(workflow.jobs.build.outputs.pr_head_sha).toBeUndefined()
+    expect(workflow.jobs.preflight.outputs.pr_head_sha).toBeUndefined()
     expect(workflow.jobs.ui.strategy.matrix.include).toContain('needs.build.outputs.shard_matrix')
+    expect(workflow.jobs.ui.strategy.matrix.include).toContain('needs.build.outputs.tier')
+  })
+
+  test('all PR-head reporting uses the event head directly and revalidates the current head and one-shot label', () => {
+    const preflight = workflow.jobs.preflight.steps[0]
+    const publisher = workflow.jobs['publish-pr-result'].steps[0]
+    expect(preflight.env.EXPECTED_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}')
+    expect(preflight.env.RUN_ATTEMPT).toBe('${{ github.run_attempt }}')
+    expect(preflight.script ?? preflight.with.script).toContain('current.head.sha !== expectedHeadSha')
+    expect(preflight.script ?? preflight.with.script).toContain("runAttempt !== '1'")
+    expect(publisher.env.PR_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}')
+    expect(publisher.env.PR_NUMBER).toBe('${{ github.event.pull_request.number }}')
   })
 
   test('merge-group routing and its required ci.yml gate are unchanged', () => {
     expect(workflow.jobs.preflight.if).not.toContain('merge_group')
-    expect(workflow.jobs.build.if).toContain("github.event_name != 'workflow_dispatch'")
+    expect(workflow.jobs.build.if).toContain("github.event.action != 'labeled'")
     expect(workflow.jobs.build.if).toContain("needs.preflight.result == 'success'")
     expect(ci.on.merge_group).toEqual({ types: ['checks_requested'] })
     expect(ci.jobs['ios-e2e'].if).toBe("needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'")

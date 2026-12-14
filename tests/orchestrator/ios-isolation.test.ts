@@ -50,7 +50,7 @@ describe('classifyIosGateFile — what one file means for "can this fail the iOS
     ['packages/i18n/tools/i18n-codegen.ts', 'risky'],
     ['packages/i18n/languages.ts', 'risky'],
     ['.github/workflows/ios-e2e.yml', 'risky'],
-    ['scripts/ci/ios-e2e-request.ts', 'risky'],
+    ['scripts/ci/ios-e2e-request.ts', 'inert'], // local request helper; privileged workflow jobs do not check out PR code
     ['scripts/ci/mac-runner-disk-guard.sh', 'risky'],
     ['bun.lock', 'risky'],
     ['.mise.toml', 'risky'],

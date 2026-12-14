@@ -76,7 +76,6 @@ export const IOS_GATE_HARNESS: readonly string[] = [
   '.github/workflows/ios-e2e.yml',
   '.github/scripts/classify-infra-failure.py',
   '.github/scripts/detect-changed-platforms.sh',
-  'scripts/ci/ios-e2e-request.ts',
   'scripts/ci/mac-runner-disk-guard.sh',
   'scripts/ci/mac-runner-disk-guard-wait.sh',
   'scripts/lib/server-hash-keys.sh',
