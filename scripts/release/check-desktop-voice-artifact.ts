@@ -181,7 +181,7 @@ export function probeMediaFilter(lib: string, searchDir: string, resourcesDir: s
   const source = join(ROOT, 'scripts', 'release', 'probe-desktop-voice.rs')
   mkdirSync(state)
   try {
-    const build = run('rustc', ['--edition=2021', source, '-o', executable])
+    const build = run('rustc', ['--edition=2021', '--crate-name=probe_desktop_voice', source, '-o', executable])
     if (build.status !== 0) {
       return { supported: false, wasapiSupported: false, error: `native probe compilation failed: ${(build.stderr || build.stdout).trim().slice(-1500)}` }
     }

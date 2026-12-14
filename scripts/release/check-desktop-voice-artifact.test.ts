@@ -365,6 +365,37 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(ok).toBe(false)
   })
 
+  test('compiles the hyphenated native probe source with an explicit valid crate name', () => {
+    const realRustc = spawnSync('which', ['rustc'], { encoding: 'utf8' }).stdout.trim()
+    expect(realRustc).not.toBe('')
+    const bin = join(scratch, 'crate-name-rustc-bin')
+    const argsFile = join(scratch, 'crate-name-rustc-args')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'rustc'), `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsFile}"\nexec "${realRustc}" "$@"\n`)
+    chmodSync(join(bin, 'rustc'), 0o755)
+    const module = join(import.meta.dir, 'check-desktop-voice-artifact.ts')
+    const root = join(scratch, 'crate-name-probe')
+    sh('dpkg-deb', ['-x', buildDeb(), root])
+    const sdk = join(root, 'usr', 'lib', PRODUCT, 'linphone-sdk')
+    const libDir = join(sdk, 'lib')
+    const probeArgs = [join(libDir, 'liblinphone.so.10'), join(sdk, 'share'), join(libDir, 'mediastreamer', 'plugins'), libDir]
+    const child = spawnSync(process.execPath, ['-e', `
+      import { probeMediaFilter } from ${JSON.stringify(module)}
+      const [lib, resources, plugins, searchDir] = ${JSON.stringify(probeArgs)}
+      const result = probeMediaFilter(lib, resources, plugins, '/missing-state', searchDir, 'linux')
+      console.log(JSON.stringify(result))
+    `], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` } })
+    expect(child.stderr).toBe('')
+    expect(child.status).toBe(0)
+    const result = JSON.parse(child.stdout) as ReturnType<typeof probeMediaFilter>
+    expect(result.error).toBeUndefined()
+    expect(result.supported).toBe(true)
+    expect(result.wasapiSupported).toBe(false)
+    const args = readFileSync(argsFile, 'utf8').trim().split('\n')
+    expect(args).toContain('--crate-name=probe_desktop_voice')
+    expect(args.some((arg) => arg.endsWith('probe-desktop-voice.rs'))).toBe(true)
+  })
+
   test('Windows media-filter probe traverses WASAPI descriptors in a standalone native child', () => {
     const unavailableBun = join(scratch, 'unavailable-bun')
     writeFileSync(unavailableBun, '#!/bin/sh\nexit 97\n')
