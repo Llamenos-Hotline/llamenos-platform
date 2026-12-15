@@ -1066,7 +1066,7 @@ printf '%s' "$MOCK_GH_PR_JSON"
       MOCK_CLAUDE_CALLS: join(scratch, 'fable-claude-calls'),
       FLEET_CI_BRANCH: 'fleet/infra/test', FLEET_CI_PR: '7', FLEET_CI_HEAD_DIR: join(scratch, 'head'),
       FLEET_CI_HEAD_SHA: b.headSha, FLEET_CI_BASE_SHA: b.baseSha,
-      GITHUB_REPOSITORY: 'example/repo',
+      GITHUB_REPOSITORY: 'example/repo', BOUNDARY_GH_TOKEN: 'test-token',
       MOCK_GH_PR_JSON: JSON.stringify({ labels, title: pr === 'unreadable' ? '' : (pr.title ?? 'a change'), body: pr === 'unreadable' ? '' : (pr.body ?? '') }),
       ...(pr === 'unreadable' ? { MOCK_GH_FAIL: '1' } : {}),
     }
@@ -1142,6 +1142,35 @@ printf '%s' "$MOCK_GH_PR_JSON"
     const result = runStep(smokeStepScript(), 'pass', { FLEET_HOME: env().FLEET_HOME })
     expect(result.status, result.output).toBe(0)
     expect(result.output).not.toContain('no Fable reservation primitive')
+  })
+
+  /** The "Review" step's real `run:` block, with `bun` replaced by a fake that
+   *  starts `claude` the way review.ts does (PATH forwarded, model as argv). */
+  const reviewStepScript = () => {
+    const doc = parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc
+    const step = doc.jobs['fleet-review']?.steps.find((st) => st.name === 'Review')
+    if (!step || typeof step.run !== 'string') throw new Error('no "Review" step with a run: block found')
+    writeFileSync(join(binDir, 'bun'), '#!/usr/bin/env bash\nclaude --print --model "$SPAWN_MODEL" </dev/null\n')
+    chmodSync(join(binDir, 'bun'), 0o755)
+    return step.run
+  }
+
+  it('closes the label race at the spawn: on a base without the primitive no Fable claude can start, other models still do', () => {
+    const b = oldBase()
+    const fable = runStep(reviewStepScript(), 'pass', { ...boundaryEnv(b, { labels: [] }), SPAWN_MODEL: 'claude-fable-5-2' }, {}, b.base)
+    expect(fable.status).toBe(1)
+    expect(fable.output).toContain('refusing a Fable spawn')
+    expect(callCount()).toBe(0)
+    const sonnet = runStep(reviewStepScript(), 'pass', { ...boundaryEnv(b, { labels: [] }), SPAWN_MODEL: 'sonnet' }, {}, b.base)
+    expect(sonnet.status, sonnet.output).toBe(0)
+    expect(callCount()).toBe(1)
+  })
+
+  it('a base that has the primitive gets no shim: the reservation itself governs the spawn', () => {
+    const result = runStep(reviewStepScript(), 'pass', { ...env(), SPAWN_MODEL: 'claude-fable-5-2' })
+    expect(result.status, result.output).toBe(0)
+    expect(result.output).not.toContain('refusing a Fable spawn')
+    expect(callCount()).toBe(1)
   })
 
   it('the boundary guard imports only symbols the real base modules export', async () => {

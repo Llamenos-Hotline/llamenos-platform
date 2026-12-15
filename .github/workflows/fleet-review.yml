@@ -1558,7 +1558,9 @@ jobs:
           FLEET_CI_HEAD_DIR: ${{ runner.temp }}/head
           FLEET_CI_HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
           FLEET_CI_BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
-          GH_TOKEN: ${{ github.token }}
+          # Named so no engine process inherits it: it is handed to the one
+          # `gh api` call below and unset straight after.
+          BOUNDARY_GH_TOKEN: ${{ github.token }}
         run: |
           # Deliberately without -e (and with `set +e` below to make sure of
           # it): GitHub invokes `run:` steps as `bash -e {0}` by default, and
@@ -1691,7 +1693,7 @@ jobs:
               boundary_why="the general reviewer model ($FLEET_REVIEW_MODEL) is Fable"
             else
               boundary_pr_err="$RUNNER_TEMP/fable-boundary-pr-stderr.log"
-              boundary_pr="$(gh api "repos/${GITHUB_REPOSITORY:-}/pulls/${FLEET_CI_PR:-}" 2>"$boundary_pr_err")"
+              boundary_pr="$(GH_TOKEN="${BOUNDARY_GH_TOKEN:-}" gh api "repos/${GITHUB_REPOSITORY:-}/pulls/${FLEET_CI_PR:-}" 2>"$boundary_pr_err")"
               boundary_pr_status=$?
               if [ "$boundary_pr_status" -ne 0 ]; then
                 boundary_why="the PR's labels and description could not be read, so the required reviewers are unknown: $(cat "$boundary_pr_err" 2>/dev/null)"
@@ -1738,6 +1740,7 @@ jobs:
               fail "review-quota-exhausted" "the trusted base has no shared Fable reservation primitive (orchestrator/src/review-budget.ts) and $boundary_why; refusing every Fable spawn across the base/head version boundary"
             fi
           fi
+          unset BOUNDARY_GH_TOKEN
 
           # THE single source for what to smoke-test: a `bun -e` import of
           # `reviewerInvocationFor` from THIS job's own BASE checkout of
@@ -2486,7 +2489,37 @@ jobs:
           # two steps below tell a reviewer rejecting the diff from a review
           # that never produced anything. Absent means no result.
           FLEET_REVIEW_RESULT_FILE: ${{ runner.temp }}/fleet-review-result
-        run: bun orchestrator/src/cli.ts review-ci
+        run: |
+          # The guard in the smoke step reads the PR once, so a label added
+          # afterwards could still change which reviewers review-ci runs. On a
+          # base without the reservation primitive that would be an uncapped
+          # Fable spawn, so close the race at the spawn itself: every claude
+          # the review starts (review, chunk, salvage, re-ask, specialist) goes
+          # through a shim that refuses a Fable model and otherwise execs the
+          # real binary. review.ts forwards PATH to its engine, so the shim
+          # sits in front of every one. A base WITH the primitive reserves a
+          # slot at each spawn and needs none.
+          if [ ! -f orchestrator/src/review-budget.ts ]; then
+            real_claude="$(command -v claude || true)"
+            if [ -n "$real_claude" ]; then
+              shim_dir="$RUNNER_TEMP/no-fable-bin"
+              mkdir -p "$shim_dir"
+              shim="$(cat <<'SHIM'
+          #!/usr/bin/env bash
+          for arg in "$@"; do
+            case "$arg" in
+              *[Ff][Aa][Bb][Ll][Ee]*) echo "fleet/review: refusing a Fable spawn: the trusted base has no shared reservation primitive (orchestrator/src/review-budget.ts)" >&2; exit 1 ;;
+            esac
+          done
+          exec @REAL_CLAUDE@ "$@"
+          SHIM
+          )"
+              printf '%s\n' "${shim//@REAL_CLAUDE@/$(printf '%q' "$real_claude")}" > "$shim_dir/claude"
+              chmod +x "$shim_dir/claude"
+              export PATH="$shim_dir:$PATH"
+            fi
+          fi
+          bun orchestrator/src/cli.ts review-ci
 
       # Invariant 5 again, at the STEP level this time. Every reviewing step
       # above is opt-in (`if: ... == 'run-engine'`), which makes GREEN this
