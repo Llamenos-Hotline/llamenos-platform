@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import {
@@ -8,6 +8,29 @@ import {
 import { buildReviewPrompt, invokeVerifierEngine } from '../../orchestrator/src/review.js'
 import { decideReviewGate } from '../../orchestrator/src/ci.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+
+// A passthrough over the real module whose only job is to give the publication
+// tests a seam at the two steps a concurrent reader or a crash can interleave
+// with: the hard-link that publishes a slot, and the removal of the claimant's
+// own temporary file. Every other call, and every other test, is the real fs.
+const hooks = vi.hoisted(() => ({
+  beforeLink: undefined as undefined | ((source: string, target: string) => Promise<void>),
+  unlinkError: undefined as undefined | Error,
+}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    link: async (source: string, target: string) => {
+      await hooks.beforeLink?.(source, target)
+      return actual.link(source, target)
+    },
+    unlink: async (path: string) => {
+      if (hooks.unlinkError !== undefined) throw hooks.unlinkError
+      return actual.unlink(path)
+    },
+  }
+})
 
 const NOW = new Date('2026-12-14T12:00:00Z')
 const MODEL = 'claude-FaBlE-test'
@@ -23,7 +46,11 @@ const slots = (fleetDir: string, week = '2026-W51'): string[] => {
 describe('the shared Fable ISO-week reservation ledger', () => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'llamenos-fable-budget-')) })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => {
+    hooks.beforeLink = undefined
+    hooks.unlinkError = undefined
+    rmSync(dir, { recursive: true, force: true })
+  })
 
   it('admits exactly four and refuses the fifth without growing the ledger', async () => {
     const results = []
@@ -38,12 +65,73 @@ describe('the shared Fable ISO-week reservation ledger', () => {
     expect(slots(dir)).toHaveLength(4)
   })
 
-  it('allows only four winners under parallel contention', async () => {
-    const results = await Promise.all(Array.from({ length: 12 }, () =>
-      reserveFableReviewInvocation(input('chunk'), options(dir))))
-    expect(results.filter((r) => r.status === 'reserved')).toHaveLength(FABLE_REVIEW_WEEKLY_LIMIT)
-    expect(results.filter((r) => r.status === 'refused')).toHaveLength(8)
-    expect(slots(dir)).toHaveLength(4)
+  it('allows only four winners under parallel contention, and every loser is refused for the cap, never for an unreadable claim', async () => {
+    for (let round = 0; round < 10; round++) {
+      const roundDir = join(dir, `round-${round}`)
+      const results = await Promise.all(Array.from({ length: 12 }, () =>
+        reserveFableReviewInvocation(input('chunk'), options(roundDir))))
+      expect(results.filter((r) => r.status === 'reserved')).toHaveLength(FABLE_REVIEW_WEEKLY_LIMIT)
+      const refusals = results.flatMap((r) => (r.status === 'refused' ? [r.reason] : []))
+      expect(refusals).toHaveLength(8)
+      for (const reason of refusals) expect(reason).toContain('4/4')
+      expect(slots(roundDir)).toEqual(['slot-1.json', 'slot-2.json', 'slot-3.json', 'slot-4.json'])
+    }
+  })
+
+  it('publishes a slot only complete: a reader that lists the week mid-claim sees no partial JSON and no corruption', async () => {
+    let observed = 0
+    hooks.beforeLink = async (temp, target) => {
+      hooks.beforeLink = undefined
+      observed++
+      // The claimant has written its whole record but not yet published it.
+      expect(existsSync(target)).toBe(false)
+      expect(JSON.parse(readFileSync(temp, 'utf8'))).toMatchObject({ version: 1, week: '2026-W51', slot: 1, kind: 'chunk' })
+      expect(statSync(temp).mode & 0o777).toBe(0o600)
+      // A second reservation reads the week right now: it must neither refuse
+      // nor take a fifth slot, and it wins the slot the first one has not published.
+      const concurrent = await reserveFableReviewInvocation(input('review'), options(dir))
+      expect(concurrent).toMatchObject({ status: 'reserved', slot: 1 })
+    }
+    const first = await reserveFableReviewInvocation(input('chunk'), options(dir))
+    expect(observed).toBe(1)
+    expect(first).toMatchObject({ status: 'reserved', slot: 2 })
+    expect(slots(dir)).toEqual(['slot-1.json', 'slot-2.json'])
+    const weekDir = join(dir, 'fable-review-budget', '2026-W51')
+    expect(JSON.parse(readFileSync(join(weekDir, 'slot-1.json'), 'utf8')).kind).toBe('review')
+    expect(JSON.parse(readFileSync(join(weekDir, 'slot-2.json'), 'utf8')).kind).toBe('chunk')
+  })
+
+  it('a failed publication spends nothing and leaves no temporary file behind', async () => {
+    hooks.beforeLink = async () => { throw Object.assign(new Error('EIO: disk gone'), { code: 'EIO' }) }
+    const failed = await reserveFableReviewInvocation(input(), options(dir))
+    expect(failed.status).toBe('refused')
+    expect(failed.status === 'refused' && failed.reason).toContain('disk gone')
+    expect(failed.status === 'refused' && failed.reason).toContain('no slot was spent')
+    expect(slots(dir)).toEqual([])
+    hooks.beforeLink = undefined
+    expect(await reserveFableReviewInvocation(input(), options(dir))).toMatchObject({ status: 'reserved', slot: 1 })
+    expect(slots(dir)).toEqual(['slot-1.json'])
+  })
+
+  it('a published slot stays spent when its own temporary file cannot be removed', async () => {
+    hooks.unlinkError = Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+    const result = await reserveFableReviewInvocation(input(), options(dir))
+    expect(result).toMatchObject({ status: 'reserved', slot: 1 })
+    hooks.unlinkError = undefined
+    const next = await reserveFableReviewInvocation(input(), options(dir))
+    expect(next).toMatchObject({ status: 'reserved', slot: 2 })
+    expect(JSON.parse(readFileSync(join(dir, 'fable-review-budget', '2026-W51', 'slot-1.json'), 'utf8'))).toMatchObject({ slot: 1 })
+  })
+
+  it('removes only its own temporary file and leaves a foreign claimant untouched', async () => {
+    const weekDir = join(dir, 'fable-review-budget', '2026-W51')
+    mkdirSync(weekDir, { recursive: true })
+    const foreign = join(weekDir, '.slot-1.999.0a1b2c3d-0000-4000-8000-000000000000.tmp')
+    writeFileSync(foreign, '{partial')
+    const result = await reserveFableReviewInvocation(input(), options(dir))
+    expect(result).toMatchObject({ status: 'reserved', slot: 1 })
+    expect(readFileSync(foreign, 'utf8')).toBe('{partial')
+    expect(slots(dir)).toEqual(['.slot-1.999.0a1b2c3d-0000-4000-8000-000000000000.tmp', 'slot-1.json'])
   })
 
   it.each([
@@ -89,6 +177,25 @@ describe('the shared Fable ISO-week reservation ledger', () => {
     expect(result.status === 'refused' && result.reason).toContain('never refunded')
     expect(readFileSync(join(weekDir, 'slot-1.json'), 'utf8')).toBe('{broken')
     expect(slots(dir)).toEqual(['slot-1.json'])
+  })
+
+  it('a pre-existing empty or truncated slot is spent and fails closed, never rewritten, with no temporary file left', async () => {
+    const weekDir = join(dir, 'fable-review-budget', '2026-W51')
+    mkdirSync(weekDir, { recursive: true })
+    writeFileSync(join(weekDir, 'slot-2.json'), '')
+    const result = await reserveFableReviewInvocation(input(), options(dir))
+    expect(result.status === 'refused' && result.reason).toContain('never refunded')
+    expect(readFileSync(join(weekDir, 'slot-2.json'), 'utf8')).toBe('')
+    expect(slots(dir)).toEqual(['slot-2.json'])
+  })
+
+  it('still refuses an unexpected entry rather than infer free slots', async () => {
+    const weekDir = join(dir, 'fable-review-budget', '2026-W51')
+    mkdirSync(weekDir, { recursive: true })
+    writeFileSync(join(weekDir, 'notes.txt'), 'hi')
+    const result = await reserveFableReviewInvocation(input(), options(dir))
+    expect(result.status === 'refused' && result.reason).toContain('unexpected entry notes.txt')
+    expect(slots(dir)).toEqual(['notes.txt'])
   })
 
   it('passes every non-Fable model through without creating state, even without shared-store confirmation', async () => {

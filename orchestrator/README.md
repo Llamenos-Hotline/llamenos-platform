@@ -591,9 +591,14 @@ is **never** cached, so it is always retried. Adding or removing a
 **Fable has a hard cap of four actual invocations per ISO week.** Every Claude
 spawn whose model contains `fable` (case-insensitive) reserves a slot first:
 full and chunked reviews, profiles, fallbacks, smoke calls, turn-budget salvage,
-and verdict re-asks all count. Slots are atomic `O_EXCL` JSON records under
-`$FLEET_HOME/.llamenos-fleet/fable-review-budget/<ISO-week>/`; a crash, failed
-call, unreadable answer, or unreadable record is never refunded. The fifth call
+and verdict re-asks all count. Slots are JSON records under
+`$FLEET_HOME/.llamenos-fleet/fable-review-budget/<ISO-week>/`, published
+atomically: the claimant writes its complete record to a private `0600`
+`.slot-<n>.<pid>.<uuid>.tmp` file and hard-links it to `slot-<n>.json`, so
+exactly one claimant owns a slot and a concurrent reader never sees a
+half-written one. A claimant that fails before publishing spends nothing and
+removes only its own temp file; once published, a crash, failed call,
+unreadable answer, or unreadable record is never refunded. The fifth call
 is a `review-quota-exhausted` cannot-run outcome before process spawn. Non-Fable
 models do not touch the ledger, and a tree/claim cache hit spends no slot.
 

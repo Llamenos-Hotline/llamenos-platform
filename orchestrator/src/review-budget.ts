@@ -1,4 +1,5 @@
-import { mkdir, open, readdir, readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { FLEET_DIR } from './paths.js'
 
@@ -40,6 +41,13 @@ interface SlotRecord {
 }
 
 const SLOT_RE = /^slot-([1-4])\.json$/
+/**
+ * A claimant's private, still-unpublished record: `.slot-<n>.<pid>.<uuid>.tmp`.
+ * It is not a reservation (a claimant that dies before publishing spends
+ * nothing), so readers skip exactly this shape and still refuse any other
+ * entry they do not recognise.
+ */
+const CLAIM_TMP_RE = /^\.slot-[1-4]\.\d+\.[0-9a-f-]{36}\.tmp$/
 const KINDS: readonly FableReviewInvocationKind[] = ['review', 'chunk', 'salvage', 'verdict-reask', 'smoke']
 
 export function isFableModel(model: string): boolean {
@@ -78,6 +86,7 @@ async function usedSlots(weekDir: string, week: string): Promise<{ ok: true; slo
   }
   const slots = new Set<number>()
   for (const name of names.sort()) {
+    if (CLAIM_TMP_RE.test(name)) continue
     const match = SLOT_RE.exec(name)
     if (match === null) {
       return { ok: false, reservation: refused(`the shared budget contains unexpected entry ${name}; refusing to infer available slots`, week) }
@@ -101,8 +110,12 @@ async function usedSlots(weekDir: string, week: string): Promise<{ ok: true; slo
 
 /**
  * Reserve one of exactly four Fable process invocations for an ISO week.
- * O_EXCL creation is the concurrency primitive; an existing, corrupt, or
- * partially written slot is spent, never returned to the pool.
+ * A slot is published atomically: the complete record is written to the
+ * claimant's own 0600 temporary file, then hard-linked to `slot-<n>.json`.
+ * link(2) fails with EEXIST if the name exists, so exactly one claimant owns a
+ * slot, and the name never exists half-written, so a concurrent reader cannot
+ * mistake an in-progress claim for corruption. An existing or corrupt slot is
+ * spent, never returned to the pool; a failure before publication spends nothing.
  *
  * The ledger is global only because every review entry point uses the one
  * designated shared FLEET_DIR. FLEET_REVIEW_BUDGET_SHARED=1 records that
@@ -155,23 +168,32 @@ export async function reserveFableReviewInvocation(
         : { run: input.run }),
       pid: input.pid ?? process.pid,
     }
+    const temp = join(weekDir, `.slot-${slot}.${process.pid}.${randomUUID()}.tmp`)
     try {
-      const handle = await open(path, 'wx', 0o600)
       try {
-        await handle.writeFile(`${JSON.stringify(record)}\n`, 'utf8')
-        await handle.sync()
-        await handle.close()
+        const handle = await open(temp, 'wx', 0o600)
+        try {
+          await handle.writeFile(`${JSON.stringify(record)}\n`, 'utf8')
+          await handle.sync()
+        } finally {
+          await handle.close()
+        }
       } catch (error) {
-        await handle.close().catch(() => {})
-        return refused(`reservation slot ${slot} was claimed but its record could not be written; the claim is not refunded: ${errorText(error)}`, week)
+        return refused(`reservation slot ${slot} could not be prepared; no slot was spent: ${errorText(error)}`, week)
+      }
+      try {
+        await link(temp, path)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          occupied.add(slot)
+          continue
+        }
+        return refused(`the shared budget cannot publish slot ${slot}; no slot was spent: ${errorText(error)}`, week)
       }
       return { status: 'reserved', week, slot, path }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        occupied.add(slot)
-        continue
-      }
-      return refused(`the shared budget cannot reserve slot ${slot}: ${errorText(error)}`, week)
+    } finally {
+      // Only this claimant's own temporary file; the published slot is a separate link.
+      await unlink(temp).catch(() => {})
     }
   }
   return refused(`the ISO-week ${week} budget is exhausted (${FABLE_REVIEW_WEEKLY_LIMIT}/${FABLE_REVIEW_WEEKLY_LIMIT} reservations); crashed, failed, and unreadable invocations remain spent`, week)
