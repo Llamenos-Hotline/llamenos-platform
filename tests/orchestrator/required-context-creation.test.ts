@@ -396,18 +396,18 @@ describe('no other app carries a required context (#2816)', () => {
   })
 
   it('refuses a hand-posted status whose context cannot be proven non-required', () => {
-    const broken = mutateAll('ios-e2e.yml', [
+    const broken = mutateAll('ios-e2e-on-demand.yml', [
       'const statusContext = `ios-e2e/on-demand/pr-${eventPr.number}`',
       'const statusContext = process.env.STATUS_CONTEXT',
     ])
-    expect(analyseForeignCarriers(broken, ['fleet/review/recorded']).join('\n')).toMatch(/ios-e2e\.yml#preflight: creates a check run or commit status by hand/)
+    expect(analyseForeignCarriers(broken, ['fleet/review/recorded']).join('\n')).toMatch(/ios-e2e-on-demand\.yml#preflight: creates a check run or commit status by hand/)
   })
 
   it.each(RULESET_REQUIRED_CONTEXTS)('refuses an advisory status that uses the required name %s', (name) => {
-    const broken = mutate('ios-e2e.yml', /const statusContext = `ios-e2e\/on-demand\/pr-\$\{(?:eventPr\.)?number\}`/g, `const statusContext = '${name}'`)
+    const broken = mutate('ios-e2e-on-demand.yml', /const statusContext = `ios-e2e\/on-demand\/pr-\$\{(?:eventPr\.)?number\}`/g, `const statusContext = '${name}'`)
     const violations = analyseForeignCarriers(broken, ['fleet/review/recorded']).join('\n')
-    expect(violations).toMatch(/ios-e2e\.yml#preflight: creates a check run or commit status by hand/)
-    expect(violations).toMatch(/ios-e2e\.yml#publish-pr-result: creates a check run or commit status by hand/)
+    expect(violations).toMatch(/ios-e2e-on-demand\.yml#preflight: creates a check run or commit status by hand/)
+    expect(violations).toMatch(/ios-e2e-on-demand\.yml#publish-pr-result: creates a check run or commit status by hand/)
   })
 
   it('refuses a vacuous pass when the recorder was observed posting nothing', () => {

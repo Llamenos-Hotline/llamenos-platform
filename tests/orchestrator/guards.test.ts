@@ -4181,7 +4181,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
 
     /** The shard indices the `ui` matrix routes to the self-hosted Mac. */
     function macShardsFromMatrix(): number[] {
-      const m = iosYaml().match(/needs\.build\.outputs\.tier == 'smoke'\s*\n\s*&& '(.+?)'\s*\n\s*\|\| '(.+?)'/s)
+      const m = iosYaml().match(/inputs\.tier == 'smoke'\s*\n\s*&& '(.+?)'\s*\n\s*\|\| '(.+?)'/s)
       if (m === null) throw new Error('could not find the ui matrix include expression')
       return (JSON.parse(m[2] as string) as Array<{ shard: number; host: string }>)
         .filter((e) => e.host === 'mac').map((e) => e.shard).sort((a, b) => a - b)
@@ -4246,7 +4246,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       const text = iosYaml()
       const hosts: string[] = []
       for (const m of text.matchAll(/^\s+host: (\[.*\]|\S+)\s*$/gm)) hosts.push(m[1] as string)
-      const include = text.match(/needs\.build\.outputs\.tier == 'smoke'\s*\n\s*&& '(.+?)'\s*\n\s*\|\| '(.+?)'/s)
+      const include = text.match(/inputs\.tier == 'smoke'\s*\n\s*&& '(.+?)'\s*\n\s*\|\| '(.+?)'/s)
       if (include === null) throw new Error('could not find the ui matrix include expression')
       for (const raw of [include[1], include[2]]) {
         for (const e of JSON.parse(raw as string) as Array<{ host: string }>) hosts.push(e.host)
@@ -4886,7 +4886,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     expect(tierBlock, 'workflow_call declares no `tier` input').not.toBe('')
     expect(tierBlock, 'the workflow_call tier default must be full').toMatch(/^ {8}default: full$/m)
     // Only the literal string `smoke` may select the reduced matrix or --only-smoke.
-    expect(yaml).toMatch(/needs\.build\.outputs\.tier == 'smoke'/)
+    expect(yaml).toMatch(/inputs\.tier == 'smoke'/)
     expect(yaml).toContain('if [ "$IOS_TIER" = "smoke" ]; then extra+=(--only-smoke); fi')
   })
 
