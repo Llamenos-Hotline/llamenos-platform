@@ -193,12 +193,21 @@ jobs:
             exit 1
           fi
 
+      # A manual run of THIS workflow is main only: refuse it, rather than
+      # quietly test main and list the result under the branch that was asked
+      # for. `workflow_ref` names the top-level workflow, so a manual CI run of
+      # a branch, which calls this one, still tests that branch.
+      - name: Refuse a manual run of this workflow from any ref but main
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          contains(github.workflow_ref, '/.github/workflows/ios-e2e.yml@') &&
+          github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::ios-e2e/build FAILED: a manual run of this workflow is main only; dispatch CI (ci.yml) to test a branch"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A labeled PR keeps checkout's event-provided refs/pull/<n>/merge
-          # default. Manual dispatch is always main, never a selectable PR ref.
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
 
       # Disk headroom, before anything expensive and before this job creates a
       # simulator or a build product.
@@ -920,10 +929,6 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A labeled PR keeps checkout's event-provided refs/pull/<n>/merge
-          # default. Manual dispatch is always main, never a selectable PR ref.
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
 
       # The loop this breaks (#1639): a cancelled job can leave its backend
       # running, that backend holds this runner's slot port, and every later

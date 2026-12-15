@@ -377,13 +377,41 @@ describe('the status-writing jobs', () => {
     expect(suite().on.pull_request).toBeUndefined()
   })
 
-  test('the suite checks out the event’s merge ref, except a manual dispatch, which is pinned to main', () => {
+  test('the suite checks out the event’s own ref on every path, so no run is listed under a ref it did not test', () => {
     for (const job of ['build', 'ui']) {
       const checkout = suite().jobs[job].steps.find((s: Doc) => s.uses?.startsWith('actions/checkout@'))
-      const ref = (event_name: string) => evalTemplate(checkout.with.ref, { github: { event_name } })
-      expect(ref('pull_request')).toBe('')
-      expect(ref('merge_group')).toBe('')
-      expect(ref('workflow_dispatch')).toBe('main')
+      expect(checkout.with?.ref).toBeUndefined()
     }
+  })
+})
+
+describe('a manual run of the suite is main only', () => {
+  const steps = (): Doc[] => suite().jobs.build.steps
+  const refusal = (): Doc => only(steps().filter((s) => s.name === 'Refuse a manual run of this workflow from any ref but main'))
+  const refuses = (event_name: string, ref: string, workflow: string): boolean => truthy(evalTemplate(
+    `\${{ ${refusal().if} }}`,
+    { github: { event_name, ref, workflow_ref: `${REPO}/.github/workflows/${workflow}@${ref}` } },
+  ))
+
+  test.each(['refs/heads/fix/branch', 'refs/heads/main-ish', 'refs/tags/v1'])('refuses a dispatch for %s', (ref) => {
+    expect(refuses('workflow_dispatch', ref, 'ios-e2e.yml')).toBe(true)
+  })
+
+  test.each([
+    ['a dispatch on main', 'workflow_dispatch', 'refs/heads/main', 'ios-e2e.yml'],
+    ['the nightly run', 'schedule', 'refs/heads/main', 'ios-e2e.yml'],
+    ['the merge queue', 'merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', 'ci.yml'],
+    ['a manual CI run of a branch', 'workflow_dispatch', 'refs/heads/fix/branch', 'ci.yml'],
+    ['a label request', 'pull_request', 'refs/pull/123/merge', 'ios-e2e-on-demand.yml'],
+  ])('admits %s', (_label, event_name, ref, workflow) => {
+    expect(refuses(event_name, ref, workflow)).toBe(false)
+  })
+
+  test('fails the build job before anything is checked out, so no shard starts', () => {
+    const at = steps().indexOf(steps().find((s) => s.name === refusal().name) as Doc)
+    expect(at).toBeLessThan(steps().findIndex((s) => s.uses?.startsWith('actions/checkout@')))
+    expect(() => execFileSync('bash', ['-c', refusal().run], { stdio: 'ignore' })).toThrow()
+    expect(simulate(suite(), { github: { event_name: 'workflow_dispatch', event: {} }, carried: { build: 'failure' } }))
+      .toEqual({ build: 'failure', ui: 'skipped' })
   })
 })
