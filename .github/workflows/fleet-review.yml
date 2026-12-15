@@ -1549,6 +1549,16 @@ jobs:
         if: steps.gate.outputs.outcome == 'run-engine'
         env:
           SMOKE_PR: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
+          # What the Fable boundary guard below needs to work out WHICH
+          # reviewers this PR requires, with the trusted base's own code: the
+          # same context the real "Review" step is given, and a token for the
+          # live label/description read (`pull-requests: read`, already held).
+          FLEET_CI_BRANCH: ${{ steps.ctx.outputs.branch }}
+          FLEET_CI_PR: ${{ steps.ctx.outputs.pr }}
+          FLEET_CI_HEAD_DIR: ${{ runner.temp }}/head
+          FLEET_CI_HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
+          FLEET_CI_BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Deliberately without -e (and with `set +e` below to make sure of
           # it): GitHub invokes `run:` steps as `bash -e {0}` by default, and
@@ -1655,14 +1665,78 @@ jobs:
             fi
           }
 
-          # A profile pin can select Fable even when neither smoke engine does.
-          # On the PR that introduces the primitive, the BASE still has the old
-          # runClaudeOnce and would otherwise spawn that pinned profile without
-          # a reservation. Refuse at this boundary; after merge the same base
-          # carries both the registry and the shared ledger implementation.
-          if [ ! -f orchestrator/src/review-budget.ts ] && \
-              grep -R -i -E '^model:[[:space:]]*[^#]*fable' .claude/agents 2>/dev/null | grep -q .; then
-            fail "review-quota-exhausted" "the trusted base has a Fable reviewer pin but no shared reservation primitive (orchestrator/src/review-budget.ts); refusing every Fable spawn across the base/head version boundary"
+          # The version boundary for the Fable cap. This job runs the HEAD's
+          # YAML against the BASE's source, so on the PR that introduces the
+          # reservation primitive the base still has the old runClaudeOnce,
+          # which spawns whatever model it is handed with no reservation. A
+          # base WITHOUT the primitive may therefore run no Fable process at
+          # all, so refuse here, before any spawn, when a reviewer this PR
+          # actually requires resolves to Fable:
+          #   - the general reviewer's model (FLEET_REVIEW_MODEL, which the
+          #     claude engine also uses as the fallback and for every chunk),
+          #   - or a required profile's model, its own `model:` pin or, with no
+          #     pin, FLEET_REVIEW_MODEL. A profile pin does not by itself
+          #     refuse anything: a Fable pin on a profile this PR does not
+          #     require spawns nothing, and refusing it would block a review
+          #     set that is demonstrably free of Fable.
+          # The required set is worked out by the BASE's own decideReviewSet
+          # over the live PR labels/description and the base..head file list,
+          # the same inputs the real review reads, so it cannot disagree with
+          # the set that review runs. If it cannot be worked out, refuse: an
+          # unknown set is never read as a Fable-free one. A base that HAS the
+          # primitive skips all of this; every spawn reserves its own slot.
+          if [ ! -f orchestrator/src/review-budget.ts ]; then
+            boundary_why=""
+            if printf '%s' "${FLEET_REVIEW_MODEL:-}" | grep -qi fable; then
+              boundary_why="the general reviewer model ($FLEET_REVIEW_MODEL) is Fable"
+            else
+              boundary_pr_err="$RUNNER_TEMP/fable-boundary-pr-stderr.log"
+              boundary_pr="$(gh api "repos/${GITHUB_REPOSITORY:-}/pulls/${FLEET_CI_PR:-}" 2>"$boundary_pr_err")"
+              boundary_pr_status=$?
+              if [ "$boundary_pr_status" -ne 0 ]; then
+                boundary_why="the PR's labels and description could not be read, so the required reviewers are unknown: $(cat "$boundary_pr_err" 2>/dev/null)"
+              else
+                boundary_json="$(BOUNDARY_PR_JSON="$boundary_pr" bun -e '
+                  import { join } from "node:path"
+                  import { ciContextFromEnv, ciChangedFiles, decideReviewSet } from "./orchestrator/src/ci.ts"
+                  import { resolveReviewerLabel, AGENT_REGISTRY_DIR } from "./orchestrator/src/specialist.ts"
+                  const ctx = ciContextFromEnv(process.env, process.cwd())
+                  if (ctx === undefined) throw new Error("FLEET_CI_BRANCH, FLEET_CI_HEAD_DIR, FLEET_CI_HEAD_SHA and FLEET_CI_BASE_SHA must all be set")
+                  const pr = JSON.parse(process.env.BOUNDARY_PR_JSON || "")
+                  const registry = join(process.cwd(), AGENT_REGISTRY_DIR)
+                  const resolve = (name) => resolveReviewerLabel(name, registry)
+                  const decision = await decideReviewSet({
+                    labels: pr.labels.map((l) => l.name),
+                    changedFiles: await ciChangedFiles(ctx),
+                    description: (pr.title ?? "") + "\n\n" + (pr.body ?? ""),
+                    resolve,
+                  })
+                  if (!decision.ok) throw new Error(decision.reason)
+                  const general = process.env.FLEET_REVIEW_MODEL || "sonnet"
+                  const fable = []
+                  for (const name of decision.profiles) {
+                    const resolved = await resolve(name)
+                    if (!resolved.ok) throw new Error(resolved.reason)
+                    if (/fable/i.test(resolved.profile.model ?? general)) fable.push(name)
+                  }
+                  console.log(JSON.stringify({ profiles: decision.profiles, fable }))
+                ' 2>"$RUNNER_TEMP/fable-boundary-stderr.log")"
+                boundary_status=$?
+                if [ "$boundary_status" -ne 0 ]; then
+                  boundary_why="the required reviewers could not be worked out: $(cat "$RUNNER_TEMP/fable-boundary-stderr.log" 2>/dev/null)"
+                else
+                  boundary_fable="$(printf '%s' "$boundary_json" | jq -r '.fable | join(", ")')"
+                  if [ -n "$boundary_fable" ]; then
+                    boundary_why="a required reviewer resolves to Fable: $boundary_fable"
+                  else
+                    echo "fleet/review: the trusted base has no Fable reservation primitive, and the required review set ($(printf '%s' "$boundary_json" | jq -r '.profiles | if length == 0 then "general only" else join(", ") end')) uses no Fable model — proceeding"
+                  fi
+                fi
+              fi
+            fi
+            if [ -n "$boundary_why" ]; then
+              fail "review-quota-exhausted" "the trusted base has no shared Fable reservation primitive (orchestrator/src/review-budget.ts) and $boundary_why; refusing every Fable spawn across the base/head version boundary"
+            fi
           fi
 
           # THE single source for what to smoke-test: a `bun -e` import of

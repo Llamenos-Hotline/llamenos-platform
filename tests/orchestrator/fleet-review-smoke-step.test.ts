@@ -980,7 +980,13 @@ describe('Fable smoke invocations share the four-slot ISO-week budget', () => {
     expect(slotCount()).toBe(0)
   })
 
-  const oldBase = () => {
+  /** A trusted base that predates the reservation primitive: the head's YAML
+   *  runs against it. `review.ts` is the old, primitive-free module; `ci.ts`
+   *  and `specialist.ts` carry only the three symbols the boundary guard
+   *  imports (their real shapes are pinned by the export-contract test
+   *  below). It is a real git repo, so the guard's base...head file list is
+   *  a real `git diff`. */
+  const oldBase = (opts: { agents?: Record<string, string>; changed?: string[] } = {}) => {
     const base = join(scratch, 'old-base')
     mkdirSync(join(base, 'orchestrator', 'src'), { recursive: true })
     writeFileSync(join(base, 'orchestrator', 'src', 'review.ts'), `
@@ -990,27 +996,161 @@ describe('Fable smoke invocations share the four-slot ISO-week budget', () => {
       }
       export function parseVerdict(text) { return text.trimEnd().endsWith('VERDICT: PASS') ? 'PASS' : 'UNREADABLE' }
     `)
-    return base
+    writeFileSync(join(base, 'orchestrator', 'src', 'specialist.ts'), `
+      import { readFileSync, existsSync } from 'node:fs'
+      import { join } from 'node:path'
+      export const AGENT_REGISTRY_DIR = '.claude/agents'
+      export async function resolveReviewerLabel(label, dir) {
+        const file = join(dir, label + '.md')
+        if (!existsSync(file)) return { ok: false, reason: 'no agent definition ' + label }
+        const model = /^model:\\s*(.+)$/m.exec(readFileSync(file, 'utf8'))?.[1]?.trim()
+        return { ok: true, profile: { agent: label, instructions: 'x', ...(model === undefined || model === 'inherit' ? {} : { model }) } }
+      }
+    `)
+    writeFileSync(join(base, 'orchestrator', 'src', 'ci.ts'), `
+      import { execFileSync } from 'node:child_process'
+      export function ciContextFromEnv(env, repoDir) {
+        const branch = env.FLEET_CI_BRANCH ?? '', headDir = env.FLEET_CI_HEAD_DIR ?? ''
+        const headSha = env.FLEET_CI_HEAD_SHA ?? '', baseSha = env.FLEET_CI_BASE_SHA ?? ''
+        if (!branch || !headDir || !headSha || !baseSha) return undefined
+        return { branch, repoDir, headDir, headSha, baseSha, pr: env.FLEET_CI_PR ?? '(unknown)' }
+      }
+      export async function ciChangedFiles(ctx) {
+        return execFileSync('git', ['-C', ctx.repoDir, 'diff', '--name-only', ctx.baseSha + '...' + ctx.headSha], { encoding: 'utf8' })
+          .split('\\n').filter((f) => f !== '')
+      }
+      export async function decideReviewSet(deps) {
+        if (deps.labels === undefined) return { ok: false, reason: 'labels unreadable' }
+        const wanted = new Set(deps.labels.filter((l) => l.endsWith('-reviewer')))
+        if (deps.changedFiles.some((f) => f.startsWith('packages/crypto/'))) wanted.add('crypto-security-reviewer')
+        for (const name of wanted) {
+          const r = await deps.resolve(name)
+          if (!r.ok) return { ok: false, reason: r.reason }
+        }
+        return { ok: true, profiles: [...wanted].sort(), fromLabels: [], reasons: [] }
+      }
+    `)
+    for (const [name, body] of Object.entries(opts.agents ?? FABLE_CRYPTO_AGENT)) {
+      mkdirSync(join(base, '.claude', 'agents'), { recursive: true })
+      writeFileSync(join(base, '.claude', 'agents', `${name}.md`), body)
+    }
+    const git = (...args: string[]) => {
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', base, ...args], { encoding: 'utf8' })
+      if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
+      return r.stdout.trim()
+    }
+    git('init', '-q')
+    git('add', '-A'); git('commit', '-q', '-m', 'base')
+    const baseSha = git('rev-parse', 'HEAD')
+    for (const f of opts.changed ?? ['docs/readme.md']) {
+      mkdirSync(join(base, f, '..'), { recursive: true })
+      writeFileSync(join(base, f), 'changed\n')
+    }
+    git('add', '-A'); git('commit', '-q', '-m', 'head')
+    return { base, baseSha, headSha: git('rev-parse', 'HEAD') }
+  }
+  const FABLE_CRYPTO_AGENT = {
+    'crypto-security-reviewer': '---\nname: crypto-security-reviewer\nmodel: claude-fable-5-2\n---\nReview.\n',
+  }
+  /** The env the head's YAML hands the step, plus a mock `gh` serving the PR. */
+  const boundaryEnv = (b: { baseSha: string; headSha: string }, pr: { labels?: string[]; title?: string; body?: string } | 'unreadable') => {
+    const gh = join(binDir, 'gh')
+    writeFileSync(gh, `#!/usr/bin/env bash
+if [ -n "\${MOCK_GH_FAIL:-}" ]; then echo "gh: HTTP 502" >&2; exit 1; fi
+printf '%s' "$MOCK_GH_PR_JSON"
+`)
+    chmodSync(gh, 0o755)
+    const labels = pr === 'unreadable' ? [] : (pr.labels ?? []).map((name) => ({ name }))
+    return {
+      FLEET_HOME: join(scratch, 'fleet-home'),
+      MOCK_CLAUDE_CALLS: join(scratch, 'fable-claude-calls'),
+      FLEET_CI_BRANCH: 'fleet/infra/test', FLEET_CI_PR: '7', FLEET_CI_HEAD_DIR: join(scratch, 'head'),
+      FLEET_CI_HEAD_SHA: b.headSha, FLEET_CI_BASE_SHA: b.baseSha,
+      GITHUB_REPOSITORY: 'example/repo',
+      MOCK_GH_PR_JSON: JSON.stringify({ labels, title: pr === 'unreadable' ? '' : (pr.title ?? 'a change'), body: pr === 'unreadable' ? '' : (pr.body ?? '') }),
+      ...(pr === 'unreadable' ? { MOCK_GH_FAIL: '1' } : {}),
+    }
   }
 
-  it('fails closed before spawn when the trusted base predates the reservation primitive', () => {
-    const result = runStep(smokeStepScript(), 'pass', env(), { primary: 'claude', fallback: 'off' }, oldBase())
+  it('fails closed before spawn when the trusted base predates the reservation primitive and the general model is Fable', () => {
+    const result = runStep(smokeStepScript(), 'pass', env(), { primary: 'claude', fallback: 'off' }, oldBase().base)
     expect(result.status).toBe(1)
     expect(result.output).toContain(`${FAILED_MARKER} review-quota-exhausted`)
     expect(result.output).toContain('review-budget.ts')
     expect(callCount()).toBe(0)
   })
 
-  it('also refuses a base-pinned Fable specialist when the smoke models are non-Fable', () => {
-    const base = oldBase()
-    mkdirSync(join(base, '.claude', 'agents'), { recursive: true })
-    writeFileSync(join(base, '.claude', 'agents', 'crypto-security-reviewer.md'),
-      '---\nname: crypto-security-reviewer\nmodel: claude-fable-5-2\n---\nReview.\n')
-    const result = runStep(smokeStepScript(), 'pass', { FLEET_HOME: env().FLEET_HOME },
-      { primary: 'claude', fallback: 'off' }, base)
+  it('a general-only, non-Fable review set runs on a base without the primitive, though the base pins an unused Fable profile', () => {
+    const b = oldBase()
+    const result = runStep(smokeStepScript(), 'pass', boundaryEnv(b, { labels: [] }), { primary: 'claude', fallback: 'off' }, b.base)
+    expect(result.status, result.output).toBe(0)
+    expect(result.output).toContain('required review set (general only) uses no Fable model')
+    expect(result.output).toContain('review engine smoke test OK')
+    expect(result.output).not.toContain('review-quota-exhausted')
+    expect(callCount()).toBe(1)
+    expect(slotCount()).toBe(0)
+  })
+
+  it('refuses before any spawn when a required specialist resolves to Fable on a base without the primitive', () => {
+    const b = oldBase()
+    const result = runStep(smokeStepScript(), 'pass', boundaryEnv(b, { labels: ['crypto-security-reviewer'] }),
+      { primary: 'claude', fallback: 'off' }, b.base)
     expect(result.status).toBe(1)
-    expect(result.output).toContain('Fable reviewer pin but no shared reservation primitive')
+    expect(result.output).toContain(`${FAILED_MARKER} review-quota-exhausted`)
+    expect(result.output).toContain('a required reviewer resolves to Fable: crypto-security-reviewer')
     expect(callCount()).toBe(0)
     expect(slotCount()).toBe(0)
+  })
+
+  it('refuses a Fable specialist the diff itself requires, with no label, and still spawns nothing', () => {
+    const b = oldBase({ changed: ['packages/crypto/src/lib.rs'] })
+    const result = runStep(smokeStepScript(), 'pass', boundaryEnv(b, { labels: [] }),
+      { primary: 'claude', fallback: 'off' }, b.base)
+    expect(result.status).toBe(1)
+    expect(result.output).toContain('a required reviewer resolves to Fable: crypto-security-reviewer')
+    expect(callCount()).toBe(0)
+  })
+
+  it('refuses a required specialist with no pin when the general model is Fable, and never spawns', () => {
+    const b = oldBase({ agents: { 'crypto-security-reviewer': '---\nname: crypto-security-reviewer\n---\nReview.\n' } })
+    const result = runStep(smokeStepScript(), 'pass', { ...boundaryEnv(b, { labels: ['crypto-security-reviewer'] }), FLEET_REVIEW_MODEL: model },
+      { primary: 'claude', fallback: 'off' }, b.base)
+    expect(result.status).toBe(1)
+    expect(result.output).toContain('the general reviewer model')
+    expect(callCount()).toBe(0)
+  })
+
+  it('a required specialist pinned to a non-Fable model also proceeds', () => {
+    const b = oldBase({ agents: { 'crypto-security-reviewer': '---\nname: crypto-security-reviewer\nmodel: opus\n---\nReview.\n' } })
+    const result = runStep(smokeStepScript(), 'pass', boundaryEnv(b, { labels: ['crypto-security-reviewer'] }),
+      { primary: 'claude', fallback: 'off' }, b.base)
+    expect(result.status, result.output).toBe(0)
+    expect(result.output).toContain('(crypto-security-reviewer) uses no Fable model')
+    expect(callCount()).toBe(1)
+  })
+
+  it('refuses when the required set cannot be worked out, never reading it as Fable-free', () => {
+    const b = oldBase()
+    const result = runStep(smokeStepScript(), 'pass', boundaryEnv(b, 'unreadable'), { primary: 'claude', fallback: 'off' }, b.base)
+    expect(result.status).toBe(1)
+    expect(result.output).toContain(`${FAILED_MARKER} review-quota-exhausted`)
+    expect(result.output).toContain('required reviewers are unknown')
+    expect(callCount()).toBe(0)
+  })
+
+  it('a base that HAS the primitive skips the boundary guard entirely', () => {
+    const result = runStep(smokeStepScript(), 'pass', { FLEET_HOME: env().FLEET_HOME })
+    expect(result.status, result.output).toBe(0)
+    expect(result.output).not.toContain('no Fable reservation primitive')
+  })
+
+  it('the boundary guard imports only symbols the real base modules export', async () => {
+    const ci = await import('../../orchestrator/src/ci.js')
+    const specialist = await import('../../orchestrator/src/specialist.js')
+    expect(typeof ci.ciContextFromEnv).toBe('function')
+    expect(typeof ci.ciChangedFiles).toBe('function')
+    expect(typeof ci.decideReviewSet).toBe('function')
+    expect(typeof specialist.resolveReviewerLabel).toBe('function')
+    expect(specialist.AGENT_REGISTRY_DIR).toBe('.claude/agents')
   })
 })
