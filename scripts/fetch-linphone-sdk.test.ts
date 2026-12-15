@@ -63,6 +63,24 @@ function windowsPowerShellOnlyPath(): string {
   return bin
 }
 
+/** A Windows-like PATH without PowerShell, unzip, or a ZIP-capable tar. */
+function windowsSevenZipPath(withSevenZip: boolean): string {
+  const bin = join(tmp, withSevenZip ? 'windows-7z-only-bin' : 'windows-no-extractor-bin')
+  mkdirSync(bin, { recursive: true })
+  for (const command of ['bash', 'cat', 'git', 'awk', 'cut', 'sha256sum', 'shasum', 'cp', 'mktemp', 'mkdir', 'rm', 'mv', 'curl']) {
+    const executable = Bun.which(command)
+    if (executable) symlinkSync(executable, join(bin, command))
+  }
+  if (withSevenZip) {
+    const executable = Bun.which('7z')
+    if (!executable) throw new Error("the test needs '7z' on PATH")
+    symlinkSync(executable, join(bin, '7z'))
+  }
+  writeFileSync(join(bin, 'tar'), '#!/usr/bin/env bash\nexit 1\n')
+  chmodSync(join(bin, 'tar'), 0o755)
+  return bin
+}
+
 /** A tarball shaped like scripts/build-linphone-sdk-linux.sh's output, optionally missing one file. */
 function makeLinuxTarball(name: string, omit?: string): { path: string; sha256: string } {
   const src = join(tmp, `src-${name}`)
@@ -118,6 +136,35 @@ describe('fetch-linphone-sdk.sh gate', () => {
     expect(existsSync(join(vendor, 'windows-x86_64', 'bin', 'liblinphone.dll'))).toBe(true)
     expect(existsSync(join(vendor, 'windows-x86_64', 'lib', 'liblinphone.lib'))).toBe(true)
     expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+  })
+
+  test('a host with no unzip extracts the zip with 7-Zip instead of dying with exit 127', () => {
+    const vendor = join(tmp, 'v-no-unzip')
+    const r = run(
+      'windows-x86_64',
+      `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
+      vendor,
+      [],
+      windowsSevenZipPath(true),
+    )
+    expect(r.stderr).toBe('')
+    expect(r.code).toBe(0)
+    expect(existsSync(join(vendor, 'windows-x86_64', 'bin', 'liblinphone.dll'))).toBe(true)
+    expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+  })
+
+  test('a host with neither unzip nor 7-Zip names the missing extractor and installs nothing', () => {
+    const vendor = join(tmp, 'v-no-extractor')
+    const r = run(
+      'windows-x86_64',
+      `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
+      vendor,
+      [],
+      windowsSevenZipPath(false),
+    )
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain('no zip extractor on PATH')
+    expect(existsSync(join(vendor, 'windows-x86_64'))).toBe(false)
   })
 
   test('a tampered digest is refused and the existing vendored tree is left untouched', () => {

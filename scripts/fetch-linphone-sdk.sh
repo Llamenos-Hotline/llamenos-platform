@@ -123,12 +123,18 @@ if [ "$actual" != "$expected" ]; then
   exit 1
 fi
 
+# Native Windows tools cannot read Git Bash's /tmp/... paths, hence cygpath.
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+
 mkdir -p "$tmp/x"
 case "$FORMAT" in
   zip)
     # GitHub's Windows Git-Bash runners have PowerShell's Expand-Archive but no
     # unzip, and their tar cannot be relied on to extract this ZIP. Prefer the
-    # target platform's built-in extractor; retain guarded fallbacks elsewhere.
+    # target platform's built-in extractor; retain guarded fallbacks elsewhere,
+    # including the 7-Zip installed beside Git Bash on Windows runners.
     cat >"$tmp/extract.ps1" <<'POWERSHELL'
 param(
   [Parameter(Mandatory=$true)][string]$LiteralPath,
@@ -148,7 +154,12 @@ POWERSHELL
     elif command -v unzip >/dev/null 2>&1; then
       unzip -q "$artifact" -d "$tmp/x"
     else
-      die 1 "no ZIP extractor available (need PowerShell Expand-Archive, tar with ZIP support, or unzip)"
+      sevenz=""
+      for candidate in 7z 7zz 7za "/c/Program Files/7-Zip/7z.exe"; do
+        if command -v "$candidate" >/dev/null 2>&1; then sevenz="$candidate"; break; fi
+      done
+      [ -n "$sevenz" ] || die 1 "no zip extractor on PATH (need PowerShell Expand-Archive, tar with ZIP support, unzip, or 7-Zip)"
+      "$sevenz" x -y -bd -bso0 -bsp0 "-o$(native_path "$tmp/x")" "$(native_path "$artifact")"
     fi
     ;;
   tar.gz) tar -xzf "$artifact" -C "$tmp/x" ;;
