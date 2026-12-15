@@ -227,6 +227,12 @@ val copyCryptoVectors by tasks.registering(CopyCryptoVectors::class) {
         file("$fixtures/v2/hub-chain.json"),
         file("$fixtures/v2/recovery.json"),
         file("$fixtures/v2/hub-invite.json"),
+        // The format-2 keyring fixtures (#3247), replayed step by step through mobileV2
+        // by HubChainVectorTest.
+        file("$fixtures/v2/sealed-document.json"),
+        file("$fixtures/v2/group-grant.json"),
+        file("$fixtures/v2/index-key.json"),
+        file("$fixtures/v2/thread-key.json"),
         // A v5 backup, which holds no X-Wing seed: refused by DeviceBackupTest (#3053).
         file("$fixtures/backup-v5-without-xwing-seed.json"),
     )

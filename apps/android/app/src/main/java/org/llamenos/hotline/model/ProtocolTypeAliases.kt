@@ -30,7 +30,6 @@ typealias ActiveCallsResponseCall = SharedCall
 typealias CallHistoryResponseCall = SharedCall
 
 // Envelope types — all admin/author/reader envelopes with same shape deduplicated
-typealias HubKeyEnvelopeResponseEnvelope = SharedAdminEnvelope
 typealias CreateNoteBodyAdminEnvelope = SharedAdminEnvelope
 typealias CreateNoteBodyAuthorEnvelope = SharedAuthorEnvelope
 typealias CreateReplyBodyReaderEnvelope = SharedAdminEnvelope

@@ -227,6 +227,10 @@ export const linkIntentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('bundlePolicy'), bundle: z.string(), permissions: z.array(z.string()) }),
   z.object({ type: z.literal('roleGrant'), user: hex32Schema, bundle: z.string() }),
   z.object({ type: z.literal('roleRevoke'), user: hex32Schema, bundle: z.string() }),
+  /** `escrow_set {format, pk}`; both absent removes the escrow key. */
+  z.object({ type: z.literal('escrowSet'), format: z.number().int().min(2).max(2).optional(), pk: lowerHexSchema.optional() }),
+  /** `policy {kind: rotation, group, periodDays}` (#2961 decision 4). */
+  z.object({ type: z.literal('rotationPolicy'), group: z.string().regex(/^[0-9a-f]{32}$/), periodDays: z.number().int().min(1) }),
 ])
 export type LinkIntent = z.infer<typeof linkIntentSchema>
 
@@ -243,6 +247,22 @@ export type LinkIntentRequest = z.infer<typeof linkIntentRequestSchema>
 /** `hub_chain::SignedIntent`: the signed link and the head it makes. */
 export const signedIntentSchema = z.object({ link: hubChainLinkSchema, head: chainHeadSchema })
 export type SignedIntent = z.infer<typeof signedIntentSchema>
+
+/**
+ * Content of a `KIND_HUB_KEYS` relay event (#2961): the hub's chain gained a
+ * link (`chain`) or new grants were stored (`grants`). `publishEvent` reaches
+ * every member device of the hub, so it says only which of the two changed —
+ * never a group, an epoch, a recipient or any key material. A device answers it
+ * by re-verifying the chain and re-adopting its own grants (a doorbell).
+ * `.strict()` so a field added here by mistake fails validation loudly.
+ */
+export const hubKeysChangeSchema = z.enum(['chain', 'grants'])
+export type HubKeysChange = z.infer<typeof hubKeysChangeSchema>
+
+export const hubKeysRelayEventSchema = z
+  .object({ change: hubKeysChangeSchema })
+  .strict()
+export type HubKeysRelayEvent = z.infer<typeof hubKeysRelayEventSchema>
 
 // --- Routes: GET/POST /api/hubs/:hubId/chain ---
 
@@ -263,10 +283,9 @@ export const hubChainResponseSchema = z.object({
 export type HubChainResponse = z.infer<typeof hubChainResponseSchema>
 
 /** Append one link. The link's `prevHash` and `seq` are its compare-and-set against the head. */
-export const appendHubChainLinkBodySchema = z.object({
-  link: hubChainLinkSchema,
-})
-export type AppendHubChainLinkBody = z.infer<typeof appendHubChainLinkBodySchema>
+// `POST /api/hubs/:hubId/chain`'s body is `appendHubChainLinkBodySchema` in
+// ./sealed: a `group_epoch` link carries its epoch's grants, and the grant
+// schema lives there.
 
 export const appendHubChainLinkResponseSchema = z.object({
   head: chainHeadSchema,
@@ -318,6 +337,14 @@ export const hubFoundingResponseSchema = z.object({
   bundles: z.array(hubFoundingBundleSchema),
 })
 export type HubFoundingResponse = z.infer<typeof hubFoundingResponseSchema>
+
+/**
+ * The members a hub's chain still lists whose account has been erased or
+ * deactivated (#2961 Model 3): the queue of the admin-client job that signs
+ * their `role_revoke`s, after which every group they could hold rotates.
+ */
+export const hubErasedMembersResponseSchema = z.object({ members: z.array(hex32Schema) })
+export type HubErasedMembersResponse = z.infer<typeof hubErasedMembersResponseSchema>
 
 // --- Recovery approvals (D14, §5.8) ---
 

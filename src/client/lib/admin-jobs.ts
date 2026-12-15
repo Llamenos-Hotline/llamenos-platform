@@ -23,9 +23,10 @@
  */
 import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember } from '@protocol/schemas/invites'
-import { getPendingMembers } from './api'
+import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, verifyInviteRecords } from './hub-chain'
+import { appendIntents, appendKeyringLinks, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, signMemberIn, verifyInviteRecords } from './hub-chain'
+import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -140,6 +141,10 @@ function unattendedGrantsFor(state: HubChainState, signer: string, pubkey: strin
  * the grants are signed on — including each head a lost race re-reads — so a
  * bundle a policy link widened to role management or a reader purpose after
  * the review is not signed unattended.
+ *
+ * A grant that gives a group its first member makes it rotation pending; this
+ * device signed the grant, so it rotates the group in the same hold
+ * ({@link signMemberIn}) rather than leaving it to `maintain-groups`.
  */
 export const signPendingMembers: AdminJob = {
   id: 'sign-pending-members',
@@ -147,7 +152,7 @@ export const signPendingMembers: AdminJob = {
   async run(hubId, signer, state) {
     for (const { member, decision } of await reviewPendingMembers(hubId, state, signer)) {
       if (decision.kind !== 'unattended') continue
-      await appendIntents(hubId, signer, ({ state }) => unattendedGrantsFor(state, signer, member.pubkey, decision.bundles))
+      await signMemberIn(hubId, signer, member.pubkey, ({ state }) => unattendedGrantsFor(state, signer, member.pubkey, decision.bundles))
     }
   },
 }
@@ -167,7 +172,8 @@ export class PendingApprovalChangedError extends Error {
  * Re-reviews first, so what is signed is what is verified NOW, and a record
  * that changed between the admin's look and their click (another invite
  * redeemed, a different bundle) is refused rather than signed unseen. A member
- * with no valid inviter signature is refused.
+ * with no valid inviter signature is refused. A group the grants give its
+ * first member is rotated in the same hold ({@link signMemberIn}).
  */
 export async function approvePendingMember(hubId: string, signer: string, pubkey: string, approved: readonly string[]): Promise<void> {
   const status = await loadHubChain(hubId)
@@ -178,10 +184,129 @@ export async function approvePendingMember(hubId: string, signer: string, pubkey
   const { bundles } = review.decision
   const seen = [...new Set(approved)].sort()
   if (bundles.length !== seen.length || bundles.some((b, i) => b !== seen[i])) throw new PendingApprovalChangedError()
-  await appendIntents(hubId, signer, ({ state }) => grantsFor(state, signer, pubkey, bundles))
+  await signMemberIn(hubId, signer, pubkey, ({ state }) => grantsFor(state, signer, pubkey, bundles))
 }
 
-export const ADMIN_JOBS: readonly AdminJob[] = [signPendingMembers]
+
+/** Whether `signer` holds a role grant in the verified state: a member of the hub. */
+function isMember(state: HubChainState, signer: string): boolean {
+  return state.members.some(m => m.user === signer && m.bundles.length > 0)
+}
+
+/**
+ * Sign erased and deactivated members out of the hub (#2961 Model 3). Erasure
+ * and deactivation are the server's acts and sign no link: until a
+ * `role_revoke` lands the chain lists the member, no group they read is
+ * "rotation pending", and every epoch they hold stays current. This job
+ * revokes every bundle the verified state shows them holding;
+ * {@link maintainGroups}, which runs after it, then rotates.
+ *
+ * Who was erased or deactivated is the server's word, the one thing here the chain cannot
+ * prove. A lying server could have this device sign a real member out. That
+ * adds no reader and no authority — a revoke only takes access away — and the
+ * member can be granted again; the crate and the server refuse a revoke that
+ * would strand the hub. This device never signs out its own user.
+ *
+ * That trade rests on someone noticing a revoke the server talked this device
+ * into, so each one this device signs is shown to its admin
+ * ({@link noteErasureRevoked}): the server's audit entry marks it too, but a
+ * server lying about an erasure can leave that out, and it cannot reach this.
+ */
+export const revokeErasedMembers: AdminJob = {
+  id: 'revoke-erased-members',
+  applies: (state, signer) => managesRoles(state, signer),
+  async run(hubId, signer) {
+    const { members } = await getErasedMembers(hubId)
+    for (const user of members.filter(m => m !== signer)) {
+      // Shown whenever any decision signed a revoke for them — on a lost race
+      // that a re-read then finds settled, and when an append failed: some of
+      // the revokes may have landed, and neither a server's refusal nor its
+      // "the head moved" may be what hides that it named them erased. A member
+      // this device signed nothing for (another device got there first, before
+      // this one decided) is not shown.
+      let signed = false
+      await appendIntents(hubId, signer, ({ state }) => {
+        const revokes = revocationsFor(state, signer, user)
+        if (revokes.length > 0) signed = true
+        return revokes
+      }).catch((err: unknown) => report(`[admin-jobs] revoke-erased-members in hub ${hubId}: an erased member stays on the chain`, err))
+      if (signed) {
+        await noteErasureRevoked(hubId, user, signer)
+          .catch((err: unknown) => report(`[admin-jobs] revoke-erased-members in hub ${hubId}: the notice of a revoke could not be stored`, err))
+      }
+    }
+  },
+}
+
+/** The `role_revoke`s that take every bundle `pubkey` holds, from the verified state. */
+function revocationsFor(state: HubChainState, signer: string, pubkey: string): LinkIntent[] {
+  if (!managesRoles(state, signer)) return []
+  const held = state.members.find(m => m.user === pubkey)?.bundles ?? []
+  return [...held].sort().map(bundle => ({ type: 'roleRevoke' as const, user: pubkey, bundle }))
+}
+
+/**
+ * Keep the hub's groups current (#2961 Model 3, A3): create every missing
+ * reader-purpose group, rotate every group a departed member or escrow key can still read,
+ * or a memberless group has since been given a first member (the backstop: a
+ * removal or a first member's grant rotates in the signing admin's own action,
+ * `setMemberBundles` / `signMemberIn`), and declare the weekly rotation of `admin` and `members` (decision 4). Each
+ * `group_epoch` is built and signed by the crate's keyring, which keeps the
+ * fresh secret; the pending-grant job then hands it out.
+ */
+export const maintainGroups: AdminJob = {
+  id: 'maintain-groups',
+  applies: (state, signer) => managesRoles(state, signer),
+  async run(hubId, signer) {
+    await appendKeyringLinks(hubId, signer, ({ state }, head) => (managesRoles(state, signer) ? nextGroupEpochLink(hubId, state, head) : Promise.resolve(null)))
+    await appendIntents(hubId, signer, ({ state }) => (managesRoles(state, signer) ? missingRotationPolicies(state) : []))
+  },
+}
+
+/**
+ * Create this member's own user group and rotate it when it is due (§5.6: only
+ * its subject's device signs its epochs). Every member runs it; it needs no
+ * role.
+ */
+export const maintainOwnUserGroup: AdminJob = {
+  id: 'maintain-own-user-group',
+  applies: isMember,
+  async run(hubId, signer) {
+    await appendKeyringLinks(hubId, signer, ({ state }, head) => nextOwnUserGroupLink(hubId, state, head))
+  },
+}
+
+/**
+ * Grant every epoch this device holds and may grant to every member device
+ * (and the escrow key) that has none (#2961 Model 5): an admin grants the
+ * purpose groups, and every member its own user group — the crate decides
+ * which epochs this signer may grant. Who it cannot reach is listed for the
+ * admin: "waiting for an admin to finish setup" (#1105).
+ */
+export const grantPendingEpochsJob: AdminJob = {
+  id: 'grant-pending-epochs',
+  applies: isMember,
+  async run(hubId) {
+    await grantPendingEpochs(hubId)
+  },
+}
+
+/** Move headers below their group's current epoch up to it, keeping each DEK (#2961 A4). */
+export const rewrapStaleHeadersJob: AdminJob = {
+  id: 'rewrap-stale-headers',
+  applies: (state, signer) => managesRoles(state, signer),
+  async run(hubId) {
+    await rewrapStaleHeaders(hubId)
+  },
+}
+
+/**
+ * In order: removals and members first (a group rotates only once its departed
+ * member is off the chain, and a member must exist before a grant can reach it),
+ * then groups (an epoch must exist before it is granted), then grants, then
+ * the re-wrap (which needs the new epoch held).
+ */
+export const ADMIN_JOBS: readonly AdminJob[] = [revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
 
 /**
  * Log a failure the next run retries. A request the server never answered
@@ -197,14 +322,36 @@ function report(message: string, err: unknown): void {
  * Run every applicable job in every hub of `hubIds`. One hub's or one job's
  * failure never stops the others; it is logged and retried on the next run.
  */
-export async function runAdminJobs(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[] = ADMIN_JOBS): Promise<void> {
-  for (const hubId of hubIds) {
+export function runAdminJobs(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[] = ADMIN_JOBS): Promise<void> {
+  const run = runAdminJobsNow(hubIds, signer, jobs)
+  running.add(run)
+  void run.finally(() => running.delete(run))
+  return run
+}
+
+/** The runs in flight: what {@link adminJobsSettled} waits on. */
+const running = new Set<Promise<void>>()
+
+/** Resolves once no admin-job run is in flight (a run that starts meanwhile is waited on too). */
+export async function adminJobsSettled(): Promise<void> {
+  while (running.size > 0) await Promise.allSettled([...running])
+}
+
+async function runAdminJobsNow(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[]): Promise<void> {
+  // Every member hub's chain is checked first, all at once (multi-hub axiom):
+  // each hub's own queue keeps its checks and appends in order, and hubs do
+  // not wait on each other. Checked one hub at a time, a hub's first check sat
+  // behind every earlier hub's jobs — a hub this device founded has a dozen
+  // reader groups to create, each on a fresh verification — so with many hubs
+  // a new one was not checked for minutes.
+  const statuses = await Promise.all(hubIds.map(hubId => loadHubChain(hubId).catch((err: unknown) => {
+    report(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
+    return null
+  })))
+  for (const [i, hubId] of hubIds.entries()) {
     // A chain that could not be checked runs no job: nothing is decided on an
-    // unverified state.
-    const status = await loadHubChain(hubId).catch((err: unknown) => {
-      report(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
-      return null
-    })
+    // unverified state. Each job decides again from the head it signs on.
+    const status = statuses[i]
     if (status?.kind !== 'verified') continue
     for (const job of jobs) {
       if (!job.applies(status.verified.state, signer)) continue

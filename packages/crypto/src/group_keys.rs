@@ -1,0 +1,5027 @@
+//! The client's group keyring and the one op surface every client calls for
+//! format-2 work (#2961 stage 2). Epoch and thread-key secrets live here, in
+//! crate state, and never cross to a host (desktop webview, Swift, Kotlin).
+//!
+//! A client:
+//!
+//! 1. **loads** each hub's chain ([`Keyring::load_hub`]): full verification,
+//!    the forward-only head rule, and a fork stops sealing in that hub (§5.7);
+//! 2. **adopts** the grants addressed to this device ([`Keyring::adopt_grants`]),
+//!    running all four checks; every failure comes back as an alert, never a
+//!    silent skip (#2961 A2);
+//! 3. **seals** every write of a ported type to the declared groups' CURRENT
+//!    epochs per the chain, and **opens** with whichever epoch secret it holds;
+//! 4. as an admin, runs the jobs: **rotation** ([`Keyring::rotate_group`]),
+//!    **pending grants** ([`Keyring::pending_grants`]) and **re-wrap**
+//!    ([`Keyring::rewrap`]).
+//!
+//! [`call`] is the JSON surface (UniFFI, Tauri IPC); [`server_call`] is the
+//! server's, which holds no secret and seals only to chain-signed keys
+//! (`sealFor`, wire spec §2.7 "Server-written headers").
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use hpke::rand_core::CryptoRng;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
+
+use crate::crypto_format::CRYPTO_FORMAT_CURRENT;
+use crate::device_keys::DeviceSecrets;
+use crate::errors::CryptoError;
+use crate::grants::{self, Grant, GrantRecipient, RecipientKeyKind};
+use crate::hpke_envelope::OsRng;
+use crate::hub_chain::{
+    sign_hub_link_with_key, ChainHead, GroupState, HubChainInput, HubChainLink, IndexCommit,
+    UnsignedHubLink,
+};
+use crate::hub_context::{HubContext, KIND_USER};
+use crate::index_key::{self, IndexKeyWrap};
+use crate::kem;
+use crate::sealed::{
+    self, rej, DocRef, Header, ReaderSecret, Recipient, RecipientKind, SealedTier, Tier,
+};
+use crate::thread_key::{self, Generation, GenerationRecord};
+
+/// A group a writer names: by id, or by kind and subject (resolved on the chain).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupRef {
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+}
+
+impl GroupRef {
+    fn resolve<'a>(&self, ctx: &'a HubContext) -> Result<&'a GroupState, CryptoError> {
+        match (&self.group, &self.kind, &self.subject) {
+            (Some(g), None, None) => ctx.group(g),
+            (None, Some(k), Some(s)) => ctx.group_for(k, s),
+            _ => Err(rej(
+                "invalid_group_ref",
+                "name a group by id, or by kind and subject",
+            )),
+        }
+    }
+}
+
+/// Why a group's current epoch must not be written to, so every client seal to
+/// it is refused until it is rotated: someone who could hold it is no longer
+/// entitled to it (removal pending; #2961 Models 3 and 7, A3;
+/// [`HubChainVerified::departed`](crate::hub_chain::HubChainVerified::departed)),
+/// or it was made while the group had no members and the chain has since given
+/// it one ([`HubChainVerified::first_members`](crate::hub_chain::HubChainVerified::first_members)).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotationPending {
+    pub group: String,
+    /// With `subject`, who signs the next epoch: a `user` group's own subject,
+    /// anyone who may manage groups for the rest.
+    pub kind: String,
+    pub subject: String,
+    pub epoch: u64,
+    /// [`crate::hub_chain::HubChainVerified::departed`]: users by key, `""` for an escrow key
+    /// the hub has since replaced or removed.
+    pub departed: Vec<String>,
+    /// [`crate::hub_chain::HubChainVerified::first_members`]: the members a
+    /// memberless epoch has been given since its link. Its rotation is what
+    /// grants them (#2961 ruling on empty groups).
+    pub first_members: Vec<String>,
+}
+
+/// Every group whose current epoch must not be written to, whether or not
+/// anyone is left who can rotate it: someone who could hold it has departed,
+/// or it is a memberless epoch the chain has since given a member. Both are
+/// read from the chain alone, so the server (`pendingRotationGroups`,
+/// `currentEpochs`) and every client agree on the set.
+fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, RotationPending)> {
+    ctx.state().groups.iter().filter_map(|g| {
+        let departed = ctx.verified.departed(g);
+        let first_members = ctx.verified.first_members(g);
+        (!departed.is_empty() || !first_members.is_empty()).then(|| {
+            let pending = RotationPending {
+                group: g.group.clone(),
+                kind: g.kind.clone(),
+                subject: g.subject.clone(),
+                epoch: g.epoch,
+                departed,
+                first_members,
+            };
+            (g, pending)
+        })
+    })
+}
+
+/// The header recipients for a seal that names `groups` as readers, each at
+/// its current epoch. `guard` runs first for every named group (a client
+/// write's `rotation_pending`). A group whose current epoch is memberless then
+/// gets no header (#2961 ruling on empty groups): the tier is sealed to its
+/// other readers only — `admin` is on every tier, so the record stays readable
+/// — and refused (`epoch_memberless`) if nothing else would read it.
+fn group_recipients(
+    ctx: &HubContext,
+    groups: &[GroupRef],
+    guard: impl Fn(&GroupState) -> Result<(), CryptoError>,
+) -> Result<SealedGroups, CryptoError> {
+    let mut out = SealedGroups::default();
+    for g in groups {
+        let st = g.resolve(ctx)?;
+        guard(st)?;
+        if ctx.sealable(st) {
+            out.recipients.push(ctx.current_recipient(&st.group)?);
+        } else if out.memberless.is_none() {
+            out.memberless = Some(st.group.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// [`group_recipients`]' answer.
+#[derive(Default)]
+struct SealedGroups {
+    recipients: Vec<Recipient>,
+    /// The first named group left out for a memberless epoch.
+    memberless: Option<String>,
+}
+
+impl SealedGroups {
+    /// Refuse a seal whose every reader was a memberless group's
+    /// (`epoch_memberless`), naming it, rather than the bare `no_recipient`:
+    /// `others` counts the readers the seal has besides these groups.
+    fn require_reader(&self, others: usize) -> Result<(), CryptoError> {
+        match &self.memberless {
+            Some(g) if self.recipients.is_empty() && others == 0 => Err(rej(
+                "epoch_memberless",
+                format!("group {g}'s current epoch was made while it had no members, and the tier has no other reader"),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The group ids among `recipients` (a thread generation's reader groups).
+fn reader_groups(recipients: &[Recipient]) -> Vec<String> {
+    recipients
+        .iter()
+        .filter(|r| r.rk == RecipientKind::Group as u8)
+        .map(|r| r.rid.clone())
+        .collect()
+}
+
+/// [`thread_key::check_signer_current`] as a verdict: `false` for
+/// `thread_signer_revoked`, any other refusal passed on.
+fn signer_current(ctx: &HubContext, rec: &GenerationRecord) -> Result<bool, CryptoError> {
+    match thread_key::check_signer_current(ctx, rec) {
+        Ok(()) => Ok(true),
+        Err(e) if e.code() == "thread_signer_revoked" => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Refuse a tier whose thread headers name a thread other than the one its
+/// document belongs to (`thread_mismatch`): a message re-filed under another
+/// thread is refused by name on open, not opened with that thread's key.
+fn check_thread_headers(doc: &DocRef, headers: &[Header]) -> Result<(), CryptoError> {
+    let thread_headers = headers
+        .iter()
+        .filter(|h| h.rk == RecipientKind::Thread as u8);
+    let mut thread_headers = thread_headers.peekable();
+    if thread_headers.peek().is_none() {
+        return Ok(());
+    }
+    let t = doc.thread.as_deref().ok_or_else(|| {
+        rej(
+            "thread_mismatch",
+            "a tier sealed to a thread key is a message of that thread",
+        )
+    })?;
+    let rid = thread_key::thread_rid(&doc.hub, t)?;
+    for h in thread_headers {
+        if h.rid != rid {
+            return Err(rej(
+                "thread_mismatch",
+                format!("a header names another thread than {t}, the one being read"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse sealing a message to a thread other than its own (`thread_mismatch`).
+fn check_sealing_thread(doc: &DocRef, rec: &GenerationRecord) -> Result<(), CryptoError> {
+    if doc.thread.as_deref() == Some(rec.thread.as_str()) {
+        Ok(())
+    } else {
+        Err(rej(
+            "thread_mismatch",
+            format!(
+                "a message of {} is sealed to its own thread, not {}",
+                doc.thread.as_deref().unwrap_or("no thread"),
+                rec.thread
+            ),
+        ))
+    }
+}
+
+/// [`group_recipients`] for a client WRITE: refused while any named group
+/// awaits a rotation (`rotation_pending`), the rule every pending group is
+/// held to whatever made it pending.
+fn writable_recipients(ctx: &HubContext, groups: &[GroupRef]) -> Result<SealedGroups, CryptoError> {
+    group_recipients(ctx, groups, |st| {
+        if stale_epochs(ctx).any(|(_, p)| p.group == st.group) {
+            return Err(rej(
+                "rotation_pending",
+                format!("group {} awaits rotation", st.group),
+            ));
+        }
+        Ok(())
+    })
+}
+
+/// Every grant of `(group, epoch)` that `existing` (`have`) lacks — to each
+/// member's active device keys of the epoch's format, and to the escrow key
+/// if the epoch names the one in force — signed by `signing` at `ctx`'s head.
+/// What it cannot grant goes to `unreachable` (#1105); a refused grant does not
+/// end it ([`grants::refuses_one_grant`]), any other error does.
+#[allow(clippy::too_many_arguments)]
+fn epoch_grants<R: CryptoRng>(
+    ctx: &HubContext,
+    signing: &ed25519_dalek::SigningKey,
+    signer_user: &str,
+    group: &str,
+    epoch: u32,
+    sk: &Zeroizing<[u8; 32]>,
+    have: &BTreeSet<(String, u32, String)>,
+    users_cache: &mut BTreeMap<String, Option<crate::sigchain::SigchainVerifiedState>>,
+    rng: &mut R,
+    out: &mut Vec<Grant>,
+    unreachable: &mut Vec<Unreachable>,
+) -> Result<(), CryptoError> {
+    let g = ctx.group(group)?;
+    let record = ctx.epoch(group, u64::from(epoch))?;
+    let format = u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
+    let missed = |user: &str, reason: &str| Unreachable {
+        group: group.to_string(),
+        epoch: u64::from(epoch),
+        user: user.to_string(),
+        reason: reason.to_string(),
+    };
+    let mut targets: Vec<GrantRecipient> = Vec::new();
+    for user in &g.members {
+        let st = users_cache
+            .entry(user.clone())
+            .or_insert_with(|| ctx.user_state(user).ok())
+            .clone();
+        let keys_v2: Vec<String> = st
+            .map(|s| {
+                s.active_device_keys
+                    .into_iter()
+                    .filter(|k| u32::from(k.format) == format)
+                    .map(|k| k.encryption_pubkey)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if keys_v2.is_empty() {
+            unreachable.push(missed(user, "no_device_key"));
+        }
+        targets.extend(keys_v2.into_iter().map(|rkey| GrantRecipient {
+            rkind: RecipientKeyKind::Device as u8,
+            rkey,
+            owner_user: user.clone(),
+            puk_generation: 0,
+        }));
+    }
+    match (&record.escrow, &ctx.state().escrow) {
+        (None, _) => {}
+        (Some(named), Some(e)) if crate::ct_hex_eq(named, &e.hash) => {
+            targets.push(GrantRecipient {
+                rkind: RecipientKeyKind::Escrow as u8,
+                rkey: e.pk.clone(),
+                owner_user: String::new(),
+                puk_generation: 0,
+            });
+        }
+        // Replaced or removed since: check 1 refuses a grant of the
+        // epoch to any key but the one it names while that is in force.
+        (Some(_), _) => unreachable.push(missed("", "escrow_rotated")),
+    }
+    for t in targets {
+        let id = match grants::rkey_id(format, &t.rkey) {
+            Ok(id) => id,
+            Err(e) => {
+                unreachable.push(missed(&t.owner_user, e.code()));
+                continue;
+            }
+        };
+        if have.contains(&(group.to_string(), epoch, id)) {
+            continue;
+        }
+        match grants::seal_grant_with_rng(ctx, signer_user, signing, group, epoch, sk, &t, rng) {
+            Ok(grant) => out.push(grant),
+            Err(e) if grants::refuses_one_grant(&e) => {
+                unreachable.push(missed(&t.owner_user, e.code()));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// The parties an epoch must be granted to from the moment its `group_epoch`
+/// link lands (#3247), so that no epoch is ever on the chain with nobody able
+/// to open it — or held only in the memory of the device that made it:
+///
+/// - an active device of the link's signer, of the epoch's format: the party
+///   that made the epoch, and so the one certain to be able to grant it on to
+///   whoever joins after. A signer the chain does not place in the group — an
+///   admin creating a channel's responders, whose claim permission they do not
+///   hold — cannot be granted it at all (check 2), so there it is an active
+///   device of any member, whenever one has an active device to grant to; and
+/// - the escrow key, whenever the epoch names one.
+///
+/// Answers each part that `granted` — the recipient key ids `(group, epoch)`
+/// is granted to — lacks; empty when it lacks neither. The one rule three
+/// places apply: the server refuses a `group_epoch` link whose grants lack a
+/// part (`verifyRotationGrants`, `epoch_unheld`), [`Keyring::rotate_group`]
+/// refuses to build one, and the pending-grant job audits every current epoch
+/// against the server's grant index with it.
+pub(crate) fn missing_epoch_holders(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<Vec<MissingHolder>, CryptoError> {
+    let record = ctx.epoch(group, epoch)?;
+    let signer = ctx.link_signer(record.seq)?;
+    let format = u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
+    let device_ids = |user: &str| -> Vec<String> {
+        ctx.user_state(user)
+            .map(|s| s.active_device_keys)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|k| u32::from(k.format) == format)
+            .filter_map(|k| grants::rkey_id(format, &k.encryption_pubkey).ok())
+            .collect()
+    };
+    let mut missing = Vec::new();
+    if ctx.is_member(group, signer)? {
+        if !device_ids(signer).iter().any(|id| granted.contains(id)) {
+            missing.push(MissingHolder {
+                user: signer.to_string(),
+                part: format!("a grant to an active device of its signer {signer}"),
+            });
+        }
+    } else {
+        let members = &ctx.group(group)?.members;
+        let ids: Vec<String> = members
+            .iter()
+            .filter(|m| ctx.is_member(group, m).unwrap_or(false))
+            .flat_map(|m| device_ids(m))
+            .collect();
+        if !ids.is_empty() && !ids.iter().any(|id| granted.contains(id)) {
+            missing.push(MissingHolder {
+                user: signer.to_string(),
+                part: format!(
+                    "a grant to an active device of any member (its signer {signer} is not in the group, so cannot hold it)"
+                ),
+            });
+        }
+    }
+    if let Some(named) = &record.escrow {
+        if !granted.iter().any(|id| crate::ct_hex_eq(id, named)) {
+            missing.push(MissingHolder {
+                user: String::new(),
+                part: "the grant to the escrow key it names".to_string(),
+            });
+        }
+    }
+    Ok(missing)
+}
+
+/// A party [`missing_epoch_holders`] found an epoch not granted to.
+pub(crate) struct MissingHolder {
+    /// The signer; empty for the escrow key, as on a [`Grant`].
+    pub user: String,
+    /// What is missing, as a refusal names it.
+    pub part: String,
+}
+
+/// [`missing_epoch_holders`] as a refusal, `epoch_unheld`, naming each part
+/// the grants lack.
+pub(crate) fn require_epoch_holders(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<(), CryptoError> {
+    let missing = missing_epoch_holders(ctx, group, epoch, granted)?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(rej(
+        "epoch_unheld",
+        format!(
+            "epoch {epoch} of group {group} lands without {}: nobody could be sure to hold it",
+            missing
+                .into_iter()
+                .map(|m| m.part)
+                .collect::<Vec<_>>()
+                .join(", and without ")
+        ),
+    ))
+}
+
+/// An alert from adopting grants or thread generations: the code is the
+/// closed rejection code, shown to the user (#2961 A2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyAlert {
+    pub hub: String,
+    pub group: String,
+    pub epoch: u64,
+    pub code: String,
+    pub detail: String,
+}
+
+/// A grant a pending-grant job did not write, listed on the admin's side and
+/// never skipped silently (#1105). `reason` is:
+///
+/// - `no_device_key`: the member has no active format-2 device key ("waiting
+///   for an admin to finish setup" on their side);
+/// - `escrow_rotated`: the epoch names an escrow key the hub has since
+///   replaced or removed;
+/// - otherwise the closed code the crate refused that one grant with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unreachable {
+    pub group: String,
+    pub epoch: u64,
+    /// The recipient's user; empty for the escrow key, as on a [`Grant`].
+    pub user: String,
+    pub reason: String,
+}
+
+/// A rotation [`Keyring::rotate_group`] made: the signed `group_epoch` link,
+/// and the epoch's grants signed against the chain extended by it, to append
+/// with the link in one request. `unreachable` is what it could not grant,
+/// as the pending-grant job reports it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rotation {
+    pub link: HubChainLink,
+    pub grants: Vec<Grant>,
+    pub unreachable: Vec<Unreachable>,
+}
+
+/// An existing grant, as the server lists them, for the pending-grant job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GrantIndex {
+    pub group: String,
+    pub epoch: u32,
+    pub rkey_id: String,
+}
+
+/// What adopting grants yields: the `(group, epoch)` pairs adopted, and the
+/// alerts for every grant refused.
+pub type Adopted = (Vec<(String, u64)>, Vec<KeyAlert>);
+
+#[derive(Default)]
+struct HubKeys {
+    ctx: Option<HubContext>,
+    /// The chain input the context was verified from (for [`Snapshot`]).
+    input: Option<HubChainInput>,
+    forked: bool,
+    epochs: BTreeMap<(String, u64), Zeroizing<[u8; 32]>>,
+    threads: BTreeMap<(String, u32), HeldThread>,
+}
+
+/// A thread-key generation this device holds: its secret, and — for one this
+/// device minted — the groups it sealed the secret to, which a seal to it must
+/// not reach while any of them awaits a removal rotation
+/// ([`Keyring::seal_tier`]). An adopted generation's reader set is `None`: its
+/// headers are served metadata its record's signature does not cover, so a
+/// server could leave out the header of a group awaiting rotation.
+struct HeldThread {
+    sk: Zeroizing<[u8; 32]>,
+    readers: Option<Vec<String>>,
+}
+
+/// The per-session keyring: per hub, the verified chain and every epoch and
+/// thread secret this device holds. One per unlocked session.
+#[derive(Default)]
+pub struct Keyring {
+    hubs: BTreeMap<String, HubKeys>,
+}
+
+impl Keyring {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Drop everything (lock / sign-out). Secrets are zeroised on drop.
+    pub fn clear(&mut self) {
+        self.hubs.clear();
+    }
+
+    fn hub(&self, hub: &str) -> Result<&HubKeys, CryptoError> {
+        self.hubs
+            .get(hub)
+            .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))
+    }
+
+    /// The verified context, refusing a forked hub.
+    fn ctx(&self, hub: &str) -> Result<&HubContext, CryptoError> {
+        let h = self.hub(hub)?;
+        if h.forked {
+            return Err(CryptoError::HubChainRejected {
+                code: "chain_fork",
+                detail: format!("hub {hub} is forked: sealing has stopped"),
+            });
+        }
+        h.ctx
+            .as_ref()
+            .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))
+    }
+
+    /// Verify and load a hub's chain. The head only moves forward: a lower seq
+    /// is refused (`head_behind`); an equal seq with another hash, or a chain
+    /// that does not contain the held head, marks the hub forked (§5.7).
+    pub fn load_hub(&mut self, input: &HubChainInput) -> Result<ChainHead, CryptoError> {
+        let hub_id = input
+            .links
+            .first()
+            .map(|l| l.hub.clone())
+            .ok_or_else(|| rej("hub_not_loaded", "an empty chain"))?;
+        let entry = self.hubs.entry(hub_id.clone()).or_default();
+        let ctx = match HubContext::verify(input) {
+            Ok(c) => c,
+            Err(e) => {
+                if e.code() == "chain_fork" {
+                    entry.forked = true;
+                }
+                return Err(e);
+            }
+        };
+        // The held head is always checked against the served chain, whatever
+        // anchor the caller supplied: a different link at its seq is a fork,
+        // a chain that ends before it is behind.
+        if let Some(held) = entry.ctx.as_ref().map(|c| c.head().clone()) {
+            if let Err(e) = ctx.check_head(&held) {
+                if e.code() == "head_ahead" {
+                    return Err(rej(
+                        "head_behind",
+                        "a chain behind the held head is not loaded",
+                    ));
+                }
+                entry.forked = true;
+                return Err(e);
+            }
+        }
+        let head = ctx.head().clone();
+        // Drop any held secret the chain does not sign (a rotation link that
+        // never landed); keep every chain-signed epoch.
+        entry.epochs.retain(|(g, e), sk| {
+            ctx.epoch(g, *e).is_ok_and(|r| {
+                u32::try_from(r.format)
+                    .ok()
+                    .and_then(|f| kem::pk_hex_from_sk(f, sk).ok())
+                    .is_some_and(|pk| crate::ct_hex_eq(&pk, &r.pk))
+            })
+        });
+        entry.ctx = Some(ctx);
+        entry.input = Some(input.clone());
+        Ok(head)
+    }
+
+    /// Whether this hub is forked (the UI's alert).
+    pub fn is_forked(&self, hub: &str) -> bool {
+        self.hubs.get(hub).is_some_and(|h| h.forked)
+    }
+
+    /// Adopt every grant addressed to this device's X-Wing key. Each adopted
+    /// grant passed all four checks; each refused one is an alert.
+    pub fn adopt_grants(
+        &mut self,
+        device: &DeviceSecrets,
+        hub: &str,
+        grants: &[Grant],
+    ) -> Result<Adopted, CryptoError> {
+        let my_pk = hex::encode(device.kem_pubkey());
+        let mut adopted = Vec::new();
+        let mut alerts = Vec::new();
+        let mut opened = Vec::new();
+        {
+            let ctx = self.ctx(hub)?;
+            for g in grants {
+                if g.rkind != RecipientKeyKind::Device as u8 {
+                    continue;
+                }
+                let alert = |e: CryptoError| KeyAlert {
+                    hub: hub.to_string(),
+                    group: g.group.clone(),
+                    epoch: u64::from(g.epoch),
+                    code: e.code().to_string(),
+                    detail: e.to_string(),
+                };
+                // A grant served to this device under a format outside the
+                // closed suite table cannot be matched to any key, so it is
+                // an alert like every other refused grant, never a silent
+                // skip (A2).
+                let mine = match grants::rkey_id(g.format, &my_pk) {
+                    Ok(mine) => mine,
+                    Err(e) => {
+                        alerts.push(alert(e));
+                        continue;
+                    }
+                };
+                if !crate::ct_hex_eq(&mine, &g.rkey_id) {
+                    continue;
+                }
+                match grants::open_grant(ctx, g, &device.kem_seed) {
+                    Ok(sk) => opened.push((g.group.clone(), u64::from(g.epoch), sk)),
+                    Err(e) => alerts.push(alert(e)),
+                }
+            }
+        }
+        let h = self.hubs.get_mut(hub).expect("loaded above");
+        for (g, e, sk) in opened {
+            adopted.push((g.clone(), e));
+            h.epochs.insert((g, e), sk);
+        }
+        Ok((adopted, alerts))
+    }
+
+    /// The `(group, epoch)` pairs this device holds a secret for.
+    pub fn held_epochs(&self, hub: &str) -> Vec<(String, u64)> {
+        self.hubs
+            .get(hub)
+            .map(|h| h.epochs.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The groups due a rotation that someone can still sign: a departed
+    /// member's own user group, which nobody can, is not listed (and
+    /// [`Self::seal_tier`] still refuses every write to it).
+    pub fn rotation_pending(&self, hub: &str) -> Result<Vec<RotationPending>, CryptoError> {
+        let ctx = self.ctx(hub)?;
+        Ok(stale_epochs(ctx)
+            .filter(|(g, _)| ctx.verified.can_rotate(g))
+            .map(|(_, pending)| pending)
+            .collect())
+    }
+
+    /// The held secret a header opens with. A thread header opens only with
+    /// the key of `thread` — the thread the caller is reading — at the
+    /// header's generation; never with whichever held thread its rid names.
+    fn secret_for(
+        &self,
+        hub: &str,
+        thread: Option<&str>,
+        h: &Header,
+    ) -> Option<(u32, &Zeroizing<[u8; 32]>)> {
+        let keys = self.hubs.get(hub)?;
+        let ctx = keys.ctx.as_ref()?;
+        match RecipientKind::from_u8(h.rk).ok()? {
+            RecipientKind::Group => {
+                let sk = keys.epochs.get(&(h.rid.clone(), u64::from(h.epoch)))?;
+                let format =
+                    u32::try_from(ctx.epoch(&h.rid, u64::from(h.epoch)).ok()?.format).ok()?;
+                Some((format, sk))
+            }
+            RecipientKind::Thread => {
+                let t = thread?;
+                if thread_key::thread_rid(hub, t).ok()? != h.rid {
+                    return None;
+                }
+                keys.threads
+                    .get(&(t.to_string(), h.epoch))
+                    .map(|held| (CRYPTO_FORMAT_CURRENT, &held.sk))
+            }
+        }
+    }
+
+    /// Seal one tier of `doc` to the CURRENT epoch of each group in `groups`
+    /// and the current generation of each thread in `threads`. A group with a
+    /// pending rotation refuses the write (`rotation_pending`): a departed
+    /// member could hold its current epoch, or a new one could not. A group
+    /// whose current epoch is memberless gets no header ([`group_recipients`]).
+    pub fn seal_tier(
+        &self,
+        doc: &DocRef,
+        tier: Tier,
+        plaintext: &[u8],
+        groups: &[GroupRef],
+        threads: &[GenerationRecord],
+    ) -> Result<SealedTier, CryptoError> {
+        self.seal_tier_with_rng(doc, tier, plaintext, groups, threads, &mut OsRng)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn seal_tier_with_rng<R: CryptoRng>(
+        &self,
+        doc: &DocRef,
+        tier: Tier,
+        plaintext: &[u8],
+        groups: &[GroupRef],
+        threads: &[GenerationRecord],
+        rng: &mut R,
+    ) -> Result<SealedTier, CryptoError> {
+        let ctx = self.ctx(&doc.hub)?;
+        let sealed_groups = writable_recipients(ctx, groups)?;
+        sealed_groups.require_reader(threads.len())?;
+        let mut recipients = sealed_groups.recipients;
+        for t in threads {
+            check_sealing_thread(doc, t)?;
+            recipients.push(thread_key::client_thread_recipient(
+                ctx,
+                t,
+                CRYPTO_FORMAT_CURRENT,
+            )?);
+            // Through a thread key, a write reaches every group its secret is
+            // sealed to: refused, as a seal to the group itself is, while one
+            // awaits a removal rotation — a departed member can still hold
+            // its current epoch, and so this generation's secret. The client
+            // decides this itself, never leaving it to the server (#3247).
+            self.check_thread_writable(ctx, &doc.hub, t)?;
+        }
+        sealed::seal_tier_with_rng(
+            CRYPTO_FORMAT_CURRENT,
+            doc,
+            tier,
+            plaintext,
+            &recipients,
+            ctx.head(),
+            rng,
+        )
+    }
+
+    /// Open a tier with any header this device holds a secret for. The writer's
+    /// head is checked against the verified chain (the fork check on every
+    /// read, §2.4).
+    /// Refuse a seal to thread generation `t` unless this device minted it —
+    /// so the groups its secret is sealed to are the ones this device chose,
+    /// never a reader set the server served (`thread_not_held`,
+    /// `thread_not_minted_here`) — and none of those groups awaits a removal
+    /// rotation (`rotation_pending`).
+    fn check_thread_writable(
+        &self,
+        ctx: &HubContext,
+        hub: &str,
+        t: &GenerationRecord,
+    ) -> Result<(), CryptoError> {
+        let held = self
+            .hub(hub)?
+            .threads
+            .get(&(t.thread.clone(), t.gen))
+            .ok_or_else(|| {
+                rej(
+                    "thread_not_held",
+                    format!(
+                        "generation {} of thread {} is not held here: a client seals only to a generation it minted",
+                        t.gen, t.thread
+                    ),
+                )
+            })?;
+        let readers = held.readers.as_ref().ok_or_else(|| {
+            rej(
+                "thread_not_minted_here",
+                format!(
+                    "generation {} of thread {} was adopted, not minted here: a client seals only to a generation whose readers it chose",
+                    t.gen, t.thread
+                ),
+            )
+        })?;
+        if let Some((g, _)) = stale_epochs(ctx).find(|(g, _)| readers.contains(&g.group)) {
+            return Err(rej(
+                "rotation_pending",
+                format!(
+                    "group {} awaits rotation after a removal: nothing more is sealed to thread {} generation {} until an admin rotates it",
+                    g.group, t.thread, t.gen
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether generation `rec`'s signer may still have something new sealed
+    /// to it ([`thread_key::check_signer_current`]): `false` once the signing
+    /// device is removed or the signer holds no hub permission. The one rule a
+    /// client's freshness check and the server's share (#3247).
+    pub fn thread_signer_current(
+        &self,
+        hub: &str,
+        rec: &GenerationRecord,
+    ) -> Result<bool, CryptoError> {
+        signer_current(self.ctx(hub)?, rec)
+    }
+
+    pub fn open_tier(
+        &self,
+        format: u32,
+        doc: &DocRef,
+        tier: Tier,
+        blob: &str,
+        headers: &[Header],
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        let ctx = self.ctx(&doc.hub)?;
+        check_thread_headers(doc, headers)?;
+        for h in headers {
+            if let Some((f, sk)) = self.secret_for(&doc.hub, doc.thread.as_deref(), h) {
+                ctx.check_head(&h.head).or_else(|e| {
+                    if e.code() == "head_ahead" {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                })?;
+                return sealed::open_tier(
+                    format,
+                    doc,
+                    tier,
+                    blob,
+                    h,
+                    &ReaderSecret { format: f, sk },
+                );
+            }
+        }
+        Err(rej(
+            "no_held_epoch",
+            "this device holds no secret for any reader of this tier (waiting for an admin to finish setup)",
+        ))
+    }
+
+    /// Re-wrap one header to `to`'s current epoch, keeping the DEK.
+    pub fn rewrap(
+        &self,
+        format: u32,
+        doc: &DocRef,
+        tier: Tier,
+        header: &Header,
+        to: &GroupRef,
+    ) -> Result<Header, CryptoError> {
+        let ctx = self.ctx(&doc.hub)?;
+        let (f, sk) = self
+            .secret_for(&doc.hub, doc.thread.as_deref(), header)
+            .ok_or_else(|| rej("no_held_epoch", "no secret for the header being re-wrapped"))?;
+        let st = to.resolve(ctx)?;
+        let r = ctx.current_recipient(&st.group)?;
+        sealed::rewrap_header(
+            format,
+            doc,
+            tier,
+            header,
+            &ReaderSecret { format: f, sk },
+            &r,
+            ctx.head(),
+        )
+    }
+
+    /// Build and sign a `group_epoch` link: a NEW group (`group = None`, epoch
+    /// 1, reason `create`) of `kind` / `subject`, or the next epoch of an
+    /// existing one. The keypair is fresh randomness (A3).
+    ///
+    /// The secret never exists in this keyring alone: the [`Rotation`] also
+    /// carries the epoch's grants — this user's own devices first, then the
+    /// escrow key, then every other member device — signed against the chain
+    /// as it will stand once the link lands. The caller appends the link
+    /// TOGETHER with them (the server stores both in one transaction), so an
+    /// epoch is never on the chain with nobody able to open it: a lock, a
+    /// crash or a lost response after the append loses nothing, because every
+    /// holder re-adopts it from the server. The extended chain is verified
+    /// here and not loaded: a link that loses the append race must not leave
+    /// this keyring at a head the server never had.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rotate_group(
+        &mut self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        signer_user_head: &ChainHead,
+        hub: &str,
+        target: &GroupRef,
+        reason: &str,
+        index: Option<IndexCommit>,
+    ) -> Result<Rotation, CryptoError> {
+        self.rotate_group_with_rng(
+            device,
+            signer_user,
+            signer_user_head,
+            hub,
+            target,
+            reason,
+            index,
+            &mut OsRng,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rotate_group_with_rng<R: CryptoRng>(
+        &mut self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        signer_user_head: &ChainHead,
+        hub: &str,
+        target: &GroupRef,
+        reason: &str,
+        index: Option<IndexCommit>,
+        rng: &mut R,
+    ) -> Result<Rotation, CryptoError> {
+        let ctx = self.ctx(hub)?;
+        let (group, kind, subject, epoch) = match (&target.group, &target.kind, &target.subject) {
+            (None, Some(k), Some(s)) if ctx.verified.group_for(k, s).is_none() => {
+                if reason != "create" {
+                    return Err(rej("chain_epoch", "a new group starts with reason create"));
+                }
+                let mut g = [0u8; 16];
+                rng.fill_bytes(&mut g);
+                (hex::encode(g), k.clone(), s.clone(), 1u64)
+            }
+            _ => {
+                let st = target.resolve(ctx)?;
+                (
+                    st.group.clone(),
+                    st.kind.clone(),
+                    st.subject.clone(),
+                    st.epoch + 1,
+                )
+            }
+        };
+        let format = CRYPTO_FORMAT_CURRENT;
+        let (sk, pk) = kem::generate_with(format, rng)?;
+        let mut body = json!({
+            "type": "group_epoch",
+            "group": group,
+            "kind": kind,
+            "subject": subject,
+            "epoch": epoch,
+            "format": format,
+            "pk": pk,
+            "reason": reason,
+        });
+        if let Some(e) = &ctx.state().escrow {
+            body["escrow"] = Value::String(e.hash.clone());
+        }
+        if let Some(ix) = index {
+            body["index"] = serde_json::to_value(ix)?;
+        }
+        let head = ctx.head().clone();
+        let unsigned = UnsignedHubLink {
+            hub: hub.to_string(),
+            seq: head.seq + 1,
+            prev_hash: Some(head.hash.clone()),
+            signer_user: signer_user.to_string(),
+            signer_user_head: signer_user_head.clone(),
+            body,
+        };
+        let link = sign_hub_link_with_key(&device.signing_key(), &unsigned)?;
+        // The chain as it stands once the link lands. Verifying it also
+        // refuses here a link the server would refuse (an unauthorised signer).
+        let mut extended = self
+            .hub(hub)?
+            .input
+            .clone()
+            .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))?;
+        extended.links.push(link.clone());
+        let ext = HubContext::verify(&extended)?;
+        let e32 = u32::try_from(epoch).map_err(|_| rej("invalid_epoch", "epoch > u32"))?;
+        let mut grants = Vec::new();
+        let mut unreachable = Vec::new();
+        epoch_grants(
+            &ext,
+            &device.signing_key(),
+            signer_user,
+            &group,
+            e32,
+            &sk,
+            &BTreeSet::new(),
+            &mut BTreeMap::new(),
+            // `rng` decides the link alone, so a fixture's link (the
+            // cross-platform vectors) is reproducible; the grants are sealed
+            // with fresh OS randomness either way.
+            &mut OsRng,
+            &mut grants,
+            &mut unreachable,
+        )?;
+        // The server refuses the link unless these grants reach an active
+        // device of this signer and the escrow key it names; refuse it here
+        // first, before the secret is kept, so a device never holds an epoch
+        // the chain will not sign.
+        let granted: BTreeSet<String> = grants.iter().map(|g| g.rkey_id.clone()).collect();
+        require_epoch_holders(&ext, &group, epoch, &granted)?;
+        // This user's own devices first, then the escrow key: what a host that
+        // must split the grants keeps with the link.
+        grants.sort_by_key(|g| {
+            if g.owner_user == signer_user {
+                0u8
+            } else if g.rkind == RecipientKeyKind::Escrow as u8 {
+                1
+            } else {
+                2
+            }
+        });
+        self.hubs
+            .get_mut(hub)
+            .expect("loaded above")
+            .epochs
+            .insert((group, epoch), sk);
+        Ok(Rotation {
+            link,
+            grants,
+            unreachable,
+        })
+    }
+
+    /// The pending-grant job (#2961 Model 5): for every epoch this device
+    /// holds, a grant to every member device, and to the escrow key if the
+    /// epoch names the one in force, that has none in `existing`. Whatever it
+    /// does not grant is listed as [`Unreachable`], never skipped silently
+    /// (#1105), and one refused grant does not end the job
+    /// ([`grants::refuses_one_grant`]). Bad inputs do: an unloaded or forked
+    /// hub, a secret for an epoch the chain does not sign, a signer who may
+    /// not grant.
+    pub fn pending_grants(
+        &self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        hub: &str,
+        existing: &[GrantIndex],
+    ) -> Result<(Vec<Grant>, Vec<Unreachable>), CryptoError> {
+        self.pending_grants_with_rng(device, signer_user, hub, existing, &mut OsRng)
+    }
+
+    pub(crate) fn pending_grants_with_rng<R: CryptoRng>(
+        &self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        hub: &str,
+        existing: &[GrantIndex],
+        rng: &mut R,
+    ) -> Result<(Vec<Grant>, Vec<Unreachable>), CryptoError> {
+        let ctx = self.ctx(hub)?;
+        let keys = self.hub(hub)?;
+        let have: BTreeSet<(String, u32, String)> = existing
+            .iter()
+            .map(|g| (g.group.clone(), g.epoch, g.rkey_id.clone()))
+            .collect();
+        let signing = device.signing_key();
+        let mut out = Vec::new();
+        let mut unreachable = Vec::new();
+        let mut users_cache: BTreeMap<String, Option<crate::sigchain::SigchainVerifiedState>> =
+            BTreeMap::new();
+        for ((group, epoch), sk) in &keys.epochs {
+            let g = ctx.group(group)?;
+            let may = if g.kind == KIND_USER {
+                g.subject == signer_user
+            } else {
+                ctx.verified.may_manage_groups(signer_user)
+            };
+            if !may {
+                continue;
+            }
+            let e32 = u32::try_from(*epoch).map_err(|_| rej("invalid_epoch", "epoch > u32"))?;
+            epoch_grants(
+                ctx,
+                &signing,
+                signer_user,
+                group,
+                e32,
+                sk,
+                &have,
+                &mut users_cache,
+                rng,
+                &mut out,
+                &mut unreachable,
+            )?;
+        }
+        // The audit of the server's index against the rule the server enforces
+        // at append (#3247): every current epoch is granted to an active device
+        // of its signer and to the escrow key it names — counting the grants
+        // this run is about to upload. One that is not is reported, never
+        // skipped (#1105). A group awaiting rotation is already reported as
+        // such: its signer or escrow key may be what departed.
+        let stale: BTreeSet<String> = stale_epochs(ctx).map(|(g, _)| g.group.clone()).collect();
+        for g in &ctx.state().groups {
+            if stale.contains(&g.group) {
+                continue;
+            }
+            let Ok(e32) = u32::try_from(g.epoch) else {
+                continue;
+            };
+            let granted: BTreeSet<String> = have
+                .iter()
+                .filter(|(group, epoch, _)| *group == g.group && *epoch == e32)
+                .map(|(_, _, id)| id.clone())
+                .chain(
+                    out.iter()
+                        .filter(|o| o.group == g.group && o.epoch == e32)
+                        .map(|o| o.rkey_id.clone()),
+                )
+                .collect();
+            for m in missing_epoch_holders(ctx, &g.group, g.epoch, &granted)? {
+                unreachable.push(Unreachable {
+                    group: g.group.clone(),
+                    epoch: g.epoch,
+                    user: m.user,
+                    reason: "epoch_unheld".to_string(),
+                });
+            }
+        }
+        Ok((out, unreachable))
+    }
+
+    /// Mint thread-key generation `gen ≥ 2` for `thread`, sealed to `readers`
+    /// (rule 3, §2.7). The secret stays here; the generation goes to the server.
+    pub fn mint_thread(
+        &mut self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        hub: &str,
+        thread: &str,
+        gen: u32,
+        readers: &[GroupRef],
+    ) -> Result<Generation, CryptoError> {
+        self.mint_thread_with_rng(device, signer_user, hub, thread, gen, readers, &mut OsRng)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn mint_thread_with_rng<R: CryptoRng>(
+        &mut self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        hub: &str,
+        thread: &str,
+        gen: u32,
+        readers: &[GroupRef],
+        rng: &mut R,
+    ) -> Result<Generation, CryptoError> {
+        let ctx = self.ctx(hub)?;
+        let sealed_groups = writable_recipients(ctx, readers)?;
+        sealed_groups.require_reader(0)?;
+        let recipients = sealed_groups.recipients;
+        let readers_of = reader_groups(&recipients);
+        let (sk, generation) = thread_key::mint_generation(
+            ctx,
+            signer_user,
+            &device.signing_key(),
+            thread,
+            gen,
+            CRYPTO_FORMAT_CURRENT,
+            &recipients,
+            rng,
+        )?;
+        self.hubs
+            .get_mut(hub)
+            .expect("loaded above")
+            .threads
+            .insert(
+                (thread.to_string(), gen),
+                HeldThread {
+                    sk,
+                    readers: Some(readers_of),
+                },
+            );
+        Ok(generation)
+    }
+
+    /// Adopt a thread-key generation: verify its record and open its secret
+    /// with an epoch secret this device holds.
+    pub fn adopt_thread(&mut self, hub: &str, generation: &Generation) -> Result<u32, CryptoError> {
+        let sk = {
+            let ctx = self.ctx(hub)?;
+            thread_key::verify_record(ctx, &generation.record, CRYPTO_FORMAT_CURRENT)?;
+            let mut found = None;
+            for h in &generation.sealed.headers {
+                if let Some((f, sk)) = self.secret_for(hub, None, h) {
+                    found = Some(thread_key::open_generation(
+                        hub,
+                        generation,
+                        h,
+                        &ReaderSecret { format: f, sk },
+                    )?);
+                    break;
+                }
+            }
+            found.ok_or_else(|| rej("no_held_epoch", "no reader secret for this generation"))?
+        };
+        let gen = generation.record.gen;
+        let threads = &mut self.hubs.get_mut(hub).expect("loaded above").threads;
+        // Re-adopting a generation this device minted keeps the readers it
+        // chose; any other is held with no reader set of its own.
+        let key = (generation.record.thread.clone(), gen);
+        let readers = threads
+            .get(&key)
+            .filter(|held| bool::from(held.sk[..].ct_eq(&sk[..])))
+            .and_then(|held| held.readers.clone());
+        threads.insert(key, HeldThread { sk, readers });
+        Ok(gen)
+    }
+
+    /// Open an index-key wrap with a held epoch secret, verifying its commitment.
+    pub fn open_index_key(&self, wrap: &IndexKeyWrap) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+        let ctx = self.ctx(&wrap.hub)?;
+        let sk = self
+            .hub(&wrap.hub)?
+            .epochs
+            .get(&(wrap.group.clone(), u64::from(wrap.epoch)))
+            .ok_or_else(|| rej("no_held_epoch", "no secret for the wrap's epoch"))?;
+        index_key::open_index_key(ctx, wrap, sk)
+    }
+}
+
+// ── Snapshot (the desktop test build's mock only) ──
+
+/// A keyring carried by its caller between stateless calls: the Playwright
+/// Tauri-IPC mock runs in a plain browser, holds its test device's seeds in JS
+/// already, and forwards each `v2_call` to the dev server's crate with the
+/// keyring it holds (`server_call` op `mockClientCall`). The snapshot holds
+/// nothing the caller did not give the crate; a production client never
+/// serialises its keyring.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Snapshot {
+    hubs: Vec<SnapshotHub>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SnapshotHub {
+    hub: String,
+    #[serde(default)]
+    chain: Option<HubChainInput>,
+    forked: bool,
+    epochs: Vec<(String, u64, String)>,
+    threads: Vec<(String, u32, String)>,
+    /// The reader groups of each held generation this device minted, by `(thread, gen)`.
+    #[serde(default)]
+    thread_readers: Vec<(String, u32, Vec<String>)>,
+}
+
+impl Keyring {
+    fn to_snapshot(&self) -> Snapshot {
+        Snapshot {
+            hubs: self
+                .hubs
+                .iter()
+                .map(|(hub, k)| SnapshotHub {
+                    hub: hub.clone(),
+                    chain: k.input.clone(),
+                    forked: k.forked,
+                    epochs: k
+                        .epochs
+                        .iter()
+                        .map(|((g, e), sk)| (g.clone(), *e, hex::encode(&sk[..])))
+                        .collect(),
+                    threads: k
+                        .threads
+                        .iter()
+                        .map(|((t, g), held)| (t.clone(), *g, hex::encode(&held.sk[..])))
+                        .collect(),
+                    thread_readers: k
+                        .threads
+                        .iter()
+                        .filter_map(|((t, g), held)| {
+                            held.readers.clone().map(|r| (t.clone(), *g, r))
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    fn from_snapshot(s: Snapshot) -> Result<Self, CryptoError> {
+        let key = |h: &str| -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+            let b = Zeroizing::new(crate::hpke_envelope::decode_hex_exact(
+                "snapshot key",
+                h,
+                32,
+            )?);
+            let mut k = Zeroizing::new([0u8; 32]);
+            k.copy_from_slice(&b);
+            Ok(k)
+        };
+        let mut kr = Keyring::new();
+        for h in s.hubs {
+            let mut entry = HubKeys {
+                forked: h.forked,
+                ..HubKeys::default()
+            };
+            if let Some(input) = h.chain {
+                entry.ctx = Some(HubContext::verify(&input)?);
+                entry.input = Some(input);
+            }
+            for (g, e, sk) in h.epochs {
+                entry.epochs.insert((g, e), key(&sk)?);
+            }
+            for (t, g, sk) in h.threads {
+                let readers = h
+                    .thread_readers
+                    .iter()
+                    .find(|(rt, rg, _)| *rt == t && *rg == g)
+                    .map(|(_, _, r)| r.clone());
+                entry.threads.insert(
+                    (t, g),
+                    HeldThread {
+                        sk: key(&sk)?,
+                        readers,
+                    },
+                );
+            }
+            kr.hubs.insert(h.hub, entry);
+        }
+        Ok(kr)
+    }
+}
+
+/// One mock-client step: `{device: {signingSeed, encryptionSeed, kemSeed},
+/// user, snapshot, request}` → `{answer}` or `{error, code}`, with the keyring
+/// after the step either way.
+fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Seeds {
+        signing_seed: String,
+        encryption_seed: String,
+        kem_seed: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct R {
+        device: Seeds,
+        user: String,
+        #[serde(default)]
+        snapshot: Snapshot,
+        request: Value,
+    }
+    let r: R = parse(request, "mockClientCall")?;
+    let seed = |h: &str| -> Result<[u8; 32], CryptoError> {
+        let b = crate::hpke_envelope::decode_hex_exact("seed", h, 32)?;
+        let mut k = [0u8; 32];
+        k.copy_from_slice(&b);
+        Ok(k)
+    };
+    let device = DeviceSecrets {
+        signing_seed: seed(&r.device.signing_seed)?,
+        encryption_seed: seed(&r.device.encryption_seed)?,
+        kem_seed: seed(&r.device.kem_seed)?,
+    };
+    let mut kr = Keyring::from_snapshot(r.snapshot)?;
+    let (op, rest) = match r.request {
+        Value::Object(mut o) => {
+            let op = o
+                .remove("op")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .ok_or_else(|| CryptoError::InvalidFormat("v2 request has no op".into()))?;
+            (op, Value::Object(o))
+        }
+        _ => {
+            return Err(CryptoError::InvalidFormat(
+                "v2 request is not an object".into(),
+            ))
+        }
+    };
+    let result = call(&mut kr, &device, &r.user, &op, rest);
+    let snapshot = serde_json::to_value(kr.to_snapshot())?;
+    Ok(match result {
+        Ok(answer) => json!({"answer": answer, "snapshot": snapshot}),
+        Err(e) => {
+            json!({"error": format!("{}: {e}", e.code()), "code": e.code(), "snapshot": snapshot})
+        }
+    })
+}
+
+// ── JSON surface (clients) ──
+
+fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, CryptoError> {
+    serde_json::from_value(v).map_err(|e| CryptoError::InvalidFormat(format!("v2 {op}: {e}")))
+}
+
+fn bytes(hex_str: &str) -> Result<Vec<u8>, CryptoError> {
+    if !crate::hpke_envelope::is_lower_hex(hex_str) {
+        return Err(CryptoError::InvalidFormat(
+            "plaintextHex must be lowercase hex".into(),
+        ));
+    }
+    Ok(hex::decode(hex_str)?)
+}
+
+/// A client `sealTier` request. The plaintext is never in it: it crosses the
+/// host boundary as its own byte argument ([`seal_tier_json`]), so no copy of the
+/// record content lives in a JSON string or a non-zeroizing hex `String` (#3247).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SealReq {
+    doc: DocRef,
+    tier: Tier,
+    #[serde(default)]
+    groups: Vec<GroupRef>,
+    #[serde(default)]
+    threads: Vec<GenerationRecord>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OpenReq {
+    format: u32,
+    doc: DocRef,
+    tier: Tier,
+    blob: String,
+    headers: Vec<Header>,
+}
+
+/// The client op surface. `device` is the unlocked device; `user` its user
+/// (the genesis signing key of its user chain).
+///
+/// | `op` | request | response |
+/// |---|---|---|
+/// | `loadHub` | `{chain: HubChainInput}` | `{head}` |
+/// | `adoptGrants` | `{hub, grants}` | `{adopted: [{group, epoch}], alerts}` |
+/// | `heldEpochs` | `{hub}` | `{held: [{group, epoch}], forked}` |
+/// | `rotationPending` | `{hub}` | `{pending}` — [`RotationPending`] |
+/// | `sealTier` | `{doc, tier, groups, threads}` + the plaintext bytes | [`SealedTier`] — `rotation_pending` for a group awaiting a rotation; no header for a group whose current epoch is memberless (`epoch_memberless` if that leaves no reader). Hosts reach it only through [`seal_tier_json`] |
+/// | `openTier` | `{format, doc, tier, blob, headers}` | the plaintext bytes; tier `thread-key` is refused (`thread_key_not_host_readable`) — the secret stays in the crate. Hosts reach it only through [`open_tier_json`] |
+///
+/// `sealTier` and `openTier` are not on [`call_json`]: record content crosses the
+/// host boundary only as bytes ([`seal_tier_json`], [`open_tier_json`]). In this
+/// function's [`Value`] form (the crate's own tests, the vectors and the desktop
+/// test build's mock, `mockClientCall`) a `sealTier` request carries `plaintextHex`
+/// and an `openTier` answer is `{plaintextHex}`, as the vectors record them.
+/// | `rewrap` | `{format, doc, tier, header, to}` | [`Header`] — `epoch_memberless` to a group whose current epoch is memberless |
+/// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
+/// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
+/// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
+/// | `adoptThread` | `{hub, generation}` | `{gen}` |
+/// | `threadRid` | `{hub, thread}` | `{rid}` |
+/// | `threadSignerCurrent` | `{hub, record}` | `{current}` — `false` once the generation's signer device is removed or the signer holds no hub permission |
+/// | `openIndexKey` | `{wrap}` | `{commitVerified, version}` (the key stays in the crate) |
+pub fn call(
+    keyring: &mut Keyring,
+    device: &DeviceSecrets,
+    user: &str,
+    op: &str,
+    request: Value,
+) -> Result<Value, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Hub {
+        hub: String,
+    }
+    Ok(match op {
+        "loadHub" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+            }
+            let r: R = parse(request, op)?;
+            json!({"head": keyring.load_hub(&r.chain)?})
+        }
+        "adoptGrants" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                grants: Vec<Grant>,
+            }
+            let r: R = parse(request, op)?;
+            let (adopted, alerts) = keyring.adopt_grants(device, &r.hub, &r.grants)?;
+            json!({
+                "adopted": adopted.iter().map(|(g, e)| json!({"group": g, "epoch": e})).collect::<Vec<_>>(),
+                "alerts": alerts,
+            })
+        }
+        "heldEpochs" => {
+            let r: Hub = parse(request, op)?;
+            json!({
+                "held": keyring.held_epochs(&r.hub).iter().map(|(g, e)| json!({"group": g, "epoch": e})).collect::<Vec<_>>(),
+                "forked": keyring.is_forked(&r.hub),
+            })
+        }
+        "rotationPending" => {
+            let r: Hub = parse(request, op)?;
+            json!({"pending": keyring.rotation_pending(&r.hub)?})
+        }
+        "sealTier" => {
+            let mut request = request;
+            let hex_pt = request
+                .as_object_mut()
+                .and_then(|o| o.remove("plaintextHex"))
+                .and_then(|v| v.as_str().map(str::to_string))
+                .ok_or_else(|| {
+                    CryptoError::InvalidFormat("sealTier step has no plaintextHex".into())
+                })?;
+            let pt = Zeroizing::new(bytes(&hex_pt)?);
+            serde_json::to_value(seal_tier(keyring, request, &pt)?)?
+        }
+        "openTier" => json!({"plaintextHex": hex::encode(&*open_tier(keyring, request)?)}),
+        "rewrap" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                format: u32,
+                doc: DocRef,
+                tier: Tier,
+                header: Header,
+                to: GroupRef,
+            }
+            let r: R = parse(request, op)?;
+            serde_json::to_value(keyring.rewrap(r.format, &r.doc, r.tier, &r.header, &r.to)?)?
+        }
+        "rotateGroup" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct R {
+                hub: String,
+                signer_user_head: ChainHead,
+                target: GroupRef,
+                reason: String,
+                #[serde(default)]
+                index: Option<IndexCommit>,
+            }
+            let r: R = parse(request, op)?;
+            serde_json::to_value(keyring.rotate_group(
+                device,
+                user,
+                &r.signer_user_head,
+                &r.hub,
+                &r.target,
+                &r.reason,
+                r.index,
+            )?)?
+        }
+        "pendingGrants" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                existing: Vec<GrantIndex>,
+            }
+            let r: R = parse(request, op)?;
+            let (grants, unreachable) =
+                keyring.pending_grants(device, user, &r.hub, &r.existing)?;
+            json!({"grants": grants, "unreachable": unreachable})
+        }
+        "mintThread" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                thread: String,
+                gen: u32,
+                readers: Vec<GroupRef>,
+            }
+            let r: R = parse(request, op)?;
+            serde_json::to_value(
+                keyring.mint_thread(device, user, &r.hub, &r.thread, r.gen, &r.readers)?,
+            )?
+        }
+        "adoptThread" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                generation: Generation,
+            }
+            let r: R = parse(request, op)?;
+            json!({"gen": keyring.adopt_thread(&r.hub, &r.generation)?})
+        }
+        "threadRid" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                thread: String,
+            }
+            let r: R = parse(request, op)?;
+            json!({"rid": thread_key::thread_rid(&r.hub, &r.thread)?})
+        }
+        "threadSignerCurrent" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                record: GenerationRecord,
+            }
+            let r: R = parse(request, op)?;
+            json!({"current": keyring.thread_signer_current(&r.hub, &r.record)?})
+        }
+        "openIndexKey" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                wrap: IndexKeyWrap,
+            }
+            let r: R = parse(request, op)?;
+            // The key stays in the crate (D-A computes tokens here); the host
+            // learns only that the commitment verified.
+            keyring.open_index_key(&r.wrap)?;
+            json!({"commitVerified": true, "version": r.wrap.version})
+        }
+        other => return Err(CryptoError::InvalidInput(format!("unknown v2 op {other}"))),
+    })
+}
+
+/// [`call`] over `{"op": …, …rest}` JSON text.
+pub fn call_json(
+    keyring: &mut Keyring,
+    device: &DeviceSecrets,
+    user: &str,
+    request_json: &str,
+) -> Result<String, CryptoError> {
+    let (op, v) = split_op(request_json)?;
+    // Record content crosses the host boundary only as bytes (#3247).
+    if op == "sealTier" || op == "openTier" {
+        return Err(CryptoError::InvalidInput(format!(
+            "v2 {op} takes and returns its plaintext as bytes: use seal_tier_json / open_tier_json"
+        )));
+    }
+    Ok(serde_json::to_string(&call(
+        keyring, device, user, &op, v,
+    )?)?)
+}
+
+fn seal_tier(
+    keyring: &Keyring,
+    request: Value,
+    plaintext: &[u8],
+) -> Result<SealedTier, CryptoError> {
+    let r: SealReq = parse(request, "sealTier")?;
+    keyring.seal_tier(&r.doc, r.tier, plaintext, &r.groups, &r.threads)
+}
+
+fn open_tier(keyring: &Keyring, request: Value) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let r: OpenReq = parse(request, "openTier")?;
+    // A thread key's secret never leaves the crate: generations are opened by
+    // `adoptThread` and held here; the host reads only the messages sealed to
+    // them (§2.7).
+    if r.tier == Tier::ThreadKey {
+        return Err(rej(
+            "thread_key_not_host_readable",
+            "a thread-key tier is opened only inside the crate (adoptThread), never returned to the host",
+        ));
+    }
+    keyring.open_tier(r.format, &r.doc, r.tier, &r.blob, &r.headers)
+}
+
+/// The client `sealTier` op (desktop `v2_seal_tier`, mobile `mobileV2SealTier`):
+/// `request_json` is `{doc, tier, groups, threads}` and the plaintext is its own
+/// byte argument, read in place — never hex inside the JSON (#3247). The answer is
+/// the [`SealedTier`] as JSON.
+pub fn seal_tier_json(
+    keyring: &Keyring,
+    request_json: &str,
+    plaintext: &[u8],
+) -> Result<String, CryptoError> {
+    let request: Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("v2 sealTier request: {e}")))?;
+    Ok(serde_json::to_string(&seal_tier(
+        keyring, request, plaintext,
+    )?)?)
+}
+
+/// The client `openTier` op (desktop `v2_open_tier`, mobile `mobileV2OpenTier`):
+/// `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+/// plaintext bytes, never hex text (#3247).
+pub fn open_tier_json(
+    keyring: &Keyring,
+    request_json: &str,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let request: Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("v2 openTier request: {e}")))?;
+    open_tier(keyring, request)
+}
+
+fn split_op(request_json: &str) -> Result<(String, Value), CryptoError> {
+    let mut v: Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("v2 request: {e}")))?;
+    let op = v
+        .as_object_mut()
+        .and_then(|o| o.remove("op"))
+        .and_then(|o| o.as_str().map(str::to_string))
+        .ok_or_else(|| CryptoError::InvalidFormat("v2 request has no op".into()))?;
+    Ok((op, v))
+}
+
+// ── JSON surface (server: no secrets) ──
+
+/// Whether a thread may be assigned to a user, who reads it through their own
+/// user group (§2.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadAssignee {
+    Ready,
+    /// They hold no role in the hub.
+    NotMember,
+    /// Their app has not yet created their user group.
+    NoUserGroup,
+    /// They left the hub since their user group's current epoch, whose grants
+    /// went with them: their app must make the next one first.
+    AwaitingEpoch,
+}
+
+impl ThreadAssignee {
+    fn of(ctx: &HubContext, user: &str) -> Self {
+        if !ctx.verified.holds_role(user) {
+            return Self::NotMember;
+        }
+        match ctx.verified.group_for(KIND_USER, user) {
+            None => Self::NoUserGroup,
+            Some(g) if ctx.verified.departed(g).iter().any(|u| u == user) => Self::AwaitingEpoch,
+            Some(_) => Self::Ready,
+        }
+    }
+}
+
+/// The server's op surface (`ffi_server`). It holds no epoch secret; every
+/// seal goes to chain-signed public keys only.
+///
+/// | `op` | request | response |
+/// |---|---|---|
+/// | `verifyGrant` | `{chain, grant}` | `{ok: true}` — checks 1–3 and the signature |
+/// | `verifyGrants` | `{chain, grants}` | `{ok: true}` — `verifyGrant` for each, against one verified chain |
+/// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]) |
+/// | `currentEpochs` | `{chain}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for |
+/// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads}` | [`SealedTier`] — no header for a group whose current epoch is memberless; `epoch_memberless` if that leaves no reader |
+/// | `mintThreadGen1` | `{chain, thread, readers}` | [`thread_key::MintedGeneration1`] |
+/// | `verifyGeneration` | `{chain, generation}` | `{ok: true}` — the record verifies, its signer is entitled now, and its secret is sealed to `admins` ([`thread_key::verify_generation_for_write`]) |
+/// | `threadSignerCurrent` | `{chain, record}` | `{current}` — `false` once the generation's signing device is removed or its signer holds no hub permission: a generation that may have nothing new sealed to it |
+/// | `threadRid` | `{hub, thread}` | `{rid}` |
+/// | `rkeyId` | `{format, rkey}` | `{rkeyId}` |
+/// | `threadAssignee` | `{chain, user}` | `{status}` — [`ThreadAssignee`] |
+/// | `pendingRotationGroups` | `{chain}` | `{groups}` — every group whose current epoch a departed party can still hold, or that is memberless and has since gained a member, so no user's write may be sealed to it, whether or not anyone can rotate it (what a client's [`GroupKeyring::seal_tier`] refuses as `rotation_pending`) |
+/// | `mockClientCall` | `{device, user, snapshot, request}` | `{answer, snapshot}` or `{error, code, snapshot}` — the desktop test build's IPC mock only |
+pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Chain {
+        chain: HubChainInput,
+    }
+    Ok(match op {
+        "verifyGrant" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                grant: Grant,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            grants::verify_grant(&ctx, &r.grant)?;
+            json!({"ok": true})
+        }
+        "verifyGrants" => {
+            // One verification of the chain for a whole batch: what a grant
+            // upload, and a rotation appended with its grants, check.
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                grants: Vec<Grant>,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            for g in &r.grants {
+                grants::verify_grant(&ctx, g)?;
+            }
+            json!({"ok": true})
+        }
+        "verifyRotationGrants" => {
+            // A `group_epoch` link is stored only with grants that leave its
+            // epoch held (#3247): what the server's append enforces, so an
+            // epoch nobody holds cannot be on the chain.
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                group: String,
+                epoch: u64,
+                grants: Vec<Grant>,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            if ctx.epoch(&r.group, r.epoch)?.seq != ctx.head().seq {
+                return Err(rej(
+                    "grant_wrong_link",
+                    format!(
+                        "epoch {} of group {} is not the link at the head",
+                        r.epoch, r.group
+                    ),
+                ));
+            }
+            let mut granted = BTreeSet::new();
+            for g in &r.grants {
+                if g.group != r.group || u64::from(g.epoch) != r.epoch {
+                    return Err(rej(
+                        "grant_wrong_link",
+                        "a grant appended with a link is of that link's group and epoch",
+                    ));
+                }
+                grants::verify_grant(&ctx, g)?;
+                granted.insert(g.rkey_id.clone());
+            }
+            require_epoch_holders(&ctx, &r.group, r.epoch, &granted)?;
+            json!({"ok": true})
+        }
+        "currentEpochs" => {
+            let r: Chain = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            json!({
+                "head": ctx.head(),
+                "groups": ctx.state().groups.iter().map(|g| json!({
+                    "group": g.group, "kind": g.kind, "subject": g.subject,
+                    "epoch": g.epoch, "format": g.format, "members": g.members,
+                })).collect::<Vec<_>>(),
+                // `pendingRotationGroups`' answer, from the same verification:
+                // a write guard checks epochs and rotation-pending against one
+                // view of the chain, and verifies it once.
+                "pendingRotation": stale_epochs(&ctx).map(|(g, _)| g.group.clone()).collect::<Vec<_>>(),
+                // The groups whose current epoch is memberless: a tier carries
+                // no header for one (`epoch_memberless`).
+                "memberless": ctx.state().groups.iter().filter(|g| !ctx.sealable(g)).map(|g| g.group.clone()).collect::<Vec<_>>(),
+            })
+        }
+        "mintThreadGen1" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                thread: String,
+                readers: Vec<GroupRef>,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            let sealed_groups = group_recipients(&ctx, &r.readers, |_| Ok(()))?;
+            sealed_groups.require_reader(0)?;
+            let recipients = sealed_groups.recipients;
+            serde_json::to_value(thread_key::mint_generation_1(
+                &ctx,
+                &r.thread,
+                CRYPTO_FORMAT_CURRENT,
+                &recipients,
+            )?)?
+        }
+        "threadSignerCurrent" => {
+            // Whether a stored generation may still have something new sealed
+            // to it: its signer's device is active and the signer holds a hub
+            // permission now. A generation whose signer is not is stale (#3247).
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                record: GenerationRecord,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            json!({"current": signer_current(&ctx, &r.record)?})
+        }
+        "verifyGeneration" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                generation: Generation,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            thread_key::verify_generation_for_write(&ctx, &r.generation, CRYPTO_FORMAT_CURRENT)?;
+            json!({"ok": true})
+        }
+        "threadRid" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                hub: String,
+                thread: String,
+            }
+            let r: R = parse(request, op)?;
+            json!({"rid": thread_key::thread_rid(&r.hub, &r.thread)?})
+        }
+        "rkeyId" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                format: u32,
+                rkey: String,
+            }
+            let r: R = parse(request, op)?;
+            json!({"rkeyId": grants::rkey_id(r.format, &r.rkey)?})
+        }
+        "threadAssignee" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                user: String,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            json!({"status": ThreadAssignee::of(&ctx, &r.user)})
+        }
+        "pendingRotationGroups" => {
+            let r: Chain = parse(request, op)?;
+            let ctx = HubContext::verify(&r.chain)?;
+            json!({"groups": stale_epochs(&ctx).map(|(g, _)| g.group.clone()).collect::<Vec<_>>()})
+        }
+        "mockClientCall" => mock_client_call(request)?,
+        other => {
+            return Err(CryptoError::InvalidInput(format!(
+                "unknown v2 server op {other}"
+            )))
+        }
+    })
+}
+
+/// `sealFor` (§2.7 "Server-written headers"): seal server-written content — an
+/// inbound message, a voicemail, a transcription — to the chain-signed current
+/// epochs of `groups` and the current generation of `threads`. The server holds
+/// no secret that opens the result.
+///
+/// The plaintext is its own byte argument, never a field of the JSON request:
+/// it then never becomes a hex string on either side of the FFI (a JS string
+/// cannot be wiped), and the crate reads it in place and seals it (#3247).
+pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct R {
+        chain: HubChainInput,
+        doc: DocRef,
+        tier: Tier,
+        #[serde(default)]
+        groups: Vec<GroupRef>,
+        #[serde(default)]
+        threads: Vec<GenerationRecord>,
+    }
+    let r: R = parse(request, "sealFor")?;
+    let ctx = HubContext::verify(&r.chain)?;
+    if r.doc.hub != ctx.hub() {
+        return Err(rej("wrong_hub", "the document names another hub"));
+    }
+    // Server-written content: no write is stalled (a caller's message is never
+    // refused), but nothing is sealed to a memberless epoch.
+    let sealed_groups = group_recipients(&ctx, &r.groups, |_| Ok(()))?;
+    sealed_groups.require_reader(r.threads.len())?;
+    let mut recipients = sealed_groups.recipients;
+    for t in &r.threads {
+        check_sealing_thread(&r.doc, t)?;
+        recipients.push(thread_key::server_thread_recipient(
+            &ctx,
+            t,
+            CRYPTO_FORMAT_CURRENT,
+        )?);
+    }
+    sealed::seal_tier(
+        CRYPTO_FORMAT_CURRENT,
+        &r.doc,
+        r.tier,
+        plaintext,
+        &recipients,
+        ctx.head(),
+    )
+}
+
+/// [`server_seal_for`] over a JSON request; the sealed tier as JSON text.
+pub fn server_seal_for_json(request_json: &str, plaintext: &[u8]) -> Result<String, CryptoError> {
+    let request: Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("sealFor request: {e}")))?;
+    Ok(serde_json::to_string(&server_seal_for(
+        request, plaintext,
+    )?)?)
+}
+
+/// A vector's server step: `sealFor` carries its plaintext as `plaintextHex` in
+/// the fixture, which this passes as [`server_seal_for`]'s byte argument; every
+/// other op goes through [`server_call`].
+#[cfg(test)]
+pub(crate) fn server_step(op: &str, mut request: Value) -> Result<Value, CryptoError> {
+    if op != "sealFor" {
+        return server_call(op, request);
+    }
+    let hex_pt = request
+        .as_object_mut()
+        .and_then(|o| o.remove("plaintextHex"))
+        .and_then(|v| v.as_str().map(str::to_string))
+        .ok_or_else(|| CryptoError::InvalidFormat("sealFor step has no plaintextHex".into()))?;
+    let pt = Zeroizing::new(bytes(&hex_pt)?);
+    Ok(serde_json::to_value(server_seal_for(request, &pt)?)?)
+}
+
+/// [`server_call`] over a JSON request; the answer as JSON text.
+pub fn server_call_json(request_json: &str) -> Result<String, CryptoError> {
+    let (op, v) = split_op(request_json)?;
+    Ok(serde_json::to_string(&server_call(&op, v)?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hub_chain::tests::{
+        bundle_body, device, genesis_body, head_of, pk, user_chain, Builder, ADMIN_PERMS,
+    };
+    use crate::sigchain::{create_sigchain_link, sign_device_pop, SigchainLink, DEVICE_KEM_FORMAT};
+
+    const HUB: &str = "0b7c5a1e-2d4f-4c8a-9e1b-3f6d2a7c9e0f";
+
+    fn with_second_device(first: &DeviceSecrets, second: &DeviceSecrets) -> Vec<SigchainLink> {
+        let mut chain = user_chain(first);
+        let user = pk(first);
+        let kem_pk = hex::encode(second.kem_pubkey());
+        let payload = json!({
+            "type": "device_add",
+            "deviceId": "dev-2",
+            "devicePubkey": pk(second),
+            "deviceEncryptionPubkey": hex::encode(second.encryption_pubkey().to_bytes()),
+            "encryptionPubkey": kem_pk,
+            "format": DEVICE_KEM_FORMAT,
+            "pop": sign_device_pop(second, &user, &kem_pk, DEVICE_KEM_FORMAT).unwrap(),
+        });
+        let prev = chain[0].entry_hash.clone();
+        chain.push(
+            create_sigchain_link(
+                first,
+                "l2",
+                "dev",
+                2,
+                Some(prev),
+                "2026-11-28T00:00:01Z",
+                &payload.to_string(),
+            )
+            .unwrap(),
+        );
+        chain
+    }
+
+    struct World {
+        b: Builder,
+        users: Vec<Vec<SigchainLink>>,
+    }
+
+    impl World {
+        fn input(&self) -> HubChainInput {
+            HubChainInput {
+                links: self.b.links.clone(),
+                user_chains: self.users.clone(),
+                hub_chains: vec![],
+                anchor: None,
+                hub_anchors: vec![],
+            }
+        }
+    }
+
+    fn purpose(subject: &str) -> GroupRef {
+        GroupRef {
+            group: None,
+            kind: Some("purpose".into()),
+            subject: Some(subject.into()),
+        }
+    }
+
+    fn doc(id: &str) -> DocRef {
+        DocRef {
+            hub: HUB.into(),
+            type_ref: "tags".into(),
+            doc: id.into(),
+            schema_version: 1,
+            thread: None,
+        }
+    }
+
+    /// #3247: a rotation's grants come with its link, so nothing the device
+    /// does after the append can lose the epoch. The admin rotates, the link
+    /// lands with its grants, and the admin's keyring is cleared (a lock, a
+    /// crash, a kill) before any pending-grant job runs: a fresh keyring — the
+    /// same device after unlock, the admin's second device, the volunteer —
+    /// adopts the epoch from those grants and opens what was sealed to it. That
+    /// holds for a group the signer is not a member of (no grant of its own can
+    /// exist), and a rotation whose link never landed has grants no verifier
+    /// accepts.
+    #[test]
+    fn a_rotation_survives_a_lock_right_after_its_link_lands() {
+        let admin = device(1);
+        let admin2 = device(2);
+        let vol = device(3);
+        let ca = with_second_device(&admin, &admin2);
+        let cv = user_chain(&vol);
+        let (a, v) = (pk(&admin), pk(&vol));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cv.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body(
+                    "role-volunteer",
+                    &["calls:answer", "conversations:claim-sms"],
+                ),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}),
+            );
+
+        for (i, (subject, holders)) in [
+            // The admin's own devices first, then the volunteer's.
+            (
+                "members",
+                vec![(&admin, true), (&admin2, true), (&vol, true)],
+            ),
+            // The admin holds no claim permission: only the volunteer is a member.
+            (
+                "perm:conversations:claim-sms",
+                vec![(&admin, false), (&vol, true)],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let doc_id = format!("after-lock-{i}");
+            let mut kr_a = Keyring::new();
+            kr_a.load_hub(&w.input()).unwrap();
+            let rotation = kr_a
+                .rotate_group(
+                    &admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None,
+                )
+                .unwrap();
+            assert!(
+                rotation.unreachable.is_empty(),
+                "{:?}",
+                rotation.unreachable
+            );
+            let owners: Vec<&str> = rotation
+                .grants
+                .iter()
+                .map(|g| g.owner_user.as_str())
+                .collect();
+            let expected: Vec<&str> = holders
+                .iter()
+                .filter(|(_, m)| *m)
+                .map(|(d, _)| {
+                    if std::ptr::eq(*d, &vol) {
+                        v.as_str()
+                    } else {
+                        a.as_str()
+                    }
+                })
+                .collect();
+            assert_eq!(
+                owners, expected,
+                "{subject}: own devices first, every member device granted"
+            );
+
+            // A lost race: another link takes the seq. The rotation's grants
+            // name a head the chain never had, so no verifier stores them.
+            let mut raced = Builder {
+                hub: w.b.hub.clone(),
+                links: w.b.links.clone(),
+            };
+            raced.push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-raced", &["calls:answer"]),
+            );
+            let raced_ctx = HubContext::verify(&HubChainInput {
+                links: raced.links.clone(),
+                ..w.input()
+            })
+            .unwrap();
+            assert!(rotation
+                .grants
+                .iter()
+                .all(|g| grants::verify_grant(&raced_ctx, g).is_err()));
+
+            // The link lands with its grants (the server stores both in one
+            // transaction) — then the admin's keyring is cleared before any
+            // other step: the lock right after the 201.
+            w.b.links.push(rotation.link.clone());
+            let ctx = HubContext::verify(&w.input()).unwrap();
+            for g in &rotation.grants {
+                grants::verify_grant(&ctx, g).unwrap();
+            }
+            kr_a.clear();
+            assert!(kr_a.held_epochs(HUB).is_empty());
+
+            // A member writes to the epoch nobody but the grants holds now.
+            let member = holders.iter().find(|(_, m)| *m).map(|(d, _)| *d).unwrap();
+            let mut writer = Keyring::new();
+            writer.load_hub(&w.input()).unwrap();
+            writer.adopt_grants(member, HUB, &rotation.grants).unwrap();
+            let sealed = writer
+                .seal_tier(
+                    &doc(&doc_id),
+                    Tier::Hub,
+                    b"sealed after the lock",
+                    &[purpose(subject)],
+                    &[],
+                )
+                .unwrap();
+
+            // The later pass: every member device re-adopts the epoch and
+            // opens what was sealed to it.
+            for (dev, member) in &holders {
+                let mut kr = Keyring::new();
+                kr.load_hub(&w.input()).unwrap();
+                let (adopted, alerts) = kr.adopt_grants(dev, HUB, &rotation.grants).unwrap();
+                assert!(alerts.is_empty(), "{subject}: {alerts:?}");
+                assert_eq!(!adopted.is_empty(), *member, "{subject}");
+                if *member {
+                    assert_eq!(
+                        &*kr.open_tier(2, &doc(&doc_id), Tier::Hub, &sealed.blob, &sealed.headers)
+                            .unwrap(),
+                        b"sealed after the lock"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The stage 2 gate (#2974), in the crate: a removed member's devices read
+    /// nothing written after the rotation; a remaining member's second device
+    /// reads everything, old epochs included.
+    #[test]
+    fn removal_rotates_and_a_second_device_reads_every_epoch() {
+        let admin = device(1);
+        let admin2 = device(2);
+        let vol = device(3);
+        let ca = with_second_device(&admin, &admin2);
+        let cv = user_chain(&vol);
+        let (a, v) = (pk(&admin), pk(&vol));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cv.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}),
+            );
+
+        // The admin creates `members`, adopts nothing yet, grants everyone.
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_a.load_hub(&w.input()).unwrap();
+        let (grants1, unreachable) = kr_a.pending_grants(&admin, &a, HUB, &[]).unwrap();
+        assert!(unreachable.is_empty());
+        // admin's two devices + the volunteer's one.
+        assert_eq!(grants1.len(), 3);
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        for g in &grants1 {
+            grants::verify_grant(&ctx, g).unwrap();
+        }
+        // Written at epoch 1.
+        let old = kr_a
+            .seal_tier(
+                &doc("t-old"),
+                Tier::Hub,
+                b"old tags",
+                &[purpose("members")],
+                &[],
+            )
+            .unwrap();
+
+        // The volunteer adopts and reads.
+        let mut kr_v = Keyring::new();
+        kr_v.load_hub(&w.input()).unwrap();
+        let (adopted, alerts) = kr_v.adopt_grants(&vol, HUB, &grants1).unwrap();
+        assert_eq!(adopted.len(), 1);
+        assert!(alerts.is_empty(), "{alerts:?}");
+        assert_eq!(
+            &*kr_v
+                .open_tier(2, &doc("t-old"), Tier::Hub, &old.blob, &old.headers)
+                .unwrap(),
+            b"old tags"
+        );
+
+        // Removal: the volunteer's role is revoked; `members` awaits rotation and
+        // a sensitive write refuses the stale epoch.
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": v, "bundle": "role-volunteer"}),
+        );
+        kr_a.load_hub(&w.input()).unwrap();
+        let pending = kr_a.rotation_pending(HUB).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].departed, vec![v.clone()]);
+        assert_eq!(
+            kr_a.seal_tier(&doc("t-new"), Tier::Hub, b"x", &[purpose("members")], &[])
+                .unwrap_err()
+                .code(),
+            "rotation_pending"
+        );
+        let group = pending[0].group.clone();
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &GroupRef {
+                    group: Some(group.clone()),
+                    kind: None,
+                    subject: None,
+                },
+                "removal",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_a.load_hub(&w.input()).unwrap();
+        assert!(kr_a.rotation_pending(HUB).unwrap().is_empty());
+        let existing: Vec<GrantIndex> = grants1
+            .iter()
+            .map(|g| GrantIndex {
+                group: g.group.clone(),
+                epoch: g.epoch,
+                rkey_id: g.rkey_id.clone(),
+            })
+            .collect();
+        let (grants2, _) = kr_a.pending_grants(&admin, &a, HUB, &existing).unwrap();
+        // Epoch 2 goes to the admin's two devices only.
+        assert_eq!(grants2.len(), 2);
+        assert!(grants2.iter().all(|g| g.epoch == 2 && g.owner_user == a));
+        let new = kr_a
+            .seal_tier(
+                &doc("t-new"),
+                Tier::Hub,
+                b"new tags",
+                &[purpose("members")],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(new.headers[0].epoch, 2);
+
+        // The removed volunteer cannot read the new write, and a grant of
+        // epoch 2 forged to them fails check 2.
+        kr_v.load_hub(&w.input()).unwrap();
+        let all: Vec<Grant> = grants1.iter().chain(grants2.iter()).cloned().collect();
+        kr_v.adopt_grants(&vol, HUB, &all).unwrap();
+        assert_eq!(
+            kr_v.open_tier(2, &doc("t-new"), Tier::Hub, &new.blob, &new.headers)
+                .unwrap_err()
+                .code(),
+            "no_held_epoch"
+        );
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let mut forged = grants2[0].clone();
+        forged.owner_user = v.clone();
+        forged.rkey_id = grants::rkey_id(2, &hex::encode(vol.kem_pubkey())).unwrap();
+        assert_eq!(
+            grants::verify_grant(&ctx, &forged).unwrap_err().code(),
+            "grant_not_member"
+        );
+
+        // The admin's second device reads both epochs.
+        let mut kr_a2 = Keyring::new();
+        kr_a2.load_hub(&w.input()).unwrap();
+        let (adopted, alerts) = kr_a2.adopt_grants(&admin2, HUB, &all).unwrap();
+        assert!(alerts.is_empty(), "{alerts:?}");
+        assert_eq!(adopted.len(), 2);
+        assert_eq!(
+            &*kr_a2
+                .open_tier(2, &doc("t-old"), Tier::Hub, &old.blob, &old.headers)
+                .unwrap(),
+            b"old tags"
+        );
+        assert_eq!(
+            &*kr_a2
+                .open_tier(2, &doc("t-new"), Tier::Hub, &new.blob, &new.headers)
+                .unwrap(),
+            b"new tags"
+        );
+    }
+
+    /// Check 4: a server that wraps a key of its own choosing to a member's
+    /// device, signed as if by a legitimate admin, is refused by name.
+    #[test]
+    fn a_server_substituted_epoch_key_is_refused_by_check_4() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a));
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let link = kr
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("admin"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        let group = link.body["group"].as_str().unwrap().to_string();
+        w.b.links.push(link);
+        kr.load_hub(&w.input()).unwrap();
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        // Seal a substituted secret: bypass seal_grant's own refusal by sealing
+        // the honest secret, then swap the ciphertext for one over another key.
+        let (grants, _) = kr.pending_grants(&admin, &a, HUB, &[]).unwrap();
+        let honest = grants[0].clone();
+        assert!(grants::open_grant(&ctx, &honest, &admin.kem_seed).is_ok());
+        let substituted = [42u8; 32];
+        assert_eq!(
+            grants::seal_grant(
+                &ctx,
+                &a,
+                &admin.signing_key(),
+                &group,
+                1,
+                &substituted,
+                &GrantRecipient {
+                    rkind: 1,
+                    rkey: hex::encode(admin.kem_pubkey()),
+                    owner_user: a.clone(),
+                    puk_generation: 0,
+                }
+            )
+            .unwrap_err()
+            .code(),
+            "grant_pk_mismatch"
+        );
+        let forged =
+            crate::grants::tests_support::forge(&ctx, &honest, &admin, &substituted, &mut OsRng);
+        assert_eq!(
+            grants::open_grant(&ctx, &forged, &admin.kem_seed)
+                .unwrap_err()
+                .code(),
+            "grant_pk_mismatch"
+        );
+        // Adoption reports both refusals as alerts; neither is silently skipped (A2).
+        let mut unknown = honest.clone();
+        unknown.format = 99;
+        let (adopted, alerts) = kr.adopt_grants(&admin, HUB, &[forged, unknown]).unwrap();
+        assert!(adopted.is_empty());
+        assert_eq!(
+            alerts.iter().map(|a| a.code.as_str()).collect::<Vec<_>>(),
+            ["grant_pk_mismatch", "unknown_format"]
+        );
+    }
+
+    /// Thread keys: server-minted generation 1, the first client's generation
+    /// 2, a claim's generation 3, and the refusals.
+    #[test]
+    fn thread_generations_and_refusals() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(&admin, head_of(&ca), {
+                let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+                perms.sort_unstable();
+                bundle_body("role-hub-admin", &perms)
+            });
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        for subject in ["admin", "perm:conversations:claim-sms"] {
+            let link = kr
+                .rotate_group(
+                    &admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None,
+                )
+                .unwrap()
+                .link;
+            w.b.links.push(link);
+            kr.load_hub(&w.input()).unwrap();
+        }
+        let (grants, _) = kr.pending_grants(&admin, &a, HUB, &[]).unwrap();
+        assert_eq!(grants.len(), 2);
+        // The server mints generation 1 and seals an inbound message to it.
+        let thread = "conv-1";
+        let readers = json!([{"kind": "purpose", "subject": "perm:conversations:claim-sms"}, {"kind": "purpose", "subject": "admin"}]);
+        let g1: Value = server_call(
+            "mintThreadGen1",
+            json!({"chain": w.input(), "thread": thread, "readers": readers}),
+        )
+        .unwrap();
+        assert!(g1.get("secret").is_none() && g1.get("sk").is_none());
+        let rec1: GenerationRecord = serde_json::from_value(g1["record"].clone()).unwrap();
+        assert!(rec1.signer.is_none());
+        let inbound: SealedTier = serde_json::from_value(
+            server_step(
+                "sealFor",
+                json!({
+                    "chain": w.input(),
+                    "doc": {"hub": HUB, "typeRef": "message", "doc": "msg-1", "schemaVersion": 1, "thread": thread},
+                    "tier": "message", "plaintextHex": hex::encode(b"hello"), "threads": [rec1],
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        // A client refuses to seal to generation 1.
+        let mdoc = DocRef {
+            hub: HUB.into(),
+            type_ref: "message".into(),
+            doc: "msg-2".into(),
+            schema_version: 1,
+            thread: Some("conv-1".into()),
+        };
+        assert_eq!(
+            kr.seal_tier(
+                &mdoc,
+                Tier::Message,
+                b"reply",
+                &[],
+                std::slice::from_ref(&rec1)
+            )
+            .unwrap_err()
+            .code(),
+            "thread_unsigned_seal"
+        );
+        // The client adopts generation 1 (via its group grant) and reads inbound.
+        let gen1 = Generation {
+            record: rec1.clone(),
+            sealed: serde_json::from_value(g1["sealed"].clone()).unwrap(),
+        };
+        assert_eq!(kr.adopt_thread(HUB, &gen1).unwrap(), 1);
+        let idoc = DocRef {
+            hub: HUB.into(),
+            type_ref: "message".into(),
+            doc: "msg-1".into(),
+            schema_version: 1,
+            thread: Some("conv-1".into()),
+        };
+        assert_eq!(
+            &*kr.open_tier(2, &idoc, Tier::Message, &inbound.blob, &inbound.headers)
+                .unwrap(),
+            b"hello"
+        );
+        // First open mints generation 2; a client seal to it works.
+        let gen2 = kr
+            .mint_thread(
+                &admin,
+                &a,
+                HUB,
+                thread,
+                2,
+                &[purpose("perm:conversations:claim-sms"), purpose("admin")],
+            )
+            .unwrap();
+        thread_key::check_follows(&gen2.record, 1).unwrap();
+        let reply = kr
+            .seal_tier(
+                &mdoc,
+                Tier::Message,
+                b"reply",
+                &[],
+                std::slice::from_ref(&gen2.record),
+            )
+            .unwrap();
+        assert_eq!(
+            &*kr.open_tier(2, &mdoc, Tier::Message, &reply.blob, &reply.headers)
+                .unwrap(),
+            b"reply"
+        );
+        // An unsigned generation after 1, and a tampered signature, are refused.
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let mut unsigned = gen2.record.clone();
+        unsigned.signer = None;
+        unsigned.signer_user = None;
+        unsigned.sig = None;
+        assert_eq!(
+            thread_key::verify_record(&ctx, &unsigned, 2)
+                .unwrap_err()
+                .code(),
+            "thread_unsigned_generation"
+        );
+        let mut bad = gen2.record.clone();
+        bad.gen = 3;
+        assert_eq!(
+            thread_key::verify_record(&ctx, &bad, 2).unwrap_err().code(),
+            "thread_bad_signature"
+        );
+        assert_eq!(
+            thread_key::check_follows(&bad, 1).unwrap_err().code(),
+            "thread_generation_gap"
+        );
+        let mut wrong_format = gen2.record.clone();
+        wrong_format.format = 1;
+        assert_eq!(
+            thread_key::verify_record(&ctx, &wrong_format, 2)
+                .unwrap_err()
+                .code(),
+            "format_mismatch"
+        );
+    }
+
+    /// `chain` with `removed` taken out by its first device (`device_remove`).
+    fn without_device(
+        chain: &[SigchainLink],
+        first: &DeviceSecrets,
+        removed: &DeviceSecrets,
+    ) -> Vec<SigchainLink> {
+        let mut chain = chain.to_vec();
+        let last = chain.last().unwrap();
+        let (seq, prev) = (last.seq + 1, last.entry_hash.clone());
+        let payload =
+            json!({"type": "device_remove", "deviceId": "dev-2", "devicePubkey": pk(removed)});
+        chain.push(
+            create_sigchain_link(
+                first,
+                &format!("l{seq}"),
+                "dev",
+                seq,
+                Some(prev),
+                &format!("2026-11-28T00:00:{seq:02}Z"),
+                &payload.to_string(),
+            )
+            .unwrap(),
+        );
+        chain
+    }
+
+    const SMS: &str = "perm:conversations:claim-sms";
+
+    /// A hub with an admin (one device) and a responder `r` whose chain is
+    /// `cr`; `admin` and the sms responders exist and every device holds its
+    /// grants. Returns the world and the two keyrings.
+    fn responder_world(
+        admin: &DeviceSecrets,
+        resp: &DeviceSecrets,
+        cr: &[SigchainLink],
+        responder_devices: &[&DeviceSecrets],
+    ) -> (World, Keyring, Keyring) {
+        let ca = user_chain(admin);
+        let (a, r) = (pk(admin), pk(resp));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cr.to_vec()],
+        };
+        let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+        perms.sort_unstable();
+        w.b.push(admin, head_of(&ca), genesis_body(&a))
+            .push(admin, head_of(&ca), bundle_body("role-hub-admin", &perms))
+            .push(
+                admin,
+                head_of(&ca),
+                bundle_body("role-responder", &["conversations:claim-sms"]),
+            )
+            .push(
+                admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": r, "bundle": "role-responder"}),
+            );
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        for subject in ["admin", SMS] {
+            let link = kr_a
+                .rotate_group(
+                    admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None,
+                )
+                .unwrap()
+                .link;
+            w.b.links.push(link);
+            kr_a.load_hub(&w.input()).unwrap();
+        }
+        let (grants, unreachable) = kr_a.pending_grants(admin, &a, HUB, &[]).unwrap();
+        assert!(unreachable.is_empty(), "{unreachable:?}");
+        let mut kr_r = Keyring::new();
+        kr_r.load_hub(&w.input()).unwrap();
+        for d in responder_devices {
+            let (adopted, alerts) = kr_r.adopt_grants(d, HUB, &grants).unwrap();
+            assert!(alerts.is_empty() && !adopted.is_empty(), "{alerts:?}");
+        }
+        (w, kr_a, kr_r)
+    }
+
+    fn message_doc(id: &str) -> DocRef {
+        message_doc_in("conv-1", id)
+    }
+
+    fn message_doc_in(thread: &str, id: &str) -> DocRef {
+        DocRef {
+            hub: HUB.into(),
+            type_ref: "message".into(),
+            doc: id.into(),
+            schema_version: 1,
+            thread: Some(thread.into()),
+        }
+    }
+
+    /// A generation is judged at the point it was signed: removing its
+    /// signer's DEVICE afterwards leaves an admin able to adopt the thread and
+    /// read its history, while nothing new is sealed to it.
+    #[test]
+    fn removing_a_generations_signer_device_keeps_its_history_readable() {
+        let (admin, r1, r2) = (device(1), device(3), device(4));
+        let r = pk(&r1);
+        let cr = with_second_device(&r1, &r2);
+        let (mut w, mut kr_a, mut kr_r) = responder_world(&admin, &r1, &cr, &[&r2]);
+        let gen2 = kr_r
+            .mint_thread(&r2, &r, HUB, "conv-1", 2, &[purpose(SMS), purpose("admin")])
+            .unwrap();
+        let msg = kr_r
+            .seal_tier(
+                &message_doc("m-1"),
+                Tier::Message,
+                b"history",
+                &[],
+                std::slice::from_ref(&gen2.record),
+            )
+            .unwrap();
+
+        // The responder removes the device that signed generation 2.
+        w.users[1] = without_device(&cr, &r1, &r2);
+        kr_a.load_hub(&w.input()).unwrap();
+        assert_eq!(kr_a.adopt_thread(HUB, &gen2).unwrap(), 2);
+        assert_eq!(
+            &*kr_a
+                .open_tier(
+                    2,
+                    &message_doc("m-1"),
+                    Tier::Message,
+                    &msg.blob,
+                    &msg.headers
+                )
+                .unwrap(),
+            b"history"
+        );
+    }
+
+    /// Removing a generation's signer USER (their role revoked) after they
+    /// signed it leaves its history readable to an admin.
+    #[test]
+    fn revoking_a_generations_signer_user_keeps_its_history_readable() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let (mut w, mut kr_a, mut kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let gen2 = kr_r
+            .mint_thread(
+                &resp,
+                &r,
+                HUB,
+                "conv-1",
+                2,
+                &[purpose(SMS), purpose("admin")],
+            )
+            .unwrap();
+        let msg = kr_r
+            .seal_tier(
+                &message_doc("m-1"),
+                Tier::Message,
+                b"history",
+                &[],
+                std::slice::from_ref(&gen2.record),
+            )
+            .unwrap();
+
+        // The admin revokes the responder.
+        let ca = user_chain(&admin);
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        kr_a.load_hub(&w.input()).unwrap();
+        assert_eq!(kr_a.adopt_thread(HUB, &gen2).unwrap(), 2);
+        assert_eq!(
+            &*kr_a
+                .open_tier(
+                    2,
+                    &message_doc("m-1"),
+                    Tier::Message,
+                    &msg.blob,
+                    &msg.headers
+                )
+                .unwrap(),
+            b"history"
+        );
+    }
+
+    /// A generation whose signer has left takes nothing new — and the client
+    /// and the server read that from one crate rule, so neither treats it as
+    /// fresh (#3247): removing the signing DEVICE, or revoking the signer's
+    /// ROLE, turns `threadSignerCurrent` false on both sides, and a seal to it
+    /// is refused, while its history stays readable (the tests above).
+    #[test]
+    fn a_generation_whose_signer_left_is_not_current_on_client_or_server() {
+        let (admin, r1, r2) = (device(1), device(3), device(4));
+        let r = pk(&r1);
+        let cr = with_second_device(&r1, &r2);
+        let readers = [purpose(SMS), purpose("admin")];
+
+        // The signing device is removed.
+        let (mut w, _, mut kr_r) = responder_world(&admin, &r1, &cr, &[&r1, &r2]);
+        let gen2 = kr_r
+            .mint_thread(&r2, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+        let current = |kr: &Keyring, w: &World| {
+            let client = kr.thread_signer_current(HUB, &gen2.record).unwrap();
+            let server = server_call(
+                "threadSignerCurrent",
+                json!({"chain": w.input(), "record": gen2.record}),
+            )
+            .unwrap()["current"]
+                .as_bool()
+                .unwrap();
+            assert_eq!(client, server, "client and server disagree");
+            client
+        };
+        assert!(current(&kr_r, &w));
+        w.users[1] = without_device(&cr, &r1, &r2);
+        kr_r.load_hub(&w.input()).unwrap();
+        assert!(!current(&kr_r, &w));
+        let seal = |kr: &Keyring| {
+            kr.seal_tier(
+                &message_doc("m-1"),
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(&gen2.record),
+            )
+            .unwrap_err()
+            .code()
+        };
+        assert_eq!(seal(&kr_r), "thread_signer_revoked");
+        // The client op answers the same verdict.
+        assert_eq!(
+            call(
+                &mut kr_r,
+                &r1,
+                &r,
+                "threadSignerCurrent",
+                json!({"hub": HUB, "record": gen2.record})
+            )
+            .unwrap()["current"],
+            json!(false)
+        );
+
+        // The signer's role is revoked.
+        let cr = user_chain(&r1);
+        let (mut w, mut kr_a, mut kr_r) = responder_world(&admin, &r1, &cr, &[&r1]);
+        let gen2 = kr_r
+            .mint_thread(&r1, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+        let current = |kr: &Keyring, w: &World| {
+            let client = kr.thread_signer_current(HUB, &gen2.record).unwrap();
+            let server = server_call(
+                "threadSignerCurrent",
+                json!({"chain": w.input(), "record": gen2.record}),
+            )
+            .unwrap()["current"]
+                .as_bool()
+                .unwrap();
+            assert_eq!(client, server, "client and server disagree");
+            client
+        };
+        assert!(current(&kr_a, &w));
+        w.b.push(
+            &admin,
+            head_of(&user_chain(&admin)),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        kr_a.load_hub(&w.input()).unwrap();
+        kr_r.load_hub(&w.input()).unwrap();
+        assert!(!current(&kr_a, &w));
+        assert!(!current(&kr_r, &w));
+    }
+
+    /// A seal through a thread key reaches every group the key's secret is
+    /// sealed to, so the client refuses it while one of them awaits a removal
+    /// rotation (`rotation_pending`), as it refuses a seal to that group
+    /// itself — on its own, never relying on the server's refusal (#3247). It
+    /// knows those groups only for a generation it minted: an adopted one's
+    /// headers are served metadata its signature does not cover, so a seal to
+    /// it is refused (`thread_not_minted_here`), and re-adopting its own keeps
+    /// the readers it chose. The reader set survives the keyring's snapshot.
+    #[test]
+    fn a_thread_seal_is_refused_while_a_reader_group_awaits_rotation() {
+        let (admin, resp) = (device(1), device(3));
+        let (a, r) = (pk(&admin), pk(&resp));
+        let cr = user_chain(&resp);
+        let ca = user_chain(&admin);
+        let (mut w, mut kr_a, kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let gen2 = kr_a
+            .mint_thread(
+                &admin,
+                &a,
+                HUB,
+                "conv-1",
+                2,
+                &[purpose(SMS), purpose("admin")],
+            )
+            .unwrap();
+        let admins_only = kr_a
+            .mint_thread(&admin, &a, HUB, "conv-2", 2, &[purpose("admin")])
+            .unwrap();
+        let seal = |kr: &Keyring, rec: &GenerationRecord| {
+            let thread = rec.thread.clone();
+            kr.seal_tier(
+                &message_doc_in(&thread, "m-1"),
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(rec),
+            )
+        };
+        seal(&kr_a, &gen2.record).unwrap();
+        // The responder holds neither the secret nor a reader set of its own.
+        let mut kr_r = kr_r;
+        assert_eq!(
+            seal(&kr_r, &gen2.record).unwrap_err().code(),
+            "thread_not_held"
+        );
+        // Adopted, it holds the secret but not readers it chose: a server
+        // could have left a pending group's header out of what it served.
+        let sms = kr_a
+            .ctx(HUB)
+            .unwrap()
+            .group_for("purpose", SMS)
+            .unwrap()
+            .group
+            .clone();
+        let mut served = gen2.clone();
+        served.sealed.headers.retain(|h| h.rid != sms);
+        assert_eq!(served.sealed.headers.len(), gen2.sealed.headers.len() - 1);
+        assert_eq!(kr_r.adopt_thread(HUB, &gen2).unwrap(), 2);
+        assert_eq!(
+            seal(&kr_r, &gen2.record).unwrap_err().code(),
+            "thread_not_minted_here"
+        );
+        // Re-adopting its own generation from a stripped copy keeps the
+        // readers the minter chose.
+        assert_eq!(kr_a.adopt_thread(HUB, &served).unwrap(), 2);
+
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        kr_a.load_hub(&w.input()).unwrap();
+        assert_eq!(
+            seal(&kr_a, &gen2.record).unwrap_err().code(),
+            "rotation_pending"
+        );
+        // The same through the op, from a keyring restored from its snapshot.
+        let doc = json!({"hub": HUB, "typeRef": "message", "doc": "m-2", "schemaVersion": 1, "thread": "conv-1"});
+        assert_eq!(
+            call(
+                &mut kr_a,
+                &admin,
+                &a,
+                "sealTier",
+                json!({"doc": doc, "tier": "message", "plaintextHex": "00", "threads": [gen2.record]}),
+            )
+            .unwrap_err()
+            .code(),
+            "rotation_pending"
+        );
+        let mut restored = Keyring::from_snapshot(kr_a.to_snapshot()).unwrap();
+        assert_eq!(
+            seal(&restored, &gen2.record).unwrap_err().code(),
+            "rotation_pending"
+        );
+        // A thread none of whose groups awaits rotation still takes writes.
+        seal(&restored, &admins_only.record).unwrap();
+
+        // The admin rotates the group; the client's freshness check (epochs)
+        // now calls generation 2 stale, and the seal itself is no longer
+        // refused as pending.
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose(SMS),
+                "removal",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        restored.load_hub(&w.input()).unwrap();
+        assert!(restored.rotation_pending(HUB).unwrap().is_empty());
+        seal(&restored, &gen2.record).unwrap();
+    }
+
+    /// A grant is judged at the point it was signed: removing the device that
+    /// signed it leaves the grantee able to open it.
+    #[test]
+    fn removing_a_grants_signer_device_keeps_the_grant_openable() {
+        let (admin, admin2, vol) = (device(1), device(2), device(3));
+        let ca = with_second_device(&admin, &admin2);
+        let cv = user_chain(&vol);
+        let (a, v) = (pk(&admin), pk(&vol));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cv.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}),
+            );
+        // The admin's SECOND device creates `members` and signs every grant.
+        let mut kr_a2 = Keyring::new();
+        kr_a2.load_hub(&w.input()).unwrap();
+        let link = kr_a2
+            .rotate_group(
+                &admin2,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_a2.load_hub(&w.input()).unwrap();
+        let (grants, _) = kr_a2.pending_grants(&admin2, &a, HUB, &[]).unwrap();
+        let sealed = kr_a2
+            .seal_tier(&doc("t-1"), Tier::Hub, b"tags", &[purpose("members")], &[])
+            .unwrap();
+
+        // The admin removes that device.
+        w.users[0] = without_device(&ca, &admin, &admin2);
+        let mut kr_v = Keyring::new();
+        kr_v.load_hub(&w.input()).unwrap();
+        let (adopted, alerts) = kr_v.adopt_grants(&vol, HUB, &grants).unwrap();
+        assert!(alerts.is_empty(), "{alerts:?}");
+        assert_eq!(adopted.len(), 1);
+        assert_eq!(
+            &*kr_v
+                .open_tier(2, &doc("t-1"), Tier::Hub, &sealed.blob, &sealed.headers)
+                .unwrap(),
+            b"tags"
+        );
+    }
+
+    /// The device half of check 3 is not dropped: a device removed BEFORE it
+    /// signs a grant is refused by name, whether it pins its user chain's
+    /// current head (inactive there) or backdates to a head from before its
+    /// removal (below the head the hub chain has since seen). The server's
+    /// write guard also refuses a NEW upload of a grant it signed while it
+    /// was active.
+    #[test]
+    fn a_device_revoked_before_it_signs_a_grant_is_refused_by_name() {
+        let (admin, admin2, vol) = (device(1), device(2), device(3));
+        let ca = with_second_device(&admin, &admin2);
+        let cv = user_chain(&vol);
+        let (a, v) = (pk(&admin), pk(&vol));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cv.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}),
+            );
+        let mut kr_a2 = Keyring::new();
+        kr_a2.load_hub(&w.input()).unwrap();
+        let link = kr_a2
+            .rotate_group(
+                &admin2,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_a2.load_hub(&w.input()).unwrap();
+        let (grants, _) = kr_a2.pending_grants(&admin2, &a, HUB, &[]).unwrap();
+        let honest = grants.iter().find(|g| g.owner_user == v).unwrap().clone();
+
+        // The admin removes the second device, then signs a hub link from the
+        // new user head, so the hub chain has seen it.
+        let ca3 = without_device(&ca, &admin, &admin2);
+        w.users[0] = ca3.clone();
+        w.b.push(
+            &admin,
+            head_of(&ca3),
+            bundle_body("role-dispatcher", &["calls:answer"]),
+        );
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let current =
+            grants::tests_support::resign(&ctx, &honest, &admin2, ctx.head(), &head_of(&ca3));
+        let backdated =
+            grants::tests_support::resign(&ctx, &honest, &admin2, ctx.head(), &head_of(&ca));
+        for (g, why) in [
+            (&current, "not an active device"),
+            (&backdated, "below the"),
+        ] {
+            let e = grants::verify_grant(&ctx, g).unwrap_err();
+            assert_eq!(e.code(), "grant_unauthorised_granter");
+            assert!(e.to_string().contains(why), "{e}");
+        }
+        let mut kr_v = Keyring::new();
+        kr_v.load_hub(&w.input()).unwrap();
+        let (adopted, alerts) = kr_v.adopt_grants(&vol, HUB, &[current, backdated]).unwrap();
+        assert!(adopted.is_empty());
+        assert_eq!(
+            alerts.iter().map(|a| a.code.as_str()).collect::<Vec<_>>(),
+            ["grant_unauthorised_granter", "grant_unauthorised_granter"]
+        );
+        // The grant it signed while active still opens; a new upload of it is
+        // a write, and refused.
+        let e = grants::verify_grant(&ctx, &honest).unwrap_err();
+        assert_eq!(e.code(), "grant_unauthorised_granter");
+        assert!(e.to_string().contains("no longer an active device"), "{e}");
+        let (adopted, alerts) = kr_v.adopt_grants(&vol, HUB, &[honest]).unwrap();
+        assert!(alerts.is_empty(), "{alerts:?}");
+        assert_eq!(adopted.len(), 1);
+    }
+
+    /// A device removed BEFORE it signs a generation is refused by name: it
+    /// cannot mint, its record pinning its user chain's current head is
+    /// refused by every reader (`thread_unauthorised_signer`), and the
+    /// server's write guard refuses any upload from it, a backdated one
+    /// included (`thread_signer_revoked`). What it signed while active stays
+    /// readable, but nothing new is sealed to it.
+    #[test]
+    fn a_device_revoked_before_it_signs_a_generation_is_refused_by_name() {
+        let (admin, r1, r2) = (device(1), device(3), device(4));
+        let r = pk(&r1);
+        let cr = with_second_device(&r1, &r2);
+        let (mut w, mut kr_a, mut kr_r) = responder_world(&admin, &r1, &cr, &[&r2]);
+        let readers = [purpose(SMS), purpose("admin")];
+        let before = kr_r
+            .mint_thread(&r2, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+
+        let cr3 = without_device(&cr, &r1, &r2);
+        w.users[1] = cr3.clone();
+        kr_r.load_hub(&w.input()).unwrap();
+        kr_a.load_hub(&w.input()).unwrap();
+        assert_eq!(
+            kr_r.mint_thread(&r2, &r, HUB, "conv-1", 3, &readers)
+                .unwrap_err()
+                .code(),
+            "thread_unauthorised_signer"
+        );
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let forged = |user_head: &ChainHead| Generation {
+            record: thread_key::sign_record(
+                HUB,
+                &GenerationRecord {
+                    gen: 3,
+                    ..before.record.clone()
+                },
+                &r2.signing_key(),
+                &r,
+                ctx.head(),
+                user_head,
+            ),
+            sealed: before.sealed.clone(),
+        };
+        let current = forged(&head_of(&cr3));
+        assert_eq!(
+            thread_key::verify_record(&ctx, &current.record, 2)
+                .unwrap_err()
+                .code(),
+            "thread_unauthorised_signer"
+        );
+        assert_eq!(
+            kr_a.adopt_thread(HUB, &current).unwrap_err().code(),
+            "thread_unauthorised_signer"
+        );
+        for g in [&current, &forged(&head_of(&cr)), &before] {
+            let code = server_call(
+                "verifyGeneration",
+                json!({"chain": w.input(), "generation": g}),
+            )
+            .unwrap_err()
+            .code()
+            .to_string();
+            assert!(
+                code == "thread_unauthorised_signer" || code == "thread_signer_revoked",
+                "{code}"
+            );
+        }
+        assert_eq!(
+            server_call(
+                "verifyGeneration",
+                json!({"chain": w.input(), "generation": forged(&head_of(&cr))}),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_signer_revoked"
+        );
+        // History: the generation it signed while active is adopted; a new
+        // seal to it is refused.
+        assert_eq!(kr_a.adopt_thread(HUB, &before).unwrap(), 2);
+        assert_eq!(
+            kr_a.seal_tier(
+                &message_doc("m-2"),
+                Tier::Message,
+                b"new",
+                &[],
+                std::slice::from_ref(&before.record),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_signer_revoked"
+        );
+    }
+
+    /// A responder cannot publish a generation that locks admins out: the
+    /// crate refuses to mint one, the server's op refuses to store one
+    /// (`verifyGeneration`), and the server's generation-1 mint refuses
+    /// readers without admins — all `thread_admins_omitted`.
+    #[test]
+    fn a_generation_whose_readers_omit_admins_is_refused() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let (w, _kr_a, mut kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        assert_eq!(
+            kr_r.mint_thread(&resp, &r, HUB, "conv-1", 2, &[purpose(SMS)])
+                .unwrap_err()
+                .code(),
+            "thread_admins_omitted"
+        );
+        let honest = kr_r
+            .mint_thread(
+                &resp,
+                &r,
+                HUB,
+                "conv-1",
+                2,
+                &[purpose(SMS), purpose("admin")],
+            )
+            .unwrap();
+        server_call(
+            "verifyGeneration",
+            json!({"chain": w.input(), "generation": honest}),
+        )
+        .unwrap();
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let admins = ctx.group_for("purpose", "admin").unwrap().group.clone();
+        let mut locked_out = honest.clone();
+        locked_out.sealed.headers.retain(|h| h.rid != admins);
+        assert_eq!(
+            server_call(
+                "verifyGeneration",
+                json!({"chain": w.input(), "generation": locked_out}),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_admins_omitted"
+        );
+        assert_eq!(
+            server_call(
+                "mintThreadGen1",
+                json!({"chain": w.input(), "thread": "conv-2", "readers": [{"kind": "purpose", "subject": SMS}]}),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_admins_omitted"
+        );
+    }
+
+    /// The rotation-pending guard engages on the write paths every client
+    /// uses, with no flag to pass: once a responder is revoked, the sms
+    /// responders group awaits rotation, and the `sealTier` op and a thread
+    /// mint to it are refused (`rotation_pending`) until an admin rotates it.
+    #[test]
+    fn client_writes_to_a_rotation_pending_group_are_refused() {
+        let (admin, resp) = (device(1), device(3));
+        let (a, r) = (pk(&admin), pk(&resp));
+        let cr = user_chain(&resp);
+        let ca = user_chain(&admin);
+        let (mut w, mut kr_a, _) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let readers = [purpose(SMS), purpose("admin")];
+        let seal = json!({
+            "doc": {"hub": HUB, "typeRef": "tags", "doc": "t-1", "schemaVersion": 1},
+            "tier": "hub", "plaintextHex": "00",
+            "groups": [{"kind": "purpose", "subject": SMS}],
+        });
+        call(&mut kr_a, &admin, &a, "sealTier", seal.clone()).unwrap();
+
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        kr_a.load_hub(&w.input()).unwrap();
+        assert_eq!(kr_a.rotation_pending(HUB).unwrap().len(), 1);
+        // The server reads the same from the chain alone, to refuse a user's
+        // write sealed through a thread key whose secret that group holds.
+        let pending = kr_a.rotation_pending(HUB).unwrap();
+        assert_eq!(
+            server_call("pendingRotationGroups", json!({"chain": w.input()})).unwrap()["groups"],
+            json!([pending[0].group])
+        );
+        // And `currentEpochs` answers the same with the epochs, from one verification.
+        assert_eq!(
+            server_call("currentEpochs", json!({"chain": w.input()})).unwrap()["pendingRotation"],
+            json!([pending[0].group])
+        );
+        assert_eq!(
+            call(&mut kr_a, &admin, &a, "sealTier", seal.clone())
+                .unwrap_err()
+                .code(),
+            "rotation_pending"
+        );
+        assert_eq!(
+            kr_a.mint_thread(&admin, &a, HUB, "conv-1", 2, &readers)
+                .unwrap_err()
+                .code(),
+            "rotation_pending"
+        );
+        // A group nobody departed is still written to.
+        kr_a.seal_tier(&doc("t-2"), Tier::Hub, b"x", &[purpose("admin")], &[])
+            .unwrap();
+
+        // The admin rotates the group; writes resume.
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose(SMS),
+                "removal",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_a.load_hub(&w.input()).unwrap();
+        assert!(kr_a.rotation_pending(HUB).unwrap().is_empty());
+        assert_eq!(
+            server_call("pendingRotationGroups", json!({"chain": w.input()})).unwrap()["groups"],
+            json!([])
+        );
+        assert_eq!(
+            server_call("currentEpochs", json!({"chain": w.input()})).unwrap()["pendingRotation"],
+            json!([])
+        );
+        call(&mut kr_a, &admin, &a, "sealTier", seal).unwrap();
+        kr_a.mint_thread(&admin, &a, HUB, "conv-1", 2, &readers)
+            .unwrap();
+    }
+
+    /// A host's record content crosses the boundary only as bytes (#3247):
+    /// `seal_tier_json` takes it as its own argument and `open_tier_json`
+    /// answers it as bytes, while the JSON op surface refuses either op rather
+    /// than carry the content as hex text inside a request or an answer.
+    #[test]
+    fn host_tier_content_crosses_only_as_bytes() {
+        let (admin, resp) = (device(1), device(3));
+        let a = pk(&admin);
+        let cr = user_chain(&resp);
+        let (_w, mut kr_a, _) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let doc = json!({"hub": HUB, "typeRef": "tags", "doc": "t-1", "schemaVersion": 1});
+        let sealed: Value = serde_json::from_str(
+            &seal_tier_json(
+                &kr_a,
+                &json!({"doc": doc, "tier": "hub", "groups": [{"kind": "purpose", "subject": "admin"}]})
+                    .to_string(),
+                b"{\"name\":\"urgent\"}",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let open = json!({
+            "format": 2, "doc": doc, "tier": "hub",
+            "blob": sealed["blob"], "headers": sealed["headers"],
+        });
+        assert_eq!(
+            &*open_tier_json(&kr_a, &open.to_string()).unwrap(),
+            b"{\"name\":\"urgent\"}"
+        );
+        // A plaintext smuggled into the request is not a field the seal reads.
+        assert!(matches!(
+            seal_tier_json(
+                &kr_a,
+                &json!({"doc": doc, "tier": "hub", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "admin"}]})
+                    .to_string(),
+                b"x",
+            )
+            .unwrap_err(),
+            CryptoError::InvalidFormat(_)
+        ));
+        for (op, rest) in [
+            (
+                "sealTier",
+                json!({"doc": doc, "tier": "hub", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "admin"}]}),
+            ),
+            ("openTier", open),
+        ] {
+            let mut request = rest;
+            request["op"] = json!(op);
+            let err = call_json(&mut kr_a, &admin, &a, &request.to_string()).unwrap_err();
+            assert!(
+                matches!(err, CryptoError::InvalidInput(ref m) if m.contains("as bytes")),
+                "{op}: {err}"
+            );
+        }
+    }
+
+    /// A message's sealed content is bound to its thread: a message of
+    /// thread A, re-filed by the server under thread B with its id kept, does
+    /// not open on a device that holds both threads' keys — refused by name
+    /// (`thread_mismatch`) whether it is served with its thread A header or
+    /// with that header relabelled to B. Sealing a message of one thread to
+    /// another thread's key is refused too.
+    #[test]
+    fn a_message_moved_to_another_held_thread_does_not_open() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let (_w, mut kr_a, mut kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let readers = [purpose(SMS), purpose("admin")];
+        let ga = kr_r
+            .mint_thread(&resp, &r, HUB, "thread-a", 2, &readers)
+            .unwrap();
+        let gb = kr_r
+            .mint_thread(&resp, &r, HUB, "thread-b", 2, &readers)
+            .unwrap();
+        kr_a.adopt_thread(HUB, &ga).unwrap();
+        kr_a.adopt_thread(HUB, &gb).unwrap();
+        let in_a = kr_r
+            .seal_tier(
+                &message_doc_in("thread-a", "m-1"),
+                Tier::Message,
+                b"thread a only",
+                &[],
+                std::slice::from_ref(&ga.record),
+            )
+            .unwrap();
+        // Its own thread reads it.
+        assert_eq!(
+            &*kr_a
+                .open_tier(
+                    2,
+                    &message_doc_in("thread-a", "m-1"),
+                    Tier::Message,
+                    &in_a.blob,
+                    &in_a.headers
+                )
+                .unwrap(),
+            b"thread a only"
+        );
+        // Re-filed under thread B: refused, by name.
+        let in_b = message_doc_in("thread-b", "m-1");
+        assert_eq!(
+            kr_a.open_tier(2, &in_b, Tier::Message, &in_a.blob, &in_a.headers)
+                .unwrap_err()
+                .code(),
+            "thread_mismatch"
+        );
+        // Its header relabelled to thread B's rid: the AAD still binds A.
+        let mut relabelled = in_a.headers.clone();
+        relabelled[0].rid = thread_key::thread_rid(HUB, "thread-b").unwrap();
+        assert!(kr_a
+            .open_tier(2, &in_b, Tier::Message, &in_a.blob, &relabelled)
+            .is_err());
+        // A message of thread B is not sealed to thread A's key.
+        assert_eq!(
+            kr_r.seal_tier(
+                &in_b,
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(&ga.record)
+            )
+            .unwrap_err()
+            .code(),
+            "thread_mismatch"
+        );
+        // A message names its thread; nothing else does.
+        let mut threadless = in_b.clone();
+        threadless.thread = None;
+        assert_eq!(
+            kr_r.seal_tier(
+                &threadless,
+                Tier::Message,
+                b"x",
+                &[],
+                std::slice::from_ref(&gb.record)
+            )
+            .unwrap_err()
+            .code(),
+            "thread_mismatch"
+        );
+        assert_eq!(
+            kr_a.seal_tier(
+                &DocRef {
+                    thread: Some("thread-a".into()),
+                    ..doc("t-1")
+                },
+                Tier::Hub,
+                b"x",
+                &[purpose("admin")],
+                &[]
+            )
+            .unwrap_err()
+            .code(),
+            "thread_mismatch"
+        );
+    }
+
+    /// The host op surface never hands out a thread key's secret: `openTier`
+    /// refuses the thread-key tier, by name, for a server-minted generation 1
+    /// and a client-minted generation 2 alike. Adopting a generation and
+    /// opening the messages sealed to it (the real route) still work, on the
+    /// minting device and on a second device that only holds the grants.
+    #[test]
+    fn the_open_tier_op_refuses_the_thread_key_tier() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(&admin, head_of(&ca), {
+                let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+                perms.sort_unstable();
+                bundle_body("role-hub-admin", &perms)
+            });
+        let mut kr = Keyring::new();
+        call(&mut kr, &admin, &a, "loadHub", json!({"chain": w.input()})).unwrap();
+        for subject in ["admin", "perm:conversations:claim-sms"] {
+            let link: HubChainLink = serde_json::from_value(
+                call(
+                    &mut kr,
+                    &admin,
+                    &a,
+                    "rotateGroup",
+                    json!({"hub": HUB, "signerUserHead": head_of(&ca), "target": purpose(subject), "reason": "create"}),
+                )
+                .unwrap()["link"]
+                    .clone(),
+            )
+            .unwrap();
+            w.b.links.push(link);
+            call(&mut kr, &admin, &a, "loadHub", json!({"chain": w.input()})).unwrap();
+        }
+        let grants = call(
+            &mut kr,
+            &admin,
+            &a,
+            "pendingGrants",
+            json!({"hub": HUB, "existing": []}),
+        )
+        .unwrap()["grants"]
+            .clone();
+        let readers = json!([purpose("perm:conversations:claim-sms"), purpose("admin")]);
+        let thread = "conv-1";
+        let msg_doc = |id: &str| json!({"hub": HUB, "typeRef": "message", "doc": id, "schemaVersion": 1, "thread": thread});
+
+        // Generation 1 (server-minted) and an inbound message sealed to it.
+        let g1: Value = server_call(
+            "mintThreadGen1",
+            json!({"chain": w.input(), "thread": thread, "readers": readers}),
+        )
+        .unwrap();
+        let gen1 = json!({"record": g1["record"], "sealed": g1["sealed"]});
+        let inbound: SealedTier = serde_json::from_value(
+            server_step(
+                "sealFor",
+                json!({
+                    "chain": w.input(), "doc": msg_doc("msg-1"), "tier": "message",
+                    "plaintextHex": hex::encode(b"hello"), "threads": [g1["record"]],
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        // Generation 2 (client-minted through the op) and a reply sealed to it.
+        let gen2: Generation = serde_json::from_value(
+            call(
+                &mut kr,
+                &admin,
+                &a,
+                "mintThread",
+                json!({"hub": HUB, "thread": thread, "gen": 2, "readers": readers}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let reply: SealedTier = serde_json::from_value(
+            call(
+                &mut kr,
+                &admin,
+                &a,
+                "sealTier",
+                json!({
+                    "doc": msg_doc("msg-2"), "tier": "message",
+                    "plaintextHex": hex::encode(b"reply"), "threads": [gen2.record],
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        // The refusal: a generation's sealed tier, opened through the host op,
+        // is refused by name, whichever generation and whichever device.
+        let open_key = |kr: &mut Keyring, generation: &Generation| {
+            call(
+                kr,
+                &admin,
+                &a,
+                "openTier",
+                json!({
+                    "format": generation.record.format,
+                    "doc": thread_key::generation_doc(HUB, &generation.record),
+                    "tier": "thread-key",
+                    "blob": generation.sealed.blob,
+                    "headers": generation.sealed.headers,
+                }),
+            )
+        };
+        let gen1_typed: Generation = serde_json::from_value(gen1.clone()).unwrap();
+        for g in [&gen1_typed, &gen2] {
+            assert_eq!(
+                open_key(&mut kr, g).unwrap_err().code(),
+                "thread_key_not_host_readable"
+            );
+        }
+
+        // The real route still works on the minting device: adopt generation
+        // 1, open the inbound message; open the reply to generation 2.
+        let open_msg = |kr: &mut Keyring, id: &str, t: &SealedTier| {
+            call(
+                kr,
+                &admin,
+                &a,
+                "openTier",
+                json!({"format": 2, "doc": msg_doc(id), "tier": "message", "blob": t.blob, "headers": t.headers}),
+            )
+            .map(|v| v["plaintextHex"].as_str().unwrap().to_string())
+        };
+        assert_eq!(
+            call(
+                &mut kr,
+                &admin,
+                &a,
+                "adoptThread",
+                json!({"hub": HUB, "generation": gen1})
+            )
+            .unwrap(),
+            json!({"gen": 1})
+        );
+        assert_eq!(
+            open_msg(&mut kr, "msg-1", &inbound).unwrap(),
+            hex::encode(b"hello")
+        );
+        assert_eq!(
+            open_msg(&mut kr, "msg-2", &reply).unwrap(),
+            hex::encode(b"reply")
+        );
+
+        // And on a second keyring that holds only the grants: nothing opens
+        // before adoption, both messages open after it, and the thread-key
+        // tier is still refused once it holds every reader secret.
+        let mut kr2 = Keyring::new();
+        call(&mut kr2, &admin, &a, "loadHub", json!({"chain": w.input()})).unwrap();
+        call(
+            &mut kr2,
+            &admin,
+            &a,
+            "adoptGrants",
+            json!({"hub": HUB, "grants": grants}),
+        )
+        .unwrap();
+        assert_eq!(
+            open_msg(&mut kr2, "msg-2", &reply).unwrap_err().code(),
+            "no_held_epoch"
+        );
+        for (g, n) in [(json!(gen1), 1), (serde_json::to_value(&gen2).unwrap(), 2)] {
+            assert_eq!(
+                call(
+                    &mut kr2,
+                    &admin,
+                    &a,
+                    "adoptThread",
+                    json!({"hub": HUB, "generation": g})
+                )
+                .unwrap(),
+                json!({"gen": n})
+            );
+        }
+        assert_eq!(
+            open_msg(&mut kr2, "msg-1", &inbound).unwrap(),
+            hex::encode(b"hello")
+        );
+        assert_eq!(
+            open_msg(&mut kr2, "msg-2", &reply).unwrap(),
+            hex::encode(b"reply")
+        );
+        for g in [&gen1_typed, &gen2] {
+            assert_eq!(
+                open_key(&mut kr2, g).unwrap_err().code(),
+                "thread_key_not_host_readable"
+            );
+        }
+    }
+
+    /// The held head is checked against every chain loaded after it, whatever
+    /// anchor the caller supplies: a rewrite of it marks the hub forked and
+    /// sealing stops; a shorter chain is refused as behind.
+    #[test]
+    fn a_rewritten_held_head_is_a_fork_even_with_a_supplied_anchor() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a)).push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-hub-admin", ADMIN_PERMS),
+        );
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let link = kr
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr.load_hub(&w.input()).unwrap();
+        // A shorter chain is behind.
+        let mut short = w.input();
+        short.links.truncate(2);
+        assert_eq!(kr.load_hub(&short).unwrap_err().code(), "head_behind");
+        assert!(!kr.is_forked(HUB));
+        // A different seq-3 link, extended to seq 4, with its own seq-4 anchor.
+        let mut fork = Builder::new(HUB);
+        fork.links = w.b.links[..2].to_vec();
+        fork.push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        )
+        .push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-reviewer", &["calls:answer"]),
+        );
+        let mut input = HubChainInput {
+            links: fork.links.clone(),
+            ..w.input()
+        };
+        input.anchor = Some(ChainHead {
+            seq: 4,
+            hash: fork.links[3].entry_hash.clone(),
+        });
+        assert_eq!(kr.load_hub(&input).unwrap_err().code(), "chain_fork");
+        assert!(kr.is_forked(HUB));
+        assert_eq!(
+            kr.seal_tier(&doc("t"), Tier::Hub, b"x", &[purpose("members")], &[])
+                .unwrap_err()
+                .code(),
+            "chain_fork"
+        );
+    }
+
+    /// No platform permission makes anyone a member of a hub group: a user
+    /// holding no role grant in the hub is never in `members`, and a `perm:`
+    /// subject naming an instance-level permission is refused.
+    #[test]
+    fn platform_permissions_never_add_group_members() {
+        let admin = device(1);
+        let outsider = device(9);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), user_chain(&outsider)],
+        };
+        w.b.push(&admin, head_of(&ca), genesis_body(&a)).push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-hub-admin", ADMIN_PERMS),
+        );
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let link = kr
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr.load_hub(&w.input()).unwrap();
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let g = ctx.group_for("purpose", "members").unwrap();
+        assert_eq!(g.members, vec![a.clone()]);
+        assert!(!g.members.contains(&pk(&outsider)));
+        for subject in [
+            "perm:system:manage-instance",
+            "perm:*",
+            "perm:system:*",
+            "nonsense",
+        ] {
+            assert!(
+                kr.rotate_group(
+                    &admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None
+                )
+                .and_then(|l| {
+                    let mut links = w.b.links.clone();
+                    links.push(l.link);
+                    HubContext::verify(&HubChainInput { links, ..w.input() }).map(|_| ())
+                })
+                .is_err(),
+                "{subject}"
+            );
+        }
+    }
+
+    /// An admin-only hub with an escrow key, `members` and `admin` created
+    /// under it and granted. Returns the group ids, those grants, and the
+    /// admin's keyring.
+    struct Escrowed {
+        w: World,
+        kr: Keyring,
+        members: String,
+        admin_group: String,
+        granted: Vec<Grant>,
+    }
+
+    fn escrow_set(key: &DeviceSecrets) -> Value {
+        json!({"type": "escrow_set", "format": 2, "pk": hex::encode(key.kem_pubkey())})
+    }
+
+    fn rkid(key: &DeviceSecrets) -> String {
+        grants::rkey_id(2, &hex::encode(key.kem_pubkey())).unwrap()
+    }
+
+    fn escrowed(admin: &DeviceSecrets, escrow: &DeviceSecrets) -> Escrowed {
+        let ca = user_chain(admin);
+        let a = pk(admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(admin, head_of(&ca), genesis_body(&a))
+            .push(
+                admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(admin, head_of(&ca), escrow_set(escrow));
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let mut ids = Vec::new();
+        for subject in ["members", "admin"] {
+            let link = kr
+                .rotate_group(
+                    admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None,
+                )
+                .unwrap()
+                .link;
+            ids.push(link.body["group"].as_str().unwrap().to_string());
+            w.b.links.push(link);
+            kr.load_hub(&w.input()).unwrap();
+        }
+        let (granted, unreachable) = kr.pending_grants(admin, &a, HUB, &[]).unwrap();
+        assert!(unreachable.is_empty(), "{unreachable:?}");
+        // Two epochs, each to the admin's device and the escrow key.
+        assert_eq!(granted.len(), 4);
+        Escrowed {
+            w,
+            kr,
+            admin_group: ids.pop().unwrap(),
+            members: ids.pop().unwrap(),
+            granted,
+        }
+    }
+
+    fn index(grants: &[Grant]) -> Vec<GrantIndex> {
+        grants
+            .iter()
+            .map(|g| GrantIndex {
+                group: g.group.clone(),
+                epoch: g.epoch,
+                rkey_id: g.rkey_id.clone(),
+            })
+            .collect()
+    }
+
+    /// The escrow key is replaced, `members` rotates under the new one, and the
+    /// admin adds a second device: the state every pending-grant job after an
+    /// `escrow_set` rotation starts from.
+    fn rotate_escrow_then_add_a_device(
+        e: &mut Escrowed,
+        admin: &DeviceSecrets,
+        admin2: &DeviceSecrets,
+        new_escrow: &DeviceSecrets,
+    ) {
+        let ca = user_chain(admin);
+        let a = pk(admin);
+        e.w.b.push(admin, head_of(&ca), escrow_set(new_escrow));
+        e.kr.load_hub(&e.w.input()).unwrap();
+        let link =
+            e.kr.rotate_group(
+                admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &GroupRef {
+                    group: Some(e.members.clone()),
+                    kind: None,
+                    subject: None,
+                },
+                "schedule",
+                None,
+            )
+            .unwrap()
+            .link;
+        e.w.b.links.push(link);
+        e.w.users = vec![with_second_device(admin, admin2)];
+        e.kr.load_hub(&e.w.input()).unwrap();
+    }
+
+    /// After an `escrow_set` rotation, a new device still receives every epoch,
+    /// the new escrow key receives the epoch that names it, and the job writes
+    /// no grant the crate refuses.
+    #[test]
+    fn a_device_added_after_an_escrow_rotation_gets_every_epoch() {
+        let (admin, admin2) = (device(1), device(2));
+        let (escrow1, escrow2) = (device(8), device(9));
+        let mut e = escrowed(&admin, &escrow1);
+        rotate_escrow_then_add_a_device(&mut e, &admin, &admin2, &escrow2);
+
+        let (grants, unreachable) =
+            e.kr.pending_grants(&admin, &pk(&admin), HUB, &index(&e.granted))
+                .expect("an escrow rotation must not end the pending-grant job");
+
+        let to = |id: String| -> BTreeSet<(String, u32)> {
+            grants
+                .iter()
+                .filter(|g| g.rkey_id == id)
+                .map(|g| (g.group.clone(), g.epoch))
+                .collect()
+        };
+        assert_eq!(
+            to(rkid(&admin2)),
+            BTreeSet::from([
+                (e.members.clone(), 1),
+                (e.members.clone(), 2),
+                (e.admin_group.clone(), 1),
+            ])
+        );
+        assert_eq!(to(rkid(&escrow2)), BTreeSet::from([(e.members.clone(), 2)]));
+        assert!(to(rkid(&escrow1)).is_empty());
+        let refused: Vec<&Unreachable> = unreachable
+            .iter()
+            .filter(|u| u.reason != "escrow_rotated")
+            .collect();
+        assert!(
+            refused.is_empty(),
+            "no grant is attempted and refused: {refused:?}"
+        );
+
+        let mut kr2 = Keyring::new();
+        kr2.load_hub(&e.w.input()).unwrap();
+        let (adopted, alerts) = kr2.adopt_grants(&admin2, HUB, &grants).unwrap();
+        assert!(alerts.is_empty(), "{alerts:?}");
+        assert_eq!(adopted.len(), 3);
+    }
+
+    /// Each epoch naming a replaced escrow key is reported, not dropped, and so
+    /// is each epoch naming a key since removed.
+    #[test]
+    fn epochs_naming_a_replaced_or_removed_escrow_key_are_reported() {
+        let (admin, admin2) = (device(1), device(2));
+        let (escrow1, escrow2) = (device(8), device(9));
+        let mut e = escrowed(&admin, &escrow1);
+        rotate_escrow_then_add_a_device(&mut e, &admin, &admin2, &escrow2);
+        let report = |e: &Escrowed| -> BTreeSet<(String, u64, String, String)> {
+            e.kr.pending_grants(&admin, &pk(&admin), HUB, &index(&e.granted))
+                .unwrap()
+                .1
+                .into_iter()
+                .map(|u| (u.group, u.epoch, u.user, u.reason))
+                .collect()
+        };
+        let rotated = |group: &str, epoch: u64| {
+            (
+                group.to_string(),
+                epoch,
+                String::new(),
+                "escrow_rotated".to_string(),
+            )
+        };
+        assert_eq!(
+            report(&e),
+            BTreeSet::from([rotated(&e.members, 1), rotated(&e.admin_group, 1)])
+        );
+
+        // Removed outright: the epoch that named the second key joins them.
+        e.w.b.push(
+            &admin,
+            head_of(&user_chain(&admin)),
+            json!({"type": "escrow_set"}),
+        );
+        e.kr.load_hub(&e.w.input()).unwrap();
+        assert_eq!(
+            report(&e),
+            BTreeSet::from([
+                rotated(&e.members, 1),
+                rotated(&e.members, 2),
+                rotated(&e.admin_group, 1),
+            ])
+        );
+    }
+
+    /// The server stores a `group_epoch` link only with grants that leave its
+    /// epoch held (#3247): to an active device of its signer AND to the escrow
+    /// key it names. The refusal names each part that is missing.
+    #[test]
+    fn a_rotation_is_appended_only_with_grants_that_hold_its_epoch() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let mut e = escrowed(&admin, &device(8));
+        let head = head_of(&e.w.users[0]);
+        let r =
+            e.kr.rotate_group(
+                &admin,
+                &a,
+                &head,
+                HUB,
+                &purpose("members"),
+                "schedule",
+                None,
+            )
+            .unwrap();
+        e.w.b.links.push(r.link.clone());
+        let chain = e.w.input();
+        let call = |group: &str, epoch: u64, grants: &[Grant]| {
+            server_call(
+                "verifyRotationGrants",
+                json!({"chain": chain, "group": group, "epoch": epoch, "grants": grants}),
+            )
+        };
+        let unheld = |grants: &[Grant]| {
+            let err = call(&e.members, 2, grants).unwrap_err();
+            assert_eq!(err.code(), "epoch_unheld", "{err:?}");
+            format!("{err:?}")
+        };
+        let own: Vec<Grant> = r
+            .grants
+            .iter()
+            .filter(|g| g.owner_user == a)
+            .cloned()
+            .collect();
+        let escrow: Vec<Grant> = r
+            .grants
+            .iter()
+            .filter(|g| g.rkind == RecipientKeyKind::Escrow as u8)
+            .cloned()
+            .collect();
+        assert!(!own.is_empty() && escrow.len() == 1);
+
+        call(&e.members, 2, &r.grants).unwrap();
+        let none = unheld(&[]);
+        assert!(
+            none.contains("active device of its signer") && none.contains("escrow key"),
+            "{none}"
+        );
+        let no_escrow = unheld(&own);
+        assert!(
+            !no_escrow.contains("signer") && no_escrow.contains("escrow key"),
+            "{no_escrow}"
+        );
+        let no_signer = unheld(&escrow);
+        assert!(
+            no_signer.contains("active device of its signer") && !no_signer.contains("escrow key"),
+            "{no_signer}"
+        );
+
+        // Grants of another epoch, or a link that is not the head, are refused
+        // as such — never counted towards this epoch's holders.
+        assert_eq!(
+            call(&e.members, 2, &e.granted).unwrap_err().code(),
+            "grant_wrong_link"
+        );
+        assert_eq!(
+            call(&e.members, 1, &[]).unwrap_err().code(),
+            "grant_wrong_link"
+        );
+        // And each grant is still verified: a forged signature is refused.
+        let mut forged = r.grants.clone();
+        forged[0].sig = "00".repeat(64);
+        assert_eq!(
+            call(&e.members, 2, &forged).unwrap_err().code(),
+            "grant_bad_signature"
+        );
+    }
+
+    /// A signer the chain does not place in the group cannot be granted it
+    /// (check 2): an admin creating a channel's responders, whose claim
+    /// permission they do not hold, before anyone holds it. That epoch is held
+    /// by the escrow key it names, which stays required.
+    #[test]
+    fn a_group_its_signer_is_not_in_needs_its_escrow_grant() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let mut e = escrowed(&admin, &device(8));
+        let head = head_of(&e.w.users[0]);
+        let r =
+            e.kr.rotate_group(
+                &admin,
+                &a,
+                &head,
+                HUB,
+                &purpose("perm:conversations:claim-sms"),
+                "create",
+                None,
+            )
+            .unwrap();
+        assert!(r
+            .grants
+            .iter()
+            .all(|g| g.rkind == RecipientKeyKind::Escrow as u8));
+        let group = r.link.body["group"].as_str().unwrap().to_string();
+        e.w.b.links.push(r.link.clone());
+        let call = |grants: &[Grant]| {
+            server_call(
+                "verifyRotationGrants",
+                json!({"chain": e.w.input(), "group": group, "epoch": 1, "grants": grants}),
+            )
+        };
+        call(&r.grants).unwrap();
+        let err = call(&[]).unwrap_err();
+        assert_eq!(err.code(), "epoch_unheld");
+        let detail = format!("{err:?}");
+        assert!(
+            detail.contains("escrow key") && !detail.contains("signer"),
+            "{detail}"
+        );
+    }
+
+    /// The pending-grant job audits the server's index against the rule the
+    /// append enforces (#3247), on a device that holds no epoch at all: a
+    /// current epoch whose index lists no grant to its signer's device, or to
+    /// the escrow key it names, is reported `epoch_unheld` — and nothing is
+    /// reported once the index lists both.
+    #[test]
+    fn the_pending_grant_job_reports_an_epoch_its_index_leaves_unheld() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let e = escrowed(&admin, &device(8));
+        let mut kr = Keyring::new();
+        kr.load_hub(&e.w.input()).unwrap();
+        let unheld = |existing: &[GrantIndex]| {
+            let (grants, unreachable) = kr.pending_grants(&admin, &a, HUB, existing).unwrap();
+            assert!(grants.is_empty(), "this keyring holds no epoch to grant");
+            unreachable
+                .into_iter()
+                .map(|u| (u.group, u.epoch, u.user, u.reason))
+                .collect::<BTreeSet<_>>()
+        };
+        assert!(unheld(&index(&e.granted)).is_empty());
+        let without_escrow: Vec<Grant> = e
+            .granted
+            .iter()
+            .filter(|g| !(g.group == e.members && g.rkind == RecipientKeyKind::Escrow as u8))
+            .cloned()
+            .collect();
+        assert_eq!(
+            unheld(&index(&without_escrow)),
+            BTreeSet::from([(
+                e.members.clone(),
+                1,
+                String::new(),
+                "epoch_unheld".to_string()
+            )])
+        );
+        let without_signer: Vec<Grant> = e
+            .granted
+            .iter()
+            .filter(|g| !(g.group == e.admin_group && g.owner_user == a))
+            .cloned()
+            .collect();
+        assert_eq!(
+            unheld(&index(&without_signer)),
+            BTreeSet::from([(
+                e.admin_group.clone(),
+                1,
+                a.clone(),
+                "epoch_unheld".to_string()
+            )])
+        );
+    }
+
+    /// One refused grant is recorded under its closed code and the rest of the
+    /// job runs: here the keyring's secret for one epoch is not the chain's key.
+    /// The server's index (empty here) then holds no grant of that epoch to its
+    /// signer or the escrow key, and the audit says so (`epoch_unheld`, #3247).
+    #[test]
+    fn a_refused_grant_is_reported_and_the_job_goes_on() {
+        let admin = device(1);
+        let mut e = escrowed(&admin, &device(8));
+        e.kr.hubs
+            .get_mut(HUB)
+            .unwrap()
+            .epochs
+            .insert((e.members.clone(), 1), Zeroizing::new([42u8; 32]));
+
+        let (grants, unreachable) = e.kr.pending_grants(&admin, &pk(&admin), HUB, &[]).unwrap();
+
+        assert_eq!(grants.len(), 2);
+        assert!(grants.iter().all(|g| g.group == e.admin_group));
+        assert_eq!(
+            unreachable
+                .iter()
+                .map(|u| (
+                    u.group.as_str(),
+                    u.epoch,
+                    u.user.as_str(),
+                    u.reason.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    e.members.as_str(),
+                    1,
+                    pk(&admin).as_str(),
+                    "grant_pk_mismatch"
+                ),
+                (e.members.as_str(), 1, "", "grant_pk_mismatch"),
+                (e.members.as_str(), 1, pk(&admin).as_str(), "epoch_unheld"),
+                (e.members.as_str(), 1, "", "epoch_unheld"),
+            ]
+        );
+    }
+
+    /// Bad inputs are not a refused grant: the job ends with the error and
+    /// writes nothing.
+    #[test]
+    fn bad_job_inputs_still_end_the_pending_grant_job() {
+        let admin = device(1);
+        let a = pk(&admin);
+        let ca = user_chain(&admin);
+        let mut e = escrowed(&admin, &device(8));
+        let code = |kr: &Keyring, signer: &DeviceSecrets, hub: &str| {
+            kr.pending_grants(signer, &a, hub, &[]).unwrap_err().code()
+        };
+
+        // The signing device is not in the signer's user chain: no grant it
+        // signs would verify, so this is the job's input, not one grant.
+        assert_eq!(code(&e.kr, &device(7), HUB), "grant_unauthorised_granter");
+        assert_eq!(
+            code(&e.kr, &admin, "11111111-2222-4333-8444-555555555555"),
+            "hub_not_loaded"
+        );
+        // A held epoch the loaded chain does not sign (its link never landed).
+        e.kr.rotate_group(
+            &admin,
+            &a,
+            &head_of(&ca),
+            HUB,
+            &GroupRef {
+                group: Some(e.members.clone()),
+                kind: None,
+                subject: None,
+            },
+            "schedule",
+            None,
+        )
+        .unwrap();
+        assert_eq!(code(&e.kr, &admin, HUB), "unknown_epoch");
+        // Chain verification: a rewritten held head forks the hub.
+        let mut fork = Builder::new(HUB);
+        fork.links = e.w.b.links[..e.w.b.links.len() - 1].to_vec();
+        fork.push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        );
+        let input = HubChainInput {
+            links: fork.links,
+            ..e.w.input()
+        };
+        assert_eq!(e.kr.load_hub(&input).unwrap_err().code(), "chain_fork");
+        assert_eq!(code(&e.kr, &admin, HUB), "chain_fork");
+    }
+
+    fn by_id(group: &str) -> GroupRef {
+        GroupRef {
+            group: Some(group.into()),
+            kind: None,
+            subject: None,
+        }
+    }
+
+    /// A hub of `admin` and `vol` where `vol` holds no role yet, `members`
+    /// already exists, and the admin's keyring holds its epoch.
+    struct Joinable {
+        w: World,
+        kr: Keyring,
+        members: String,
+        a: String,
+        v: String,
+        ca: Vec<SigchainLink>,
+        cv: Vec<SigchainLink>,
+    }
+
+    impl Joinable {
+        fn new(admin: &DeviceSecrets, vol: &DeviceSecrets) -> Self {
+            let (ca, cv) = (user_chain(admin), user_chain(vol));
+            let (a, v) = (pk(admin), pk(vol));
+            let mut w = World {
+                b: Builder::new(HUB),
+                users: vec![ca.clone(), cv.clone()],
+            };
+            w.b.push(admin, head_of(&ca), genesis_body(&a))
+                .push(
+                    admin,
+                    head_of(&ca),
+                    bundle_body("role-hub-admin", ADMIN_PERMS),
+                )
+                .push(
+                    admin,
+                    head_of(&ca),
+                    bundle_body("role-volunteer", &["calls:answer"]),
+                );
+            let mut kr = Keyring::new();
+            kr.load_hub(&w.input()).unwrap();
+            let link = kr
+                .rotate_group(
+                    admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose("members"),
+                    "create",
+                    None,
+                )
+                .unwrap()
+                .link;
+            let members = link.body["group"].as_str().unwrap().to_string();
+            w.b.links.push(link);
+            kr.load_hub(&w.input()).unwrap();
+            Self {
+                w,
+                kr,
+                members,
+                a,
+                v,
+                ca,
+                cv,
+            }
+        }
+
+        fn role(&mut self, admin: &DeviceSecrets, link: &str) {
+            let body = json!({"type": link, "user": self.v, "bundle": "role-volunteer"});
+            self.w.b.push(admin, head_of(&self.ca), body);
+            self.kr.load_hub(&self.w.input()).unwrap();
+        }
+
+        /// The volunteer's own device creates their user group (§5.6), or signs
+        /// its next epoch.
+        fn own_user_group(&mut self, vol: &DeviceSecrets, reason: &str) -> (Keyring, String) {
+            let mut kr = Keyring::new();
+            kr.load_hub(&self.w.input()).unwrap();
+            let target = GroupRef {
+                group: None,
+                kind: Some("user".into()),
+                subject: Some(self.v.clone()),
+            };
+            let link = kr
+                .rotate_group(vol, &self.v, &head_of(&self.cv), HUB, &target, reason, None)
+                .unwrap()
+                .link;
+            let group = link.body["group"].as_str().unwrap().to_string();
+            self.w.b.links.push(link);
+            kr.load_hub(&self.w.input()).unwrap();
+            self.kr.load_hub(&self.w.input()).unwrap();
+            (kr, group)
+        }
+
+        fn assignee(&self) -> Value {
+            server_call(
+                "threadAssignee",
+                json!({"chain": self.w.input(), "user": self.v}),
+            )
+            .unwrap()["status"]
+                .clone()
+        }
+    }
+
+    /// The other half of the removal gate (#2961 Model 3): the pending-grant job
+    /// hands every held epoch to every current member, so someone who joined
+    /// after the current epoch was made holds it, and their removal must make it
+    /// rotation pending like anyone else's.
+    #[test]
+    fn removing_a_member_who_joined_after_the_epoch_makes_it_rotation_pending() {
+        let (admin, vol) = (device(1), device(3));
+        let mut j = Joinable::new(&admin, &vol);
+        let (first, _) = j.kr.pending_grants(&admin, &j.a, HUB, &[]).unwrap();
+        assert!(
+            first.iter().all(|g| g.owner_user == j.a),
+            "vol is not in yet"
+        );
+
+        // Joins after epoch 1, and is granted it.
+        j.role(&admin, "role_grant");
+        assert!(j.kr.rotation_pending(HUB).unwrap().is_empty());
+        let (granted, _) =
+            j.kr.pending_grants(&admin, &j.a, HUB, &index(&first))
+                .unwrap();
+        assert_eq!(
+            granted
+                .iter()
+                .map(|g| (g.owner_user.clone(), g.group.clone(), g.epoch))
+                .collect::<Vec<_>>(),
+            [(j.v.clone(), j.members.clone(), 1)]
+        );
+        let mut kr_v = Keyring::new();
+        kr_v.load_hub(&j.w.input()).unwrap();
+        let (adopted, _) = kr_v.adopt_grants(&vol, HUB, &granted).unwrap();
+        assert_eq!(adopted, [(j.members.clone(), 1)]);
+
+        // Removed: the epoch they hold is rotation pending, and names them.
+        j.role(&admin, "role_revoke");
+        assert_eq!(
+            j.kr.rotation_pending(HUB).unwrap(),
+            [RotationPending {
+                group: j.members.clone(),
+                kind: "purpose".into(),
+                subject: "members".into(),
+                epoch: 1,
+                departed: vec![j.v.clone()],
+                first_members: vec![],
+            }]
+        );
+        let seal = |kr: &Keyring, id: &str| {
+            kr.seal_tier(&doc(id), Tier::Hub, b"after", &[purpose("members")], &[])
+        };
+        assert_eq!(seal(&j.kr, "t").unwrap_err().code(), "rotation_pending");
+
+        let link =
+            j.kr.rotate_group(
+                &admin,
+                &j.a,
+                &head_of(&j.ca),
+                HUB,
+                &by_id(&j.members),
+                "removal",
+                None,
+            )
+            .unwrap()
+            .link;
+        j.w.b.links.push(link);
+        j.kr.load_hub(&j.w.input()).unwrap();
+        assert!(j.kr.rotation_pending(HUB).unwrap().is_empty());
+        let (next, _) = j.kr.pending_grants(&admin, &j.a, HUB, &[]).unwrap();
+        assert!(next.iter().all(|g| g.owner_user == j.a));
+        let after = seal(&j.kr, "t").unwrap();
+        // Their device keeps what it held, follows the chain, and opens nothing new.
+        kr_v.load_hub(&j.w.input()).unwrap();
+        assert_eq!(kr_v.held_epochs(HUB), [(j.members.clone(), 1)]);
+        assert_eq!(
+            kr_v.open_tier(2, &doc("t"), Tier::Hub, &after.blob, &after.headers)
+                .unwrap_err()
+                .code(),
+            "no_held_epoch"
+        );
+    }
+
+    /// The pending state as the server computes it from the chain alone —
+    /// `pendingRotationGroups`, and `currentEpochs`' `pendingRotation` — next
+    /// to the admin client's keyring's own: they must agree, computed and
+    /// never communicated (#2961 ruling on empty groups, D13).
+    fn pending_everywhere(j: &Joinable) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mut client: Vec<String> =
+            j.kr.rotation_pending(HUB)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.group)
+                .collect();
+        client.sort();
+        let chain = json!({"chain": j.w.input()});
+        let strings = |v: &Value| -> Vec<String> {
+            let mut out: Vec<String> = serde_json::from_value(v.clone()).unwrap();
+            out.sort();
+            out
+        };
+        let server =
+            strings(&server_call("pendingRotationGroups", chain.clone()).unwrap()["groups"]);
+        let guard = strings(&server_call("currentEpochs", chain).unwrap()["pendingRotation"]);
+        (client, server, guard)
+    }
+
+    /// #2961 ruling on empty groups, end to end: a group created while nobody
+    /// holds its purpose's permission has a memberless epoch. Nothing is
+    /// sealed to it — a tier naming it seals to its other readers, on the
+    /// client and the server alike — and it is not pending. The chain then
+    /// gives it a member: it is rotation pending (computed by the server and
+    /// the client from the chain, with the same answer), and the admin's
+    /// rotation is what grants the joiner. The joiner then reads what is
+    /// sealed to the group.
+    #[test]
+    fn an_empty_group_gains_a_member_is_rotated_and_the_member_reads() {
+        let (admin, vol) = (device(1), device(3));
+        let mut j = Joinable::new(&admin, &vol);
+        // `admin` (the admin is in it) and `perm:calls:answer`, whose one
+        // permission only the volunteer bundle grants — and nobody holds it yet.
+        let create = |j: &mut Joinable, subject: &str| -> String {
+            let link =
+                j.kr.rotate_group(
+                    &admin,
+                    &j.a,
+                    &head_of(&j.ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None,
+                )
+                .unwrap()
+                .link;
+            let group = link.body["group"].as_str().unwrap().to_string();
+            j.w.b.links.push(link);
+            j.kr.load_hub(&j.w.input()).unwrap();
+            group
+        };
+        let admins = create(&mut j, "admin");
+        let empty = create(&mut j, "perm:calls:answer");
+        let ctx = j.kr.ctx(HUB).unwrap();
+        let g = ctx.group(&empty).unwrap();
+        assert!(g.members.is_empty());
+        assert!(ctx.verified.memberless(g));
+        assert!(!ctx.verified.memberless(ctx.group(&admins).unwrap()));
+        assert_eq!(
+            server_call("currentEpochs", json!({"chain": j.w.input()})).unwrap()["memberless"],
+            json!([empty])
+        );
+
+        // Memberless, nobody joined: not pending, and no header is sealed to it.
+        assert_eq!(pending_everywhere(&j), (vec![], vec![], vec![]));
+        let both = [by_id(&admins), by_id(&empty)];
+        let before =
+            j.kr.seal_tier(&doc("before"), Tier::Summary, b"before", &both, &[])
+                .unwrap();
+        assert_eq!(
+            before
+                .headers
+                .iter()
+                .map(|h| h.rid.clone())
+                .collect::<Vec<_>>(),
+            std::slice::from_ref(&admins),
+            "a tier naming a memberless group seals to its other groups only"
+        );
+        let only_empty = [by_id(&empty)];
+        assert_eq!(
+            j.kr.seal_tier(&doc("x"), Tier::Summary, b"x", &only_empty, &[])
+                .unwrap_err()
+                .code(),
+            "epoch_memberless"
+        );
+        assert_eq!(
+            j.kr.rewrap(
+                2,
+                &doc("before"),
+                Tier::Summary,
+                &before.headers[0],
+                &by_id(&empty)
+            )
+            .unwrap_err()
+            .code(),
+            "epoch_memberless",
+            "the crate refuses a header to a memberless epoch"
+        );
+        let server_seal = |groups: &[GroupRef]| {
+            server_step(
+                "sealFor",
+                json!({"chain": j.w.input(), "doc": doc("srv"), "tier": "summary", "plaintextHex": "00", "groups": groups}),
+            )
+        };
+        let sealed: SealedTier = serde_json::from_value(server_seal(&both).unwrap()).unwrap();
+        assert_eq!(
+            sealed
+                .headers
+                .iter()
+                .map(|h| h.rid.clone())
+                .collect::<Vec<_>>(),
+            std::slice::from_ref(&admins)
+        );
+        assert_eq!(
+            server_seal(&only_empty).unwrap_err().code(),
+            "epoch_memberless"
+        );
+
+        // The chain gives it a member: rotation pending, everywhere alike, with
+        // nobody departed and the joiner named.
+        j.role(&admin, "role_grant");
+        assert_eq!(
+            j.kr.rotation_pending(HUB).unwrap(),
+            [RotationPending {
+                group: empty.clone(),
+                kind: "purpose".into(),
+                subject: "perm:calls:answer".into(),
+                epoch: 1,
+                departed: vec![],
+                first_members: vec![j.v.clone()],
+            }]
+        );
+        assert_eq!(
+            pending_everywhere(&j),
+            (
+                vec![empty.clone()],
+                vec![empty.clone()],
+                vec![empty.clone()]
+            )
+        );
+        // A pending group is held to the one stall rule, whatever made it pending.
+        assert_eq!(
+            j.kr.seal_tier(&doc("t"), Tier::Summary, b"t", &both, &[])
+                .unwrap_err()
+                .code(),
+            "rotation_pending"
+        );
+
+        // The admin's rotation grants the joiner its epoch.
+        let rotation =
+            j.kr.rotate_group(
+                &admin,
+                &j.a,
+                &head_of(&j.ca),
+                HUB,
+                &by_id(&empty),
+                "removal",
+                None,
+            )
+            .unwrap();
+        assert!(rotation.unreachable.is_empty());
+        assert!(
+            rotation
+                .grants
+                .iter()
+                .any(|g| g.owner_user == j.v && g.epoch == 2),
+            "the rotation that follows is what grants the joiner"
+        );
+        j.w.b.links.push(rotation.link.clone());
+        j.kr.load_hub(&j.w.input()).unwrap();
+        assert_eq!(pending_everywhere(&j), (vec![], vec![], vec![]));
+        let ctx = j.kr.ctx(HUB).unwrap();
+        assert!(!ctx.verified.memberless(ctx.group(&empty).unwrap()));
+
+        // Sealed to both groups now; the joiner's device adopts its grant and reads.
+        let after =
+            j.kr.seal_tier(&doc("after"), Tier::Summary, b"after", &both, &[])
+                .unwrap();
+        assert_eq!(after.headers.len(), 2);
+        let mut kr_v = Keyring::new();
+        kr_v.load_hub(&j.w.input()).unwrap();
+        let (adopted, alerts) = kr_v.adopt_grants(&vol, HUB, &rotation.grants).unwrap();
+        assert!(alerts.is_empty());
+        assert_eq!(adopted, [(empty.clone(), 2)]);
+        assert_eq!(
+            kr_v.open_tier(2, &doc("after"), Tier::Summary, &after.blob, &after.headers)
+                .unwrap()
+                .as_slice(),
+            b"after"
+        );
+    }
+
+    /// A member who joins a memberless epoch and leaves before it is rotated
+    /// is a departure like any other: still pending, and named as departed.
+    #[test]
+    fn a_member_who_joins_and_leaves_a_memberless_epoch_leaves_it_pending() {
+        let (admin, vol) = (device(1), device(3));
+        let mut j = Joinable::new(&admin, &vol);
+        let link =
+            j.kr.rotate_group(
+                &admin,
+                &j.a,
+                &head_of(&j.ca),
+                HUB,
+                &purpose("perm:calls:answer"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        let empty = link.body["group"].as_str().unwrap().to_string();
+        j.w.b.links.push(link);
+        j.kr.load_hub(&j.w.input()).unwrap();
+        j.role(&admin, "role_grant");
+        j.role(&admin, "role_revoke");
+        // `members` is pending too: they joined and left it as well.
+        let pending = j.kr.rotation_pending(HUB).unwrap();
+        let p = pending.iter().find(|p| p.group == empty).unwrap();
+        assert_eq!(p.departed, [j.v.clone()]);
+        assert!(p.first_members.is_empty());
+        let mut both = vec![empty, j.members.clone()];
+        both.sort();
+        assert_eq!(pending_everywhere(&j), (both.clone(), both.clone(), both));
+    }
+
+    /// Escrow is a member of every group (#2961 Model 7), so replacing or
+    /// removing the key is a removal from each, user groups included.
+    #[test]
+    fn replacing_or_removing_the_escrow_key_is_a_removal_from_every_group() {
+        let admin = device(1);
+        let (escrow1, escrow2) = (device(8), device(9));
+        let a = pk(&admin);
+        let ca = user_chain(&admin);
+        let mut e = escrowed(&admin, &escrow1);
+        let own = GroupRef {
+            group: None,
+            kind: Some("user".into()),
+            subject: Some(a.clone()),
+        };
+        let link =
+            e.kr.rotate_group(&admin, &a, &head_of(&ca), HUB, &own, "create", None)
+                .unwrap()
+                .link;
+        let user_group = link.body["group"].as_str().unwrap().to_string();
+        e.w.b.links.push(link);
+        e.kr.load_hub(&e.w.input()).unwrap();
+        let (more, _) =
+            e.kr.pending_grants(&admin, &a, HUB, &index(&e.granted))
+                .unwrap();
+        e.granted.extend(more);
+        let groups = BTreeSet::from([e.members.clone(), e.admin_group.clone(), user_group]);
+        assert!(e.kr.rotation_pending(HUB).unwrap().is_empty());
+
+        // The old key's holder opens every grant addressed to it while it can.
+        let ctx = HubContext::verify(&e.w.input()).unwrap();
+        let old_secrets: Vec<Zeroizing<[u8; 32]>> = e
+            .granted
+            .iter()
+            .filter(|g| g.rkey_id == rkid(&escrow1))
+            .map(|g| grants::open_grant(&ctx, g, &escrow1.kem_seed).unwrap())
+            .collect();
+        assert_eq!(old_secrets.len(), 3);
+
+        let pending_now = |e: &Escrowed| -> BTreeMap<String, Vec<String>> {
+            e.kr.rotation_pending(HUB)
+                .unwrap()
+                .into_iter()
+                .map(|p| (p.group, p.departed))
+                .collect()
+        };
+        let escrow_left = |groups: &BTreeSet<String>| -> BTreeMap<String, Vec<String>> {
+            groups
+                .iter()
+                .map(|g| (g.clone(), vec![String::new()]))
+                .collect()
+        };
+        let rotate_all = |e: &mut Escrowed| {
+            for group in &groups {
+                let link =
+                    e.kr.rotate_group(
+                        &admin,
+                        &a,
+                        &head_of(&ca),
+                        HUB,
+                        &by_id(group),
+                        "removal",
+                        None,
+                    )
+                    .unwrap()
+                    .link;
+                e.w.b.links.push(link);
+                e.kr.load_hub(&e.w.input()).unwrap();
+            }
+        };
+        let refs: Vec<GroupRef> = groups.iter().map(|g| by_id(g)).collect();
+        let seal = |e: &Escrowed, id: &str| {
+            e.kr.seal_tier(&doc(id), Tier::Hub, id.as_bytes(), &refs, &[])
+        };
+        // Whether `secret` opens the header of `sealed` addressed to `rid`.
+        let opens = |id: &str, sealed: &SealedTier, secret: &[u8; 32]| {
+            sealed.headers.iter().any(|h| {
+                let reader = ReaderSecret {
+                    format: 2,
+                    sk: secret,
+                };
+                sealed::open_tier(2, &doc(id), Tier::Hub, &sealed.blob, h, &reader).is_ok()
+            })
+        };
+
+        // Replaced: every group is pending, and refuses a sensitive write.
+        e.w.b.push(&admin, head_of(&ca), escrow_set(&escrow2));
+        e.kr.load_hub(&e.w.input()).unwrap();
+        assert_eq!(pending_now(&e), escrow_left(&groups));
+        assert_eq!(seal(&e, "stale").unwrap_err().code(), "rotation_pending");
+        rotate_all(&mut e);
+        assert!(pending_now(&e).is_empty());
+        let (next, unreachable) =
+            e.kr.pending_grants(&admin, &a, HUB, &index(&e.granted))
+                .unwrap();
+        assert!(unreachable.iter().all(|u| u.reason == "escrow_rotated"));
+        let after = seal(&e, "after-replacement").unwrap();
+
+        // The old key: no grant of a new epoch, and nothing it held opens the write.
+        assert!(next.iter().all(|g| g.rkey_id != rkid(&escrow1)));
+        for secret in &old_secrets {
+            assert!(!opens("after-replacement", &after, secret));
+        }
+        // The new key: a grant of every new epoch, and it opens the write.
+        let ctx = HubContext::verify(&e.w.input()).unwrap();
+        let to_new: Vec<&Grant> = next
+            .iter()
+            .filter(|g| g.rkey_id == rkid(&escrow2))
+            .collect();
+        assert_eq!(
+            to_new
+                .iter()
+                .map(|g| g.group.clone())
+                .collect::<BTreeSet<_>>(),
+            groups
+        );
+        for g in &to_new {
+            assert!(grants::open_grant(&ctx, g, &escrow1.kem_seed).is_err());
+            let secret = grants::open_grant(&ctx, g, &escrow2.kem_seed).unwrap();
+            assert!(opens("after-replacement", &after, &secret));
+        }
+
+        // Removed outright: pending again, and the rotation names no escrow key.
+        e.w.b
+            .push(&admin, head_of(&ca), json!({"type": "escrow_set"}));
+        e.kr.load_hub(&e.w.input()).unwrap();
+        assert_eq!(pending_now(&e), escrow_left(&groups));
+        let second_secrets: Vec<Zeroizing<[u8; 32]>> = to_new
+            .iter()
+            .map(|g| grants::open_grant(&ctx, g, &escrow2.kem_seed).unwrap())
+            .collect();
+        rotate_all(&mut e);
+        assert!(pending_now(&e).is_empty());
+        let gone = seal(&e, "after-removal").unwrap();
+        for secret in &second_secrets {
+            assert!(!opens("after-removal", &gone, secret));
+        }
+    }
+
+    /// A user group's epochs are signed by its subject, who is the only one who
+    /// may grant them: while they are out of the hub nobody can rotate it, and
+    /// when they come back its grants are gone, so it is due a new epoch.
+    #[test]
+    fn a_departed_members_user_group_is_closed_until_they_return_and_rotate_it() {
+        let (admin, vol) = (device(1), device(3));
+        let mut j = Joinable::new(&admin, &vol);
+        assert_eq!(j.assignee(), "not_member");
+        j.role(&admin, "role_grant");
+        assert_eq!(j.assignee(), "no_user_group");
+        let (kr_v, group) = j.own_user_group(&vol, "create");
+        assert_eq!(j.assignee(), "ready");
+        let (own, _) = kr_v.pending_grants(&vol, &j.v, HUB, &[]).unwrap();
+        assert_eq!(own.len(), 1);
+
+        j.role(&admin, "role_revoke");
+        assert_eq!(j.assignee(), "not_member");
+        // Not listed: nobody can sign it. Still refused to a sensitive write.
+        assert!(j
+            .kr
+            .rotation_pending(HUB)
+            .unwrap()
+            .iter()
+            .all(|p| p.group != group));
+        assert_eq!(
+            j.kr.seal_tier(&doc("t"), Tier::Hub, b"x", &[by_id(&group)], &[])
+                .unwrap_err()
+                .code(),
+            "rotation_pending"
+        );
+        // A user group's subject is in it only while in the hub.
+        let ctx = HubContext::verify(&j.w.input()).unwrap();
+        assert_eq!(
+            grants::verify_grant(&ctx, &own[0]).unwrap_err().code(),
+            "grant_not_member"
+        );
+
+        // Back: the epoch from before they left is due a new one, theirs to sign.
+        j.role(&admin, "role_grant");
+        assert_eq!(j.assignee(), "awaiting_epoch");
+        let due: Vec<RotationPending> =
+            j.kr.rotation_pending(HUB)
+                .unwrap()
+                .into_iter()
+                .filter(|p| p.group == group)
+                .collect();
+        assert_eq!(due.len(), 1);
+        assert_eq!(
+            (due[0].kind.as_str(), &due[0].departed),
+            ("user", &vec![j.v.clone()])
+        );
+        j.own_user_group(&vol, "removal");
+        assert_eq!(j.assignee(), "ready");
+        assert!(j
+            .kr
+            .rotation_pending(HUB)
+            .unwrap()
+            .iter()
+            .all(|p| p.group != group));
+    }
+}

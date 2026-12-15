@@ -2903,6 +2903,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Recuperación",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4960,5 +4961,28 @@
       "not-a-simulated-call": "Esa no es una llamada simulada.",
       "unknown-hub": "Este hub no existe."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Se rechazó una clave para este hub ({{count}})",
+      "grantRefusedBody": "Este dispositivo no aceptó una clave que recibió porque no superó una comprobación ({{codes}}). Un administrador debería revisarlo: el servidor puede haber ofrecido una clave que el registro del hub no firma."
+    },
+    "waiting": {
+      "title": "Esperando a que un administrador termine la configuración",
+      "body": "El dispositivo de un administrador aún no ha dado a este dispositivo las claves de este hub. Hasta entonces, no puedes leer lo que está cifrado aquí."
+    },
+    "admin": {
+      "unreachable": "Miembros esperando a que un administrador termine la configuración: {{count}}. Deben iniciar sesión en un dispositivo compatible con el cifrado actual.",
+      "escrowRotated": "Versiones de clave que la clave de custodia actual no cubre: {{count}}. Se crearon con una clave de custodia que después se cambió o se eliminó.",
+      "refused": "Claves que no se pudieron compartir: {{count}} ({{codes}}). Las demás se compartieron.",
+      "rotationPending": "Rotación de claves pendiente para {{count}} grupo(s): alguien que se fue, o una clave de custodia reemplazada, aún puede leerlos hasta que se roten las claves.",
+      "grantsPending": "Las nuevas claves de {{count}} grupo(s) aún no se han compartido: este dispositivo las guarda de forma segura y vuelve a intentar entregarlas.",
+      "erasureRevoked": "Este dispositivo dio de baja a {{count}} miembro(s) porque el servidor informó que fueron borrados o desactivados: {{members}}. Si alguno no lo fue, vuelve a darle acceso.",
+      "rewrapPending": "Reenvoltura pendiente para {{count}} elemento(s): pasarán a las claves actuales la próxima vez que se ejecute el dispositivo de un administrador.",
+      "rekeying": "Cambiando las claves tras quitar a {{count}} miembro(s): el envío a los grupos que podían leer está en pausa hasta que termine.",
+      "rekeyFailedTitle": "El cambio de claves tras una baja no terminó ({{count}})",
+      "rekeyFailedBody": "Al quitar a {{member}}: {{error}}. No se envía nada nuevo a los grupos que podía leer hasta que se roten las claves; este dispositivo lo reintenta automáticamente."
+    },
+    "rekeyingRefusal": "Este hub está cambiando sus claves tras quitar a un miembro. No se envió nada: inténtalo de nuevo en un momento."
   }
 }

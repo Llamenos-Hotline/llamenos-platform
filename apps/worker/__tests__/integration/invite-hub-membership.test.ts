@@ -32,6 +32,7 @@ import * as schema from '../../db/schema'
 import { createSettingsDomain, type SettingsDomainServices } from '../../services/settings-domain'
 import { IdentityService } from '../../services/identity'
 import { HubChainService } from '../../services/hub-chain'
+import { GroupKeysService } from '../../services/group-keys'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { storedInvite } from '../helpers/signed-invite'
 
@@ -88,7 +89,7 @@ async function invite(hubId: string, roleIds: string[]): Promise<string> {
 
 /** The hubs `pubkey` waits in, with the bundles their invites chose. */
 async function pendingOf(pubkey: string): Promise<Array<{ hubId: string; bundles: string[] }>> {
-  return (await new HubChainService(db).pendingHubsOf(pubkey)).map(p => ({ hubId: p.hubId, bundles: p.bundles }))
+  return (await new HubChainService(db, new GroupKeysService(db)).pendingHubsOf(pubkey)).map(p => ({ hubId: p.hubId, bundles: p.bundles }))
 }
 
 /** The hub member list the operator sees — GET /api/hubs/:hubId/users. */

@@ -146,8 +146,12 @@ export type TestToolsWorld = {
   volunteer?: { pubkey: string; deviceKey: string }
   /** The call or conversation a Test tools result named, once the scenario has read it from the page. */
   ref?: string
-  /** Set once the scenario has put the worker's hub on the mock provider; the fixture takes it off. */
-  mockProviderEnabled?: boolean
+  /**
+   * The shared hub this scenario put on the mock provider. The fixture takes the mock off
+   * it at teardown: the worker hub outlives the scenario, and a later scenario on it
+   * (telephony-provider.feature's env fallback) needs a hub with no provider.
+   */
+  mockTelephonyHub?: string
 }
 
 /** Multi-hub scenarios (hub-steps.ts, multi-hub-call-steps.ts). */
@@ -414,12 +418,10 @@ export const test = base.extend<
   hubsWorld: async ({}, use) => {
     await use({})
   },
-  testToolsWorld: async ({ backendRequest, workerHub }, use) => {
+  testToolsWorld: async ({ backendRequest }, use) => {
     const world: TestToolsWorld = {}
     await use(world)
-    // The worker's hub outlives the scenario. A mock provider left on it is a configured
-    // provider to every later scenario, e.g. "no provider configured" in telephony-provider.feature.
-    if (world.mockProviderEnabled) await disableMockTelephonyViaApi(backendRequest, workerHub)
+    if (world.mockTelephonyHub) await disableMockTelephonyViaApi(backendRequest, world.mockTelephonyHub)
   },
   shiftsWorld: async ({}, use) => {
     await use({})

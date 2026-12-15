@@ -5,10 +5,11 @@ import conversationsRoute from '@worker/routes/conversations'
 import * as wsEvents from '@worker/lib/ws-events'
 import * as serviceFactories from '@worker/lib/service-factories'
 import * as metrics from '@worker/routes/metrics'
-import { ServiceError } from '@worker/services/service-error'
 import type { conversations as conversationsTable, messages as messagesTable } from '@worker/db/schema'
 import { conversationListResponseSchema, messageListResponseSchema } from '@protocol/schemas/conversations'
 import { CRYPTO_FORMAT_CURRENT } from '@protocol/crypto-format'
+import { V2RejectedError } from '../../../services/group-keys'
+import { serviceErrorHandler } from '../../helpers/service-error-handler'
 
 /**
  * A conversation row as the service returns it: the database's shape, with
@@ -34,6 +35,14 @@ function convRow(over: Partial<typeof conversationsTable.$inferSelect> = {}): ty
   }
 }
 
+/** A client message id, and its `message` tier as a client seals it to the thread's generation 2 (shape only: the route never opens it). */
+const MSG_ID = '6f1f3c2e-8c1d-4b9e-9a51-0e8d3c3b2a10'
+const SEALED = {
+  tier: 6,
+  blob: '0002' + 'ab'.repeat(12 + 512 + 16),
+  headers: [{ tier: 6, rk: 2, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }],
+}
+
 /** A message row as the service returns it (see `convRow`). */
 function msgRow(over: Partial<typeof messagesTable.$inferSelect> = {}): typeof messagesTable.$inferSelect {
   return {
@@ -44,6 +53,7 @@ function msgRow(over: Partial<typeof messagesTable.$inferSelect> = {}): typeof m
     externalId: null,
     encryptedContent: 'cafe',
     readerEnvelopes: [],
+    headers: [],
     hasAttachments: false,
     attachmentIds: [],
     status: 'sent',
@@ -110,6 +120,7 @@ function createTestApp(opts: {
       getAllVolunteerLoads: vi.fn().mockResolvedValue({ [pubkey]: 3 }),
       listMessages: vi.fn().mockResolvedValue({ messages: [], total: 0 }),
       addMessage: vi.fn().mockResolvedValue(msgRow({ id: 'msg-1' })),
+      checkMessageContent: vi.fn().mockResolvedValue(undefined),
       update: vi.fn().mockResolvedValue(convRow({ id: 'conv-1', status: 'closed' })),
       claim: vi.fn().mockResolvedValue(convRow({ id: 'conv-1', assignedTo: pubkey, status: 'active' })),
       getContactIdentifier: vi.fn().mockResolvedValue('+15551234567'),
@@ -149,12 +160,7 @@ function createTestApp(opts: {
   conversationsMock.getByIdForHub ??= (id: string) => conversationsMock.getById(id)
 
   const app = new Hono<AppEnv>()
-  // Same mapping as the app's global handler: a ServiceError carries its own status.
-  app.onError((err, c) => (
-    err instanceof ServiceError
-      ? c.json({ error: err.message }, err.status as 400 | 403 | 404 | 422)
-      : c.json({ error: 'Internal server error' }, 500)
-  ))
+  app.onError(serviceErrorHandler)
 
   app.use('*', async (c, next) => {
     c.set('pubkey', pubkey)
@@ -485,8 +491,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
         }),
       })
       expect(res.status).toBe(201)
@@ -504,8 +510,8 @@ describe('conversations route', () => {
     // adapter is resolved and before anything is written.
     describe.each(['sms', 'whatsapp', 'signal', 'rcs'])('external channel %s without plaintextForSending (#2500)', (channelType) => {
       const sealedOnly = {
-        encryptedContent: 'encrypted123',
-        readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+        id: MSG_ID,
+        sealed: SEALED,
       }
 
       function setup() {
@@ -594,8 +600,8 @@ describe('conversations route', () => {
         }))
         const stored = addSpy.mock.calls[0][0]
         expect(stored).toEqual(expect.objectContaining({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: sealedOnly.readerEnvelopes,
+          id: MSG_ID,
+          content: { format: 2, sealed: SEALED },
           status: 'sent',
         }))
         // The plaintext is for the carrier only: it is never on the stored record.
@@ -603,39 +609,62 @@ describe('conversations route', () => {
       })
     })
 
-    it('refuses (422) a client-sealed message whose envelopes name no admin key', async () => {
+    it('refuses a client seal the thread\'s reader rule refuses, before anything is sent or stored (#2961)', async () => {
       const addSpy = vi.fn().mockResolvedValue(msgRow({ id: 'msg-new' }))
+      const identifierSpy = vi.fn().mockResolvedValue('+15551234567')
+      const checkSpy = vi.fn().mockRejectedValue(new V2RejectedError('thread_stale', 'The thread has no fresh generation'))
       const app = createTestApp({
         permissions: ['conversations:read-assigned'],
-        services: { conversations: { addMessage: addSpy } },
+        services: { conversations: { addMessage: addSpy, checkMessageContent: checkSpy, getContactIdentifier: identifierSpy } },
       })
 
       const res = await app.request('/conv-1/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'c'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
-          plaintextForSending: 'Hello',
-        }),
+        body: JSON.stringify({ id: MSG_ID, sealed: SEALED, plaintextForSending: 'Hello' }),
       })
-      expect(res.status).toBe(422)
+      expect(res.status).toBe(400)
+      // The client branches on the code: stale means mint the next generation and retry.
+      expect(await res.json()).toEqual({ error: 'The thread has no fresh generation', code: 'thread_stale' })
+      expect(checkSpy).toHaveBeenCalledWith('conv-1', MSG_ID, { format: 2, sealed: SEALED })
+      expect(identifierSpy).not.toHaveBeenCalled()
       expect(addSpy).not.toHaveBeenCalled()
     })
 
-    it('refuses (422) a client-sealed message with no envelopes on an external channel', async () => {
-      const addSpy = vi.fn().mockResolvedValue(msgRow({ id: 'msg-new' }))
-      const app = createTestApp({
-        permissions: ['conversations:read-assigned'],
-        services: { conversations: { addMessage: addSpy } },
-      })
+    it('names the reader rule that refused a thread-key generation (#2961)', async () => {
+      const generation = {
+        record: { thread: 'conv-1', gen: 2, format: 2, pk: '33'.repeat(1216), signer: '44'.repeat(32), signerUser: '55'.repeat(32), head: { seq: 3, hash: '77'.repeat(32) }, signerUserHead: { seq: 1, hash: '88'.repeat(32) }, sig: '66'.repeat(64) },
+        sealed: { ...SEALED, tier: 5, headers: [{ ...SEALED.headers[0], tier: 5, rk: 1, epoch: 1 }] },
+      }
+      const putSpy = vi.fn().mockRejectedValue(new V2RejectedError('reader_not_declared', 'A reader outside the declared set'))
+      const app = createTestApp({ services: { conversations: { putThreadGeneration: putSpy } } })
 
-      const res = await app.request('/conv-1/messages', {
+      const res = await app.request('/conv-1/thread-keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ encryptedContent: 'encrypted123', readerEnvelopes: [], plaintextForSending: 'Hello' }),
+        body: JSON.stringify({ generation }),
       })
-      expect(res.status).toBe(422)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'A reader outside the declared set', code: 'reader_not_declared' })
+      expect(putSpy).toHaveBeenCalledWith('conv-1', expect.any(String), generation)
+      expect(wsEvents.publishEvent).not.toHaveBeenCalled()
+    })
+
+    it('refuses a web-channel message the client did not seal, and a client seal that names no id', async () => {
+      const addSpy = vi.fn().mockResolvedValue(msgRow({ id: 'msg-new' }))
+      const getSpy = vi.fn().mockResolvedValue(convRow({ id: 'conv-1', assignedTo: 'test-pubkey-' + '0'.repeat(50), status: 'active', channelType: 'web' }))
+      const app = createTestApp({
+        permissions: ['conversations:read-assigned'],
+        services: { conversations: { getById: getSpy, addMessage: addSpy } },
+      })
+      const send = (body: unknown) => app.request('/conv-1/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+      const unsealed = await send({ plaintextForSending: 'Hello' })
+      expect(unsealed.status).toBe(400)
+      expect((await unsealed.json()).code).toBe('sealed_required')
+      const noId = await send({ sealed: SEALED })
+      expect(noId.status).toBe(400)
+      expect((await noId.json()).code).toBe('id_required')
       expect(addSpy).not.toHaveBeenCalled()
     })
 
@@ -656,8 +685,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
         }),
       })
       expect(res.status).toBe(201)
@@ -678,8 +707,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
         }),
       })
       expect(res.status).toBe(403)
@@ -702,8 +731,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
         }),
       })
 
@@ -732,8 +761,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
           plaintextForSending: 'Hello',
         }),
       })
@@ -741,6 +770,64 @@ describe('conversations route', () => {
       expect(res.status).toBe(201)
       expect(sendSpy).toHaveBeenCalled()
       expect(addSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'sent', externalId: 'ext-123' }))
+    })
+
+    // #3247 review: `checkMessageContent` runs before the send without the row
+    // lock, so a claim, transfer or rotation can stale the client's seal between
+    // the carrier send and `addMessage`'s re-check. The reply has reached the
+    // contact by then: it is stored under the server's seal of the plaintext the
+    // carrier was handed, never refused after the fact.
+    it('stores a carrier reply whose client seal went stale after the send, under the server seal', async () => {
+      const getSpy = vi.fn().mockResolvedValue(convRow({
+        id: 'conv-1',
+        assignedTo: 'test-pubkey-' + '0'.repeat(50),
+        status: 'active',
+        channelType: 'sms',
+      }))
+      const addSpy = vi.fn()
+        .mockRejectedValueOnce(new V2RejectedError('thread_stale', 'The thread has no fresh generation'))
+        .mockResolvedValueOnce(msgRow({ id: MSG_ID }))
+      const sendSpy = vi.fn().mockResolvedValue({ success: true, externalId: 'ext-123' })
+      vi.spyOn(serviceFactories, 'getMessagingAdapterFromService').mockImplementation(vi.fn().mockResolvedValue({ sendMessage: sendSpy }))
+      const counter = vi.spyOn(metrics, 'incCounter')
+      const app = createTestApp({
+        permissions: ['conversations:read-assigned'],
+        services: { conversations: { getById: getSpy, addMessage: addSpy, getContactIdentifier: vi.fn().mockResolvedValue('+15551234567') } },
+      })
+
+      const res = await app.request('/conv-1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: MSG_ID, sealed: SEALED, plaintextForSending: 'Hello' }),
+      })
+
+      expect(res.status).toBe(201)
+      expect(sendSpy).toHaveBeenCalledTimes(1)
+      expect(addSpy).toHaveBeenCalledTimes(2)
+      expect(addSpy.mock.calls[0][0]).toEqual(expect.objectContaining({ id: MSG_ID, content: { format: 2, sealed: SEALED } }))
+      expect(addSpy.mock.calls[1][0]).toEqual(expect.objectContaining({
+        id: MSG_ID, status: 'sent', externalId: 'ext-123', content: { format: 2, plaintext: 'Hello' },
+      }))
+      expect(counter).toHaveBeenCalledWith('llamenos_outbound_reply_server_sealed_total', { reason: 'thread_stale', channel: 'sms' })
+    })
+
+    it('a web reply refused at storage stays refused: nothing was transmitted', async () => {
+      const getSpy = vi.fn().mockResolvedValue(convRow({ id: 'conv-1', assignedTo: 'test-pubkey-' + '0'.repeat(50), status: 'active', channelType: 'web' }))
+      const addSpy = vi.fn().mockRejectedValue(new V2RejectedError('thread_stale', 'The thread has no fresh generation'))
+      const app = createTestApp({
+        permissions: ['conversations:read-assigned'],
+        services: { conversations: { getById: getSpy, addMessage: addSpy } },
+      })
+
+      const res = await app.request('/conv-1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: MSG_ID, sealed: SEALED }),
+      })
+
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'The thread has no fresh generation', code: 'thread_stale' })
+      expect(addSpy).toHaveBeenCalledTimes(1)
     })
 
     it('marks failed when messaging adapter returns failure', async () => {
@@ -765,8 +852,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
           plaintextForSending: 'Hello',
         }),
       })
@@ -799,8 +886,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
           plaintextForSending: 'Hello',
         }),
       })
@@ -836,8 +923,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
           plaintextForSending: 'Hello',
         }),
       })
@@ -873,8 +960,8 @@ describe('conversations route', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encryptedContent: 'encrypted123',
-          readerEnvelopes: [{ pubkey: 'a'.repeat(64), enc: 'b'.repeat(64), ct: '0518fddb73609f104cb170a60e462ee7a018b631a0f552e4a2e3a70730f645e7c3e25145e03eb95aedbe9375452a6894' }],
+          id: MSG_ID,
+          sealed: SEALED,
           plaintextForSending: 'Hello',
           externalId: '1700000000000',
         }),

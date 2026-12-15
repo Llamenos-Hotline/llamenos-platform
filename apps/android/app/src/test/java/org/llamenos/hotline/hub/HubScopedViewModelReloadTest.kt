@@ -34,6 +34,7 @@ import org.llamenos.hotline.ui.calls.CallHistoryViewModel
 import org.llamenos.hotline.ui.cases.CaseManagementViewModel
 import org.llamenos.hotline.ui.contacts.ContactsViewModel
 import org.llamenos.hotline.ui.conversations.ConversationsViewModel
+import org.llamenos.hotline.ui.conversations.FakeThreadKeys
 import org.llamenos.hotline.api.AnalyticsRepository
 import org.llamenos.hotline.ui.dashboard.DashboardViewModel
 import org.llamenos.hotline.ui.events.EventsViewModel
@@ -269,10 +270,9 @@ class HubScopedViewModelReloadTest {
             val (activeHubState, hubFlow) = mockActiveHubState()
             val vm = ConversationsViewModel(
                 makeApiService(activeHubState),
-                mockk<CryptoService>(relaxed = true),
                 mockWebSocketService(),
-                mockk<SessionState>(relaxed = true),
                 activeHubState,
+                FakeThreadKeys(),
             )
             val getCount = countEmissionsInBackground(vm.uiState)
             assertTwoHubChangesProduceTwoLoadCycles(hubFlow, getCount, "ConversationsViewModel")

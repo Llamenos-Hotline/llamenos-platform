@@ -15,7 +15,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { files } from './conversations'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // case_records
@@ -69,7 +69,7 @@ export const caseRecords = pgTable(
       .notNull()
       .defaultNow(),
     closedAt: timestamp('closed_at', { withTimezone: true }),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('case_records', table.cryptoFormat),
@@ -121,7 +121,7 @@ export const events = pgTable(
       .notNull()
       .defaultNow(),
     deprecatedAt: timestamp('deprecated_at', { withTimezone: true }),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('events', table.cryptoFormat),
@@ -197,7 +197,7 @@ export const reportCases = pgTable(
     linkedBy: text('linked_by').notNull(),
     encryptedNotes: text('encrypted_notes'),
     notesEnvelopes: jsonb('notes_envelopes'),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [cryptoFormatCheck('report_cases', table.cryptoFormat), primaryKey({ columns: [table.reportId, table.caseId] })],
 )
@@ -222,7 +222,7 @@ export const caseInteractions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('case_interactions', table.cryptoFormat),
@@ -271,7 +271,7 @@ export const evidence = pgTable(
       .defaultNow(),
     uploadedBy: text('uploaded_by').notNull(),
     custodyEntryCount: integer('custody_entry_count').notNull().default(0),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [cryptoFormatCheck('evidence', table.cryptoFormat), index('evidence_case_id_idx').on(table.caseId)],
 )

@@ -1,5 +1,5 @@
 import { pgTable, text, timestamp, primaryKey, index, unique } from 'drizzle-orm/pg-core'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 import { hubs } from './settings'
 
 export const ringGroups = pgTable('ring_groups', {
@@ -7,7 +7,7 @@ export const ringGroups = pgTable('ring_groups', {
   hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
   encryptedName: text('encrypted_name').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [
   cryptoFormatCheck('ring_groups', table.cryptoFormat),
   index('ring_groups_hub_idx').on(table.hubId),

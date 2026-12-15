@@ -22,6 +22,21 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
 import { join, resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { getSchemaRegistry } from './schema-registry'
+import {
+  ADMINS_GROUP,
+  CARRIERLESS_CHANNELS,
+  HUB_VALUE_SCHEMA_VERSION,
+  HUB_VALUE_TYPE,
+  MEMBERS_GROUP,
+  MESSAGE_DOC_TYPE,
+  MESSAGE_SCHEMA_VERSION,
+  SCHEDULED_ROTATION,
+  SEALED_TIER_NUMBER,
+  THREAD_CHANNELS,
+  respondersGroup,
+  threadReadersFor,
+} from '../schemas/sealed'
+import { CRYPTO_FORMAT_V2 } from '../crypto-format'
 
 const CHECK_MODE = process.argv.includes('--check')
 
@@ -190,7 +205,9 @@ const REFERENCED_BY_NAME = new Set([
   // #2999 — `serverEventKeys` items would otherwise be named `ServerEventKey`,
   // which is the crate's UniFFI record of the same shape: a Swift-module collision.
   'RelayEventKey',
-  // #2046 — assignee re-wrap: `messages` / `envelopes` items
+  // #2046 — the report assignee re-wrap: `messages` / `envelopes` / `recipients`
+  // items. Inline, the `messages` item took the name `Message` and renamed the
+  // real conversation `Message` under the mobile clients.
   'AssigneeEnvelopeGap',
   'AssigneeRecipient',
   'AssigneeEnvelopeEntry',
@@ -215,6 +232,15 @@ const REFERENCED_BY_NAME = new Set([
   // or adding a schema renamed it out from under the Android/iOS call screens. It is named
   // `CallRecordStatus` — its own schema's name — whatever holds it.
   'CallRecordStatus',
+  // #2961 — format-2 sealed values sit inline on tags, teams, hub roles, thread
+  // generations and notes exports. Deduplicated, they took names from whichever
+  // parent sorted first (`SharedSealed`, `SharedCreateHubRoleSealed`), so adding a
+  // ported type renamed them out from under the mobile clients. Each is named by
+  // its own schema.
+  'SealedHeader',
+  'SealedTier',
+  'HubTier',
+  'StoredSealedTier',
   // #2780 — `roleListResponseSchema.roles` holds exactly `roleResponseSchema`. It used to
   // differ (no `hubId`), so quicktype named the list item `RoleListResponseRole` and iOS
   // imported that. Once hub roles gained `hubId` the two became identical and the item was
@@ -224,18 +250,6 @@ const REFERENCED_BY_NAME = new Set([
   // identical `CallHistoryAccess`, and a bare `Access` is a Swift-module collision waiting.
   'CallHistoryAccess',
   'CallHistoryAccessScope',
-  // Hub key rotation (PROTOCOL.md §2.7) — `sealed` / `resealed` hold `tags`, `teams` and
-  // `roles` arrays, and an inline `tags` item beside the tag list's renamed iOS's `Tag` to
-  // `TagListResponseTag`. Each item is referenced by its own schema's name instead.
-  'HubSealedTag',
-  'HubSealedTeam',
-  'HubSealedRole',
-  'HubSealedValues',
-  'HubResealedTag',
-  'HubResealedTeam',
-  'HubResealedRole',
-  'HubResealedValues',
-  'HubKeyRotationStatement',
   // #2777 / #2778 — the sealed availability reason and override note are one shape.
   // Deduplicated, it was named after whichever property sorted first
   // (`SharedEncryptedReason`, even on the override's `encryptedNote`). It is
@@ -819,6 +833,169 @@ function generateKotlinCryptoLabels(labels: Record<string, string>): string {
     lines.push(`    const val ${name} = "${value}"`)
   }
   lines.push('}', '')
+  return lines.join('\n')
+}
+
+/**
+ * The format-2 document and group constants every host needs (`schemas/sealed.ts`),
+ * so no mobile client restates them by hand (#2961 invariant 9). The thread-reader
+ * rule is generated too (`threadReaders`), from these values, after
+ * {@link checkThreadReaderRule} proves it is `threadReadersFor` for every channel.
+ */
+interface SealedConstantSet {
+  strings: Array<[name: string, value: string]>
+  ints: Array<[name: string, value: number]>
+  lists: Array<[name: string, values: readonly string[]]>
+  /** Tier number to tier name: what a header carries to what an op takes. */
+  tiers: Array<[number: number, name: string]>
+  respondersPrefix: string
+}
+
+/**
+ * The generated `threadReaders` is `threadReadersFor` read as two branches: the
+ * assignee's own user group then `admins` once a thread is assigned, the channel's
+ * responders then `admins` while it waits. Refuse to generate if the TypeScript rule
+ * says anything else, for any channel: a host would otherwise seal to a set only the
+ * server refuses (#3247 review).
+ */
+function checkThreadReaderRule(): void {
+  const assignee = 'ab'.repeat(32)
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  for (const channel of THREAD_CHANNELS) {
+    const assigned = [{ kind: 'user', subject: assignee }, ADMINS_GROUP]
+    const waiting = [respondersGroup(channel), ADMINS_GROUP]
+    for (const [who, want] of [[assignee, assigned], [null, waiting], [undefined, waiting], ['', waiting]] as const) {
+      if (!same(threadReadersFor(channel, who), want)) {
+        throw new Error(`threadReadersFor(${channel}, ${JSON.stringify(who)}) no longer matches the generated threadReaders: update the generator`)
+      }
+    }
+  }
+}
+
+function sealedConstantSet(): SealedConstantSet {
+  checkThreadReaderRule()
+  const respondersPrefix = respondersGroup('').subject
+  // A responders subject is the prefix followed by the channel, nothing else.
+  for (const channel of THREAD_CHANNELS) {
+    if (respondersGroup(channel).subject !== respondersPrefix + channel) {
+      throw new Error(`respondersGroup(${channel}) is not the prefix followed by the channel`)
+    }
+  }
+  const tierName = (name: string) => `TIER_${name.replace(/-/g, '_').toUpperCase()}`
+  return {
+    strings: [
+      ['PURPOSE_KIND', ADMINS_GROUP.kind],
+      ['USER_KIND', 'user'],
+      ['ADMINS_SUBJECT', ADMINS_GROUP.subject],
+      ['MEMBERS_SUBJECT', MEMBERS_GROUP.subject],
+      ['RESPONDERS_SUBJECT_PREFIX', respondersPrefix],
+      ['MESSAGE_DOC_TYPE', MESSAGE_DOC_TYPE],
+      ['HUB_VALUE_TYPE_TAG', HUB_VALUE_TYPE.tag],
+      ['HUB_VALUE_TYPE_TEAM', HUB_VALUE_TYPE.team],
+      ['HUB_VALUE_TYPE_ROLE', HUB_VALUE_TYPE.role],
+      ...Object.keys(SEALED_TIER_NUMBER).map((name): [string, string] => [`${tierName(name)}_NAME`, name]),
+    ],
+    ints: [
+      ['CRYPTO_FORMAT_V2', CRYPTO_FORMAT_V2],
+      ['MESSAGE_SCHEMA_VERSION', MESSAGE_SCHEMA_VERSION],
+      ['HUB_VALUE_SCHEMA_VERSION', HUB_VALUE_SCHEMA_VERSION],
+      ['SCHEDULED_ROTATION_PERIOD_DAYS', SCHEDULED_ROTATION.periodDays],
+      ...Object.entries(SEALED_TIER_NUMBER).map(([name, n]): [string, number] => [tierName(name), n]),
+    ],
+    lists: [
+      ['THREAD_CHANNELS', THREAD_CHANNELS],
+      ['CARRIERLESS_CHANNELS', CARRIERLESS_CHANNELS],
+      ['SCHEDULED_ROTATION_SUBJECTS', SCHEDULED_ROTATION.subjects],
+    ],
+    tiers: Object.entries(SEALED_TIER_NUMBER).map(([name, n]): [number, string] => [n, name]),
+    respondersPrefix,
+  }
+}
+
+const SEALED_CONSTANTS_DOC = [
+  'Format-2 document and group constants (packages/protocol/schemas/sealed.ts).',
+  'Generated so no host restates them: a drift would fail closed, but only at the server.',
+]
+
+/** UPPER_SNAKE to lowerCamel, for Swift. */
+function lowerCamel(name: string): string {
+  return name.toLowerCase().replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase())
+}
+
+function generateKotlinSealedConstants(set: SealedConstantSet): string {
+  const lines = [
+    '// Auto-generated by packages/protocol/tools/codegen.ts',
+    '// Do not edit manually.',
+    '',
+    'package org.llamenos.protocol',
+    '',
+    '/**',
+    ...SEALED_CONSTANTS_DOC.map(l => ` * ${l}`),
+    ' */',
+    'object SealedConstants {',
+  ]
+  for (const [name, value] of set.strings) lines.push(`    const val ${name} = "${value}"`)
+  for (const [name, value] of set.ints) lines.push(`    const val ${name} = ${value}`)
+  for (const [name, values] of set.lists) {
+    lines.push(`    val ${name}: List<String> = listOf(${values.map(v => `"${v}"`).join(', ')})`)
+  }
+  lines.push(`    val TIER_NAMES: Map<Int, String> = mapOf(${set.tiers.map(([n, name]) => `${n} to "${name}"`).join(', ')})`)
+  lines.push(
+    '',
+    '    /** The subject of [channel]\'s responders group (`respondersGroup`). */',
+    '    fun respondersSubject(channel: String): String = RESPONDERS_SUBJECT_PREFIX + channel',
+    '',
+    '    /** Whether a carrier transmits [channel]\'s messages in clear (`carrierTransmits`, #3247). */',
+    '    fun carrierTransmits(channel: String): Boolean = channel !in CARRIERLESS_CHANNELS',
+    '',
+    '    /**',
+    '     * Who a conversation\'s thread key is sealed to (`threadReadersFor`, wire §2.7), as',
+    '     * `(kind, subject)` pairs: the assignee\'s own user group and `admins` once the thread',
+    '     * is assigned, the channel\'s responders and `admins` while it waits.',
+    '     */',
+    '    fun threadReaders(channel: String, assignedTo: String?): List<Pair<String, String>> =',
+    '        if (!assignedTo.isNullOrEmpty()) listOf(USER_KIND to assignedTo, PURPOSE_KIND to ADMINS_SUBJECT)',
+    '        else listOf(PURPOSE_KIND to respondersSubject(channel), PURPOSE_KIND to ADMINS_SUBJECT)',
+    '}',
+    '',
+  )
+  return lines.join('\n')
+}
+
+function generateSwiftSealedConstants(set: SealedConstantSet): string {
+  const lines = [
+    '// Auto-generated by packages/protocol/tools/codegen.ts',
+    '// Do not edit manually.',
+    '',
+    'import Foundation',
+    '',
+    ...SEALED_CONSTANTS_DOC.map(l => `/// ${l}`),
+    'enum SealedConstants {',
+  ]
+  for (const [name, value] of set.strings) lines.push(`    static let ${lowerCamel(name)} = "${value}"`)
+  for (const [name, value] of set.ints) lines.push(`    static let ${lowerCamel(name)} = ${value}`)
+  for (const [name, values] of set.lists) {
+    lines.push(`    static let ${lowerCamel(name)}: [String] = [${values.map(v => `"${v}"`).join(', ')}]`)
+  }
+  lines.push(`    static let tierNames: [Int: String] = [${set.tiers.map(([n, name]) => `${n}: "${name}"`).join(', ')}]`)
+  lines.push(
+    '',
+    '    /// The subject of `channel`\'s responders group (`respondersGroup`).',
+    '    static func respondersSubject(_ channel: String) -> String { respondersSubjectPrefix + channel }',
+    '',
+    '    /// Whether a carrier transmits `channel`\'s messages in clear (`carrierTransmits`, #3247).',
+    '    static func carrierTransmits(_ channel: String) -> Bool { !carrierlessChannels.contains(channel) }',
+    '',
+    '    /// Who a conversation\'s thread key is sealed to (`threadReadersFor`, wire §2.7): the',
+    '    /// assignee\'s own user group and `admins` once the thread is assigned, the channel\'s',
+    '    /// responders and `admins` while it waits.',
+    '    static func threadReaders(_ channel: String, assignedTo: String?) -> [(kind: String, subject: String)] {',
+    '        if let assignee = assignedTo, !assignee.isEmpty { return [(userKind, assignee), (purposeKind, adminsSubject)] }',
+    '        return [(purposeKind, respondersSubject(channel)), (purposeKind, adminsSubject)]',
+    '    }',
+    '}',
+    '',
+  )
   return lines.join('\n')
 }
 
@@ -1435,6 +1612,9 @@ async function main() {
   const swiftCryptoContent = generateSwiftCryptoLabels(cryptoLabels)
   const kotlinCryptoContent = generateKotlinCryptoLabels(cryptoLabels)
   const rustCryptoContent = generateRustCryptoLabels(cryptoLabels)
+  const sealedConstants = sealedConstantSet()
+  const swiftSealedContent = generateSwiftSealedConstants(sealedConstants)
+  const kotlinSealedContent = generateKotlinSealedConstants(sealedConstants)
 
   // Write generated files (or check for drift in --check mode)
   if (!CHECK_MODE) {
@@ -1451,6 +1631,8 @@ async function main() {
   writeOrCheck(join(GENERATED_DIR, 'swift', 'CryptoLabels.swift'), swiftCryptoContent)
   writeOrCheck(join(GENERATED_DIR, 'kotlin', 'Types.kt'), kotlinContent)
   writeOrCheck(join(GENERATED_DIR, 'kotlin', 'CryptoLabels.kt'), kotlinCryptoContent)
+  writeOrCheck(join(GENERATED_DIR, 'swift', 'SealedConstants.swift'), swiftSealedContent)
+  writeOrCheck(join(GENERATED_DIR, 'kotlin', 'SealedConstants.kt'), kotlinSealedContent)
   writeOrCheck(join(GENERATED_DIR, 'rust', 'crypto_labels.rs'), rustCryptoContent)
 
   if (CHECK_MODE) {
@@ -1458,8 +1640,8 @@ async function main() {
   } else {
     console.log('Generated:')
     console.log('  packages/shared/crypto-labels.ts')
-    console.log('  swift/Types.swift + CryptoLabels.swift')
-    console.log('  kotlin/Types.kt + CryptoLabels.kt')
+    console.log('  swift/Types.swift + CryptoLabels.swift + SealedConstants.swift')
+    console.log('  kotlin/Types.kt + CryptoLabels.kt + SealedConstants.kt')
     console.log('  rust/crypto_labels.rs')
   }
 }

@@ -30,6 +30,7 @@ import { ErasureService, type ErasureMode } from '../../services/erasure'
 import { AuditService } from '../../services/audit'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainService } from '../../services/hub-chain'
+import { GroupKeysService } from '../../services/group-keys'
 import { IdentityService } from '../../services/identity'
 import { sealUserPhone } from '../../lib/crypto'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
@@ -41,7 +42,7 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
-const chain = new HubChainService(db)
+const chain = new HubChainService(db, new GroupKeysService(db))
 const KEK = 'a'.repeat(64)
 const identity = new IdentityService(db, undefined, KEK)
 const erasure = new ErasureService(db)

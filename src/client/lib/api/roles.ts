@@ -1,54 +1,27 @@
 import { request, activeHubPath, hubPath } from './client'
 import type {
   CreateHubRoleBody,
-  CreateRoleBody,
   PermissionsCatalogResponse,
   RoleDefinition,
-  RoleEnvelope,
   RoleListResponse,
   UpdateHubRoleBody,
-  UpdateRoleBody, OkResponse,
+  OkResponse,
 } from '@protocol/schemas'
 
 export type { RoleDefinition }
 
 // --- Roles (PBAC) ---
 //
-// Two scopes (#2780). The deployment-wide roles — the seeded defaults and
-// platform roles — live at `/settings/roles`. A hub's own roles live under that
-// hub at `/hubs/:hubId/settings/roles`, their names sealed under the hub key;
-// that listing also carries the deployment-wide roles, so it is the one a hub
-// screen reads. No call here ever sends a role name in the clear.
+// Two scopes (#2780). The deployment-wide roles — only the seeded ones, whose
+// names are public constants (#2177) — are listed at `/settings/roles`. A hub's
+// own roles live under that hub at `/hubs/:hubId/settings/roles`, their names
+// sealed to the hub's `members` group (#2961); that listing also carries the
+// deployment-wide roles, so it is the one a hub screen reads. No call here
+// ever sends a role name in the clear.
 
 /** The deployment-wide roles only. */
 export async function listRoles() {
   return request<RoleListResponse>('/settings/roles')
-}
-
-/** Create a platform role. Its name and description travel only in `envelopes`. */
-export async function createRole(data: CreateRoleBody) {
-  return request<RoleDefinition>('/settings/roles', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  })
-}
-
-export async function updateRole(id: string, data: UpdateRoleBody) {
-  return request<RoleDefinition>(`/settings/roles/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(data),
-  })
-}
-
-export async function deleteRole(id: string) {
-  return request<OkResponse>(`/settings/roles/${id}`, { method: 'DELETE' })
-}
-
-export async function addRoleEnvelopes(roleId: string, envelopes: RoleEnvelope[]) {
-  return request<OkResponse>(`/settings/roles/${roleId}/envelopes`, {
-    method: 'POST',
-    body: JSON.stringify({ envelopes }),
-  })
 }
 
 /**
@@ -61,8 +34,9 @@ export async function listHubRoles(hubId?: string) {
 }
 
 /**
- * Create a role `hubId` owns. Seal the name under that same hub's key first —
- * see `sealHubRoleField` — so the hub named here is the one that can read it.
+ * Create a role `hubId` owns. Seal its value to that same hub's `members`
+ * first — see `sealHubRoleValue` — so the hub named here is the one that can
+ * read it.
  */
 export async function createHubRole(hubId: string, data: CreateHubRoleBody) {
   return request<RoleDefinition>(hubPath(hubId, '/settings/roles'), {

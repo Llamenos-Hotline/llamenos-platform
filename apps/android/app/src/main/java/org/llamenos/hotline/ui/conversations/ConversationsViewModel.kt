@@ -13,13 +13,13 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import android.util.Log
 import org.llamenos.hotline.api.ApiService
-import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.api.failureMessage
-import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.hub.ActiveHubState
-import org.llamenos.hotline.model.CreateMessageEnvelope
+import org.llamenos.hotline.hub.ConversationThreadKeys
+import org.llamenos.hotline.hub.ThreadOpenOutcome
 import org.llamenos.hotline.model.DecryptedMessage
 import org.llamenos.hotline.model.LlamenosEvent
 import org.llamenos.hotline.model.SendMessageRequest
@@ -29,7 +29,7 @@ import org.llamenos.protocol.ConversationListResponse
 import org.llamenos.protocol.SharedConversation
 import org.llamenos.protocol.Message
 import org.llamenos.protocol.MessageListResponse
-import org.llamenos.protocol.RecipientEnvelope
+import org.llamenos.protocol.SealedConstants
 import org.llamenos.protocol.SharedMemberDirectoryEntryStatus
 import org.llamenos.protocol.SharedReportResponseStatus
 import org.llamenos.protocol.UpdateConversationBody
@@ -82,9 +82,12 @@ data class ConversationsUiState(
 /**
  * ViewModel for the Conversations feature.
  *
- * Manages fetching, decrypting, and sending E2EE messages within conversations.
- * Each message is encrypted with per-message forward secrecy: a unique random
- * symmetric key per message, HPKE-wrapped for the assigned volunteer and admins.
+ * Manages fetching, opening and sending E2EE messages within conversations. Every
+ * message is the `message` tier of its own document, with a fresh key per message,
+ * sealed to the thread's key generation (#2961, wire §2.7). The thread's readers are
+ * the channel's responders and admins while it waits, and the assignee and admins once
+ * it is claimed. They come from [ConversationThreadKeys], never from a list this screen
+ * picks.
  *
  * Subscribes to WebSocket events for real-time message delivery and conversation
  * status updates.
@@ -92,10 +95,10 @@ data class ConversationsUiState(
 @HiltViewModel
 class ConversationsViewModel @Inject constructor(
     private val apiService: ApiService,
-    private val cryptoService: CryptoService,
     private val webSocketService: WebSocketService,
-    private val sessionState: SessionState,
     private val activeHubState: ActiveHubState,
+    /** The thread's key generations (#2961, wire §2.7): every message opens and seals through them. */
+    private val threadKeys: ConversationThreadKeys,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ConversationsUiState())
@@ -156,6 +159,12 @@ class ConversationsViewModel @Inject constructor(
                     is LlamenosEvent.ConversationAssigned,
                     is LlamenosEvent.ConversationClosed -> {
                         loadConversations()
+                    }
+                    is LlamenosEvent.ConversationThreadKey -> {
+                        // Another client moved the thread to a new key generation: re-read,
+                        // so messages sealed to it open now. No list change.
+                        val selected = _uiState.value.selectedConversation
+                        if (selected != null && selected.id == event.conversationId) loadMessages(event.conversationId)
                     }
                     else -> { /* ignore non-conversation events */ }
                 }
@@ -249,7 +258,27 @@ class ConversationsViewModel @Inject constructor(
                 messagesError = null,
             )
         }
-        loadMessages(conversation.id)
+        viewModelScope.launch {
+            bringThreadCurrent(conversation)
+            loadMessages(conversation.id)
+        }
+    }
+
+    /**
+     * The first client to open a thread mints its generation 2. Whoever next opens it
+     * after a claim, a transfer or a rotation of a reader group mints the next one (#2961,
+     * wire §2.7). A failure leaves the thread readable as it is. The next send brings it
+     * current or says why it cannot.
+     */
+    private suspend fun bringThreadCurrent(conversation: SharedConversation) {
+        val hubId = loadedHubId ?: return
+        try {
+            threadKeys.bringCurrent(hubId, conversation)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "conversation ${conversation.id}: the thread key could not be brought current: ${e.message}")
+        }
     }
 
     /**
@@ -279,11 +308,18 @@ class ConversationsViewModel @Inject constructor(
     }
 
     /**
-     * Load and decrypt messages for a conversation.
+     * Load and open the messages of a conversation.
+     *
+     * Every write is made only while [conversationId] is still the selected conversation.
+     * Opening and assigning bring the thread key current before they load, and that can
+     * be slow: a load that finishes after the volunteer moved to another conversation
+     * must not put this caller's messages under that one — a reply typed there is sealed
+     * and sent to the conversation that is selected (#2961).
      */
     fun loadMessages(conversationId: String) {
+        val hubId = loadedHubId ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMessages = true, messagesError = null) }
+            updateIfSelected(conversationId) { it.copy(isLoadingMessages = true, messagesError = null) }
 
             try {
                 val response = apiService.request<MessageListResponse>(
@@ -291,26 +327,40 @@ class ConversationsViewModel @Inject constructor(
                     conversationsPath("/$conversationId/messages"),
                 )
 
-                val channelType = _uiState.value.selectedConversation?.channelType.orEmpty()
+                val conversation = _uiState.value.selectedConversation
+                    ?.takeIf { it.id == conversationId } ?: return@launch
+                val outcomes = threadKeys.open(hubId, conversationId, response.messages)
                 val decrypted = response.messages.mapNotNull { message ->
-                    decryptMessage(message, channelType)
+                    openedMessage(message, outcomes[message.id], conversation.channelType)
                 }
 
-                _uiState.update {
+                updateIfSelected(conversationId) {
                     it.copy(
                         messages = decrypted,
                         isLoadingMessages = false,
                         totalMessages = response.total.toInt(),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update {
+                updateIfSelected(conversationId) {
                     it.copy(
                         isLoadingMessages = false,
                         messagesError = e.message ?: "Failed to load messages",
                     )
                 }
             }
+        }
+    }
+
+    /** Apply [transform] atomically, and only while [conversationId] is the selected conversation. */
+    private inline fun updateIfSelected(
+        conversationId: String,
+        crossinline transform: (ConversationsUiState) -> ConversationsUiState,
+    ) {
+        _uiState.update { state ->
+            if (state.selectedConversation?.id == conversationId) transform(state) else state
         }
     }
 
@@ -321,49 +371,24 @@ class ConversationsViewModel @Inject constructor(
      */
     fun sendReply(text: String) {
         val conversation = _uiState.value.selectedConversation ?: return
+        val hubId = loadedHubId ?: return
         if (text.isBlank()) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSending = true, sendError = null) }
 
             try {
-                // The admins of the conversation's own hub, asked before anything is sealed:
-                // a hub with none refuses the reply instead of sealing it to nobody (#1035).
-                val adminReaders = sessionState.adminReaders(apiService, loadedHubId)
-                // Reader pubkeys (X25519 encryption keys): this device + the hub's admins.
-                //
-                // NOT the assignee: `conversation.assignedTo` is the assignee's Ed25519
-                // signing (auth) pubkey, not a key a message can be sealed to. The HPKE
-                // seal accepts any 32 bytes as an X25519 point, so passing it succeeds and
-                // writes an envelope no one holds the private half of (#2552). Another
-                // device of the assignee reads this reply through its own registered key's
-                // envelope, which the server adds (assignee re-wrap, #1512). iOS does the
-                // same.
-                val readerPubkeys = buildList {
-                    cryptoService.encryptionPubkeyHex?.let { add(it) }
-                    // Include admin pubkeys so admins can decrypt messages
-                    adminReaders.forEach { adminPub ->
-                        if (adminPub !in this) add(adminPub)
-                    }
-                }
-
-                val encrypted = cryptoService.encryptMessage(text, readerPubkeys)
-
-                val envelopes = encrypted.envelopes.map { env ->
-                    CreateMessageEnvelope(
-                        pubkey = env.pubkey,
-                        enc = env.enc,
-                        ct = env.ct,
-                    )
-                }
-
-                // A reply carries TWO things (#2500): the sealed copy for the hub's
-                // readers, and the plaintext the carrier transmits. The server keeps
-                // no plaintext and refuses an external-channel send without it.
+                // The `message` tier, sealed to the thread's fresh key generation: its
+                // readers are the thread's, never a list this device picks. A reply on a
+                // channel a carrier transmits also carries the plaintext the carrier
+                // transmits (#2500); the server keeps no plaintext and refuses an
+                // external-channel send without it. While a reader group awaits a removal
+                // rotation that plaintext alone goes, and the server seals it (#3247).
+                val sealed = threadKeys.seal(hubId, conversation, text)
                 val request = SendMessageRequest(
-                    encryptedContent = encrypted.ciphertextHex,
-                    readerEnvelopes = envelopes,
-                    plaintextForSending = text,
+                    id = sealed.id,
+                    sealed = sealed.sealed,
+                    plaintextForSending = text.takeIf { SealedConstants.carrierTransmits(conversation.channelType) },
                 )
 
                 apiService.request<Message>(
@@ -441,7 +466,8 @@ class ConversationsViewModel @Inject constructor(
                     conversation.id,
                     UpdateConversationBody(status = SharedReportResponseStatus.Closed),
                 )
-                _uiState.update {
+                // The patched conversation's state, never stamped on one selected since.
+                updateIfSelected(conversation.id) {
                     it.copy(
                         selectedConversation = it.selectedConversation?.copy(
                             status = SharedReportResponseStatus.Closed,
@@ -468,7 +494,8 @@ class ConversationsViewModel @Inject constructor(
                     conversation.id,
                     UpdateConversationBody(status = SharedReportResponseStatus.Active),
                 )
-                _uiState.update {
+                // The patched conversation's state, never stamped on one selected since.
+                updateIfSelected(conversation.id) {
                     it.copy(
                         selectedConversation = it.selectedConversation?.copy(
                             status = SharedReportResponseStatus.Active,
@@ -496,13 +523,18 @@ class ConversationsViewModel @Inject constructor(
                     conversation.id,
                     UpdateConversationBody(assignedTo = volunteerPubkey),
                 )
-                _uiState.update {
+                // The patched conversation's state, never stamped on one selected since.
+                updateIfSelected(conversation.id) {
                     it.copy(
                         selectedConversation = it.selectedConversation?.copy(
                             assignedTo = volunteerPubkey,
                         ),
                     )
                 }
+                // A transfer moves the thread's readers to the assignee's user group and
+                // `admins`. Mint the generation for them, then re-read.
+                bringThreadCurrent(conversation.copy(assignedTo = volunteerPubkey))
+                loadMessages(conversation.id)
                 loadConversations()
             } catch (e: Exception) {
                 _uiState.update {
@@ -539,31 +571,28 @@ class ConversationsViewModel @Inject constructor(
     }
 
     /**
-     * Decrypt a single message. CryptoService hands all of the message's reader
-     * envelopes to Rust, which opens the one addressed to this device.
+     * A message as the thread shows it, or null when this device could not open it:
+     * it was sealed before this device was granted, or to readers it is not among.
      */
-    private suspend fun decryptMessage(message: Message, channelType: String): DecryptedMessage? {
-        return try {
-            val plaintext = cryptoService.decryptMessage(
-                encryptedContent = message.encryptedContent,
-                envelopes = message.readerEnvelopes.map { RecipientEnvelope(ct = it.ct, enc = it.enc, pubkey = it.pubkey) },
+    private fun openedMessage(message: Message, outcome: ThreadOpenOutcome?, channelType: String): DecryptedMessage? =
+        when (outcome) {
+            is ThreadOpenOutcome.Opened -> DecryptedMessage(
+                id = message.id,
+                text = outcome.text,
+                direction = message.direction?.value.orEmpty(),
+                channelType = channelType,
+                createdAt = message.createdAt,
+                isRead = message.readAt != null,
+                deliveryFailed = message.status == "failed",
             )
-
-            if (plaintext != null) {
-                DecryptedMessage(
-                    id = message.id,
-                    text = plaintext,
-                    direction = message.direction?.value.orEmpty(),
-                    channelType = channelType,
-                    createdAt = message.createdAt,
-                    isRead = message.readAt != null,
-                    deliveryFailed = message.status == "failed",
-                )
-            } else {
+            is ThreadOpenOutcome.Failed -> {
+                Log.w(TAG, "message ${message.id} did not open: ${outcome.code}")
                 null
             }
-        } catch (_: Exception) {
-            null
+            ThreadOpenOutcome.NoKeyForThisDevice, null -> null
         }
+
+    private companion object {
+        const val TAG = "ConversationsViewModel"
     }
 }

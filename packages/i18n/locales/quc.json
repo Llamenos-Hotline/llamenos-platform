@@ -3361,6 +3361,7 @@
       "system": "Rech K'uxlab'al",
       "firehose": "Firehose",
       "notes": "Taq Tz'ib'atajem",
+      "recovery": "Koltajem",
       "users": "Aj samajela'",
       "bans": "Bans",
       "hubs": "Taq Hub",
@@ -4963,5 +4964,28 @@
       "not-a-simulated-call": "We ri' man are ta jun oyonik ri xb'an.",
       "unknown-hub": "We hub ri' maj."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Xtzolq'ij jun lawe re we jun k'olib'al ({{count}})",
+      "grantRefusedBody": "We ch'akb'al ri' man xuk'am ta jun lawe ri xya chire, rumal chi man xik' ta pa jun nik'oxik ({{codes}}). Jun ajchak'ib' rajawaxik kunik'oj: rik'in jub'iq' ri server xuya jun lawe ri man ujikib'am ta ri utz'ib'axik ri k'olib'al."
+    },
+    "waiting": {
+      "title": "Tajin kak'iy chi jun b'anel kutz'aqatisaj ri nuk'b'al",
+      "body": "Ri uch'akb'al jun b'anel k'a man uya'om ta ri ulawe we jun k'olib'al chire we ch'akb'al ri'. K'a te' chi', man kakwin ta kasik'ij ri ewam waral."
+    },
+    "admin": {
+      "unreachable": "Ri e k'o pa ri k'olib'al ri tajin kek'iy chi jun b'anel kutz'aqatisaj ri nuk'b'al: {{count}}. Rajawaxik keok pa jun ch'akb'al ri kuto' ri ewab'al re kamik.",
+      "escrowRotated": "Ri uwach ri lawe' ri man kuch'uq taj ri lawe' re k'olinem re kamik: {{count}}. Xeb'an ruk' jun lawe' re k'olinem ri xk'ex o xesax chik.",
+      "refused": "Ri lawe' ri man xkowin taj xkomonixik: {{count}} ({{codes}}). Ri nik'aj chik xkomonixik.",
+      "rotationPending": "Ri ujalik ri lawe re {{count}} molaj k'a tajin kak'iy: jun ri xel b'i, o jun lawe re escrow ri xjalik, kakwin na kusik'ij k'a xjal na ri lawe.",
+      "grantsPending": "Ri k'ak' taq lawe re {{count}} molaj k'a man e jachom ta: we jun aparato ri' kuchajij ri lawe ruk' utzil xuquje' kutij chi jumul uq'axexik.",
+      "erasureRevoked": "We aparato ri' xeresaj {{count}} winaq rumal chi ri servidor xubij chi xesach o xechup: {{members}}. We jun chke man je ta ri', chaya' chi jumul ri okem chare.",
+      "rewrapPending": "Ri jun mul chik b'otik re {{count}} jastaq k'a tajin kak'iy: xkeq'ax pa ri lawe re kamik ri jun mul chik kachakun ri uch'akb'al jun b'anel.",
+      "rekeying": "Kejal ri llave are xel {{count}} miembro: ri taqoj chke ri grupo ri kekik'ij kuya'taj k'a kk'is na.",
+      "rekeyFailedTitle": "Ri ukejaxik ri llave are xel jun miembro man xk'is ta ({{count}})",
+      "rekeyFailedBody": "Rel {{member}}: {{error}}. Majun k'ak' kataq chke ri grupo ri kusik'ij k'a kkejax ri llave; we aparato ri' kutij chi jumul pa ukowinem."
+    },
+    "rekeyingRefusal": "We hub ri' kukej ri llave are xel jun miembro. Majun xtaq: chatija chi jumul pa jun ch'uti ramaj."
   }
 }

@@ -9,7 +9,6 @@
 import { SettingsBootstrapService } from '../../services/settings-bootstrap'
 import { HubSettingsService } from '../../services/hub-settings'
 import { HubService } from '../../services/hubs'
-import { HubKeyService } from '../../services/hub-keys'
 import { HubStorageService } from '../../services/hub-storage'
 import { RolesService } from '../../services/roles'
 import { SpamSettingsService } from '../../services/spam-settings'
@@ -32,7 +31,6 @@ const OWNERS: { [K in keyof SettingsDomainServices]: { prototype: object } } = {
   settingsBootstrap: SettingsBootstrapService,
   hubSettings: HubSettingsService,
   hubs: HubService,
-  hubKeys: HubKeyService,
   hubStorage: HubStorageService,
   roles: RolesService,
   spamSettings: SpamSettingsService,

@@ -51,16 +51,15 @@ export async function simulateIncomingMessage(params: {
 
   const senderHash = messagingContactHash(senderNumber, hubId, env.MESSAGING_HASH_KEY)
 
-  // The same reader set, and the same refusal, as the real webhook (#1034): an empty hub
-  // admin reader set surfaces as `InboundUnreadableError` (503).
-  const adminReaders = await services.identity.readersFor(hubId, 'admin')
+  // The same refusal as the real webhook (#1034): a hub whose chain has no reader group
+  // for the thread surfaces as `InboundUnreadableError` (503).
   const result = await services.conversations.handleIncoming({
     channelType: channel,
     externalId: crypto.randomUUID(),
     senderIdentifier: senderNumber,
     body,
     timestamp: new Date().toISOString(),
-  }, senderHash, adminReaders, hubId)
+  }, senderHash, hubId)
 
   // Publish to the conversation's hub (mirrors the real messaging webhook flow).
   publishEvent(env, KIND_MESSAGE_NEW, {

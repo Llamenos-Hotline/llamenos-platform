@@ -13,10 +13,9 @@ import {
   primaryKey,
   text,
   timestamp,
-  unique,
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // system_settings (singleton, id always = 1)
@@ -77,56 +76,13 @@ export const hubs = pgTable('hubs', {
    */
   timezone: text('timezone').notNull().default('UTC'),
   createdBy: text('created_by').notNull(),
-  /**
-   * Generation of the hub key that `hub_keys` currently wraps. 0 = no key yet.
-   * It only ever moves forward, and only inside the transaction that replaces
-   * the envelopes, so it is the authoritative order of key sets: a write
-   * carrying an older generation is refused. That is what stops a replayed
-   * envelope write from re-installing a key a shred has destroyed.
-   */
-  hubKeyGeneration: integer('hub_key_generation').notNull().default(0),
-  /**
-   * Which hub KEY the wraps hold, as distinct from which envelope SET
-   * (`hub_key_generation`, which a plain re-distribution also moves). 0 for the
-   * hub's first key; a rotation (`rotateHubKey`, PROTOCOL.md §2.7) moves it on
-   * by one, in the same transaction that installs the new key's wraps. A client
-   * holding the key of an older epoch knows its key was rotated out.
-   */
-  hubKeyEpoch: integer('hub_key_epoch').notNull().default(0),
-  /**
-   * The rotation statement that introduced the current epoch
-   * (`hubKeyRotationStatementSchema`, PROTOCOL.md §2.7): `proof` sealed by the
-   * rotating device under the PREVIOUS key, `check` under the new one, both
-   * under `LABEL_HUB_KEY_ROTATION`. A member's device adopts the new key only
-   * once `proof` opens under the key it already holds — so a key the server
-   * chose is never adopted. Both null until the first rotation.
-   */
-  hubKeyRotationProof: text('hub_key_rotation_proof'),
-  hubKeyRotationCheck: text('hub_key_rotation_check'),
-  /**
-   * Set, in the same transaction, whenever someone who held a wrap of the
-   * current key stops holding one — a member leaves the hub, is erased, or a
-   * re-distribution drops them. While set, the current key is known to anyone
-   * who has left, and a manager's device must rotate it (`rotateHubKey`, which
-   * clears it). The departed member's wrap is gone by then, so this flag is
-   * the only record that a departure happened.
-   */
-  hubKeyRotationDue: boolean('hub_key_rotation_due').notNull().default(false),
-  /**
-   * The hub's optional escrow (recovery) key: an X25519 public key, 64 lowercase
-   * hex, whose secret the hub's admins hold offline. A member of every reader
-   * set of this hub (PROTOCOL §2.4.2, operator decisions D1 and A7). Set and
-   * rotated only by members holding `hubs:manage-keys` in this hub's own role
-   * assignments. Null when the hub has none.
-   */
-  escrowPubkey: text('escrow_pubkey'),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [
   cryptoFormatCheck('hubs', table.cryptoFormat),
   // The identifier profile (wire spec §2.1, #2963 `hub-id-profile`) is
@@ -146,24 +102,6 @@ export const hubSettings = pgTable('hub_settings', {
   settings: jsonb('settings').notNull().default({}),
 })
 
-// ---------------------------------------------------------------------------
-// hub_keys (composite PK: hub_id + recipient_pubkey)
-// ---------------------------------------------------------------------------
-
-export const hubKeys = pgTable(
-  'hub_keys',
-  {
-    hubId: text('hub_id')
-      .notNull()
-      .references(() => hubs.id, { onDelete: 'cascade' }),
-    recipientPubkey: text('recipient_pubkey').notNull(),
-    enc: text('enc').notNull(),
-    ct: text('ct').notNull(),
-    cryptoFormat: cryptoFormatColumn(),
-  },
-  (t) => [cryptoFormatCheck('hub_keys', t.cryptoFormat), primaryKey({ columns: [t.hubId, t.recipientPubkey] })],
-)
-
 /**
  * Role definitions — permission bundles.
  *
@@ -176,11 +114,12 @@ export const hubKeys = pgTable(
  * code (#2787), because the release being replaced still writes plaintext
  * names (see docs/runbooks/migrations.md, "Add … CHECK … constraints").
  *
- * - `hub_id` NULL: deployment-wide — the seeded defaults, and platform roles,
- *   whose name/description live only in `platform_role_envelopes`.
- * - `hub_id` set: owned by that hub — name/description sealed under the hub key
- *   (`LABEL_HUB_ROLE_ENCRYPT`) in `encrypted_name`/`encrypted_description`,
- *   assignable only inside that hub, and deleted with it.
+ * - `hub_id` NULL: deployment-wide — only the seeded roles, whose names are
+ *   public constants (#2177: custom roles exist only inside a hub).
+ * - `hub_id` set: owned by that hub — `{ name, description }` is one `hub`-tier
+ *   document (type `hub-role`, format 2) sealed to the hub's `members` group:
+ *   the blob in `sealed_blob`, its headers in `sealed_document_headers`
+ *   (#2961). Assignable only inside that hub, and deleted with it.
  *
  * `slug` equals `id` for every custom role: a typed or name-derived slug is a
  * plaintext copy of the name.
@@ -197,20 +136,20 @@ export const roles = pgTable('roles', {
   isDefault: boolean('is_default').default(false),
   isSystem: boolean('is_system').default(false),
   description: text('description').notNull().default(''),
-  encryptedName: text('encrypted_name'),
-  encryptedDescription: text('encrypted_description'),
+  /** A hub role's sealed `{ name, description }` (`hex(u16be(format) ‖ nonce ‖ ct ‖ tag)`). */
+  sealedBlob: text('sealed_blob'),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V2),
 }, (t) => [
   cryptoFormatCheck('roles', t.cryptoFormat),
   check(
     'roles_hub_role_is_sealed',
-    sql`${t.hubId} IS NULL OR ${t.encryptedName} IS NOT NULL`,
+    sql`${t.hubId} IS NULL OR ${t.sealedBlob} IS NOT NULL`,
   ),
   // #2787: the database refuses what RolesService already never writes (#2780).
   // Only a seeded default carries a plaintext name; a custom role has none.
@@ -220,27 +159,6 @@ export const roles = pgTable('roles', {
   ),
   index('roles_hub_id_idx').on(t.hubId),
 ])
-
-export const platformRoleEnvelopes = pgTable(
-  'platform_role_envelopes',
-  {
-    id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
-    roleId: text('role_id')
-      .notNull()
-      .references(() => roles.id, { onDelete: 'cascade' }),
-    adminPubkey: text('admin_pubkey').notNull(),
-    encryptedName: text('encrypted_name').notNull(),
-    encryptedDescription: text('encrypted_description').notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
-  },
-  (table) => [cryptoFormatCheck('platform_role_envelopes', table.cryptoFormat), unique().on(table.roleId, table.adminPubkey)],
-)
 
 // ---------------------------------------------------------------------------
 // custom_field_definitions

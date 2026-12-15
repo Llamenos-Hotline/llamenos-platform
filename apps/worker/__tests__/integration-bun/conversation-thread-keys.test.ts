@@ -1,0 +1,849 @@
+/**
+ * Conversations through thread keys (#2961; wire spec §2.7), against a real
+ * database and the real crate, on both sides.
+ *
+ * The server half is `ConversationsService` as the webhook and the routes call
+ * it. The clients are the crate's own client keyring (`group_keys::call`
+ * through `mockClientCall` with each test user's seeds): every group epoch,
+ * grant, thread-key generation and client seal is made by the code the apps
+ * run. The assertions that matter are about who OPENS what — never only that a
+ * row was stored.
+ *
+ * - #1034: an inbound message is refused, and nothing is written, when the
+ *   hub's chain carries no group to seal it to.
+ * - Rule 1: a new thread is born with a server-minted generation 1, sealed to
+ *   the channel's responders and `admins`; responders read before claim.
+ * - Rule 3: the first opening client mints generation 2; a generation sealed
+ *   to any other reader set is refused by name.
+ * - A claim moves the readers to the claimant's user group and `admins`; until
+ *   a client mints for them, the server seals straight to those groups, so the
+ *   other responders' generations open nothing written after the claim.
+ * - A client seals only to the thread's fresh generation.
+ * - The removal gate's server half: after a responder is removed and the
+ *   responders group rotated, nothing written later opens on their device.
+ * - Removal and erasure release the threads assigned to the member, so nothing
+ *   written later is sealed to their user group.
+ * - A pending rotation stalls only app-only content (#3247): a reply on a
+ *   carrier channel is sealed and stored, and stays readable after the
+ *   rotation; a reply on a `web` thread is refused `rotation_pending`.
+ * - A generation whose signer has left — the signing device removed, or the
+ *   signer's role revoked — is stale on the server and on the client alike:
+ *   inbound content is still stored, sealed to the reader groups, and read.
+ *
+ * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
+ */
+import { afterAll, describe, expect, it } from 'bun:test'
+import { eq, inArray, sql } from 'drizzle-orm'
+import { ed25519, x25519 } from '@noble/curves/ed25519.js'
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import '../../db/pg-array-patch'
+import { createDatabase } from '../../db'
+import { auditLog, conversations, envelopeRevocationJobs, hubs, sigchainLinks, users } from '../../db/schema'
+import { AuditService } from '../../services/audit'
+import { ErasureService } from '../../services/erasure'
+import { createSettingsDomain } from '../../services/settings-domain'
+import { HubChainService } from '../../services/hub-chain'
+import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
+import { ConversationsService, InboundUnreadableError } from '../../services/conversations'
+import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { messagingContactHash } from '../../lib/messaging-contact-hash'
+import { v2ServerCallJson } from '@llamenos/crypto/ffi'
+import { DEVICE_KEM_FORMAT, createSigchainLinkMock, signDevicePopMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
+import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
+import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
+import { messageDocRef, respondersGroup, type GroupGrant, type GroupRef, type SealedHeader, type SealedTier, type ThreadGeneration, type V2Rotation } from '@protocol/schemas/sealed'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { requireDatabaseUrl } from '../helpers/database-url'
+
+const db = createDatabase(requireDatabaseUrl())
+const settings = createSettingsDomain(db)
+const keys = new GroupKeysService(db)
+const chain = new HubChainService(db, keys)
+const service = new ConversationsService(db, 'b'.repeat(64), keys)
+
+const createdUsers: string[] = []
+const createdHubs: string[] = []
+
+afterAll(async () => {
+  if (createdUsers.length > 0) await db.delete(envelopeRevocationJobs).where(inArray(envelopeRevocationJobs.userId, createdUsers))
+  if (createdHubs.length > 0) {
+    await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+    await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+  }
+  if (createdUsers.length > 0) {
+    await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
+    await db.delete(users).where(inArray(users.pubkey, createdUsers))
+  }
+})
+
+/** A test user: a registered one-device user chain, and that device's crate keyring. */
+class Client {
+  snapshot: unknown = { hubs: [] }
+  constructor(
+    readonly name: string,
+    readonly signingSeed: Uint8Array,
+    readonly encryptionSeed: Uint8Array,
+    readonly kemSeed: Uint8Array,
+    readonly pubkey: string,
+    public head: ChainHead,
+  ) {}
+
+  get seedHex() { return bytesToHex(this.signingSeed) }
+
+  /** One `group_keys::call` on this device's keyring; throws `code: message` like the apps' bindings. */
+  call<T = unknown>(op: string, request: Record<string, unknown>): T {
+    const step = JSON.parse(v2ServerCallJson(JSON.stringify({
+      op: 'mockClientCall',
+      device: { signingSeed: bytesToHex(this.signingSeed), encryptionSeed: bytesToHex(this.encryptionSeed), kemSeed: bytesToHex(this.kemSeed) },
+      user: this.pubkey,
+      snapshot: this.snapshot,
+      request: { op, ...request },
+    }))) as { answer?: T; error?: string; snapshot: unknown }
+    this.snapshot = step.snapshot
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer as T
+  }
+
+  /** The app's chain sync: load the hub's chain and adopt this device's grants. */
+  async sync(hubId: string): Promise<void> {
+    this.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    this.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, this.pubkey) })
+  }
+
+  /** Adopt every generation of a thread this device's groups open (the app's `adoptThread`). */
+  async adoptThread(hubId: string, conversationId: string): Promise<number[]> {
+    const adopted: number[] = []
+    for (const generation of await keys.generations(conversationId)) {
+      try {
+        adopted.push(this.call<{ gen: number }>('adoptThread', { hub: hubId, generation }).gen)
+      } catch (err) {
+        if (!(err instanceof Error) || !err.message.startsWith('no_held_epoch:')) throw err
+      }
+    }
+    return adopted
+  }
+
+  /**
+   * Open a stored message, or the crate's closed code when this device cannot.
+   * Like the apps, the keyring follows the chain on a chain change ({@link sync}),
+   * not on every read; a read adopts the thread's generations.
+   */
+  async read(hubId: string, conversationId: string, messageId: string): Promise<string> {
+    await this.adoptThread(hubId, conversationId)
+    return this.open(hubId, conversationId, messageId)
+  }
+
+  /** {@link read} with only what the keyring already holds: no generation is adopted. */
+  async open(hubId: string, conversationId: string, messageId: string): Promise<string> {
+    const { messages } = await service.listMessages(conversationId)
+    const m = messages.find(x => x.id === messageId)!
+    try {
+      const { plaintextHex } = this.call<{ plaintextHex: string }>('openTier', {
+        format: m.cryptoFormat, doc: messageDocRef(hubId, conversationId, m.id), tier: 'message', blob: m.encryptedContent, headers: m.headers,
+      })
+      return Buffer.from(plaintextHex, 'hex').toString()
+    } catch (err) {
+      return `refused:${(err as Error).message.split(':')[0]}`
+    }
+  }
+}
+
+async function makeClient(name: string): Promise<Client> {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  await db.insert(users).values({ pubkey })
+  createdUsers.push(pubkey)
+  const payloadJson = userInitPayloadMock(
+    signingSeed,
+    `${name}-dev`,
+    bytesToHex(x25519.getPublicKey(encryptionSeed)),
+    bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
+  )
+  const timestamp = new Date().toISOString()
+  const link = createSigchainLinkMock(signingSeed, crypto.randomUUID(), `${name}-dev`, 1, null, timestamp, payloadJson)
+  await db.transaction(tx => appendValidatedSigchainLink(tx, pubkey, {
+    seqNo: 1,
+    linkType: 'genesis',
+    payload: JSON.parse(payloadJson),
+    signature: link.signature,
+    prevHash: null,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp,
+  }))
+  return new Client(name, signingSeed, encryptionSeed, kemSeed, pubkey, { seq: 1, hash: link.entryHash })
+}
+
+/** Append a link to `user`'s sigchain, signed by `user`'s first device. */
+async function appendUserLink(user: Client, linkType: 'device_add' | 'device_remove', payload: Record<string, unknown>): Promise<void> {
+  const timestamp = new Date().toISOString()
+  const seq = user.head.seq + 1
+  const link = createSigchainLinkMock(user.signingSeed, crypto.randomUUID(), `${user.name}-dev`, seq, user.head.hash, timestamp, JSON.stringify(payload))
+  await db.transaction(tx => appendValidatedSigchainLink(tx, user.pubkey, {
+    seqNo: seq,
+    linkType,
+    payload,
+    signature: link.signature,
+    prevHash: user.head.hash,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp,
+  }))
+  user.head = { seq, hash: link.entryHash }
+}
+
+/** `user`'s second device, added to their sigchain: a client of its own, for the same user. */
+async function addDevice(user: Client): Promise<Client> {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const devicePubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  const kem = bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey)
+  await appendUserLink(user, 'device_add', {
+    type: 'device_add', deviceId: `${user.name}-dev2`, devicePubkey, deviceEncryptionPubkey: bytesToHex(x25519.getPublicKey(encryptionSeed)),
+    encryptionPubkey: kem, format: DEVICE_KEM_FORMAT, pop: signDevicePopMock(signingSeed, user.pubkey, kem, DEVICE_KEM_FORMAT),
+  })
+  return new Client(`${user.name}-dev2`, signingSeed, encryptionSeed, kemSeed, user.pubkey, user.head)
+}
+
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const bundle = (name: string, permissions: string[]) => {
+  const sorted = [...new Set(permissions)].sort()
+  return { type: 'policy' as const, kind: 'bundle', bundle: name, permissions: sorted, permsHash: bundlePermsHashMock(sorted) }
+}
+
+async function appendSigned(hubId: string, signer: Client, body: HubChainLink['body']): Promise<void> {
+  const head = await chain.head(db, hubId)
+  await chain.append(hubId, signHubLinkMock({
+    hub: hubId, seq: head!.seq + 1, prevHash: head!.hash, signerUser: signer.pubkey, signerUserHead: signer.head, body,
+  }, signer.seedHex))
+}
+
+/** `rotateGroup` in `signer`'s keyring, appended with its grants as the app appends it (#3247); the keyring keeps the fresh secret. */
+async function rotate(hubId: string, signer: Client, target: GroupRef, reason: 'create' | 'removal'): Promise<void> {
+  signer.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { link, grants } = signer.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason })
+  await chain.append(hubId, link, { grants })
+}
+
+/** The admin app's removal job: rotate every group someone who left could still hold, then grant. */
+async function rotateAfterRemoval(hubId: string, admin: Client): Promise<void> {
+  admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { pending } = admin.call<{ pending: { group: string; kind: string }[] }>('rotationPending', { hub: hubId })
+  for (const p of pending.filter(p => p.kind !== 'user')) await rotate(hubId, admin, { group: p.group }, 'removal')
+  await grantPending(hubId, admin)
+}
+
+/** The pending-grant job of `granter`'s app: grant every epoch it holds to every member device that lacks it. */
+async function grantPending(hubId: string, granter: Client): Promise<void> {
+  granter.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { grants } = granter.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
+  if (grants.length > 0) await keys.putGrants(hubId, granter.pubkey, grants)
+}
+
+/**
+ * Each scenario builds its own hub through 11 signed chain appends (each
+ * verified by the server) and drives up to five real crate keyrings through a
+ * thread's whole life: about 1.7 s of fixture and 1–2 s of scenario on an idle
+ * host. That is more work than bun's generic 5 s default is sized for, so the
+ * budget is declared, as the repo's other multi-step integration tests do.
+ */
+const SCENARIO_MS = 20_000
+
+const SMS = respondersGroup('sms')
+const ADMINS: GroupRef = { kind: 'purpose', subject: 'admin' }
+
+const makePeople = () => Promise.all(['admin', 'vol1', 'vol2', 'observer'].map(makeClient))
+
+/**
+ * A hub founded by `admin`, `vol1` and `vol2` volunteers (responders on SMS),
+ * `observer` a member who holds no claim permission. With `groups`, the
+ * admin's app has created `admin`, `members` and the SMS responders group, and
+ * `vol1`'s app its own user group; every epoch is granted. Pass `people` to
+ * found a further hub with the same accounts.
+ */
+async function hub(groups: boolean, people?: Client[]) {
+  const [admin, vol1, vol2, observer] = people ?? await makePeople()
+  const hubId = crypto.randomUUID()
+  const now = new Date().toISOString()
+  await settings.hubs.createHub(
+    { id: hubId, name: `threads ${hubId}`, slug: `threads-${hubId}`, status: 'active', timezone: 'UTC', createdBy: admin.pubkey, createdAt: now, updatedAt: now },
+    { pubkey: admin.pubkey, genesis: newHubGenesisMock(hubId, admin.seedHex, admin.head, ['role-hub-admin']) },
+  )
+  createdHubs.push(hubId)
+  await appendSigned(hubId, admin, bundle('role-hub-admin', rolePerms('role-hub-admin')))
+  await appendSigned(hubId, admin, bundle('role-volunteer', rolePerms('role-volunteer')))
+  await appendSigned(hubId, admin, bundle('observer', ['notes:read-own']))
+  for (const v of [vol1, vol2]) await appendSigned(hubId, admin, { type: 'role_grant', user: v.pubkey, bundle: 'role-volunteer' })
+  await appendSigned(hubId, admin, { type: 'role_grant', user: observer.pubkey, bundle: 'observer' })
+  if (groups) {
+    for (const target of [ADMINS, { kind: 'purpose' as const, subject: 'members' }, SMS]) await rotate(hubId, admin, target, 'create')
+    await rotate(hubId, vol1, { kind: 'user', subject: vol1.pubkey }, 'create')
+    await grantPending(hubId, admin)
+    await grantPending(hubId, vol1)
+    for (const c of [admin, vol1, vol2, observer]) await c.sync(hubId)
+  }
+  return { hubId, admin, vol1, vol2, observer }
+}
+
+const sender = () => `+1555${Math.floor(1000000 + Math.random() * 8999999)}`
+
+async function receive(hubId: string, from: string, body: string) {
+  return service.handleIncoming(
+    { channelType: 'sms', externalId: `ext-${crypto.randomUUID()}`, senderIdentifier: from, body, timestamp: new Date().toISOString() },
+    messagingContactHash(from, hubId, 'f'.repeat(64)),
+    hubId,
+  )
+}
+
+async function headersOf(conversationId: string, messageId: string): Promise<SealedHeader[]> {
+  const { messages } = await service.listMessages(conversationId)
+  return messages.find(m => m.id === messageId)!.headers as SealedHeader[]
+}
+
+/** `claimant` claims the thread and mints its generation 2, to their own user group and admins. */
+async function claimAndMint(hubId: string, conversationId: string, claimant: Client): Promise<void> {
+  await service.claim(conversationId, claimant.pubkey)
+  await claimant.sync(hubId)
+  await claimant.adoptThread(hubId, conversationId)
+  await service.putThreadGeneration(conversationId, claimant.pubkey, claimant.call<ThreadGeneration>('mintThread', {
+    hub: hubId, thread: conversationId, gen: 2, readers: [{ kind: 'user', subject: claimant.pubkey }, ADMINS],
+  }))
+}
+
+/** Until `settled`, or some statement of this database is waiting on a lock. */
+async function untilBlockedOr(settled: () => boolean): Promise<void> {
+  for (;;) {
+    const waiting = await db.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+    if (settled() || waiting[0]!.n > 0) return
+  }
+}
+
+async function groupId(hubId: string, ref: GroupRef): Promise<{ group: string; epoch: number }> {
+  const g = (await keys.currentEpochs(hubId)).groups.find(x => 'kind' in ref && x.kind === ref.kind && x.subject === ref.subject)!
+  return { group: g.group, epoch: g.epoch }
+}
+
+describe('an inbound message (#1034, wire §2.7 rule 1)', () => {
+  it('is REFUSED, and nothing is stored, when the hub has no group to seal it to', async () => {
+    const { hubId } = await hub(false)
+    await expect(receive(hubId, sender(), 'I need help tonight')).rejects.toBeInstanceOf(InboundUnreadableError)
+    expect(await db.select({ id: conversations.id }).from(conversations).where(eq(conversations.hubId, hubId))).toEqual([])
+  }, SCENARIO_MS)
+
+  it('opens a thread born with generation 1, sealed to the responders and admins, who read it before any claim', async () => {
+    const { hubId, admin, vol1, vol2, observer } = await hub(true)
+    const r = await receive(hubId, sender(), 'I need help tonight')
+    expect(r.isNew).toBe(true)
+
+    const [g1] = await keys.generations(r.conversationId)
+    expect(g1!.record.gen).toBe(1)
+    expect(g1!.record.signer).toBeNull()
+    const sms = await groupId(hubId, SMS)
+    const admins = await groupId(hubId, ADMINS)
+    expect(g1!.sealed.headers.map(h => h.rid).sort()).toEqual([sms.group, admins.group].sort())
+
+    const [header] = await headersOf(r.conversationId, r.messageId)
+    expect(header).toMatchObject({ rk: 2, epoch: 1, tier: 6 })
+
+    expect(await admin.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
+    expect(await vol1.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
+    // Every responder reads it, claimed or not (operator decision on #2961).
+    expect(await vol2.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
+    // A member who is no responder opens nothing.
+    expect(await observer.read(hubId, r.conversationId, r.messageId)).toBe('refused:no_held_epoch')
+  }, SCENARIO_MS)
+})
+
+describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2–4)', () => {
+  it('first open mints generation 2; a claim moves the readers; the claimant mints the next; clients seal to the fresh one only', async () => {
+    const { hubId, admin, vol1, vol2, observer } = await hub(true)
+    const contact = sender()
+    const first = await receive(hubId, contact, 'first')
+    const conv = first.conversationId
+    const waitingReaders = [SMS, ADMINS]
+
+    // Rule 3: vol2 opens it first and mints generation 2 to the same readers.
+    await vol2.sync(hubId)
+    await vol2.adoptThread(hubId, conv)
+    const g2 = vol2.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: waitingReaders })
+    await service.putThreadGeneration(conv, vol2.pubkey, g2)
+    // A generation to any other reader set is refused by name, and not stored.
+    // (Minted in the observer's keyring: a keyring keeps what it mints under
+    // that generation number until it adopts or mints another, and this one
+    // is never published.)
+    await observer.sync(hubId)
+    const wider = observer.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [{ kind: 'purpose', subject: 'members' }, ADMINS] })
+    expect(((await service.putThreadGeneration(conv, observer.pubkey, wider).catch(e => e)) as V2RejectedError).reason).toBe('reader_not_declared')
+    expect((await keys.generations(conv)).map(g => g.record.gen)).toEqual([1, 2])
+
+    // Inbound now seals to generation 2, which every responder adopts.
+    const second = await receive(hubId, contact, 'second')
+    expect((await headersOf(conv, second.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect(await vol1.read(hubId, conv, second.messageId)).toBe('second')
+
+    // A claim by someone whose app has not created their user group is refused, naming why.
+    expect(await service.claim(conv, vol2.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    await service.claim(conv, vol1.pubkey)
+
+    // Until a client mints for the new readers, the server seals straight to
+    // them: the other responder's generations open nothing after the claim.
+    const third = await receive(hubId, contact, 'after the claim')
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+    const admins = await groupId(hubId, ADMINS)
+    expect((await headersOf(conv, third.messageId)).map(h => [h.rk, h.rid]).sort()).toEqual([[1, admins.group], [1, userGroup.group]].sort())
+    expect(await vol1.read(hubId, conv, third.messageId)).toBe('after the claim')
+    expect(await admin.read(hubId, conv, third.messageId)).toBe('after the claim')
+    expect(await vol2.read(hubId, conv, third.messageId)).toBe('refused:no_held_epoch')
+    // The responders still read what was written before the claim.
+    expect(await vol2.read(hubId, conv, second.messageId)).toBe('second')
+
+    // A client may not seal to the now-stale generation 2.
+    const staleId = crypto.randomUUID()
+    const stale = vol2.call<SealedTier>('sealTier', {
+      doc: messageDocRef(hubId, conv, staleId), tier: 'message', plaintextHex: Buffer.from('stale').toString('hex'), threads: [g2.record],
+    })
+    const refused = await service.addMessage({ id: staleId, conversationId: conv, direction: 'outbound', authorPubkey: vol2.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed: stale } }).catch(e => e)
+    expect((refused as V2RejectedError).reason).toBe('thread_stale')
+
+    // The claimant mints generation 3 to their user group and admins, and seals to it.
+    await vol1.sync(hubId)
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [{ kind: 'user', subject: vol1.pubkey }, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const replyId = crypto.randomUUID()
+    const reply = vol1.call<SealedTier>('sealTier', {
+      doc: messageDocRef(hubId, conv, replyId), tier: 'message', plaintextHex: Buffer.from('we are here').toString('hex'), threads: [g3.record],
+    })
+    await service.addMessage({ id: replyId, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed: reply } })
+    expect(await admin.read(hubId, conv, replyId)).toBe('we are here')
+    expect(await vol2.read(hubId, conv, replyId)).toBe('refused:no_held_epoch')
+    // vol2 cannot adopt generation 3 at all.
+    expect(await vol2.adoptThread(hubId, conv)).toEqual([1, 2])
+
+    // Inbound goes to the fresh generation 3 again.
+    const fourth = await receive(hubId, contact, 'thank you')
+    expect((await headersOf(conv, fourth.messageId))[0]).toMatchObject({ rk: 2, epoch: 3 })
+    expect(await vol1.read(hubId, conv, fourth.messageId)).toBe('thank you')
+    expect(await vol2.read(hubId, conv, fourth.messageId)).toBe('refused:no_held_epoch')
+  }, SCENARIO_MS)
+
+  it('threadHolders names exactly the candidates a claim accepts, so auto-assignment never picks a refused one', async () => {
+    const { hubId, vol1, vol2 } = await hub(true)
+    const outsider = (await makeClient('outsider')).pubkey
+    expect(await service.threadHolders(hubId, [vol2.pubkey, outsider, vol1.pubkey])).toEqual([vol1.pubkey])
+    // The claim path agrees on each of them.
+    const r = await receive(hubId, sender(), 'hello')
+    expect(await service.claim(r.conversationId, vol2.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    expect(await service.claim(r.conversationId, outsider).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_not_member' })
+    expect((await service.claim(r.conversationId, vol1.pubkey)).assignedTo).toBe(vol1.pubkey)
+  }, SCENARIO_MS)
+
+  it('a transfer to someone with no user group is refused before anything changes', async () => {
+    const { hubId, vol2 } = await hub(true)
+    const r = await receive(hubId, sender(), 'hello')
+    expect(await service.update(r.conversationId, { assignedTo: vol2.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    expect((await service.getById(r.conversationId)).assignedTo).toBeNull()
+  }, SCENARIO_MS)
+})
+
+describe('the removal gate, server half (#2974 stage 2)', () => {
+  it('a removed responder opens nothing written after the responders group rotates, in a waiting thread or a new one', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const before = await receive(hubId, contact, 'before the removal')
+    expect(await vol2.read(hubId, before.conversationId, before.messageId)).toBe('before the removal')
+
+    // vol2 leaves the hub; the admin's app rotates the groups vol2 could read and grants the new epochs.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    const { pending } = admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId })
+    expect(pending.length).toBeGreaterThan(0)
+    for (const p of pending) await rotate(hubId, admin, { group: p.group }, 'removal')
+    await grantPending(hubId, admin)
+    // Every device follows the chain event: the removed one keeps what it held.
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+
+    // The waiting thread's generation 1 is sealed to the old responders epoch:
+    // stale, so the server seals straight to the current epochs.
+    const after = await receive(hubId, contact, 'after the removal')
+    expect((await headersOf(before.conversationId, after.messageId)).every(h => h.rk === 1)).toBe(true)
+    expect(await vol2.read(hubId, before.conversationId, after.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, before.conversationId, after.messageId)).toBe('after the removal')
+
+    // A client brings the waiting thread current. A generation that also
+    // carries a header to the responders' OLD epoch — which vol2 still holds —
+    // is refused by name: exactly one header per reader, at its current epoch.
+    await vol1.sync(hubId)
+    const [g1] = await keys.generations(before.conversationId)
+    const honest = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: before.conversationId, gen: 2, readers: [SMS, ADMINS] })
+    const oldSms = g1!.sealed.headers.find(h => h.rid === (honest.sealed.headers.find(x => x.epoch > 1)?.rid))!
+    const smuggled = { ...honest, sealed: { ...honest.sealed, headers: [...honest.sealed.headers, oldSms] } }
+    expect(((await service.putThreadGeneration(before.conversationId, vol1.pubkey, smuggled).catch(e => e)) as V2RejectedError).reason).toBe('stale_epoch')
+    await service.putThreadGeneration(before.conversationId, vol1.pubkey, honest)
+    const later = await receive(hubId, contact, 'on the new generation')
+    expect((await headersOf(before.conversationId, later.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect(await vol2.read(hubId, before.conversationId, later.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, before.conversationId, later.messageId)).toBe('on the new generation')
+
+    // A new thread's generation 1 is sealed to the new epoch.
+    const fresh = await receive(hubId, sender(), 'a new texter')
+    expect(await vol2.read(hubId, fresh.conversationId, fresh.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, fresh.conversationId, fresh.messageId)).toBe('a new texter')
+    expect(await admin.read(hubId, fresh.conversationId, fresh.messageId)).toBe('a new texter')
+    // What vol2 could read before stays readable to them: removal is forward-only.
+    expect(await vol2.read(hubId, before.conversationId, before.messageId)).toBe('before the removal')
+  }, SCENARIO_MS)
+})
+
+describe('a pending rotation stalls only what exists in the app alone (#3247, operator ruling)', () => {
+  // Between a removal and its rotation a reader group's current epoch is the
+  // one the removed member holds. Content a carrier already transmits in clear
+  // — the caller's inbound message, and the reply a volunteer sends them — is
+  // sealed to it regardless: refusing it buys no confidentiality and costs the
+  // caller their reply. Content that exists only in the app is refused.
+  it('a reply on a carrier channel goes out while its group is pending, and stays readable after the rotation', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const first = await receive(hubId, contact, 'hello')
+    const conv = first.conversationId
+    await vol1.sync(hubId)
+    await vol1.adoptThread(hubId, conv)
+    const g2 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g2)
+    const reply = (text: string, record = g2.record) => {
+      const id = crypto.randomUUID()
+      const sealed = vol1.call<SealedTier>('sealTier', {
+        doc: messageDocRef(hubId, conv, id), tier: 'message', plaintextHex: Buffer.from(text).toString('hex'), threads: [record],
+      })
+      return service.addMessage({ id, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed } })
+    }
+    await reply('before the removal')
+
+    // vol2 is removed; nobody has rotated the responders group yet.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    const sms = await groupId(hubId, SMS)
+    expect((await keys.chainView(hubId)).pendingRotation.has(sms.group)).toBe(true)
+
+    // A client seal to the thread's fresh generation — from a device that has
+    // not yet seen the removal — is accepted and stored by the server.
+    const clientSealed = await reply('in the window')
+    // A device that has seen it refuses to mint or seal for the pending group,
+    // so the app sends only the plaintext the carrier transmits, and the
+    // server seals it — also accepted.
+    vol1.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    expect(() => vol1.call('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })).toThrow(/^rotation_pending:/)
+    expect(() => reply('sealed on a device that saw the removal')).toThrow(/^rotation_pending:/)
+    const serverSealed = await service.addMessage({
+      conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'sealed by the server in the window' },
+    })
+    // The caller's message is accepted too, as it always was.
+    const inbound = await receive(hubId, contact, 'are you there?')
+    for (const id of [clientSealed.id, serverSealed.id, inbound.messageId]) {
+      expect((await headersOf(conv, id))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    }
+
+    // The admin's app rotates and grants. What went out in the window stays
+    // readable to the hub's readers — including a responder who joins after
+    // the rotation, whose grants carry the epochs the history was sealed to.
+    await rotateAfterRemoval(hubId, admin)
+    expect((await keys.chainView(hubId)).pendingRotation.has(sms.group)).toBe(false)
+    expect((await groupId(hubId, SMS)).epoch).toBe(sms.epoch + 1)
+    const vol3 = await makeClient('vol3')
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol3.pubkey, bundle: 'role-volunteer' })
+    await grantPending(hubId, admin)
+    for (const c of [admin, vol1, vol2, vol3]) await c.sync(hubId)
+    for (const reader of [vol1, admin, vol3]) {
+      expect(await reader.read(hubId, conv, clientSealed.id)).toBe('in the window')
+      expect(await reader.read(hubId, conv, serverSealed.id)).toBe('sealed by the server in the window')
+      expect(await reader.read(hubId, conv, inbound.messageId)).toBe('are you there?')
+    }
+
+    // After the rotation the old generation is stale, and nothing new opens
+    // for the removed member.
+    expect(((await reply('stale').catch(e => e)) as V2RejectedError).reason).toBe('thread_stale')
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const after = await reply('after the rotation', g3.record)
+    expect(await vol2.read(hubId, conv, after.id)).toBe('refused:no_held_epoch')
+    expect(await vol3.read(hubId, conv, after.id)).toBe('after the rotation')
+    expect(await admin.read(hubId, conv, after.id)).toBe('after the rotation')
+  }, SCENARIO_MS)
+
+  it('a reply on a thread no carrier transmits (web) is still refused rotation_pending', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const WEB = respondersGroup('web')
+    await rotate(hubId, admin, WEB, 'create')
+    await grantPending(hubId, admin)
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+    const conv = (await service.create({ hubId, channelType: 'web', status: 'waiting' })).id
+    await vol1.adoptThread(hubId, conv)
+    const g2 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: [WEB, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g2)
+    const reply = (text: string) => {
+      const id = crypto.randomUUID()
+      const sealed = vol1.call<SealedTier>('sealTier', {
+        doc: messageDocRef(hubId, conv, id), tier: 'message', plaintextHex: Buffer.from(text).toString('hex'), threads: [g2.record],
+      })
+      return service.addMessage({ id, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed } })
+    }
+    await reply('before the removal')
+
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    const web = await groupId(hubId, WEB)
+    expect((await keys.chainView(hubId)).pendingRotation.has(web.group)).toBe(true)
+    // Through the thread key, and through a copy the server seals: both refused.
+    const refused = await reply('in the window').catch(e => e)
+    expect(refused).toBeInstanceOf(V2RejectedError)
+    expect((refused as V2RejectedError).reason).toBe('rotation_pending')
+    const serverSealed = await service.addMessage({
+      conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'in the window' },
+    }).catch(e => e)
+    expect((serverSealed as V2RejectedError).reason).toBe('rotation_pending')
+    // Nothing was stored.
+    expect((await service.listMessages(conv)).total).toBe(1)
+    // The pre-flight check the route runs refuses it the same way.
+    const checked = await service.checkMessageContent(conv, crypto.randomUUID(), { format: CRYPTO_FORMAT_V2, plaintext: 'in the window' }).catch(e => e)
+    expect((checked as V2RejectedError).reason).toBe('rotation_pending')
+
+    // Once rotated, the next generation carries replies again.
+    await rotateAfterRemoval(hubId, admin)
+    await vol1.sync(hubId)
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [WEB, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const id = crypto.randomUUID()
+    const sealed = vol1.call<SealedTier>('sealTier', {
+      doc: messageDocRef(hubId, conv, id), tier: 'message', plaintextHex: Buffer.from('after').toString('hex'), threads: [g3.record],
+    })
+    await service.addMessage({ id, conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed } })
+    await vol2.sync(hubId)
+    expect(await vol2.read(hubId, conv, id)).toBe('refused:no_held_epoch')
+    expect(await admin.read(hubId, conv, id)).toBe('after')
+  }, SCENARIO_MS)
+})
+
+describe('a generation whose signer left takes nothing new, and inbound still lands (#3247)', () => {
+  // The crate refuses to seal to a generation whose signing device is removed
+  // or whose signer holds no hub permission (`thread_signer_revoked`). If the
+  // server still called that generation fresh, every inbound caller message
+  // to the thread would be refused. It is stale instead, on the server and in
+  // the clients' freshness check: inbound is sealed to the reader groups, a
+  // client seal to it is refused `thread_stale`, and a client mints the next.
+  const signedThenLeft = async (leave: 'device' | 'role') => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const conv = (await receive(hubId, contact, 'hello')).conversationId
+    // vol2's second device opens the thread first and signs generation 2.
+    const dev2 = await addDevice(vol2)
+    await grantPending(hubId, admin)
+    await dev2.sync(hubId)
+    await dev2.adoptThread(hubId, conv)
+    const g2 = dev2.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, dev2.pubkey, g2)
+    const before = await receive(hubId, contact, 'before they left')
+    expect((await headersOf(conv, before.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+
+    if (leave === 'device') {
+      await appendUserLink(vol2, 'device_remove', { type: 'device_remove', deviceId: `${dev2.name}`, devicePubkey: bytesToHex(ed25519.getPublicKey(dev2.signingSeed)) })
+    } else {
+      await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    }
+
+    // The caller's next message is accepted, stored and readable — sealed to
+    // the reader groups, not to the generation whose signer left.
+    const after = await receive(hubId, contact, 'are you still there?')
+    const sms = await groupId(hubId, SMS)
+    const admins = await groupId(hubId, ADMINS)
+    expect((await headersOf(conv, after.messageId)).map(h => [h.rk, h.rid]).sort()).toEqual([[1, admins.group], [1, sms.group]].sort())
+    await vol1.sync(hubId)
+    await admin.sync(hubId)
+    expect(await vol1.read(hubId, conv, after.messageId)).toBe('are you still there?')
+    expect(await admin.read(hubId, conv, after.messageId)).toBe('are you still there?')
+    // What was written before stays readable.
+    expect(await vol1.read(hubId, conv, before.messageId)).toBe('before they left')
+
+    // The client's freshness check reads the same crate rule the server does.
+    expect(vol1.call<{ current: boolean }>('threadSignerCurrent', { hub: hubId, record: g2.record }).current).toBe(false)
+    expect(await keys.currentGenerationIfFresh(await keys.chainView(hubId), conv, [SMS, ADMINS])).toBeNull()
+    return { hubId, admin, vol1, conv, g2, contact }
+  }
+
+  it('the signing DEVICE is removed', async () => {
+    const { hubId, admin, vol1, conv, contact } = await signedThenLeft('device')
+    // The rotation the removal made due; then a responder mints the next
+    // generation, and inbound goes to it again.
+    await rotateAfterRemoval(hubId, admin)
+    await vol1.sync(hubId)
+    const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })
+    await service.putThreadGeneration(conv, vol1.pubkey, g3)
+    const next = await receive(hubId, contact, 'thank you')
+    expect((await headersOf(conv, next.messageId))[0]).toMatchObject({ rk: 2, epoch: 3 })
+    expect(await admin.read(hubId, conv, next.messageId)).toBe('thank you')
+  }, SCENARIO_MS)
+
+  it('the signer\'s ROLE is revoked', async () => {
+    await signedThenLeft('role')
+  }, SCENARIO_MS)
+})
+
+describe('removal of a responder releases their threads (#2961 Model 3)', () => {
+  it('a claimed thread returns to the queue and nothing new is sealed to their user group; their other hubs are untouched', async () => {
+    const people = await makePeople()
+    const { hubId, admin, vol1, vol2 } = await hub(true, people)
+    const elsewhere = await hub(true, people)
+    const theirs = await receive(elsewhere.hubId, sender(), 'another hub')
+    await service.claim(theirs.conversationId, vol1.pubkey)
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'before the removal')
+    await claimAndMint(hubId, conv, vol1)
+    const claimed = await receive(hubId, contact, 'while claimed')
+    expect(await vol1.read(hubId, conv, claimed.messageId)).toBe('while claimed')
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' })
+
+    // With the removal itself, before any admin device acts.
+    expect(await service.getById(conv)).toMatchObject({ assignedTo: null, status: 'waiting' })
+    expect(await service.getById(theirs.conversationId)).toMatchObject({ assignedTo: vol1.pubkey, status: 'active' })
+    const between = await receive(hubId, contact, 'before the admin device acts')
+    const betweenHeaders = await headersOf(conv, between.messageId)
+    expect(betweenHeaders.every(h => h.rk === 1)).toBe(true)
+    expect(betweenHeaders.map(h => h.rid)).not.toContain(userGroup.group)
+
+    await rotateAfterRemoval(hubId, admin)
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+    const after = await receive(hubId, contact, 'after the rotation')
+    expect((await headersOf(conv, after.messageId)).map(h => h.rid)).not.toContain(userGroup.group)
+    // vol1 keeps the thread key they minted and every epoch they adopted.
+    expect(await vol1.open(hubId, conv, after.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol2.open(hubId, conv, after.messageId)).toBe('after the rotation')
+    expect(await admin.open(hubId, conv, after.messageId)).toBe('after the rotation')
+  }, SCENARIO_MS)
+
+  it('a removed member cannot be assigned; added back, only once their app has made a new user-group epoch', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'hello')
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' })
+    expect(await service.claim(conv, vol1.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_not_member' })
+    expect(await service.update(conv, { assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_not_member' })
+
+    await rotateAfterRemoval(hubId, admin)
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol1.pubkey, bundle: 'role-volunteer' })
+    await grantPending(hubId, admin)
+    // Their user group's current epoch is the one from before they left, whose
+    // grants the removal deleted.
+    expect(await service.claim(conv, vol1.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+    await rotate(hubId, vol1, { group: userGroup.group }, 'removal')
+    await grantPending(hubId, vol1)
+    await service.claim(conv, vol1.pubkey)
+    const reply = await receive(hubId, contact, 'welcome back')
+    await vol1.sync(hubId)
+    expect(await vol1.open(hubId, conv, reply.messageId)).toBe('welcome back')
+  }, SCENARIO_MS)
+
+  it.each(['claim', 'transfer'] as const)('a %s racing the removal waits for it and is refused', async (how) => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const { conversationId } = await receive(hubId, sender(), 'hello')
+    const head = (await chain.head(db, hubId))!
+    const revoke = signHubLinkMock({
+      hub: hubId, seq: head.seq + 1, prevHash: head.hash, signerUser: admin.pubkey, signerUserHead: admin.head,
+      body: { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' },
+    }, admin.seedHex)
+    // The removal has run, release and all, and not yet committed.
+    const appended = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const removing = db.transaction(async (tx) => {
+      await chain.appendInTx(tx, hubId, revoke)
+      appended.resolve()
+      await commit.promise
+    })
+    await Promise.race([appended.promise, removing])
+    let settled = false
+    const assigning = (how === 'claim'
+      ? service.claim(conversationId, vol1.pubkey)
+      : service.update(conversationId, { assignedTo: vol1.pubkey }))
+      .catch((e: unknown) => e)
+      .finally(() => { settled = true })
+    await untilBlockedOr(() => settled)
+    commit.resolve()
+    await removing
+    expect(await assigning).toMatchObject({ status: 409, code: 'assignee_not_member' })
+    expect((await service.getById(conversationId)).assignedTo).toBeNull()
+  }, SCENARIO_MS)
+})
+
+describe('erasure of a responder (#2961 Model 3)', () => {
+  it('a thread they claimed returns to the queue, and nothing written after opens with a key they held', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const first = await receive(hubId, contact, 'before the erasure')
+    const conv = first.conversationId
+    await claimAndMint(hubId, conv, vol1)
+
+    await new ErasureService(db).executeErasure(vol1.pubkey, admin.pubkey, 'erasure requested', new AuditService(db))
+
+    // At once, before any admin device acts: nobody is assigned, it waits again,
+    // and no header of what arrives names the erased member's own user group,
+    // which only their device could ever rotate.
+    expect(await service.getById(conv)).toMatchObject({ assignedTo: null, status: 'waiting' })
+    const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+    const between = await receive(hubId, contact, 'before the admin device acts')
+    const betweenHeaders = await headersOf(conv, between.messageId)
+    // Sealed straight to groups, never to the generation the erased member minted.
+    expect(betweenHeaders.every(h => h.rk === 1)).toBe(true)
+    expect(betweenHeaders.map(h => h.rid)).not.toContain(userGroup.group)
+    // Nor may it be handed back to them while the chain still lists them.
+    expect(await service.update(conv, { assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_erased' })
+
+    // The admin device signs them out, rotates what they read and grants.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' })
+    await rotateAfterRemoval(hubId, admin)
+    for (const c of [admin, vol1, vol2]) await c.sync(hubId)
+
+    const after = await receive(hubId, contact, 'after the erasure')
+    expect((await headersOf(conv, after.messageId)).every(h => h.rk === 1)).toBe(true)
+    // vol1's keyring keeps the thread key it minted and every epoch it was granted.
+    expect(await vol1.open(hubId, conv, after.messageId)).toBe('refused:no_held_epoch')
+    expect(await vol2.open(hubId, conv, after.messageId)).toBe('after the erasure')
+    expect(await admin.open(hubId, conv, after.messageId)).toBe('after the erasure')
+  }, SCENARIO_MS)
+
+  // `re-send` names the assignee the thread still shows, read before the erasure committed.
+  it.each(['claim', 'transfer', 're-send'] as const)('a %s racing the erasure waits for it and is refused', async (how) => {
+    const { hubId, vol1 } = await hub(true)
+    const { conversationId } = await receive(hubId, sender(), 'hello')
+    if (how === 're-send') await service.claim(conversationId, vol1.pubkey)
+    // The erasure holds the user's row from its first statement to its commit.
+    const locked = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const erasing = db.transaction(async (tx) => {
+      await tx.update(users).set({ status: 'erased' }).where(eq(users.pubkey, vol1.pubkey))
+      await tx.update(conversations).set({ assignedTo: null, status: 'waiting' }).where(eq(conversations.assignedTo, vol1.pubkey))
+      locked.resolve()
+      await commit.promise
+    })
+    await locked.promise
+    let settled = false
+    const assigning = (how === 'claim'
+      ? service.claim(conversationId, vol1.pubkey)
+      : service.update(conversationId, { assignedTo: vol1.pubkey }))
+      .catch((e: unknown) => e)
+      .finally(() => { settled = true })
+    // Until it is waiting on that row (or, wrongly, has finished without looking).
+    await untilBlockedOr(() => settled)
+    commit.resolve()
+    await erasing
+    expect(await assigning).toMatchObject({ status: 409, code: 'assignee_erased' })
+    expect((await service.getById(conversationId)).assignedTo).toBeNull()
+  }, SCENARIO_MS)
+})

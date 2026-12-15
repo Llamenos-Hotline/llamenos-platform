@@ -12,7 +12,7 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // users
@@ -75,7 +75,7 @@ export const users = pgTable('users', {
     .notNull()
     .defaultNow(),
   /** The crypto format that wrote `name_sealed` and `phone_sealed` (#2964). */
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [cryptoFormatCheck('users', table.cryptoFormat)])
 
 // ---------------------------------------------------------------------------
@@ -149,7 +149,7 @@ export const inviteCodes = pgTable('invite_codes', {
    */
   signedInvite: jsonb('signed_invite'),
   /** The crypto format that wrote `contact_sealed` (#2964). */
-  cryptoFormat: cryptoFormatColumn(),
+  cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [cryptoFormatCheck('invite_codes', table.cryptoFormat)])
 
 // ---------------------------------------------------------------------------
@@ -253,7 +253,7 @@ export const devices = pgTable(
     appVersion: text('app_version'),
     lastIpHash: text('last_ip_hash'),
     /** The crypto format that wrote the sealed tokens and name (#2964). */
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     index('devices_pubkey_idx').on(table.pubkey),

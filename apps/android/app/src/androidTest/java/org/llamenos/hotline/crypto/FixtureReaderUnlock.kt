@@ -35,6 +35,31 @@ private const val FIXTURE_SIGNING_SEED_BYTE: Byte = 0x5a
  * unlock fails loudly here; it cannot pass vacuously.
  */
 internal suspend fun unlockFixtureReader(name: String, x25519SecretHex: String, x25519PubkeyHex: String): CryptoService {
+    val encryptionSeed = fixtureHexToBytes(x25519SecretHex)
+    assertEquals(
+        "the fixture's published pubkey must be the one its secret derives",
+        x25519PubkeyHex,
+        X25519PrivateKeyParameters(encryptionSeed, 0).generatePublicKey().encoded.toFixtureHex(),
+    )
+    return unlockFixtureDevice(
+        name,
+        signingSeed = ByteArray(32) { FIXTURE_SIGNING_SEED_BYTE },
+        encryptionSeed = encryptionSeed,
+        kemSeed = ByteArray(32).also { SecureRandom().nextBytes(it) },
+    )
+}
+
+/**
+ * A [CryptoService] unlocked, via the production `mobileUnlock`, as a fixture device
+ * whose three seeds the fixture names — a format-2 keyring fixture's `device`
+ * (`HubChainVectorTest`), or a format-1 reader ([unlockFixtureReader]).
+ */
+internal suspend fun unlockFixtureDevice(
+    name: String,
+    signingSeed: ByteArray,
+    encryptionSeed: ByteArray,
+    kemSeed: ByteArray,
+): CryptoService {
     val svc = CryptoService()
     assertTrue(
         "the native crypto library must be loaded — this test is worthless against a mock",
@@ -43,14 +68,7 @@ internal suspend fun unlockFixtureReader(name: String, x25519SecretHex: String, 
     val params = svc.generateDeviceKeys("kdf-params-probe", FIXTURE_PIN)
     svc.lock()
 
-    val encryptionSeed = fixtureHexToBytes(x25519SecretHex)
-    assertEquals(
-        "the fixture's published pubkey must be the one its secret derives",
-        x25519PubkeyHex,
-        X25519PrivateKeyParameters(encryptionSeed, 0).generatePublicKey().encoded.toFixtureHex(),
-    )
-    val signingSeed = ByteArray(32) { FIXTURE_SIGNING_SEED_BYTE }
-    val kemSeed = ByteArray(32).also { SecureRandom().nextBytes(it) }
+    val x25519PubkeyHex = X25519PrivateKeyParameters(encryptionSeed, 0).generatePublicKey().encoded.toFixtureHex()
     val salt = ByteArray(32).also { SecureRandom().nextBytes(it) }
     val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
     val kek = ByteArray(32)

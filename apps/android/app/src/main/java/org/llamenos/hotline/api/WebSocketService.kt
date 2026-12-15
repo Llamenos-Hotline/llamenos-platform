@@ -38,6 +38,7 @@ import org.llamenos.hotline.model.LlamenosEvent
 import org.llamenos.hotline.service.AttributedHubEvent
 import org.llamenos.protocol.CryptoLabels
 import org.llamenos.protocol.HubIncidentRelayEvent
+import org.llamenos.protocol.HubKeysRelayEvent
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -79,11 +80,14 @@ class WebSocketService @Inject constructor(
         /** `KIND_HUB_INCIDENT` (packages/shared/event-kinds.ts): the incident doorbell. */
         const val KIND_HUB_INCIDENT = 1050
 
+        /** `KIND_HUB_KEYS` (packages/shared/event-kinds.ts): a hub's chain or grants changed (#2961). */
+        const val KIND_HUB_KEYS = 1060
+
         /**
          * Relay event kinds subscribed on every member hub: call ring/update/voicemail,
-         * new message, conversation assigned, hub incident, presence. Mirrors desktop and iOS.
+         * new message, conversation assigned, hub incident, hub keys, presence. Mirrors desktop and iOS.
          */
-        val RELAY_EVENT_KINDS = listOf(1000, 1001, 1002, 1010, 1011, KIND_HUB_INCIDENT, 20000)
+        val RELAY_EVENT_KINDS = listOf(1000, 1001, 1002, 1010, 1011, KIND_HUB_INCIDENT, KIND_HUB_KEYS, 20000)
 
         /** Strict: an incident doorbell carrying anything beyond `{incidentId, state}` is dropped. */
         private val strictJson = Json { ignoreUnknownKeys = false }
@@ -558,6 +562,16 @@ class WebSocketService @Inject constructor(
                 null
             }
         }
+        // The hub-keys doorbell likewise: exactly `{change}`, discriminated by kind.
+        if (kind == KIND_HUB_KEYS) {
+            return try {
+                val doorbell = strictJson.decodeFromString<HubKeysRelayEvent>(content)
+                LlamenosEvent.HubKeysChanged(doorbell.change.value)
+            } catch (_: Exception) {
+                android.util.Log.w("WebSocketService", "Dropped a hub keys event that does not match its schema")
+                null
+            }
+        }
         return try {
             val obj = json.parseToJsonElement(content).jsonObject
             val type = obj["type"]?.jsonPrimitive?.content ?: return null
@@ -586,6 +600,9 @@ class WebSocketService @Inject constructor(
                     obj["assignedTo"]?.jsonPrimitive?.content
                 )
                 "conversation:closed" -> LlamenosEvent.ConversationClosed(
+                    obj["conversationId"]?.jsonPrimitive?.content ?: return null
+                )
+                "conversation:thread-key" -> LlamenosEvent.ConversationThreadKey(
                     obj["conversationId"]?.jsonPrimitive?.content ?: return null
                 )
                 else -> LlamenosEvent.Unknown(type)

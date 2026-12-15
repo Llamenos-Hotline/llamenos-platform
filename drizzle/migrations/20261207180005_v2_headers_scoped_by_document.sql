@@ -1,0 +1,2 @@
+ALTER TABLE "sealed_document_headers" DROP CONSTRAINT "sealed_document_headers_doc_id_tier_rk_rid_pk";--> statement-breakpoint
+ALTER TABLE "sealed_document_headers" ADD CONSTRAINT "sealed_document_headers_hub_id_type_ref_doc_id_tier_rk_rid_pk" PRIMARY KEY("hub_id","type_ref","doc_id","tier","rk","rid");

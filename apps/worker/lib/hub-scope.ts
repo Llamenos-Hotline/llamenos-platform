@@ -124,6 +124,40 @@ export function callerHasHubAccess(c: Context<AppEnv>, hubId: string): boolean {
 }
 
 /**
+ * True when the caller holds `permission` in `hubId` — the hub-resolved set
+ * hubContext would give them there (a super-admin holds every permission in
+ * every hub; no other global role reaches into a hub).
+ *
+ * For a router mounted outside `/hubs/:hubId` whose request names its hub in a
+ * body, query or stored row — the recovery group (#3292). A global
+ * `requirePermission` there would consult only the caller's global roles,
+ * which since custom platform roles went (#2961) carry nothing but `*`.
+ */
+export function callerHasHubPermission(c: Context<AppEnv>, hubId: string, permission: string): boolean {
+  const user = c.get('user')
+  return hasHubPermission(user.roles, user.hubRoles ?? [], c.get('allRoles'), hubId, permission)
+}
+
+/**
+ * Route guard for a router mounted outside `/hubs/:hubId` whose rows each
+ * belong to a hub: the caller must hold `permission` in at least one hub (a
+ * super-admin holds it in all of them). It is only the coarse gate — it says
+ * nothing about WHICH hub, so the handler must still check
+ * {@link callerHasHubPermission} in the hub the request names, once it knows it.
+ * Refusing here keeps a caller who holds the permission nowhere from reaching
+ * any lookup, so they learn nothing about which rows exist.
+ */
+export function requirePermissionInAnyHub(permission: string) {
+  return createMiddleware<AppEnv>(async (c, next) => {
+    const hubIds = hubsWithPermission(c, permission)
+    if (hubIds !== null && hubIds.length === 0) {
+      return c.json({ error: 'Forbidden', required: permission }, 403)
+    }
+    await next()
+  })
+}
+
+/**
  * True when the caller still holds a role in at least one hub — the same
  * admission rule as hubContext and {@link callerHasHubAccess}, asked across
  * every hub they are assigned to (see `hasAnyHubAccess`).

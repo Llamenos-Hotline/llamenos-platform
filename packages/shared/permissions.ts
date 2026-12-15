@@ -8,6 +8,7 @@
  */
 
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
+import type { StoredSealedTier } from '@protocol/schemas/sealed'
 
 // --- Permission Catalog ---
 
@@ -225,6 +226,15 @@ export const PERMISSION_CATALOG = {
   // Retention (EP08)
   'retention:manage': 'Configure hub-level data retention periods',
 
+  // Recovery group (EP09, #3292). Hub permissions: a recovery group, its
+  // sessions, shares and envelopes all belong to one hub, and every recovery
+  // route checks these in the hub the request names. `hold-share` is in no
+  // default role — share holders are chosen people, granted through a hub role.
+  'recovery:manage': "Enrol, rotate and cancel the hub's recovery group and sessions",
+  'recovery:view': "View the hub's recovery group and recovery sessions",
+  'recovery:approve': 'Approve an emergency override of a recovery delay',
+  'recovery:hold-share': "Hold a share of the hub's recovery secret and contribute it",
+
   // Bans — platform scope (EP08, extends existing bans domain)
   'bans:read-platform': 'View bans across all hubs',
   'bans:create-platform': 'Create bans that apply across all hubs',
@@ -245,7 +255,7 @@ export type Permission = keyof typeof PERMISSION_CATALOG
 export const PERMISSION_GROUP_DOMAINS = [
   'audit', 'bans', 'blasts', 'calls', 'cases', 'contacts', 'conversations',
   'erasure', 'events', 'evidence', 'files', 'firehose', 'hubs', 'invites', 'messaging',
-  'metrics', 'notes', 'reports', 'retention', 'settings', 'shifts', 'system', 'tags', 'teams', 'telephony', 'users',
+  'metrics', 'notes', 'recovery', 'reports', 'retention', 'settings', 'shifts', 'system', 'tags', 'teams', 'telephony', 'users',
 ] as const
 
 /** All permission domains (first part before the colon) */
@@ -268,16 +278,15 @@ export interface Role {
   id: string
   /**
    * Plaintext only for the seeded {@link DEFAULT_ROLES}, whose names are public
-   * constants shipped in this file. Every custom role is `null` here: a hub
-   * role's name is sealed under its hub key (`encryptedName`,
-   * `LABEL_HUB_ROLE_ENCRYPT`), a platform role's in per-admin `envelopes`. A
-   * role vocabulary describes what an organisation does and who does it, so it
-   * is never stored in the clear (#2780).
+   * constants shipped in this file. Every custom role is a hub role and `null`
+   * here: its `{ name, description }` is `sealed` to the hub's `members` group
+   * (#2961). A role vocabulary describes what an organisation does and who
+   * does it, so it is never stored in the clear (#2780).
    */
   name: string | null
   /**
    * The hub that owns this role, or null/absent for a deployment-wide role
-   * (the seeded defaults and platform roles). A hub-owned role is assignable
+   * (only the seeded ones: custom roles exist only inside a hub, #2177). A hub-owned role is assignable
    * only inside its hub — see {@link roleUsableIn}.
    */
   hubId?: string | null
@@ -292,9 +301,8 @@ export interface Role {
   isDefault: boolean   // ships with system
   isSystem: boolean    // can't be modified at all (super-admin)
   description: string
-  encryptedName?: string | null
-  encryptedDescription?: string | null
-  envelopes?: Array<{ adminPubkey: string; encryptedName: string; encryptedDescription: string }>
+  /** A hub role's sealed `{ name, description }` (type `hub-role`); null for a seeded role. */
+  sealed?: StoredSealedTier | null
   assignedUserCount?: number
   createdAt: string
   updatedAt: string
@@ -329,6 +337,10 @@ export const DEFAULT_ROLES: Omit<Role, 'createdAt' | 'updatedAt'>[] = [
       'teams:*', 'tags:*',
       'metrics:read', 'system:view-roles',
       'erasure:*', 'retention:manage',
+      // A hub's recovery group is the hub's own business (#3292). Not
+      // `recovery:*`: `hold-share` makes its holder a custodian of the hub's
+      // recovery secret, which an admin is chosen for, not given by default.
+      'recovery:manage', 'recovery:view', 'recovery:approve',
       // No `bans:*-platform`: a platform ban applies to every hub, which is not
       // a hub's to decide. It was inert only because /admin/bans is mounted
       // unscoped, and would have gone live the moment this role was granted
@@ -560,6 +572,9 @@ export const READER_PURPOSE_PERMISSIONS = {
   admin: HUB_ADMIN_PERMISSIONS,
   'call-history': ['calls:read-history'],
   'shift-overrides': ['shifts:manage-overrides'],
+  // Every user holding a role grant in the hub: no permission is needed, and
+  // none (platform permissions included) adds anyone (#2961 stage 2).
+  members: [],
 } as const satisfies Record<ReaderPurpose, readonly Permission[]>
 
 /**
@@ -801,6 +816,7 @@ export const PERMISSION_GROUP_LABELS: Record<string, string> = {
   tags: 'Tags',
   erasure: 'Erasure',
   retention: 'Retention',
+  recovery: 'Recovery',
 }
 
 // --- Permission Validation ---

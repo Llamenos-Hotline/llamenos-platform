@@ -2903,6 +2903,7 @@
       "messaging": "Messaging",
       "metrics": "Metrics",
       "notes": "Notes",
+      "recovery": "Pagbawi",
       "reports": "Reports",
       "settings": "Settings",
       "shifts": "Shifts",
@@ -4960,5 +4961,28 @@
       "not-a-simulated-call": "Hindi iyon simulated na tawag.",
       "unknown-hub": "Hindi umiiral ang hub na ito."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Tinanggihan ang isang key para sa hub na ito ({{count}})",
+      "grantRefusedBody": "Hindi tinanggap ng device na ito ang key na ibinigay dito, dahil bumagsak ito sa isang pagsusuri ({{codes}}). Dapat itong tingnan ng isang admin: maaaring nag-alok ang server ng key na hindi nilagdaan ng record ng hub."
+    },
+    "waiting": {
+      "title": "Naghihintay na tapusin ng isang admin ang setup",
+      "body": "Hindi pa naibibigay ng device ng isang admin sa device na ito ang mga key ng hub na ito. Hangga't hindi pa, hindi mo mababasa ang naka-encrypt dito."
+    },
+    "admin": {
+      "unreachable": "Mga miyembrong naghihintay na tapusin ng isang admin ang setup: {{count}}. Kailangan nilang mag-sign in sa device na sumusuporta sa kasalukuyang encryption.",
+      "escrowRotated": "Mga bersyon ng key na hindi saklaw ng kasalukuyang escrow key: {{count}}. Ginawa ang mga ito sa ilalim ng escrow key na pinalitan o inalis na.",
+      "refused": "Mga key na hindi naibahagi: {{count}} ({{codes}}). Naibahagi ang iba.",
+      "rotationPending": "Nakabinbin ang pagpapalit ng key para sa {{count}} grupo: mababasa pa rin ang mga ito ng taong umalis, o ng napalitang escrow key, hanggang mapalitan ang mga key.",
+      "grantsPending": "Hindi pa naibabahagi ang mga bagong key para sa {{count}} grupo: ligtas na iniingatan ng device na ito ang mga ito at susubukan muling ipamahagi.",
+      "erasureRevoked": "Inalis ng device na ito ang {{count}} miyembro dahil iniulat ng server na nabura o na-deactivate na sila: {{members}}. Kung may isa sa kanila na hindi ganoon, bigyan siyang muli ng access.",
+      "rewrapPending": "Nakabinbin ang muling pag-wrap para sa {{count}} item: lilipat ang mga ito sa kasalukuyang mga key sa susunod na pagtakbo ng device ng isang admin.",
+      "rekeying": "Nagpapalit ng mga susi matapos alisin ang {{count}} miyembro: naka-pause ang pagpapadala sa mga grupong nababasa nila hanggang matapos ito.",
+      "rekeyFailedTitle": "Hindi natapos ang pagpapalit ng mga susi matapos ang pag-alis ({{count}})",
+      "rekeyFailedBody": "Pag-alis kay {{member}}: {{error}}. Walang bagong ipinapadala sa mga grupong nababasa niya hanggang mapalitan ang mga susi; awtomatikong susubukan muli ng device na ito."
+    },
+    "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya."
   }
 }

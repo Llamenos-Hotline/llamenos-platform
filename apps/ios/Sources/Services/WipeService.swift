@@ -46,8 +46,7 @@ final class WipeService {
         // 1. Keychain — delete ALL items (device keys, PIN data, biometric, wake keys)
         keychainService.deleteAll()
 
-        // 2. Rust crypto state — zeroize hub keys then lock (zeroize device secrets)
-        cryptoService.clearHubKeys()
+        // 2. Rust crypto state — lock zeroizes device secrets and the format-2 keyring
         cryptoService.lock()
 
         // 3. Wake key service — remove registered wake keypair
@@ -117,8 +116,7 @@ final class WipeService {
     /// Logout cleanup — less aggressive, preserves device keys for re-login.
     /// Does NOT clear: keychain (device keys), crash logs, URL cache, cookies, temp/caches dirs.
     func logout() {
-        // Clear hub-scoped crypto state (hub keys, server event keys)
-        cryptoService.clearHubKeys()
+        // Lock: zeroizes device secrets and the format-2 keyring in Rust
         cryptoService.lock()
 
         // Clean up wake key registration

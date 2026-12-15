@@ -7,7 +7,10 @@ import {
   getPermissionsByDomain,
   isValidPermission,
   PERMISSION_GROUP_LABELS,
+  expandPermissions,
+  isInstanceLevel,
 } from '../permissions'
+import en from '../../i18n/locales/en.json'
 
 /** Look up a default role by slug, failing loudly (rather than via a non-null assertion) if it's missing. */
 function getDefaultRole(slug: string) {
@@ -142,5 +145,36 @@ describe('PERMISSION_GROUP_DOMAINS', () => {
     for (const domain of PERMISSION_GROUP_DOMAINS) {
       expect(catalogDomains.has(domain)).toBe(true)
     }
+  })
+})
+
+describe('recovery:* are catalogued hub permissions (#3292)', () => {
+  const recovery = ['recovery:manage', 'recovery:view', 'recovery:approve', 'recovery:hold-share']
+
+  test.each(recovery)('%s is in the catalog, so a hub role may carry it', (perm) => {
+    expect(perm in PERMISSION_CATALOG).toBe(true)
+    expect(isValidPermission(perm)).toBe(true)
+  })
+
+  test.each(recovery)('%s is a hub permission, never instance-level', (perm) => {
+    expect(isInstanceLevel(perm)).toBe(false)
+  })
+
+  test('the recovery domain has a picker label', () => {
+    expect(PERMISSION_GROUP_LABELS['recovery']).toBe('Recovery')
+    expect(en.permissions.groups.recovery).toBe('Recovery')
+  })
+
+  test('the hub-admin template carries manage, view and approve', () => {
+    const granted = expandPermissions(getDefaultRole('hub-admin').permissions)
+    expect(granted).toEqual(expect.arrayContaining(['recovery:manage', 'recovery:view', 'recovery:approve']))
+  })
+
+  test('no default role but super-admin carries hold-share: holders are granted it through a hub role', () => {
+    const holders = DEFAULT_ROLES
+      .filter(r => r.slug !== 'super-admin')
+      .filter(r => permissionGranted(r.permissions, 'recovery:hold-share'))
+      .map(r => r.slug)
+    expect(holders).toEqual([])
   })
 })

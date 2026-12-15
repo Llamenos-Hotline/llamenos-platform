@@ -125,6 +125,7 @@ Before({ tags: '@hub-isolation' }, async ({ request, world }) => {
 
   // Create admin users for each hub
   const roleA = await createRoleViaApi(request, {
+    hubId: hubAId,
     permissions: [
       'telephony:manage-providers',
       'telephony:view-providers',
@@ -133,6 +134,7 @@ Before({ tags: '@hub-isolation' }, async ({ request, world }) => {
     ],
   })
   const roleB = await createRoleViaApi(request, {
+    hubId: hubBId,
     permissions: [
       'telephony:manage-providers',
       'telephony:view-providers',

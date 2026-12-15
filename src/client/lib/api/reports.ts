@@ -1,6 +1,6 @@
 import { DeletionConfirmed } from '@/lib/admin-deletion'
-import { request, activeHubPath } from './client'
-import type { Conversation, ConversationMessage, MessageListResponse, Report, CreateReportBody, CreateReportTypeBody, OkResponse, ReportCategoriesResponse, ReportFilesResponse, ReportListResponse, ReportMessageBody, ReportTypeListResponse, ReportTypeResponse, UpdateReportBody, UpdateReportTypeBody } from '@protocol/schemas'
+import { request, activeHubPath, hubPath } from './client'
+import type { Conversation, ConversationMessage, MessageListResponse, Report, CreateReportBody, CreateReportTypeBody, OkResponse, ReportCategoriesResponse, ReportFilesResponse, ReportListResponse, ReportMessageBody, ReportTypeListResponse, ReportTypeResponse, UpdateReportBody, UpdateReportTypeBody, AssigneeEnvelopeGapsResponse, AddAssigneeEnvelopesBody, AddAssigneeEnvelopesResponse } from '@protocol/schemas'
 
 /** Narrowing of ConversationMessage conversionStatus enum from conversationResponseSchema */
 export type ConversionStatus = NonNullable<NonNullable<Conversation['metadata']>['conversionStatus']>
@@ -48,6 +48,28 @@ export async function assignReport(id: string, assignedTo: string) {
     method: 'POST',
     body: JSON.stringify({ assignedTo }),
   })
+}
+
+/**
+ * One page of a hub's reports, for the assignee re-wrap sweep. Names the hub
+ * explicitly: the sweep runs in every member hub, never only the active one.
+ */
+export async function listReportsInHub(hubId: string, params: { status: string; page: number; limit: number }) {
+  const qs = new URLSearchParams({ status: params.status, page: String(params.page), limit: String(params.limit) })
+  return request<ReportListResponse>(hubPath(hubId, `/reports?${qs}`))
+}
+
+/** Format-1 report messages the current assignee cannot yet open (PROTOCOL.md §2.4.1). */
+export async function getReportAssigneeEnvelopeGaps(hubId: string, reportId: string) {
+  return request<AssigneeEnvelopeGapsResponse>(hubPath(hubId, `/reports/${reportId}/assignee-envelopes`))
+}
+
+/** Append client-sealed envelopes for the report's current assignee. All-or-nothing. */
+export async function addReportAssigneeEnvelopes(hubId: string, reportId: string, body: AddAssigneeEnvelopesBody) {
+  return request<AddAssigneeEnvelopesResponse>(
+    hubPath(hubId, `/reports/${reportId}/assignee-envelopes`),
+    { method: 'POST', body: JSON.stringify(body) },
+  )
 }
 
 export async function updateReport(id: string, data: UpdateReportBody) {

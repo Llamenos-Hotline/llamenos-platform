@@ -3,6 +3,8 @@
  * Covers E2EE roundtrip, session management, and DO routing verification via API.
  */
 import { expect } from '@playwright/test'
+import type { ConversationMessage } from '@protocol/schemas/conversations'
+import { openThreadMessageViaApi } from '../../v2-keyring-helpers'
 import {Given, When, Then, getState, setState, Before} from './fixtures'
 import { getSharedState } from './shared-state'
 import { getScenarioState } from './common.steps'
@@ -30,16 +32,15 @@ import {
   unwrapKey,
   adminHpkeRecipient,
   hpkeRecipientForSeed,
-  openStoredRecordKey,
-  decryptStoredRecordContent,
-  type TestHpkeRecipient,
 } from '../../crypto-helpers'
-import { LABEL_MESSAGE, LABEL_NOTE_KEY } from '@shared/crypto-labels'
+import { LABEL_NOTE_KEY } from '@shared/crypto-labels'
 
 // ── Local security test state ────────────────────────────────────
 
 interface SecurityTestState {
   volunteerKeypair?: { seedHex: string; pubkey: string }
+  /** An assignment the scenario attempted, as the server answered it. */
+  assignment?: { status: number; code?: string }
   adminKeypair?: { seedHex: string; pubkey: string }
   thirdPartyKeypair?: { seedHex: string; pubkey: string }
   adminKeypairs: Array<{ seedHex: string; pubkey: string }>
@@ -248,11 +249,7 @@ Then('decryption should fail', async ({ world }) => {
 })
 
 /** A stored message as the conversations API returns it. */
-interface StoredMessage {
-  id: string
-  encryptedContent?: string
-  readerEnvelopes?: Array<{ pubkey: string; ct: string; enc: string }>
-}
+type StoredMessage = Pick<ConversationMessage, 'id' | 'conversationId' | 'cryptoFormat' | 'encryptedContent' | 'readerEnvelopes' | 'headers'>
 
 /** Fetch the scenario's stored message back over the API as `authSeedHex`. */
 async function fetchStoredMessageAs(
@@ -279,46 +276,27 @@ async function fetchStoredMessageAs(
 }
 
 /**
- * Fetch the stored message back as `readerSeedHex`, open the reader envelope
- * addressed to that reader's X25519 key, and return the plaintext.
- *
- * The server seals inbound messages itself, so this is the only way to assert
- * that a reader can actually read one. Asserting HTTP 200 on the conversation
- * says nothing about whether the envelope opens.
- *
- * `authSeedHex` authenticates the API call; `reader` is the HPKE key the
- * envelope is addressed to. They are different values for the admin, which is
- * why the reader is passed in rather than derived from the auth seed here.
- *
- * The server writes these rows through `apps/worker/lib/crypto.ts`, which binds
- * the label as HPKE `info` and NO AAD on either layer (#1393) — so both layers
- * are opened with the stored-record readers, not the canonical ones.
+ * Fetch the stored message back as `seedHex` and open it with that user's
+ * device keyring (#2961 §2.7): the thread's key generations their groups
+ * open, or the group epochs a header names. The server seals inbound
+ * messages itself, so this is the only way to assert a reader can read one —
+ * HTTP 200 on the conversation says nothing about whether the seal opens.
  */
 async function decryptStoredMessageAs(
   request: import('@playwright/test').APIRequestContext,
   world: Record<string, unknown>,
-  authSeedHex: string,
-  reader: TestHpkeRecipient,
+  seedHex: string,
   readerLabel: string,
 ): Promise<string> {
-  const message = await fetchStoredMessageAs(request, world, authSeedHex, readerLabel)
-
-  const envelope = message.readerEnvelopes?.find(e => e.pubkey === reader.pubkeyHex)
-  expect(
-    envelope,
-    `no reader envelope addressed to ${readerLabel}'s X25519 key ${reader.pubkeyHex}; ` +
-      `the server sealed to ${JSON.stringify(message.readerEnvelopes?.map(e => e.pubkey))}`,
-  ).toBeTruthy()
-
-  const messageKey = await openStoredRecordKey(envelope!.ct, envelope!.enc, reader.skHex, LABEL_MESSAGE)
-  return decryptStoredRecordContent(message.encryptedContent!, messageKey)
+  const message = await fetchStoredMessageAs(request, world, seedHex, readerLabel)
+  return openThreadMessageViaApi(request, getScenarioState(world).hubId, message, seedHex)
 }
 
 When('a message {string} is encrypted for volunteer and admin', async ({ request, world }, messageText: string) => {
   const state = getSecTestState(world)
   expect(state.volunteerKeypair, 'the scenario needs a registered volunteer first').toBeDefined()
 
-  const { simulateIncomingMessage, uniqueCallerNumber } = await import('../../simulation-helpers')
+  const { simulateIncomingMessage, uniqueCallerNumber, ensureThreadReaders } = await import('../../simulation-helpers')
   const sender = uniqueCallerNumber()
   const volunteer = state.volunteerKeypair
   if (!volunteer) throw new Error('the scenario needs a registered volunteer first')
@@ -336,6 +314,9 @@ When('a message {string} is encrypted for volunteer and admin', async ({ request
     channel: 'sms',
     hubId: getScenarioState(world).hubId,
   })
+  // The volunteer reads an assigned thread through their own user group,
+  // which their app creates when it opens the hub (#2961 §2.7).
+  await ensureThreadReaders(request, { hubId: getScenarioState(world).hubId, memberSeeds: [volunteer.seedHex] })
   const assigned = await apiPatch(
     request,
     `/hubs/${getScenarioState(world).hubId}/conversations/${opening.conversationId}`,
@@ -362,40 +343,58 @@ When('the encrypted message is stored on the server', async ({ world }) => {
 Then('the volunteer can decrypt the message to {string}', async ({ request, world }, expectedText: string) => {
   const state = getSecTestState(world)
   expect(state.volunteerKeypair).toBeDefined()
-  const plaintext = await decryptStoredMessageAs(
-    request,
-    world,
-    state.volunteerKeypair!.seedHex,
-    hpkeRecipientForSeed(state.volunteerKeypair!.seedHex),
-    'the volunteer',
-  )
+  const plaintext = await decryptStoredMessageAs(request, world, state.volunteerKeypair!.seedHex, 'the volunteer')
   expect(plaintext).toBe(expectedText)
 })
 
 Then('the admin can decrypt the message to {string}', async ({ request, world }, expectedText: string) => {
-  const plaintext = await decryptStoredMessageAs(
-    request,
-    world,
-    ADMIN_SEED,
-    adminHpkeRecipient(),
-    'the admin',
-  )
+  const plaintext = await decryptStoredMessageAs(request, world, ADMIN_SEED, 'the admin')
   expect(plaintext).toBe(expectedText)
 })
 
-Then('no reader envelope is addressed to an auth key', async ({ request, world }) => {
+Then('the message is sealed to its thread and never to an auth key', async ({ request, world }) => {
+  // A user's pubkey is their Ed25519 auth key; DHKEM accepts those bytes as a
+  // peer key no device holds, so a seal addressed to one is well-formed and
+  // permanently unopenable — the #1021 defect. A conversation message names no
+  // user key at all: its headers name the thread's key generation or the
+  // thread's groups, by their chain ids, and its format is 2.
   const state = getSecTestState(world)
-  expect(state.volunteerKeypair, 'the scenario needs a registered volunteer first').toBeDefined()
-  // A user's pubkey is their Ed25519 auth key. DHKEM(X25519) accepts those
-  // bytes as a peer public key whose secret no device holds, so an envelope
-  // addressed to one is well-formed, the right shape, and permanently
-  // unopenable — the exact #1021 defect. Compare against the actual keys, not
-  // a hex-shape regex: a shape check is precisely what passed on #1021.
   const message = await fetchStoredMessageAs(request, world, ADMIN_SEED, 'the admin')
-  expect(message.readerEnvelopes?.length, 'message has no reader envelopes').toBeGreaterThan(0)
-  const sealedTo = message.readerEnvelopes!.map(e => e.pubkey)
-  expect(sealedTo, "sealed to the volunteer's auth key").not.toContain(state.volunteerKeypair!.pubkey)
-  expect(sealedTo, "sealed to the admin's auth key").not.toContain(seedHexToPubkey(ADMIN_SEED))
+  expect(message.cryptoFormat).toBe(2)
+  expect(message.readerEnvelopes ?? []).toEqual([])
+  expect(message.headers?.length, 'message has no headers').toBeGreaterThan(0)
+  const named = JSON.stringify(message.headers)
+  if (state.volunteerKeypair) expect(named, "sealed to the volunteer's auth key").not.toContain(state.volunteerKeypair.pubkey)
+  expect(named, "sealed to the admin's auth key").not.toContain(seedHexToPubkey(ADMIN_SEED))
+})
+
+When('a message {string} arrives and is assigned to the volunteer before their app has opened the hub', async ({ request, world }, messageText: string) => {
+  const state = getSecTestState(world)
+  const volunteer = state.volunteerKeypair
+  if (!volunteer) throw new Error('the scenario needs a volunteer first')
+  await addHubMemberViaApi(request, getScenarioState(world).hubId, volunteer.pubkey, ['role-volunteer'])
+  const { simulateIncomingMessage, uniqueCallerNumber } = await import('../../simulation-helpers')
+  const result = await simulateIncomingMessage(request, {
+    senderNumber: uniqueCallerNumber(),
+    body: messageText,
+    channel: 'sms',
+    hubId: getScenarioState(world).hubId,
+  })
+  getScenarioState(world).conversationId = result.conversationId
+  getScenarioState(world).messageId = result.messageId
+  const assigned = await apiPatch<{ code?: string }>(
+    request,
+    `/hubs/${getScenarioState(world).hubId}/conversations/${result.conversationId}`,
+    { assignedTo: volunteer.pubkey },
+  )
+  state.assignment = { status: assigned.status, code: assigned.data?.code }
+})
+
+Then('the assignment is refused with code {string}', async ({ world }, code: string) => {
+  const assignment = getSecTestState(world).assignment
+  expect(assignment, 'an assignment was attempted').toBeDefined()
+  expect(assignment!.status).toBe(409)
+  expect(assignment!.code).toBe(code)
 })
 
 When('a volunteer encrypts a note {string}', async ({request, world, workerHub }, noteText: string) => {

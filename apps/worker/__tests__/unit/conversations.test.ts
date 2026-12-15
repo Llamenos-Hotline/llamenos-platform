@@ -1,12 +1,24 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { ConversationsService } from '@worker/services/conversations'
+import type { GroupKeysService } from '@worker/services/group-keys'
+import type { V2ThreadAssignee } from '@protocol/schemas/sealed'
 import { createMockDb } from './mock-db'
+import { CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 
 describe('ConversationsService', () => {
-  function setup() {
+  /**
+   * The thread-key side is the crate's, pinned against the real one in
+   * integration-bun/conversation-thread-keys.test.ts; here it is a stub whose
+   * chain holds `userGroups` (the members whose app created their user group).
+   */
+  function setup(userGroups: string[] = ['pk1']) {
     const { db } = createMockDb(['conversations', 'messages', 'files', 'contactIdentifiers'])
-    const service = new ConversationsService(db as any, 'hmac-secret', 'admin-pubkey')
-    return { db, service }
+    const keys = {
+      mintGeneration1: vi.fn().mockResolvedValue({ thread: 'conv-1', gen: 1 }),
+      threadAssignee: vi.fn(async (_hubId: string, user: string): Promise<V2ThreadAssignee> => userGroups.includes(user) ? 'ready' : 'no_user_group'),
+    }
+    const service = new ConversationsService(db as any, 'hmac-secret', keys as unknown as GroupKeysService)
+    return { db, service, keys }
   }
 
   function makeConv(overrides: Partial<Record<string, any>> = {}) {
@@ -27,13 +39,25 @@ describe('ConversationsService', () => {
   }
 
   describe('create', () => {
-    it('creates a conversation', async () => {
-      const { db, service } = setup()
+    it('creates a thread born with its generation 1, sealed to the channel\'s responders and admins', async () => {
+      const { db, service, keys } = setup()
       db.$setInsertResult([makeConv()])
 
       const result = await service.create({ hubId: 'hub-1', channelType: 'sms' })
       expect(result.hubId).toBe('hub-1')
       expect(result.status).toBe('waiting')
+      expect(keys.mintGeneration1).toHaveBeenCalledWith(expect.anything(), 'hub-1', 'conv-1', [
+        { kind: 'purpose', subject: 'perm:conversations:claim-sms' },
+        { kind: 'purpose', subject: 'admin' },
+      ])
+    })
+
+    it('creates a report with no thread key', async () => {
+      const { db, service, keys } = setup()
+      db.$setInsertResult([makeConv({ metadata: { type: 'report' } })])
+
+      await service.create({ hubId: 'hub-1', channelType: 'web', metadata: { type: 'report' } })
+      expect(keys.mintGeneration1).not.toHaveBeenCalled()
     })
   })
 
@@ -84,6 +108,20 @@ describe('ConversationsService', () => {
   })
 
   describe('update', () => {
+    it('refuses to change a conversation\'s type: a thread never becomes a report', async () => {
+      const { db, service } = setup()
+      db.$setSelectResult([makeConv()])
+
+      await expect(service.update('conv-1', { metadata: { type: 'report' } })).rejects.toMatchObject({ status: 400, code: 'conversation_type_immutable' })
+    })
+
+    it('refuses a transfer to someone whose app has not created their user group', async () => {
+      const { db, service } = setup([])
+      db.$setSelectResult([makeConv()])
+
+      await expect(service.update('conv-1', { assignedTo: 'pk1' })).rejects.toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    })
+
     it('updates conversation fields', async () => {
       const { db, service } = setup()
       db.$setSelectResult([makeConv()])
@@ -122,9 +160,32 @@ describe('ConversationsService', () => {
       expect(result.assignedTo).toBe('pk1')
     })
 
+    it('refuses a claimant whose app has not created their user group', async () => {
+      const { db, service } = setup([])
+      db.$setSelectResult([makeConv({ status: 'waiting' })])
+
+      await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
+    })
+
+    it('refuses a claimant who is not a member of the hub', async () => {
+      const { db, service, keys } = setup()
+      keys.threadAssignee.mockResolvedValue('not_member')
+      db.$setSelectResult([makeConv({ status: 'waiting' })])
+
+      await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_not_member' })
+    })
+
+    it('refuses an erased claimant, whose user group the chain still names', async () => {
+      const { db, service } = setup()
+      db.$setSelectResults([[makeConv({ status: 'waiting' })], [{ status: 'erased' }]])
+
+      await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_erased' })
+    })
+
     it('rejects claiming non-waiting conversation', async () => {
       const { db, service } = setup()
-      db.$setSelectResult([makeConv({ status: 'active' })])
+      // The claim's own read of the thread, the claimant's account, then the 404-vs-409 re-read.
+      db.$setSelectResults([[makeConv({ status: 'active' })], [{ status: 'active' }], [makeConv({ status: 'active' })]])
 
       await expect(service.claim('conv-1', 'pk1'))
         .rejects.toThrow('Conversation is not in waiting state')
@@ -132,9 +193,13 @@ describe('ConversationsService', () => {
   })
 
   describe('addMessage', () => {
-    it('adds message to conversation', async () => {
+    // A message write first reads its conversation's hub and holds that hub
+    // against a shred (the hub's status), then locks the conversation's row.
+    const heldThen = (conv: ReturnType<typeof makeConv>) => [[{ hubId: conv.hubId }], [{ status: 'active' }], [conv]]
+
+    it('adds a format-1 message to a report', async () => {
       const { db, service } = setup()
-      db.$setSelectResult([makeConv()])
+      db.$setSelectResults(heldThen(makeConv({ metadata: { type: 'report' } })))
       db.$setInsertResult([{ id: 'msg-1', conversationId: 'conv-1' }])
       db.$setUpdateResult([makeConv({ messageCount: 1 })])
 
@@ -142,11 +207,36 @@ describe('ConversationsService', () => {
         conversationId: 'conv-1',
         direction: 'inbound',
         authorPubkey: 'pk1',
-        encryptedContent: 'enc',
-        readerEnvelopes: [],
+        content: { format: CRYPTO_FORMAT_V1, encryptedContent: 'enc', readerEnvelopes: [] },
       })
 
       expect(result.conversationId).toBe('conv-1')
+    })
+
+    it('refuses a message to a shredded hub, before it locks the conversation', async () => {
+      const { db, service } = setup()
+      db.$setSelectResults([[{ hubId: 'hub-1' }], [{ status: 'shredded' }], [makeConv()]])
+      await expect(service.addMessage({
+        conversationId: 'conv-1', direction: 'inbound', authorPubkey: 'pk1',
+        content: { format: CRYPTO_FORMAT_V2, plaintext: 'after the shred' },
+      })).rejects.toMatchObject({ status: 409, code: 'hub_shredded' })
+      expect(db.insert).not.toHaveBeenCalled()
+    })
+
+    it('refuses format 1 on a thread and format 2 on a report: one writer per type', async () => {
+      const thread = setup()
+      thread.db.$setSelectResults(heldThen(makeConv()))
+      await expect(thread.service.addMessage({
+        conversationId: 'conv-1', direction: 'inbound', authorPubkey: 'pk1',
+        content: { format: CRYPTO_FORMAT_V1, encryptedContent: 'enc', readerEnvelopes: [] },
+      })).rejects.toMatchObject({ status: 400, code: 'format_mismatch' })
+
+      const report = setup()
+      report.db.$setSelectResults(heldThen(makeConv({ metadata: { type: 'report' } })))
+      await expect(report.service.addMessage({
+        conversationId: 'conv-1', direction: 'inbound', authorPubkey: 'pk1',
+        content: { format: CRYPTO_FORMAT_V2, plaintext: 'a report is not a thread' },
+      })).rejects.toMatchObject({ status: 400, code: 'format_mismatch' })
     })
   })
 

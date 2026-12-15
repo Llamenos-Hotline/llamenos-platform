@@ -80,6 +80,17 @@ export const KIND_SHIFT_REQUEST_REVIEWED = 1044
  */
 export const KIND_HUB_INCIDENT = 1050
 
+// --- Hub key events (regular, persisted) ---
+
+/**
+ * A hub's authority chain gained a link, or new group grants were stored for
+ * it (#2961). A DOORBELL: the content is `{ change }` and NOTHING else — see
+ * hubKeysRelayEventSchema. Every member device re-verifies that hub's chain
+ * and re-adopts its grants, so a rotation's new epoch is held mid-session, on
+ * the event, not at the next unlock (#2831). Key material never rides it.
+ */
+export const KIND_HUB_KEYS = 1060
+
 // --- Ephemeral Events (not persisted, broadcast only) ---
 
 /** Volunteer presence update — online counts, availability */

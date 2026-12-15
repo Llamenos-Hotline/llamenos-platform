@@ -134,7 +134,7 @@ class BaseUITest: XCTestCase {
     /// Fails the test before launching when the class hub could not be created —
     /// a backend that is not reachable must not turn into assertions about
     /// connection-error screens.
-    private func launchConnected(_ identityArgs: [String], hubId overrideHubId: String? = nil, hubKeyHex: String? = nil) {
+    private func launchConnected(_ identityArgs: [String], hubId overrideHubId: String? = nil) {
         let hubId = overrideHubId ?? testHubId
         guard !hubId.isEmpty else {
             XCTFail("No test hub for \(type(of: self)) — is the backend running at \(testHubURL)?")
@@ -143,7 +143,6 @@ class BaseUITest: XCTestCase {
         // The app registers its own fresh device key through the real admin API,
         // signed as the test admin (UI_TESTING builds only — AppState).
         app.launchEnvironment["XCTEST_ADMIN_SECRET"] = TestAdminAPI.seedHex
-        if let hubKeyHex { app.launchEnvironment["XCTEST_HUB_KEY_HEX"] = hubKeyHex }
         app.launchArguments.append(contentsOf: [
             "--reset-keychain",
             "--test-authenticated",
@@ -172,10 +171,11 @@ class BaseUITest: XCTestCase {
     /// `hubId` launches into a hub other than the class's shared one — for a scenario that
     /// needs a hub in a state no other test in the class has touched.
     ///
-    /// `hubKeyHex` makes this device hold that 32-byte hub key from launch, as if a hub manager
-    /// had shared it (`AppState.holdTestHubKey`). Keep the bytes to open what the app seals.
-    func launchAsAdminWithAPI(hubId: String? = nil, hubKeyHex: String? = nil) {
-        launchConnected(["--test-admin"], hubId: hubId, hubKeyHex: hubKeyHex)
+    /// The device holds no epoch of the hub's `members` group at launch, exactly like a member
+    /// no admin has granted one yet: a hub-vocabulary write refuses (`error_no_hub_key`).
+    /// ``grantMembersGroup(hubId:)`` plays the hub admin's app granting it.
+    func launchAsAdminWithAPI(hubId: String? = nil) {
+        launchConnected(["--test-admin"], hubId: hubId)
     }
 
     // MARK: - Contacts
@@ -276,11 +276,103 @@ class BaseUITest: XCTestCase {
         hubId: String? = nil
     ) -> (conversationId: String, messageId: String) {
         // Default to the class hub; a test that needs a hub of its own passes it.
+        let hub = hubId ?? testHubId
+        ensureThreadReaders(hubId: hub, channel: channel)
         return simulationRequest(
             endpoint: "incoming-message",
-            body: ["senderNumber": senderNumber, "body": body, "channel": channel, "hubId": hubId ?? testHubId],
+            body: ["senderNumber": senderNumber, "body": body, "channel": channel, "hubId": hub],
             extractKeys: ("conversationId", "messageId")
         )
+    }
+
+    /// Give `hubId` the reader groups a conversation thread is sealed to (#2961, wire §2.7):
+    /// `admins` and the channel's responders, with their epochs granted to every member
+    /// device, as the hub admin's app does. The test admin plays that app. Without them the
+    /// server refuses a simulated inbound message, since nobody could open it. Idempotent.
+    func ensureThreadReaders(hubId: String, channel: String) {
+        simulatePost("thread-readers", ["hubId": hubId, "adminSeed": TestAdminAPI.seedHex, "channels": [channel]])
+    }
+
+    // MARK: - Hub vocabulary (#2961)
+
+    /// Give the hub its `members` group, with an epoch granted to every member device — this
+    /// launch's app included — as the hub admin's app does (#2961 decision 1). Tags, teams and
+    /// hub roles are sealed to that group: until this device holds an epoch of it, a create
+    /// refuses (`error_no_hub_key`) and every stored value shows its slug. The app reads the
+    /// grant when it next verifies the hub's chain, which a tag screen does before it seals
+    /// or opens. Idempotent. Call it after launching: the grant reaches only member devices.
+    func grantMembersGroup(hubId: String? = nil) {
+        simulatePost("hub-value", ["hubId": hubId ?? testHubId, "adminSeed": TestAdminAPI.seedHex, "op": "readers"])
+    }
+
+    /// `value` sealed as the hub admin's app seals a hub-vocabulary value: the `hub` tier of
+    /// `(hub, typeRef, docId)` to the `members` group's current epoch. This also does
+    /// ``grantMembersGroup(hubId:)``. Store the tier through the real route, as the app does.
+    func sealHubValue(typeRef: String, docId: String, value: [String: Any], hubId: String? = nil) -> [String: Any]? {
+        simulatePost("hub-value", [
+            "hubId": hubId ?? testHubId, "adminSeed": TestAdminAPI.seedHex,
+            "op": "seal", "typeRef": typeRef, "docId": docId, "value": value,
+        ])?["sealed"] as? [String: Any]
+    }
+
+    /// Open a stored `hub` tier the way another member of the hub would: with the hub admin's
+    /// keyring, which holds every `members` epoch it created. A tier that does not open fails
+    /// the test with the crate's reason.
+    func openHubValue(typeRef: String, docId: String, sealed: [String: Any], hubId: String? = nil) -> [String: Any]? {
+        simulatePost("hub-value", [
+            "hubId": hubId ?? testHubId, "adminSeed": TestAdminAPI.seedHex,
+            "op": "open", "typeRef": typeRef, "docId": docId, "sealed": sealed,
+        ])?["value"] as? [String: Any]
+    }
+
+    /// POST `body` to `/api/test-simulate/<endpoint>` and return the JSON answer. Anything but
+    /// a 2xx JSON answer fails the test with the server's reason: these build a scenario's
+    /// Given-state, and an assertion about a state that was never built proves nothing.
+    @discardableResult
+    func simulatePost(_ endpoint: String, _ body: [String: Any],
+                      file: StaticString = #filePath, line: UInt = #line) -> [String: Any]? {
+        guard let url = URL(string: "\(testHubURL)/api/test-simulate/\(endpoint)") else {
+            XCTFail("Invalid simulation URL for \(endpoint)", file: file, line: line)
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(testSecret, forHTTPHeaderField: "X-Test-Secret")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = Self.eventBackstop
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+            XCTFail("Failed to serialize the \(endpoint) body", file: file, line: line)
+            return nil
+        }
+        request.httpBody = data
+        var answer: [String: Any]?
+        var failure: String?
+        let semaphore = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            defer { semaphore.signal() }
+            if let error {
+                failure = error.localizedDescription
+                return
+            }
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            guard (200...299).contains(code) else {
+                failure = "\(code): \(text)"
+                return
+            }
+            guard let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                failure = "\(code) with a body that is not a JSON object: \(text)"
+                return
+            }
+            answer = json
+        }.resume()
+        // The semaphore outlasts the request's own deadline, so URLSession reports a timeout with its cause.
+        if semaphore.wait(timeout: .now() + Self.eventBackstop + 5) == .timedOut {
+            XCTFail("\(endpoint) got no answer within \(Self.eventBackstop)s", file: file, line: line)
+            return nil
+        }
+        if let failure { XCTFail("\(endpoint) failed: \(failure)", file: file, line: line) }
+        return answer
     }
 
     /// Generic simulation request helper using synchronous URLSession + DispatchSemaphore.

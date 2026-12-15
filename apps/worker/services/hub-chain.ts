@@ -29,9 +29,10 @@ import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from
 import type { ChainHead, HubChainLink, HubChainState, HubChainVerified, SignedHubInvite } from '@protocol/schemas/hub-chain'
 import { signedHubInviteSchema } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember, PendingHub } from '@protocol/schemas/invites'
+import type { GroupGrant } from '@protocol/schemas/sealed'
 import { hubChainLinkSchema } from '@protocol/schemas/hub-chain'
 import type { Database } from '../db'
-import { hubChainLinks, hubPendingInvites, hubPendingMembers, hubs, users } from '../db/schema'
+import { deviceKeyClaims, hubChainLinks, hubPendingInvites, hubPendingMembers, hubs, users } from '../db/schema'
 import { loadCrateSigchain } from './crypto-keys'
 import { revokeHubDepartureInTx } from './identity'
 import { ServiceError } from './service-error'
@@ -77,6 +78,19 @@ export interface AppendEffects {
   head: ChainHead
   /** Users the chain no longer lists as members of the hub. */
   departed: string[]
+  /**
+   * The `departed` whose account is erased (`users.status`): an erasure, not an
+   * admin's own decision, is why a device signed them out — the admin-client
+   * job `revoke-erased-members` acting on {@link HubChainService.departedAccountMembers}.
+   * The route marks their removal so in the audit log (#2961 Model 3).
+   */
+  departedErased: string[]
+  /**
+   * The `departed` whose account is deactivated and not erased: a deactivation
+   * signs no link either, so the same job signs them out (#2961 review of
+   * #3247). The route marks their removal deactivation-driven.
+   */
+  departedDeactivated: string[]
   /** Users the chain lists who it did not before. */
   joined: string[]
   /** Pending members whose every invited bundle the chain now grants (their row is gone). */
@@ -87,23 +101,58 @@ export function hubChainLockKey(hubId: string): string {
   return `hub-chain:${hubId}`
 }
 
+/**
+ * Hold `hubId`'s chain still until `tx` commits: no link is appended meanwhile,
+ * so a departure never runs between a check of who is a member and the write
+ * that check allowed. Shared, so writers do not serialise each other. Take it
+ * before any row lock: an append holds this lock exclusively while it updates
+ * rows.
+ */
+export async function lockHubChainShared(tx: Pick<Database, 'execute'>, hubId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${hubChainLockKey(hubId)}))`)
+}
+
+/**
+ * Hold `hubId`'s chain exclusively until `tx` commits: every writer that took
+ * it shared has committed, and none starts until this transaction ends. A
+ * chain append takes it; so does the hub shred, which is what makes a key or
+ * header write that races the shred either land before the shred deletes it or
+ * be refused by {@link holdHubForKeyWrite}.
+ */
+export async function lockHubChainExclusive(tx: Pick<Database, 'execute'>, hubId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubChainLockKey(hubId)}))`)
+}
+
+/**
+ * The precondition of every write of a hub's key material or of a header — a
+ * grant, a thread-key generation, a document's or a message's headers: hold
+ * the chain shared to commit, then refuse a shredded hub (`hub_shredded`).
+ * The status is read after the lock, so a write that waited behind a shred
+ * reads the status the shred committed, and a shred that waited behind the
+ * write deletes what it wrote. Take it in the writing transaction, before any
+ * row lock (see {@link lockHubChainShared}).
+ */
+export async function holdHubForKeyWrite(tx: Pick<Database, 'execute' | 'select'>, hubId: string): Promise<void> {
+  await lockHubChainShared(tx, hubId)
+  const [hub] = await tx.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId))
+  if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
+}
+
 function rowToLink(row: typeof hubChainLinks.$inferSelect): HubChainLink {
   return hubChainLinkSchema.parse(row.linkJson)
 }
 
-/** Every user whose chain a verifier of `links` needs: each signer, and each recovery holder. */
+/**
+ * Every user whose chain a verifier of `links` needs — each signer, each
+ * recovery holder, each user a role link names — as the crate decides it
+ * (`usersNamed`). Not restated here: a second copy is how the server and the
+ * clients came to fetch different chains.
+ */
 export function usersNamedBy(links: readonly HubChainLink[]): string[] {
-  const named = new Set<string>()
-  for (const l of links) {
-    named.add(l.signerUser)
-    if (l.body.type === 'recovery_group' && Array.isArray(l.body.holders)) {
-      for (const h of l.body.holders) if (typeof h === 'string') named.add(h)
-    }
-  }
-  return [...named].sort()
+  return hubChainCall('usersNamed', { links: [...links] }).users
 }
 
-async function allHubLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
+export async function allHubLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
   const rows = await db
     .select()
     .from(hubChainLinks)
@@ -112,7 +161,7 @@ async function allHubLinks(db: Reader, hubId: string): Promise<HubChainLink[]> {
   return rows.map(rowToLink)
 }
 
-async function userChainsFor(db: Reader, links: readonly HubChainLink[]): Promise<SigchainLink[][]> {
+export async function userChainsFor(db: Reader, links: readonly HubChainLink[]): Promise<SigchainLink[][]> {
   const chains = await Promise.all(usersNamedBy(links).map(u => loadCrateSigchain(db, u)))
   return chains.filter(c => c.length > 0)
 }
@@ -129,8 +178,26 @@ async function verifyHubLinks(db: Reader, links: HubChainLink[]): Promise<HubCha
   }
 }
 
+/**
+ * Where a `group_epoch` link's grants are verified and stored, in the
+ * transaction that appends it (`GroupKeysService.putRotationGrantsInTx`). An
+ * interface rather than an import: that service reads this module's chain
+ * helpers.
+ */
+export interface RotationGrantStore {
+  putRotationGrantsInTx(tx: Tx, hubId: string, caller: string, link: HubChainLink, grants: GroupGrant[]): Promise<number>
+}
+
+/** What an append carries beside its link: a `group_epoch`'s grants, and who uploads them. */
+export interface AppendOptions {
+  /** The uploader; a rotation is appended by its signer. Defaults to the link's signer. */
+  caller?: string
+  /** A `group_epoch` link's grants — required to hold its epoch (#3247); refused on any other link. */
+  grants?: GroupGrant[]
+}
+
 export class HubChainService {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Database, private readonly rotationGrants: RotationGrantStore) {}
 
   async head(db: Reader, hubId: string): Promise<ChainHead | null> {
     const [row] = await db
@@ -180,7 +247,12 @@ export class HubChainService {
    * head under the hub's advisory lock, crate validation of the stored chain
    * plus the link, then the row and the `hub_roles` cache.
    */
-  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: { genesis?: boolean } = {}): Promise<AppendEffects> {
+  /**
+   * `opts.withLink` is work that must commit with the link or not at all — a
+   * rotation's grants (#3247) — run after the link is stored, so it sees the
+   * chain the link extends. A throw from it refuses the link with it.
+   */
+  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: AppendOptions & { genesis?: boolean } = {}): Promise<AppendEffects> {
     if (link.hub !== hubId) {
       throw new HubChainRejectedError('chain_hub_mismatch', `The link names hub ${link.hub}, not ${hubId}`)
     }
@@ -197,7 +269,7 @@ export class HubChainService {
     // chain append serialise instead of each passing on the other's old view.
     // Taken before the chain lock — the order HubService.createHub takes them in.
     await lockHubAdminSets(tx, [hubId])
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${hubChainLockKey(hubId)}))`)
+    await lockHubChainExclusive(tx, hubId)
     const head = await this.head(tx, hubId)
     const expectedSeq = (head?.seq ?? 0) + 1
     if (link.seq !== expectedSeq || (link.prevHash ?? null) !== (head?.hash ?? null)) {
@@ -209,6 +281,7 @@ export class HubChainService {
     // The crate decides validity; the server refuses only a link that would
     // strand the hub — after it, no member who can act could sign a role link.
     await assertChainKeepsRoleManagers(tx, before, verified.state)
+    await assertEscrowIsNoDeviceKey(tx, link)
     // A grant, or the genesis, only ever adds to the cache: no admin reader is
     // lost, so there is nothing to compare and the extra reads are skipped. Any
     // other link — a revoke, a bundle policy, whatever the vocabulary adds —
@@ -237,16 +310,52 @@ export class HubChainService {
     const isMember = new Set(verified.state.members.map(m => m.user))
     const departed = [...wasMember].filter(u => !isMember.has(u))
     for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
+    // Every `group_epoch` is stored only with grants that hold its epoch, in
+    // this transaction (#3247): an epoch nobody holds cannot be on the chain,
+    // whichever path appended it. Grants on any other link are refused.
+    if (link.body.type === 'group_epoch' || (opts.grants?.length ?? 0) > 0) {
+      await this.rotationGrants.putRotationGrantsInTx(tx, hubId, opts.caller ?? link.signerUser, link, opts.grants ?? [])
+    }
+    const departedAccounts = departed.length === 0 ? [] : await tx
+      .select({ pubkey: users.pubkey, status: users.status, active: users.active })
+      .from(users)
+      .where(and(inArray(users.pubkey, departed), or(eq(users.status, 'erased'), eq(users.active, false))))
+      .orderBy(asc(users.pubkey))
     return {
       head: verified.head,
       departed,
+      departedErased: departedAccounts.filter(a => a.status === 'erased').map(a => a.pubkey),
+      departedDeactivated: departedAccounts.filter(a => a.status !== 'erased' && !a.active).map(a => a.pubkey),
       joined: [...isMember].filter(u => !wasMember.has(u)),
       admitted,
     }
   }
 
-  async append(hubId: string, link: HubChainLink): Promise<AppendEffects> {
-    return this.db.transaction(tx => this.appendInTx(tx, hubId, link))
+  async append(hubId: string, link: HubChainLink, opts: AppendOptions = {}): Promise<AppendEffects> {
+    return this.db.transaction(tx => this.appendInTx(tx, hubId, link, opts))
+  }
+
+  // --- Members whose account left (#2961 Model 3) ---
+
+  /**
+   * The members the chain still lists whose account has been erased or
+   * deactivated: the admin-client job's queue (`revoke-erased-members`).
+   * Neither erasure nor deactivation can sign a link, so until an admin device
+   * appends their `role_revoke`s no group they read is "rotation pending" and
+   * every epoch they hold stays current — a deactivated member would keep a
+   * usable key. Once they are off the chain, `maintain-groups` rotates every
+   * group they could hold. A reactivated member is a member again only when an
+   * admin grants them a role.
+   */
+  async departedAccountMembers(hubId: string): Promise<string[]> {
+    const members = (await this.state(hubId))?.members.map(m => m.user) ?? []
+    if (members.length === 0) return []
+    const rows = await this.db
+      .select({ pubkey: users.pubkey })
+      .from(users)
+      .where(and(inArray(users.pubkey, members), or(eq(users.status, 'erased'), eq(users.active, false))))
+      .orderBy(asc(users.pubkey))
+    return rows.map(r => r.pubkey)
   }
 
   // --- Pending members (#3133) ---
@@ -341,8 +450,10 @@ export class HubChainService {
 
   /**
    * Whether `target` is a user a verifier of some hub `caller` belongs to needs
-   * the user chain of — a signer of a link in that hub's chain, or a recovery
-   * holder it names: the {@link usersNamedBy} rule, evaluated in storage.
+   * the user chain of — a signer of a link in that hub's chain, a recovery
+   * holder it names, or a user a role link names (a genesis member, a
+   * `role_grant` / `role_revoke` user: format-2 grants go to their devices):
+   * the {@link usersNamedBy} rule, evaluated in storage.
    * `memberHubIds` are the hubs `caller` is a member of; a hub `caller` is
    * pending in counts too, since a pending member verifies the chain against
    * their invite's anchor before an admin signs them in.
@@ -384,6 +495,14 @@ export class HubChainService {
           and(
             sql`${hubChainLinks.linkJson}->'body'->>'type' = 'recovery_group'`,
             sql`${hubChainLinks.linkJson}->'body'->'holders' @> jsonb_build_array(${target}::text)`,
+          ),
+          and(
+            sql`${hubChainLinks.linkJson}->'body'->>'type' IN ('role_grant', 'role_revoke')`,
+            sql`${hubChainLinks.linkJson}->'body'->>'user' = ${target}`,
+          ),
+          and(
+            sql`${hubChainLinks.linkJson}->'body'->>'type' = 'genesis'`,
+            sql`${hubChainLinks.linkJson}->'body'->'members' @> jsonb_build_array(jsonb_build_object('user', ${target}::text))`,
           ),
         ),
       ))
@@ -479,15 +598,17 @@ export async function lockHubRolesCache(tx: Tx, pubkeys: Iterable<string>): Prom
  * THE writer of a role grant into `users.hub_roles` (#3185): rewrite the cache
  * of `pubkeys` in `hubId` from the verified chain state: a member's hub roles become exactly their chain bundles that
  * `hubGrantableRoleIds` lets the server resolve, and a user the chain does not
- * list loses the hub. Only users with a `users` row are cached — a grant may
- * name a user who has not registered yet, and {@link cacheChainRolesOfRegistrant}
- * derives their cache when they do.
+ * list loses the hub. An erased account holds nothing, although the chain
+ * lists it until an admin device signs it out
+ * ({@link HubChainService.departedAccountMembers}). Only users with a `users` row are
+ * cached — a grant may name a user who has not registered yet, and
+ * {@link cacheChainRolesOfRegistrant} derives their cache when they do.
  */
 async function cacheChainRoles(tx: Tx, hubId: string, state: HubChainState, pubkeys: readonly string[]): Promise<void> {
   if (pubkeys.length === 0) return
   await lockHubRolesCache(tx, pubkeys)
   const rows = await tx
-    .select({ pubkey: users.pubkey, hubRoles: users.hubRoles })
+    .select({ pubkey: users.pubkey, hubRoles: users.hubRoles, status: users.status })
     .from(users)
     .where(inArray(users.pubkey, [...new Set(pubkeys)]))
     .for('update')
@@ -497,7 +618,7 @@ async function cacheChainRoles(tx: Tx, hubId: string, state: HubChainState, pubk
   const derived = chainDerivedHubRoles(state, await loadRoleCatalog(tx), hubId)
   for (const row of rows) {
     const prior = (row.hubRoles as HubRoleAssignment[] | null) ?? []
-    const bundles = derived.get(row.pubkey)
+    const bundles = row.status === 'erased' ? undefined : derived.get(row.pubkey)
     const hubRoles = bundles && bundles.length > 0
       ? replaceHubRole(prior, hubId, bundles)
       : prior.filter(hr => hr.hubId !== hubId)
@@ -544,5 +665,23 @@ export async function cacheChainRolesOfRegistrant(tx: Tx, pubkey: string): Promi
       continue
     }
     await cacheChainRoles(tx, hubId, state, [pubkey])
+  }
+}
+
+/**
+ * An escrow key that is also a device's encryption key is that member's key:
+ * every format-2 epoch is granted to the escrow, so they would go on reading
+ * every group after they leave the hub (the refusal `setHubEscrowKey` made
+ * before the escrow moved onto the chain). Every device key ever registered is
+ * claimed in `device_key_claims`, permanently, so one is refused here. The
+ * crate cannot tell: a hub chain carries no device's key.
+ */
+async function assertEscrowIsNoDeviceKey(tx: Tx, link: HubChainLink): Promise<void> {
+  if (link.body.type !== 'escrow_set') return
+  const pk = (link.body as { pk?: unknown }).pk
+  if (typeof pk !== 'string') return
+  const [claimed] = await tx.select({ key: deviceKeyClaims.key }).from(deviceKeyClaims).where(eq(deviceKeyClaims.key, pk.toLowerCase())).limit(1)
+  if (claimed) {
+    throw new HubChainRejectedError('escrow_is_device_key', "The escrow key is a device's encryption key: whoever holds that device would read every group after leaving the hub")
   }
 }

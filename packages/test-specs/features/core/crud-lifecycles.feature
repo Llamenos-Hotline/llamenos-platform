@@ -97,9 +97,12 @@ Feature: CRUD Lifecycles
     When the admin deletes the custom role
     Then the roles list should not contain "CRUD Analyst"
 
+  # Custom roles exist only in a hub (#2961): a hub deletes only its own roles,
+  # so a seeded system role is not deletable through any hub and stays listed.
   Scenario: System role cannot be deleted
     When an admin attempts to delete the system "role-super-admin" role
-    Then the response should indicate the role is protected
+    Then the response status should be 404
+    And the system "role-super-admin" role should still be listed
 
   # ─── Custom Fields ────────────────────────────────────────────────
 

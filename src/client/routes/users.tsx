@@ -14,7 +14,7 @@ import {
 } from '@/lib/api'
 import { rolesConferHubAdmin } from '@shared/permissions'
 import { loadReadableRoles, type ReadableRole } from '@/lib/role-vocabulary'
-import { resyncHubKeys } from '@/lib/hub-key-manager'
+import { runAdminJobs } from '@/lib/admin-jobs'
 import { getHubOrigin } from '@/lib/api-config'
 import { buildInviteLink } from '@/lib/invite-code'
 import { createAnchoredInvite, setMemberBundles } from '@/lib/hub-chain'
@@ -353,9 +353,10 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       if (!hubId || !publicKey) throw new Error('no hub or device key')
       await setMemberBundles(hubId, publicKey, user.pubkey, [newRoleId])
       onUpdate({ ...user, roles: [newRoleId] })
-      // A role change can take someone out of a hub, and a departure marks
-      // the hub's key for rotation: rotate it now (hub-key-manager.ts).
-      void resyncHubKeys()
+      // The role change has landed. A revoke's re-key goes on in the hub's
+      // queue (setMemberBundles' `rekeyed`), and the jobs, queued behind it,
+      // pick up whatever it could not.
+      void runAdminJobs([hubId], publicKey)
     } catch {
       toast(t('common.error'), 'error')
     }
@@ -365,7 +366,8 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
     try {
       const updated = await updateUser(user.pubkey, { active: !user.active })
       onUpdate(updated)
-      if (user.active) void resyncHubKeys()
+      const hubId = getActiveHub()
+      if (user.active && hubId && publicKey) void runAdminJobs([hubId], publicKey)
     } catch {
       toast(t('common.error'), 'error')
     }
@@ -381,9 +383,11 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       await deleteUser(user.pubkey)
       // Then out of the hub's chain, or the chain would go on listing a deleted
       // account with its bundles.
+      // Resolves once the revokes land. The re-key goes on in the hub's queue,
+      // and the jobs queue behind it.
       await setMemberBundles(hubId, publicKey, user.pubkey, [])
       onDelete()
-      void resyncHubKeys()
+      void runAdminJobs([hubId], publicKey)
     } catch {
       toast(t('common.error'), 'error')
     }

@@ -54,6 +54,13 @@ sealed class LlamenosEvent {
     /** A conversation was closed. */
     data class ConversationClosed(val conversationId: String) : LlamenosEvent()
 
+    /**
+     * Another client moved a conversation's thread to a new key generation (#2961,
+     * wire §2.7). The payload names the thread and generation only, never key material,
+     * so an open thread re-reads its messages.
+     */
+    data class ConversationThreadKey(val conversationId: String) : LlamenosEvent()
+
     /** A call was answered by a volunteer. */
     data class CallAnswered(val callId: String, val answeredBy: String) : LlamenosEvent()
 
@@ -69,4 +76,12 @@ sealed class LlamenosEvent {
      * subscriber re-reads the permission-filtered `GET /hubs/:hubId/incidents`.
      */
     data class HubIncidentChanged(val incidentId: String, val state: String) : LlamenosEvent()
+
+    /**
+     * A hub's authority chain gained a link, or grants were stored for it
+     * (`KIND_HUB_KEYS`, 1060, #2961). A DOORBELL: the wire payload is exactly
+     * `{change}`, recognised by its envelope kind. The subscriber re-verifies that
+     * hub's chain, which re-adopts this device's grants (a new epoch mid-session).
+     */
+    data class HubKeysChanged(val change: String) : LlamenosEvent()
 }

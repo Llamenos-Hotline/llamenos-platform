@@ -200,7 +200,6 @@ final class APIServiceWireFormatTests: XCTestCase {
     private static let ct = String(repeating: "a1b2c3d4e5f60718293a4b5c6d7e8f90", count: 3)
     private static let pubkey = String(repeating: "ab", count: 32)
 
-    private static let recipient = RecipientEnvelope(ct: ct, enc: enc, pubkey: pubkey)
     private static let admin = SharedAdminEnvelope(ct: ct, enc: enc, pubkey: pubkey)
 
     /// `(fixtureId, body)` — mirrors the `cases[].id` in ios-request-bodies.json.
@@ -219,12 +218,25 @@ final class APIServiceWireFormatTests: XCTestCase {
                 interactionTypeHash: nil
             )),
 
-            // POST /api/conversations/:id/messages — sendMessageBodySchema. The ciphertext,
-            // the envelopes and `plaintextForSending` are all `.optional()` here, which is
-            // exactly why a drop of any of them is invisible to the validator (#2500).
+            // POST /api/conversations/:id/messages — sendMessageBodySchema. The id, the
+            // sealed `message` tier and `plaintextForSending` are all `.optional()` here,
+            // which is exactly why a drop of any of them is invisible to the validator
+            // (#2500). The tier is the thread's (#2961, wire §2.7): shape only, never opened.
             ("sendMessage", SendMessageRequest(
-                encryptedContent: Self.ct,
-                readerEnvelopes: [Self.recipient],
+                id: "44444444-4444-4444-8444-444444444444",
+                sealed: SealedTier(
+                    blob: "0002" + String(repeating: "ab", count: 12 + 512 + 16),
+                    headers: [SealedHeader(
+                        ct: String(repeating: "22", count: 48),
+                        enc: String(repeating: "11", count: 1120),
+                        epoch: 2,
+                        head: ChainHead(hash: String(repeating: "ef", count: 32), seq: 7),
+                        rid: String(repeating: "cd", count: 16),
+                        rk: 2,
+                        tier: 6
+                    )],
+                    tier: 6
+                ),
                 plaintextForSending: "We hear you. Help is on the way."
             )),
 
@@ -413,21 +425,35 @@ final class APIServiceWireFormatTests: XCTestCase {
             XCTAssertTrue(noteKeys.contains(key), "createNote lost \(key); keys were \(noteKeys.sorted())")
         }
 
+        // A format-2 send (#2961, wire §2.7): the message id, its sealed `message`
+        // tier (blob + thread-key headers) and the carrier's plaintext.
         let message = try await wireBytes(body: SendMessageRequest(
-            encryptedContent: Self.ct,
-            readerEnvelopes: [Self.recipient],
+            id: "44444444-4444-4444-8444-444444444444",
+            sealed: SealedTier(
+                blob: "0002" + String(repeating: "ab", count: 12 + 512 + 16),
+                headers: [SealedHeader(
+                    ct: String(repeating: "22", count: 48),
+                    enc: String(repeating: "11", count: 1120),
+                    epoch: 2,
+                    head: ChainHead(hash: String(repeating: "ef", count: 32), seq: 7),
+                    rid: String(repeating: "cd", count: 16),
+                    rk: 2,
+                    tier: 6
+                )],
+                tier: 6
+            ),
             plaintextForSending: "We hear you."
         ))
         let messageKeys = try allKeys(message)
         // `plaintextForSending` is what the carrier transmits: without it the server
         // refuses the send (#2500), and a snake_cased key is dropped by the validator.
-        for key in ["encryptedContent", "readerEnvelopes", "plaintextForSending"] {
+        for key in ["id", "sealed", "blob", "headers", "plaintextForSending"] {
             XCTAssertTrue(messageKeys.contains(key), "sendMessage lost \(key); keys were \(messageKeys.sorted())")
         }
-        XCTAssertFalse(
-            messageKeys.contains("recipientEnvelopes"),
-            "sendMessageBodySchema declares readerEnvelopes; recipientEnvelopes is dropped by the validator"
-        )
+        // The format-1 shape is gone: a send carries no per-reader envelopes.
+        for key in ["encryptedContent", "readerEnvelopes", "recipientEnvelopes"] {
+            XCTAssertFalse(messageKeys.contains(key), "sendMessage still carries the format-1 key \(key)")
+        }
     }
 
     func testGeneratedTypesOwnCodingKeysAreHonoured() async throws {

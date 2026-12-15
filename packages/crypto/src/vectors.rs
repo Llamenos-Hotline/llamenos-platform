@@ -30,16 +30,26 @@ const SERVER_EVENT_PATH: &str = "tests/fixtures/v2/server-event.json";
 const DEVICE_BINDING_PATH: &str = "tests/fixtures/v2/device-binding.json";
 
 pub(crate) fn rng(label: &str) -> ChaCha20Rng {
-    let mut seed = [0u8; 32];
-    let digest = <sha2::Sha256 as sha2::Digest>::digest(label.as_bytes());
-    seed.copy_from_slice(&digest);
-    ChaCha20Rng::from_seed(seed)
+    ChaCha20Rng::from_seed(<sha2::Sha256 as sha2::Digest>::digest(label.as_bytes()).into())
+}
+
+/// `N` seeded bytes, built straight from the stream rather than written into a
+/// zeroed buffer — so no hard-coded value ever stands in for a seed, salt or
+/// nonce (the shape `backup::random_nonce` explains). Byte-for-byte what
+/// `fill_bytes` draws: ChaCha20Rng hands out little-endian `u32` words and
+/// `fill_bytes` takes whole words too, so every committed vector is unchanged.
+fn seeded<const N: usize>(rng: &mut ChaCha20Rng) -> [u8; N] {
+    let mut stream = std::iter::repeat_with(|| rng.next_u32().to_le_bytes()).flatten();
+    std::array::from_fn(|_| stream.next().expect("the stream is endless"))
 }
 
 pub(crate) fn bytes32(rng: &mut ChaCha20Rng) -> [u8; 32] {
-    let mut b = [0u8; 32];
-    rng.fill_bytes(&mut b);
-    b
+    seeded(rng)
+}
+
+/// A seeded AES-GCM nonce; see [`seeded`].
+fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
+    seeded(rng)
 }
 
 fn shape_name(s: Shape) -> String {
@@ -213,8 +223,7 @@ pub(crate) fn generate_hpke_wrap() -> Value {
         };
         let state = crate::device_keys::DeviceKeyState::of("v2-vectors", &secrets);
         assert_eq!(state.encryption_pubkey_hex, pubkey);
-        let mut nonce = [0u8; 12];
-        r.fill_bytes(&mut nonce);
+        let nonce = nonce12(&mut r);
         let blob = crate::device_keys::encrypt_device_secrets_with(
             &secrets,
             DEVICE_BLOB_PIN,
@@ -277,8 +286,7 @@ pub(crate) fn generate_server_event() -> Value {
             r#"{"type":"call:ring","callId":"c-2"}"#.to_string(),
         ),
     ] {
-        let mut nonce = [0u8; 12];
-        r.fill_bytes(&mut nonce);
+        let nonce = nonce12(&mut r);
         let payload = events::seal_server_event_with(
             &key(hub, epoch),
             hub,
@@ -408,8 +416,7 @@ pub(crate) fn generate_fixture_reader_devices() -> Value {
                 &format!("fixture-{}", reader["name"].as_str().unwrap()),
                 &secrets,
             );
-            let mut nonce = [0u8; 12];
-            r.fill_bytes(&mut nonce);
+            let nonce = nonce12(&mut r);
             let blob = crate::device_keys::encrypt_device_secrets_with(
                 &secrets,
                 DEVICE_BLOB_PIN,
@@ -421,11 +428,35 @@ pub(crate) fn generate_fixture_reader_devices() -> Value {
             devices.insert(pk, serde_json::to_value(&blob).unwrap());
         }
     }
+    // The device of each format-2 keyring fixture (#3247), all three seeds as the
+    // fixture names them, so a mobile client replays its steps through `mobileV2`
+    // as that device. Appended after the format-1 readers: their bytes are unchanged.
+    for name in crate::v2_vectors::KEYRING_FIXTURES {
+        let f = load(&format!("tests/fixtures/v2/{name}.json"));
+        let secrets = crate::v2_vectors::device_from(&f["device"]);
+        let pk = hex::encode(secrets.encryption_pubkey().to_bytes());
+        assert!(
+            !devices.contains_key(&pk),
+            "{name}: its device is already listed"
+        );
+        let state = crate::device_keys::DeviceKeyState::of(&format!("fixture-v2-{name}"), &secrets);
+        let nonce = nonce12(&mut r);
+        let blob = crate::device_keys::encrypt_device_secrets_with(
+            &secrets,
+            DEVICE_BLOB_PIN,
+            &state,
+            &bytes32(&mut r),
+            &nonce,
+        )
+        .unwrap();
+        devices.insert(pk, serde_json::to_value(&blob).unwrap());
+    }
     json!({
-        "description": "The readers of case-record-vectors.json and stored-record-vectors.json as \
-                        PIN-encrypted device-key blobs (production Argon2id), keyed by X25519 pubkey. \
-                        A client unlocks one with mobile_unlock and opens the fixture through its \
-                        production readers.",
+        "description": "The readers of case-record-vectors.json and stored-record-vectors.json, and \
+                        the device of each format-2 keyring fixture (sealed-document, group-grant, \
+                        index-key, thread-key), as PIN-encrypted device-key blobs (production \
+                        Argon2id), keyed by X25519 pubkey. A client unlocks one with mobile_unlock \
+                        and opens the fixture, or replays its steps, through its production calls.",
         "generator": "packages/crypto/src/vectors.rs (seeded ChaCha20; LLAMENOS_WRITE_VECTORS=1 cargo test --lib vectors)",
         "pin": DEVICE_BLOB_PIN,
         "devices": Value::Object(devices),
@@ -771,6 +802,19 @@ fn envelope(v: &Value) -> HpkeEnvelope {
     serde_json::from_value(v.clone()).unwrap()
 }
 
+/// Every format-2 fixture replays through the production op surfaces.
+#[test]
+fn v2_fixtures_replay_through_the_op_surfaces() {
+    for path in [
+        crate::v2_vectors::SEALED_DOCUMENT_PATH,
+        crate::v2_vectors::GROUP_GRANT_PATH,
+        crate::v2_vectors::INDEX_KEY_PATH,
+        crate::v2_vectors::THREAD_KEY_PATH,
+    ] {
+        crate::v2_vectors::replay(&load(path));
+    }
+}
+
 #[test]
 fn vectors_are_generated_by_this_crate() {
     check_or_write(HPKE_WRAP_PATH, &generate_hpke_wrap());
@@ -787,6 +831,22 @@ fn vectors_are_generated_by_this_crate() {
     check_or_write(
         crate::hub_chain_vectors::INVITE_PATH,
         &crate::hub_chain_vectors::generate_hub_invite(),
+    );
+    check_or_write(
+        crate::v2_vectors::SEALED_DOCUMENT_PATH,
+        &crate::v2_vectors::generate_sealed_document(),
+    );
+    check_or_write(
+        crate::v2_vectors::GROUP_GRANT_PATH,
+        &crate::v2_vectors::generate_group_grant(),
+    );
+    check_or_write(
+        crate::v2_vectors::INDEX_KEY_PATH,
+        &crate::v2_vectors::generate_index_key(),
+    );
+    check_or_write(
+        crate::v2_vectors::THREAD_KEY_PATH,
+        &crate::v2_vectors::generate_thread_key(),
     );
     // Production Argon2id only (see generate_fixture_reader_devices).
     if !cfg!(feature = "test-kdf") {

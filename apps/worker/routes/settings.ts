@@ -13,11 +13,8 @@ import {
   callSettingsResponseSchema,
   messagingConfigSchema,
   telephonyProviderSchema,
-  createRoleSchema,
-  updateRoleSchema,
   createHubRoleSchema,
   updateHubRoleSchema,
-  addRoleEnvelopesSchema,
   webauthnSettingsSchema,
   webauthnSettingsResponseSchema,
   transcriptionSettingsSchema,
@@ -1185,120 +1182,6 @@ deployment.get('/roles',
   },
 )
 
-deployment.post('/roles',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Create a platform (deployment-wide) role — name and description only in per-admin envelopes',
-    responses: {
-      201: {
-        description: 'Role created',
-        content: {
-          'application/json': {
-            schema: resolver(roleResponseSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('system:manage-roles'),
-  validator('json', createRoleSchema),
-  async (c) => {
-    const pubkey = c.get('pubkey')
-    const body = c.req.valid('json')
-    const services = c.get('services')
-    const result = await services.roles.createRole(body)
-    // The id only: a role's name is sealed, and the audit log is not where it leaks.
-    await audit(services.audit, 'roleCreated', pubkey, { roleId: result.id }, undefined, null)
-    return c.json(result, 201)
-  },
-)
-
-deployment.patch('/roles/:id',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Update a role',
-    responses: {
-      200: {
-        description: 'Role updated',
-        content: {
-          'application/json': {
-            schema: resolver(roleResponseSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('system:manage-roles'),
-  validator('json', updateRoleSchema),
-  async (c) => {
-    const pubkey = c.get('pubkey')
-    const id = c.req.param('id')
-    const body = c.req.valid('json')
-    const services = c.get('services')
-    const result = await services.roles.updateRole(id, body)
-    await audit(services.audit, 'roleUpdated', pubkey, { roleId: id }, undefined, null)
-    return c.json(result)
-  },
-)
-
-deployment.delete('/roles/:id',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Delete a role',
-    responses: {
-      200: {
-        description: 'Role deleted',
-        content: {
-          'application/json': {
-            schema: resolver(okResponseSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('system:manage-roles'),
-  async (c) => {
-    const pubkey = c.get('pubkey')
-    const id = c.req.param('id')
-    const services = c.get('services')
-    const result = await services.roles.deleteRole(id)
-    await audit(services.audit, 'roleDeleted', pubkey, { roleId: id }, undefined, null)
-    return c.json(result)
-  },
-)
-
-deployment.post('/roles/:id/envelopes',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Add or update HPKE envelopes for a platform role',
-    responses: {
-      200: {
-        description: 'Envelopes updated',
-        content: {
-          'application/json': {
-            schema: resolver(okResponseSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('system:manage-roles'),
-  validator('json', addRoleEnvelopesSchema),
-  async (c) => {
-    const pubkey = c.get('pubkey')
-    const id = c.req.param('id')
-    const body = c.req.valid('json')
-    const services = c.get('services')
-    const result = await services.roles.addRoleEnvelopes(id, body.envelopes)
-    await audit(services.audit, 'roleEnvelopesUpdated', pubkey, { roleId: id, count: body.envelopes.length }, undefined, null)
-    return c.json(result)
-  },
-)
-
 deployment.get('/users/:id/effective-permissions',
   describeRoute({
     tags: ['Settings'],
@@ -1571,7 +1454,7 @@ hubOwned.get('/roles',
 hubOwned.post('/roles',
   describeRoute({
     tags: ['Settings'],
-    summary: 'Create a role owned by this hub — name and description sealed under the hub key',
+    summary: "Create a role owned by this hub — name and description sealed to the hub's members group",
     responses: {
       201: { description: 'Role created', content: { 'application/json': { schema: resolver(roleResponseSchema) } } },
       ...authErrors,

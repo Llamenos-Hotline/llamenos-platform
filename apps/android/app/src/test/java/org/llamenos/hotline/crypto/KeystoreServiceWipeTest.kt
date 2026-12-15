@@ -57,7 +57,7 @@ class KeystoreServiceWipeTest {
     }
 
     @Test
-    fun `destroyIdentity clears hub keys and locks crypto`() {
+    fun `destroyIdentity clears server event keys and locks crypto`() {
         val cryptoService = CryptoService()
         val store = InMemoryKeyValueStore()
 
@@ -66,7 +66,7 @@ class KeystoreServiceWipeTest {
         store.store(KeystoreService.KEY_HUB_URL, "url")
 
         // Simulate what AuthViewModel.destroyIdentity does
-        cryptoService.clearHubKeys()
+        cryptoService.clearServerEventKeys()
         cryptoService.lock()
         store.clear()
 

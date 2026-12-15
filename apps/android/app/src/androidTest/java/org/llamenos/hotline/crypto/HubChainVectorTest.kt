@@ -5,14 +5,18 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,7 +77,7 @@ class HubChainVectorTest {
     @Test
     fun hubChainNegativesFailWithTheirCode() {
         val negatives = hubChain.getValue("negatives").jsonArray
-        assertEquals(19, negatives.size)
+        assertEquals(22, negatives.size)
         for (n in negatives.map { it.jsonObject }) {
             assertEquals(
                 n.getValue("name").toString(),
@@ -134,5 +138,88 @@ class HubChainVectorTest {
         for (n in negatives.map { it.jsonObject }) {
             assertEquals(n.getValue("name").toString(), n.getValue("expect").jsonPrimitive.content, codeOf(request(n)))
         }
+    }
+
+    /**
+     * The format-2 keyring fixtures (#2961, #3247; wire spec §6.1) through this app's
+     * production keyring calls over JNI — `mobileV2` (what [CryptoService.v2Call] calls), and
+     * `mobileV2SealTier` / `mobileV2OpenTier` for a tier's content — as the
+     * fixture's device: every step's exact answer, every refusal's closed code.
+     * Desktop's `v2_vectors_through_the_v2_call_command` is the same replay.
+     */
+    @Test
+    fun keyringVectorsReplayThroughMobileV2() = runBlocking {
+        for (name in listOf("sealed-document", "group-grant", "index-key", "thread-key")) {
+            val f = load("$name.json")
+            val device = f.getValue("device").jsonObject
+            fun seed(k: String) = fixtureHexToBytes(device.getValue(k).jsonPrimitive.content)
+            val svc = unlockFixtureDevice("v2-$name", seed("signingSeed"), seed("encryptionSeed"), seed("kemSeed"))
+            try {
+                val user = f.getValue("user").jsonPrimitive.content
+                val steps = f.getValue("steps").jsonArray.map { it.jsonObject }
+                assertTrue("$name carries its steps", steps.size > 2)
+                for (s in steps) {
+                    val step = "$name: ${s.getValue("name").jsonPrimitive.content}"
+                    val op = s.getValue("op").jsonPrimitive.content
+                    val fields = s.getValue("request").jsonObject.mapValues { (_, v) -> resolved(f, v) }
+                    // A tier's content crosses as bytes (#3247): the step's `plaintextHex` is
+                    // the byte argument, and an opened tier's bytes the `{plaintextHex}` answer.
+                    val answer = runCatching {
+                        when (op) {
+                            "sealTier" -> org.llamenos.core.mobileV2SealTier(
+                                JsonObject(fields - "plaintextHex").toString(),
+                                fixtureHexToBytes(fields.getValue("plaintextHex").jsonPrimitive.content),
+                            )
+                            "openTier" -> {
+                                val opened = org.llamenos.core.mobileV2OpenTier(JsonObject(fields).toString())
+                                JsonObject(mapOf("plaintextHex" to JsonPrimitive(opened.joinToString("") { "%02x".format(it) }))).toString()
+                            }
+                            else -> org.llamenos.core.mobileV2(user, JsonObject(fields + ("op" to JsonPrimitive(op))).toString())
+                        }
+                    }
+                    val want = s["expect"]
+                    if (want != null) {
+                        val got = answer.getOrElse { throw AssertionError("$step failed: ${it.message}", it) }
+                        assertEquals(step, withoutAlertDetail(want), withoutAlertDetail(Json.parseToJsonElement(got)))
+                    } else {
+                        val err = answer.exceptionOrNull() ?: throw AssertionError("$step must fail")
+                        assertEquals(step, s.getValue("expectCode").jsonPrimitive.content, keyringCode(err))
+                    }
+                }
+            } finally {
+                svc.lock()
+            }
+        }
+    }
+
+    /** A request value `$member` names the fixture's top-level `member`. */
+    private fun resolved(f: JsonObject, v: JsonElement): JsonElement {
+        val text = (v as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        return if (text != null && text.startsWith("$")) f.getValue(text.substring(1)) else v
+    }
+
+    /** An alert's `detail` is prose, never compared (as on desktop). */
+    private fun withoutAlertDetail(v: JsonElement): JsonElement {
+        val o = v as? JsonObject ?: return v
+        val alerts = o["alerts"] as? JsonArray ?: return v
+        return JsonObject(
+            o + ("alerts" to JsonArray(alerts.map { a -> JsonObject(a.jsonObject + ("detail" to JsonPrimitive(""))) })),
+        )
+    }
+
+    /** The closed code of a keyring refusal (`CryptoError::code`). */
+    private fun keyringCode(e: Throwable): String = when (e) {
+        is org.llamenos.core.CryptoException.InvalidFormat,
+        is org.llamenos.core.CryptoException.HexException,
+        is org.llamenos.core.CryptoException.InvalidCiphertext,
+        is org.llamenos.core.CryptoException.InvalidNonce,
+        is org.llamenos.core.CryptoException.InvalidEphemeralKey,
+        is org.llamenos.core.CryptoException.InvalidPublicKey,
+        is org.llamenos.core.CryptoException.InvalidSecretKey -> "invalid_format"
+        is org.llamenos.core.CryptoException.DecryptionFailed -> "decryption_failed"
+        is org.llamenos.core.CryptoException.V2Rejected,
+        is org.llamenos.core.CryptoException.HubChainRejected ->
+            Regex("""(?:v2|hub chain) rejected \(([a-z_0-9]+)\)""").find(e.message ?: "")?.groupValues?.get(1) ?: "invalid_input"
+        else -> "invalid_input"
     }
 }

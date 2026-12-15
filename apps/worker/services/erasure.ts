@@ -15,7 +15,7 @@ import {
   users,
   auditLog,
   provisionRooms,
-  hubKeys,
+  groupGrants,
   hubs,
   retentionPlatformFloors,
   securityEvents,
@@ -23,7 +23,6 @@ import {
 import { anonymiseUserRow, deleteErasedUserRows, removeUserRow, scrubErasedUserFromOtherRows } from './erasure-user-references'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
-import { markHubKeyRotationDue } from '../lib/hub-key'
 import { createLogger } from '../lib/logger'
 import { ERASED_ACTOR, type AuditService } from './audit'
 import { SIP_REVOCATION_EVENT } from '../telephony/registrar'
@@ -634,7 +633,7 @@ export class ErasureService {
   /**
    * Every existing hub an erasure of `userId` reaches: where they hold a role,
    * and — the same sources `executeErasure` cascades through — where they hold
-   * a hub key or have authored a note. A former member's residue in a hub
+   * a group-epoch grant or have authored a note. A former member's residue in a hub
    * counts: that hub's admin must have a say before it is destroyed.
    */
   async hubsOfUser(userId: string): Promise<string[]> {
@@ -642,7 +641,7 @@ export class ErasureService {
       SELECT h.id FROM hubs h WHERE h.id IN (
         SELECT hr->>'hubId' FROM users u, jsonb_array_elements(u.hub_roles) AS hr WHERE u.pubkey = ${userId}
         UNION
-        SELECT hub_id FROM hub_keys WHERE recipient_pubkey = ${userId}
+        SELECT hub_id FROM group_grants WHERE owner_user = ${userId}
         UNION
         SELECT hub_id FROM notes WHERE author_pubkey = ${userId}
       )
@@ -669,9 +668,9 @@ export class ErasureService {
     mode: ErasureMode = 'anonymize',
   ): Promise<{ envelopeRevocationJobIds: string[] }> {
     // CRIT-5: Fetch hub memberships BEFORE the transaction so we still have
-    // hub_keys rows available. hub_keys are deleted inside the transaction.
+    // the grant rows available. They are deleted inside the transaction.
     const hubMembershipsRows = await this.db.execute(sql`
-      SELECT DISTINCT hub_id FROM hub_keys WHERE recipient_pubkey = ${userId}
+      SELECT DISTINCT hub_id FROM group_grants WHERE owner_user = ${userId}
       UNION
       SELECT DISTINCT hub_id FROM notes WHERE author_pubkey = ${userId}
     `)
@@ -715,13 +714,15 @@ export class ErasureService {
         WHERE ${userId} = ANY(user_pubkeys)
       `)
 
-      // Delete hub key envelopes addressed to the user. Each hub whose key the
-      // user could open has to rotate it (PROTOCOL.md §2.7).
-      const revokedWraps = await tx
-        .delete(hubKeys)
-        .where(eq(hubKeys.recipientPubkey, userId))
-        .returning({ hubId: hubKeys.hubId })
-      await markHubKeyRotationDue(tx, revokedWraps.map(w => w.hubId))
+      // Delete the group-epoch grants addressed to the user's devices. The
+      // epochs they held stay known to them, so each group they read must
+      // rotate — and this transaction cannot make that happen: membership is
+      // the hub chain's, which only a device signs, so the chain still lists
+      // them. The admin-client job `revoke-erased-members` signs their
+      // `role_revoke`s (`HubChainService.departedAccountMembers` is its queue), which
+      // makes the groups "rotation pending" (#2961 Model 3). Until an admin's
+      // device runs it, those epochs stay current.
+      await tx.delete(groupGrants).where(eq(groupGrants.ownerUser, userId))
 
       if (mode === 'anonymize') {
         // The pubkey stays (it is the primary key other rows reference); everything that
@@ -1307,10 +1308,16 @@ export class ErasureService {
   // Audit user key management
   // ---------------------------------------------------------------------------
 
+  /**
+   * `db` is the caller's transaction when the read belongs to it (an audit
+   * append inside a caller's transaction, AuditService.log `within`): the root
+   * pool refuses a query from inside an open transaction (#1208, #3668).
+   */
   async getAuditUserKey(
     userPubkey: string,
+    db: Pick<Database, 'select'> = this.db,
   ): Promise<typeof auditUserKeys.$inferSelect | null> {
-    const [row] = await this.db
+    const [row] = await db
       .select()
       .from(auditUserKeys)
       .where(eq(auditUserKeys.userPubkey, userPubkey))
@@ -1341,40 +1348,45 @@ export class ErasureService {
   }
 
   /**
-   * Get-or-create the user's audit key row, serialised per user.
+   * Get-or-create the user's audit key row.
    *
    * Two first-entry writers racing on different hub chains must not each
-   * generate a key and overwrite each other — entries sealed with the losing
-   * key would be undecryptable by everyone. A per-user advisory lock makes
-   * creation single-file; the row actually stored is always the one returned,
-   * so every caller encrypts with the key the database holds.
+   * store a key and overwrite each other — entries sealed with the losing key
+   * would be undecryptable by everyone. The insert never overwrites: the
+   * second writer's insert waits on the first's row, finds it, and re-reads
+   * it, so the row actually stored is always the one returned and every
+   * caller encrypts with the key the database holds.
    *
    * `create` produces the key material (caller owns the crypto); it runs at
-   * most once per call, inside the lock.
+   * most once per call. A writer that loses the race discards what it made.
+   *
+   * On `db`, the caller's transaction when there is one (AuditService.log
+   * `within`, #3668): the creation is then a savepoint of it and commits or
+   * rolls back with the entry. The per-user lock is therefore held until the
+   * caller's transaction ends, so it is taken SHARED — the mode
+   * `lockAuditActor` holds for every append. An exclusive hold to commit
+   * deadlocks against an append that holds a chain lock and waits for the
+   * shared one, which a savepoint does not release.
    */
   async ensureAuditUserKey(
     userPubkey: string,
     create: () => Promise<{ encryptedKey: string; adminEnvelopes: unknown[] }>,
+    db: Pick<Database, 'select' | 'transaction'> = this.db,
   ): Promise<typeof auditUserKeys.$inferSelect | null> {
-    const existing = await this.getAuditUserKey(userPubkey)
+    const existing = await this.getAuditUserKey(userPubkey, db)
     if (existing) return existing
 
-    return await this.db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auditKeyLockKey(userPubkey)}))`)
-      const [raced] = await tx
-        .select()
-        .from(auditUserKeys)
-        .where(eq(auditUserKeys.userPubkey, userPubkey))
-        .limit(1)
-      if (raced) return raced
-
-      // Never re-mint a shredded key. executeErasure holds this lock while it
-      // marks the user erased and deletes the row, so under the lock a
-      // missing row for an erased user means "destroyed", not "not yet made".
+    return await db.transaction(async (tx) => {
+      // Never re-mint a shredded key. executeErasure holds this lock
+      // EXCLUSIVELY while it marks the user erased and deletes the row, so
+      // under the shared lock a missing row for an erased user means
+      // "destroyed", not "not yet made" — and a row made here before the
+      // erasure took the lock is committed by then, and deleted by it.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${auditKeyLockKey(userPubkey)}))`)
       if (await isErasedUser(tx, userPubkey)) return null
 
       const value = await create()
-      const [row] = await tx
+      const [inserted] = await tx
         .insert(auditUserKeys)
         .values({
           userPubkey,
@@ -1382,15 +1394,21 @@ export class ErasureService {
           adminEnvelopes: value.adminEnvelopes,
           createdAt: new Date(),
         })
-        .onConflictDoUpdate({
-          target: auditUserKeys.userPubkey,
-          set: { encryptedKey: value.encryptedKey, adminEnvelopes: value.adminEnvelopes },
-        })
+        .onConflictDoNothing({ target: auditUserKeys.userPubkey })
         .returning()
-      if (!row) {
-        throw new ServiceError(500, 'audit user key upsert returned no row')
+      if (inserted) return inserted
+
+      // Another writer's row: committed by the time the insert stopped
+      // waiting on it, so this statement sees it (READ COMMITTED).
+      const [stored] = await tx
+        .select()
+        .from(auditUserKeys)
+        .where(eq(auditUserKeys.userPubkey, userPubkey))
+        .limit(1)
+      if (!stored) {
+        throw new ServiceError(500, 'audit user key insert conflicted, yet no row is stored')
       }
-      return row
+      return stored
     })
   }
 
@@ -1403,8 +1421,9 @@ export class ErasureService {
   async backfillAuditUserKeyEnvelopes(
     userPubkey: string,
     adminEnvelopes: unknown[],
+    db: Pick<Database, 'update'> = this.db,
   ): Promise<boolean> {
-    const updated = await this.db
+    const updated = await db
       .update(auditUserKeys)
       .set({ adminEnvelopes })
       .where(and(

@@ -52,12 +52,12 @@ Feature: Note and message write guards
     Then the note write is refused with status 422
     And the stored note can still be decrypted by the admin to its original text
 
-  Scenario: A client-sealed message that names no admin key is refused
+  Scenario: A client-sealed message that leaves out its thread's readers is refused
     Given an SMS conversation in hub "Alpha" for note guards
-    When the admin sends a message into that conversation sealed only to a non-admin key
-    Then the note write is refused with status 422
+    When the admin sends a message into that conversation sealed only to the admins group
+    Then the note write is refused with status 400
 
-  Scenario: A client-sealed message that includes the admin key is stored
+  Scenario: A client-sealed message sealed to its thread's key is stored
     Given an SMS conversation in hub "Alpha" for note guards
-    When the admin sends a message into that conversation sealed to the admin key
+    When the admin sends a message into that conversation sealed to its thread key
     Then the note write succeeds

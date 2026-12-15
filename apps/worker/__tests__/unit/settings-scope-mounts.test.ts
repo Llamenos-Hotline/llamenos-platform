@@ -102,9 +102,9 @@ const HUB_REACHABLE = [
 
 /**
  * Rows a hub owns outright, with no platform value behind them: the hub's own
- * roles (#2780), names sealed under the hub key. The same paths exist unscoped,
- * but there they are the deployment-wide roles — different rows, a different
- * handler — so this is a second resource that shares a path, not a fallback.
+ * roles (#2780), names sealed to the hub's `members` group (#2961). Unscoped,
+ * the deployment lists only its seeded roles and writes none (#2177): custom
+ * roles exist only inside a hub.
  */
 const HUB_OWNED = [
   'DELETE /roles/:id',
@@ -112,6 +112,9 @@ const HUB_OWNED = [
   'PATCH /roles/:id',
   'POST /roles',
 ].sort()
+
+/** The hub-owned role writes: under a hub only. */
+const HUB_OWNED_WRITES = ['DELETE /roles/:id', 'PATCH /roles/:id', 'POST /roles']
 
 /**
  * Settings that exist ONLY per hub — no platform default to layer over, so not
@@ -129,7 +132,6 @@ const DEPLOYMENT_ONLY = [
   'POST /messaging/test', 'POST /messaging/telegram/register-webhook',
   'GET /setup', 'PATCH /setup',
   'GET /report-types', 'POST /report-types', 'PATCH /report-types/:id', 'DELETE /report-types/:id',
-  'POST /roles/:id/envelopes',
   'GET /users/:id/effective-permissions',
   'GET /permissions',
   'GET /migrations',
@@ -155,9 +157,14 @@ describe('settings reachable under /api/hubs/:hubId/settings (#2367)', () => {
     expect(under(HUB)).toEqual([...HUB_REACHABLE, ...HUB_OWNED].sort())
   })
 
-  it.each(HUB_OWNED)('%s is mounted under a hub for its own roles, and unscoped for the deployment-wide ones', (row) => {
+  it.each(HUB_OWNED)('%s is mounted under a hub for its own roles', (row) => {
     expect(routes.has(at(HUB, row))).toBe(true)
-    expect(routes.has(at(PLATFORM, row))).toBe(true)
+  })
+
+  it('lists the seeded roles unscoped, and writes no deployment-wide role (#2177)', () => {
+    expect(routes.has(at(PLATFORM, 'GET /roles'))).toBe(true)
+    for (const row of HUB_OWNED_WRITES) expect(routes.has(at(PLATFORM, row)), row).toBe(false)
+    expect(routes.has(at(PLATFORM, 'POST /roles/:id/envelopes'))).toBe(false)
   })
 
   it('no longer lets the server create a template\'s roles itself (#2780)', () => {

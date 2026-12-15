@@ -8,8 +8,7 @@ import type { CustomFieldDefinition } from '@shared/types'
 import { fieldMatchesContext } from '@shared/types'
 import { hubAdminReaders, activeHubAdminReaders, NoAdminReaderError } from '@/lib/admin-recipient'
 import { encryptNote, encryptMessage, decryptNote, decryptLegacyNote, decryptTranscription, decryptCallRecord, noteEnvelopeForThisDevice } from '@/lib/platform'
-import { encryptForHub } from '@/lib/hub-key-manager'
-import { HKDF_CONTEXT_EXPORT } from '@shared/crypto-labels'
+import { sealNotesExport } from '@/lib/group-keys'
 import * as keyManager from '@/lib/key-manager'
 import { resolveCallHubId } from '@/lib/call-hubs'
 import { useToast } from '@/lib/toast'
@@ -27,13 +26,15 @@ import { RecordingPlayer } from '@/components/recording-player'
 import { ConversationThread } from '@/components/ConversationThread'
 import { CustomFieldBadges } from '@/components/notes/custom-field-badges'
 import { Textarea } from '@/components/ui/textarea'
+import { CRYPTO_FORMAT_V1 } from '@protocol/crypto-format'
 
 type NotesSearch = { page: number; callId: string; search: string }
 
 /** A note reply, shaped for the shared message thread: the note is the thread's "conversation". */
 function replyAsThreadMessage(reply: NoteReply): ConversationMessage {
   const { noteId, ...message } = reply
-  return { ...message, conversationId: noteId }
+  // A note reply is a format-1 note (until #1597), opened through its envelopes.
+  return { ...message, conversationId: noteId, cryptoFormat: CRYPTO_FORMAT_V1, headers: [] }
 }
 
 export const Route = createFileRoute('/notes')({
@@ -308,19 +309,20 @@ function NotesPage() {
       isTranscription: n.isTranscription, createdAt: n.createdAt, updatedAt: n.updatedAt,
     }))
     const jsonString = JSON.stringify(rows, null, 2)
-    // The notes listed are the active hub's; the export is sealed under its key.
+    // The notes listed are the active hub's; the export is sealed, at format 2,
+    // to this user's own user group in that hub (#2961 decision 2): only this
+    // user's devices open it.
     const hubId = getActiveHub()
     if (!hubId) return
-    let ciphertextHex: string
+    let file: string
     try {
-      ciphertextHex = await encryptForHub(hubId, jsonString, HKDF_CONTEXT_EXPORT)
+      file = JSON.stringify(await sealNotesExport(hubId, new TextEncoder().encode(jsonString)))
     } catch (err) {
       console.error('[notes] export could not be sealed', err)
       toast(t('common.error'), 'error')
       return
     }
-    const binary = new Uint8Array((ciphertextHex.match(/.{2}/g) ?? []).map(b => parseInt(b, 16)))
-    const blob = new Blob([binary.buffer as ArrayBuffer], { type: 'application/octet-stream' })
+    const blob = new Blob([file], { type: 'application/octet-stream' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

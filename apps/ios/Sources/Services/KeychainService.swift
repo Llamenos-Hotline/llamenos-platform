@@ -45,6 +45,12 @@ enum KeychainKey {
     /// `{hubId: {seq, hash}}`: the hub-chain head this device last verified per hub
     /// (#2963). A served chain that does not contain it is a fork; sealing stops.
     static let hubChainAnchors = "hub-chain-anchors"
+    /// `{hubId: [grant]}`: this user's own format-2 grants the server has not stored
+    /// yet (#2961) — the durable copy of a fresh epoch's secret, each HPKE-sealed to a
+    /// device key, re-adopted on every verification until the upload succeeds.
+    static let groupKeyGrantOutbox = "group-key-grant-outbox"
+    /// The erasure-revoke notices no admin has dismissed yet, per hub (#3247).
+    static let groupKeyErasureRevoked = "group-key-erasure-revoked"
     /// Prefix of `hub-chain-held:<hubId>`: the links of the hub's chain this device
     /// last verified, from genesis (#3717). Proves a restored server merely behind.
     static let hubChainHeldPrefix = "hub-chain-held:"

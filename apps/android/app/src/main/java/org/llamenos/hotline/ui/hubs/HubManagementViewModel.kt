@@ -82,11 +82,8 @@ class HubManagementViewModel @Inject constructor(
                         isRefreshing = false,
                     )
                 }
-                // Pre-fetch hub keys for all hubs in the background so relay events
-                // from any hub can be decrypted immediately without waiting for hub switch.
-                viewModelScope.launch {
-                    hubRepository.loadAllHubKeys(response.hubs)
-                }
+                // Relay events must arrive from every member hub, not only the active one.
+                hubRepository.syncMemberHubs(response.hubs)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -132,8 +129,8 @@ class HubManagementViewModel @Inject constructor(
     /**
      * Switch the active hub.
      *
-     * Delegates to HubRepository which fetches the E2EE key envelope,
-     * unwraps it, and persists the active hub ID via ActiveHubState.
+     * Delegates to HubRepository, which persists the active hub ID via
+     * ActiveHubState (browsing context only).
      * On failure, sets the error field in uiState.
      */
     fun switchHub(hub: Hub) {

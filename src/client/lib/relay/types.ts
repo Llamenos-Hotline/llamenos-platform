@@ -62,6 +62,12 @@ export interface MessageNewEvent extends LlamenosEvent {
   type: 'message:new'
   conversationId: string
   channelType: string
+  /**
+   * Present, and true, when the message was written to a report: it is
+   * format 1 and sealed to its author and admins only, so an admin client
+   * re-wraps it for the report's assignee (PROTOCOL.md §2.4.1).
+   */
+  report?: true
 }
 
 /** Conversation assigned */
@@ -69,18 +75,24 @@ export interface ConversationAssignedEvent extends LlamenosEvent {
   type: 'conversation:assigned'
   conversationId: string
   assignedTo: string
+  /**
+   * Present, and true, when the assigned conversation is a report: its
+   * messages are format 1, and an admin client re-wraps them for the assignee
+   * (`report-assignee-rewrap.ts`, PROTOCOL.md §2.4.1). Absent for a thread.
+   */
+  report?: true
 }
 
 /**
- * Envelopes were added to a conversation's messages for its assignee (#2046).
- * Rides `KIND_CONVERSATION_ASSIGNED`. The assignee's open thread re-reads its
- * messages so pre-claim messages become readable without a manual refresh.
+ * A conversation's thread key moved to a new generation (#2961 §2.7): a first
+ * open, a claim, a transfer or a rotation of a reader group. Rides
+ * `KIND_CONVERSATION_ASSIGNED`. An open thread re-reads its keys and messages.
+ * Names the thread and generation only — never key material.
  */
-export interface ConversationEnvelopesAddedEvent extends LlamenosEvent {
-  type: 'conversation:envelopes-added'
+export interface ConversationThreadKeyEvent extends LlamenosEvent {
+  type: 'conversation:thread-key'
   conversationId: string
-  assignedTo: string
-  added: number
+  gen: number
 }
 
 /** Conversation closed */
@@ -149,6 +161,17 @@ export interface HubIncidentChangedEvent extends LlamenosEvent {
   type: 'hub:incident'
   incidentId: string
   state: 'opened' | 'updated' | 'closed'
+}
+
+/**
+ * A hub's authority chain gained a link, or grants were stored for it
+ * (`KIND_HUB_KEYS`, #2961). A DOORBELL: the wire payload is `{change}` only,
+ * validated against the protocol schema and given this discriminator here. A
+ * subscriber re-verifies that hub's chain, which re-adopts this device's grants.
+ */
+export interface HubKeysChangedEvent extends LlamenosEvent {
+  type: 'hub:keys'
+  change: 'chain' | 'grants'
 }
 
 /** Relay connection state */

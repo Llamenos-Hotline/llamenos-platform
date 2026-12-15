@@ -1,9 +1,10 @@
 import { request } from './client'
+import type { AppendHubChainLinkBody, GroupGrant } from '@protocol/schemas/sealed'
 import type {
-  AppendHubChainLinkBody,
   AppendHubChainLinkResponse,
   HubChainLink,
   HubChainResponse,
+  HubErasedMembersResponse,
   HubFoundingResponse,
 } from '@protocol/schemas/hub-chain'
 import type { HubPendingMembersResponse, MyPendingHubsResponse } from '@protocol/schemas/invites'
@@ -16,9 +17,13 @@ export async function getHubChainPage(hubId: string, from: number) {
   return request<HubChainResponse>(`/hubs/${encodeURIComponent(hubId)}/chain?from=${from}`)
 }
 
-/** Append one signed link; a 409 means the head moved (re-read, re-evaluate, re-sign). */
-export async function appendHubChainLink(hubId: string, link: HubChainLink) {
-  const body: AppendHubChainLinkBody = { link }
+/**
+ * Append one signed link; a 409 means the head moved (re-read, re-evaluate,
+ * re-sign). A `group_epoch` link goes with its epoch's `grants` (`rotateGroup`'s
+ * answer): the server stores both or neither.
+ */
+export async function appendHubChainLink(hubId: string, link: HubChainLink, grants?: GroupGrant[]) {
+  const body: AppendHubChainLinkBody = grants && grants.length > 0 ? { link, grants } : { link }
   return request<AppendHubChainLinkResponse>(`/hubs/${encodeURIComponent(hubId)}/chain`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -33,6 +38,13 @@ export async function getHubFounding() {
 /** The bundles a role link in `hubId` may name, with the permissions a bundle policy must declare. */
 export async function getHubBundles(hubId: string) {
   return request<HubFoundingResponse>(`/hubs/${encodeURIComponent(hubId)}/bundles`)
+}
+
+// --- Erased members (#2961 Model 3) ---
+
+/** The members `hubId`'s chain still lists whose account has been erased. */
+export async function getErasedMembers(hubId: string) {
+  return request<HubErasedMembersResponse>(`/hubs/${encodeURIComponent(hubId)}/erased-members`)
 }
 
 // --- Pending members (#3133) ---

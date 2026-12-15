@@ -14,7 +14,8 @@ import * as testPlatform from '@/lib/platform'
 import * as testKeyManager from '@/lib/key-manager'
 import * as testApi from '@/lib/api'
 import { offlineQueue as testOfflineQueue } from '@/lib/offline-queue'
-import { hubKeysSettled } from '@/lib/hub-key-manager'
+import { adminJobsSettled } from '@/lib/admin-jobs'
+import { hubChainsSettled } from '@/lib/hub-chain'
 import '@/lib/i18n'
 import '@/app.css'
 
@@ -40,7 +41,8 @@ declare global {
     __TEST_GET_ACTIVE_HUB: () => string | null
     __TEST_API_CONFIG: typeof import('./lib/api-config')
     __TEST_OFFLINE_QUEUE: typeof import('./lib/offline-queue').offlineQueue
-    __TEST_HUB_KEYS_SETTLED: typeof import('./lib/hub-key-manager').hubKeysSettled
+    /** Resolves once no chain verification, keyring sync or admin-job run is in flight. */
+    __TEST_KEYRING_SETTLED: () => Promise<void>
     /** Set via page.addInitScript to exercise packaged-desktop-only behavior (#738/#739) under the Playwright mock. */
     __TEST_SIMULATE_PACKAGED_TAURI__?: boolean
   }
@@ -57,7 +59,10 @@ if (typeof window !== 'undefined' && (import.meta.env.DEV || import.meta.env.PLA
   window.__TEST_GET_ACTIVE_HUB = testApi.getActiveHub
   window.__TEST_API_CONFIG = testApiConfig
   window.__TEST_OFFLINE_QUEUE = testOfflineQueue
-  window.__TEST_HUB_KEYS_SETTLED = hubKeysSettled
+  window.__TEST_KEYRING_SETTLED = async () => {
+    await adminJobsSettled()
+    await hubChainsSettled()
+  }
 }
 
 declare module '@tanstack/react-router' {

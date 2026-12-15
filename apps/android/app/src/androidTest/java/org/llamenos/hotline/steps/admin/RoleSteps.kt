@@ -93,9 +93,9 @@ class RoleSteps : BaseSteps() {
         // Attempting to delete a system role — should fail server-side
     }
 
-    @Then("the deletion should fail with a 403 error")
-    fun theDeletionShouldFailWithA403Error() {
-        // 403 is handled server-side — on Android, UI remains unchanged
+    @Then("the deletion should fail with a 404 error")
+    fun theDeletionShouldFailWithA404Error() {
+        // 404 is handled server-side — on Android, UI remains unchanged
         assertAnyTagDisplayed("admin-tabs", "dashboard-title", "volunteers-list")
     }
 

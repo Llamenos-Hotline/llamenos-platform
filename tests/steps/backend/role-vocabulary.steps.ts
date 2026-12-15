@@ -1,13 +1,14 @@
 /**
- * Backend BDD steps: a hub's role vocabulary is sealed at rest (#2780).
+ * Backend BDD steps: a hub's role vocabulary is sealed at rest (#2780, #2961).
  *
  * Every assertion that matters reads the `roles` row straight from PostgreSQL.
- * The name is sealed with a key this test generates — standing in for the hub
- * key, which in production only the hub's member devices hold — in the
- * `encrypt_hub_field` wire format the desktop, iOS and Android clients use. The
- * server never sees the key, so "the stored value opens to the name with the
- * key" proves the row holds the sealed value, and "no plaintext column holds
- * it" proves nothing else does.
+ * A role's `{ name, description }` is the `hub` tier of the document
+ * `(hub, "hub-role", roleId)`, sealed by the admin's device through the real
+ * crate keyring to the hub's `members` group (tests/v2-keyring-helpers.ts),
+ * exactly as the desktop, iOS and Android clients seal it. The server holds no
+ * epoch secret, so "the stored blob opens to the name with a member's keyring"
+ * proves the row holds the sealed value, and "no plaintext column holds it"
+ * proves nothing else does.
  */
 import { expect } from '@playwright/test'
 import { Given, When, Then, getState, setState } from './fixtures'
@@ -15,6 +16,7 @@ import { setLastResponse } from './shared-state'
 import {
   apiPatch,
   apiPost,
+  createHubRoleViaApi,
   createHubViaApi,
   createUserViaApi,
   deleteHubViaApi,
@@ -25,14 +27,12 @@ import {
   ADMIN_SEED,
 } from '../../api-helpers'
 import { signAndAppendViaApi } from '../../hub-chain-helpers'
-import { decryptContent, encryptContent, generateContentKey } from '../../crypto-helpers'
+import { openHubValueViaApi, sealHubValueViaApi } from '../../v2-keyring-helpers'
 import { TestDB } from '../../db-helpers'
-import { LABEL_HUB_ROLE_ENCRYPT, LABEL_TAG_ENCRYPT } from '@shared/crypto-labels'
+import { HUB_VALUE_TYPE, MEMBERS_GROUP, type CurrentEpochsResponse } from '@protocol/schemas/sealed'
 
 interface RoleVocabularyState {
-  hubKey: Uint8Array
   roleId?: string
-  sealedName?: string
   name?: string
   description?: string
   secondHubId?: string
@@ -43,7 +43,7 @@ const STATE_KEY = 'roleVocabulary'
 function s(world: Record<string, unknown>): RoleVocabularyState {
   const existing = getState<RoleVocabularyState>(world, STATE_KEY)
   if (existing) return existing
-  const fresh: RoleVocabularyState = { hubKey: generateContentKey() }
+  const fresh: RoleVocabularyState = {}
   setState(world, STATE_KEY, fresh)
   return fresh
 }
@@ -57,23 +57,17 @@ async function createSealedHubRole(
   permissions: string[],
 ): Promise<{ status: number; data: { id?: string } }> {
   const st = s(world)
-  const sealedName = encryptContent(name, st.hubKey, LABEL_HUB_ROLE_ENCRYPT)
-  const res = await apiPost<{ id?: string }>(request, `/hubs/${hubId}/settings/roles`, {
-    permissions,
-    encryptedName: sealedName,
-    ...(description ? { encryptedDescription: encryptContent(description, st.hubKey, LABEL_HUB_ROLE_ENCRYPT) } : {}),
-  })
-  if (res.status === 201) {
-    st.roleId = res.data.id
-    st.sealedName = sealedName
+  const { status, role } = await createHubRoleViaApi(request, hubId, { permissions, name, description: description ?? '' })
+  if (status === 201) {
+    st.roleId = role.id
     st.name = name
-    st.description = description
+    st.description = description ?? ''
   }
-  return res
+  return { status, data: role }
 }
 
 When(
-  'the admin creates a hub role named {string} described as {string}, sealed under the hub key',
+  'the admin creates a hub role named {string} described as {string}, sealed to the hub\'s members',
   async ({ request, world, workerHub }, name: string, description: string) => {
     setLastResponse(world, await createSealedHubRole(request, world, workerHub, name, description, ['calls:answer', 'notes:create']))
   },
@@ -105,26 +99,40 @@ Then('the stored role has no plaintext name, description or name-derived slug', 
   }
 })
 
-Then('the stored role\'s sealed name opens to {string} only with the hub key', async ({ world }, name: string) => {
+Then('the stored role\'s sealed value opens to {string} only for the hub\'s members', async ({ request, world, workerHub }, name: string) => {
   const st = s(world)
   const row = await TestDB.getRow('roles', st.roleId!)
-  const stored = row!.encrypted_name as string
-  expect(stored).toBe(st.sealedName)
-  expect(decryptContent(stored, st.hubKey, LABEL_HUB_ROLE_ENCRYPT)).toBe(name)
-  // Domain separation: the same key under another label does not open it.
-  expect(() => decryptContent(stored, st.hubKey, LABEL_TAG_ENCRYPT)).toThrow()
-  // And another key does not open it at all.
-  expect(() => decryptContent(stored, generateContentKey(), LABEL_HUB_ROLE_ENCRYPT)).toThrow()
-  const description = row!.encrypted_description as string
-  expect(decryptContent(description, st.hubKey, LABEL_HUB_ROLE_ENCRYPT)).toBe(st.description)
+  const blob = row!.sealed_blob as string
+  expect(blob, 'the role row carries its sealed value').toBeTruthy()
+  const listed = (await listHubRolesViaApi(request, workerHub)).find(r => r.id === st.roleId) as { sealed?: { format: number; blob: string; headers: Array<{ rk: number; rid: string; epoch: number }> } } | undefined
+  const sealed = listed?.sealed
+  expect(sealed, 'the hub lists the role with its sealed value').toBeDefined()
+  expect(sealed!.blob).toBe(blob)
+  // Its only readers are the hub's `members` group, at that group's current epoch.
+  const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${workerHub}/keys/epochs`)
+  const members = epochs.data.groups.find(g => g.kind === MEMBERS_GROUP.kind && g.subject === MEMBERS_GROUP.subject)
+  expect(members, 'the hub has a members group').toBeDefined()
+  expect(sealed!.headers.map(h => [h.rk, h.rid, h.epoch])).toEqual([[1, members!.group, members!.epoch]])
+  // A member's keyring opens the stored blob to the name and description.
+  const stored = { format: sealed!.format, blob, headers: sealed!.headers as never }
+  expect(await openHubValueViaApi(request, workerHub, HUB_VALUE_TYPE.role, st.roleId!, stored))
+    .toEqual({ name, description: st.description })
+  // The seal is bound to its document: the same blob read as a tag, or as
+  // another role, does not open.
+  await expect(openHubValueViaApi(request, workerHub, HUB_VALUE_TYPE.tag, st.roleId!, stored)).rejects.toThrow()
+  await expect(openHubValueViaApi(request, workerHub, HUB_VALUE_TYPE.role, `role-${crypto.randomUUID()}`, stored)).rejects.toThrow()
 })
 
 When('the admin creates a hub role with the plaintext name {string}', async ({ request, world, workerHub }, name: string) => {
-  setLastResponse(world, await apiPost(request, `/hubs/${workerHub}/settings/roles`, {
-    name,
-    permissions: ['calls:answer'],
-    encryptedName: encryptContent(name, s(world).hubKey, LABEL_HUB_ROLE_ENCRYPT),
-  }))
+  // A well-formed sealed value with the plaintext `name` beside it. The body is
+  // strict, so the clear name alone is what is refused — the control after it
+  // posts the same body without the name and is accepted.
+  const id = `role-${crypto.randomUUID()}`
+  const sealed = await sealHubValueViaApi(request, workerHub, HUB_VALUE_TYPE.role, id, { name, description: '' })
+  const body = { id, permissions: ['calls:answer'], sealed }
+  setLastResponse(world, await apiPost(request, `/hubs/${workerHub}/settings/roles`, { ...body, name }))
+  const control = await apiPost(request, `/hubs/${workerHub}/settings/roles`, body)
+  expect(control.status, 'the same body without the clear name is accepted').toBe(201)
 })
 
 When('the admin creates a platform role with the plaintext name {string}', async ({ request, world }, name: string) => {

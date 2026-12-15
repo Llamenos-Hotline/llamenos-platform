@@ -7,9 +7,9 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 413 |
-| N/A | 229 |
-| UNRESOLVED | 158 |
+| BOUND | 411 |
+| N/A | 232 |
+| UNRESOLVED | 157 |
 | NO_SERVER_ROUTE | 2 |
 
 Client functions analyzed: **401**
@@ -118,15 +118,14 @@ Server mount targets that could not be statically resolved: **0**
 | `applyEntityTemplate` | src/client/lib/api/cms.ts:91 | POST | `/settings/cms/templates/apply` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `listContacts` | src/client/lib/api/contacts.ts:17 | GET | `/contacts` | N/A | BOUND |  |
 | `getContactTimeline` | src/client/lib/api/contacts.ts:24 | GET | `/contacts/:param` | N/A | BOUND |  |
-| `listConversations` | src/client/lib/api/conversations.ts:27 | GET | `/conversations` | N/A | BOUND |  |
-| `getConversationMessages` | src/client/lib/api/conversations.ts:42 | GET | `/conversations/:param/messages` | N/A | BOUND |  |
-| `sendConversationMessage` | src/client/lib/api/conversations.ts:49 | POST | `/conversations/:param/messages` | BOUND | BOUND |  |
-| `claimConversation` | src/client/lib/api/conversations.ts:56 | POST | `/conversations/:param/claim` | N/A | BOUND |  |
-| `updateConversation` | src/client/lib/api/conversations.ts:61 | PATCH | `/conversations/:param` | BOUND | BOUND |  |
-| `getUserLoads` | src/client/lib/api/conversations.ts:69 | GET | `/conversations/load` | N/A | BOUND |  |
-| `listActiveConversationsInHub` | src/client/lib/api/conversations.ts:82 | GET | `/conversations` | N/A | BOUND |  |
-| `getAssigneeEnvelopeGaps` | src/client/lib/api/conversations.ts:88 | GET | `/conversations/:param/assignee-envelopes` | N/A | BOUND |  |
-| `addAssigneeEnvelopes` | src/client/lib/api/conversations.ts:95 | POST | `/conversations/:param/assignee-envelopes` | BOUND | BOUND |  |
+| `listConversations` | src/client/lib/api/conversations.ts:25 | GET | `/conversations` | N/A | BOUND |  |
+| `getConversationMessages` | src/client/lib/api/conversations.ts:40 | GET | `/conversations/:param/messages` | N/A | BOUND |  |
+| `sendConversationMessage` | src/client/lib/api/conversations.ts:47 | POST | `/conversations/:param/messages` | BOUND | BOUND |  |
+| `claimConversation` | src/client/lib/api/conversations.ts:54 | POST | `/conversations/:param/claim` | N/A | BOUND |  |
+| `updateConversation` | src/client/lib/api/conversations.ts:59 | PATCH | `/conversations/:param` | BOUND | BOUND |  |
+| `getUserLoads` | src/client/lib/api/conversations.ts:67 | GET | `/conversations/load` | N/A | BOUND |  |
+| `getThreadGenerations` | src/client/lib/api/conversations.ts:74 | GET | `/conversations/:param/thread-keys` | N/A | BOUND |  |
+| `postThreadGeneration` | src/client/lib/api/conversations.ts:79 | POST | `/conversations/:param/thread-keys` | BOUND | N/A |  |
 | `listRawContacts` | src/client/lib/api/directory.ts:27 | GET | `/directory` | N/A | BOUND |  |
 | `getRawContact` | src/client/lib/api/directory.ts:38 | GET | `/directory/:param` | N/A | BOUND |  |
 | `createRawContact` | src/client/lib/api/directory.ts:43 | POST | `/directory` | BOUND | BOUND |  |
@@ -197,14 +196,21 @@ Server mount targets that could not be statically resolved: **0**
 | `promoteHubBan` | src/client/lib/api/governance.ts:206 | POST | `/admin/bans/promote` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getPlatformSettings` | src/client/lib/api/governance.ts:219 | GET | `/settings/platform` | N/A | BOUND |  |
 | `updatePlatformSettings` | src/client/lib/api/governance.ts:223 | PATCH | `/settings/platform` | BOUND | BOUND |  |
-| `getHubChainPage` | src/client/lib/api/hub-chain.ts:15 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
-| `appendHubChainLink` | src/client/lib/api/hub-chain.ts:20 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getHubFounding` | src/client/lib/api/hub-chain.ts:29 | GET | `/hubs/founding` | N/A | BOUND |  |
-| `getHubBundles` | src/client/lib/api/hub-chain.ts:34 | GET | `/hubs/:param/bundles` | N/A | BOUND |  |
-| `getPendingMembers` | src/client/lib/api/hub-chain.ts:41 | GET | `/hubs/:param/pending-members` | N/A | BOUND |  |
-| `rejectPendingMember` | src/client/lib/api/hub-chain.ts:46 | DELETE | `/hubs/:param/pending-members/:param` | N/A | BOUND |  |
-| `getMyPendingHubs` | src/client/lib/api/hub-chain.ts:51 | GET | `/hubs/pending` | N/A | BOUND |  |
-| `getPendingHubChainPage` | src/client/lib/api/hub-chain.ts:56 | GET | `/hubs/pending/:param/chain` | N/A | BOUND |  |
+| `getCurrentEpochs` | src/client/lib/api/group-keys.ts:16 | GET | `/hubs/:param/keys/epochs` | N/A | BOUND |  |
+| `getMyGrants` | src/client/lib/api/group-keys.ts:21 | GET | `/hubs/:param/keys/grants` | N/A | BOUND |  |
+| `getGrantIndex` | src/client/lib/api/group-keys.ts:26 | GET | `/hubs/:param/keys/grants/index` | N/A | BOUND |  |
+| `postGrants` | src/client/lib/api/group-keys.ts:31 | POST | `/hubs/:param/keys/grants` | BOUND | BOUND |  |
+| `getStaleHeaders` | src/client/lib/api/group-keys.ts:36 | GET | `/hubs/:param/keys/stale-headers` | N/A | BOUND |  |
+| `postRewrap` | src/client/lib/api/group-keys.ts:41 | POST | `/hubs/:param/keys/headers/rewrap` | BOUND | BOUND |  |
+| `getHubChainPage` | src/client/lib/api/hub-chain.ts:16 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
+| `appendHubChainLink` | src/client/lib/api/hub-chain.ts:25 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getHubFounding` | src/client/lib/api/hub-chain.ts:34 | GET | `/hubs/founding` | N/A | BOUND |  |
+| `getHubBundles` | src/client/lib/api/hub-chain.ts:39 | GET | `/hubs/:param/bundles` | N/A | BOUND |  |
+| `getErasedMembers` | src/client/lib/api/hub-chain.ts:46 | GET | `/hubs/:param/erased-members` | N/A | BOUND |  |
+| `getPendingMembers` | src/client/lib/api/hub-chain.ts:53 | GET | `/hubs/:param/pending-members` | N/A | BOUND |  |
+| `rejectPendingMember` | src/client/lib/api/hub-chain.ts:58 | DELETE | `/hubs/:param/pending-members/:param` | N/A | BOUND |  |
+| `getMyPendingHubs` | src/client/lib/api/hub-chain.ts:63 | GET | `/hubs/pending` | N/A | BOUND |  |
+| `getPendingHubChainPage` | src/client/lib/api/hub-chain.ts:68 | GET | `/hubs/pending/:param/chain` | N/A | BOUND |  |
 | `startOnboarding` | src/client/lib/api/hub-onboard.ts:11 | POST | `/hubs/:param/onboard` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getOnboardingStatus` | src/client/lib/api/hub-onboard.ts:21 | GET | `/hubs/:param/onboard/status` | N/A | N/A |  |
 | `completeOnboardingStep` | src/client/lib/api/hub-onboard.ts:29 | PUT | `/hubs/:param/onboard/step` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
@@ -215,18 +221,13 @@ Server mount targets that could not be statically resolved: **0**
 | `provisionSubAccount` | src/client/lib/api/hub-onboard.ts:82 | POST | `/hubs/:param/onboard/sub-account` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `listProviderTemplates` | src/client/lib/api/hub-onboard.ts:95 | GET | `/provider-templates` | N/A | N/A |  |
 | `getProviderTemplate` | src/client/lib/api/hub-onboard.ts:101 | GET | `/provider-templates/:param` | N/A | N/A |  |
-| `listHubs` | src/client/lib/api/hubs.ts:21 | GET | `/hubs` | N/A | BOUND |  |
-| `createHub` | src/client/lib/api/hubs.ts:26 | POST | `/hubs` | BOUND | BOUND |  |
-| `getHub` | src/client/lib/api/hubs.ts:33 | GET | `/hubs/:param` | N/A | BOUND |  |
-| `updateHub` | src/client/lib/api/hubs.ts:37 | PATCH | `/hubs/:param` | BOUND | BOUND |  |
-| `deleteHub` | src/client/lib/api/hubs.ts:44 | DELETE | `/hubs/:param` | N/A | BOUND |  |
-| `getHubReaders` | src/client/lib/api/hubs.ts:61 | GET | `/hubs/:param/readers` | N/A | BOUND |  |
-| `getHubKeyEnvelope` | src/client/lib/api/hubs.ts:68 | GET | `/hubs/:param/key` | N/A | BOUND |  |
-| `getHubKeyRecipients` | src/client/lib/api/hubs.ts:73 | GET | `/hubs/:param/key/recipients` | N/A | BOUND |  |
-| `getHubKeyRotation` | src/client/lib/api/hubs.ts:78 | GET | `/hubs/:param/key/rotation` | N/A | BOUND |  |
-| `rotateHubKey` | src/client/lib/api/hubs.ts:87 | POST | `/hubs/:param/key/rotate` | BOUND | BOUND |  |
-| `setHubKeyEnvelopes` | src/client/lib/api/hubs.ts:95 | PUT | `/hubs/:param/key` | BOUND | BOUND |  |
-| `fetchSystemHealth` | src/client/lib/api/hubs.ts:104 | GET | `/system/health` | N/A | BOUND |  |
+| `listHubs` | src/client/lib/api/hubs.ts:14 | GET | `/hubs` | N/A | BOUND |  |
+| `createHub` | src/client/lib/api/hubs.ts:19 | POST | `/hubs` | BOUND | BOUND |  |
+| `getHub` | src/client/lib/api/hubs.ts:26 | GET | `/hubs/:param` | N/A | BOUND |  |
+| `updateHub` | src/client/lib/api/hubs.ts:30 | PATCH | `/hubs/:param` | BOUND | BOUND |  |
+| `deleteHub` | src/client/lib/api/hubs.ts:37 | DELETE | `/hubs/:param` | N/A | BOUND |  |
+| `getHubReaders` | src/client/lib/api/hubs.ts:54 | GET | `/hubs/:param/readers` | N/A | BOUND |  |
+| `fetchSystemHealth` | src/client/lib/api/hubs.ts:60 | GET | `/system/health` | N/A | BOUND |  |
 | `getSigchain` | src/client/lib/api/identity.ts:13 | GET | `/users/:param/sigchain` | N/A | BOUND |  |
 | `appendSigchainLink` | src/client/lib/api/identity.ts:17 | POST | `/users/:param/sigchain` | BOUND | BOUND |  |
 | `distributePukEnvelopes` | src/client/lib/api/identity.ts:26 | POST | `/puk/envelopes` | BOUND | BOUND |  |
@@ -316,14 +317,17 @@ Server mount targets that could not be statically resolved: **0**
 | `getReportMessages` | src/client/lib/api/reports.ts:32 | GET | `/reports/:param/messages` | N/A | BOUND |  |
 | `sendReportMessage` | src/client/lib/api/reports.ts:39 | POST | `/reports/:param/messages` | BOUND | BOUND |  |
 | `assignReport` | src/client/lib/api/reports.ts:46 | POST | `/reports/:param/assign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `updateReport` | src/client/lib/api/reports.ts:53 | PATCH | `/reports/:param` | BOUND | BOUND |  |
-| `getReportCategories` | src/client/lib/api/reports.ts:60 | GET | `/reports/categories` | N/A | BOUND |  |
-| `getReportTypes` | src/client/lib/api/reports.ts:66 | GET | `/reports/types` | N/A | BOUND |  |
-| `getReportTypesAdmin` | src/client/lib/api/reports.ts:72 | GET | `/settings/report-types` | N/A | BOUND |  |
-| `createReportType` | src/client/lib/api/reports.ts:76 | POST | `/settings/report-types` | BOUND | BOUND |  |
-| `updateReportType` | src/client/lib/api/reports.ts:83 | PATCH | `/settings/report-types/:param` | BOUND | BOUND |  |
-| `archiveReportType` | src/client/lib/api/reports.ts:91 | DELETE | `/settings/report-types/:param` | N/A | BOUND |  |
-| `getReportFiles` | src/client/lib/api/reports.ts:98 | GET | `/reports/:param/files` | N/A | BOUND |  |
+| `listReportsInHub` | src/client/lib/api/reports.ts:57 | GET | `/reports` | N/A | BOUND |  |
+| `getReportAssigneeEnvelopeGaps` | src/client/lib/api/reports.ts:63 | GET | `/reports/:param/assignee-envelopes` | N/A | BOUND |  |
+| `addReportAssigneeEnvelopes` | src/client/lib/api/reports.ts:68 | POST | `/reports/:param/assignee-envelopes` | BOUND | BOUND |  |
+| `updateReport` | src/client/lib/api/reports.ts:75 | PATCH | `/reports/:param` | BOUND | BOUND |  |
+| `getReportCategories` | src/client/lib/api/reports.ts:82 | GET | `/reports/categories` | N/A | BOUND |  |
+| `getReportTypes` | src/client/lib/api/reports.ts:88 | GET | `/reports/types` | N/A | BOUND |  |
+| `getReportTypesAdmin` | src/client/lib/api/reports.ts:94 | GET | `/settings/report-types` | N/A | BOUND |  |
+| `createReportType` | src/client/lib/api/reports.ts:98 | POST | `/settings/report-types` | BOUND | BOUND |  |
+| `updateReportType` | src/client/lib/api/reports.ts:105 | PATCH | `/settings/report-types/:param` | BOUND | BOUND |  |
+| `archiveReportType` | src/client/lib/api/reports.ts:113 | DELETE | `/settings/report-types/:param` | N/A | BOUND |  |
+| `getReportFiles` | src/client/lib/api/reports.ts:120 | GET | `/reports/:param/files` | N/A | BOUND |  |
 | `listRingGroups` | src/client/lib/api/ring-groups.ts:7 | GET | `/ring-groups` | N/A | BOUND |  |
 | `getRingGroup` | src/client/lib/api/ring-groups.ts:11 | GET | `/ring-groups/:param` | N/A | BOUND |  |
 | `createRingGroup` | src/client/lib/api/ring-groups.ts:15 | POST | `/ring-groups` | BOUND | BOUND |  |
@@ -331,16 +335,12 @@ Server mount targets that could not be statically resolved: **0**
 | `deleteRingGroup` | src/client/lib/api/ring-groups.ts:30 | DELETE | `/ring-groups/:param` | N/A | BOUND |  |
 | `addRingGroupMembers` | src/client/lib/api/ring-groups.ts:35 | POST | `/ring-groups/:param/members` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `removeRingGroupMembers` | src/client/lib/api/ring-groups.ts:42 | DELETE | `/ring-groups/:param/members` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined |
-| `listRoles` | src/client/lib/api/roles.ts:24 | GET | `/settings/roles` | N/A | BOUND |  |
-| `createRole` | src/client/lib/api/roles.ts:29 | POST | `/settings/roles` | BOUND | BOUND |  |
-| `updateRole` | src/client/lib/api/roles.ts:36 | PATCH | `/settings/roles/:param` | BOUND | BOUND |  |
-| `deleteRole` | src/client/lib/api/roles.ts:43 | DELETE | `/settings/roles/:param` | N/A | BOUND |  |
-| `addRoleEnvelopes` | src/client/lib/api/roles.ts:47 | POST | `/settings/roles/:param/envelopes` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `listHubRoles` | src/client/lib/api/roles.ts:58 | GET | `?` | UNRESOLVED | UNRESOLVED | path argument is not a string/template literal: `path` |
-| `createHubRole` | src/client/lib/api/roles.ts:67 | POST | `/settings/roles` | BOUND | BOUND |  |
-| `updateHubRole` | src/client/lib/api/roles.ts:74 | PATCH | `/settings/roles/:param` | BOUND | BOUND |  |
-| `deleteHubRole` | src/client/lib/api/roles.ts:81 | DELETE | `/settings/roles/:param` | N/A | BOUND |  |
-| `getPermissionsCatalog` | src/client/lib/api/roles.ts:85 | GET | `/settings/permissions` | N/A | BOUND |  |
+| `listRoles` | src/client/lib/api/roles.ts:23 | GET | `/settings/roles` | N/A | BOUND |  |
+| `listHubRoles` | src/client/lib/api/roles.ts:31 | GET | `?` | UNRESOLVED | UNRESOLVED | path argument is not a string/template literal: `path` |
+| `createHubRole` | src/client/lib/api/roles.ts:41 | POST | `/settings/roles` | BOUND | BOUND |  |
+| `updateHubRole` | src/client/lib/api/roles.ts:48 | PATCH | `/settings/roles/:param` | BOUND | BOUND |  |
+| `deleteHubRole` | src/client/lib/api/roles.ts:55 | DELETE | `/settings/roles/:param` | N/A | BOUND |  |
+| `getPermissionsCatalog` | src/client/lib/api/roles.ts:59 | GET | `/settings/permissions` | N/A | BOUND |  |
 | `getSetupState` | src/client/lib/api/setup.ts:9 | GET | `/setup/state` | N/A | BOUND |  |
 | `updateSetupState` | src/client/lib/api/setup.ts:13 | PATCH | `/setup/state` | BOUND | BOUND |  |
 | `completeSetup` | src/client/lib/api/setup.ts:27 | POST | `/setup/complete` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |

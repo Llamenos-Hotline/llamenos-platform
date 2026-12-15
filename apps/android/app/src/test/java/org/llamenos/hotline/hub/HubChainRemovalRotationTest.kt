@@ -1,0 +1,689 @@
+package org.llamenos.hotline.hub
+
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.llamenos.hotline.InMemoryKeyValueStore
+import org.llamenos.hotline.MountedRoutes
+import org.llamenos.hotline.MountedRoutes.Companion.json
+import org.llamenos.hotline.MountedRoutes.Route
+import org.llamenos.hotline.MountedServer
+import org.llamenos.hotline.api.ApiException
+import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.screenshots.ScreenshotTestApp
+import org.llamenos.protocol.HubChainState
+import org.llamenos.protocol.SealedConstants
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * A removal rotates in the removing admin's own action (#2961), the admin jobs are its
+ * backstop on Android too, and a rotation's link is appended WITH its grants, so the
+ * epoch survives a lock or a kill right after the append (#3247). The crate is stood
+ * in for: a group stays stale until an appended link rotates it; a rotation's secret
+ * is in this process's keyring ([heldGroups]) from the moment it is built, a lock
+ * zeroes it, and only a grant the server stores brings it back. Desktop holds the same
+ * cases (`src/client/lib/hub-chain.test.ts`, `src/client/lib/group-keys.test.ts`).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = ScreenshotTestApp::class)
+class HubChainRemovalRotationTest {
+
+    private val hub = "hub-a"
+    private val signer = "a".repeat(64)
+    private val member = "b".repeat(64)
+
+    private data class Stale(
+        val group: String,
+        val departed: List<String>,
+        val kind: String = "purpose",
+        val subject: String = group,
+        val firstMembers: List<String> = emptyList(),
+    )
+
+    /** The users a landed `roleGrant` named, in order. */
+    private val grantedUsers = mutableListOf<String>()
+
+    private var stale = listOf<Stale>()
+    private var memberBundles = listOf<String>()
+    private var signerPermissions = listOf("hubs:manage-members")
+
+    /** Whether the chain declares this signer's own user group (`mine`). */
+    private var ownUserGroup = false
+
+    /**
+     * The purpose groups the chain declares, by subject (group id = `g-<subject>`). A set-up
+     * hub: every channel's responders group, so `maintain-groups` has none to create unless
+     * a test takes one away or names a reader purpose in [readerPurposes].
+     */
+    private val purposeSubjects = SealedConstants.THREAD_CHANNELS.map { SealedConstants.respondersSubject(it) }.toMutableList()
+
+    /** The crate vocabulary's reader purposes. */
+    private var readerPurposes = mapOf<String, List<String>>()
+
+    /** The rotation policies the chain declares: group id to period in days. */
+    private val rotations = mutableMapOf<String, Int>()
+
+    /** The stale headers the server lists, and the re-wraps it was sent, in order. */
+    private var staleHeaders = listOf<String>()
+    private val rewrapped = mutableListOf<String>()
+
+    /** The members the server reports erased. */
+    private var erased = listOf<String>()
+
+    /** The crate's `unreachable` answer to `pendingGrants`: `(user, reason)` pairs, all of group `g-unreach` epoch 2. */
+    private var unreachable = listOf<Pair<String, String>>()
+
+    /** Whether the server refuses every grant upload (a batch failing `verifyGrant`). */
+    private var grantsRefused = false
+
+    /** Every grant handed to `adoptGrants`, by group. */
+    private val adopted = mutableListOf<String>()
+
+    /** The groups whose epoch this device's keyring holds a secret for: what a lock zeroes. */
+    private val heldGroups = mutableSetOf<String>()
+
+    /** Locked: the keyring is zeroed and every keyring op refuses, as `CryptoService.lock` leaves it. */
+    private var locked = false
+
+    /** Lock the device the instant the server answers 201 to a rotation's append. */
+    private var lockAfterRotation = false
+
+    /** Appended links, in order: each role intent's type, each group epoch as `reason:group`. */
+    private val appended = mutableListOf<String>()
+
+    /** The 1-based chain POST the server refuses, if any. */
+    private var refusedPost = 0
+
+    /** How the server refuses [refusedPost]: its status and its error body. */
+    private var refusal = 500 to """{"error":"unavailable"}"""
+    private var posts = 0
+    private val granted = mutableListOf<String>()
+
+    private fun hash(seq: Int) = seq.toString(16).padStart(64, '0')
+
+    private fun landed() = appended.filter { ':' in it }.map { it.substringAfter(':') }
+
+    private fun array(items: List<String>) = items.joinToString(",", "[", "]")
+
+    private fun strings(items: List<String>) = array(items.map { "\"$it\"" })
+
+    private fun verifiedJson(): String {
+        val seq = 4 + appended.size
+        val bundles = array(listOf("role-volunteer", "role-reviewer").map { """{"bundle":"$it","permissions":[],"permsHash":"${hash(1)}"}""" })
+        val held = if (appended.any { it == "roleRevoke" }) emptyList() else memberBundles
+        val members = array(
+            listOfNotNull(
+                """{"user":"$signer","bundles":["role-hub-admin"],"permissions":${strings(signerPermissions)}}""",
+                if (held.isEmpty()) null else """{"user":"$member","bundles":${strings(held)},"permissions":[]}""",
+            ),
+        )
+        val head = """{"seq":$seq,"hash":"${hash(seq)}"}"""
+        return """{"alerts":[],"head":$head,"hub":"$hub","stateHash":"${hash(0)}","state":{"bootstrap":0,"founder":"$signer",
+            "bundles":$bundles,"connectors":[],"groups":${groupsJson()},"head":$head,"hub":"$hub","members":$members,"rotations":${rotationsJson()},"userHeads":[]}}"""
+    }
+
+    private fun groupsJson(): String {
+        val own = if (!ownUserGroup) emptyList() else
+            listOf("""{"epoch":1,"format":2,"group":"mine","kind":"user","members":["$signer"],"pk":"${hash(9)}","reason":"create","subject":"$signer"}""")
+        // A purpose group this run created is on the chain from its append on.
+        val created = appended.filter { it.startsWith("create:g-") }.map { it.removePrefix("create:g-") }
+        val purpose = (purposeSubjects + created).distinct().map {
+            """{"epoch":1,"format":2,"group":"g-$it","kind":"purpose","members":[],"pk":"${hash(8)}","reason":"create","subject":"$it"}"""
+        }
+        return array(own + purpose)
+    }
+
+    private fun rotationsJson(): String {
+        val declared = rotations + appended.filter { it.startsWith("rotationPolicy:") }.associate { it.removePrefix("rotationPolicy:") to 7 }
+        return array(declared.map { (group, days) -> """{"group":"$group","periodDays":$days}""" })
+    }
+
+    /** This signer's own grant of a landed group's new epoch, as the crate would make it. */
+    private fun ownGrant(group: String) = """{"hub":"$hub","group":"$group","epoch":2,"rkeyId":"rk-$group","ownerUser":"$signer"}"""
+
+    private fun parse(raw: String): JsonObject = Json.parseToJsonElement(raw).jsonObject
+
+    private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
+
+    private val crypto = mockk<CryptoService> {
+        every { signingPubkeyHex } returns signer
+        every { isUnlocked } answers { !locked }
+        every { unlockedState } returns MutableStateFlow(true)
+        coEvery { hubChainCall(any()) } answers {
+            when (val op = parse(firstArg()).string("op")) {
+                "usersNamed" -> """{"users":[]}"""
+                "verify" -> verifiedJson()
+                "verifySigchain" -> """{"activeDevicePubkeys":["$signer"],"headSeq":1,"headHash":"${hash(1)}"}"""
+                "vocabulary" -> """{"roleManagement":"hubs:manage-members","readerPurposes":${Json.encodeToString(readerPurposes)}}"""
+                else -> error("unexpected hub-chain op $op")
+            }
+        }
+        coEvery { signHubIntent(any()) } answers {
+            val request = parse(firstArg())
+            val seq = request.getValue("prev").jsonObject.getValue("seq").jsonPrimitive.int + 1
+            """{"link":{"intent":${request.getValue("intent")}},"head":{"seq":$seq,"hash":"${hash(seq)}"}}"""
+        }
+        coEvery { v2Call(any()) } answers {
+            check(!locked) { "Device is locked" }
+            val request = parse(firstArg())
+            when (val op = request.string("op")) {
+                "loadHub" -> "{}"
+                "adoptGrants" -> {
+                    val groups = request.getValue("grants").jsonArray.map { it.jsonObject.string("group") }
+                    adopted += groups
+                    heldGroups += groups
+                    """{"alerts":[]}"""
+                }
+                "heldEpochs" -> """{"held":${array(heldGroups.filter { it in landed() }.map { """{"group":"$it","epoch":2}""" })}}"""
+                "rotationPending" -> {
+                    // As the crate derives it from the chain: a memberless group is pending
+                    // for its first members only once a grant to one of them has landed.
+                    val pending = stale.filter { it.group !in landed() && (it.departed.isNotEmpty() || it.firstMembers.any { u -> u in grantedUsers }) }
+                        .map {
+                            """{"group":"${it.group}","kind":"${it.kind}","subject":"${it.subject}","epoch":1,"departed":${strings(it.departed)},"firstMembers":${strings(it.firstMembers)}}"""
+                        }
+                    """{"pending":${array(pending)}}"""
+                }
+                "rotateGroup" -> {
+                    val target = request.getValue("target").jsonObject
+                    val group = target["group"]?.jsonPrimitive?.content
+                        ?: if (target.string("kind") == "purpose") "g-${target.string("subject")}" else "user-of-${target.string("subject")}"
+                    heldGroups += group
+                    """{"link":{"rotate":"$group","reason":"${request.string("reason")}","body":{"group":"$group","epoch":2}},"grants":[${ownGrant(group)}],"unreachable":[]}"""
+                }
+                "pendingGrants" -> {
+                    val have = request.getValue("existing").jsonArray.map { it.jsonObject.string("rkeyId") }
+                    val missing = array(unreachable.map { (user, reason) -> """{"group":"g-unreach","epoch":2,"user":"$user","reason":"$reason"}""" })
+                    """{"grants":${array(heldGroups.filter { it in landed() && "rk-$it" !in have }.map(::ownGrant))},"unreachable":$missing}"""
+                }
+                "rewrap" -> {
+                    val header = request.getValue("header").jsonObject
+                    check(request.getValue("to").jsonObject.string("group") == header.string("rid")) { "a re-wrap names another group" }
+                    if (header.string("rid") == "unheld") throw org.llamenos.hotline.crypto.CryptoException("no secret for this header")
+                    """{"tier":${header.getValue("tier")},"rk":1,"rid":"${header.string("rid")}","epoch":2,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}"""
+                }
+                else -> error("unexpected keyring op $op")
+            }
+        }
+    }
+
+    private val server = MountedServer(
+        MountedRoutes(
+            Route("GET", "/api/hubs/:hubId/chain") { json("""{"links":[{"seq":1}],"hasMore":false}""") },
+            Route("POST", "/api/hubs/:hubId/chain") { call ->
+                if (++posts == refusedPost) {
+                    json(refusal.second, refusal.first)
+                } else {
+                    val body = parse(call.body)
+                    val link = body.getValue("link").jsonObject
+                    val intent = link["intent"]?.jsonObject
+                    appended += when {
+                        intent == null -> "${link.string("reason")}:${link.string("rotate")}"
+                        intent.string("type") == "rotationPolicy" -> "rotationPolicy:${intent.string("group")}"
+                        else -> intent.string("type")
+                    }
+                    link["intent"]?.jsonObject?.takeIf { it.string("type") == "roleGrant" }?.let { grantedUsers += it.string("user") }
+                    // One transaction: the link and the grants sent with it.
+                    granted += body["grants"]?.jsonArray.orEmpty().map { it.jsonObject.string("group") }
+                    if (lockAfterRotation && "rotate" in link) {
+                        locked = true
+                        heldGroups.clear()
+                    }
+                    json("{}", 201)
+                }
+            },
+            Route("GET", "/api/users/:pubkey/sigchain") { json("""{"links":[]}""") },
+            Route("GET", "/api/hubs/:hubId/keys/grants") { json("""{"grants":${array(granted.map(::ownGrant))}}""") },
+            Route("GET", "/api/hubs/:hubId/keys/grants/index") {
+                json("""{"existing":${array(granted.map { """{"group":"$it","epoch":2,"rkeyId":"rk-$it"}""" })}}""")
+            },
+            Route("POST", "/api/hubs/:hubId/keys/grants") { call ->
+                if (grantsRefused) {
+                    json("""{"error":"grant_unknown_group"}""", 400)
+                } else {
+                    val grants = parse(call.body).getValue("grants").jsonArray
+                    granted += grants.map { it.jsonObject.string("group") }
+                    json("""{"stored":${grants.size}}""")
+                }
+            },
+            Route("GET", "/api/hubs/:hubId/erased-members") { json("""{"members":${strings(erased)}}""") },
+            Route("GET", "/api/hubs/:hubId/keys/stale-headers") {
+                json(
+                    """{"stale":${array(staleHeaders.map { rid ->
+                        """{"doc":{"hub":"$hub","typeRef":"tag","doc":"d-$rid","schemaVersion":1},"header":{"tier":4,"rk":1,"rid":"$rid","epoch":1,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}}"""
+                    })}}""",
+                )
+            },
+            Route("POST", "/api/hubs/:hubId/keys/headers/rewrap") { call ->
+                val body = parse(call.body)
+                rewrapped += "${body.getValue("doc").jsonObject.string("doc")}@${body.getValue("from").jsonObject.getValue("epoch")}->${body.getValue("to").jsonObject.getValue("epoch")}"
+                json("""{"replaced":true}""")
+            },
+        ),
+    )
+
+    private val store = InMemoryKeyValueStore()
+
+    private val service = HubChainService(server.apiService, crypto, store, GroupKeysService(server.apiService, crypto, store))
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    private fun setBundles(bundles: List<String>) = runBlocking { service.setMemberBundles(hub, member, bundles) }
+
+    @Test
+    fun `signs the revoke, then a removal epoch for every group the member could hold, and grants them`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(
+            Stale("members", listOf(member)),
+            // Not theirs to rotate here: a user group (only its subject signs), and a
+            // group stale for someone else (the background job's).
+            Stale("theirs", listOf(member), kind = "user"),
+            Stale("escrowed", listOf("")),
+            Stale("responders", listOf(member, "")),
+        )
+        val pending = setBundles(emptyList())
+        assertEquals(listOf("roleRevoke", "removal:members", "removal:responders"), appended)
+        assertEquals(listOf("members", "responders"), granted)
+        assertEquals(0, pending)
+    }
+
+    @Test
+    fun `a role change that takes a bundle away rotates in the same action too`() {
+        memberBundles = listOf("role-reviewer")
+        stale = listOf(Stale("admin", listOf(member)))
+        setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant", "roleRevoke", "removal:admin"), appended)
+    }
+
+    @Test
+    fun `a refused rotation leaves the removal standing and the groups rotation pending`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)), Stale("responders", listOf(member)))
+        // The revoke lands; the first epoch lands; the second is refused.
+        refusedPost = 3
+        val pending = setBundles(emptyList())
+        assertEquals(listOf("roleRevoke", "removal:members"), appended)
+        assertEquals(1, pending)
+        // The epoch that did land is still handed out: only this device holds its secret.
+        assertEquals(listOf("members"), granted)
+    }
+
+    @Test
+    fun `a join rotates nothing - new members are granted the existing epochs`() {
+        // Stale for an earlier reason: a join is no authority to act on it.
+        stale = listOf(Stale("members", listOf(member)))
+        val pending = setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant"), appended)
+        assertEquals(0, pending)
+    }
+
+    // #2961 ruling on empty groups, invariant 11: a group gets its first member through a
+    // grant an admin client signs, so that admin is online then. It rotates the group in
+    // the same pass. Desktop holds the same cases (`src/client/lib/hub-chain.test.ts`).
+    @Test
+    fun `a grant that gives a memberless group its first member - the same admin pass leaves it NOT pending`() {
+        stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+        val pending = setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        // The rotation is what grants the new member, with its link.
+        assertEquals(listOf("fax"), granted)
+        assertEquals(0, pending)
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+    }
+
+    @Test
+    fun `a first member's grant rotates only the groups it gave them, not one pending for another reason`() {
+        val other = "c".repeat(64)
+        stale = listOf(
+            Stale("fax", emptyList(), firstMembers = listOf(member)),
+            Stale("members", listOf(other)),
+            Stale("sms", emptyList(), firstMembers = listOf(other)),
+        )
+        setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("members"), runBlocking { service.groupKeys.rotationPending(hub) }.map { it.group })
+    }
+
+    @Test
+    fun `a role change that revokes and grants rotates the first-member group with the removal`() {
+        memberBundles = listOf("role-reviewer")
+        stale = listOf(Stale("admin", listOf(member)), Stale("fax", emptyList(), firstMembers = listOf(member)))
+        setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant", "roleRevoke", "removal:admin", "removal:fax"), appended)
+    }
+
+    @Test
+    fun `a refused first-member rotation leaves the grant standing and maintain-groups rotates it`() {
+        stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
+        // The grant lands; the rotation is refused.
+        refusedPost = 2
+        val pending = setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleGrant"), appended)
+        assertEquals(1, pending)
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+    }
+
+    @Test
+    fun `signing a pending member in rotates the groups it gives a first member in the same pass`() {
+        stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
+        val grant = buildJsonObject {
+            put("type", JsonPrimitive("roleGrant"))
+            put("user", JsonPrimitive(member))
+            put("bundle", JsonPrimitive("role-volunteer"))
+        }
+        runBlocking { service.signMemberIn(hub, member) { listOf(grant) } }
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("fax"), granted)
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
+        // Nothing granted, nothing rotated.
+        val before = appended.toList()
+        runBlocking { service.signMemberIn(hub, member) { emptyList() } }
+        assertEquals(before, appended)
+    }
+
+    @Test
+    fun `a signer without role management signs no epoch`() {
+        memberBundles = listOf("role-volunteer")
+        signerPermissions = listOf("calls:answer")
+        stale = listOf(Stale("members", listOf(member)))
+        val pending = setBundles(emptyList())
+        assertEquals(listOf("roleRevoke"), appended)
+        assertEquals(1, pending)
+    }
+
+    @Test
+    fun `an admin demoted on a mobile-only hub is rotated out of the admin group in the same action`() {
+        // The role-hub-admin revoke leaves `admin` holding an epoch the demoted user has.
+        memberBundles = listOf("role-hub-admin", "role-volunteer")
+        stale = listOf(Stale("admin", listOf(member)))
+        val pending = setBundles(listOf("role-volunteer"))
+        assertEquals(listOf("roleRevoke", "removal:admin"), appended)
+        assertEquals(listOf("admin"), granted)
+        assertEquals(0, pending)
+    }
+
+    @Test
+    fun `a failed grant upload after a rotation loses nothing - its grants were stored with its link`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)))
+        grantsRefused = true
+        val pending = setBundles(emptyList())
+        assertEquals(listOf("roleRevoke", "removal:members"), appended)
+        // Stored in the append's own transaction, before any upload could fail (#3247).
+        assertEquals(listOf("members"), granted)
+        assertEquals(0, pending)
+        assertEquals(emptyList<JsonObject>(), runBlocking { service.groupKeys.outbox(hub) })
+        assertEquals(emptySet<String>(), service.groupKeys.awaitingGrants.value[hub].orEmpty())
+    }
+
+    @Test
+    fun `a lock right after a rotation's 201 loses no epoch - the next pass re-adopts it from the server`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)))
+        lockAfterRotation = true
+        // Locked mid-action, the rest of it refuses (the keyring is gone); the removal
+        // and the rotation that landed stand.
+        runCatching { setBundles(emptyList()) }
+        assertEquals(listOf("roleRevoke", "removal:members"), appended)
+        // The lock zeroed the only in-process copy of the new epoch's secret.
+        assertTrue(locked)
+        assertEquals(emptySet<String>(), heldGroups.toSet())
+
+        // Unlocked again (or restarted): a fresh service's first verification adopts the
+        // epoch from the grant the server stored with the link.
+        locked = false
+        lockAfterRotation = false
+        adopted.clear()
+        val restarted = HubChainService(server.apiService, crypto, store, GroupKeysService(server.apiService, crypto, store))
+        runBlocking { restarted.load(hub) }
+        assertEquals(listOf("members"), adopted)
+        assertTrue(GroupKeysService.HeldEpoch("members", 2) in restarted.groupKeys.heldEpochs.value[hub].orEmpty())
+    }
+
+    @Test
+    fun `the grant job throws when the upload fails - it is never logged and forgotten`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)))
+        setBundles(emptyList())
+        // A grant the server does not hold yet (a member's new device, say): the job owes it.
+        granted.clear()
+        grantsRefused = true
+        val failure = runCatching { runBlocking { service.groupKeys.grantPendingEpochs(hub) } }
+        assertTrue(failure.isFailure)
+        assertEquals(setOf("members"), service.groupKeys.awaitingGrants.value[hub])
+        // Kept on disk and retried: once the server takes it, nothing is pending.
+        grantsRefused = false
+        runBlocking { service.groupKeys.grantPendingEpochs(hub) }
+        assertEquals(listOf("members"), granted)
+        assertEquals(emptySet<String>(), service.groupKeys.awaitingGrants.value[hub])
+    }
+
+    @Test
+    fun `the admin jobs sign an erased member off the chain and rotate what they could read`() {
+        memberBundles = listOf("role-volunteer")
+        ownUserGroup = true
+        erased = listOf(member)
+        stale = listOf(Stale("members", listOf(member)), Stale("theirs", listOf(member), kind = "user"))
+        runBlocking {
+            AdminJobRunner(service, server.apiService).run(listOf(hub), signer)
+        }
+        assertEquals(listOf("roleRevoke", "removal:members"), appended)
+        assertEquals(listOf("members"), granted)
+        // Who is erased is the server's word, and its audit entry may not say so: this
+        // device does, to the admin whose device signed it.
+        assertEquals(listOf(member), service.groupKeys.erasureRevoked.value[hub])
+        // The job runs unattended: the notice survives a lock and a restart, until an
+        // admin dismisses it (#3247).
+        service.groupKeys.reset()
+        val restarted = GroupKeysService(server.apiService, crypto, store)
+        assertEquals(listOf(member), restarted.erasureRevoked.value[hub])
+        restarted.dismissErasureRevoked(hub)
+        assertEquals(null, restarted.erasureRevoked.value[hub])
+        assertEquals(null, GroupKeysService(server.apiService, crypto, store).erasureRevoked.value[hub])
+        // A wipe empties the store: the next lock shows nothing, and no stale copy is
+        // written back by a later notice.
+        restarted.noteErasureRevoked(hub, member)
+        store.clear()
+        restarted.reset()
+        assertEquals(emptyMap<String, List<String>>(), restarted.erasureRevoked.value)
+        restarted.noteErasureRevoked("$hub-other", member)
+        assertEquals(mapOf("$hub-other" to listOf(member)), restarted.erasureRevoked.value)
+    }
+
+    @Test
+    fun `an admin's own removal is not shown as an erasure's`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)))
+        setBundles(emptyList())
+        assertEquals(listOf("roleRevoke", "removal:members"), appended)
+        // A notice on every revoke would hide the one a server talked this device into.
+        assertEquals(null, service.groupKeys.erasureRevoked.value[hub])
+    }
+
+    @Test
+    fun `an erased member another device already signed out is not shown here`() {
+        ownUserGroup = true
+        erased = listOf(member)
+        runBlocking { AdminJobRunner(service, server.apiService).run(listOf(hub), signer) }
+        assertEquals(emptyList<String>(), appended)
+        assertEquals(null, service.groupKeys.erasureRevoked.value[hub])
+    }
+
+    @Test
+    fun `maintain-groups rotates a group a replaced escrow key can still read`() {
+        stale = listOf(Stale("admin", listOf("")))
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, service.verified.value[hub]?.state ?: state()) }
+        assertEquals(listOf("removal:admin"), appended)
+    }
+
+    @Test
+    fun `a keyring link that lost a head race is re-decided on the new head and lands`() {
+        stale = listOf(Stale("admin", listOf("")))
+        refusedPost = 1
+        refusal = 409 to """{"error":"The hub chain head moved","code":"chain_head_moved"}"""
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(2, posts)
+        assertEquals(listOf("removal:admin"), appended)
+    }
+
+    @Test
+    fun `a keyring link refused by any other 409 is not retried and reaches the caller as that refusal`() {
+        stale = listOf(Stale("admin", listOf("")))
+        refusedPost = 1
+        refusal = 409 to """{"error":"The hub would have no admin left","code":"chain_last_admin"}"""
+        val failure = runCatching {
+            runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        }.exceptionOrNull()
+        // Re-signing cannot change a refusal that is not a lost race (#3661).
+        assertEquals(1, posts)
+        assertEquals("chain_last_admin", (failure as? ApiException)?.errorCode)
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `a member rotates their own user group when the crate says it is due`() {
+        ownUserGroup = true
+        signerPermissions = listOf("calls:answer")
+        stale = listOf(Stale("mine", listOf(""), kind = "user", subject = signer))
+        runBlocking { AdminJobRunner.MAINTAIN_OWN_USER_GROUP.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(listOf("removal:mine"), appended)
+    }
+
+    @Test
+    fun `a member whose own user group is current signs nothing`() {
+        ownUserGroup = true
+        runBlocking { AdminJobRunner.MAINTAIN_OWN_USER_GROUP.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `maintain-groups creates every missing purpose group before any rotation, then declares their schedules`() {
+        readerPurposes = mapOf("admin" to listOf("settings:manage"), "members" to emptyList())
+        purposeSubjects.remove(SealedConstants.respondersSubject("sms"))
+        stale = listOf(Stale("fax", listOf(member)))
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        // Reader purposes sorted, then the missing responders group; then the removal.
+        assertEquals(
+            listOf(
+                "create:g-admin",
+                "create:g-members",
+                "create:g-${SealedConstants.respondersSubject("sms")}",
+                "removal:fax",
+                "rotationPolicy:g-admin",
+                "rotationPolicy:g-members",
+            ),
+            appended,
+        )
+        // Each new epoch's own grant went with its link.
+        assertTrue(granted.containsAll(listOf("g-admin", "g-members", "fax")))
+    }
+
+    @Test
+    fun `a set-up hub with nothing pending signs nothing, and its schedules are declared once`() {
+        readerPurposes = mapOf("admin" to listOf("settings:manage"))
+        purposeSubjects += "admin"
+        rotations["g-admin"] = 7
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `a scheduled group rotates once its period has passed since this device first saw the epoch`() {
+        purposeSubjects += "admin"
+        rotations["g-admin"] = 7
+        val day = 24L * 60 * 60 * 1000
+        val t0 = 1_000_000L
+        val keys = service.groupKeys
+        // The first sighting starts the clock; nothing is due before the period passes.
+        assertEquals(null, keys.scheduledRotationDue(hub, state(), t0))
+        assertEquals(null, keys.scheduledRotationDue(hub, state(), t0 + 7 * day - 1))
+        assertEquals("g-admin", keys.scheduledRotationDue(hub, state(), t0 + 7 * day))
+        val link = runBlocking { keys.nextGroupEpochLink(hub, state(), org.llamenos.protocol.ChainHead("h", 1), emptyList(), t0 + 7 * day) }
+        assertEquals("schedule", link?.jsonObject?.getValue("link")?.jsonObject?.string("reason"))
+    }
+
+    @Test
+    fun `rewrap-stale-headers moves each stale header to its own group's current epoch, and leaves one it cannot open`() {
+        staleHeaders = listOf("grp1", "unheld", "grp2")
+        runBlocking { AdminJobRunner.REWRAP_STALE_HEADERS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(listOf("d-grp1@1->2", "d-grp2@1->2"), rewrapped)
+        // The one left behind is stated for the admin, not dropped (invariant 4).
+        assertEquals(1, service.groupKeys.pendingWork.value[hub]?.rewrapPending)
+    }
+
+    // #3247 review: a mobile-only hub's admin is told who could not be granted, which
+    // groups await a rotation and what is still to be re-wrapped — desktop's admin lines.
+    @Test
+    fun `the grant job states every member it could not grant, and drops one reached since`() {
+        unreachable = listOf(member to "no_device_key", "" to "escrow_rotated", "c".repeat(64) to "grant_rkey_inactive")
+        runBlocking { AdminJobRunner.GRANT_PENDING_EPOCHS.run(service, server.apiService, hub, signer, state()) }
+        val work = service.groupKeys.pendingWork.value.getValue(hub)
+        assertEquals(listOf(member, "", "c".repeat(64)), work.unreachable.map { it.user })
+        assertEquals(
+            org.llamenos.hotline.ui.hubs.GroupKeysNotice.AdminWork(
+                waitingMembers = 1, escrowRotated = 1, refused = 1, refusedCodes = listOf("grant_rkey_inactive"),
+                rotationPending = 0, rewrapPending = 0,
+            ),
+            org.llamenos.hotline.ui.hubs.GroupKeysNotice.adminWork(hub, service.groupKeys.pendingWork.value),
+        )
+        unreachable = emptyList()
+        runBlocking { AdminJobRunner.GRANT_PENDING_EPOCHS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(emptyList<GroupKeysService.Unreachable>(), service.groupKeys.pendingWork.value.getValue(hub).unreachable)
+        assertEquals(null, org.llamenos.hotline.ui.hubs.GroupKeysNotice.adminWork(hub, service.groupKeys.pendingWork.value))
+    }
+
+    @Test
+    fun `a rotation the admin could not finish is shown as pending until it lands`() {
+        memberBundles = listOf("role-volunteer")
+        stale = listOf(Stale("members", listOf(member)), Stale("responders", listOf(member)))
+        // The revoke lands; the first epoch lands; the second is refused.
+        refusedPost = 3
+        setBundles(emptyList())
+        assertEquals(listOf("responders"), service.groupKeys.pendingWork.value.getValue(hub).rotationPending.map { it.group })
+        assertEquals(1, org.llamenos.hotline.ui.hubs.GroupKeysNotice.adminWork(hub, service.groupKeys.pendingWork.value)?.rotationPending)
+        // maintain-groups lands it; the notice goes with it.
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(emptyList<GroupKeysService.RotationPending>(), service.groupKeys.pendingWork.value.getValue(hub).rotationPending)
+    }
+
+    @Test
+    fun `mobile runs every job desktop runs, in the same order`() {
+        assertEquals(
+            listOf(
+                "revoke-erased-members",
+                "sign-pending-members",
+                "maintain-groups",
+                "maintain-own-user-group",
+                "grant-pending-epochs",
+                "rewrap-stale-headers",
+            ),
+            AdminJobRunner.DEFAULT_JOBS.map { it.id },
+        )
+    }
+
+    private fun state(): HubChainState = runBlocking {
+        service.load(hub)
+        service.verified.value.getValue(hub).state
+    }
+}

@@ -234,47 +234,24 @@ Response: { "ok": true }
 
 A role's name and description are organisational vocabulary and are never sent
 or stored in the clear (#2780). Only the seeded default roles carry a plaintext
-`name`, because theirs are public constants. Every custom role has `name: null`
-and `slug` equal to its `id`; a slug typed from the name would be the name again.
+`name`, because theirs are public constants.
 
 Two scopes:
 
-- **Deployment-wide** (`hubId: null`): the seeded defaults and platform roles. A
-  platform role's name and description exist only in per-admin HPKE `envelopes`
-  (`LABEL_PLATFORM_ROLE_NAME_ENCRYPT` / `LABEL_PLATFORM_ROLE_DESC_ENCRYPT`, AAD
-  `"{roleId}:name"` / `"{roleId}:description"`).
-- **Hub-owned** (`hubId` set): sealed by the client under that hub's key with
-  `LABEL_HUB_ROLE_ENCRYPT`, in the hub-field format `hex(nonce_12 ‖ ct ‖ tag_16)`
-  with the label as AAD. Readable by exactly the hub's members. A hub role is
-  listed and grantable only inside its own hub, never as a global role, and may
-  not carry an instance-level permission (`*`, `system:*` other than
-  `system:view-*`).
-
-Request bodies are strict: a plaintext `name`, `slug` or `description` is a 400.
+- **Deployment-wide** (`hubId: null`): the seeded default roles, and nothing
+  else. Custom roles exist only inside a hub (#2177), so no route creates, edits
+  or deletes a deployment-wide role.
+- **Hub-owned** (`hubId` set): `name: null`, `slug` equal to `id`,
+  `description: ""`. The real `{ "name", "description" }` is one hub value
+  (§4.51, type `hub-role`) in `sealed`, readable by the members of that hub's
+  `members` group. A hub role is listed and grantable only inside its own hub,
+  never as a global role, and may not carry an instance-level permission (`*`,
+  `system:*` other than `system:view-*`).
 
 ```
 GET /api/settings/roles
 Permission: system:view-roles
-Response: { "roles": Role[] }            -- deployment-wide roles only
-
-POST /api/settings/roles
-Permission: system:manage-roles
-Body: { "id"?: "role-<uuid>", "permissions": string[], "envelopes"?: RoleEnvelope[] }
-Response: Role (201)
-
-PATCH /api/settings/roles/:id            -- deployment-wide roles; 404 for a hub's
-Permission: system:manage-roles
-Body: { "permissions"?: string[] }
-Response: Role
-
-DELETE /api/settings/roles/:id
-Permission: system:manage-roles
-Response: { "ok": true }
-
-POST /api/settings/roles/:id/envelopes   -- re-seal a platform role's name
-Permission: system:manage-roles
-Body: { "envelopes": RoleEnvelope[] }
-Response: { "ok": true }
+Response: { "roles": Role[] }            -- the deployment-wide roles only
 
 GET /api/hubs/:hubId/settings/roles
 Permission: system:view-roles
@@ -282,18 +259,41 @@ Response: { "roles": Role[] }            -- deployment-wide roles + this hub's o
 
 POST /api/hubs/:hubId/settings/roles
 Permission: system:manage-roles (and the caller holds every permission granted)
-Body: { "permissions": string[], "encryptedName": hex, "encryptedDescription"?: hex }
+Body: { "id": "role-<uuid>", "permissions": string[], "sealed": HubTier }
+      // the client mints `id`: the sealed value binds it
 Response: Role (201)
+Error: 400 a permission the catalogue does not define, or an instance-level one
+       400 { "code" } -- the hub-value write guard (§4.51)
+       403 a permission the caller does not hold
+       409 the id already exists
+       409 { "code": "no_hub_chain" | "hub_shredded" }
 
 PATCH /api/hubs/:hubId/settings/roles/:id
-Permission: system:manage-roles
-Body: { "permissions"?: string[], "encryptedName"?: hex, "encryptedDescription"?: hex | null }
+Permission: system:manage-roles (and the caller holds every permission granted)
+Body: { "permissions"?: string[], "sealed"?: HubTier }
+      // an omitted key is left alone; `sealed` replaces the whole value
 Response: Role
+Error: as POST, and
+       404 not a role this hub owns (a deployment-wide role included)
+       409 the change would leave a hub with no admin
 
 DELETE /api/hubs/:hubId/settings/roles/:id
 Permission: system:manage-roles
 Response: { "ok": true }
+Error: 404 not a role this hub owns
+       409 the deletion would leave a hub with no admin
+
+Role = {
+  "id": string, "name": string | null, "hubId": string | null, "slug": string,
+  "permissions": string[], "isDefault": bool, "isSystem": bool, "description": string,
+  "sealed"?: StoredSealedTier | null,    // a hub role's; null for a seeded role
+  "assignedUserCount"?: int,             // present on list responses
+  "createdAt": string, "updatedAt": string
+}
 ```
+
+Both write bodies are strict: an unknown key — a plaintext `name`, `slug` or
+`description` among them — is a 400.
 
 A template's suggested roles (`GET /api/settings/cms/templates/:id`) are public
 constants. The client seals each one it imports and creates it through

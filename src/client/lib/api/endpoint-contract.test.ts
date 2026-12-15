@@ -9,7 +9,7 @@ import { setActiveHub, ApiError, NoActiveHubError } from './client'
 import { getRecoveryGroup } from './recovery'
 import { updateDirectoryContact } from './directory'
 import { initUpload, completeUpload, getFileEnvelopes, getFileMetadata } from './files'
-import { createHubRole, createRole, deleteHubRole, listHubRoles, listRoles, updateHubRole } from './roles'
+import { createHubRole, deleteHubRole, listHubRoles, listRoles, updateHubRole } from './roles'
 import { archiveReportType, createReportType, getReportTypesAdmin, updateReportType } from './reports'
 import { confirmDeletionThroughDialog } from '../admin-deletion.test-helpers'
 
@@ -109,13 +109,11 @@ describe('files', () => {
 // Deployment-wide settings exist only on the unscoped mount (#2367): a hub
 // being active must not move these calls under /hubs/:hubId, where they 404.
 describe('deployment-wide settings', () => {
-  it('manages the deployment-wide roles on the unscoped settings route', async () => {
+  it('lists the deployment-wide (seeded) roles on the unscoped settings route', async () => {
     setActiveHub('hub-1')
     await listRoles()
-    await createRole({ permissions: [] })
     expect(calls).toEqual([
       { method: 'GET', url: '/api/settings/roles' },
-      { method: 'POST', url: '/api/settings/roles' },
     ])
   })
 
@@ -155,7 +153,7 @@ describe('hub-owned roles', () => {
   it('reads and writes the active hub\'s roles under /hubs/:hubId/settings/roles', async () => {
     setActiveHub('hub-1')
     await listHubRoles()
-    await createHubRole('hub-1', { permissions: [], encryptedName: 'ab'.repeat(28) })
+    await createHubRole('hub-1', { id: 'role-00000000-0000-4000-8000-000000000001', permissions: [], sealed: { tier: 4, blob: 'ab'.repeat(542), headers: [] } })
     await updateHubRole('hub-1', 'role-x', { permissions: [] })
     await deleteHubRole('role-x')
     expect(calls).toEqual([

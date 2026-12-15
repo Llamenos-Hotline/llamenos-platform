@@ -52,7 +52,7 @@ const SEEDS: Record<string, (q: Sql, hub: string, parentHub?: string) => Promise
   // refusal of the child's hub is the child's, not its parent's.
   contact_team_assignments: async (q, hub, parentHub = hub) => {
     await q`INSERT INTO contacts (id, hub_id, encrypted_summary) VALUES (${'cta-ct-' + hub}, ${parentHub}, 'enc')`
-    await q`INSERT INTO teams (id, hub_id, encrypted_name, created_by) VALUES (${'cta-tm-' + hub}, ${parentHub}, 'enc', 'admin')`
+    await q`INSERT INTO teams (id, hub_id, sealed_blob, created_by) VALUES (${'cta-tm-' + hub}, ${parentHub}, 'enc', 'admin')`
     await q`INSERT INTO contact_team_assignments (id, contact_id, team_id, hub_id, assigned_by)
       VALUES (${'cta-' + hub}, ${'cta-ct-' + hub}, ${'cta-tm-' + hub}, ${hub}, 'admin')`
   },

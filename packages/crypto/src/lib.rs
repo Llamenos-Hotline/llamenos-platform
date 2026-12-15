@@ -66,6 +66,8 @@ pub mod shape;
 #[cfg(test)]
 mod hub_chain_vectors;
 #[cfg(test)]
+mod v2_vectors;
+#[cfg(test)]
 mod vectors;
 
 // === The one definition of an envelope AAD (mirrors packages/shared/envelope-aad.ts) ===
@@ -88,6 +90,20 @@ pub mod backup;
 
 // === crypto_format of a sealed row: readers refuse unknown formats (#2964) ===
 pub mod crypto_format;
+
+pub mod kem;
+
+pub mod sealed;
+
+pub mod hub_context;
+
+pub mod grants;
+
+pub mod index_key;
+
+pub mod thread_key;
+
+pub mod group_keys;
 
 // === Erasure override + device wipe signatures ===
 pub mod erasure;

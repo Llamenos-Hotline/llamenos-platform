@@ -66,8 +66,6 @@ function makeServices() {
       recordIdentity: vi.fn().mockResolvedValue({ isNew: false, keyChanged: false }),
     },
     firehose: {},
-    // The hub's admin reader set (#1034): one hub admin with a registered device.
-    identity: { readersFor: vi.fn().mockResolvedValue(['ad'.repeat(32)]) },
     conversations: {
       handleIncoming: vi.fn().mockResolvedValue({
         conversationId: 'conv-2182',
@@ -116,7 +114,7 @@ describe('the messaging router hashes the sender once, per hub', () => {
     const res = await post(await createApp(services), `/api/messaging/sms/webhook?hub=${HUB}`)
 
     expect(res.status).toBe(200)
-    const [, hashArg, , hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
+    const [, hashArg, hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
     expect(hubArg).toBe(HUB)
     expect(hashArg).toBe(messagingContactHash(SENDER, HUB, KEY))
     expect(hashArg).not.toContain(SENDER.slice(-4))

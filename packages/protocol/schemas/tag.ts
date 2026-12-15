@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { hubTierSchema, storedSealedTierSchema } from './sealed'
 
 // --- Response schemas ---
 
@@ -6,9 +7,12 @@ export const tagResponseSchema = z.object({
   id: z.string(),
   hubId: z.string(),
   name: z.string(),
-  encryptedLabel: z.string(),
   color: z.string(),
-  encryptedCategory: z.string().nullable(),
+  /**
+   * `{ label, category }` as one `hub`-tier document (type `tag`), sealed to
+   * the hub's `members` group (#2961). The server reads none of it.
+   */
+  sealed: storedSealedTierSchema,
   createdBy: z.string(),
   createdAt: z.string(),
 })
@@ -30,17 +34,17 @@ export type TagDeleteResponse = z.infer<typeof tagDeleteResponseSchema>
 export const createTagBodySchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(100).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/),
-  encryptedLabel: z.string().min(1),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#6b7280'),
-  encryptedCategory: z.string().optional(),
+  /** `{ label, category }`, sealed to `members` at its current epoch (the write guard checks). */
+  sealed: hubTierSchema,
 })
 
 export type CreateTagBody = z.input<typeof createTagBodySchema>
 
 export const updateTagBodySchema = z.object({
-  encryptedLabel: z.string().min(1).optional(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  encryptedCategory: z.string().nullable().optional(),
+  /** The whole `{ label, category }` value, re-sealed under a fresh DEK (D5). */
+  sealed: hubTierSchema.optional(),
 })
 
 export type UpdateTagBody = z.infer<typeof updateTagBodySchema>

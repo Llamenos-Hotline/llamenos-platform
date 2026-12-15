@@ -97,7 +97,7 @@ class ShiftsScreenHubUnreachableTest {
 
         // Given I am authenticated against a hub that cannot be reached
         runBlocking {
-            HubRepository(apiService, mockk(relaxed = true), activeHubState, mockk(relaxed = true))
+            HubRepository(apiService, activeHubState, mockk(relaxed = true))
                 .selectInitialHub()
         }
         val vm = ShiftsViewModel(apiService, activeHubState, ShiftClockRepository(apiService), mockk(relaxed = true))

@@ -65,6 +65,11 @@ if [[ -n "${TEST_HUB_URL:-}" ]]; then
   fi
 else
   worktree_db_export
+  # The same dev server also fixes SERVER_SECRET, which the audit-chain scenario
+  # needs to open sealed details. Aimed elsewhere, the caller must export that
+  # server's own value, as it must DATABASE_URL.
+  source "$SCRIPT_DIR/lib/dev-server-secret.sh"
+  dev_server_secret_export "$PROJECT_ROOT"
 fi
 
 reporter_init "backend-bdd"

@@ -31,6 +31,7 @@ import setupRoutes from './routes/setup'
 import provisioningRoutes from './routes/provisioning'
 import hubRoutes from './routes/hubs'
 import hubChainRoutes from './routes/hub-chain'
+import groupKeysRoutes from './routes/group-keys'
 import incidentsRoutes from './routes/incidents'
 import platformIncidentsRoutes from './routes/platform-incidents'
 import incidentsDevRoutes from './routes/incidents-dev'
@@ -317,6 +318,8 @@ hubScoped.route('/volunteers', usersRoutes)
 hubScoped.route('/identity', identityRoutes)
 // Hub authority chain (#2963): read forward, append one signed link
 hubScoped.route('/chain', hubChainRoutes)
+// Format-2 grants, epochs and header re-wrap (#2961)
+hubScoped.route('/keys', groupKeysRoutes)
 hubScoped.route('/shifts', shiftsRoutes)
 hubScoped.route('/bans', bansRoutes)
 hubScoped.route('/notes', notesRoutes)

@@ -2582,6 +2582,7 @@
       "telephony": "Têlefonî",
       "settings": "Mîheng",
       "notes": "Not",
+      "recovery": "Vegerandin",
       "users": "Bikarhêner",
       "contacts": "Têkilî",
       "firehose": "Firehose",
@@ -4957,5 +4958,28 @@
       "not-a-simulated-call": "Ev ne bangeke simulekirî ye.",
       "unknown-hub": "Ev navend tune ye."
     }
+  },
+  "groupKeys": {
+    "alert": {
+      "grantRefusedTitle": "Mifteyek ji bo vê navendê hate redkirin ({{count}})",
+      "grantRefusedBody": "Vê amûrê mifteyeke ku jê re hatibû dayîn qebûl nekir, ji ber ku ew di kontrolekê de bi ser neket ({{codes}}). Divê rêveberek lê binêre: dibe ku server mifteyek pêşkêş kiribe ku tomara navendê îmze nake."
+    },
+    "waiting": {
+      "title": "Li benda rêveberekî ku sazkirinê biqedîne",
+      "body": "Amûra rêveberekî hîn mifteyên vê navendê nedane vê amûrê. Heta ku bide, tu nikarî tiştên ku li vir şîfrekirî ne bixwînî."
+    },
+    "admin": {
+      "unreachable": "Endamên li benda rêveberekî ku sazkirinê biqedîne: {{count}}. Divê ew li ser amûreke ku şîfrekirina niha piştgirî dike têkevin.",
+      "escrowRotated": "Guhertoyên kilîtê yên ku kilîta emanetê ya niha nagire nav xwe: {{count}}. Ew di bin kilîteke emanetê de hatine çêkirin ku paşê hatiye guhertin an rakirin.",
+      "refused": "Kilîtên ku nehatin parvekirin: {{count}} ({{codes}}). Yên din hatin parvekirin.",
+      "rotationPending": "Guhertina mifteyan ji bo {{count}} komê li bendê ye: kesê ku derketiye, an mifteyeke emanetê ya hatî guhertin, dikare wan hîn bixwîne heta ku mifte werin guhertin.",
+      "grantsPending": "Mifteyên nû yên {{count}} komê hîn nehatine parvekirin: ev amûr wan bi ewlehî diparêze û dîsa hewl dide wan belav bike.",
+      "erasureRevoked": "Vê amûrê {{count}} endam derxistin ji ber ku server ragihand ku ew hatine jêbirin an neçalakkirin: {{members}}. Heke yek ji wan ne wisa be, dîsa destûra gihîştinê bide wî.",
+      "rewrapPending": "Ji nû ve pêçandin ji bo {{count}} hêmanê li bendê ye: cara din ku amûra rêveberekî bixebite, ew ê derbasî mifteyên niha bibin.",
+      "rekeying": "Piştî rakirina {{count}} endaman kilît têne guhertin: şandina ji bo komên ku wan dikarîn bixwînin heta ku biqede hatiye rawestandin.",
+      "rekeyFailedTitle": "Guhertina kilîtan piştî rakirinê bi dawî nebû ({{count}})",
+      "rekeyFailedBody": "Rakirina {{member}}: {{error}}. Heta ku kilît neyên zivirandin, tiştekî nû ji komên ku wî/wê dikarî bixwîne re nayê şandin; ev amûr bixweber dîsa hewl dide."
+    },
+    "rekeyingRefusal": "Ev hub piştî rakirina endamekî kilîtên xwe diguherîne. Tiştek nehat şandin: piştî demekê dîsa biceribîne."
   }
 }

@@ -8,7 +8,9 @@
  * call is stubbed to answer as the crate does, and what is under test is this
  * module's handling of those answers: anchors, verdicts, the sealing gate.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 
 const SIGNER = 'a'.repeat(64)
 // The anchors and held chains are stored for real: platform.ts writes them to
@@ -20,6 +22,10 @@ vi.hoisted(() => { vi.stubEnv('PLAYWRIGHT_TEST', 'true') })
 vi.mock('@tauri-apps/api/core', async () => await import('../../../tests/mocks/tauri-core'))
 const mocks = vi.hoisted(() => ({
   pages: [] as { links: unknown[]; head: unknown; hasMore: boolean }[],
+  /** The secure store's erasure-revoke notices, by admin, then hub. */
+  erasureNotices: new Map<string, Record<string, string[]>>(),
+  /** The `ApiError` class hub-chain.ts was loaded with (set once, after the imports). */
+  ApiError: null as (typeof import('./api/client'))['ApiError'] | null,
   /**
    * A server's stored chain per hub: when a hub is here, reads serve it and
    * appends extend it (compare-and-set on seq, as the server does) — in
@@ -42,6 +48,53 @@ const mocks = vi.hoisted(() => ({
   templateRoles: [] as string[],
   /** The crate's verdict per invite record, by `sig`: a record verifies unless listed. */
   refusedInvites: new Set<string>(),
+  /** Whether the key manager is unlocked: only then does the keyring follow the chain. */
+  unlocked: false,
+  /** Every group whose current epoch the crate would call stale, until a link rotates it. */
+  stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[]; firstMembers: string[] }[],
+  /**
+   * The grants the server stores, in the order it stored them: a rotation's
+   * with its link (#3247), the pending-grant job's by upload.
+   */
+  granted: [] as unknown[],
+  /**
+   * The crate keyring's secrets in this process (group ids): what a lock or a
+   * dead process loses. A secret comes back only from a grant the server stores.
+   */
+  keyring: new Set<string>(),
+  /** The durable grant outbox, per hub (the secure store, stood in for). */
+  outbox: new Map<string, unknown[]>(),
+  /** What the grant upload fails with, if anything. */
+  grantsFail: null as Error | null,
+  /** The members the server reports erased. */
+  erased: [] as string[],
+  /** While set, a group epoch's append waits on it: a re-key held open. */
+  epochGate: null as Promise<void> | null,
+  /**
+   * The process dies after this many group epochs have landed: the next
+   * epoch's append never answers, and `died` is called. `null`: it lives.
+   */
+  dieAfterEpochs: null as number | null,
+  died: null as (() => void) | null,
+  /** Locks the key manager once this many group epochs have landed (`null`: never). */
+  lockAfterEpochs: null as number | null,
+  /** The active hub the keyring banner shows. */
+  currentHub: null as string | null,
+}))
+
+vi.mock('@/lib/config', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/config')>()),
+  useConfig: () => ({ currentHubId: mocks.currentHub }),
+}))
+vi.mock('react-i18next', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string, opts?: Record<string, unknown>) => (opts ? `${key} ${JSON.stringify(opts)}` : key) }),
+}))
+
+vi.mock('./key-manager', async importOriginal => ({
+  ...(await importOriginal<typeof import('./key-manager')>()),
+  isUnlocked: () => mocks.unlocked,
+  getPublicKeyHex: () => SIGNER,
 }))
 
 vi.mock('./api', () => ({
@@ -55,7 +108,14 @@ vi.mock('./api', () => ({
     if (mocks.sigchainFails) throw mocks.sigchainFails
     return { links: [{ seqNo: 1, signerPubkey: user }] }
   }),
-  appendHubChainLink: vi.fn(async (hub: string, link: unknown) => {
+  appendHubChainLink: vi.fn(async (hub: string, link: unknown, grants?: unknown[]) => {
+    const rotates = (link as { rotate?: string }).rotate !== undefined
+    const epochsLanded = (mocks.appended as { rotate?: string }[]).filter(l => l.rotate).length
+    if (rotates && mocks.dieAfterEpochs !== null && epochsLanded >= mocks.dieAfterEpochs) {
+      mocks.died?.()
+      return new Promise<never>(() => {})
+    }
+    if (rotates && mocks.epochGate) await mocks.epochGate
     const failure = mocks.appendFails.shift()
     if (failure) throw failure
     const stored = mocks.server.get(hub)
@@ -63,12 +123,21 @@ vi.mock('./api', () => ({
       const l = link as { seq: number; entryHash: string }
       // The server stores only a link at its head + 1; anything else loses the head race.
       if (l.seq !== stored.length + 1) {
-        const { ApiError } = await import('./api/client')
-        throw new ApiError(409, JSON.stringify({ error: 'moved', code: 'chain_head_moved', head: null }))
+        // The ApiError class hub-chain.ts was loaded with: a test that resets the
+        // module registry (the re-key tests) would make a fresh import here a
+        // different class, which hub-chain's `instanceof` does not recognise.
+        throw new mocks.ApiError!(409, JSON.stringify({ error: 'moved', code: 'chain_head_moved', head: null }))
       }
       stored.push(l)
     }
     mocks.appended.push(link)
+    // One transaction: the link and the grants sent with it.
+    mocks.granted.push(...(grants ?? []))
+    if (rotates && mocks.lockAfterEpochs !== null && epochsLanded + 1 >= mocks.lockAfterEpochs) {
+      // The lock right after the 201: the keyring is zeroed (`lockCrypto`).
+      mocks.unlocked = false
+      mocks.keyring.clear()
+    }
     return { head: null }
   }),
   createHub: vi.fn(),
@@ -78,9 +147,25 @@ vi.mock('./api', () => ({
   createInvite: vi.fn(async (body: unknown) => { mocks.invitesCreated.push(body); return { invite: { code: (body as { code: string }).code } } }),
   getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
   getActiveHub: vi.fn(),
+  getErasedMembers: vi.fn(async () => ({ members: mocks.erased })),
+  getPendingMembers: vi.fn(async () => ({ members: [] })),
+  getStaleHeaders: vi.fn(async () => ({ stale: [] })),
+  getMyGrants: vi.fn(async () => ({ grants: (mocks.granted as { ownerUser: string }[]).filter(g => g.ownerUser === SIGNER) })),
+  getGrantIndex: vi.fn(async () => ({ existing: (mocks.granted as { group: string; epoch: number; rkeyId: string }[]).map(({ group, epoch, rkeyId }) => ({ group, epoch, rkeyId })) })),
+  postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
+    if (mocks.grantsFail) throw mocks.grantsFail
+    mocks.granted.push(...body.grants)
+    return { stored: body.grants.length }
+  }),
 }))
 vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
+  getErasureNotices: vi.fn(async (by: string) => mocks.erasureNotices.get(by) ?? {}),
+  updateErasureNotices: vi.fn(async (by: string, change: (prev: Record<string, string[]>) => Record<string, string[]>) => {
+    const next = change(mocks.erasureNotices.get(by) ?? {})
+    mocks.erasureNotices.set(by, next)
+    return next
+  }),
   hubChainCall: vi.fn(async (op: string, req: unknown) => {
     if (op === 'usersNamed') return { users: mocks.signers }
     if (op === 'verifyInvite') {
@@ -103,17 +188,79 @@ vi.mock('./platform', async importOriginal => ({
     head: { seq: req.prev.seq + 1, hash: (req.prev.seq + 1).toString(16).padStart(64, '0') },
   })),
   getDevicePubkeys: vi.fn(async () => ({ signingPubkeyHex: SIGNER })),
+  getGrantOutbox: vi.fn(async (hub: string) => mocks.outbox.get(hub) ?? []),
+  updateGrantOutbox: vi.fn(async (hub: string, change: (prev: unknown[]) => unknown[]) => {
+    const next = change(mocks.outbox.get(hub) ?? [])
+    mocks.outbox.set(hub, next)
+    return next
+  }),
+  // The crate's keyring: a group stays stale until an appended link rotates it.
+  // A rotation's secret is in `keyring` (this process) from the moment it is
+  // built; it is held only while the chain signs it, and after a lock or a
+  // restart only if a grant the server stores brings it back.
+  v2Call: vi.fn(async (_user: string, op: string, req: KeyringRequest) => keyringCall(op, req)),
+  // A tier's plaintext crosses as bytes (#3247); the seal is the same keyring's.
+  v2SealTier: vi.fn(async (req: KeyringRequest) => keyringCall('sealTier', req)),
 }))
+type KeyringRequest = { target?: { group: string }; reason?: string; grants?: { group: string; ownerUser: string }[]; existing?: { group: string }[]; groups?: { subject: string }[] }
+function keyringCall(op: string, req: KeyringRequest): unknown {
+  {
+    const landed = (mocks.appended as { rotate?: string }[]).flatMap(l => (l.rotate ? [l.rotate] : []))
+    const held = () => [...mocks.keyring].filter(g => landed.includes(g))
+    // As the crate derives it from the chain: a memberless group is pending for
+    // its first members only once a grant to one of them has landed.
+    const grantedUsers = (mocks.appended as { intent?: { type: string; user?: string } }[])
+      .flatMap(l => (l.intent?.type === 'roleGrant' && l.intent.user ? [l.intent.user] : []))
+    const pendingNow = () => mocks.stale.filter(g => !landed.includes(g.group)
+      && (g.departed.length > 0 || g.firstMembers.some(u => grantedUsers.includes(u))))
+    if (op === 'rotationPending') return { pending: pendingNow() }
+    if (op === 'rotateGroup') {
+      const group = req.target?.group as string
+      mocks.keyring.add(group)
+      return {
+        link: { rotate: group, reason: req.reason, body: { type: 'group_epoch', group, epoch: 2 } },
+        grants: [{ group, epoch: 2, rkeyId: group, ownerUser: SIGNER }],
+        unreachable: [],
+      }
+    }
+    if (op === 'pendingGrants') {
+      const stored = new Set((req.existing ?? []).map(g => g.group))
+      return { grants: held().filter(group => !stored.has(group)).map(group => ({ group, epoch: 2, rkeyId: group, ownerUser: SIGNER })), unreachable: [] }
+    }
+    if (op === 'adoptGrants') {
+      const adopted = (req.grants ?? []).filter(g => g.ownerUser === SIGNER && landed.includes(g.group))
+      for (const g of adopted) mocks.keyring.add(g.group)
+      return { adopted: adopted.map(g => ({ group: g.group, epoch: 2 })), alerts: [] }
+    }
+    if (op === 'heldEpochs') return { held: held().map(group => ({ group, epoch: 2 })) }
+    // As the crate's keyring refuses a seal to a group awaiting its removal rotation.
+    if (op === 'sealTier') {
+      const subjects = (req.groups ?? []).map(g => g.subject)
+      const pending = pendingNow().filter(g => subjects.includes(g.subject))
+      if (pending.length > 0) throw new Error(`rotation_pending: group ${pending[0].group} awaits rotation after a removal`)
+      return { blob: 'b', headers: [] }
+    }
+    return {}
+  }
+}
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
 // Loaded before platform.ts is (through `importOriginal` below): platform.ts
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
 // factory runs resolves to the real package, which has no IPC to talk to.
 await import('@tauri-apps/api/core')
-const { appendIntents, assertHubSealable, HubChainResubmitStalledError, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendIntents, appendKeyringLinks, assertHubSealable, HubChainResubmitStalledError, HubChainUncheckedError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
+mocks.ApiError = ApiError
 const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, wipeVaultFile } = await import('./platform')
 const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage')
+const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue } = await import('./group-keys')
+const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
+const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
+const { GroupKeysBanner } = await import('@/components/group-keys-banner')
+const HUB_PURPOSE_SUBJECTS = (await import('./group-keys')).HUB_PURPOSE_GROUPS.map(g => g.subject)
+
+afterEach(() => cleanup())
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
 const link = (hub: string, seq: number) => ({ hub, seq, entryHash: H(seq), signerUser: H(99), body: { type: seq === 1 ? 'genesis' : 'policy' } })
@@ -126,6 +273,11 @@ function newHub(): string {
 }
 
 beforeEach(() => {
+  mocks.epochGate = null
+  mocks.dieAfterEpochs = null
+  mocks.died = null
+  mocks.lockAfterEpochs = null
+  mocks.currentHub = null
   mocks.pages = []
   mocks.fetchFails = false
   mocks.signers = []
@@ -140,6 +292,12 @@ beforeEach(() => {
   mocks.invitesCreated = []
   mocks.templateRoles = []
   mocks.refusedInvites = new Set()
+  mocks.unlocked = false
+  mocks.stale = []
+  mocks.granted = []
+  mocks.keyring = new Set()
+  mocks.outbox = new Map()
+  mocks.grantsFail = null
 })
 
 describe('loadHubChain', () => {
@@ -463,6 +621,561 @@ describe('role writes are signed links built from intent (#3133)', () => {
   })
 })
 
+describe('a removal rotates in the same action (#2961)', () => {
+  const MEMBER = 'b'.repeat(64)
+  const group = (id: string, departed: string[], kind = 'purpose') => ({ group: id, kind, subject: id, epoch: 1, departed, firstMembers: [] as string[] })
+  /** A chain where the signer manages roles and MEMBER holds `memberBundles` until revoked. */
+  const chainOf = (hub: string, memberBundles: string[], signerPerms = ['hubs:manage-members']) => {
+    mocks.unlocked = true
+    mocks.pages = Array.from({ length: 24 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
+    mocks.verify.mockImplementation(() => ({
+      ...verified(hub, 4 + mocks.appended.length),
+      state: {
+        bootstrap: 0,
+        founder: SIGNER,
+        bundles: ['role-volunteer', 'role-reviewer'].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+        members: [
+          { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
+          ...(memberBundles.length ? [{ user: MEMBER, bundles: memberBundles, permissions: [] }] : []),
+        ],
+      },
+    }))
+  }
+  /** The groups whose grants the server stored, in order. */
+  const granted = () => (mocks.granted as { group: string }[]).map(g => g.group)
+  /** What was appended, in order: each role intent, and each group epoch as `reason:group`. */
+  const appended = () => (mocks.appended as { intent?: { type: string }; rotate?: string; reason?: string }[])
+    .map(l => (l.rotate ? `${l.reason}:${l.rotate}` : l.intent?.type))
+
+  it('signs the revoke, then a removal epoch for every group the member could hold, and grants them', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.stale = [
+      group('members', [MEMBER]),
+      // Not theirs to rotate here: a user group (only its subject signs), and a
+      // group stale for someone else (the background job's).
+      group('theirs', [MEMBER], 'user'),
+      group('escrowed', ['']),
+      group('responders', [MEMBER, '']),
+    ]
+    await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
+    expect(appended()).toEqual(['roleRevoke', 'removal:members', 'removal:responders'])
+    expect(granted()).toEqual(['members', 'responders'])
+    expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['theirs', 'escrowed'])
+  })
+
+  it('a role change that takes a bundle away rotates in the same action too', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-reviewer'])
+    mocks.stale = [group('admin', [MEMBER])]
+    await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+    expect(appended()).toEqual(['roleGrant', 'roleRevoke', 'removal:admin'])
+  })
+
+  // The UI reports a removal or a role change when its links land (#3247). The
+  // re-key is one removal epoch per group, each on a fresh verification, and it
+  // must not hold a dialog open. It must still finish before anything else
+  // appends to the hub. Until it lands the crate refuses to seal to those groups.
+  it('resolves once the revoke lands; the re-key holds the hub queue until it ends', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.stale = [group('members', [MEMBER])]
+    let open!: () => void
+    mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+    const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+    // The removal stands before its re-key has appended anything.
+    expect(appended()).toEqual(['roleRevoke'])
+    let queuedDone = false
+    let settled = false
+    // Queued on the hub after the removal: it runs only once the re-key ends.
+    const queued = loadHubChain(hub).then(() => { queuedDone = true })
+    const allSettled = hubChainsSettled().then(() => { settled = true })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(queuedDone).toBe(false)
+    expect(settled).toBe(false)
+    expect(appended()).toEqual(['roleRevoke'])
+    open()
+    await change.rekeyed
+    expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+    expect(granted()).toEqual(['members'])
+    await Promise.all([queued, allSettled])
+    expect(queuedDone).toBe(true)
+    expect(settled).toBe(true)
+  })
+
+  // Every hub keeps at least one admin. The server refuses the revoke that would
+  // strand it. Under the contract above that refusal must still reach the
+  // caller, so the UI shows an error and keeps the confirmation open, and the
+  // re-key must not run.
+  it('a last-admin refusal rejects the change and re-keys nothing', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-hub-admin'])
+    mocks.stale = [group('admin', [MEMBER])]
+    const refusal = new ApiError(409, '{"code":"chain_last_admin"}')
+    mocks.appendFails = [refusal]
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, [])).rejects.toBe(refusal)
+    await hubChainsSettled()
+    expect(appended()).toEqual([])
+    expect(granted()).toEqual([])
+  })
+
+  it('a refused rotation leaves the removal standing and the groups rotation pending', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.stale = [group('members', [MEMBER]), group('responders', [MEMBER])]
+    // The revoke lands; the first epoch lands; the second is refused.
+    mocks.appendFails = [undefined, undefined, new ApiError(500, '{"error":"unavailable"}')]
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, []).then(c => c.rekeyed)).resolves.toBeDefined()
+    expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+    expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['responders'])
+    // The epoch that did land is still handed out: only this device holds its secret.
+    expect(granted()).toEqual(['members'])
+  })
+
+  it('a join rotates nothing: new members are granted the existing epochs (#2961 Model 5)', async () => {
+    const hub = newHub()
+    chainOf(hub, [])
+    // Stale for an earlier reason: a join is no authority to act on it.
+    mocks.stale = [group('members', [MEMBER])]
+    await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+    expect(appended()).toEqual(['roleGrant'])
+  })
+
+  // #2961 ruling on empty groups, invariant 11: a group gets its first member
+  // through a grant an admin client signs, so that admin is online at that
+  // moment. It rotates the group in the same pass; no other admin is waited on.
+  describe('a grant that gives a memberless group its first member rotates it in the same pass', () => {
+    const firstMemberOf = (id: string, members: string[]) => ({ group: id, kind: 'purpose', subject: id, epoch: 1, departed: [] as string[], firstMembers: members })
+
+    it('the same admin pass leaves the group NOT pending, and the rotation grants the new member', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      // Memberless `fax`: not pending until the grant lands, which the stand-in
+      // derives from the appended links as the crate does from the chain.
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      expect(await refreshRotationPending(hub)).toEqual([])
+      await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(granted()).toEqual(['fax'])
+      expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
+      expect(await refreshRotationPending(hub)).toEqual([])
+      // Not shown as a removal's re-key.
+      expect(groupKeysPendingWork(hub)?.rekeying ?? []).toEqual([])
+      expect(groupKeysPendingWork(hub)?.rekeyFailures ?? []).toEqual([])
+    })
+
+    it('rotates only the groups this grant gave its first member, not one pending for another reason', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      const OTHER = 'c'.repeat(64)
+      mocks.stale = [firstMemberOf('fax', [MEMBER]), group('members', [OTHER]), firstMemberOf('sms', [OTHER])]
+      await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['members'])
+    })
+
+    it('a role change that both revokes and grants rotates the first-member group with the removal', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-reviewer'])
+      mocks.stale = [group('admin', [MEMBER]), firstMemberOf('fax', [MEMBER])]
+      await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
+      expect(appended()).toEqual(['roleGrant', 'roleRevoke', 'removal:admin', 'removal:fax'])
+      expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
+    })
+
+    it('a refused rotation leaves the grant standing and the group rotation pending for maintain-groups', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      // The grant lands; the rotation is refused.
+      mocks.appendFails = [undefined, new ApiError(500, '{"error":"unavailable"}')]
+      await expect(setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).then(c => c.rekeyed)).resolves.toBeDefined()
+      expect(appended()).toEqual(['roleGrant'])
+      expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['fax'])
+      // The admin job's step is the backstop: `maintain-groups` rotates every
+      // pending group (nextGroupEpochLink's removal step) on its next run.
+      await appendKeyringLinks(hub, SIGNER, (_v, head) => nextRemovalEpochLink(hub, head))
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(await refreshRotationPending(hub)).toEqual([])
+    })
+
+    it('signing a pending member in rotates in the same pass (signMemberIn)', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      await signMemberIn(hub, SIGNER, MEMBER, () => [{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(granted()).toEqual(['fax'])
+      expect(await refreshRotationPending(hub)).toEqual([])
+    })
+
+    it('signMemberIn rotates nothing when it signed no grant', async () => {
+      const hub = newHub()
+      chainOf(hub, [])
+      mocks.stale = [firstMemberOf('fax', [MEMBER])]
+      await signMemberIn(hub, SIGNER, MEMBER, () => [])
+      expect(appended()).toEqual([])
+    })
+  })
+
+  it('a failed grant upload after a rotation loses nothing: the rotation\'s grants were stored with its link (#3247)', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-hub-admin', 'role-volunteer'])
+    mocks.stale = [group('admin', [MEMBER])]
+    mocks.grantsFail = new ApiError(400, '{"error":"grant_unknown_group"}')
+    await expect(setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).then(c => c.rekeyed)).resolves.toBeDefined()
+    expect(appended()).toEqual(['roleRevoke', 'removal:admin'])
+    // Stored in the append's own transaction, before any upload could fail.
+    expect(granted()).toEqual(['admin'])
+    // Nothing was left for the failing upload: nothing pending, nothing on disk.
+    expect(mocks.outbox.get(hub) ?? []).toEqual([])
+    expect(groupKeysPendingWork(hub)?.grantsPending ?? []).toEqual([])
+    mocks.grantsFail = null
+    await grantPendingEpochs(hub)
+    expect(granted()).toEqual(['admin'])
+  })
+
+  it('a signer the removal leaves without role management signs no epoch', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'], ['calls:answer'])
+    mocks.stale = [group('members', [MEMBER])]
+    await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
+    expect(appended()).toEqual(['roleRevoke'])
+  })
+
+  // Who is erased is the server's word: a lying server can have this device sign
+  // a real member out. The server's audit entry may not say so; this device does.
+  it('an erasure-driven revoke is shown on the device that signed it', async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    mocks.erased = [MEMBER]
+    try {
+      await runAdminJobs([hub], SIGNER, [revokeErasedMembers])
+    } finally {
+      mocks.erased = []
+    }
+    expect(appended()).toEqual(['roleRevoke'])
+    expect(erasureRevocations(hub)).toEqual([MEMBER])
+  })
+
+  it("an admin's own removal is not shown as an erasure's", async () => {
+    const hub = newHub()
+    chainOf(hub, ['role-volunteer'])
+    await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
+    expect(appended()).toEqual(['roleRevoke'])
+    // A notice on every revoke would hide the one a server talked this device into.
+    expect(erasureRevocations(hub)).toEqual([])
+  })
+
+  // #3247 review: setMemberBundles resolves once the revoke lands and the
+  // re-key runs on as `rekeyed`. Each of the four properties that returning
+  // early must keep is pinned here.
+  describe('a re-key that runs on after the change resolved (#3247)', () => {
+    /** A chain whose reader groups all exist and declare their rotation, so the admin jobs decide only removals. */
+    const fullChainOf = (hub: string, memberBundles: string[]) => {
+      chainOf(hub, memberBundles)
+      const base = mocks.verify.getMockImplementation()
+      if (!base) throw new Error('chainOf sets the verdict')
+      const purposes = ['admin', 'members', 'call-history', 'shift-overrides', ...RESPONDER_SUBJECTS]
+      mocks.verify.mockImplementation((req: unknown) => {
+        const v = base(req) as { state: Record<string, unknown> }
+        return {
+          ...v,
+          state: {
+            ...v.state,
+            groups: [
+              ...purposes.map(subject => ({ group: subject, kind: 'purpose', subject, epoch: 1, members: [] })),
+              { group: 'own', kind: 'user', subject: SIGNER, epoch: 1, members: [SIGNER] },
+            ],
+            rotations: ['admin', 'members'].map(group => ({ group, periodDays: 7 })),
+          },
+        }
+      })
+    }
+    const RESPONDER_SUBJECTS = HUB_PURPOSE_SUBJECTS.filter(s => !['admin', 'members', 'call-history', 'shift-overrides'].includes(s))
+    // Rotated in this order: `members`, the group every hub value is sealed to, last.
+    const stalePurposes = () => [group('call-history', [MEMBER]), group('members', [MEMBER])]
+
+    // 1. Interrupted re-key. The removal is a chain link; "rotation pending" is
+    // what the crate computes from the chain, not a flag this process holds.
+    // So a process that dies between the revoke and the last epoch leaves
+    // nothing that only it could finish: a fresh process's job run rotates
+    // the rest, and the hub is not left refusing seals forever.
+    it('1. a re-key the app dies part-way through resumes on the next start', async () => {
+      const hub = newHub()
+      fullChainOf(hub, ['role-volunteer'])
+      mocks.stale = stalePurposes()
+      let died!: () => void
+      const dead = new Promise<void>(resolve => { died = resolve })
+      mocks.died = died
+      // One epoch lands; the process dies while the second is in flight.
+      mocks.dieAfterEpochs = 1
+      // The first life, in a module instance of its own: what dies with the
+      // process (its hub queue, held forever by the append that never
+      // answers) dies with that instance.
+      vi.resetModules()
+      const first = { chain: await import('./hub-chain'), keys: await import('./group-keys') }
+      const change = await first.chain.setMemberBundles(hub, SIGNER, MEMBER, [])
+      await dead
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history'])
+      // While it ran, the admin was told; sealing to the unrotated group is refused.
+      expect(first.keys.groupKeysPendingWork(hub)?.rekeying).toEqual([MEMBER])
+      const refused = await first.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err)
+      expect(isRekeyingRefusal(refused)).toBe(true)
+      void change // never settles: its process is gone
+
+      // The next start: a new process, its module state and its keyring empty.
+      // The server's chain and grants, the anchors and the outbox are what survive.
+      mocks.keyring.clear()
+      mocks.dieAfterEpochs = null
+      vi.resetModules()
+      const next = { jobs: await import('./admin-jobs'), keys: await import('./group-keys') }
+      mocks.pages = Array.from({ length: 24 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
+      expect(next.keys.groupKeysPendingWork(hub)).toBeUndefined()
+      // Before any job runs, the groups are still refused: pending is the chain's, not the dead process's.
+      expect(isRekeyingRefusal(await next.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err))).toBe(true)
+      // The job runner's run on unlock (AdminJobRunner: ADMIN_JOBS on every member hub).
+      await next.jobs.runAdminJobs([hub], SIGNER, next.jobs.ADMIN_JOBS)
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history', 'removal:members'])
+      expect(next.keys.groupKeysPendingWork(hub)?.rotationPending).toEqual([])
+      // Both new epochs are handed out, each stored with its link: the one that
+      // landed before the crash, and the one after it from this run.
+      expect(new Set(granted())).toEqual(new Set(['call-history', 'members']))
+      // The epoch whose secret died with the first process is held again, from
+      // the grant the server stored with its link (#3247).
+      expect(next.keys.heldEpochs(hub)).toContainEqual({ group: 'call-history', epoch: 2 })
+      // And sealing is open again.
+      await expect(next.keys.sealHubValue(hub, 'tag', 'doc-1', { label: 'x' })).resolves.toBeDefined()
+    })
+
+    // 2. No floating failure. A re-key that stops reaches the log and the
+    // admin's banner, and nothing rejects unobserved.
+    it('2. a re-key that fails is logged and shown in the banner, and never rejects unobserved', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.currentHub = hub
+      mocks.stale = [group('members', [MEMBER])]
+      // The revoke lands; the epoch is refused.
+      mocks.appendFails = [undefined, new ApiError(503, '{"error":"unavailable"}')]
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        render(createElement(GroupKeysBanner))
+        const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+        await act(async () => { await change.rekeyed })
+        await hubChainsSettled()
+        // The log.
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining('a key rotation is pending'), expect.any(ApiError))
+        // The UI: an alert naming the member and what stopped the re-key.
+        const alert = screen.getByTestId('group-keys-rekey-failed')
+        expect(alert.getAttribute('role')).toBe('alert')
+        expect(alert.textContent).toContain('groupKeys.admin.rekeyFailedBody')
+        expect(alert.textContent).toContain(MEMBER.slice(0, 8))
+        expect(alert.textContent).toContain('unavailable')
+        expect(groupKeysPendingWork(hub)?.rekeying).toEqual([])
+        // Nothing floated: give any stray rejection a macrotask to surface.
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(unhandled).not.toHaveBeenCalled()
+        // The removal stands, and the group stays refused until it is rotated.
+        expect(appended()).toEqual(['roleRevoke'])
+        expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['members'])
+      } finally {
+        process.off('unhandledRejection', unhandled)
+        logged.mockRestore()
+      }
+    })
+
+    it('2. a failed re-key stops being shown once its groups are rotated', async () => {
+      const hub = newHub()
+      fullChainOf(hub, ['role-volunteer'])
+      mocks.stale = [group('members', [MEMBER])]
+      mocks.appendFails = [undefined, new ApiError(503, '{"error":"unavailable"}')]
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
+        expect(groupKeysPendingWork(hub)?.rekeyFailures.map(f => f.user)).toEqual([MEMBER])
+        await runAdminJobs([hub], SIGNER, ADMIN_JOBS)
+        expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+        expect(groupKeysPendingWork(hub)?.rekeyFailures).toEqual([])
+      } finally {
+        logged.mockRestore()
+      }
+    })
+
+    // 3. Cancellation. The re-key belongs to the hub's queue, not to the
+    // caller: a caller that goes away does not stop it part-way.
+    it('3. a caller that goes away does not stop the re-key; it finishes inside the hold', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.stale = [group('members', [MEMBER]), group('responders', [MEMBER])]
+      let open!: () => void
+      mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+      // The caller takes the change and is gone (a closed dialog, a page left):
+      // it never looks at `rekeyed`.
+      await setMemberBundles(hub, SIGNER, MEMBER, [])
+      const queued = appendKeyringLinks(hub, SIGNER, async () => null).then(() => appended())
+      open()
+      // Whatever queued behind it sees the whole re-key, never a part of it.
+      expect(await queued).toEqual(['roleRevoke', 'removal:members', 'removal:responders'])
+      expect(granted()).toEqual(['members', 'responders'])
+    })
+
+    // A dependency the re-key awaits being cancelled (the request timeout
+    // aborting an append) is that dependency failing: the re-key reports it,
+    // as any failure, and does not pass it on as a cancellation of anything.
+    it('3. an aborted append mid-re-key is a failure of that append: reported, the chain whole, the queue released', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.currentHub = hub
+      mocks.stale = [group('members', [MEMBER]), group('responders', [MEMBER])]
+      const aborted = new DOMException('The operation was aborted.', 'AbortError')
+      mocks.appendFails = [undefined, undefined, aborted]
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+        await expect(change.rekeyed).resolves.toBeDefined()
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining('a key rotation is pending'), aborted)
+        // Every link landed whole or not at all: the first epoch stands, the second never did.
+        expect(appended()).toEqual(['roleRevoke', 'removal:members'])
+        expect(granted()).toEqual(['members'])
+        expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['responders'])
+        expect(groupKeysPendingWork(hub)?.rekeyFailures).toEqual([{ user: MEMBER, error: aborted.message }])
+        // The hold is released: the hub's queue runs on.
+        await expect(loadHubChain(hub)).resolves.toMatchObject({ kind: 'verified' })
+      } finally {
+        logged.mockRestore()
+      }
+    })
+
+    // A lock is the one thing that stops the re-key part-way: the keyring is
+    // gone. It stops at a link boundary, the removal stands, and the next
+    // unlock's job run finishes the rotation. The epoch that landed in the
+    // instant before the lock is not lost with the keyring: its grants were
+    // stored with its link, and the next pass re-adopts it (#3247).
+    it('3. a lock part-way stops the re-key at a link boundary; the next job run finishes it', async () => {
+      const hub = newHub()
+      fullChainOf(hub, ['role-volunteer'])
+      mocks.stale = stalePurposes()
+      mocks.lockAfterEpochs = 1
+      const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+      await expect(change.rekeyed).resolves.toBeDefined()
+      await hubChainsSettled()
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history'])
+      // Locked right after that epoch's 201: no process holds its secret now.
+      expect(mocks.keyring.has('call-history')).toBe(false)
+      // Locked: nothing is recorded as a failure (locking dropped the state).
+      expect(groupKeysPendingWork(hub)?.rekeyFailures ?? []).toEqual([])
+      mocks.unlocked = true
+      mocks.lockAfterEpochs = null
+      await runAdminJobs([hub], SIGNER, ADMIN_JOBS)
+      expect(appended()).toEqual(['roleRevoke', 'removal:call-history', 'removal:members'])
+      expect(groupKeysPendingWork(hub)?.rotationPending).toEqual([])
+      // The later pass recovered the epoch the lock interrupted.
+      expect(heldEpochs(hub)).toContainEqual({ group: 'call-history', epoch: 2 })
+    })
+
+    // 4. Visible while pending. While the re-key runs, a seal to an affected
+    // group is refused (`rotation_pending`) and the UI says the hub is
+    // re-keying: the banner, and the message a refused write shows.
+    it('4. while the re-key runs, a seal to its groups is refused and the UI says re-keying', async () => {
+      const hub = newHub()
+      chainOf(hub, ['role-volunteer'])
+      mocks.currentHub = hub
+      mocks.stale = [group('members', [MEMBER])]
+      let open!: () => void
+      mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+      render(createElement(GroupKeysBanner))
+      const change = await setMemberBundles(hub, SIGNER, MEMBER, [])
+      const banner = await screen.findByTestId('group-keys-alert')
+      expect(banner.textContent).toContain('groupKeys.admin.rekeying')
+      expect(banner.textContent).not.toContain('groupKeys.admin.rotationPending')
+      const refused = await sealHubValue(hub, 'tag', 'doc-1', { label: 'x' }).catch((err: unknown) => err)
+      expect(isRekeyingRefusal(refused)).toBe(true)
+      const t = (key: string) => key
+      expect(writeFailureMessage(refused, t, 'common.error')).toBe('groupKeys.rekeyingRefusal')
+      // The server's refusal of a tier it seals says the same.
+      expect(writeFailureMessage(new ApiError(400, '{"code":"rotation_pending"}'), t, 'common.error')).toBe('groupKeys.rekeyingRefusal')
+      // Any other failure is not dressed up as a re-key.
+      expect(writeFailureMessage(new Error('network down'), t, 'common.error')).toBe('common.error')
+      open()
+      await act(async () => { await change.rekeyed })
+      expect(screen.queryByTestId('group-keys-alert')?.textContent ?? '').not.toContain('groupKeys.admin.rekeying')
+      await expect(sealHubValue(hub, 'tag', 'doc-1', { label: 'x' })).resolves.toBeDefined()
+    })
+  })
+})
+
+describe('keyring links (#2961)', () => {
+  // The crate's keyring holds a group_epoch link's secret from the moment it
+  // builds the link, and drops it at the next chain load if the chain does not
+  // sign it. An append that finally fails must load the chain before it gives
+  // up: the grant job that runs next would otherwise be refused for a group the
+  // chain does not declare.
+  const loadsOf = (hub: string) => {
+    const page = { links: [link(hub, 1)], head: null, hasMore: false }
+    mocks.pages = Array.from({ length: 8 }, () => page)
+    mocks.verify.mockImplementation(() => verified(hub, 4))
+  }
+  /** A rotation as the crate's keyring builds it (only what this module reads). */
+  const EPOCH_LINK = { link: { seq: 5, body: { type: 'group_epoch', group: 'g', epoch: 2 } }, grants: [], unreachable: [] }
+  const next = () => vi.fn(async () => EPOCH_LINK as never)
+
+  it('loads the chain again after the last lost head race, before the refusal propagates', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    const moved = () => new ApiError(409, '{"code":"chain_head_moved"}')
+    const last = moved()
+    mocks.appendFails = [moved(), moved(), last]
+    const build = next()
+    await expect(appendKeyringLinks(hub, SIGNER, build)).rejects.toBe(last)
+    expect(build).toHaveBeenCalledTimes(3)
+    // Three attempts, each on a fresh verification, and one more after the last.
+    expect(mocks.verify).toHaveBeenCalledTimes(4)
+  })
+
+  it('gives each link its own budget of lost races: losses before a link landed do not count against the next', async () => {
+    // Another admin client creating the same groups wins some races and loses
+    // some; a run that keeps landing links is making progress.
+    const hub = newHub()
+    loadsOf(hub)
+    const moved = () => new ApiError(409, '{"code":"chain_head_moved"}')
+    mocks.appendFails = [moved(), moved(), undefined, moved(), moved(), undefined]
+    const build = vi.fn(async () => (mocks.appended.length >= 2 ? null : EPOCH_LINK) as never)
+    await expect(appendKeyringLinks(hub, SIGNER, build)).resolves.toBeDefined()
+    expect(mocks.appended).toHaveLength(2)
+  })
+
+  // The verified head in these tests is seq 4 (`loadsOf`).
+  const movedPast = (seq: number) => new ApiError(409, JSON.stringify({ error: 'moved', code: 'chain_head_moved', head: { seq, hash: H(seq) } }))
+
+  it('races lost to other devices\' links — the refusal names a head past the verified one — are their progress, not this link\'s failure', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    mocks.appendFails = [movedPast(5), movedPast(6), movedPast(7), movedPast(8), movedPast(9)]
+    const build = vi.fn(async () => (mocks.appended.length >= 1 ? null : EPOCH_LINK) as never)
+    await expect(appendKeyringLinks(hub, SIGNER, build)).resolves.toBeDefined()
+    expect(mocks.appended).toHaveLength(1)
+  })
+
+  it('a race lost with no newer link — built on a head the chain had passed — still gives up after three tries', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    const last = movedPast(4)
+    mocks.appendFails = [movedPast(4), movedPast(4), last, undefined]
+    await expect(appendKeyringLinks(hub, SIGNER, next())).rejects.toBe(last)
+    expect(mocks.appended).toEqual([])
+  })
+
+  it('loads the chain again after any other refusal of the append', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    const refusal = new ApiError(403, '{"error":"no"}')
+    mocks.appendFails = [refusal]
+    await expect(appendKeyringLinks(hub, SIGNER, next())).rejects.toBe(refusal)
+    expect(mocks.verify).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('invites are signed by the inviter (#3142)', () => {
   const chainWith = (hub: string, defined: string[]) => {
@@ -621,7 +1334,6 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     expect((await loadHubChain(hub)).kind).toBe('behind')
     // Another device lands seq 4 first: this device's seq 4 loses the head race.
     mocks.server.get(hub)!.push(chain[3])
-    const { ApiError } = await import('./api/client')
     mocks.appendFails = [new ApiError(409, JSON.stringify({ error: 'moved', code: 'chain_head_moved', head: null }))]
     expect((await resubmitHeldLinks(hub)).kind).toBe('verified')
     expect(mocks.server.get(hub)).toEqual(chain)

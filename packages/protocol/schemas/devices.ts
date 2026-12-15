@@ -180,8 +180,9 @@ export const lockdownResponseSchema = z.object({
 
 export const lockdownCompleteBodySchema = z.object({
   pukRotated: z.boolean(),
-  hubKeysRotated: z.array(z.string()),
-  hubKeysFailed: z.array(z.string()).optional().default([]),
+  /** Hubs whose reader groups this device rotated after the lockdown (#2961 Model 3). */
+  groupsRotated: z.array(z.string()),
+  groupsFailed: z.array(z.string()).optional().default([]),
 })
 
 export const adminDeviceOverviewEntrySchema = z.object({

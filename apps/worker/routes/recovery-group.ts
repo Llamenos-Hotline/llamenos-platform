@@ -1,7 +1,13 @@
 /**
  * Recovery Group API routes — EP09 Phase 2+3.
  *
- * Authenticated routes (permission-gated):
+ * Authenticated routes (permission-gated). The recovery:* permissions are HUB
+ * permissions (#3292): this router is mounted outside `/hubs/:hubId`, so each
+ * route checks its permission in the hub the request names (body, query, path
+ * or the session's stored hub) — and, as a second, independent check, that the
+ * caller holds a role in that hub at all (`callerHasHubAccess`). The route
+ * guard `requirePermissionInAnyHub` only refuses a caller who holds the
+ * permission in no hub, before any lookup.
  *   POST   /enroll                  — Configure recovery group (recovery:manage)
  *   POST   /rotate                  — Rotate recovery group, re-wrap envelopes (recovery:manage)
  *   GET    /sessions                — List recovery sessions for a hub (recovery:view)
@@ -26,12 +32,10 @@ import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import { z } from 'zod'
 import type { AppEnv } from '../types'
-import { requirePermission } from '../middleware/permission-guard'
-import { checkPermission } from '../middleware/permission-guard'
 import { authErrors, publicErrors, notFoundError } from '../openapi/helpers'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
 import { checkRateLimit } from '../lib/helpers'
-import { RecoveryGroupError } from '../services/recovery-group'
+import { NOT_A_SHARE_HOLDER, RecoveryGroupError } from '../services/recovery-group'
 import {
   recoveryGroupEnrollSchema,
   recoveryGroupInfoSchema,
@@ -56,7 +60,8 @@ import {
 } from '@protocol/schemas/recovery-group'
 import { okResponseSchema } from '@protocol/schemas/common'
 import { safeFetch } from '../lib/safe-fetch'
-import { callerHasHubAccess } from '../lib/hub-scope'
+import { callerHasHubAccess, callerHasHubPermission, requirePermissionInAnyHub } from '../lib/hub-scope'
+import type { Context } from 'hono'
 
 // ---------------------------------------------------------------------------
 // Inline zod schemas — small, backend-only surface not shared with other
@@ -128,12 +133,39 @@ const recoveryUserEnvelopeResponseSchema = z.object({
 
 const authenticatedRoutes = new Hono<AppEnv>()
 
+type RecoveryPermission = 'recovery:manage' | 'recovery:view' | 'recovery:approve' | 'recovery:hold-share'
+
+/**
+ * Both checks a hub-addressed recovery route makes (#3292): the caller holds
+ * `permission` IN `hubId`, and — kept as a second check, not replaced by the
+ * first — holds a role in `hubId` at all. Either failing refuses.
+ */
+function mayActInHub(c: Context<AppEnv>, hubId: string, permission: RecoveryPermission): boolean {
+  return callerHasHubPermission(c, hubId, permission) && callerHasHubAccess(c, hubId)
+}
+
+/**
+ * The refusal for a session-addressed route (#3292). A caller with no role in
+ * the session's hub gets the same 404 as a session that does not exist, so a
+ * session id of another hub cannot be confirmed; a member of that hub who
+ * lacks `permission` there is told so. `null` means the caller may act.
+ */
+function sessionRefusal(
+  c: Context<AppEnv>,
+  sessionHubId: string,
+  permission: RecoveryPermission,
+): { body: { error: string; required?: string }; status: 403 | 404 } | null {
+  if (!callerHasHubAccess(c, sessionHubId)) return { body: { error: 'Session not found' }, status: 404 }
+  if (!callerHasHubPermission(c, sessionHubId, permission)) return { body: { error: 'Forbidden', required: permission }, status: 403 }
+  return null
+}
+
 // POST /enroll — Configure recovery group
 authenticatedRoutes.post('/enroll',
   describeRoute({
     tags: ['Recovery Group'],
     summary: 'Configure or rotate a recovery group for a hub',
-    description: 'Creates or replaces the recovery group with new Shamir shares. Requires recovery:manage permission.',
+    description: 'Creates or replaces the recovery group with new Shamir shares. Requires recovery:manage in the hub named by `hubId`.',
     responses: {
       200: {
         description: 'Recovery group enrolled',
@@ -146,19 +178,17 @@ authenticatedRoutes.post('/enroll',
       ...authErrors,
     },
   }),
-  requirePermission('recovery:manage'),
+  requirePermissionInAnyHub('recovery:manage'),
   validator('json', recoveryGroupEnrollSchema),
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
 
-    // Enforce hub-scoping: recovery:manage is a GLOBAL permission grant and
-    // says nothing about which hub(s) the caller actually belongs to
-    // (multi-hub axiom). Without this, a manager scoped to one hub could
-    // create/replace ANY hub's recovery group by supplying an arbitrary
-    // hubId — mirrors the check on GET /sessions and POST /rotate.
-    if (!callerHasHubAccess(c, body.hubId)) {
-      return c.json({ error: 'Forbidden' }, 403)
+    // recovery:manage in the hub being enrolled, not in some other hub: a
+    // manager of one hub must not create or replace another hub's group by
+    // naming it (#847, #3292).
+    if (!mayActInHub(c, body.hubId, 'recovery:manage')) {
+      return c.json({ error: 'Forbidden', required: 'recovery:manage' }, 403)
     }
 
     try {
@@ -189,7 +219,7 @@ authenticatedRoutes.post('/rotate',
   describeRoute({
     tags: ['Recovery Group'],
     summary: 'Rotate a recovery group, re-wrapping every user recovery envelope',
-    description: 'Atomic D13 rotation: replaces the group keypair and per-holder shares (e.g. on share holder departure), and re-wraps every existing user recovery envelope under the new group public key in the same transaction. The caller performs the HPKE re-wrap client-side — the server only relays ciphertext. Requires recovery:manage permission and an existing group for the hub (use /enroll for initial setup).',
+    description: 'Atomic D13 rotation: replaces the group keypair and per-holder shares (e.g. on share holder departure), and re-wraps every existing user recovery envelope under the new group public key in the same transaction. The caller performs the HPKE re-wrap client-side — the server only relays ciphertext. Requires recovery:manage in the hub named by `hubId` and an existing group for the hub (use /enroll for initial setup).',
     responses: {
       200: {
         description: 'Recovery group rotated',
@@ -203,21 +233,18 @@ authenticatedRoutes.post('/rotate',
       ...notFoundError,
     },
   }),
-  requirePermission('recovery:manage'),
+  requirePermissionInAnyHub('recovery:manage'),
   validator('json', recoveryGroupRotateSchema),
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
     const callerPubkey = c.get('pubkey')
 
-    // Enforce hub-scoping: recovery:manage is a GLOBAL permission grant and
-    // says nothing about which hub(s) the caller actually belongs to
-    // (multi-hub axiom). Without this, a manager scoped to one hub could
-    // rotate — i.e. destroy/corrupt — ANY hub's recovery group and every
-    // member's recovery envelope by supplying an arbitrary hubId. Mirrors
-    // the identical check on GET /sessions and POST /enroll.
-    if (!callerHasHubAccess(c, body.hubId)) {
-      return c.json({ error: 'Forbidden' }, 403)
+    // recovery:manage in the hub being rotated: a manager of one hub must not
+    // rotate — i.e. destroy — another hub's group and every member's recovery
+    // envelope by naming it (#847, #3292).
+    if (!mayActInHub(c, body.hubId, 'recovery:manage')) {
+      return c.json({ error: 'Forbidden', required: 'recovery:manage' }, 403)
     }
 
     try {
@@ -251,7 +278,7 @@ authenticatedRoutes.get('/sessions',
   describeRoute({
     tags: ['Recovery Group'],
     summary: 'List recovery sessions for a hub',
-    description: 'Returns all recovery sessions (any status) for the given hub, ordered by creation time. Requires recovery:view permission.',
+    description: 'Returns all recovery sessions (any status) for the given hub, ordered by creation time. Requires recovery:view in that hub.',
     responses: {
       200: {
         description: 'Recovery sessions',
@@ -264,20 +291,15 @@ authenticatedRoutes.get('/sessions',
       ...authErrors,
     },
   }),
-  requirePermission('recovery:view'),
+  requirePermissionInAnyHub('recovery:view'),
   async (c) => {
     const hubId = c.req.query('hubId')
     if (!hubId) return c.json({ error: 'Missing hubId query parameter' }, 400)
 
-
-    // Enforce hub-scoping: caller must be a member of the requested hub.
-    // Super-admins pass everywhere; no other global role reaches into a hub. Mirrors the
-    // identical check on GET /session/:id — recovery:view alone is a
-    // global permission grant and says nothing about which hub(s) the
-    // caller actually belongs to (multi-hub axiom: a user can hold
-    // recovery:view globally while being scoped to only one hub).
-    if (!callerHasHubAccess(c, hubId)) {
-      return c.json({ error: 'Forbidden' }, 403)
+    // recovery:view in the requested hub (#847, #3292): holding it in one hub
+    // says nothing about another hub's sessions.
+    if (!mayActInHub(c, hubId, 'recovery:view')) {
+      return c.json({ error: 'Forbidden', required: 'recovery:view' }, 403)
     }
 
     const services = c.get('services')
@@ -304,16 +326,14 @@ authenticatedRoutes.get('/:hubId',
       ...notFoundError,
     },
   }),
-  requirePermission('recovery:view'),
+  requirePermissionInAnyHub('recovery:view'),
   async (c) => {
     const hubId = c.req.param('hubId')
     const services = c.get('services')
 
-    // Enforce hub-scoping: recovery:view is a GLOBAL permission grant and
-    // says nothing about which hub(s) the caller actually belongs to.
-    // Mirrors the identical check on GET /sessions and GET /session/:id.
-    if (!callerHasHubAccess(c, hubId)) {
-      return c.json({ error: 'Forbidden' }, 403)
+    // recovery:view in the hub whose group is read (#847, #3292).
+    if (!mayActInHub(c, hubId, 'recovery:view')) {
+      return c.json({ error: 'Forbidden', required: 'recovery:view' }, 403)
     }
 
     try {
@@ -347,7 +367,7 @@ authenticatedRoutes.post('/session/:id/contribute',
       ...notFoundError,
     },
   }),
-  requirePermission('recovery:hold-share'),
+  requirePermissionInAnyHub('recovery:hold-share'),
   validator('json', recoveryContributeSchema),
   async (c) => {
     const sessionId = c.req.param('id')
@@ -356,6 +376,13 @@ authenticatedRoutes.post('/session/:id/contribute',
     const services = c.get('services')
 
     try {
+      // recovery:hold-share in the session's hub (#3292). The permission alone
+      // is not enough: contributeShare still requires the caller to be a
+      // current member AND an enrolled holder of that hub's group (#1620).
+      const session = await services.recoveryGroup.getSession(sessionId)
+      const refusal = sessionRefusal(c, session.hubId, 'recovery:hold-share')
+      if (refusal) return c.json(refusal.body, refusal.status)
+
       const result = await services.recoveryGroup.contributeShare({
         sessionId,
         contributorPubkey,
@@ -391,7 +418,7 @@ authenticatedRoutes.get('/session/:id',
       ...notFoundError,
     },
   }),
-  requirePermission('recovery:view'),
+  requirePermissionInAnyHub('recovery:view'),
   async (c) => {
     const sessionId = c.req.param('id')
     const services = c.get('services')
@@ -399,11 +426,10 @@ authenticatedRoutes.get('/session/:id',
     try {
       const session = await services.recoveryGroup.getSession(sessionId)
 
-      // Enforce hub-scoping: caller must be a member of the session's hub.
-      // Super-admins pass everywhere; no other global role reaches into a hub.
-      if (!callerHasHubAccess(c, session.hubId)) {
-        return c.json({ error: 'Session not found' }, 404)
-      }
+      // recovery:view in the session's hub (#3292); another hub's session
+      // reads as not found.
+      const refusal = sessionRefusal(c, session.hubId, 'recovery:view')
+      if (refusal) return c.json(refusal.body, refusal.status)
 
       return c.json(session)
     } catch (err) {
@@ -420,7 +446,7 @@ authenticatedRoutes.post('/session/:id/emergency',
   describeRoute({
     tags: ['Recovery Group'],
     summary: 'Apply emergency override to a recovery session',
-    description: 'An approver with recovery:approve permission can bypass the delay timer. Requires a valid Ed25519 signature from the approver over the sessionId. Approver must not be the recovering user.',
+    description: "An approver holding recovery:approve in the session's hub can bypass the delay timer. Requires a valid Ed25519 signature from the approver over the sessionId. Approver must not be the recovering user.",
     responses: {
       200: {
         description: 'Emergency override applied',
@@ -434,7 +460,7 @@ authenticatedRoutes.post('/session/:id/emergency',
       ...notFoundError,
     },
   }),
-  requirePermission('recovery:approve'),
+  requirePermissionInAnyHub('recovery:approve'),
   validator('json', recoveryEmergencyOverrideSchema),
   async (c) => {
     const sessionId = c.req.param('id')
@@ -448,15 +474,12 @@ authenticatedRoutes.post('/session/:id/emergency',
     }
 
     try {
-      // Enforce hub-scoping: recovery:approve is a GLOBAL permission grant
-      // and says nothing about which hub(s) the approver actually belongs
-      // to. Fetch the session first so we know its hub before acting — an
-      // approver scoped to one hub must not be able to bypass another
-      // hub's delay timer. Mirrors the identical check on GET /session/:id.
+      // recovery:approve in the session's hub (#847, #3292): an approver of
+      // one hub must not bypass another hub's delay timer. Fetch the session
+      // first so its hub is known before acting.
       const session = await services.recoveryGroup.getSession(sessionId)
-      if (!callerHasHubAccess(c, session.hubId)) {
-        return c.json({ error: 'Session not found' }, 404)
-      }
+      const refusal = sessionRefusal(c, session.hubId, 'recovery:approve')
+      if (refusal) return c.json(refusal.body, refusal.status)
 
       await services.recoveryGroup.applyEmergencyOverride({
         sessionId,
@@ -479,7 +502,7 @@ authenticatedRoutes.post('/session/:id/cancel',
   describeRoute({
     tags: ['Recovery Group'],
     summary: 'Cancel a recovery session',
-    description: 'The recovering user (from another device) or a user with recovery:manage can cancel.',
+    description: "The recovering user (from another device) or a user holding recovery:manage in the session's hub can cancel.",
     responses: {
       200: {
         description: 'Session cancelled',
@@ -496,28 +519,21 @@ authenticatedRoutes.post('/session/:id/cancel',
   async (c) => {
     const sessionId = c.req.param('id')
     const callerPubkey = c.get('pubkey')
-    const permissions = c.get('permissions')
     const services = c.get('services')
 
-    const hasManagePermission = checkPermission(permissions, 'recovery:manage')
-
     try {
-      // Enforce hub-scoping on the manager-bypass path: recovery:manage is
-      // a GLOBAL permission grant and says nothing about which hub(s) the
-      // caller belongs to. Without this, a manager scoped to one hub could
-      // cancel ANY hub's in-progress recovery session — a denial-of-recovery
-      // attack against volunteers locked out on another hub. The recovering
-      // user's own path is unaffected: it is already self-scoped to their
-      // own session regardless of hub membership. Fetch the session first
-      // (same shape as GET /session/:id and POST /.../emergency) so a
-      // hub-mismatched manager with no recovering-user claim gets the same
-      // "Session not found" anti-enumeration response as those routes,
-      // rather than a 403 that would confirm the session exists.
+      // The manager-bypass path takes recovery:manage in the SESSION's hub
+      // (#847, #3292): a manager of one hub must not cancel another hub's
+      // in-progress recovery — a denial-of-recovery attack against a
+      // volunteer locked out there. The recovering user's own path is
+      // self-scoped to their own session regardless of hub membership.
+      // Anyone else with no role in the session's hub gets the same
+      // "Session not found" as GET /session/:id, never a 403 that would
+      // confirm the session exists.
       const session = await services.recoveryGroup.getSession(sessionId)
       const isRecoveringUser = callerPubkey === session.userPubkey
-      const scopedManagePermission = hasManagePermission && callerHasHubAccess(c, session.hubId)
 
-      if (!isRecoveringUser && hasManagePermission && !scopedManagePermission) {
+      if (!isRecoveringUser && !callerHasHubAccess(c, session.hubId)) {
         return c.json({ error: 'Session not found' }, 404)
       }
 
@@ -525,7 +541,7 @@ authenticatedRoutes.post('/session/:id/cancel',
         sessionId,
         cancelledBy: callerPubkey,
         callerPubkey,
-        hasManagePermission: scopedManagePermission,
+        hasManagePermission: mayActInHub(c, session.hubId, 'recovery:manage'),
       })
       return c.json({ ok: true })
     } catch (err) {
@@ -582,7 +598,7 @@ authenticatedRoutes.post('/shares/liveness/challenge',
   describeRoute({
     tags: ['Recovery Group'],
     summary: 'Issue a share liveness challenge',
-    description: 'Issues a fresh 32-byte challenge, valid once for five minutes, for the authenticated share holder to sign with the key derived from their Shamir share. Replaces any outstanding challenge for this holder. Refused (403, one message) unless the caller is a current hub member AND an enrolled holder; 409 if their share was enrolled without a liveness key.',
+    description: 'Issues a fresh 32-byte challenge, valid once for five minutes, for the authenticated share holder to sign with the key derived from their Shamir share. Replaces any outstanding challenge for this holder. Refused (403, one message) unless the caller holds recovery:hold-share in the hub, is a current member of it AND is an enrolled holder; 409 if their share was enrolled without a liveness key.',
     responses: {
       200: {
         description: 'Challenge issued',
@@ -595,12 +611,21 @@ authenticatedRoutes.post('/shares/liveness/challenge',
       ...authErrors,
     },
   }),
-  requirePermission('recovery:hold-share'),
+  requirePermissionInAnyHub('recovery:hold-share'),
   validator('json', shareLivenessChallengeRequestSchema),
   async (c) => {
     const holderPubkey = c.get('pubkey')
     const body = c.req.valid('json')
     const services = c.get('services')
+
+    // recovery:hold-share in the named hub (#3292), refused with the SAME
+    // message the service gives a non-member or a non-holder: a response must
+    // not tell "you lack the permission here" or "you were removed from the
+    // hub" apart from "you hold no share here". The permission alone is never
+    // enough — the service still requires current membership AND enrolment.
+    if (!mayActInHub(c, body.hubId, 'recovery:hold-share')) {
+      return c.json({ error: NOT_A_SHARE_HOLDER }, 403)
+    }
 
     try {
       const issued = await services.recoveryGroup.issueLivenessChallenge({
@@ -635,12 +660,16 @@ authenticatedRoutes.post('/shares/liveness',
       ...authErrors,
     },
   }),
-  requirePermission('recovery:hold-share'),
+  requirePermissionInAnyHub('recovery:hold-share'),
   validator('json', shareLivenessProofSchema),
   async (c) => {
     const holderPubkey = c.get('pubkey')
     const body = c.req.valid('json')
     const services = c.get('services')
+
+    if (!mayActInHub(c, body.hubId, 'recovery:hold-share')) {
+      return c.json({ error: NOT_A_SHARE_HOLDER }, 403)
+    }
 
     try {
       const { verifiedAt } = await services.recoveryGroup.submitLivenessProof({
@@ -665,7 +694,7 @@ authenticatedRoutes.get('/shares/my',
   describeRoute({
     tags: ['Recovery Group'],
     summary: "Get the caller's own recovery share envelope",
-    description: "Returns the HPKE envelope sealing the authenticated share holder's Shamir share to their own key. The holder is always the authenticated caller — there is no way to name another holder; `hubId` only selects which hub's share. Refused (403, one message) unless the caller is currently a member of the hub AND an enrolled holder in it.",
+    description: "Returns the HPKE envelope sealing the authenticated share holder's Shamir share to their own key. The holder is always the authenticated caller — there is no way to name another holder; `hubId` only selects which hub's share. Refused (403, one message) unless the caller holds recovery:hold-share in the hub, is currently a member of it AND is an enrolled holder in it.",
     responses: {
       200: {
         description: "The caller's share envelope",
@@ -678,12 +707,16 @@ authenticatedRoutes.get('/shares/my',
       ...authErrors,
     },
   }),
-  requirePermission('recovery:hold-share'),
+  requirePermissionInAnyHub('recovery:hold-share'),
   validator('query', myShareEnvelopeQuerySchema),
   async (c) => {
     const { hubId } = c.req.valid('query')
     const holderPubkey = c.get('pubkey')
     const services = c.get('services')
+
+    if (!mayActInHub(c, hubId, 'recovery:hold-share')) {
+      return c.json({ error: NOT_A_SHARE_HOLDER }, 403)
+    }
 
     try {
       const result = await services.recoveryGroup.getMyShareEnvelope({ hubId, holderPubkey })

@@ -1,0 +1,1315 @@
+//! The format-2 vectors (wire spec §6.2, D15): `sealed-document.json`,
+//! `group-grant.json`, `index-key.json` and `thread-key.json`, generated here
+//! from a seeded ChaCha20 RNG and never edited by hand (`vectors.rs` has the
+//! regeneration command; `vectors_are_generated_by_this_crate` covers these).
+//!
+//! **Reading them.** Each file is a replay script for the production op
+//! surfaces, so every platform runs the same bytes through the same code:
+//!
+//! - `device` is the reader device's seeds and `user` its user;
+//! - `steps` run in order through the CLIENT surface (`group_keys::call`, as
+//!   exposed over UniFFI and Tauri IPC) on one keyring holding that device;
+//! - `serverSteps` run through the SERVER surface (`group_keys::server_call`,
+//!   the `bun:ffi` export);
+//! - a step with `expect` must return exactly that JSON; a step with
+//!   `expectCode` must fail with that closed rejection code
+//!   (`CryptoError::code`), never merely fail.
+
+use rand_chacha::ChaCha20Rng;
+use serde_json::{json, Value};
+
+use crate::device_keys::DeviceSecrets;
+use crate::grants::{self, Grant, GrantRecipient};
+use crate::group_keys::{call, server_call, GroupRef, Keyring};
+use crate::hub_chain::tests::{bundle_body, genesis_body, Builder, ADMIN_PERMS};
+use crate::hub_chain::{ChainHead, HubChainInput};
+use crate::hub_context::HubContext;
+use crate::sealed::{self, DocRef, Tier};
+use crate::sigchain::{create_sigchain_link, sign_device_pop, SigchainLink, DEVICE_KEM_FORMAT};
+use crate::thread_key;
+use crate::vectors::{bytes32, rng};
+
+pub(crate) const SEALED_DOCUMENT_PATH: &str = "tests/fixtures/v2/sealed-document.json";
+pub(crate) const GROUP_GRANT_PATH: &str = "tests/fixtures/v2/group-grant.json";
+pub(crate) const INDEX_KEY_PATH: &str = "tests/fixtures/v2/index-key.json";
+pub(crate) const THREAD_KEY_PATH: &str = "tests/fixtures/v2/thread-key.json";
+
+const HUB: &str = "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f";
+/// The keyring fixtures every client replays step by step (wire spec §6.1): desktop
+/// through `v2_call`, iOS and Android through `mobileV2` as the fixture's device
+/// (`fixture-reader-devices.json`), the server's steps through the server cdylib.
+pub(crate) const KEYRING_FIXTURES: [&str; 4] =
+    ["sealed-document", "group-grant", "index-key", "thread-key"];
+
+const GENERATOR: &str = "packages/crypto/src/v2_vectors.rs (seeded ChaCha20; never edit by hand)";
+
+fn dev(r: &mut ChaCha20Rng) -> DeviceSecrets {
+    DeviceSecrets {
+        signing_seed: bytes32(r),
+        encryption_seed: bytes32(r),
+        kem_seed: bytes32(r),
+    }
+}
+
+fn pk(d: &DeviceSecrets) -> String {
+    hex::encode(d.signing_pubkey().to_bytes())
+}
+
+fn device_json(d: &DeviceSecrets) -> Value {
+    json!({
+        "signingSeed": hex::encode(d.signing_seed),
+        "encryptionSeed": hex::encode(d.encryption_seed),
+        "kemSeed": hex::encode(d.kem_seed),
+    })
+}
+
+/// The device a fixture names, for replay.
+pub(crate) fn device_from(v: &Value) -> DeviceSecrets {
+    let s = |k: &str| -> [u8; 32] {
+        hex::decode(v[k].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    };
+    DeviceSecrets {
+        signing_seed: s("signingSeed"),
+        encryption_seed: s("encryptionSeed"),
+        kem_seed: s("kemSeed"),
+    }
+}
+
+fn user_chain(
+    d: &DeviceSecrets,
+    name: &str,
+    extra: &[(&DeviceSecrets, &str)],
+) -> Vec<SigchainLink> {
+    let payload = crate::sigchain::user_init_payload(d, name).unwrap();
+    let mut chain = vec![create_sigchain_link(
+        d,
+        &format!("{name}-1"),
+        name,
+        1,
+        None,
+        "2026-12-01T00:00:00Z",
+        &payload,
+    )
+    .unwrap()];
+    for (i, (new, id)) in extra.iter().enumerate() {
+        let user = pk(d);
+        let kem = hex::encode(new.kem_pubkey());
+        let p = json!({
+            "type": "device_add",
+            "deviceId": id,
+            "devicePubkey": pk(new),
+            "deviceEncryptionPubkey": hex::encode(new.encryption_pubkey().to_bytes()),
+            "encryptionPubkey": kem,
+            "format": DEVICE_KEM_FORMAT,
+            "pop": sign_device_pop(new, &user, &kem, DEVICE_KEM_FORMAT).unwrap(),
+        });
+        let prev = chain.last().unwrap().entry_hash.clone();
+        let seq = i as u64 + 2;
+        chain.push(
+            create_sigchain_link(
+                d,
+                &format!("{name}-{seq}"),
+                name,
+                seq,
+                Some(prev),
+                "2026-12-01T00:00:01Z",
+                &p.to_string(),
+            )
+            .unwrap(),
+        );
+    }
+    chain
+}
+
+fn head_of(chain: &[SigchainLink]) -> ChainHead {
+    let l = chain.last().unwrap();
+    ChainHead {
+        seq: l.seq,
+        hash: l.entry_hash.clone(),
+    }
+}
+
+fn purpose(s: &str) -> GroupRef {
+    GroupRef {
+        group: None,
+        kind: Some("purpose".into()),
+        subject: Some(s.into()),
+    }
+}
+
+/// A hub with an admin (two devices), a volunteer, `admin` and `members`
+/// groups at epoch 1, an escrow key, and every grant made.
+struct Fixture {
+    admin: DeviceSecrets,
+    reader: DeviceSecrets,
+    vol: DeviceSecrets,
+    escrow_sk: [u8; 32],
+    users: Vec<Vec<SigchainLink>>,
+    b: Builder,
+    kr: Keyring,
+    grants: Vec<Grant>,
+}
+
+impl Fixture {
+    fn input(&self) -> HubChainInput {
+        HubChainInput {
+            links: self.b.links.clone(),
+            user_chains: self.users.clone(),
+            hub_chains: vec![],
+            anchor: None,
+            hub_anchors: vec![],
+        }
+    }
+
+    fn ctx(&self) -> HubContext {
+        HubContext::verify(&self.input()).unwrap()
+    }
+
+    fn new(r: &mut ChaCha20Rng) -> Self {
+        let admin = dev(r);
+        let reader = dev(r);
+        let vol = dev(r);
+        let escrow_sk = bytes32(r);
+        let ca = user_chain(&admin, "admin", &[(&reader, "admin-2")]);
+        let cv = user_chain(&vol, "vol", &[]);
+        let (a, v) = (pk(&admin), pk(&vol));
+        let mut b = Builder::new(HUB);
+        let mut perms: Vec<&str> = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+        perms.sort_unstable();
+        b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(&admin, head_of(&ca), bundle_body("role-hub-admin", &perms))
+            .push(&admin, head_of(&ca), bundle_body("role-volunteer", &["calls:answer", "conversations:claim-sms"]))
+            .push(&admin, head_of(&ca), json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}))
+            .push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "escrow_set", "format": 2, "pk": crate::kem::pk_hex_from_sk(2, &escrow_sk).unwrap()}),
+            );
+        let mut f = Fixture {
+            admin,
+            reader,
+            vol,
+            escrow_sk,
+            users: vec![ca, cv],
+            b,
+            kr: Keyring::new(),
+            grants: vec![],
+        };
+        f.kr.load_hub(&f.input()).unwrap();
+        for s in ["admin", "members", "perm:conversations:claim-sms"] {
+            let link =
+                f.kr.rotate_group_with_rng(
+                    &f.admin,
+                    &a,
+                    &head_of(&f.users[0]),
+                    HUB,
+                    &purpose(s),
+                    "create",
+                    None,
+                    r,
+                )
+                .unwrap()
+                .link;
+            f.b.links.push(link);
+            f.kr.load_hub(&f.input()).unwrap();
+        }
+        let (g, unreachable) =
+            f.kr.pending_grants_with_rng(&f.admin, &a, HUB, &[], r)
+                .unwrap();
+        assert!(unreachable.is_empty());
+        f.grants = g;
+        f
+    }
+
+    fn group_id(&self, subject: &str) -> String {
+        self.ctx()
+            .group_for("purpose", subject)
+            .unwrap()
+            .group
+            .clone()
+    }
+
+    /// The reader device's script header: load the chain, adopt its grants.
+    fn reader_prelude(&self) -> Vec<Value> {
+        let mut kr = Keyring::new();
+        let load = json!({"chain": "$chain"});
+        let head = call(
+            &mut kr,
+            &self.reader,
+            &pk(&self.admin),
+            "loadHub",
+            json!({"chain": self.input()}),
+        )
+        .unwrap();
+        let adopt = json!({"hub": HUB, "grants": self.grants});
+        let adopted = call(
+            &mut kr,
+            &self.reader,
+            &pk(&self.admin),
+            "adoptGrants",
+            adopt.clone(),
+        )
+        .unwrap();
+        vec![
+            json!({"op": "loadHub", "request": load, "expect": head}),
+            json!({"op": "adoptGrants", "request": adopt, "expect": adopted}),
+        ]
+    }
+
+    fn header(&self) -> Value {
+        json!({
+            "description": "",
+            "generator": GENERATOR,
+            "hub": HUB,
+            "user": pk(&self.admin),
+            "device": device_json(&self.reader),
+            "chain": self.input(),
+        })
+    }
+}
+
+fn doc(id: &str, ty: &str) -> DocRef {
+    DocRef {
+        hub: HUB.into(),
+        type_ref: ty.into(),
+        doc: id.into(),
+        schema_version: 1,
+        thread: None,
+    }
+}
+
+fn open_step(format: u32, d: &DocRef, tier: Tier, blob: &str, headers: &[sealed::Header]) -> Value {
+    json!({"format": format, "doc": d, "tier": tier, "blob": blob, "headers": headers})
+}
+
+fn ok(op: &str, request: Value, expect: Value) -> Value {
+    json!({"name": "", "op": op, "request": request, "expect": expect})
+}
+
+fn bad(name: &str, op: &str, request: Value, code: &str) -> Value {
+    json!({"name": name, "op": op, "request": request, "expectCode": code})
+}
+
+fn named(mut step: Value, name: &str) -> Value {
+    step["name"] = Value::String(name.into());
+    step
+}
+
+/// `sealed-document.json` (§2.2–§2.7).
+pub(crate) fn generate_sealed_document() -> Value {
+    let mut r = rng("llamenos v2 vectors: sealed-document");
+    let f = Fixture::new(&mut r);
+    let mut steps = f.reader_prelude();
+    let head = f.ctx().head().clone();
+    let chain1 = f.input();
+
+    // A two-tier document sealed to `admin` and `members`, at each padding
+    // bucket edge, and one tier of every kind.
+    let d = doc("case-1", "case");
+    let groups = [purpose("admin"), purpose("members")];
+    let plaintexts: [(&str, Tier, Vec<u8>); 4] = [
+        (
+            "summary, smallest bucket",
+            Tier::Summary,
+            b"status: open".to_vec(),
+        ),
+        (
+            "fields, at the 512-byte edge (508 B of plaintext)",
+            Tier::Fields,
+            vec![b'f'; 508],
+        ),
+        (
+            "pii, one byte past the edge: the 1024-byte bucket",
+            Tier::Pii,
+            vec![b'p'; 509],
+        ),
+        (
+            "hub vocabulary",
+            Tier::Hub,
+            br#"{"tags":["urgent"]}"#.to_vec(),
+        ),
+    ];
+    let mut sealed_tiers = Vec::new();
+    for (name, tier, pt) in &plaintexts {
+        let t =
+            f.kr.seal_tier_with_rng(&d, *tier, pt, &groups, &[], &mut r)
+                .unwrap();
+        steps.push(named(
+            ok(
+                "openTier",
+                open_step(2, &d, *tier, &t.blob, &t.headers),
+                json!({"plaintextHex": hex::encode(pt)}),
+            ),
+            name,
+        ));
+        // Opened through the second header too (the reader holds both groups).
+        steps.push(named(
+            ok(
+                "openTier",
+                open_step(2, &d, *tier, &t.blob, &t.headers[1..]),
+                json!({"plaintextHex": hex::encode(pt)}),
+            ),
+            &format!("{name}, through the members header"),
+        ));
+        sealed_tiers.push((*tier, pt.clone(), t));
+    }
+    let (tier, pt, t) = sealed_tiers[0].clone();
+    let h0 = t.headers[0].clone();
+
+    // Each bound field swapped in turn.
+    let swap_doc = |f: &dyn Fn(&mut DocRef)| {
+        let mut x = d.clone();
+        f(&mut x);
+        x
+    };
+    for (name, dd) in [
+        ("type swapped", swap_doc(&|x| x.type_ref = "contact".into())),
+        (
+            "doc swapped (a tier moved to another document)",
+            swap_doc(&|x| x.doc = "case-2".into()),
+        ),
+        (
+            "schema version swapped",
+            swap_doc(&|x| x.schema_version = 2),
+        ),
+    ] {
+        steps.push(bad(
+            name,
+            "openTier",
+            open_step(2, &dd, tier, &t.blob, std::slice::from_ref(&h0)),
+            "decryption_failed",
+        ));
+    }
+    let mut hx = h0.clone();
+    hx.tier = Tier::Fields as u8;
+    steps.push(bad(
+        "tier swapped",
+        "openTier",
+        open_step(2, &d, Tier::Fields, &t.blob, std::slice::from_ref(&hx)),
+        "decryption_failed",
+    ));
+    let mut hx = h0.clone();
+    hx.head.seq -= 1;
+    hx.head.hash = f.ctx().link_hash(hx.head.seq).unwrap();
+    steps.push(bad(
+        "head swapped",
+        "openTier",
+        open_step(2, &d, tier, &t.blob, std::slice::from_ref(&hx)),
+        "decryption_failed",
+    ));
+    let mut hx = h0.clone();
+    hx.head.hash = "00".repeat(32);
+    steps.push(bad(
+        "head names a link not on the reader's chain",
+        "openTier",
+        open_step(2, &d, tier, &t.blob, std::slice::from_ref(&hx)),
+        "chain_fork",
+    ));
+    let relabel_1 = format!("0001{}", &t.blob[4..]);
+    steps.push(bad(
+        "blob prefix differs from the column",
+        "openTier",
+        open_step(2, &d, tier, &relabel_1, std::slice::from_ref(&h0)),
+        "format_mismatch",
+    ));
+    steps.push(bad(
+        "format relabelled 2 -> 1",
+        "openTier",
+        open_step(1, &d, tier, &relabel_1, std::slice::from_ref(&h0)),
+        "unknown_format",
+    ));
+    let relabel_3 = format!("0003{}", &t.blob[4..]);
+    steps.push(bad(
+        "format 3",
+        "openTier",
+        open_step(3, &d, tier, &relabel_3, std::slice::from_ref(&h0)),
+        "unknown_format",
+    ));
+    let mut hx = h0.clone();
+    hx.enc = hx.enc[..64].to_string();
+    steps.push(bad(
+        "an enc of the X25519 length",
+        "openTier",
+        open_step(2, &d, tier, &t.blob, std::slice::from_ref(&hx)),
+        "invalid_format",
+    ));
+    let mut hx = h0.clone();
+    hx.ct = hx.ct.to_uppercase();
+    steps.push(bad(
+        "uppercase hex",
+        "openTier",
+        open_step(2, &d, tier, &t.blob, std::slice::from_ref(&hx)),
+        "invalid_format",
+    ));
+
+    // Re-wrap: the admin moves the summary header to the next `admin` epoch
+    // (the A4 job), keeping the DEK and the blob.
+    let mut f2 = f;
+    let a = pk(&f2.admin);
+    let admin_group = f2.group_id("admin");
+    let link = f2
+        .kr
+        .rotate_group_with_rng(
+            &f2.admin,
+            &a,
+            &head_of(&f2.users[0]),
+            HUB,
+            &GroupRef {
+                group: Some(admin_group.clone()),
+                kind: None,
+                subject: None,
+            },
+            "schedule",
+            None,
+            &mut r,
+        )
+        .unwrap()
+        .link;
+    f2.b.links.push(link);
+    f2.kr.load_hub(&f2.input()).unwrap();
+    let existing: Vec<_> = f2
+        .grants
+        .iter()
+        .map(|g| crate::group_keys::GrantIndex {
+            group: g.group.clone(),
+            epoch: g.epoch,
+            rkey_id: g.rkey_id.clone(),
+        })
+        .collect();
+    let (more, _) = f2
+        .kr
+        .pending_grants_with_rng(&f2.admin, &a, HUB, &existing, &mut r)
+        .unwrap();
+    let ctx = f2.ctx();
+    let secret = f2_secret(&f2, &admin_group, 1);
+    let rewrapped = sealed::rewrap_header_with_rng(
+        2,
+        &d,
+        tier,
+        &h0,
+        &sealed::ReaderSecret {
+            format: 2,
+            sk: &secret,
+        },
+        &ctx.current_recipient(&admin_group).unwrap(),
+        ctx.head(),
+        &mut r,
+    )
+    .unwrap();
+    let load2 = json!({"chain": "$chain2"});
+    steps.push(named(
+        ok("loadHub", load2, json!({"head": ctx.head()})),
+        "the chain after the admin rotation",
+    ));
+    let mut kr_probe = Keyring::new();
+    kr_probe.load_hub(&f2.input()).unwrap();
+    let all: Vec<Grant> = f2.grants.iter().chain(more.iter()).cloned().collect();
+    let adopted2 = call(
+        &mut kr_probe,
+        &f2.reader,
+        &a,
+        "adoptGrants",
+        json!({"hub": HUB, "grants": all}),
+    )
+    .unwrap();
+    steps.push(named(
+        ok(
+            "adoptGrants",
+            json!({"hub": HUB, "grants": more}),
+            json!({"adopted": [{"group": admin_group, "epoch": 2}], "alerts": []}),
+        ),
+        "adopt epoch 2",
+    ));
+    let _ = adopted2;
+    steps.push(named(
+        ok(
+            "openTier",
+            open_step(2, &d, tier, &t.blob, std::slice::from_ref(&rewrapped)),
+            json!({"plaintextHex": hex::encode(&pt)}),
+        ),
+        "a header re-wrapped to epoch 2 opens the same blob (the DEK is kept)",
+    ));
+
+    // A header sealed to a key of another format is refused at seal time.
+    let mut wrong = ctx.current_recipient(&admin_group).unwrap();
+    wrong.format = 1;
+    let err = sealed::seal_tier(2, &d, Tier::Summary, b"x", &[wrong], &head).unwrap_err();
+    assert_eq!(err.code(), "format_mismatch");
+
+    // A memberless epoch (#2961 ruling on empty groups): the admin creates a
+    // responders group for a channel nobody may claim, so the chain places
+    // nobody in it at its link. Nothing is sealed to it — not a header of a
+    // tier, not a re-wrap — on any surface.
+    let chain2 = f2.input();
+    let link = f2
+        .kr
+        .rotate_group_with_rng(
+            &f2.admin,
+            &a,
+            &head_of(&f2.users[0]),
+            HUB,
+            &purpose("perm:conversations:claim-whatsapp"),
+            "create",
+            None,
+            &mut r,
+        )
+        .unwrap()
+        .link;
+    f2.b.links.push(link);
+    f2.kr.load_hub(&f2.input()).unwrap();
+    let empty = f2.group_id("perm:conversations:claim-whatsapp");
+    let ctx3 = f2.ctx();
+    assert!(ctx3.verified.memberless(ctx3.group(&empty).unwrap()));
+    steps.push(named(
+        ok(
+            "loadHub",
+            json!({"chain": "$chain3"}),
+            json!({"head": ctx3.head()}),
+        ),
+        "the chain after a group is created with no members",
+    ));
+    steps.push(named(
+        ok(
+            "rotationPending",
+            json!({"hub": HUB}),
+            json!({"pending": []}),
+        ),
+        "a memberless epoch nobody has joined is not rotation pending",
+    ));
+    let to_empty = json!({"group": empty});
+    steps.push(bad(
+        "a tier whose only reader is a memberless epoch",
+        "sealTier",
+        json!({"doc": d, "tier": "summary", "plaintextHex": "00", "groups": [to_empty]}),
+        "epoch_memberless",
+    ));
+    steps.push(bad(
+        "a header re-wrapped to a memberless epoch",
+        "rewrap",
+        json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": to_empty}),
+        "epoch_memberless",
+    ));
+    let server = vec![bad(
+        "a server seal whose only reader is a memberless epoch",
+        "sealFor",
+        json!({"chain": "$chain3", "doc": d, "tier": "summary", "plaintextHex": "00", "groups": [to_empty]}),
+        "epoch_memberless",
+    )];
+
+    let mut out = f2.header();
+    out["chain"] = serde_json::to_value(chain1).unwrap();
+    out["chain2"] = serde_json::to_value(chain2).unwrap();
+    out["chain3"] = serde_json::to_value(f2.input()).unwrap();
+    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK, and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
+    out["steps"] = Value::Array(steps);
+    out["serverSteps"] = Value::Array(server);
+    out
+}
+
+/// The epoch secret the generating admin's keyring holds (generation only).
+fn f2_secret(f: &Fixture, group: &str, epoch: u32) -> [u8; 32] {
+    let (grants, _) = (f.grants.clone(), ());
+    let g = grants
+        .iter()
+        .find(|g| {
+            g.group == group && g.epoch == epoch && g.rkind == 1 && g.owner_user == pk(&f.admin)
+        })
+        .unwrap();
+    let ctx = f.ctx();
+    // The admin's first device opens its own grant.
+    let mine = grants
+        .iter()
+        .find(|x| {
+            x.group == g.group
+                && x.epoch == g.epoch
+                && x.rkey_id == grants::rkey_id(2, &hex::encode(f.admin.kem_pubkey())).unwrap()
+        })
+        .unwrap();
+    *grants::open_grant(&ctx, mine, &f.admin.kem_seed).unwrap()
+}
+
+/// `group-grant.json` (§2.8).
+pub(crate) fn generate_group_grant() -> Value {
+    let mut r = rng("llamenos v2 vectors: group-grant");
+    let f = Fixture::new(&mut r);
+    let mut steps = f.reader_prelude();
+    let ctx = f.ctx();
+    let a = pk(&f.admin);
+    let v = pk(&f.vol);
+    let admin_group = f.group_id("admin");
+    let members = f.group_id("members");
+    let mine = grants::rkey_id(2, &hex::encode(f.reader.kem_pubkey())).unwrap();
+    let reader_grant = f
+        .grants
+        .iter()
+        .find(|g| g.group == admin_group && g.rkey_id == mine)
+        .unwrap()
+        .clone();
+    let escrow_grant = f
+        .grants
+        .iter()
+        .find(|g| g.group == admin_group && g.rkind == 3)
+        .unwrap()
+        .clone();
+
+    let mut server = Vec::new();
+    for g in &f.grants {
+        server.push(named(
+            ok(
+                "verifyGrant",
+                json!({"chain": "$chain", "grant": g}),
+                json!({"ok": true}),
+            ),
+            &format!(
+                "rkind {} grant of group {} epoch {}",
+                g.rkind, g.group, g.epoch
+            ),
+        ));
+    }
+    let secret = f2_secret(&f, &admin_group, 1);
+    // check 4: a substituted secret, validly signed.
+    let forged = grants::tests_support::forge(&ctx, &reader_grant, &f.reader, &[0x42; 32], &mut r);
+    let mut forged = forged;
+    forged.granter_user = a.clone();
+    // Re-sign as the admin's first device (a granter who may manage the group).
+    let forged = resign(&ctx, &forged, &f.admin, &f.reader);
+    server.push(named(
+        ok(
+            "verifyGrant",
+            json!({"chain": "$chain", "grant": forged}),
+            json!({"ok": true}),
+        ),
+        "a server-substituted secret passes checks 1-3 (it is properly signed)",
+    ));
+    steps.push(named(
+        ok("adoptGrants", json!({"hub": HUB, "grants": [forged]}), json!({"adopted": [], "alerts": [{"hub": HUB, "group": admin_group, "epoch": 1, "code": "grant_pk_mismatch", "detail": ""}]})),
+        "a server-substituted epoch secret is refused by check 4",
+    ));
+    let _ = secret;
+
+    // Check 1: a recipient device not in its owner's chain.
+    let mut x = reader_grant.clone();
+    x.owner_user = v.clone();
+    server.push(bad(
+        "the recipient key is not an active device of its owner",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": x}),
+        "grant_rkey_inactive",
+    ));
+    // Check 1, rkind 2: no format-2 PUK key is anchored yet.
+    let mut x = reader_grant.clone();
+    x.rkind = 2;
+    server.push(bad(
+        "a PUK grant to a purpose group",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": x}),
+        "grant_rkind_kind",
+    ));
+    // Check 2: a forged grant of `admin` to the volunteer.
+    let vol_rkey = grants::rkey_id(2, &hex::encode(f.vol.kem_pubkey())).unwrap();
+    let vol_members = f
+        .grants
+        .iter()
+        .find(|g| g.group == members && g.rkey_id == vol_rkey)
+        .unwrap()
+        .clone();
+    let mut x = vol_members.clone();
+    x.group = admin_group.clone();
+    server.push(bad(
+        "the owner is not in the group",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": x}),
+        "grant_not_member",
+    ));
+    // Check 3: the volunteer signs a grant of `members`.
+    let vol_signed = resign(&ctx, &vol_members, &f.vol, &f.vol);
+    let mut vol_signed = vol_signed;
+    vol_signed.granter_user = v.clone();
+    let vol_signed = resign(&ctx, &vol_signed, &f.vol, &f.vol);
+    server.push(bad(
+        "the granter may not manage the group",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": vol_signed}),
+        "grant_unauthorised_granter",
+    ));
+    let mut x = reader_grant.clone();
+    x.sig = "00".repeat(64);
+    server.push(bad(
+        "a wrong signature",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": x}),
+        "grant_bad_signature",
+    ));
+    let mut x = reader_grant.clone();
+    x.format = 3;
+    server.push(bad(
+        "a grant format other than the epoch's",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": x}),
+        "format_mismatch",
+    ));
+    let mut x = reader_grant.clone();
+    x.epoch = 9;
+    server.push(bad(
+        "an epoch the chain does not have",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": x}),
+        "unknown_epoch",
+    ));
+    // Escrow grant opens with the escrow key and matches the chain.
+    let opened = grants::open_grant(&ctx, &escrow_grant, &f.escrow_sk).unwrap();
+    assert_eq!(
+        crate::kem::pk_hex_from_sk(2, &opened).unwrap(),
+        ctx.epoch(&admin_group, 1).unwrap().pk
+    );
+    // A grant can never be made of a secret that is not the chain's key.
+    assert_eq!(
+        grants::seal_grant(
+            &ctx,
+            &a,
+            &f.admin.signing_key(),
+            &admin_group,
+            1,
+            &[1; 32],
+            &GrantRecipient {
+                rkind: 1,
+                rkey: hex::encode(f.reader.kem_pubkey()),
+                owner_user: a.clone(),
+                puk_generation: 0
+            }
+        )
+        .unwrap_err()
+        .code(),
+        "grant_pk_mismatch"
+    );
+
+    let mut out = f.header();
+    out["description"] = json!("Grants (wire spec §2.8): a grant per rkind (device, escrow; PUK refused until a format-2 PUK key is anchored), each check as a named code, and a server-substituted epoch secret refused by check 4. `serverSteps` run on the server op surface (checks 1-3); `steps` on the client's (all four). Alert `detail` is free text and is not compared.");
+    out["escrowSecret"] = json!(hex::encode(f.escrow_sk));
+    out["steps"] = Value::Array(steps);
+    out["serverSteps"] = Value::Array(server);
+    out
+}
+
+/// Re-sign `g` (whose fields may have been changed) as `granter`'s device;
+/// `rkey_device` names the device whose key the grant is sealed to.
+fn resign(
+    _ctx: &HubContext,
+    g: &Grant,
+    granter: &DeviceSecrets,
+    rkey_device: &DeviceSecrets,
+) -> Grant {
+    use ed25519_dalek::Signer;
+    let group = sealed::id16("group", &g.group).unwrap();
+    let rkind = grants::RecipientKeyKind::from_u8(g.rkind).unwrap();
+    let rkey = hex::decode(hex::encode(rkey_device.kem_pubkey())).unwrap();
+    let aad = grants::tests_support::aad(
+        g.format,
+        &g.hub,
+        &group,
+        g.epoch,
+        rkind,
+        &rkey,
+        &g.owner_user,
+        g.puk_generation,
+    );
+    let msg = grants::tests_support::message(
+        &aad,
+        &hex::decode(&g.enc).unwrap(),
+        &hex::decode(&g.ct).unwrap(),
+        &g.granter_head,
+        &g.granter_user_head,
+    );
+    Grant {
+        granter_device: hex::encode(granter.signing_pubkey().to_bytes()),
+        sig: hex::encode(granter.signing_key().sign(&msg).to_bytes()),
+        ..g.clone()
+    }
+}
+
+/// `index-key.json` (§2.9).
+pub(crate) fn generate_index_key() -> Value {
+    let mut r = rng("llamenos v2 vectors: index-key");
+    let mut f = Fixture::new(&mut r);
+    let a = pk(&f.admin);
+    let admin_group = f.group_id("admin");
+    let index_key = bytes32(&mut r);
+    let commit = crate::index_key::index_commit(&index_key, HUB, &admin_group, 1).unwrap();
+    let link =
+        f.kr.rotate_group_with_rng(
+            &f.admin,
+            &a,
+            &head_of(&f.users[0]),
+            HUB,
+            &GroupRef {
+                group: Some(admin_group.clone()),
+                kind: None,
+                subject: None,
+            },
+            "schedule",
+            Some(crate::hub_chain::IndexCommit {
+                version: 1,
+                commit: commit.clone(),
+            }),
+            &mut r,
+        )
+        .unwrap()
+        .link;
+    f.b.links.push(link);
+    f.kr.load_hub(&f.input()).unwrap();
+    let existing: Vec<_> = f
+        .grants
+        .iter()
+        .map(|g| crate::group_keys::GrantIndex {
+            group: g.group.clone(),
+            epoch: g.epoch,
+            rkey_id: g.rkey_id.clone(),
+        })
+        .collect();
+    let (more, _) =
+        f.kr.pending_grants_with_rng(&f.admin, &a, HUB, &existing, &mut r)
+            .unwrap();
+    f.grants.extend(more);
+    let ctx = f.ctx();
+    let wrap =
+        crate::index_key::wrap_index_key_with_rng(&ctx, &admin_group, 2, 1, &index_key, &mut r)
+            .unwrap();
+    let wrong_key =
+        crate::index_key::wrap_index_key_with_rng(&ctx, &admin_group, 2, 1, &[7u8; 32], &mut r)
+            .unwrap();
+    let mut steps = f.reader_prelude();
+    steps.push(named(
+        ok(
+            "openIndexKey",
+            json!({"wrap": wrap}),
+            json!({"commitVerified": true, "version": 1}),
+        ),
+        "an index key that matches its commitment",
+    ));
+    steps.push(bad(
+        "an index key that does not match its commitment",
+        "openIndexKey",
+        json!({"wrap": wrong_key}),
+        "index_commit_mismatch",
+    ));
+    let mut v2 = wrap.clone();
+    v2.version = 2;
+    steps.push(bad(
+        "a version the chain commits nowhere",
+        "openIndexKey",
+        json!({"wrap": v2}),
+        "decryption_failed",
+    ));
+    let mut out = f.header();
+    out["description"] = json!("Index keys (wire spec §2.9, D7): the commitment in a group_epoch link, the wrap to the epoch pk, and a key that does not match its commitment. The key itself never leaves the crate; openIndexKey answers whether it verified.");
+    out["indexKey"] = json!(hex::encode(index_key));
+    out["commit"] = json!(commit);
+    out["steps"] = Value::Array(steps);
+    out
+}
+
+/// `thread-key.json` (§2.7).
+pub(crate) fn generate_thread_key() -> Value {
+    let mut r = rng("llamenos v2 vectors: thread-key");
+    let mut f = Fixture::new(&mut r);
+    let a = pk(&f.admin);
+    let ctx = f.ctx();
+    let thread = "3c2b1a09-8f7e-4d6c-9b5a-0e1f2a3b4c5d";
+    let readers = [purpose("perm:conversations:claim-sms"), purpose("admin")];
+    let recips: Vec<_> = readers
+        .iter()
+        .map(|g| {
+            ctx.current_recipient(
+                &ctx.group_for("purpose", g.subject.as_deref().unwrap())
+                    .unwrap()
+                    .group,
+            )
+            .unwrap()
+        })
+        .collect();
+    let g1 = thread_key::mint_generation_1_with_rng(&ctx, thread, 2, &recips, &mut r).unwrap();
+    let gen1 = thread_key::Generation {
+        record: g1.record.clone(),
+        sealed: g1.sealed.clone(),
+    };
+    let mdoc = |id: &str| DocRef {
+        thread: Some(thread.into()),
+        ..doc(id, "message")
+    };
+    let inbound = sealed::seal_tier_with_rng(
+        2,
+        &mdoc("msg-1"),
+        Tier::Message,
+        b"inbound sms",
+        &[thread_key::server_thread_recipient(&ctx, &g1.record, 2).unwrap()],
+        ctx.head(),
+        &mut r,
+    )
+    .unwrap();
+    f.kr.adopt_thread(HUB, &gen1).unwrap();
+    let gen2 =
+        f.kr.mint_thread_with_rng(&f.admin, &a, HUB, thread, 2, &readers, &mut r)
+            .unwrap();
+    let reply =
+        f.kr.seal_tier_with_rng(
+            &mdoc("msg-2"),
+            Tier::Message,
+            b"reply",
+            &[],
+            std::slice::from_ref(&gen2.record),
+            &mut r,
+        )
+        .unwrap();
+    // A claim by the admin: generation 3 to the claimant's user group + admins.
+    let link =
+        f.kr.rotate_group_with_rng(
+            &f.admin,
+            &a,
+            &head_of(&f.users[0]),
+            HUB,
+            &GroupRef {
+                group: None,
+                kind: Some("user".into()),
+                subject: Some(a.clone()),
+            },
+            "create",
+            None,
+            &mut r,
+        )
+        .unwrap()
+        .link;
+    f.b.links.push(link);
+    f.kr.load_hub(&f.input()).unwrap();
+    let existing: Vec<_> = f
+        .grants
+        .iter()
+        .map(|g| crate::group_keys::GrantIndex {
+            group: g.group.clone(),
+            epoch: g.epoch,
+            rkey_id: g.rkey_id.clone(),
+        })
+        .collect();
+    let (more, _) =
+        f.kr.pending_grants_with_rng(&f.admin, &a, HUB, &existing, &mut r)
+            .unwrap();
+    f.grants.extend(more);
+    let claim = [
+        GroupRef {
+            group: None,
+            kind: Some("user".into()),
+            subject: Some(a.clone()),
+        },
+        purpose("admin"),
+    ];
+    let gen3 =
+        f.kr.mint_thread_with_rng(&f.admin, &a, HUB, thread, 3, &claim, &mut r)
+            .unwrap();
+    let after =
+        f.kr.seal_tier_with_rng(
+            &mdoc("msg-3"),
+            Tier::Message,
+            b"after claim",
+            &[],
+            std::slice::from_ref(&gen3.record),
+            &mut r,
+        )
+        .unwrap();
+
+    let mut steps = f.reader_prelude();
+    for (name, g) in [
+        ("server-minted generation 1", &gen1),
+        ("generation 2, minted on first open", &gen2),
+        ("generation 3, minted on claim", &gen3),
+    ] {
+        steps.push(named(
+            ok(
+                "adoptThread",
+                json!({"hub": HUB, "generation": g}),
+                json!({"gen": g.record.gen}),
+            ),
+            name,
+        ));
+    }
+    for (name, id, t, pt) in [
+        (
+            "an inbound message under generation 1",
+            "msg-1",
+            &inbound,
+            &b"inbound sms"[..],
+        ),
+        ("a reply under generation 2", "msg-2", &reply, b"reply"),
+        (
+            "a message under generation 3",
+            "msg-3",
+            &after,
+            b"after claim",
+        ),
+    ] {
+        steps.push(named(
+            ok(
+                "openTier",
+                open_step(2, &mdoc(id), Tier::Message, &t.blob, &t.headers),
+                json!({"plaintextHex": hex::encode(pt)}),
+            ),
+            name,
+        ));
+    }
+    // A held generation's secret is never returned to the host.
+    for (name, g) in [
+        ("generation 1's secret is not returned to the host", &gen1),
+        ("generation 2's secret is not returned to the host", &gen2),
+        ("generation 3's secret is not returned to the host", &gen3),
+    ] {
+        steps.push(bad(
+            name,
+            "openTier",
+            open_step(
+                g.record.format,
+                &thread_key::generation_doc(HUB, &g.record),
+                Tier::ThreadKey,
+                &g.sealed.blob,
+                &g.sealed.headers,
+            ),
+            "thread_key_not_host_readable",
+        ));
+    }
+    steps.push(bad(
+        "a message of this thread re-filed under another thread",
+        "openTier",
+        open_step(
+            2,
+            &DocRef {
+                thread: Some("7d6c5b4a-3928-4170-8e6f-5a4b3c2d1e0f".into()),
+                ..mdoc("msg-2")
+            },
+            Tier::Message,
+            &reply.blob,
+            &reply.headers,
+        ),
+        "thread_mismatch",
+    ));
+    steps.push(bad("a client seal to the unsigned generation 1", "sealTier", json!({"doc": mdoc("msg-9"), "tier": "message", "plaintextHex": "00", "threads": [g1.record]}), "thread_unsigned_seal"));
+    let mut unsigned = gen2.clone();
+    unsigned.record.signer = None;
+    unsigned.record.signer_user = None;
+    unsigned.record.sig = None;
+    steps.push(bad(
+        "an unsigned generation 2",
+        "adoptThread",
+        json!({"hub": HUB, "generation": unsigned}),
+        "thread_unsigned_generation",
+    ));
+    let mut tampered = gen3.clone();
+    tampered.record.gen = 4;
+    steps.push(bad(
+        "a wrong signature at generation 4",
+        "adoptThread",
+        json!({"hub": HUB, "generation": tampered}),
+        "thread_bad_signature",
+    ));
+    let mut wf = gen2.clone();
+    wf.record.format = 1;
+    steps.push(bad(
+        "a record whose format differs from the row's",
+        "adoptThread",
+        json!({"hub": HUB, "generation": wf}),
+        "format_mismatch",
+    ));
+    let rid = thread_key::thread_rid(HUB, thread).unwrap();
+    let mut server = vec![
+        named(
+            ok(
+                "threadRid",
+                json!({"hub": HUB, "thread": thread}),
+                json!({"rid": rid}),
+            ),
+            "the thread rid",
+        ),
+        named(
+            ok(
+                "verifyGeneration",
+                json!({"chain": "$chain", "generation": gen2}),
+                json!({"ok": true}),
+            ),
+            "a signed generation",
+        ),
+        bad(
+            "an unsigned generation 2",
+            "verifyGeneration",
+            json!({"chain": "$chain", "generation": unsigned}),
+            "thread_unsigned_generation",
+        ),
+    ];
+    // A responder may not publish a generation that locks admins out.
+    let mut no_admins = gen2.clone();
+    let admins = ctx.group_for("purpose", "admin").unwrap().group.clone();
+    no_admins.sealed.headers.retain(|h| h.rid != admins);
+    assert!(no_admins.sealed.headers.len() < gen2.sealed.headers.len());
+    server.push(bad(
+        "a generation whose readers omit admins",
+        "verifyGeneration",
+        json!({"chain": "$chain", "generation": no_admins}),
+        "thread_admins_omitted",
+    ));
+    // Membership is the signer's permissions at the head it signed at, the
+    // founder's too. `chainBootstrap`: the genesis and the admins group, where
+    // the founder's grant names a bundle no policy defines yet and so confers
+    // every permission.
+    let mut boot = Builder::new(HUB);
+    boot.links.push(f.b.links[0].clone());
+    let mut boot_kr = Keyring::new();
+    boot_kr
+        .load_hub(&HubChainInput {
+            links: boot.links.clone(),
+            ..f.input()
+        })
+        .unwrap();
+    let link = boot_kr
+        .rotate_group_with_rng(
+            &f.admin,
+            &a,
+            &head_of(&f.users[0]),
+            HUB,
+            &purpose("admin"),
+            "create",
+            None,
+            &mut r,
+        )
+        .unwrap()
+        .link;
+    boot.links.push(link);
+    let boot_input = HubChainInput {
+        links: boot.links.clone(),
+        ..f.input()
+    };
+    boot_kr.load_hub(&boot_input).unwrap();
+    assert_eq!(
+        HubContext::verify(&boot_input).unwrap().state().bootstrap,
+        1
+    );
+    let at_genesis = boot_kr
+        .mint_thread_with_rng(&f.admin, &a, HUB, thread, 2, &[purpose("admin")], &mut r)
+        .unwrap();
+    // `chainFounderRevoked`: this file's chain, then a second admin who
+    // revokes the founder's role. The founder is a genesis fact that never
+    // changes; their membership does.
+    let mut revoked = Builder::new(HUB);
+    revoked.links = f.b.links.clone();
+    revoked
+        .push(
+            &f.admin,
+            head_of(&f.users[0]),
+            json!({"type": "role_grant", "user": pk(&f.vol), "bundle": "role-hub-admin"}),
+        )
+        .push(
+            &f.vol,
+            head_of(&f.users[1]),
+            json!({"type": "role_revoke", "user": a, "bundle": "role-hub-admin"}),
+        );
+    let revoked_input = HubChainInput {
+        links: revoked.links.clone(),
+        ..f.input()
+    };
+    // A generation the founder signs AFTER the revocation, pinning that head.
+    let revoked_head = HubContext::verify(&revoked_input).unwrap().head().clone();
+    let after_revocation = thread_key::Generation {
+        record: thread_key::sign_record(
+            HUB,
+            &gen3.record,
+            &f.admin.signing_key(),
+            &a,
+            &revoked_head,
+            &head_of(&f.users[0]),
+        ),
+        sealed: gen3.sealed.clone(),
+    };
+    server.extend([
+        named(
+            ok(
+                "verifyGeneration",
+                json!({"chain": "$chainBootstrap", "generation": at_genesis}),
+                json!({"ok": true}),
+            ),
+            "the founder's generation in the bootstrap",
+        ),
+        bad(
+            "a new upload of the founder's generation after their role is revoked",
+            "verifyGeneration",
+            json!({"chain": "$chainFounderRevoked", "generation": gen2}),
+            "thread_signer_revoked",
+        ),
+        bad(
+            "a generation the founder signed after their role was revoked",
+            "verifyGeneration",
+            json!({"chain": "$chainFounderRevoked", "generation": after_revocation}),
+            "thread_unauthorised_signer",
+        ),
+    ]);
+    let mut out = f.header();
+    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), and one whose readers omit admins (`thread_admins_omitted`).");
+    out["chainBootstrap"] = serde_json::to_value(boot_input).unwrap();
+    out["chainFounderRevoked"] = serde_json::to_value(revoked_input).unwrap();
+    out["thread"] = json!(thread);
+    out["steps"] = Value::Array(steps);
+    out["serverSteps"] = Value::Array(server);
+    let _ = server_call;
+    out
+}
+
+/// Replace a request's `"$name"` references (`"$chain"`, `"$chainFounderRevoked"`, …) with the fixture's top-level value of that name.
+fn resolve(f: &Value, mut request: Value) -> Value {
+    if let Some(obj) = request.as_object_mut() {
+        for v in obj.values_mut() {
+            if let Some(name) = v.as_str().and_then(|s| s.strip_prefix('$')) {
+                *v = f[name].clone();
+            }
+        }
+    }
+    request
+}
+
+/// One op surface a fixture step runs through: `(op, request) -> answer`.
+type OpExec<'a> = Box<dyn FnMut(&str, Value) -> Result<Value, crate::CryptoError> + 'a>;
+
+/// Replay a fixture's steps through the client and server op surfaces.
+pub(crate) fn replay(f: &Value) {
+    let device = device_from(&f["device"]);
+    let user = f["user"].as_str().unwrap();
+    let mut kr = Keyring::new();
+    let run = |steps: &Value, mut exec: OpExec<'_>| {
+        for s in steps.as_array().into_iter().flatten() {
+            let op = s["op"].as_str().unwrap();
+            let got = exec(op, resolve(f, s["request"].clone()));
+            match (&s.get("expect"), &s.get("expectCode")) {
+                (Some(want), None) => {
+                    let mut got = got.unwrap_or_else(|e| panic!("{}: {e}", s["name"]));
+                    strip_detail(&mut got);
+                    let mut want = (*want).clone();
+                    strip_detail(&mut want);
+                    assert_eq!(got, want, "{}", s["name"]);
+                }
+                (None, Some(code)) => {
+                    let e = got.expect_err(&format!("{} must fail", s["name"]));
+                    assert_eq!(e.code(), code.as_str().unwrap(), "{}: {e}", s["name"]);
+                }
+                _ => panic!("a step has expect or expectCode"),
+            }
+        }
+    };
+    run(
+        &f["steps"],
+        Box::new(|op, req| call(&mut kr, &device, user, op, req)),
+    );
+    run(&f["serverSteps"], Box::new(crate::group_keys::server_step));
+}
+
+fn strip_detail(v: &mut Value) {
+    if let Some(alerts) = v.get_mut("alerts").and_then(Value::as_array_mut) {
+        for a in alerts {
+            a["detail"] = json!("");
+        }
+    }
+}
