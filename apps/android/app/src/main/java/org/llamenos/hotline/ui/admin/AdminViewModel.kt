@@ -1127,7 +1127,7 @@ class AdminViewModel @Inject constructor(
         val epoch = browsingEpoch
         // The hub is fixed now, not when the save gets its turn: a save queued behind another
         // must still go to the hub it was made on. A missing hub is reported by the save below.
-        val path = runCatching { apiService.activeHubPath("/api/shifts/fallback") }
+        val hubId = runCatching { apiService.activeHubIdOrThrow() }
         val previousSave = fallbackSaveJob
         fallbackSaveJob = viewModelScope.launch {
             previousSave?.join()
@@ -1135,7 +1135,7 @@ class AdminViewModel @Inject constructor(
             _uiState.update { it.copy(showFallbackDialog = false, isSavingFallback = true, fallbackError = null) }
             try {
                 val request = FallbackGroup(userPubkeys = volunteerIds)
-                apiService.requestNoContent("PUT", path.getOrThrow(), request)
+                apiService.requestNoContent("PUT", apiService.hubPath(hubId.getOrThrow(), "/api/shifts/fallback"), request)
                 if (epoch == browsingEpoch) _uiState.update { it.copy(fallbackPubkeys = volunteerIds) }
             } catch (e: CancellationException) {
                 throw e
