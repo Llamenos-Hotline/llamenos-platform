@@ -572,10 +572,20 @@ describe('rail: an engine failure is named by its class, end to end', () => {
   // after an engine/model fault that did not exist. The base here is a scratch
   // checkout holding only a stale review.ts, because the gate runs the smoke
   // step against the BASE tree, never the PR's.
+  //
+  // The scratch base also carries the Fable reservation primitive. These tests
+  // pin how the engine mismatch is NAMED; without the primitive the smoke step
+  // first runs the Fable version-boundary guard, which needs the live PR (a
+  // `gh api` call), the base's ci.ts and specialist.ts, and refuses every
+  // spawn it cannot clear. That guard, and its refusal when the PR cannot be
+  // read, is pinned in fleet-review-smoke-step.test.ts against a real
+  // primitive-less base with a mock `gh`; here it would only fail these tests
+  // on whether the machine running them is logged in to GitHub.
   const baseWith = (reviewTs: string): string => {
     const base = mkdtempSync(join(work, 'base-'))
     mkdirSync(join(base, 'orchestrator', 'src'), { recursive: true })
     writeFileSync(join(base, 'orchestrator', 'src', 'review.ts'), reviewTs)
+    writeFileSync(join(base, 'orchestrator', 'src', 'review-budget.ts'), 'export {}\n')
     return base
   }
   const STALE_RESOLVER = `export function reviewerInvocationFor(_author: string) {
@@ -607,6 +617,34 @@ describe('rail: an engine failure is named by its class, end to end', () => {
     expect(r.status, r.stdout + r.stderr).toBe(1)
     expect(r.stdout).toContain('engine-misconfigured')
     expect(readFileSync(join(temp, 'fleet-review-engine-failure'), 'utf8').trim()).toBe('engine-misconfigured')
+  })
+
+  // The condition CI hit (run 49478275161): a base with no reservation
+  // primitive and a PR that cannot be read (no GitHub credentials). The step
+  // must refuse, name it review-quota-exhausted, and leave no engine-class
+  // marker — never read the unknown review set as Fable-free and go on to the
+  // engine checks. A failing `gh` on PATH makes this the same on every machine.
+  it('a base with no reservation primitive and an unreadable PR is refused as review-quota-exhausted, not named for the engine', () => {
+    const base = baseWith(STALE_RESOLVER)
+    rmSync(join(base, 'orchestrator', 'src', 'review-budget.ts'))
+    const bin = mkdtempSync(join(work, 'nogh-bin-'))
+    writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\necho "gh: To get started with GitHub CLI, please run:  gh auth login" >&2\nexit 4\n')
+    chmodSync(join(bin, 'gh'), 0o755)
+    const temp = mkdtempSync(join(work, 'smoke-temp-'))
+    const r = runScript(
+      step('fleet-review', SMOKE_STEP).run,
+      {
+        ...jobEnv('fleet-review'), RUNNER_TEMP: temp, FLEET_REVIEW_MODEL: 'sonnet', FLEET_REVIEW_PRIMARY: 'kimi', FLEET_REVIEW_FALLBACK: 'on',
+        PATH: `${bin}${delimiter}${process.env['PATH'] ?? ''}`,
+      },
+      { cwd: base },
+    )
+    expect(r.status, r.stdout + r.stderr).toBe(1)
+    expect(r.stdout).toContain('review-quota-exhausted')
+    expect(r.stdout).toContain('the PR\'s labels and description could not be read')
+    expect(r.stdout).not.toContain('base-stale')
+    expect(r.stdout).not.toContain('engine-misconfigured')
+    expect(readFileSync(join(temp, 'fleet-review-engine-failure'), 'utf8').trim()).toBe('review-quota-exhausted')
   })
 
   it('both base guard steps leave the base-stale marker and still fail the step', () => {
