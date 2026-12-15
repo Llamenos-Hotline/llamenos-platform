@@ -198,9 +198,9 @@ if (import.meta.main) {
     const repository = required(process.env, 'GITHUB_REPOSITORY')
     const api = new GitHubApi(repository, required(process.env, 'GH_TOKEN'), process.env.GITHUB_API_URL ?? 'https://api.github.com')
     const { pr, request } = await requestLabel({
-      ...process.env,
       PR_NUMBER: process.argv[3],
       REQUEST_LABEL: process.argv[4],
+      GITHUB_REPOSITORY: repository,
     }, api)
     console.log(`Requested ${request.label} for ${pr.html_url} at ${pr.head.sha}`)
   } catch (error) {

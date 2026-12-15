@@ -134,6 +134,15 @@ describe('PR identity and merge-group request preflight', () => {
     expect(edited).toBe(false)
   })
 
+  test('the CLI keeps the secret-bearing process environment out of logged validation errors', () => {
+    const source = readFileSync(join(ROOT, 'scripts/ci/ios-e2e-request.ts'), 'utf8')
+    const main = source.slice(source.indexOf('if (import.meta.main)'))
+    expect(main).not.toContain('...process.env')
+    expect(main).toContain('PR_NUMBER: process.argv[3]')
+    expect(main).toContain('REQUEST_LABEL: process.argv[4]')
+    expect(main).toContain('GITHUB_REPOSITORY: repository')
+  })
+
   test('refuses an active merge-group iOS E2E run for this PR without adding a label or cancelling it', async () => {
     const api = new FakeApi(undefined, { queued: [mergeRun(41)] }, {
       41: [{ name: 'ios-e2e / build (mac)', status: 'queued', html_url: 'https://example.test/job/41' }],

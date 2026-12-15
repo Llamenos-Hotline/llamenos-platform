@@ -655,6 +655,28 @@ const HAND_POSTED_CHECK = new RegExp([
   String.raw`actions/create-check`,
 ].join('|'))
 
+const CONTEXT_DECLARATION = /\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(`(?:\\.|[^`])*`|'(?:\\.|[^'])*'|"(?:\\.|[^"])*")/g
+const CONTEXT_REFERENCE = /\bcontext:\s*(`(?:\\.|[^`])*`|'(?:\\.|[^'])*'|"(?:\\.|[^"])*"|[A-Za-z_$][\w$]*)/g
+
+function nonRequiredStatusContexts(body: string, required: readonly string[]): boolean {
+  const declarations = new Map<string, string>()
+  for (const match of body.matchAll(CONTEXT_DECLARATION)) declarations.set(match[1] as string, match[2] as string)
+  const writes = [...body.matchAll(/\brepos\.createCommitStatus\s*\(/g)]
+  const contexts = [...body.matchAll(CONTEXT_REFERENCE)]
+  if (writes.length === 0 || contexts.length !== writes.length) return false
+  return contexts.every((match) => {
+    const reference = match[1] as string
+    const value = declarations.get(reference) ?? reference
+    const quote = value[0]
+    if (quote !== '`' && quote !== "'" && quote !== '"') return false
+    const pattern = value.slice(1, -1).split(/\$\{[^}]+\}/)
+      .map((literal) => literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('[\\s\\S]*')
+    const possible = new RegExp(`^${pattern}$`)
+    return required.every((name) => !possible.test(name))
+  })
+}
+
 /**
  * #2816. The ruleset requires each context with `integration_id: any`, so a
  * check run named after one is a carrier whichever app posted it — and every
@@ -667,8 +689,9 @@ const HAND_POSTED_CHECK = new RegExp([
  *    HTTP double, never a list of strings that claims to be that;
  *  - a workflow step that creates a check run or commit status by hand.
  *
- * The second is flagged whatever its name: a hand-posted check cannot be
- * named by static analysis, and nothing in this repo has a reason to post one.
+ * The second is flagged whatever its name unless every `createCommitStatus`
+ * context is a string or template that can never equal a required name. An
+ * opaque context remains a violation because it could name a required carrier.
  */
 export function analyseForeignCarriers(
   workflows: readonly Workflow[],
@@ -695,7 +718,8 @@ export function analyseForeignCarriers(
           typeof step.with?.script === 'string' ? step.with.script : ''].join('\n')
         const hit = HAND_POSTED_CHECK.exec(body)
         if (hit !== null) {
-          violations.push(`${file}#${key}: creates a check run or commit status by hand (\`${hit[0].trim()}\`) — a carrier the workflow analysis cannot name, and the ruleset accepts it for any required context (#2816)`)
+          if (hit[0] === 'repos.createCommitStatus(' && nonRequiredStatusContexts(body, required)) continue
+          violations.push(`${file}#${key}: creates a check run or commit status by hand (\`${hit[0].trim()}\`) — a carrier the workflow analysis cannot exclude from the required contexts, which the ruleset accepts (#2816)`)
         }
       }
     }
