@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -34,15 +34,16 @@ function makeWin64Zip(name: string, omit?: string): { path: string; sha256: stri
   return { path, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }
 }
 
-function run(target: string, pins: string, vendorRoot: string, extra: string[] = []) {
+function run(target: string, pins: string, vendorRoot: string, extra: string[] = [], env: Record<string, string> = {}) {
   const checksums = join(tmp, `pins-${Math.random().toString(36).slice(2)}.txt`)
   writeFileSync(checksums, pins)
-  const r = Bun.spawnSync(['bash', SCRIPT, target, ...extra], {
+  const r = Bun.spawnSync([Bun.which('bash') ?? 'bash', SCRIPT, target, ...extra], {
     cwd: import.meta.dir,
     env: {
       ...process.env,
       LLAMENOS_LINPHONE_CHECKSUMS: checksums,
       LLAMENOS_LINPHONE_VENDOR_ROOT: vendorRoot,
+      ...env,
     },
   })
   return { code: r.exitCode, stderr: r.stderr.toString(), stdout: r.stdout.toString() }
@@ -67,6 +68,24 @@ function makeLinuxTarball(name: string, omit?: string): { path: string; sha256: 
   return { path, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }
 }
 
+/**
+ * A PATH holding only what the script needs, minus `unzip` — a Windows runner's
+ * Git Bash has no `unzip` (desktop-voice run 49175210040). `extractors` are the
+ * zip tools to leave visible; none leaves the script with no way to extract.
+ */
+function pathWithoutUnzip(name: string, extractors: string[]): string {
+  const bin = join(tmp, `bin-${name}`)
+  mkdirSync(bin, { recursive: true })
+  const needed = ['git', 'awk', 'curl', 'sha256sum', 'cut', 'mktemp', 'mkdir', 'rm', 'mv', 'cp', 'tar', ...extractors]
+  for (const tool of needed) {
+    const found = Bun.which(tool)
+    if (!found) throw new Error(`the test needs '${tool}' on PATH`)
+    symlinkSync(found, join(bin, tool))
+  }
+  expect(existsSync(join(bin, 'unzip'))).toBe(false)
+  return bin
+}
+
 let good: { path: string; sha256: string }
 let incomplete: { path: string; sha256: string }
 let linuxGood: { path: string; sha256: string }
@@ -86,6 +105,35 @@ describe('fetch-linphone-sdk.sh gate', () => {
     expect(r.code).toBe(0)
     expect(existsSync(join(vendor, 'windows-x86_64', 'include', 'linphone', 'core.h'))).toBe(true)
     expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+  })
+
+  test('a host with no unzip extracts the zip with 7-Zip instead of dying with exit 127', () => {
+    const vendor = join(tmp, 'v-no-unzip')
+    const r = run(
+      'windows-x86_64',
+      `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
+      vendor,
+      [],
+      { PATH: pathWithoutUnzip('7z', ['7z']) },
+    )
+    expect(r.stderr).toBe('')
+    expect(r.code).toBe(0)
+    expect(existsSync(join(vendor, 'windows-x86_64', 'bin', 'liblinphone.dll'))).toBe(true)
+    expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+  })
+
+  test('a host with neither unzip nor 7-Zip names the missing extractor and installs nothing', () => {
+    const vendor = join(tmp, 'v-no-extractor')
+    const r = run(
+      'windows-x86_64',
+      `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
+      vendor,
+      [],
+      { PATH: pathWithoutUnzip('none', []) },
+    )
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain('no zip extractor on PATH')
+    expect(existsSync(join(vendor, 'windows-x86_64'))).toBe(false)
   })
 
   test('a tampered digest is refused and the existing vendored tree is left untouched', () => {

@@ -123,9 +123,31 @@ if [ "$actual" != "$expected" ]; then
   exit 1
 fi
 
+# Extract a zip with whichever extractor the host has. Windows runners run this
+# script under Git Bash, which ships no `unzip` but sits beside 7-Zip (the
+# desktop-voice windows leg died at the old bare `unzip` with exit 127). Order
+# matters only for macOS: its framework zip carries symlinks, so `unzip` stays
+# first wherever it exists and 7-Zip is the fallback, never a replacement.
+# Native Windows tools cannot read Git Bash's /tmp/... paths, hence cygpath.
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+extract_zip() {
+  local archive="$1" dest="$2" sevenz=""
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$dest"
+    return
+  fi
+  for candidate in 7z 7zz 7za "/c/Program Files/7-Zip/7z.exe"; do
+    if command -v "$candidate" >/dev/null 2>&1; then sevenz="$candidate"; break; fi
+  done
+  [ -n "$sevenz" ] || die 1 "no zip extractor on PATH (tried unzip, 7z, 7zz, 7za) for $TARGET"
+  "$sevenz" x -y -bd -bso0 -bsp0 "-o$(native_path "$dest")" "$(native_path "$archive")"
+}
+
 mkdir -p "$tmp/x"
 case "$FORMAT" in
-  zip) unzip -q "$artifact" -d "$tmp/x" ;;
+  zip) extract_zip "$artifact" "$tmp/x" ;;
   tar.gz) tar -xzf "$artifact" -C "$tmp/x" ;;
 esac
 staged="$tmp/x/$INNER"
