@@ -6,6 +6,7 @@ import {
   type PrClaim, type invokeVerifierEngine,
 } from './review.js'
 import { reviewDiffSection, type ReviewDiffPlan } from './review-diff.js'
+import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } from './review-lessons.js'
 
 /**
  * Reviewer PROFILES — the registry half of `fleet/review` (#1158).
@@ -184,8 +185,9 @@ export async function resolveReviewerLabel(label: string, registryDir: string): 
  */
 export function buildProfileReviewPrompt(
   profile: ReviewerProfile, pr: string, diff: ReviewDiffPlan, changedFiles: readonly string[], exportDir: string,
-  claim?: PrClaim, baseDir?: string,
+  claim?: PrClaim, baseDir?: string, lessons?: readonly ReviewLesson[],
 ): string {
+  const lessonText = reviewLessonSection(lessons ?? readValidatedReviewLessons(), changedFiles)
   return `${profile.instructions}\n\n` +
     '## How this review runs\n\n' +
     `You are the \`${profile.agent}\` reviewer for this pull request. You run CONCURRENTLY WITH, and ` +
@@ -194,6 +196,7 @@ export function buildProfileReviewPrompt(
     '`fleet/review` even when every other reviewer passed, so the scope rule below is as binding on ' +
     'you as your checklist is.\n\n' +
     `${READ_ONLY_CONTRACT}\n\n${DIFF_SCOPE_CONTRACT}\n\n${VERDICT_CONTRACT}\n\n` +
+    `${lessonText === '' ? '' : `${lessonText}\n`}` +
     `${prClaimSection(pr, claim)}\n\n${reviewFilesSection(changedFiles, exportDir, baseDir)}\n\n` +
     `${reviewDiffSection(diff)}\n`
 }

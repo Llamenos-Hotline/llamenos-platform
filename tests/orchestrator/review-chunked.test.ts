@@ -421,6 +421,8 @@ describe('an unhonoured model pin announces itself', () => {
     chmodSync(join(binDir, 'claude'), 0o755)
     setEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`)
     setEnv('HOME', join(scratch, 'home'))
+    setEnv('FLEET_HOME', join(scratch, 'fleet-home'))
+    setEnv('FLEET_REVIEW_BUDGET_SHARED', '1')
     setEnv('FLEET_REVIEW_FALLBACK', 'on')
   })
 
