@@ -355,7 +355,20 @@ class AdminViewModel @Inject constructor(
     val nsecEvent = _nsecEvent.receiveAsFlow()
 
     private var adminShiftsJob: Job? = null
-    private var fallbackJob: Job? = null
+    private var fallbackLoadJob: Job? = null
+
+    /**
+     * The fallback-group save. Kept apart from [fallbackLoadJob] so that a reload (the Shifts tab
+     * reads again every time it is shown) can never cancel a save, and a read never overtakes it.
+     */
+    private var fallbackSaveJob: Job? = null
+
+    /**
+     * Counts the hubs the Shifts tab has been browsing. A save belongs to the hub it was made on:
+     * once the hub changes it writes nothing, so a save queued behind another one cannot show one
+     * hub's group on the next.
+     */
+    private var browsingEpoch = 0
 
     init {
         val section = savedStateHandle.get<String>(SECTION_ARG)
@@ -370,7 +383,10 @@ class AdminViewModel @Inject constructor(
      */
     private fun onBrowsingChanged() {
         adminShiftsJob?.cancel()
-        fallbackJob?.cancel()
+        fallbackLoadJob?.cancel()
+        // The save belongs to the hub it was made for: its outcome must not land on the next one.
+        browsingEpoch++
+        fallbackSaveJob?.cancel()
         _uiState.update {
             it.copy(
                 adminShifts = emptyList(),
@@ -951,11 +967,15 @@ class AdminViewModel @Inject constructor(
      * Read who is in the fallback ring group, then the hub's members to name them and to choose
      * from. A user without `shifts:manage-fallback` is answered 403 and is simply not offered
      * the section; any other failure is reported, never shown as an empty group.
+     *
+     * A save still in flight is waited for first: a read asked before the server has applied it
+     * would return the old group and put it back over the one the admin just chose.
      */
     fun loadFallbackGroup() {
-        fallbackJob?.cancel()
-        fallbackJob = viewModelScope.launch {
+        fallbackLoadJob?.cancel()
+        fallbackLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(fallbackError = null) }
+            fallbackSaveJob?.join()
             try {
                 val group = apiService.request<FallbackGroup>(
                     "GET", apiService.activeHubPath("/api/shifts/fallback"),
@@ -1095,21 +1115,37 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Save the fallback ring group. The save runs on [fallbackSaveJob], which a reload does not
+     * touch; a read still in flight was asked before this save, so it is cancelled rather than
+     * allowed to put the old group back. Saves are applied one after another, the last one wins,
+     * each to the hub it was made on.
+     * [AdminUiState.isSavingFallback] is cleared however the save ends, cancellation included.
+     */
     fun setFallbackGroup(volunteerIds: List<String>) {
-        // A read still in flight was asked before this save: it must not put the old group back.
-        fallbackJob?.cancel()
-        fallbackJob = viewModelScope.launch {
+        fallbackLoadJob?.cancel()
+        val epoch = browsingEpoch
+        // The hub is fixed now, not when the save gets its turn: a save queued behind another
+        // must still go to the hub it was made on. A missing hub is reported by the save below.
+        val path = runCatching { apiService.activeHubPath("/api/shifts/fallback") }
+        val previousSave = fallbackSaveJob
+        fallbackSaveJob = viewModelScope.launch {
+            previousSave?.join()
+            if (epoch != browsingEpoch) return@launch
             _uiState.update { it.copy(showFallbackDialog = false, isSavingFallback = true, fallbackError = null) }
             try {
                 val request = FallbackGroup(userPubkeys = volunteerIds)
-                apiService.requestNoContent("PUT", apiService.activeHubPath("/api/shifts/fallback"), request)
-                _uiState.update { it.copy(fallbackPubkeys = volunteerIds, isSavingFallback = false) }
+                apiService.requestNoContent("PUT", path.getOrThrow(), request)
+                if (epoch == browsingEpoch) _uiState.update { it.copy(fallbackPubkeys = volunteerIds) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(isSavingFallback = false, fallbackError = e.message ?: "Failed to set fallback group")
+                if (epoch == browsingEpoch) {
+                    _uiState.update { it.copy(fallbackError = e.message ?: "Failed to set fallback group") }
                 }
+            } finally {
+                // A hub change has already reset the flag for the hub it moved to.
+                if (epoch == browsingEpoch) _uiState.update { it.copy(isSavingFallback = false) }
             }
         }
     }
