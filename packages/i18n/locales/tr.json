@@ -4913,9 +4913,16 @@
       "description": "Uygulama artık bu merkezin rollerinin henüz imzalanmadığı izinleri biliyor. Yükseltme bu rolleri listelenenlerle yeniden imzalar; siz onaylayana kadar hiçbir şey eklenmez.",
       "adds": "Ekler: {{permissions}}",
       "addsNothing": "Hiçbir şey eklemez; yalnızca katalog sürümü değişir",
+      "removes": "Kaldırır: {{permissions}}",
+      "left": "Yükseltilmedi: {{roles}}. Bu roller mevcut izinlerini korur.",
       "confirm": "Yükselt",
       "done": "Roller yükseltildi",
       "failed": "Yükseltme tamamlanamadı. Yeniden gözden geçirip tekrar deneyin."
+    },
+    "foundingReview": {
+      "title": "Bu hub'ı oluşturmayı tamamlayın",
+      "description": "Bu hub'ın oluşturulması yarıda kesildi ve kurucu rolünüz özel bir rol. Sahip olacağı izinleri kontrol edin; siz onaylayana kadar hiçbir şey imzalanmaz.",
+      "permissions": "İzinler: {{permissions}}"
     }
   },
   "_same_as_en": [

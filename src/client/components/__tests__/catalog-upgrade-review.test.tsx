@@ -39,10 +39,11 @@ const PLAN: CatalogUpgradePlan = {
   version: 2,
   adopt: true,
   bundles: [
-    { bundle: 'role-custom', permissions: ['calls:answer', 'shifts:manage-fallback'], added: ['shifts:manage-fallback'], shipped: false },
-    { bundle: 'role-volunteer', permissions: ['calls:answer'], added: [], shipped: true },
+    { bundle: 'role-custom', permissions: ['calls:answer', 'shifts:manage-fallback'], added: ['shifts:manage-fallback'], removed: [], growth: true, shipped: false },
+    { bundle: 'role-volunteer', permissions: ['calls:answer'], added: [], removed: [], growth: true, shipped: true },
   ],
   custom: [],
+  left: [],
 }
 
 beforeEach(() => {
@@ -72,6 +73,18 @@ describe('CatalogUpgradeReview', () => {
     expect(rows[0].textContent).toContain('Legal observer')
     expect(rows[0].textContent).toContain('shifts:manage-fallback')
     expect(rows[1].textContent).not.toContain('shifts:manage-fallback')
+  })
+
+  it('shows what re-signing a changed role takes away, and which roles the upgrade leaves as they are', async () => {
+    mocks.plan = {
+      ...PLAN,
+      bundles: [{ bundle: 'role-hub-admin', permissions: ['calls:answer'], added: [], removed: ['calls:debug'], growth: false, shipped: true }],
+      left: ['role-custom'],
+    } satisfies CatalogUpgradePlan
+    await show()
+    expect(screen.getByTestId('catalog-upgrade-removed').textContent).toContain('calls:debug')
+    expect(screen.queryByTestId('catalog-upgrade-added')).toBeNull()
+    expect(screen.getByTestId('catalog-upgrade-left').textContent).toContain('Legal observer')
   })
 
   it('confirming signs the plan that was shown, and nothing else', async () => {

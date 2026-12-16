@@ -203,8 +203,9 @@ impl Rules {
     }
 
     /// Escrow management under version `at`: every permission of every reader
-    /// purpose that version knows (the escrow-key route's rule,
-    /// `HUB_ESCROW_MANAGE_PERMISSIONS`, bounded the same way).
+    /// purpose that version knows. The escrow-key route's rule
+    /// (`hubEscrowManagePermissions`) is bounded to the version the same way and
+    /// is stricter: it also asks for `hubs:manage-keys` and the contact tiers.
     fn escrow_management(&self, at: u64) -> Vec<String> {
         self.purposes_at(at)
             .into_values()

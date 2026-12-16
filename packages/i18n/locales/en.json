@@ -4959,9 +4959,16 @@
       "description": "The app now knows permissions this hub's roles have not been signed for. Upgrading re-signs these roles with what is listed; nothing is added until you confirm.",
       "adds": "Adds: {{permissions}}",
       "addsNothing": "Adds nothing; only the catalogue version moves",
+      "removes": "Removes: {{permissions}}",
+      "left": "Not upgraded: {{roles}}. These roles keep their current permissions.",
       "confirm": "Upgrade",
       "done": "Roles upgraded",
       "failed": "Couldn't complete the upgrade. Review it again and retry."
+    },
+    "foundingReview": {
+      "title": "Finish creating this hub",
+      "description": "Creating this hub was interrupted, and your founder role is a custom one. Check the permissions it will have; nothing is signed until you approve.",
+      "permissions": "Permissions: {{permissions}}"
     }
   }
 }

@@ -4915,9 +4915,16 @@
       "description": "Ứng dụng hiện biết các quyền mà vai trò của hub này chưa được ký. Nâng cấp sẽ ký lại các vai trò này với những gì được liệt kê; không có gì được thêm cho đến khi bạn xác nhận.",
       "adds": "Thêm: {{permissions}}",
       "addsNothing": "Không thêm gì; chỉ thay đổi phiên bản danh mục",
+      "removes": "Gỡ bỏ: {{permissions}}",
+      "left": "Chưa nâng cấp: {{roles}}. Các vai trò này giữ nguyên quyền hiện tại.",
       "confirm": "Nâng cấp",
       "done": "Đã nâng cấp vai trò",
       "failed": "Không thể hoàn tất nâng cấp. Hãy xem lại và thử lại."
+    },
+    "foundingReview": {
+      "title": "Hoàn tất việc tạo hub này",
+      "description": "Việc tạo hub này đã bị gián đoạn và vai trò người sáng lập của bạn là vai trò tùy chỉnh. Hãy kiểm tra các quyền vai trò này sẽ có; không có gì được ký cho đến khi bạn phê duyệt.",
+      "permissions": "Quyền: {{permissions}}"
     }
   },
   "_same_as_en": [

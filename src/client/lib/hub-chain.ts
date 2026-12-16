@@ -530,9 +530,9 @@ export class HubChainWriteRefusedError extends Error {
 }
 
 /**
- * Thrown when appendIntents ran out of attempts while the verified chain still
- * did not hold what the write was for: the head kept moving under it, or what
- * it wrote did not satisfy its own decide callback. The write did NOT
+ * Thrown when appendIntents stopped while the verified chain still did not hold
+ * what the write was for: the head kept moving under it, or a link it landed
+ * is wanted again (undone by another device since). The write did NOT
  * complete; whatever links did land are on the chain, and the next attempt
  * (a re-run of the same write, or the admin job that owns it) decides from
  * them and finishes.
@@ -562,6 +562,11 @@ export class HubChainWriteIncompleteError extends Error {
  * {@link APPEND_ATTEMPTS} writes it throws {@link HubChainWriteIncompleteError};
  * it never returns as though a half-written step were done (#3648).
  *
+ * A link this run already landed is never signed again: wanted once more, it
+ * was undone since — another admin revoked the grant this run just made — and
+ * re-signing would silently overrule them. That conflict is the same
+ * {@link HubChainWriteIncompleteError}, for a person to look at.
+ *
  * `intents` must therefore decide from the verified STATE what is still
  * missing — never from what this run already wrote — so that a re-run after
  * an interruption, here or in a later session, picks up where the last one
@@ -574,18 +579,20 @@ export function appendIntents(
 ): Promise<HubChainVerified> {
   return serialisedForHub(hubId, async () => {
     let lastRace: unknown
+    const landed = new Set<string>()
     for (let writes = 0; ; writes++) {
       const status = await loadHubChainNow(hubId)
       if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
       const wanted = await intents(status.verified)
       if (wanted.length === 0) return status.verified
-      if (writes === APPEND_ATTEMPTS) throw new HubChainWriteIncompleteError(hubId, wanted, { cause: lastRace })
+      if (writes === APPEND_ATTEMPTS || wanted.some(i => landed.has(JSON.stringify(i)))) throw new HubChainWriteIncompleteError(hubId, wanted, { cause: lastRace })
       const head = await ownHead(signer)
       let prev = status.verified.head
       try {
         for (const intent of wanted) {
           const signed = await hubChainSign({ hub: hubId, prev, signerUser: signer, signerUserHead: head, intent })
           await appendHubChainLink(hubId, signed.link)
+          landed.add(JSON.stringify(intent))
           await rememberAppended(hubId, signed.link, prev, signed.head)
           prev = signed.head
         }
@@ -653,21 +660,65 @@ export function unfinishedFoundingBundles(state: HubChainState): string[] {
   return (founder?.bundles ?? []).filter(b => !defined.has(b))
 }
 
+/** Whether this client ships `bundle` as a default role, and so can compute its permission set itself. */
+function isShippedRole(bundle: string): boolean {
+  return DEFAULT_ROLES.some(r => r.id === bundle)
+}
+
+/**
+ * Whether `state` is an unfinished founding this device may finish with nobody
+ * looking: every bundle still to define is a shipped default role, whose set is
+ * this client's own. A custom founder role's set is named by the server, and
+ * the bootstrap founder holds everything, so nothing bounds it: it waits for
+ * the founder to look ({@link reviewUnfinishedFounding}).
+ */
+export function foundingIsShippedWork(state: HubChainState): boolean {
+  const unfinished = unfinishedFoundingBundles(state)
+  return unfinished.length > 0 && unfinished.every(isShippedRole)
+}
+
+/** An interrupted founding names a custom founder role: the founder must review its permissions first. */
+export class HubFoundingNeedsReviewError extends Error {
+  constructor(readonly hubId: string) {
+    super(`Hub ${hubId}'s founding is unfinished, and its founder role is a custom one: review its permissions first`)
+    this.name = 'HubFoundingNeedsReviewError'
+  }
+}
+
+/** The founder bundles still to define are no longer the ones the founder confirmed. */
+export class HubFoundingChangedError extends Error {
+  constructor(readonly hubId: string) {
+    super(`Hub ${hubId}'s founder role changed since you looked: review it again`)
+    this.name = 'HubFoundingChangedError'
+  }
+}
+
 /**
  * The `policy {kind: bundle}` intents that define whichever of `bundleIds` the
- * chain has not defined yet. The server names a bundle's permission set, but
+ * chain has not defined yet, as part of some other write.
+ *
+ * In a hub whose founding was interrupted ({@link unfinishedFoundingBundles}),
+ * the founder's own bundles are defined FIRST, so the policy that ends
+ * bootstrap never strips the founder of the authority it was founded with —
+ * when they are shipped roles. A custom one is
+ * {@link HubFoundingNeedsReviewError}: no other write defines it on the side.
+ */
+async function missingBundlePolicies(hubId: string, signer: string, state: HubChainState, bundleIds: readonly string[]): Promise<LinkIntent[]> {
+  const unfinished = unfinishedFoundingBundles(state)
+  if (!unfinished.every(isShippedRole)) throw new HubFoundingNeedsReviewError(hubId)
+  return bundlePoliciesFor(hubId, signer, state, [...unfinished, ...bundleIds])
+}
+
+/**
+ * The bundle policies defining whichever of `bundleIds` is undefined. The server names a bundle's permission set, but
  * this device signs it, so it is checked here first: a default role's set is
  * computed from the definition this client ships (the server's must match it),
  * and no bundle may declare a permission the signer does not hold in the
  * verified chain — a server cannot borrow an admin's signature to escalate.
- *
- * In a hub whose founding was interrupted ({@link unfinishedFoundingBundles}),
- * the founder's own bundles are defined FIRST, so the policy that ends
- * bootstrap never strips the founder of the authority it was founded with.
  */
-async function missingBundlePolicies(hubId: string, signer: string, state: HubChainState, bundleIds: readonly string[]): Promise<LinkIntent[]> {
+async function bundlePoliciesFor(hubId: string, signer: string, state: HubChainState, bundleIds: readonly string[]): Promise<BundlePolicyIntent[]> {
   const defined = new Set(state.bundles.map(b => b.bundle))
-  const missing = [...new Set([...unfinishedFoundingBundles(state), ...bundleIds])].filter(b => !defined.has(b))
+  const missing = [...new Set(bundleIds)].filter(b => !defined.has(b))
   if (missing.length === 0) return []
   const { bundles, catalogVersion } = await getHubBundles(hubId)
   // A bundle is signed under the catalogue version this device VERIFIED the
@@ -682,11 +733,61 @@ async function missingBundlePolicies(hubId: string, signer: string, state: HubCh
     assertShippedBundle(bundle, def.permissions, catalogVersion)
     const beyond = own === undefined ? def.permissions : own.all ? [] : def.permissions.filter(p => !own.permissions.includes(p))
     if (beyond.length > 0) throw new Error(`Bundle ${bundle} would grant permissions this device does not hold: ${beyond.join(', ')}`)
-    return { type: 'bundlePolicy', bundle, permissions: def.permissions } satisfies LinkIntent
+    return { type: 'bundlePolicy', bundle, permissions: def.permissions }
   })
 }
 
-/** Finish an interrupted founding: define the founder's genesis bundles ({@link unfinishedFoundingBundles}). */
+type BundlePolicyIntent = Extract<LinkIntent, { type: 'bundlePolicy' }>
+
+/** What finishing an interrupted founding signs, exactly as the founder is shown it. */
+export interface FoundingPlan {
+  hubId: string
+  bundles: { bundle: string; permissions: string[] }[]
+}
+
+/**
+ * The founder bundles an interrupted founding still has to define, with the
+ * permissions each would declare, for the FOUNDER to look at; `null` when there
+ * are none, or `signer` is not the founder. Signed only on their
+ * {@link confirmFounding}. Refused when the sets together lack role
+ * management: defining them ends bootstrap, and would leave the hub with a
+ * founder who can no longer manage it.
+ */
+export async function reviewUnfinishedFounding(state: HubChainState, signer: string): Promise<FoundingPlan | null> {
+  const unfinished = state.founder === signer ? unfinishedFoundingBundles(state) : []
+  if (unfinished.length === 0) return null
+  const policies = await bundlePoliciesFor(state.hub, signer, state, unfinished)
+  if (!policies.some(p => p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))) {
+    throw new Error(`The server's permissions for the founder role of hub ${state.hub} would leave its founder unable to manage it`)
+  }
+  return { hubId: state.hub, bundles: policies.map(p => ({ bundle: p.bundle, permissions: [...p.permissions].sort() })) }
+}
+
+/**
+ * The founder's deliberate completion of an interrupted founding: sign exactly
+ * the bundles they were shown (`seen`). Re-reviewed on every head the links
+ * are signed on; a set that differs is {@link HubFoundingChangedError}.
+ */
+export function confirmFounding(hubId: string, signer: string, seen: FoundingPlan): Promise<HubChainVerified> {
+  return appendIntents(hubId, signer, async v => {
+    const now = await reviewUnfinishedFounding(v.state, signer)
+    if (!now) return []
+    const shown = (b: FoundingPlan['bundles'][number]) => sameIds(seen.bundles.find(s => s.bundle === b.bundle)?.permissions, b.permissions)
+    if (seen.hubId !== hubId || !now.bundles.every(shown)) throw new HubFoundingChangedError(hubId)
+    return now.bundles.map(b => ({ type: 'bundlePolicy', ...b }) satisfies LinkIntent)
+  })
+}
+
+/** Whether two sorted id lists are the same list. */
+function sameIds(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  return a !== undefined && a.length === b.length && a.every((p, i) => p === b[i])
+}
+
+/**
+ * Finish an interrupted founding unattended: define the founder's genesis
+ * bundles ({@link unfinishedFoundingBundles}) when all are shipped roles; a
+ * custom one is {@link HubFoundingNeedsReviewError}, with nothing signed.
+ */
 export function completeUnfinishedFounding(hubId: string, signer: string): Promise<HubChainVerified> {
   return appendIntents(hubId, signer, v => missingBundlePolicies(hubId, signer, v.state, []))
 }
@@ -725,8 +826,17 @@ export interface CatalogBundleStep {
   bundle: string
   /** The bundle's whole set under the version being adopted, sorted. */
   permissions: string[]
-  /** What re-signing adds to the set already signed, sorted (empty: only the version moves). */
+  /** What re-signing adds to the set already signed, sorted. */
   added: string[]
+  /** What re-signing takes out of the set already signed, sorted. */
+  removed: string[]
+  /**
+   * Whether the change is catalogue growth and nothing else: nothing removed,
+   * and only ids introduced after the version the bundle was signed under
+   * added. False for a shipped role whose definition itself changed since: an
+   * admin decides that, never an unattended run.
+   */
+  growth: boolean
   /**
    * Whether this client ships the role and computed `permissions` itself from
    * its own definition. A custom bundle's set is the server's: only an admin
@@ -753,22 +863,22 @@ export interface CatalogUpgradePlan {
    * asks the server for them, for an admin to look at.
    */
   custom: string[]
+  /**
+   * Custom bundles the upgrade does NOT re-sign, shown to the admin as such:
+   * what the server names for them is a role edit rather than growth, or it no
+   * longer offers the role. Each keeps the set and the version it was signed
+   * under.
+   */
+  left: string[]
 }
 
-/**
- * The re-sign of `defined` (signed under `from`) to `permissions`, or `null`
- * when that is not catalogue growth: a re-signed bundle keeps every permission
- * it had and gains only ids introduced after the version IT was signed under.
- * Anything else is a role edit, and the bundle is left as it is, still
- * bounded to its own version.
- */
-function growthStep(defined: { bundle: string; permissions: readonly string[] }, from: number, permissions: readonly string[], shipped: boolean): CatalogBundleStep | null {
+/** The re-sign of `defined` (signed under `from`) to `permissions`: exactly what it changes. */
+function resignStep(defined: { bundle: string; permissions: readonly string[] }, from: number, permissions: readonly string[], shipped: boolean): CatalogBundleStep {
   const next = [...new Set(permissions)].sort()
-  const before = new Set(defined.permissions)
-  const added = next.filter(p => !before.has(p))
-  if (!defined.permissions.every(p => next.includes(p))) return null
-  if (!added.every(p => permissionIntroducedIn(p) > from)) return null
-  return { bundle: defined.bundle, permissions: next, added, shipped }
+  const added = next.filter(p => !defined.permissions.includes(p))
+  const removed = defined.permissions.filter(p => !next.includes(p)).sort()
+  const growth = removed.length === 0 && added.every(p => permissionIntroducedIn(p) > from)
+  return { bundle: defined.bundle, permissions: next, added, removed, growth, shipped }
 }
 
 /** A plan with nothing left to sign is no plan. */
@@ -782,7 +892,10 @@ function nonEmpty(plan: CatalogUpgradePlan): CatalogUpgradePlan | null {
  * default bundle still behind is re-signed to the set this client's own role
  * definition has at that version; each custom bundle still behind is only
  * NAMED in `custom`, because its new set would have to come from the server.
- * `null` when nothing is left to sign.
+ * EVERY bundle still behind is in one of the two: a shipped role whose
+ * definition changed beyond growth is a step with `growth: false`, never
+ * dropped, so the upgrade cannot look finished without it. `null` when nothing
+ * is left to sign.
  *
  * This is what an unattended run may draw on, and all it may draw on: it never
  * signs content a server chose (`admin-jobs.ts`, `adoptCatalog`).
@@ -804,10 +917,9 @@ export function shippedCatalogPlan(state: HubChainState, signer: string): Catalo
       custom.push(defined.bundle)
       continue
     }
-    const step = growthStep(defined, from, expandPermissions(shipped.permissions, CATALOG_VERSION), true)
-    if (step) bundles.push(step)
+    bundles.push(resignStep(defined, from, expandPermissions(shipped.permissions, CATALOG_VERSION), true))
   }
-  return nonEmpty({ hubId: state.hub, version: CATALOG_VERSION, adopt: catalogVersionOf(state) < CATALOG_VERSION, bundles, custom })
+  return nonEmpty({ hubId: state.hub, version: CATALOG_VERSION, adopt: catalogVersionOf(state) < CATALOG_VERSION, bundles, custom, left: [] })
 }
 
 /**
@@ -815,7 +927,7 @@ export function shippedCatalogPlan(state: HubChainState, signer: string): Catalo
  * with each custom bundle resolved from the server's expansion of the role at
  * the version being adopted — shown to the admin, signed only on their
  * {@link confirmCatalogUpgrade}. A custom bundle whose set there is not growth
- * is left as it is. `null` when nothing is left to sign.
+ * is left as it is, and named in `left`. `null` when nothing is left to sign.
  */
 export async function reviewCatalogUpgrade(state: HubChainState, signer: string): Promise<CatalogUpgradePlan | null> {
   const plan = shippedCatalogPlan(state, signer)
@@ -825,14 +937,14 @@ export async function reviewCatalogUpgrade(state: HubChainState, signer: string)
     throw new Error(`The server expanded this hub's bundles at catalogue ${catalogVersion}, not the ${CATALOG_VERSION} being adopted`)
   }
   const bundles = [...plan.bundles]
-  for (const id of plan.custom) {
-    const defined = state.bundles.find(b => b.bundle === id)
-    const def = served.find(b => b.bundle === id)
-    if (!defined || !def) continue
-    const step = growthStep(defined, catalogVersionOf(defined), def.permissions, false)
-    if (step) bundles.push(step)
+  const left: string[] = []
+  for (const defined of state.bundles.filter(b => plan.custom.includes(b.bundle))) {
+    const def = served.find(b => b.bundle === defined.bundle)
+    const step = def && resignStep(defined, catalogVersionOf(defined), def.permissions, false)
+    if (step?.growth) bundles.push(step)
+    else left.push(defined.bundle)
   }
-  return nonEmpty({ ...plan, bundles, custom: [] })
+  return nonEmpty({ ...plan, bundles, custom: [], left })
 }
 
 /**
@@ -847,8 +959,9 @@ export function catalogPlanIntents(state: HubChainState, signer: string, plan: C
   const own = chainPermissionsFor(state, signer)
   if (own === undefined) throw new HubCatalogUpgradeBlockedError(plan.hubId)
   const ownBundles = new Set(state.members.find(m => m.user === signer)?.bundles ?? [])
-  const ownAfter = new Set(own.all ? [] : own.permissions)
-  for (const step of plan.bundles) if (ownBundles.has(step.bundle)) for (const p of step.added) ownAfter.add(p)
+  const ownAfter = new Set(state.bundles
+    .filter(b => ownBundles.has(b.bundle))
+    .flatMap(b => plan.bundles.find(step => step.bundle === b.bundle)?.permissions ?? b.permissions))
   const resigned = plan.bundles.map(step => {
     // What re-signing grants is what it adds; the rest was signed already.
     const beyond = own.all ? [] : step.added.filter(p => !ownAfter.has(p))
@@ -876,9 +989,10 @@ export function confirmCatalogUpgrade(hubId: string, signer: string, seen: Catal
     if (!now) return []
     const sawStep = (step: CatalogBundleStep) => {
       const shown = seen.bundles.find(b => b.bundle === step.bundle)
-      return shown !== undefined && shown.permissions.length === step.permissions.length && shown.permissions.every((p, i) => p === step.permissions[i])
+      return shown !== undefined && sameIds(shown.permissions, step.permissions) && sameIds(shown.added, step.added) && sameIds(shown.removed, step.removed)
     }
-    if (seen.hubId !== hubId || now.version !== seen.version || (now.adopt && !seen.adopt) || !now.bundles.every(sawStep)) {
+    const sawLeft = now.left.every(b => seen.left.includes(b))
+    if (seen.hubId !== hubId || now.version !== seen.version || (now.adopt && !seen.adopt) || !now.bundles.every(sawStep) || !sawLeft) {
       throw new HubCatalogUpgradeChangedError(hubId)
     }
     return catalogPlanIntents(v.state, signer, now)

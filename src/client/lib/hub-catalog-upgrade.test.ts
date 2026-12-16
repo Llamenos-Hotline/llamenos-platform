@@ -121,7 +121,7 @@ vi.mock('./platform', async importOriginal => ({
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
 const { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, catalogVersionOf, expandPermissions, isInstanceLevel, permissionGranted, permissionIntroducedIn, resolveHubPermissions } = await import('@shared/permissions')
-const { HubCatalogUpgradeBlockedError, HubCatalogUpgradeChangedError, HubChainWriteIncompleteError, catalogPlanIntents, confirmCatalogUpgrade, ensureBundlesDefined, managesRoles, reviewCatalogUpgrade, shippedCatalogPlan } = await import('./hub-chain')
+const { HubCatalogUpgradeBlockedError, HubCatalogUpgradeChangedError, HubChainWriteIncompleteError, HubFoundingChangedError, HubFoundingNeedsReviewError, catalogPlanIntents, completeUnfinishedFounding, confirmCatalogUpgrade, confirmFounding, ensureBundlesDefined, managesRoles, reviewCatalogUpgrade, reviewUnfinishedFounding, setMemberBundles, shippedCatalogPlan } = await import('./hub-chain')
 const { HubCatalogUpgradeNeedsAdminError, adoptCatalog, catalogUpgradeAwaitsAdmin, completeFounding, runAdminJobs, unattendedCatalogIntents } = await import('./admin-jobs')
 const { holdsInHub } = await import('../../../apps/worker/lib/hub-admin')
 const { chainDerivedHubRoles } = await import('../../../apps/worker/services/hub-chain')
@@ -387,8 +387,115 @@ describe('an interrupted founding is resumed (§5.6)', () => {
     expect(chain.landed.map(i => (i.type === 'bundlePolicy' ? i.bundle : i.type))).toEqual(['role-hub-admin', 'role-volunteer'])
     expect(managesRoles(chain.state, SIGNER)).toBe(true)
   })
+
+  /** The same, founded with a CUSTOM founder role, whose set only the server can name. */
+  const customFounding = (hub: string): HubChainState => ({
+    ...unfinishedFounding(hub),
+    members: [{ user: SIGNER, bundles: ['role-coordinator'], permissions: [] }],
+  })
+  const COORDINATOR = [ROLE_MANAGEMENT, 'notes:read-all', 'settings:manage'].sort()
+  const serveCoordinator = (permissions: string[]) => { chain.served = { bundles: [{ bundle: 'role-coordinator', permissions }, ...serverBundles(CATALOG_VERSION).bundles], catalogVersion: CATALOG_VERSION } }
+
+  it('a custom founder role is never defined unattended, nor on the side of another write: the server would choose what it grants', async () => {
+    const hub = newHub(customFounding)
+    serveCoordinator([...COORDINATOR, 'erasure:admin'])
+    expect(completeFounding.applies(chain.state, SIGNER)).toBe(false)
+    await runAdminJobs([hub], SIGNER)
+    // Run past `applies`, as a race between the check and the run would.
+    await expect(completeUnfinishedFounding(hub, SIGNER)).rejects.toBeInstanceOf(HubFoundingNeedsReviewError)
+    await expect(ensureBundlesDefined(hub, SIGNER, ['role-volunteer'])).rejects.toBeInstanceOf(HubFoundingNeedsReviewError)
+    await expect(setMemberBundles(hub, SIGNER, OTHER, ['role-volunteer'])).rejects.toBeInstanceOf(HubFoundingNeedsReviewError)
+    expect(chain.landed).toEqual([])
+    expect(chain.asked).toEqual([])
+    expect(chain.state.bootstrap).toBe(1)
+  })
+
+  it('the founder is shown the custom role\'s permissions, and confirming signs exactly those', async () => {
+    const hub = newHub(customFounding)
+    serveCoordinator(COORDINATOR)
+    const plan = await reviewUnfinishedFounding(chain.state, SIGNER)
+    expect(plan).toEqual({ hubId: hub, bundles: [{ bundle: 'role-coordinator', permissions: COORDINATOR }] })
+    if (!plan) throw new Error('nothing to review')
+    expect(await reviewUnfinishedFounding(chain.state, OTHER)).toBeNull()
+    // Between the look and the click, the server widens it.
+    serveCoordinator([...COORDINATOR, 'erasure:admin'])
+    await expect(confirmFounding(hub, SIGNER, plan)).rejects.toBeInstanceOf(HubFoundingChangedError)
+    expect(chain.landed).toEqual([])
+    serveCoordinator(COORDINATOR)
+    await confirmFounding(hub, SIGNER, plan)
+    expect(chain.landed).toEqual([{ type: 'bundlePolicy', bundle: 'role-coordinator', permissions: COORDINATOR }])
+    expect(managesRoles(chain.state, SIGNER)).toBe(true)
+    expect(await reviewUnfinishedFounding(chain.state, SIGNER)).toBeNull()
+  })
+
+  it('a founder role the server strips of role management is refused: ending bootstrap with it would strip the founder', async () => {
+    newHub(customFounding)
+    serveCoordinator(['notes:read-all', 'settings:manage'])
+    await expect(reviewUnfinishedFounding(chain.state, SIGNER)).rejects.toThrow('unable to manage it')
+  })
 })
 
+describe('a shipped role whose own definition changed is never dropped from the upgrade (#3651 review)', () => {
+  // A version-1 hub whose admin bundle was signed when the role still carried
+  // `retired`, and lacked `gained` — an old id this release adds to it.
+  const RETIRED = 'system:view-platform'
+  const GAINED = 'calls:answer'
+  function changedRoleHub(hub: string): HubChainState {
+    const st = preGrowthHub(hub)
+    const admin = st.bundles[0]
+    admin.permissions = [...admin.permissions.filter(p => p !== GAINED), RETIRED].sort()
+    for (const m of st.members) m.permissions = permissionsOf(st, m.user)
+    return st
+  }
+
+  it('the fixture is a change beyond growth', () => {
+    expect(rolePerms('role-hub-admin', 2)).not.toContain(RETIRED)
+    expect(rolePerms('role-hub-admin', 1)).toContain(GAINED)
+  })
+
+  it('an unattended run signs nothing, the catalog link included, even when nothing else is behind', async () => {
+    const hub = newHub(changedRoleHub)
+    // Every other bundle is one the job may re-sign; then, none is left at all.
+    for (const bundles of [chain.state.bundles, [chain.state.bundles[0]]]) {
+      chain.state.bundles = bundles
+      expect(unattendedCatalogIntents(chain.state, SIGNER)).toBeNull()
+      expect(adoptCatalog.applies(chain.state, SIGNER)).toBe(false)
+      await runAdminJobs([hub], SIGNER)
+      expect(chain.landed).toEqual([])
+      expect(catalogVersionOf(chain.state)).toBe(1)
+      expect(catalogUpgradeAwaitsAdmin(chain.state, SIGNER)).toBe(true)
+    }
+  })
+
+  it('a changed role the job could otherwise grant waits for an admin too', async () => {
+    const hub = newHub()
+    const volunteer = bundleOf('role-volunteer')
+    volunteer.permissions = volunteer.permissions.slice(1)
+    // The admin bundle is current, so only the changed volunteer bundle is behind.
+    chain.state.catalogVersion = 2
+    chain.state.bundles[0] = { ...bundleOf('role-hub-admin'), permissions: rolePerms('role-hub-admin', 2), catalogVersion: 2 }
+    for (const m of chain.state.members) m.permissions = permissionsOf(chain.state, m.user)
+    expect(unattendedCatalogIntents(chain.state, SIGNER)).toBeNull()
+    await runAdminJobs([hub], SIGNER)
+    expect(chain.landed).toEqual([])
+    expect(catalogUpgradeAwaitsAdmin(chain.state, SIGNER)).toBe(true)
+  })
+
+  it('the admin is shown what it adds and removes, and confirming brings the bundle to the shipped role', async () => {
+    const hub = newHub(changedRoleHub)
+    const plan = await reviewCatalogUpgrade(chain.state, SIGNER)
+    expect(plan?.bundles[0]).toEqual({
+      bundle: 'role-hub-admin', permissions: rolePerms('role-hub-admin', 2),
+      added: [GAINED, ...GROWN].sort(), removed: [RETIRED], growth: false, shipped: true,
+    })
+    if (!plan) throw new Error('nothing to review')
+    await confirmCatalogUpgrade(hub, SIGNER, plan)
+    expect(bundlesBehind()).toEqual([])
+    // The server resolves the admin again, in every reader set the new version has.
+    expect(holdsInHub(signerOnTheServer(), hub, READER_PURPOSE_PERMISSIONS['shift-overrides'], catalog)).toBe(true)
+    expect(catalogUpgradeAwaitsAdmin(chain.state, SIGNER)).toBe(false)
+  })
+})
 
 describe('what a catalogue upgrade signs, and who decides (#3648)', () => {
   const ADMIN = ['hubs:manage-members', 'notes:read-all', 'settings:manage']
@@ -482,10 +589,11 @@ describe('what a catalogue upgrade signs, and who decides (#3648)', () => {
       version: CATALOG_VERSION,
       adopt: true,
       bundles: [
-        { bundle: 'role-hub-admin', permissions: rolePerms('role-hub-admin', 2), added: [...GROWN].sort(), shipped: true },
-        { bundle: 'role-volunteer', permissions: rolePerms('role-volunteer', 2), added: [], shipped: true },
+        { bundle: 'role-hub-admin', permissions: rolePerms('role-hub-admin', 2), added: [...GROWN].sort(), removed: [], growth: true, shipped: true },
+        { bundle: 'role-volunteer', permissions: rolePerms('role-volunteer', 2), added: [], removed: [], growth: true, shipped: true },
       ],
       custom: ['role-lead'],
+      left: [],
     })
     expect(chain.asked).toEqual([])
   })
@@ -500,8 +608,8 @@ describe('what a catalogue upgrade signs, and who decides (#3648)', () => {
     // The custom sets are expanded at the version being adopted, not the chain's.
     expect(chain.asked).toEqual([2])
     expect(plan?.bundles).toEqual([
-      { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID].sort(), added: [], shipped: false },
-      { bundle: 'role-lead', permissions: ['calls:answer', NEW_ID], added: [NEW_ID], shipped: false },
+      { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID].sort(), added: [], removed: [], growth: true, shipped: false },
+      { bundle: 'role-lead', permissions: ['calls:answer', NEW_ID], added: [NEW_ID], removed: [], growth: true, shipped: false },
     ])
     if (!plan) throw new Error('nothing to review')
     await confirmCatalogUpgrade(st.hub, SIGNER, plan)
@@ -548,7 +656,7 @@ describe('what a catalogue upgrade signs, and who decides (#3648)', () => {
     expect(catalogPlanIntents(st, SIGNER, plan)).toContainEqual({ type: 'bundlePolicy', bundle: 'role-lead', permissions: ['calls:answer'] })
   })
 
-  it('leaves a bundle as it is when the server names anything but growth for it', async () => {
+  it('leaves a custom bundle as it is when the server names anything but growth for it, and tells the admin so', async () => {
     const st = stateAt(undefined, [...ADMIN, NEW_ID].sort())
     serve([
       { bundle: 'role-lead-admin', permissions: [...ADMIN, NEW_ID] },
@@ -558,6 +666,10 @@ describe('what a catalogue upgrade signs, and who decides (#3648)', () => {
     const plan = await reviewCatalogUpgrade(st, SIGNER)
     if (!plan) throw new Error('nothing to review')
     expect(catalogPlanIntents(st, SIGNER, plan).map(i => (i.type === 'bundlePolicy' ? i.bundle : i.type))).toEqual(['catalogUpgrade', 'role-lead-admin'])
+    expect(plan.left).toEqual(['role-lead'])
+    // A bundle left out that the admin was not told about is not confirmed past them.
+    await expect(confirmCatalogUpgrade(st.hub, SIGNER, { ...plan, left: [] })).rejects.toBeInstanceOf(HubCatalogUpgradeChangedError)
+    expect(chain.landed).toEqual([])
   })
 
   it('refuses to re-sign a bundle with a new permission the signer will not itself hold', async () => {

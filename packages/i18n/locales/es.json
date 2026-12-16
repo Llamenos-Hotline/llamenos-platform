@@ -4915,9 +4915,16 @@
       "description": "La app conoce permisos que los roles de este hub aún no tienen firmados. Actualizar vuelve a firmar estos roles con lo indicado; no se añade nada hasta que confirmes.",
       "adds": "Añade: {{permissions}}",
       "addsNothing": "No añade nada; solo cambia la versión del catálogo",
+      "removes": "Quita: {{permissions}}",
+      "left": "Sin actualizar: {{roles}}. Estos roles conservan sus permisos actuales.",
       "confirm": "Actualizar",
       "done": "Roles actualizados",
       "failed": "No se pudo completar la actualización. Revísala de nuevo e inténtalo otra vez."
+    },
+    "foundingReview": {
+      "title": "Terminar de crear este hub",
+      "description": "La creación de este hub se interrumpió y tu rol de fundador es personalizado. Comprueba los permisos que tendrá; no se firma nada hasta que lo apruebes.",
+      "permissions": "Permisos: {{permissions}}"
     }
   },
   "_same_as_en": [

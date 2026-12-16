@@ -15,9 +15,11 @@ const RECHECK_MS = 30_000
 
 /**
  * A catalogue upgrade the admin job will not sign on its own (#3648): one that
- * re-signs a custom role (whose new permissions only the server can name) or a
- * role conferring role management or a reader purpose. Each role is listed
- * with exactly the permissions re-signing adds; "Upgrade" signs that upgrade —
+ * re-signs a custom role (whose new permissions only the server can name), a
+ * role conferring role management or a reader purpose, or a shipped role whose
+ * own definition changed. Each role is listed
+ * with exactly the permissions re-signing adds and removes, and the roles the
+ * upgrade leaves at their current permissions are named; "Upgrade" signs that upgrade —
  * and nothing else: if what is left to sign changed since it was shown, it is
  * refused (`confirmCatalogUpgrade`).
  *
@@ -88,14 +90,27 @@ export function CatalogUpgradeReview() {
           {plan.bundles.map(step => (
             <div key={step.bundle} data-testid="catalog-upgrade-bundle" data-bundle={step.bundle} className="space-y-0.5 px-4 py-3 text-sm">
               <p className="font-medium">{roleName(step.bundle)}</p>
-              <p className="text-muted-foreground" data-testid="catalog-upgrade-added">
-                {step.added.length > 0
-                  ? t('hubChain.catalogUpgrade.adds', { permissions: step.added.join(', ') })
-                  : t('hubChain.catalogUpgrade.addsNothing')}
-              </p>
+              {step.added.length > 0 && (
+                <p className="text-muted-foreground" data-testid="catalog-upgrade-added">
+                  {t('hubChain.catalogUpgrade.adds', { permissions: step.added.join(', ') })}
+                </p>
+              )}
+              {step.removed.length > 0 && (
+                <p className="text-muted-foreground" data-testid="catalog-upgrade-removed">
+                  {t('hubChain.catalogUpgrade.removes', { permissions: step.removed.join(', ') })}
+                </p>
+              )}
+              {step.added.length === 0 && step.removed.length === 0 && (
+                <p className="text-muted-foreground">{t('hubChain.catalogUpgrade.addsNothing')}</p>
+              )}
             </div>
           ))}
         </div>
+        {plan.left.length > 0 && (
+          <p className="text-sm text-muted-foreground" data-testid="catalog-upgrade-left">
+            {t('hubChain.catalogUpgrade.left', { roles: plan.left.map(roleName).join(', ') })}
+          </p>
+        )}
         <Button size="sm" data-testid="catalog-upgrade-confirm" disabled={busy} onClick={() => void confirm(plan)}>
           {t('hubChain.catalogUpgrade.confirm')}
         </Button>

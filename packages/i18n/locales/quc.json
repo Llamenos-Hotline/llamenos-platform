@@ -4913,9 +4913,16 @@
       "description": "Ri aplikasyon wakamik retaʼm taqanik ri majaʼ kesiʼj chke ri rajawaxik re we hub riʼ. Ri ukʼexik kuxibʼ chi jumul ri rajawaxik rukʼ ri kʼo pa ri cholajil; majun kakʼam bʼik kʼa ta kakojo.",
       "adds": "Kutzʼaqatisaj: {{permissions}}",
       "addsNothing": "Majun kutzʼaqatisaj; xa ri ujastaq ri cholajil kakʼexik",
+      "removes": "Karesaj: {{permissions}}",
+      "left": "Man xkʼex taj: {{roles}}. We patan riʼ kakʼojiʼ na ri ketaqanik ri kʼo chke kamik.",
       "confirm": "Kʼexa",
       "done": "Xkʼex ri rajawaxik",
       "failed": "Man xtzʼaqat ta ri ukʼexik. Chawilaʼ chi jumul xuqujeʼ chatij chi jumul."
+    },
+    "foundingReview": {
+      "title": "Chakʼisa ubʼanik we hub riʼ",
+      "description": "Xqʼat ri ubʼanik we hub riʼ, xuqujeʼ ri apatan rech tikil jun patan bʼanom chawe. Chawilaʼ ri taqanik ri kukʼamo; majun kajuchʼix kʼa ta kaya bʼe chke.",
+      "permissions": "Taqanik: {{permissions}}"
     }
   },
   "_same_as_en": [

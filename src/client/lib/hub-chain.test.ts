@@ -474,8 +474,24 @@ describe('role writes are signed links built from intent (#3133)', () => {
     const err = await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(HubChainWriteIncompleteError)
     expect((err as InstanceType<typeof HubChainWriteIncompleteError>).remaining).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
-    // Bounded: it wrote three times, then stopped and said so.
-    expect(intents()).toHaveLength(3)
+    // The link it landed is never signed a second time: it stopped and said so.
+    expect(intents()).toHaveLength(1)
+  })
+
+  it('a grant another admin revokes right after it landed is not signed again', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], [], ['role-a', 'role-b'])
+    const crate = mocks.verify.getMockImplementation()!
+    // Once role-a's grant is on the chain, another device's revocation follows it.
+    mocks.verify.mockImplementation(() => {
+      const v = crate()
+      for (const m of v.state.members) if (m.user === MEMBER) m.bundles = m.bundles.filter((b: string) => b !== 'role-a')
+      return v
+    })
+    const err = await setMemberBundles(hub, SIGNER, MEMBER, ['role-a', 'role-b']).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(HubChainWriteIncompleteError)
+    expect((err as InstanceType<typeof HubChainWriteIncompleteError>).remaining).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-a' }])
+    expect(intents().filter(i => (i as { bundle: string }).bundle === 'role-a')).toHaveLength(1)
   })
 
   it('a chain_last_admin refusal (409) is not retried: re-signing the same intent cannot succeed', async () => {

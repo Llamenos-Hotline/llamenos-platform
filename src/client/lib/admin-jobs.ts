@@ -25,7 +25,7 @@ import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/sch
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, unfinishedFoundingBundles, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
+import { appendIntents, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -186,12 +186,18 @@ export async function approvePendingMember(hubId: string, signer: string, pubkey
  * device defines the bundles its genesis named. Until it does, the hub is in
  * bootstrap, and the first bundle policy of any other bundle would end
  * bootstrap with the founder holding nothing. Decided from the verified chain
- * ({@link unfinishedFoundingBundles}), so it resumes on any run, on any of the
+ * ({@link foundingIsShippedWork}), so it resumes on any run, on any of the
  * founder's devices.
+ *
+ * Only when every one of those bundles is a shipped default role, whose set is
+ * this client's own. A custom founder role's set is the server's to name, and
+ * during bootstrap nothing bounds it, so it waits for the founder to look
+ * (`components/founding-review.tsx`). That is decided again on every head the
+ * links are signed on (`completeUnfinishedFounding`).
  */
 export const completeFounding: AdminJob = {
   id: 'complete-founding',
-  applies: (state, signer) => state.founder === signer && unfinishedFoundingBundles(state).length > 0,
+  applies: (state, signer) => state.founder === signer && foundingIsShippedWork(state),
   async run(hubId, signer) {
     await completeUnfinishedFounding(hubId, signer)
   },
@@ -205,8 +211,9 @@ export const completeFounding: AdminJob = {
  * which every re-signed set is this client's own definition of a shipped
  * default role at the newest version this client ships. It signs only when the
  * WHOLE upgrade is that: a custom bundle still behind (whose new set only the
- * server can name), or any bundle {@link autoGrantable} refuses in the state it
- * would leave — one conferring role management or a reader purpose, or
+ * server can name), a shipped bundle whose re-sign is more than catalogue
+ * growth (this client's definition of the role changed), or any bundle
+ * {@link autoGrantable} refuses in the state it would leave — one conferring role management or a reader purpose, or
  * granting what this signer does not already hold — makes it `null`, and then
  * nothing is signed, the `catalog` link included: the chain does not move
  * ahead of bundles an admin has not re-signed. Such an upgrade waits for
@@ -227,7 +234,7 @@ export function unattendedCatalogIntents(state: HubChainState, signer: string): 
     ...state,
     bundles: state.bundles.map(b => (b.bundle === step.bundle ? { ...b, permissions: step.permissions } : b)),
   })
-  if (!plan.bundles.every(step => step.shipped && autoGrantable(resigned(step), signer, step.bundle))) return null
+  if (!plan.bundles.every(step => step.shipped && step.growth && autoGrantable(resigned(step), signer, step.bundle))) return null
   return catalogPlanIntents(state, signer, plan)
 }
 

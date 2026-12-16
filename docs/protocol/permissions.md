@@ -340,6 +340,9 @@ used to break when the catalogue grew:
   - every re-signed bundle is a **shipped default role**, and its new set is the client's **own**
     definition of that role at the shipped version (`shippedCatalogPlan`). The server is not asked
     for it;
+  - every re-sign is **growth and nothing else**: nothing removed, and only ids introduced after the
+    version that bundle was signed under added. A shipped role whose own definition changed is still
+    part of the upgrade, never dropped from it, and makes it an admin's to confirm;
   - every re-signed bundle passes the same `autoGrantable` rule that signs pending members in. That
     rule is called directly, not re-implemented. It refuses a bundle that confers role management
     or any reader-purpose permission, or that grants anything the signing device does not already
@@ -349,7 +352,8 @@ used to break when the catalogue grew:
   chain never moves ahead of bundles no admin has re-signed. A **custom** role's new set can only
   come from the server, so it never qualifies. Neither does the hub admin role, which confers role
   management. Such an upgrade is shown to an admin instead (`CatalogUpgradeReview` on the users
-  page, `reviewCatalogUpgrade`): each role, with exactly the ids re-signing adds. Confirming signs
+  page, `reviewCatalogUpgrade`): each role, with exactly the ids re-signing adds and removes, and
+  the custom roles it leaves as they are. Confirming signs
   that plan and nothing else (`confirmCatalogUpgrade`). If what is left to sign changed since it was
   shown, the confirmation is refused (`HubCatalogUpgradeChangedError`).
 - **An interrupted upgrade is resumed, and is never reported done before it is.** The `catalog`
@@ -361,21 +365,37 @@ used to break when the catalogue grew:
   confirmation, or the next run of `adopt-catalog` when only unattended work is left, finishes it
   on **any** admin device. Each bundle is judged against the version
   **it** was signed under. A bundle that gained nothing is re-signed too, so a finished upgrade
-  leaves no bundle behind. A bundle the server names more than growth for is left bounded to its own
-  version, because that is a role edit and not catalogue growth. Every chain write
+  leaves no bundle behind. A **custom** bundle the server names more than growth for is left bounded
+  to its own version, because that is a role edit and not catalogue growth; the admin is told which
+  (`CatalogUpgradePlan.left`). Every chain write
   (`appendIntents`) succeeds only once the re-verified chain leaves nothing to sign. Otherwise it
   fails with `HubChainWriteIncompleteError`. A lost head race is re-decided from the new head, never
-  read as success.
+  read as success. A link the write already landed is never signed again: if it is wanted once more,
+  another device undid it since, and that too is `HubChainWriteIncompleteError`.
+- **An interrupted founding follows the same rule.** A founding that stopped after its genesis leaves
+  the founder's bundles undefined. The job `complete-founding` defines them unattended only when all
+  of them are shipped default roles. A custom founder role's set can only come from the server, and a
+  bootstrap founder holds everything, so nothing would bound it. The founder is shown it instead
+  (`FoundingReview`, `confirmFounding`), and until they confirm, no other write defines it on the
+  side (`HubFoundingNeedsReviewError`). A set without role management is refused, because defining it
+  would end bootstrap with a founder who cannot manage the hub.
 - The escrow-key route asks what the chain asks: under the hub chain's version, a reader purpose or
   permission a later version introduced is no requirement yet (`hubEscrowManagePermissions`).
 - **No code tests a resolved hub authority for a literal `domain:*`.** Once a later version adds
   under a domain, a role bounded to an older version holds that domain's ids, not the wildcard. Every
   question asked in wildcard form goes through the same function the authority was resolved with.
-  That covers the entity-type bypass (`cases:*`), the grant ceiling for a role's permissions, and
-  the hub-owned role ceiling. Each asks `boundedShortfall`, which applies `boundToCatalog` to the
-  requirement's wildcards at the hub chain's version. An id the requirement names explicitly is
-  never dropped, even if the version predates it. A wildcard survives in `boundToCatalog` where
-  nothing later was added under it, because some guards name ids the catalogue does not list.
+  That covers the entity-type bypass (`cases:*`), the hub-owned role ceiling, and the grant ceiling
+  (`checkRoleGrantIn`: role edits, hub membership and creating an invite). Each asks
+  `boundedShortfall`, which applies `boundToCatalog` to the requirement's wildcards at the hub
+  chain's version. An id the requirement names explicitly is never dropped, even if the version
+  predates it. Nor is a wildcard over a domain the version has nothing of: it expands to no ids, and
+  an empty requirement would be met by a caller who holds nothing. The grant ceiling alone waives
+  such an entry, and only when the caller's own role definition names it too (`grantShortfall`): it
+  confers nothing in that hub until the upgrade is signed, and otherwise a new domain would stop a
+  hub's admins granting their own role. A wildcard survives in `boundToCatalog` where nothing later
+  was added under it, because some guards name ids the catalogue does not list.
+- What the server tells a client about the **account** (`/auth/me`, the member directory) is bounded
+  per hub too (`resolveAccountPermissions`), so it never names an id every hub guard would refuse.
 
 **Why this design, and not the alternative.** The other candidate kept wildcard *patterns* in the
 bundles and expanded them at check time against a catalogue version the chain pins. Several things

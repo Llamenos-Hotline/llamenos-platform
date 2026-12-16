@@ -4915,9 +4915,16 @@
       "description": "Die App kennt jetzt Berechtigungen, für die die Rollen dieses Hubs noch nicht signiert sind. Das Upgrade signiert diese Rollen mit dem Aufgeführten neu; nichts wird hinzugefügt, bevor du bestätigst.",
       "adds": "Fügt hinzu: {{permissions}}",
       "addsNothing": "Fügt nichts hinzu; nur die Katalogversion ändert sich",
+      "removes": "Entfernt: {{permissions}}",
+      "left": "Nicht aktualisiert: {{roles}}. Diese Rollen behalten ihre bisherigen Berechtigungen.",
       "confirm": "Aktualisieren",
       "done": "Rollen aktualisiert",
       "failed": "Das Upgrade konnte nicht abgeschlossen werden. Prüfe es erneut und versuche es noch einmal."
+    },
+    "foundingReview": {
+      "title": "Erstellung dieses Hubs abschließen",
+      "description": "Die Erstellung dieses Hubs wurde unterbrochen, und deine Gründerrolle ist eine benutzerdefinierte Rolle. Prüfe, welche Berechtigungen sie erhält; nichts wird signiert, bevor du zustimmst.",
+      "permissions": "Berechtigungen: {{permissions}}"
     }
   },
   "_same_as_en": [

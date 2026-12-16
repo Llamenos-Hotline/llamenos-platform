@@ -4915,9 +4915,16 @@
       "description": "O app agora conhece permissões para as quais as funções deste hub ainda não foram assinadas. Atualizar assina novamente essas funções com o que está listado; nada é adicionado até você confirmar.",
       "adds": "Adiciona: {{permissions}}",
       "addsNothing": "Não adiciona nada; só muda a versão do catálogo",
+      "removes": "Remove: {{permissions}}",
+      "left": "Não atualizadas: {{roles}}. Estas funções mantêm as permissões atuais.",
       "confirm": "Atualizar",
       "done": "Funções atualizadas",
       "failed": "Não foi possível concluir a atualização. Revise-a novamente e tente de novo."
+    },
+    "foundingReview": {
+      "title": "Concluir a criação deste hub",
+      "description": "A criação deste hub foi interrompida e a sua função de fundador é personalizada. Confira as permissões que ela terá; nada é assinado até você aprovar.",
+      "permissions": "Permissões: {{permissions}}"
     }
   },
   "_same_as_en": [
