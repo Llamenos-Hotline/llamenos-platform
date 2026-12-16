@@ -428,6 +428,20 @@ describe('an interrupted founding is resumed (§5.6)', () => {
     expect(await reviewUnfinishedFounding(chain.state, SIGNER)).toBeNull()
   })
 
+  it('with two founder roles, the one that manages roles is signed first, and a race after it is not read as done', async () => {
+    const hub = newHub(h => ({ ...customFounding(h), members: [{ user: SIGNER, bundles: ['role-archivist', 'role-coordinator'], permissions: [] }] }))
+    const ARCHIVIST = ['notes:read-all']
+    chain.served = { bundles: [{ bundle: 'role-archivist', permissions: ARCHIVIST }, { bundle: 'role-coordinator', permissions: COORDINATOR }, ...serverBundles(CATALOG_VERSION).bundles], catalogVersion: CATALOG_VERSION }
+    const plan = await reviewUnfinishedFounding(chain.state, SIGNER)
+    expect(plan?.bundles.map(b => b.bundle)).toEqual(['role-coordinator', 'role-archivist'])
+    if (!plan) throw new Error('nothing to review')
+    // The first policy lands and ends bootstrap; the second loses the head race.
+    chain.appends = [null, anotherDevicesLink]
+    await confirmFounding(hub, SIGNER, plan)
+    expect(chain.state.bundles.map(b => b.bundle).sort()).toEqual(['role-archivist', 'role-coordinator'])
+    expect(managesRoles(chain.state, SIGNER)).toBe(true)
+  })
+
   it('a founder role the server strips of role management is refused: ending bootstrap with it would strip the founder', async () => {
     newHub(customFounding)
     serveCoordinator(['notes:read-all', 'settings:manage'])

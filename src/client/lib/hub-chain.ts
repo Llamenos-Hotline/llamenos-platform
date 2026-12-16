@@ -751,30 +751,36 @@ export interface FoundingPlan {
  * are none, or `signer` is not the founder. Signed only on their
  * {@link confirmFounding}. Refused when the sets together lack role
  * management: defining them ends bootstrap, and would leave the hub with a
- * founder who can no longer manage it.
+ * founder who can no longer manage it. For the same reason the bundle conferring
+ * it comes first: the first policy signed ends bootstrap.
  */
 export async function reviewUnfinishedFounding(state: HubChainState, signer: string): Promise<FoundingPlan | null> {
   const unfinished = state.founder === signer ? unfinishedFoundingBundles(state) : []
   if (unfinished.length === 0) return null
   const policies = await bundlePoliciesFor(state.hub, signer, state, unfinished)
-  if (!policies.some(p => p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))) {
+  const managing = policies.filter(p => p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))
+  if (managing.length === 0) {
     throw new Error(`The server's permissions for the founder role of hub ${state.hub} would leave its founder unable to manage it`)
   }
-  return { hubId: state.hub, bundles: policies.map(p => ({ bundle: p.bundle, permissions: [...p.permissions].sort() })) }
+  return { hubId: state.hub, bundles: [...managing, ...policies.filter(p => !managing.includes(p))].map(p => ({ bundle: p.bundle, permissions: [...p.permissions].sort() })) }
 }
 
 /**
  * The founder's deliberate completion of an interrupted founding: sign exactly
  * the bundles they were shown (`seen`). Re-reviewed on every head the links
- * are signed on; a set that differs is {@link HubFoundingChangedError}.
+ * are signed on; a set that differs is {@link HubFoundingChangedError}. Done
+ * only when every bundle they were shown is defined: the first policy ends
+ * bootstrap, so a chain out of bootstrap may still lack the others.
  */
 export function confirmFounding(hubId: string, signer: string, seen: FoundingPlan): Promise<HubChainVerified> {
   return appendIntents(hubId, signer, async v => {
-    const now = await reviewUnfinishedFounding(v.state, signer)
-    if (!now) return []
+    const seenIds = seen.bundles.map(b => b.bundle)
+    const now = v.state.bootstrap === 1
+      ? (await reviewUnfinishedFounding(v.state, signer))?.bundles ?? []
+      : (await bundlePoliciesFor(hubId, signer, v.state, seenIds)).map(p => ({ bundle: p.bundle, permissions: [...p.permissions].sort() }))
     const shown = (b: FoundingPlan['bundles'][number]) => sameIds(seen.bundles.find(s => s.bundle === b.bundle)?.permissions, b.permissions)
-    if (seen.hubId !== hubId || !now.bundles.every(shown)) throw new HubFoundingChangedError(hubId)
-    return now.bundles.map(b => ({ type: 'bundlePolicy', ...b }) satisfies LinkIntent)
+    if (seen.hubId !== hubId || !now.every(shown)) throw new HubFoundingChangedError(hubId)
+    return now.map(b => ({ type: 'bundlePolicy', ...b }) satisfies LinkIntent)
   })
 }
 
