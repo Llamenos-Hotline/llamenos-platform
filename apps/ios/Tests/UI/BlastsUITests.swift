@@ -157,9 +157,15 @@ final class BlastsUITests: BaseUITest {
         }
         then("the date picker and Confirm Schedule appear, and tapping again hides them") {
             XCTAssertTrue(find("blast-schedule-picker").waitForExistence(timeout: 5), "The schedule date picker should appear")
-            XCTAssertTrue(find("blast-confirm-schedule").exists, "Confirm schedule button should appear")
+            // The picker pushes the actions below the fold, and a Form only renders the rows
+            // near its viewport, so the button exists once it is scrolled to (iOS 27 renders
+            // fewer rows ahead of the viewport than 26 did).
+            XCTAssertTrue(
+                scrollToVisible("blast-confirm-schedule").isHittable,
+                "Confirm schedule button should appear"
+            )
 
-            find("blast-schedule-button").tap()
+            tapWhenSettled(find("blast-schedule-button"))
             XCTAssertTrue(
                 find("blast-schedule-picker").waitForNonExistence(timeout: 5),
                 "Hide Schedule should remove the date picker"
