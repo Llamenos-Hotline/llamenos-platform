@@ -557,8 +557,25 @@ class BaseUITest: XCTestCase {
     /// thing between swipes is the swipe: `swipeUp()` returns once the app is idle again, so the
     /// element is read from a settled screen and a miss is a miss, not a reason to wait a second
     /// (a fixed second after each swipe was a guess at how long rendering takes).
-    func scroll(to element: XCUIElement, maxSwipes: Int, hittable: Bool) -> Bool {
-        let reached = { element.exists && (!hittable || element.isHittable) }
+    ///
+    /// `swipeUp()` is a flick, and a flick keeps the content moving after it returns: on a
+    /// 22-row `Form` it flung ~3.7 s, straight past the row being looked for (merge group
+    /// 49734314832, shard 1, `testIvrSaveStoresTheEnabledLanguages`, twice). `reached` was
+    /// true in the middle of that fling, the tap landed on where the row had been, and the
+    /// row — by then scrolled far out of the rendered window — no longer existed to be read
+    /// back. The app is not idle during a fling and the swipe returns anyway, so neither the
+    /// swipe nor an element snapshot says the content has stopped. A caller that is going to
+    /// ACT on the element passes `precise: true`: each step is then a drag that holds still
+    /// before the finger lifts, so the content stops where it was put, one screen at most
+    /// per step, and `reached` is judged on content that is not moving.
+    func scroll(to element: XCUIElement, maxSwipes: Int, hittable: Bool, precise: Bool = false) -> Bool {
+        let tabBar = app.tabBars.firstMatch
+        let reached: () -> Bool = {
+            guard element.exists, !hittable || element.isHittable else { return false }
+            // A floating tab bar is drawn over the list, so a row under it is "hittable"
+            // to the accessibility hierarchy while a tap there reaches the tab bar.
+            return !precise || !tabBar.exists || element.frame.maxY <= tabBar.frame.minY
+        }
         let containers = app.scrollViews.firstMatch
         let lists = app.tables.firstMatch
         let grids = app.collectionViews.firstMatch
@@ -567,10 +584,21 @@ class BaseUITest: XCTestCase {
         }
         if reached() { return true }
         for _ in 0..<maxSwipes {
-            app.swipeUp()
+            if precise { dragUpAndHold() } else { app.swipeUp() }
             if reached() { return true }
         }
         return false
+    }
+
+    /// Move the content up by about 40% of the screen and stop it there: the finger travels
+    /// from 70% to 30% of the screen height at the default speed, then holds still before it
+    /// lifts, so the release velocity is zero and the scroll view has nothing to decelerate.
+    /// Both ends are in the middle column, over row labels and clear of a row's switch and of
+    /// the tab bar.
+    private func dragUpAndHold() {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.5)
     }
 
     /// Scroll down in the current view to find an element that may be off-screen.
