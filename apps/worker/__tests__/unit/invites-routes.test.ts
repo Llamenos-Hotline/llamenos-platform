@@ -137,7 +137,8 @@ function createApp(
     },
     audit: {},
     // The inviter-signed record must verify against the hub's stored chain (#3133, #3142).
-    hubChain: { verifyInvite: vi.fn().mockResolvedValue(undefined) },
+    // The grant ceiling asks at the hub chain's catalogue version (#3648).
+    hubChain: { verifyInvite: vi.fn().mockResolvedValue(undefined), catalogVersion: vi.fn().mockResolvedValue(1) },
   }
 
   app.use('*', async (c, next) => {

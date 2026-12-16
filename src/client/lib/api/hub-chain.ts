@@ -30,10 +30,9 @@ export async function getHubFounding() {
   return request<HubFoundingResponse>('/hubs/founding')
 }
 
-/** The bundles a role link in `hubId` may name, with the permissions a bundle policy must declare. */
 /**
- * The bundles a role link in `hubId` may name, expanded at the hub chain's
- * catalogue version — or at `catalogVersion`, to re-sign them under a newer
+ * The bundles a role link in `hubId` may name, with the permissions a bundle
+ * policy must declare, expanded at the hub chain's catalogue version — or at `catalogVersion`, to re-sign them under a newer
  * catalogue the device is adopting (#3648).
  */
 export async function getHubBundles(hubId: string, catalogVersion?: number) {

@@ -329,13 +329,48 @@ export function boundToCatalog(granted: readonly string[], version: number): str
  * Only the WILDCARDS of `required` are bounded. An id named explicitly is
  * required as itself even when `version` predates it: an authority bounded to
  * `version` cannot hold it, so naming it is beyond the caller, and dropping it
- * would let a role definition carry an id nobody granting it holds.
+ * would let a role definition carry an id nobody granting it holds. For the
+ * same reason a wildcard over a domain `version` has nothing of is required as
+ * itself: it expands to no ids, and an empty requirement would be met by a
+ * caller who holds nothing.
  */
 export function boundedShortfall(granted: readonly string[], required: readonly string[], version: number): string[] {
   const held = [...granted]
-  const wildcard = (p: string) => p === '*' || p.endsWith(':*')
-  const asked = [...boundToCatalog(required.filter(wildcard), version), ...required.filter(p => !wildcard(p))]
+  const asked = required.flatMap(p => (!isWildcard(p) || introducedAfter(p, version) ? [p] : boundToCatalog([p], version)))
   return [...new Set(asked)].filter(p => !permissionGranted(held, p))
+}
+
+function isWildcard(permission: string): boolean {
+  return permission === '*' || permission.endsWith(':*')
+}
+
+/** Whether catalogue `version` predates all of `permission`: the id, or everything a wildcard covers. */
+function introducedAfter(permission: string, version: number): boolean {
+  return isWildcard(permission)
+    ? boundToCatalog([permission], version).length === 0
+    : permissionIntroducedIn(permission) > version
+}
+
+/**
+ * What a caller lacks to GRANT a role carrying `required` in a hub at catalogue
+ * `version`: {@link boundedShortfall}, except that an entry `version` predates
+ * entirely is not asked for when `callerDefinition` — the caller's own role
+ * definitions in that hub, unbounded — names it too.
+ *
+ * Such an entry confers nothing in the hub: the granted role is bounded to its
+ * chain bundle, and no bundle may name an id the chain has not adopted. Nobody
+ * there can hold it yet, so asking for it would stop a hub's admins granting
+ * their own role from the moment the catalogue gains a domain until the
+ * upgrade is signed. A caller whose own role does not name it is refused.
+ */
+export function grantShortfall(
+  granted: readonly string[],
+  callerDefinition: readonly string[],
+  required: readonly string[],
+  version: number,
+): string[] {
+  return boundedShortfall(granted, required, version)
+    .filter(p => !(introducedAfter(p, version) && permissionGranted([...callerDefinition], p)))
 }
 
 /**
@@ -849,10 +884,30 @@ export function resolveHubPermissions(
 }
 
 /**
+ * Every permission the user holds anywhere: their global roles', plus each
+ * hub assignment's as that hub resolves it, bounded to its chain bundles'
+ * catalogue versions (#3648) — so the account is never described as holding
+ * what every hub guard would refuse. For describing the account (UI gating,
+ * "is this person an admin somewhere") — NEVER for authorising an action:
+ * authority inside a hub is {@link resolveHubPermissions}, and outside a hub it
+ * is the global roles.
+ */
+export function resolveAccountPermissions(
+  globalRoles: string[],
+  hubRoles: readonly HubRoleAssignment[],
+  allRoleDefs: Role[],
+): string[] {
+  const perms = new Set(resolvePermissions(globalRoles, allRoleDefs))
+  for (const assignment of hubRoles) {
+    for (const p of resolveHubPermissions([], [assignment], allRoleDefs, assignment.hubId)) perms.add(p)
+  }
+  return [...perms]
+}
+
+/**
  * Every role ID the user holds anywhere: global roles plus every hub
- * assignment. For describing the account (UI gating, "is this person an admin
- * somewhere") — NEVER for authorising an action: authority inside a hub is
- * {@link resolveHubPermissions}, and outside a hub it is the global roles.
+ * assignment. Names the account's roles; what they confer is
+ * {@link resolveAccountPermissions}. Like it, never for authorising an action.
  */
 export function resolveAllRoleIds(
   globalRoles: string[],

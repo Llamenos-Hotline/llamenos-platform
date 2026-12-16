@@ -262,7 +262,6 @@ export type SignedIntent = z.infer<typeof signedIntentSchema>
 
 // --- Routes: GET/POST /api/hubs/:hubId/chain ---
 
-/** Fetch forward: links with `seq >= from`, at most `limit`, in seq order. */
 /**
  * `GET /hubs/:hubId/bundles` (#3648): the catalogue version to expand the
  * bundles at. Absent: the hub chain's own version. An admin device adopting a
@@ -272,6 +271,7 @@ export const hubBundlesQuerySchema = z.object({
   catalogVersion: z.coerce.number().int().min(1).optional(),
 })
 
+/** Fetch forward: links with `seq >= from`, at most `limit`, in seq order. */
 export const hubChainQuerySchema = z.object({
   from: z.coerce.number().int().min(1).optional().default(1),
   limit: z.coerce.number().int().min(1).max(500).optional().default(200),
