@@ -89,6 +89,47 @@ describe('launcher grants', () => {
   })
 })
 
+describe('launcher invocation', () => {
+  test('passes the prompt after an option terminator', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sweep-launcher-'))
+    try {
+      const repo = join(root, 'repo')
+      const home = join(root, 'home')
+      const argsFile = join(root, 'claude-args')
+      mkdirSync(join(repo, 'orchestrator/bin'), { recursive: true })
+      mkdirSync(join(repo, 'orchestrator/lib'), { recursive: true })
+      mkdirSync(join(home, '.local/bin'), { recursive: true })
+      copyFileSync(join(REPO, 'orchestrator/bin/llamenos-docs-sweep'), join(repo, 'orchestrator/bin/llamenos-docs-sweep'))
+      copyFileSync(SANDBOX_LIB, join(repo, 'orchestrator/lib/docs-sweep-sandbox.sh'))
+      writeFileSync(join(home, '.local/bin/claude'), `#!/usr/bin/env bash\nprintf '%s\\0' "$@" > "${argsFile}"\nexit 42\n`)
+      chmodSync(join(home, '.local/bin/claude'), 0o755)
+      const git = (...args: string[]) => {
+        const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: repo, stderr: 'pipe' })
+        if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+      }
+      git('init', '-q', '-b', 'main')
+      git('add', '.')
+      git('commit', '-qm', 'fixture')
+      git('init', '--bare', '-q', join(root, 'origin.git'))
+      git('remote', 'add', 'origin', join(root, 'origin.git'))
+      git('push', '-q', '-u', 'origin', 'main')
+
+      const r = Bun.spawnSync(['bash', join(repo, 'orchestrator/bin/llamenos-docs-sweep')], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: { ...process.env, HOME: home, DOCS_SWEEP_NO_BWRAP: '1', DOCS_SWEEP_STATE_DIR: join(root, 'state') },
+      })
+      expect(r.stderr.toString()).toContain('session exited 42')
+      expect(r.exitCode).toBe(42)
+      const args = readFileSync(argsFile, 'utf8').split('\0').slice(0, -1)
+      expect(args.at(-2)).toBe('--')
+      expect(args.at(-1)).toStartWith('Run the docs-sweep skill ')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('the write bound (refused paths)', () => {
   test('instruction files are refused at every depth, whatever they are named under', () => {
     for (const f of [
