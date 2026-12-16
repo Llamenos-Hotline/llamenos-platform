@@ -32,6 +32,7 @@ import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.HubMembership
 import java.util.Collections
 import org.llamenos.hotline.hub.InviteSigner
 import org.llamenos.hotline.hub.SignedInviteFields
@@ -121,6 +122,7 @@ class AdminViewModelInvitesTest {
         store.store(KeystoreService.KEY_HUB_URL, server.url("/").toString().trimEnd('/'))
         val activeHubState = mockk<ActiveHubState>(relaxed = true)
         every { activeHubState.activeHubId } returns hubFlow
+        every { activeHubState.membership } returns MutableStateFlow(HubMembership.Loaded)
         val apiService = ApiService(
             authInterceptor = mockk(relaxed = true),
             retryInterceptor = mockk(relaxed = true),
@@ -130,7 +132,7 @@ class AdminViewModelInvitesTest {
             it.client = OkHttpClient()
             it.ioDispatcher = UnconfinedTestDispatcher()
         }
-        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), activeHubState)
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path}" }
