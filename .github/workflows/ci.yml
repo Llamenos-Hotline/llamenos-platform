@@ -3204,11 +3204,17 @@ jobs:
             exit 1
           fi
 
+      # The runner is a non-admin user and /opt/homebrew belongs to the admin, so a
+      # `brew install` here dies on its own lock directory ("Permission denied @
+      # rb_sysopen - /opt/homebrew/var/homebrew/locks/..."), even for a formula
+      # that is already installed. The admin installs these once; this only
+      # installs where one is genuinely absent (a runner that is not the Mac).
+      # scripts/ci/mac-brew-installs.test.ts pins this for every self-hosted job.
       - name: Install xcodegen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Install xcbeautify
-        run: brew install xcbeautify
+        run: command -v xcbeautify >/dev/null 2>&1 || brew install xcbeautify
 
       # Cache DerivedData for incremental Swift builds
       - name: Cache DerivedData
