@@ -157,14 +157,23 @@ final class BlastsUITests: BaseUITest {
         }
         then("the date picker and Confirm Schedule appear, and tapping again hides them") {
             XCTAssertTrue(find("blast-schedule-picker").waitForExistence(timeout: 5), "The schedule date picker should appear")
-            XCTAssertTrue(find("blast-confirm-schedule").exists, "Confirm schedule button should appear")
+            // The picker pushes the action rows down the form, and a form renders only the rows
+            // near the screen: Confirm Schedule is the last row, so it is in the accessibility
+            // tree once scrolled to, not when the picker appears.
+            XCTAssertTrue(
+                scroll(to: find("blast-confirm-schedule"), maxSwipes: 5, hittable: false),
+                "Confirm schedule button should appear"
+            )
 
-            find("blast-schedule-button").tap()
+            scrollAndTap("blast-schedule-button")
             XCTAssertTrue(
                 find("blast-schedule-picker").waitForNonExistence(timeout: 5),
                 "Hide Schedule should remove the date picker"
             )
-            XCTAssertFalse(find("blast-confirm-schedule").exists)
+            XCTAssertTrue(
+                find("blast-confirm-schedule").waitForNonExistence(timeout: 5),
+                "Hide Schedule should remove Confirm Schedule too"
+            )
         }
     }
 

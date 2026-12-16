@@ -154,12 +154,15 @@ final class APIConnectedUITests: BaseUITest {
     }
 
     func testCreateNoteWithTextViaAPI() {
-        given("I am connected as a volunteer") {
-            launchWithAPI()
-            let dashboard = find("dashboard-title")
-            _ = dashboard.waitForExistence(timeout: 15)
+        var callId = ""
+        var hubId = ""
+        let noteText = "API test note - \(UUID().uuidString.prefix(8))"
+        given("I am connected as an admin and have answered a call") {
+            hubId = launchAsAdminOnFreshHub(named: "ios-api-note") ?? ""
+            callId = answerCallAsApp(callerNumber: "+15551110021", hubId: hubId)
+            XCTAssertTrue(find("dashboard-title").waitForExistence(timeout: 15))
         }
-        when("I navigate to notes and enter text in a new note") {
+        when("I open a new note, choose the call and enter text") {
             navigateToNotes()
 
             let createButton = anyElement(["create-note-button", "create-first-note"])
@@ -171,12 +174,23 @@ final class APIConnectedUITests: BaseUITest {
 
             let textEditor = find("note-text-editor")
             XCTAssertTrue(textEditor.waitForExistence(timeout: 5))
-            typeText("API test note - \(Date().timeIntervalSince1970)", into: textEditor)
+            // A note belongs to a call (createNoteBodySchema), so Save needs the text AND a
+            // chosen call: text alone leaves it disabled.
+            chooseNoteCall(callId)
+            typeText(noteText, into: textEditor)
         }
-        then("the save button should be enabled") {
+        then("the save button is enabled and saving files the note under the call") {
             let saveButton = find("save-note")
             XCTAssertTrue(saveButton.exists, "Save button should exist")
-            XCTAssertTrue(saveButton.isEnabled, "Save button should be enabled with text")
+            tapWhenSettled(saveButton)
+            XCTAssertTrue(
+                find("note-text-editor").waitForNonExistence(timeout: Self.eventBackstop),
+                "The editor should close once the note is saved"
+            )
+            XCTAssertTrue(
+                serverNoteCallIds(hubId: hubId).contains(callId),
+                "The server should hold a note filed under call \(callId)"
+            )
         }
     }
 
