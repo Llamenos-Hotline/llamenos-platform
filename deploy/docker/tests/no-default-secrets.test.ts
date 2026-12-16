@@ -129,7 +129,7 @@ describe('check-no-default-secrets.py', () => {
   const defects: Array<[string, (p: (rel: string) => string) => void, RegExp]> = [
     [
       'a changeme default put back on the TURN secret',
-      (p) => edit(p('deploy/docker/docker-compose.yml'), (t) => t.replace('--static-auth-secret=${TURN_SECRET:-}', '--static-auth-secret=${TURN_SECRET:-changeme}')),
+      (p) => edit(p('deploy/docker/docker-compose.yml'), (t) => t.replace('static-auth-secret=${TURN_SECRET:-}', 'static-auth-secret=${TURN_SECRET:-changeme}')),
       /TURN_SECRET:-changeme.*public placeholder/,
     ],
     [

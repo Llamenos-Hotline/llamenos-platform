@@ -297,6 +297,14 @@ fun DashboardScreen(
                     )
                 }
 
+                // The caller was banned without the reason the volunteer typed: keep what they wrote.
+                uiState.unsavedBanReason?.let { reason ->
+                    BanReasonUnsavedCard(
+                        reason = reason,
+                        onDismiss = { viewModel.dismissUnsavedBanReason() },
+                    )
+                }
+
                 // Missing UnifiedPush distributor — calls can never wake this device.
                 // Explicit, localized state instead of silent registration failure (#955).
                 if (uiState.pushDistributorMissing) {

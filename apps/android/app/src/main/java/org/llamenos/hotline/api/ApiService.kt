@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 import okhttp3.CertificatePinner
 import okhttp3.MediaType.Companion.toMediaType
@@ -38,6 +40,7 @@ import org.llamenos.hotline.telephony.SipConnectionParams
 import org.llamenos.protocol.AppendSigchainLinkBody
 import org.llamenos.protocol.DistributePukEnvelopesBody
 import org.llamenos.protocol.DistributePukEnvelopesResponse
+import org.llamenos.protocol.HubChainConflictResponseCode
 import org.llamenos.protocol.HubIncidentListResponse
 import org.llamenos.protocol.SigchainLinkRecord
 import org.llamenos.protocol.SigchainResponse
@@ -47,7 +50,22 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-class ApiException(val code: Int, override val message: String) : Exception("HTTP $code: $message")
+class ApiException(val code: Int, override val message: String) : Exception("HTTP $code: $message") {
+
+    /**
+     * The `code` the error body names (`errorResponseSchema.code`), or null when it names none.
+     * A status is not one thing: a 409 is a lost race, or a refusal that retrying cannot change.
+     */
+    val errorCode: String? by lazy {
+        runCatching {
+            Json.parseToJsonElement(message).jsonObject["code"]?.jsonPrimitive?.takeIf { it.isString }?.content
+        }.getOrNull()
+    }
+
+    /** A chain append lost its compare-and-set to another writer: re-read, re-sign, try again. */
+    val isChainHeadMoved: Boolean
+        get() = code == 409 && errorCode == HubChainConflictResponseCode.ChainHeadMoved.value
+}
 
 /**
  * A request was made with no hub URL configured: the device is signed out (logout wipes it)

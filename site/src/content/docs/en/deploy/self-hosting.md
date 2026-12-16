@@ -101,7 +101,18 @@ Self-hosting gives you more control but also more responsibility:
 - **Network security**: Use a firewall. Only ports 80/443 should be publicly accessible.
 - **Secrets**: Never put secrets in Docker Compose files or version control. Use `.env` files (gitignored) or Docker/Kubernetes secrets.
 - **Updates**: Pull new images regularly. Watch the changelog for security fixes.
-- **Backups**: Back up the PostgreSQL database and RustFS storage regularly.
+- **Backups**: Back up the PostgreSQL database and RustFS storage regularly. Read [Restoring from a backup](#restoring-from-a-backup) before you need it.
+
+## Restoring from a backup
+
+A restore puts your server back to the moment the backup was taken. Everything written after that moment is **lost from the server**:
+
+- **Content is gone for good.** Notes, call records, messages, reports, files and audit entries written after the backup cannot be recovered. The server only ever held them encrypted, so nothing on it can rebuild them.
+- **Membership and role changes can be put back.** Each hub's authority record is a signed chain of who belongs to the hub and what roles they hold. Every member device keeps the copy it last checked. A device that saw changes made after the backup finds that the server's copy stops short of its own. It checks that the server is only *behind* (the server's chain is exactly the start of its own, link for link). If so, it shows "The server has lost recent changes to this hub's authority record". It stops encrypting new data in that hub until the server has those changes again, and it offers **Restore them on the server**. The server accepts each re-submitted change only if it extends its chain and verifies. Once one member has done this, every device resumes. Devices that had seen nothing newer than the backup simply follow the restored chain.
+
+A device that finds a **different** change where it already checked one still raises the fork alert. A restore cannot cause that, but a server rewriting history can, and the app never treats the two the same.
+
+**After a restore, let members' devices reconnect before anyone changes a role, invites someone or removes a member.** A change made on the restored server first takes a place in the chain that devices have already seen holding a different change, and those devices then see a fork they cannot recover from. Ask an admin who was active since the backup to open the app, restore the lost changes and check that the banner has cleared. Then resume normal administration.
 
 ## Outage fallback
 
@@ -186,7 +197,15 @@ Settings renamed so far (the old names are no longer read):
 | `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` |
 | `NOTIFIER_API_KEY_PREVIOUS` | `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` |
 
-If an old name is still set, the server warns at boot and Signal notifications stop until you rename it. The Signal notifier sidecar warns the same way, naming each old variable and its new name, even when `SIGNAL_NOTIFIER_BEARER_TOKEN` is set. In the middle of a token rotation that matters: with only `NOTIFIER_API_KEY_PREVIOUS` set, the sidecar starts but no longer accepts the previous token.
+If an old name is still set, Signal notifications stop until you rename it. In the middle of a token rotation that matters: with only `NOTIFIER_API_KEY_PREVIOUS` set, the Signal notifier sidecar starts but no longer accepts the previous token.
+
+Nothing in the stack will tell you. Docker Compose gives each container an explicit list of variables that names only the new settings, so an old name in `.env` never reaches the server or the sidecar, and neither can log a warning about it. Check `.env` yourself before you pull the new images, from `deploy/docker/`:
+
+```bash
+bash check-legacy-env.sh
+```
+
+It names every old setting that still has a value (it never prints the value), says what to rename it to, and exits non-zero if it finds any. `first-run.sh` runs the same check and stops before starting the stack.
 
 Settings that are newly required:
 

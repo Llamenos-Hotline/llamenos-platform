@@ -3106,7 +3106,7 @@
     {
       "functionName": "getHubBundles",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 34,
+      "line": 39,
       "method": "GET",
       "pathPattern": "/hubs/:param/bundles",
       "serverPath": "/api/hubs/:hubId/bundles",
@@ -3123,7 +3123,7 @@
     {
       "functionName": "getPendingMembers",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 41,
+      "line": 47,
       "method": "GET",
       "pathPattern": "/hubs/:param/pending-members",
       "serverPath": "/api/hubs/:hubId/pending-members",
@@ -3140,7 +3140,7 @@
     {
       "functionName": "rejectPendingMember",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 46,
+      "line": 52,
       "method": "DELETE",
       "pathPattern": "/hubs/:param/pending-members/:param",
       "serverPath": "/api/hubs/:hubId/pending-members/:pubkey",
@@ -3157,7 +3157,7 @@
     {
       "functionName": "getMyPendingHubs",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 51,
+      "line": 57,
       "method": "GET",
       "pathPattern": "/hubs/pending",
       "serverPath": "/api/hubs/pending",
@@ -3174,7 +3174,7 @@
     {
       "functionName": "getPendingHubChainPage",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 56,
+      "line": 62,
       "method": "GET",
       "pathPattern": "/hubs/pending/:param/chain",
       "serverPath": "/api/hubs/pending/:hubId/chain",

@@ -171,9 +171,27 @@ async function removeTrunk(): Promise<void> {
   }
 }
 
-/** Channels on the hotline PBX that carry this caller's number (their leg and any volunteer legs) */
-async function channelsFor(caller: string): Promise<AriChannel[]> {
-  return (await ari<AriChannel[]>('/channels')).filter((ch) => ch.caller.number === caller)
+/**
+ * Channels on the hotline PBX for this call: the caller's own leg, which carries
+ * their number, and the volunteer legs the PBX dialled for it, which present the
+ * hotline number the call came in on — never the caller's (#3650). Each test
+ * provisions its own hotline, so no other test's volunteer legs match.
+ */
+async function channelsFor(caller: string, hotline: string): Promise<AriChannel[]> {
+  return (await ari<AriChannel[]>('/channels')).filter((ch) => ch.caller.number === caller || ch.caller.number === hotline)
+}
+
+/**
+ * The carrier's view of the legs the hotline dialled to volunteer phones: each
+ * one's dialled number and the caller ID it arrived with (`core show channels
+ * concise`: Channel!Context!Exten!Priority!State!App!Data!CallerID!…).
+ */
+function carrierVolunteerLegs(): Array<{ exten: string; callerId: string }> {
+  return carrierCli('core show channels concise')
+    .split('\n')
+    .map((line) => line.split('!'))
+    .filter((fields) => fields[1] === 'volunteer-phones')
+    .map((fields) => ({ exten: fields[2] ?? '', callerId: fields[7] ?? '' }))
 }
 
 /** Each test provisions its own hub, so the call in it is the one the test placed. */
@@ -254,14 +272,14 @@ async function provisionHotline(
 }
 
 /** An answered call runs its course: the volunteer answers, talks, hangs up, and both legs are released */
-async function expectAnsweredAndCompleted(request: APIRequestContext, hubId: string, caller: string, volunteerPubkey: string) {
+async function expectAnsweredAndCompleted(request: APIRequestContext, hubId: string, caller: string, hotline: string, volunteerPubkey: string) {
   await expect
     .poll(() => activeCall(request, hubId), { timeout: 30_000, message: 'call answered by the volunteer' })
     .toMatchObject({ answeredBy: volunteerPubkey, status: 'in-progress' })
   await expect
     .poll(() => historyCall(request, hubId), { timeout: 30_000, message: 'call completed in history' })
     .toMatchObject({ answeredBy: volunteerPubkey, status: 'completed' })
-  await expect.poll(async () => (await channelsFor(caller)).length, { timeout: 15_000 }).toBe(0)
+  await expect.poll(async () => (await channelsFor(caller, hotline)).length, { timeout: 15_000 }).toBe(0)
 }
 
 test('an inbound SIP call rings the volunteer, bridges them to the caller, and is recorded', async ({ request }) => {
@@ -283,7 +301,7 @@ test('an inbound SIP call rings the volunteer, bridges them to the caller, and i
     .toMatchObject({ answeredBy: volunteer.pubkey, status: 'in-progress' })
 
   // On the PBX: the caller and the volunteer's leg share one mixing bridge.
-  const callerLeg = (await channelsFor(caller)).find((ch) => ch.dialplan.exten === hotline)
+  const callerLeg = (await channelsFor(caller, hotline)).find((ch) => ch.dialplan.exten === hotline)
   if (!callerLeg) throw new Error('the caller leg is not up on the hotline PBX')
   // The worker records the pickup the moment the volunteer answers; the bridge
   // is built a moment later, once the sip-bridge has the answer, so wait for it.
@@ -299,7 +317,7 @@ test('an inbound SIP call rings the volunteer, bridges them to the caller, and i
     .poll(() => historyCall(request, hubId), { timeout: 30_000, message: 'call completed in history' })
     .toMatchObject({ answeredBy: volunteer.pubkey, status: 'completed' })
   // ...and the caller is released with them, not left alone in the bridge.
-  await expect.poll(async () => (await channelsFor(caller)).length, { timeout: 15_000 }).toBe(0)
+  await expect.poll(async () => (await channelsFor(caller, hotline)).length, { timeout: 15_000 }).toBe(0)
   // The caller's leg ended at the CARRIER too: the PBX's BYE went out through the edge.
   await expect.poll(() => carrierCallCounts().active, { timeout: 15_000, message: 'the PBX BYE reached the carrier' }).toBe(0)
 
@@ -320,7 +338,8 @@ test('an inbound SIP call rings the volunteer, bridges them to the caller, and i
 })
 
 test('a caller who hangs up while the volunteer phone rings ends as unanswered, and the ringing stops', async ({ request }) => {
-  const { hotline, hubId } = await provisionHotline(request, uniqueVolunteerNumber(UNANSWERED_PREFIX))
+  const volunteerPhone = uniqueVolunteerNumber(UNANSWERED_PREFIX)
+  const { hotline, hubId } = await provisionHotline(request, volunteerPhone)
   const caller = uniqueNumber('+1555778')
 
   // The multi-language menu waits 8 s for a digit; hang up once the phone is ringing.
@@ -330,8 +349,22 @@ test('a caller who hangs up while the volunteer phone rings ends as unanswered, 
     .poll(() => activeCall(request, hubId), { timeout: 20_000, message: 'call ringing' })
     .toMatchObject({ status: 'ringing' })
   await expect
-    .poll(async () => (await channelsFor(caller)).length, { timeout: 10_000, message: 'volunteer leg dialled' })
+    .poll(async () => (await channelsFor(caller, hotline)).length, { timeout: 10_000, message: 'volunteer leg dialled' })
     .toBe(2)
+
+  // The volunteer leg presents the hotline number this call came in on — on the PBX
+  // and at the carrier it went out through. The caller's number stays on their own
+  // leg and travels nowhere outward (#3650).
+  const pbxLegs = await channelsFor(caller, hotline)
+  expect(pbxLegs.filter((ch) => ch.caller.number === caller), 'only the caller\'s own leg carries their number').toHaveLength(1)
+  expect(pbxLegs.filter((ch) => ch.caller.number === hotline), 'the volunteer leg presents the hotline number').toHaveLength(1)
+  await expect
+    .poll(() => carrierVolunteerLegs().filter((leg) => leg.exten === volunteerPhone), { timeout: 10_000, message: 'the volunteer leg reached the carrier' })
+    .toEqual([{ exten: volunteerPhone, callerId: hotline }])
+  expect(
+    carrierCli('core show channels concise').split('\n').filter((line) => line.split('!')[1] === 'volunteer-phones' && line.includes(caller)),
+    'the caller\'s number reached the carrier on a volunteer leg',
+  ).toEqual([])
 
   // The caller's hangup reaches the worker (queue-exit: hangup) and ends the call.
   await expect
@@ -340,7 +373,7 @@ test('a caller who hangs up while the volunteer phone rings ends as unanswered, 
   expect(await auditActions(request, hubId)).toContain('callMissed')
 
   // Nobody is left ringing a volunteer for a caller who is gone.
-  await expect.poll(async () => (await channelsFor(caller)).length, { timeout: 10_000 }).toBe(0)
+  await expect.poll(async () => (await channelsFor(caller, hotline)).length, { timeout: 10_000 }).toBe(0)
   expect(carrierCli('core show channels count')).toMatch(/^0 active calls/m)
 })
 
@@ -364,7 +397,7 @@ test('the carrier cannot reach the hotline until the operator provisions the SIP
   const caller = uniqueNumber('+1555779')
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
   placeCall(caller, hotline, 60)
-  await expectAnsweredAndCompleted(request, hubId, caller, volunteer.pubkey)
+  await expectAnsweredAndCompleted(request, hubId, caller, hotline, volunteer.pubkey)
 })
 
 test('a provisioned SIP trunk survives an Asterisk restart', async ({ request }) => {
@@ -386,7 +419,7 @@ test('a provisioned SIP trunk survives an Asterisk restart', async ({ request })
   const caller = uniqueNumber('+1555780')
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
   placeCall(caller, hotline, 60)
-  await expectAnsweredAndCompleted(request, hubId, caller, volunteer.pubkey)
+  await expectAnsweredAndCompleted(request, hubId, caller, hotline, volunteer.pubkey)
 })
 
 test('a registration trunk registers with the credentials the carrier issued, and routes a call both ways', async ({ request }) => {
@@ -411,7 +444,7 @@ test('a registration trunk registers with the credentials the carrier issued, an
   const caller = uniqueNumber('+1555781')
   carrierCli('dialplan set global VOLUNTEER_TALK_SECONDS 4')
   placeCall(caller, hotline, 60)
-  await expectAnsweredAndCompleted(request, hubId, caller, volunteer.pubkey)
+  await expectAnsweredAndCompleted(request, hubId, caller, hotline, volunteer.pubkey)
 })
 
 // ---- Who the PBX believes is the carrier ----
@@ -496,7 +529,7 @@ test('a request on 5060 from a source that is not the carrier is refused by the 
     expect(outcome.finalStatus, `${headers.length ? 'forged header' : 'no header'}: ${outcome.statuses.join(',')}`).toBe(403)
     // From the PBX's side: the request is nowhere in what it received, and it became no call.
     expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId)).toHaveLength(0)
-    expect(await channelsFor(caller)).toHaveLength(0)
+    expect(await channelsFor(caller, hotline)).toHaveLength(0)
   }
 })
 
@@ -524,7 +557,7 @@ test('a stranger cannot make the edge relay a request for a dialog it never reco
   })
   expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).toBe(403)
   expect(pbxReceivedRequests(pbxSipTrace(since), outcome.callId)).toHaveLength(0)
-  expect(await channelsFor(caller)).toHaveLength(0)
+  expect(await channelsFor(caller, hotline)).toHaveLength(0)
 })
 
 test('an answered call is ended from either end through the edge: the carrier\'s BYE reaches the PBX and the PBX\'s reaches the carrier', async ({ request }) => {
@@ -548,7 +581,7 @@ test('an answered call is ended from either end through the edge: the carrier\'s
   const [leg] = carrierCallerLegs()
   if (!leg) throw new Error('the carrier has no caller leg to the hotline')
   carrierCli(`channel request hangup ${leg}`)
-  await expect.poll(async () => (await channelsFor(first)).length, { timeout: 15_000, message: 'the carrier BYE did not end the call on the PBX' }).toBe(0)
+  await expect.poll(async () => (await channelsFor(first, hotline)).length, { timeout: 15_000, message: 'the carrier BYE did not end the call on the PBX' }).toBe(0)
   await expect.poll(() => historyCall(request, hubId), { timeout: 30_000 }).toMatchObject({ status: 'completed' })
 
   // The PBX hangs up the caller's leg: its BYE goes out through the edge, and
@@ -556,7 +589,7 @@ test('an answered call is ended from either end through the edge: the carrier\'s
   const second = uniqueNumber('+1555782')
   placeCall(second, hotline, 90)
   await expect.poll(() => activeCall(request, hubId), { timeout: 30_000, message: 'second call answered' }).toMatchObject({ status: 'in-progress' })
-  const callerLeg = (await channelsFor(second)).find((ch) => ch.dialplan.exten === hotline)
+  const callerLeg = (await channelsFor(second, hotline)).find((ch) => ch.dialplan.exten === hotline)
   if (!callerLeg) throw new Error('the caller leg is not up on the hotline PBX')
   expect(carrierCallerLegs()).toHaveLength(1)
   const hangup = await fetch(`${ARI_REST_URL}/channels/${encodeURIComponent(callerLeg.id)}`, { method: 'DELETE', headers: ARI_AUTH })
@@ -594,7 +627,7 @@ test('the trunk header a client writes over TLS 5061 does not survive the edge t
   for (const block of received) expect(block.toLowerCase()).not.toContain('x-llamenos-trunk')
   expect(outcome.finalStatus, `final status ${outcome.finalStatus} (all: ${outcome.statuses.join(',')})`).toBeGreaterThanOrEqual(400)
   expect(outcome.finalStatus).toBeLessThan(500)
-  expect(await channelsFor(caller)).toHaveLength(0)
+  expect(await channelsFor(caller, hotline)).toHaveLength(0)
 })
 
 // ---- Nothing a client writes selects the trunk (#3249) ----

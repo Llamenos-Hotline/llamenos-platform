@@ -57,7 +57,10 @@
  * release review instead of vanishing.
  *
  * `check` prints one `::error::` per commit the gate rejects and exits 1. `check-pr`
- * is the same gate on the commit a pull request will become (`PR_TITLE`, `PR_BODY`).
+ * is the same gate on the commit a pull request will become (`PR_TITLE`, and the
+ * description in the file `PR_BODY_FILE` names: a long one does not fit in one
+ * environment string, #3730). Exit 1 is only ever a verdict. A command that could
+ * not run says so and exits 2.
  * `config-removed` prints, as Markdown, every environment variable name the env
  * examples, compose files and Ansible env templates stopped mentioning in the range,
  * for the release PR body: a rename that no commit marks as breaking is seen there.
@@ -1164,13 +1167,13 @@ function preparedVersion(): string {
   return semver(readFileSync(join(ROOT, 'package.json'), 'utf8'), 'package.json')
 }
 
-if (import.meta.main) {
+function main(): void {
   const [command, fromArg, to = 'HEAD'] = process.argv.slice(2)
   const usage = (): never => {
     console.error(
       'usage: bun scripts/release/notes-scope.ts excluded <from-ref> [<to-ref>]\n' +
         '       bun scripts/release/notes-scope.ts check|changesets|verify|admitted|config-removed [<from-ref> [<to-ref>]]\n' +
-        '       PR_TITLE=… PR_BODY=… bun scripts/release/notes-scope.ts check-pr <base-ref> [<head-ref>]\n' +
+        '       PR_TITLE=… PR_BODY_FILE=… bun scripts/release/notes-scope.ts check-pr <base-ref> [<head-ref>]\n' +
         '       bun scripts/release/notes-scope.ts last-tag\n' +
         '       bun scripts/release/notes-scope.ts surface-notes <api|desktop|android|ios> <version> [<to-ref>]\n' +
         '       bun scripts/release/notes-scope.ts updater-notes <version> [<to-ref>]',
@@ -1180,7 +1183,7 @@ if (import.meta.main) {
   const noteSections = loadNoteSections()
   const gate: GateConfig = { noteSections, releaseFiles: loadReleaseFiles() }
   const report = (violations: readonly TypeViolation[]): void => {
-    for (const v of violations) console.error(`::error::release notes: ${describeViolation(v, noteSections)}`)
+    for (const v of violations) console.error(`::error title=Release notes scope violation::release notes: ${describeViolation(v, noteSections)}`)
   }
 
   if (command === 'excluded') {
@@ -1193,7 +1196,9 @@ if (import.meta.main) {
   } else if (command === 'check-pr') {
     if (!fromArg) usage()
     const title = process.env.PR_TITLE ?? ''
-    const { range, violations } = pullRequestViolations(fromArg, to, title, process.env.PR_BODY ?? '', gate)
+    const bodyFile = process.env.PR_BODY_FILE
+    if (!bodyFile) throw new Error('PR_BODY_FILE must name the file holding the pull request description (empty if it has none)')
+    const { range, violations } = pullRequestViolations(fromArg, to, title, readFileSync(bodyFile, 'utf8'), gate)
     if (violations.length > 0) {
       report(violations)
       console.error(
@@ -1258,5 +1263,16 @@ if (import.meta.main) {
     }
   } else {
     usage()
+  }
+}
+
+if (import.meta.main) {
+  try {
+    main()
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    // `%0A` is a line break inside a workflow annotation; a bare one would end it.
+    console.error(`::error title=Release notes scope did not run::${reason.replaceAll('%', '%25').replaceAll('\n', '%0A')}`)
+    process.exit(2)
   }
 }

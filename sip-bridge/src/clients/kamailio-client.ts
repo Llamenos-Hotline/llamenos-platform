@@ -89,7 +89,7 @@ export class KamailioClient implements BridgeClient {
 
   // ---- Call Control — not supported ----
 
-  async originate(_params: OriginateParams): Promise<{ id: string }> {
+  async originate(_params: OriginateParams): Promise<void> {
     throw new Error('Kamailio is a SIP proxy — call control is not supported. Use the PBX client.')
   }
 

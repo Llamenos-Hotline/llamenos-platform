@@ -66,8 +66,21 @@ POST /api/provider-setup/create-sip-trunk
 Permission: telephony:manage-providers (a hosted provider's trunk — the hub's own account);
             system:manage-instance, held globally, for provider "asterisk" (below)
 Body: { "provider": string, "domain": string, "username"?: string, "password"?: string, "inboundMatch"?: string[], "hubId"?: string }
-Response: { "sipProvider": string, "sipUsername": string, "credentialsStored": boolean, "trunkSid"?: string, "connectionId"?: string }
+Response: { "sipProvider": string, "sipUsername"?: string, "trunkSid"?: string, "connectionId"?: string }
 ```
+
+The server generates no SIP credentials and returns no password: the carrier issues them and
+the operator supplies them, to the self-hosted PBX only.
+
+**Hosted providers** (`twilio`, `telnyx`) take `domain` as the operator's **PBX** — a host name
+or IPv4 address with an optional `:port` — and point the provider's calls at it: a Twilio
+Elastic SIP trunk with that origination URI (`trunkSid`), or a Telnyx FQDN connection (host
+name) or IP connection (IPv4) holding that address (`connectionId`). `username`, `password` and
+`inboundMatch` are refused (`400`). Assigning phone numbers to the trunk, and setting up calls
+from the PBX back out through the provider, are done in the provider's own console.
+
+**FreeSWITCH** has no `sipTrunks` capability: its gateway is a file on the FreeSWITCH host
+(`docs/QUICKSTART.md`).
 
 The self-hosted PBX has ONE trunk (fixed ids `trunk` / `trunk-auth`) for every hub, and it
 routes volunteer ringing (`PJSIP/<volunteer phone>@trunk`), so whoever sets its carrier host

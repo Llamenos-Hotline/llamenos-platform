@@ -35,6 +35,33 @@ sealed class PinLockoutState {
 }
 
 /**
+ * The entries "Clear cache" may delete: preferences, and values the app can
+ * fetch again. Every other entry survives [KeystoreService.clearCache], so a
+ * record added to the store is kept unless someone lists it here.
+ *
+ * Never list identity material, verification state (hub chain anchors and held
+ * chains, the sigchain head) or work the server has not received yet.
+ */
+object CacheKeys {
+    const val THEME = "theme"
+    const val LANGUAGE = "language"
+    const val SPOKEN_LANGUAGES = "spoken_languages"
+    const val NOTIFY_CALLS = "notify_calls"
+    const val NOTIFY_SHIFTS = "notify_shifts"
+    const val NOTIFY_GENERAL = "notify_general"
+    const val TRANSCRIPTION_ENABLED = "transcription_enabled"
+    const val AUTO_LOCK_MINUTES = "auto_lock_minutes"
+    const val DEBUG_LOGGING = "debug_logging"
+    const val TEXT_INPUT_NOTICE_SEEN = "text-input-notice-seen"
+    const val SENTRY_DSN = "sentry_dsn"
+
+    val ALL = setOf(
+        THEME, LANGUAGE, SPOKEN_LANGUAGES, NOTIFY_CALLS, NOTIFY_SHIFTS, NOTIFY_GENERAL,
+        TRANSCRIPTION_ENABLED, AUTO_LOCK_MINUTES, DEBUG_LOGGING, TEXT_INPUT_NOTICE_SEEN, SENTRY_DSN,
+    )
+}
+
+/**
  * KeystoreService provides encrypted persistent storage backed by Android Keystore.
  *
  * Uses [EncryptedSharedPreferences] with a hardware-backed [MasterKey] (AES-256-GCM).
@@ -116,19 +143,11 @@ class KeystoreService @Inject constructor(
     }
 
     /**
-     * Clear non-essential cached data while preserving identity keys and core settings.
-     * Removes preferences like notification toggles, theme, profile info, etc.
-     * Does NOT remove encrypted keys, hub URL, device ID, pubkeys, or biometric config.
+     * Delete the [CacheKeys] entries and nothing else.
      */
     fun clearCache() {
-        val protectedKeys = setOf(
-            KEY_ENCRYPTED_KEYS, KEY_HUB_URL, KEY_DEVICE_ID,
-            KEY_SIGNING_PUBKEY, KEY_ENCRYPTION_PUBKEY, KEY_BIOMETRIC_ENABLED, KEY_SIGCHAIN_HEAD,
-        )
         val editor = prefs.edit()
-        prefs.all.keys.filter { it !in protectedKeys }.forEach { key ->
-            editor.remove(key)
-        }
+        CacheKeys.ALL.forEach(editor::remove)
         editor.apply()
     }
 

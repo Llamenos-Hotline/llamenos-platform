@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
+import type { Writable } from 'node:stream'
 import { promisify } from 'node:util'
 import { chmod, copyFile, cp, link, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { accessSync, constants as fsConstants, existsSync, readFileSync } from 'node:fs'
@@ -19,6 +20,11 @@ import {
   type DiffCoverage, type ReviewDiffInput, type ReviewDiffPlan,
 } from './review-diff.js'
 import { sessionInputDigests, type ReviewSession } from './review-provenance.js'
+import {
+  reserveFableReviewInvocation,
+  type FableReviewInvocationKind,
+} from './review-budget.js'
+import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } from './review-lessons.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -341,6 +347,8 @@ export function verifierFor(authorEngine: EngineId): ReviewRunEngine {
  * the default must never be defeated by a typo, and the smoke step's
  * `reviewerInvocationFor` import resolves through this exact function, so
  * the smoke test and the real review can never disagree about the order.
+ * The dial does not reach a reviewer that requires an engine of its own
+ * (`profileEngineInputs`, specialist.ts).
  */
 export function reviewPrimaryEngine(): ReviewRunEngine {
   return process.env['FLEET_REVIEW_PRIMARY'] === 'claude' ? 'claude' : 'kimi'
@@ -530,6 +538,9 @@ const REVIEWER_MODEL = process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
  *     whole review for it. Never crosses to the other engine for the same
  *     reason `'budget-exhausted'` does — a second vendor would repeat the
  *     full read to reach the same missing line.
+ *   - `'review-quota-exhausted'`: the shared four-invocation Fable ISO-week
+ *     budget refused the spawn, or its state could not be verified. No Claude
+ *     process started; the non-Fable engine may still carry the review.
  */
 export type EngineFailureKind =
   | 'engine-misconfigured'
@@ -539,6 +550,7 @@ export type EngineFailureKind =
   | 'brief-unread'
   | 'diff-unread'
   | 'verdict-missing'
+  | 'review-quota-exhausted'
 
 /**
  * `claude`'s own, stable error text for a `--model` id its build does not
@@ -716,6 +728,9 @@ export function kimiReviewerModelProblem(resolution: KimiModelResolution | undef
  *     own configuration (it never receives `FLEET_REVIEW_MODEL`, a claude
  *     model id), claude from `FLEET_REVIEW_MODEL` — so a model-id rejection
  *     on one side genuinely says nothing about whether the other can run.
+ *   - `'review-quota-exhausted'` DOES cross: the capped Fable process never
+ *     started, and the kimi fallback spends no Fable slot. The refusal itself
+ *     is never retried as an unreadable model response.
  *   - `'budget-exhausted'` does NOT cross: the engine answered, ran a full
  *     session, and spent its whole budget without a verdict. That is not
  *     "the engine cannot run" — it is "this brief under this budget cannot
@@ -1614,13 +1629,16 @@ export function prClaimSection(pr: string, claim?: PrClaim): string {
  */
 export function buildReviewPrompt(
   pr: string, diff: ReviewDiffPlan, report: VerifyReport, exportDir: string, baseDir?: string, claim?: PrClaim,
+  lessons?: readonly ReviewLesson[],
 ): string {
   const impactNote = report.impact === 'high'
     ? `\n\nThis diff was classified HIGH IMPACT for:\n${report.impactReasons.map((r) => `- ${r}`).join('\n')}\n\n` +
       `Give it a slower, more careful pass than a routine diff would get.`
     : ''
   const files = reviewFilesSection(report.changedFiles, exportDir, baseDir)
-  return `${VERIFIER_BRIEF}${impactNote}\n\n${prClaimSection(pr, claim)}\n\n${files}\n\n${reviewDiffSection(diff)}\n`
+  const lessonText = reviewLessonSection(lessons ?? readValidatedReviewLessons(), report.changedFiles)
+  return `${VERIFIER_BRIEF}${impactNote}\n\n${lessonText === '' ? '' : `${lessonText}\n`}` +
+    `${prClaimSection(pr, claim)}\n\n${files}\n\n${reviewDiffSection(diff)}\n`
 }
 
 /** What `compactReviewDiff` hands `review-diff.ts`: the patches still shown
@@ -2314,6 +2332,9 @@ export interface EngineRun {
   /** What produced this outcome — one entry per chunk session (#3575). Set on
    *  every run `invokeVerifierEngine` returns. */
   sessions?: readonly ReviewSession[]
+  /** Set when an agent-pinned model (`modelPin`) did not run this review —
+   *  see `withModelPinNotice`. Informational only: it never alters `reached`. */
+  modelPinNotice?: string
 }
 
 /**
@@ -2731,6 +2752,19 @@ export async function invokeVerifierEngine(input: {
   maxTurns: number
   timeoutMs: number
   model?: string
+  /** A model an AGENT DEFINITION pinned for this review (`ReviewerProfile.model`).
+   *  It outranks `model` and the engine's own default, and it is a claude id:
+   *  the kimi arm never receives it. A run that finished on any other engine
+   *  therefore says so (`EngineRun.modelPinNotice`) instead of looking like
+   *  the pinned model judged the diff. */
+  modelPin?: string
+  /** The engine this REVIEWER must run on, whatever `FLEET_REVIEW_PRIMARY`
+   *  says (`profileEngineInputs`, specialist.ts). It takes the primary
+   *  position only: a cannot-run failure still crosses to the other engine
+   *  under `FLEET_REVIEW_FALLBACK`, so a down engine does not fail the
+   *  review by itself, and a pinned model says it was not honoured. Absent,
+   *  the dial decides. */
+  requiredEngine?: ReviewRunEngine
   /** The BASE tree's export, when one exists: a SECOND read grant, never a
    *  second thing under judgement. See `reviewFilesSection` for why the
    *  reviewer needs it and `verifierArgs`/`kimiArgs` for how it is granted.
@@ -2753,9 +2787,9 @@ export async function invokeVerifierEngine(input: {
   // why `review-and-merge.ts` needs that. The primary/fallback positions
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
   // resolves), so this function and the smoke step cannot disagree about
-  // the order.
-  const claudeModel = input.model ?? reviewerInvocationForEngine('claude').model
-  const primary = reviewPrimaryEngine()
+  // the order — except for a reviewer that names its own (`requiredEngine`).
+  const claudeModel = input.modelPin ?? input.model ?? reviewerInvocationForEngine('claude').model
+  const primary = input.requiredEngine ?? reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
   // head, a profile review, review-and-merge, the operator-box worktree
   // path), so no caller can hand a reviewer a tree without its generated
@@ -2776,12 +2810,38 @@ export async function invokeVerifierEngine(input: {
     const plans = chunkReviewDiff(diffPlan)
     const runs = await mapWithLimit(plans, REVIEW_CHUNK_CONCURRENCY, (plan) =>
       runReviewerEngines(input, generatedNote + input.brief(plan), input.maxTurns + plan.parts.length, plan, claudeModel, primary))
-    return plans.length === 1
+    const run = plans.length === 1
       ? runs[0] as EngineRun
       : { ...combineChunkRuns(runs, plans), sessions: runs.flatMap((r) => r.sessions ?? []) }
+    return withModelPinNotice(run, input.modelPin, input.requiredEngine)
   } finally {
     await diffParts.cleanup()
   }
+}
+
+/**
+ * The notice an unhonoured model pin leaves on the run (see `modelPin`).
+ *
+ * A pin is a claude model id, so it is honoured exactly where claude ran. When
+ * any session of the run was answered by another engine, the review was NOT
+ * done by the pinned model, and the config that promised it must not look as if
+ * it delivered: the notice goes to the log AND onto the run, which
+ * `toSecondOpinion` writes into the published review text. It never changes
+ * `reached`, the verdict or the failure kind — a configuration mismatch is not
+ * a bad diff, and failing the review for it would block a merge for a reason
+ * its author cannot fix.
+ */
+function withModelPinNotice(run: EngineRun, pin: string | undefined, required: ReviewRunEngine | undefined): EngineRun {
+  if (pin === undefined) return run
+  const engines = [...new Set((run.sessions ?? []).map((s) => s.engine).filter((e) => e !== 'claude'))]
+  if (engines.length === 0) return run
+  const notice = `model pin ${pin} not honoured on engine ${engines.join(', ')}: a pin is a claude model id and ` +
+    `${engines.join(', ')} resolves its own model, so the pinned model did not review this diff ` +
+    (required === 'claude'
+      ? '(this reviewer requires claude whatever FLEET_REVIEW_PRIMARY says: claude could not run, so fix the claude engine)'
+      : '(set FLEET_REVIEW_PRIMARY=claude for the pin to apply)')
+  process.stderr.write(`warning: ${notice}\n`)
+  return { ...run, modelPinNotice: notice }
 }
 
 /** `fn` over `items`, at most `limit` at once, results in input order. Every
@@ -2965,7 +3025,7 @@ async function runReviewerEngines(
     // ── Position 1: the PRIMARY engine ──
     const primaryRun = primary === 'kimi'
       ? await runKimiOnce({ prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: kimiEnv, timeoutMs: input.timeoutMs })
-      : await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs })
+      : await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs, kind: diffPlan.chunk === undefined ? 'review' : 'chunk', pr: input.pr })
     if (primaryRun.reached) return produced(await recoverMissingVerdict(primaryRun, salvage), primaryRun)
 
     // ── An exhausted budget: salvage, never cross ──
@@ -2992,7 +3052,7 @@ async function runReviewerEngines(
       `${primaryRun.assistantText}\n${primaryRun.diagnostics}`)) return produced(primaryRun, primaryRun)
 
     const fallbackRun = primary === 'kimi'
-      ? await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs })
+      ? await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs, kind: diffPlan.chunk === undefined ? 'review' : 'chunk', pr: input.pr })
       : await runKimiOnce({ prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: kimiEnv, timeoutMs: input.timeoutMs })
     if (fallbackRun.reached) {
       return produced({ ...(await recoverMissingVerdict(fallbackRun, salvage)), fallbackFor: primary }, fallbackRun)
@@ -3092,10 +3152,10 @@ interface SalvageContext {
  * asked here is the one that already did the reading — it is the only one
  * with anything to salvage, and the call is a couple of turns, not a review.
  *
- * Failure is always silent and always fail-closed. A salvage call that
- * crashes, times out, or answers without a readable verdict returns the
- * exhausted run UNCHANGED: the gate then reports exactly what it reported
- * before this function existed (`NO-VERDICT:budget-exhausted`). A reviewer's
+ * A salvage call that crashes, times out, or answers without a readable verdict
+ * returns the exhausted run UNCHANGED. A Fable reservation refusal instead
+ * returns `review-quota-exhausted`, because no salvage process ran; that quota
+ * outcome must not be disguised as an unreadable answer. A reviewer's
  * budget running out must never become a SECOND way for the review to fail
  * noisily.
  */
@@ -3107,7 +3167,13 @@ async function salvagePartialVerdict(run: EngineRun, ctx: SalvageContext): Promi
     lastWords: run.assistantText,
     diagnostics: run.diagnostics,
   })
-  const text = await runSalvageOnce({ engine, prompt, ctx })
+  let text: string
+  try {
+    text = await runSalvageOnce({ engine, prompt, ctx, kind: 'salvage' })
+  } catch (error) {
+    if (error instanceof ReviewQuotaRefusal) return reviewQuotaRefusalRun(run, error.message)
+    throw error
+  }
   const verdict = parseVerdict(text)
   // UNREADABLE means the salvage call produced no verdict line of its own.
   // Nothing to publish, so nothing changes.
@@ -3162,9 +3228,16 @@ export function buildVerdictReaskPrompt(input: { pr: string; review: string }): 
 async function recoverMissingVerdict(run: EngineRun, ctx: SalvageContext): Promise<EngineRun> {
   if (!run.reached || parseVerdict(run.assistantText) !== 'UNREADABLE') return run
   const engine = run.engine ?? 'claude'
-  const reply = finalLine(await runSalvageOnce({
-    engine, ctx, prompt: buildVerdictReaskPrompt({ pr: ctx.pr, review: run.assistantText }),
-  }))
+  let answer: string
+  try {
+    answer = await runSalvageOnce({
+      engine, ctx, kind: 'verdict-reask', prompt: buildVerdictReaskPrompt({ pr: ctx.pr, review: run.assistantText }),
+    })
+  } catch (error) {
+    if (error instanceof ReviewQuotaRefusal) return reviewQuotaRefusalRun(run, error.message)
+    throw error
+  }
+  const reply = finalLine(answer)
   const verdict = reply === undefined ? 'UNREADABLE' : parseVerdict(reply)
   // A recovered PASS enables a merge, so it is the one outcome held to more
   // than the model's say-so. It is refused when the review text itself shows
@@ -3200,13 +3273,28 @@ async function recoverMissingVerdict(run: EngineRun, ctx: SalvageContext): Promi
  * same read-only posture and env, `SALVAGE_MAX_TURNS`/`SALVAGE_TIMEOUT_MS`
  * for a budget, and NO read grant at all (`salvageArgs`).
  *
- * Returns the assistant text, or `''` for anything that went wrong. Every
- * failure here is swallowed on purpose: see `salvagePartialVerdict`.
+ * Returns the assistant text, or `''` when the engine failed. Engine failures
+ * are swallowed on purpose; a reservation refusal throws the internal
+ * ReviewQuotaRefusal so the caller can publish the quota outcome instead.
  */
+class ReviewQuotaRefusal extends Error {}
+
+function reviewQuotaRefusalRun(run: EngineRun, reason: string): EngineRun {
+  return {
+    reached: false,
+    engine: run.engine,
+    ...(run.fallbackFor === undefined ? {} : { fallbackFor: run.fallbackFor }),
+    assistantText: '',
+    failureKind: 'review-quota-exhausted',
+    diagnostics: [run.diagnostics, reason].filter((text) => text.trim() !== '').join('\n'),
+  }
+}
+
 async function runSalvageOnce(input: {
   engine: ReviewRunEngine
   prompt: string
   ctx: SalvageContext
+  kind: Extract<FableReviewInvocationKind, 'salvage' | 'verdict-reask'>
 }): Promise<string> {
   const { ctx } = input
   if (input.engine === 'kimi') {
@@ -3239,6 +3327,10 @@ async function runSalvageOnce(input: {
       await rm(briefPath, { force: true })
     }
   }
+  const reservation = await reserveFableReviewInvocation({
+    model: ctx.claudeModel, kind: input.kind, pr: ctx.pr,
+  })
+  if (reservation.status === 'refused') throw new ReviewQuotaRefusal(reservation.reason)
   try {
     const call = execFileAsync('claude',
       salvageArgs({ model: ctx.claudeModel, maxTurns: SALVAGE_MAX_TURNS }), {
@@ -3247,7 +3339,7 @@ async function runSalvageOnce(input: {
         timeout: SALVAGE_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
       })
-    call.child?.stdin?.end(input.prompt)
+    writePrompt(call.child?.stdin, input.prompt)
     const { stdout, stderr } = await call
     await writeSessionTranscript('claude-salvage', stdout, stderr ?? '')
     return decodeEngineOutput(stdout, stderr ?? '').assistantText
@@ -3355,6 +3447,15 @@ async function runKimiOnce(input: {
   }
 }
 
+/** Hands a child its prompt on stdin. A child that exits before reading it (a
+ *  usage limit, a refused model id) breaks the pipe, and with no listener that
+ *  EPIPE is an uncaught exception that kills the whole review process. The
+ *  child's exit status and output already say what went wrong. */
+function writePrompt(stdin: Writable | null | undefined, prompt: string): void {
+  stdin?.on('error', () => {})
+  stdin?.end(prompt)
+}
+
 /**
  * ONE claude invocation — the mirror of `runKimiOnce`: same argv
  * (`verifierArgs`), same gate-owned HOME env, same decode and
@@ -3376,7 +3477,16 @@ async function runClaudeOnce(input: {
   env: NodeJS.ProcessEnv
   maxTurns: number
   timeoutMs: number
+  kind: Extract<FableReviewInvocationKind, 'review' | 'chunk'>
+  pr?: string
 }): Promise<EngineRun> {
+  const reservation = await reserveFableReviewInvocation({ model: input.model, kind: input.kind, pr: input.pr })
+  if (reservation.status === 'refused') {
+    return {
+      reached: false, engine: 'claude', assistantText: '',
+      failureKind: 'review-quota-exhausted', diagnostics: reservation.reason,
+    }
+  }
   try {
     // execFile (unlike execFileSync) has no `input` option — the prompt must
     // be written to the child's own stdin instead. `promisify(execFile)`
@@ -3389,7 +3499,7 @@ async function runClaudeOnce(input: {
         timeout: input.timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
       })
-    call.child?.stdin?.end(input.prompt)
+    writePrompt(call.child?.stdin, input.prompt)
     const { stdout, stderr } = await call
     await writeSessionTranscript('claude', stdout, stderr ?? '')
     return withDiffCoverage('claude', stdout, input.diffPlan, decodeEngineOutput(stdout, stderr ?? ''))
@@ -3446,6 +3556,13 @@ export function toSecondOpinion(run: EngineRun): SecondOpinionResult {
 }
 
 function opinionFrom(run: EngineRun): SecondOpinionResult {
+  const result = verdictFrom(run)
+  // Ahead of everything else, so it survives however the text is cut, and
+  // never as the final line: `parseVerdict` and `verdictSummary` read that.
+  return run.modelPinNotice === undefined ? result : { ...result, text: `NOTICE: ${run.modelPinNotice}\n\n${result.text}` }
+}
+
+function verdictFrom(run: EngineRun): SecondOpinionResult {
   const shown = run.assistantText.trim().length > 0 ? run.assistantText : run.diagnostics
   if (!run.reached) {
     // A salvaged PARTIAL review (`salvagePartialVerdict`). The verdict stays

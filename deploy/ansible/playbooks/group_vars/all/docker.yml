@@ -1,0 +1,13 @@
+---
+# User-namespace remapping (docker_userns_remap, roles/docker).
+#
+# With remapping on, dockerd maps container uid N to host uid
+# docker_userns_remap_base_uid + N: roles/docker gives the `dockremap` user the
+# subordinate range starting here, and a file a container must read as its own uid
+# has to be owned by the host uid, not by the container's. A role that hands a
+# secret to a non-root container (roles/llamenos-prometheus) computes that owner
+# from this value, so the number lives in one place: change it here and the range
+# and the owners move together.
+#
+# In group_vars, like compose.yml, so every playbook and role sees one value.
+docker_userns_remap_base_uid: 100000

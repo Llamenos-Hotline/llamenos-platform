@@ -125,6 +125,13 @@ else
   fi
 fi
 
+# A retired setting in .env reaches no container (Compose forwards only the current
+# names), so nothing downstream can warn about it: an upgrade that leaves
+# NOTIFIER_API_KEY_PREVIOUS set silently loses the previous token. Name it here, where
+# it is visible, and stop before anything starts (#3559). Also run it by hand before an
+# upgrade: `bash check-legacy-env.sh`.
+bash ./check-legacy-env.sh .env
+
 # The ban-list and messaging-thread hash keys are secret FILES, never .env entries
 # (the app refuses them in the environment). Each is created once and never
 # overwritten: they are in no backup, so regenerating one silently drops every ban

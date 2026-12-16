@@ -11,6 +11,7 @@ const ROOT = resolve(__dirname, '../../..')
 
 const INPUTS = [
   'deploy/docker/first-run.sh',
+  'deploy/docker/check-legacy-env.sh',
   'deploy/docker/.env.example',
   'deploy/docker/docker-compose.yml',
   'deploy/docker/docker-compose.production.yml',

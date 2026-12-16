@@ -10,7 +10,10 @@
 #   1. passes scripts/verify-runtime.ts (Bun's simdutf text layer works),
 #   2. authenticates to stock postgres:17-alpine over SCRAM-SHA-256,
 #   3. applies every migration and reaches "Starting application...",
-#   4. actually BINDS and SERVES: GET /api/health/live and /api/health/ready
+#   4. runs as the numeric uid:gid the Dockerfile pins (#3637) — the Helm
+#      chart's securityContext names the same numbers, so an image whose user
+#      drifted would break every path it grants only to that user,
+#   5. actually BINDS and SERVES: GET /api/health/live and /api/health/ready
 #      over the container network both answer 200 (an image that migrates and
 #      then fails to bind still passed before this probe existed),
 # and PostgreSQL afterwards holds the migrated schema.
@@ -203,6 +206,18 @@ native_smoke() {
   # prints this as its final line on success.
   echo "$logs" | grep -q 'All migrations applied successfully' || { log "FAIL: migrations did not report success"; return 1; }
 
+  # The running process's ids (PID 1 of the container, i.e. what the entrypoint
+  # exec'd into) must be the ones the Dockerfile pins. Expected values are read
+  # from the Dockerfile, never restated.
+  local want_uid want_gid got_uid got_gid
+  read -r want_uid want_gid < <(bash "$REPO_ROOT/deploy/docker/runtime-ids.sh")
+  read -r got_uid got_gid < <(docker exec "$app" cat /proc/1/status | awk '/^Uid:/{u=$2} /^Gid:/{g=$2} END{print u, g}')
+  if [ "$got_uid:$got_gid" != "$want_uid:$want_gid" ]; then
+    log "FAIL: the app runs as uid:gid ${got_uid:-?}:${got_gid:-?}, but the Dockerfile pins $want_uid:$want_gid (the Helm chart's runAsUser/runAsGroup/fsGroup must match)"
+    return 1
+  fi
+  log "app runs as uid:gid $got_uid:$got_gid (pinned by the Dockerfile)"
+
   local tables
   tables="$(docker exec "$pg" psql -h 127.0.0.1 -U llamenos -d llamenos -tAc \
     "select count(*) from information_schema.tables where table_schema='public'")"
@@ -299,6 +314,8 @@ kvm_smoke() {
   mkdir -p "$work/seed"
   cp "$0" "$work/seed/image-smoke.sh"
   cp "$REPO_ROOT/deploy/docker/docker-compose.yml" "$work/seed/docker-compose.yml"
+  cp "$REPO_ROOT/deploy/docker/Dockerfile" "$work/seed/Dockerfile"
+  cp "$REPO_ROOT/deploy/docker/runtime-ids.sh" "$work/seed/runtime-ids.sh"
   printf 'instance-id: image-smoke\nlocal-hostname: image-smoke\n' > "$work/seed/meta-data"
   cat > "$work/seed/user-data" <<EOF
 #cloud-config
@@ -315,6 +332,7 @@ write_files:
         mount -o ro /dev/sr0 /mnt
         cp /mnt/image-smoke.sh /seed/scripts/image-smoke.sh
         cp /mnt/docker-compose.yml /seed/deploy/docker/docker-compose.yml
+        cp /mnt/Dockerfile /mnt/runtime-ids.sh /seed/deploy/docker/
         DEBIAN_FRONTEND=noninteractive apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y docker.io >/dev/null
         docker load -q -i /dev/vdb
         docker load -q -i /dev/vdc
@@ -330,7 +348,7 @@ runcmd:
   - [ sh, /root/guest.sh ]
 EOF
   genisoimage -quiet -output "$work/seed.iso" -volid cidata -joliet -rock \
-    "$work/seed/user-data" "$work/seed/meta-data" "$work/seed/image-smoke.sh" "$work/seed/docker-compose.yml"
+    "$work/seed/user-data" "$work/seed/meta-data" "$work/seed/image-smoke.sh" "$work/seed/docker-compose.yml" "$work/seed/Dockerfile" "$work/seed/runtime-ids.sh"
 
   qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$work/root.qcow2" 16G
   log "booting KVM guest with -cpu $CPU_MODEL (image=$IMAGE)"

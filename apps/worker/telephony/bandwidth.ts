@@ -2,6 +2,10 @@ import { safeFetch } from '../lib/safe-fetch'
 import { createLogger } from '../lib/logger'
 import {
   ProviderRecordingDeleteError,
+  ProviderCallStateError,
+  parseProviderTime,
+  readCallStateBody,
+  refuseCallStateResponse,
   assertHangupResponse,
   assertRecordingDeleted,
   collectRingResults,
@@ -11,6 +15,7 @@ import {
 } from './adapter'
 import type {
   TelephonyAdapter,
+  ProviderCallState,
   IncomingCallParams,
   CaptchaResponseParams,
   CallAnsweredParams,
@@ -339,6 +344,27 @@ export class BandwidthAdapter implements TelephonyAdapter {
     // Throws when EVERY leg failed (total outage) — see AllDialsFailedError. A partial
     // failure returns whatever succeeded (#1136).
     return collectRingResults(calls, 'Bandwidth', (msg, err) => logger.error(msg, err))
+  }
+
+  /**
+   * `GET /calls/{callId}` (#3510). A call is up while its `state` is `active`
+   * and over once it is `disconnected` (the record then carries `endTime` and a
+   * `disconnectCause`). Any other state is not one this adapter can vouch for in
+   * either direction, so it rejects. A 404 is not read as ended: Bandwidth keeps
+   * a hung-up call's information for 7 days, so a missing one is a wrong lookup.
+   */
+  async getCallState(callSid: string): Promise<ProviderCallState> {
+    const res = await this.bandwidthApi(`/calls/${encodeURIComponent(callSid)}`, { method: 'GET' })
+    if (!res.ok) return refuseCallStateResponse(res, 'Bandwidth')
+    const body = await readCallStateBody(res, 'Bandwidth')
+    switch (body.state) {
+      case 'active':
+        return { state: 'live' }
+      case 'disconnected':
+        return { state: 'ended', endedAt: parseProviderTime(body.endTime) }
+      default:
+        throw new ProviderCallStateError('Bandwidth', `unrecognised call state ${JSON.stringify(body.state)}`)
+    }
   }
 
   async cancelRinging(callSids: string[], exceptSid?: string): Promise<void> {

@@ -6,6 +6,12 @@ services:
     restart: unless-stopped
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+{% if llamenos_app_enabled | default(true) %}
+      # The app scrape job's bearer token (credentials_file in prometheus.yml): a
+      # file of its own, 0400 and owned by this container's uid, so it is not in the
+      # world-readable prometheus.yml (#3530).
+      - ./metrics-scrape-token:/etc/prometheus/secrets/metrics-scrape-token:ro
+{% endif %}
       # The role templates its rules to rules/llamenos.yml. This used to mount
       # ./alert-rules.yml — a path nothing creates — so Docker made it a
       # DIRECTORY at /etc/prometheus/rules/alert-rules.yml, prometheus.yml's

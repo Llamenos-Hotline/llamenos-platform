@@ -141,6 +141,7 @@ function deps() {
   return {
     ...serviceDeps(),
     resolveAdapter: async () => null,
+    resolveTelephony: async () => null,
     resolveIdentifier: async () => null,
     providerMedia: { __svc: 'providerMedia' } as never,
     incidentNotifier: { __svc: 'incidentNotifier' } as never,
@@ -185,11 +186,11 @@ describe('TaskScheduler', () => {
     // a required field of TaskSchedulerServiceDeps, so an omission is a compile
     // error at the one call site that builds it (#1567) rather than a worker
     // that quietly never runs.
-    it('hands the stale call reaper the calls service (#1136)', () => {
+    it('hands the stale call reaper the calls service and the hub telephony resolver (#1136, #3510)', () => {
       const { scheduler } = setup()
       const d = deps()
       scheduler.start(d)
-      expect(startStaleCallReaperWorker).toHaveBeenCalledWith(d.callsService)
+      expect(startStaleCallReaperWorker).toHaveBeenCalledWith(d.callsService, d.resolveTelephony)
     })
 
     // #1142: `cleanupStale` had no caller, so ghost clock-ins accumulated forever.

@@ -159,7 +159,11 @@ unchanged as `encryptedReason`; a row with only one of the two reads as `null`.
 reader set (§2.4.2) of the hub the ban lives in — for a ban placed on a call, the
 call's own hub, never the one being browsed. The hub key is not a reader (every member
 holds it) and neither is the instance-wide admin key. A client with no `admin` reader
-refuses to write; the server refuses (422) a reason whose envelopes name no admin
+never seals a reason to anyone else. On the ban form it refuses to write; on a **live call** the
+ban and the hang-up never wait on the reason (#3697): when the readers cannot be resolved (an
+unverified hub chain, a reader list that does not load, or no admin reader) the client bans and
+hangs up with no `encryptedReason`, keeps the typed text and says the reason was not saved
+securely and can be added later. The server refuses (422) a reason whose envelopes name no admin
 recipient and answers 503 when the hub has no admin recipient at all (§4.7 write guard,
 `assertAdminCanRead`).
 

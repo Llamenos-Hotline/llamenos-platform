@@ -25,9 +25,9 @@ describe('FreeSwitchAdapter', () => {
   const adapter = createAdapter()
 
   describe('getEndpointFormat', () => {
-    it('returns sofia/internal endpoint format', () => {
+    it('dials a phone through the gateway named trunk', () => {
       const result = adapter.getEndpointFormat('+15559876543')
-      expect(result).toBe('sofia/internal/+15559876543@trunk')
+      expect(result).toBe('sofia/gateway/trunk/+15559876543')
     })
   })
 

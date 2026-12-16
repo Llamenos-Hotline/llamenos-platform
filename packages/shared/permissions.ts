@@ -8,7 +8,7 @@
  */
 
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
-import hubChainVocabulary from '../protocol/hub-chain-permissions.json'
+import hubChainVocabulary from '../protocol/hub-chain-permissions.json' with { type: 'json' }
 
 // --- Permission Catalog ---
 

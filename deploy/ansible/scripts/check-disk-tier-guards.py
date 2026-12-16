@@ -56,11 +56,11 @@ GROUPS = {
 
 # Valid values for every var preflight checks; dummy, never real credentials.
 VALID_VARS = {
-    "domain": "hotline.example.org",
+    "domain": "hotline-ops.org",
     "acme_email": "ops@hotline-ops.org",
     "llamenos_app_image": "llamenos:check-disk-tier",
     "app_environment": "production",
-    "webhook_base_url": "https://api.hotline.example.org",
+    "webhook_base_url": "https://api.hotline-ops.org",
     "hmac_secret": secrets.token_hex(32),
     "server_secret": secrets.token_hex(32),
     "server_kek": secrets.token_hex(32),
@@ -74,7 +74,7 @@ VALID_VARS = {
     # and not a real one: nothing is encrypted to it.
     "backup_age_public_key": "age1" + "q" * 58,
     "llamenos_ntfy_enabled": True,
-    "ntfy_domain": "push.hotline.example.org",
+    "ntfy_domain": "push.hotline-ops.org",
     "llamenos_dns_validation_enabled": False,
     "dev_routes_enabled": False,
     "dev_reset_secret": "",
@@ -201,7 +201,7 @@ def preflight_cases(r: Runner) -> None:
     dns = {"llamenos_dns_validation_enabled": True, "ntfy_domain": "localhost"}
     rc, out = r.run(pf, inventory(), dns, "--limit", "llamenos-relay1")
     r.expect("preflight: relay DNS checks only ntfy_domain, resolving to the relay", True, out, rc,
-             must=["(item=localhost)"], must_not=["(item=api.hotline.example.org)", "(item=hotline.example.org)"])
+             must=["(item=localhost)"], must_not=["(item=api.hotline-ops.org)", "(item=hotline-ops.org)"])
 
     rc, out = r.run(pf, inventory(host_addr={"llamenos-relay1": "127.0.0.2"}), dns, "--limit", "llamenos-relay1")
     r.expect("preflight: ntfy_domain resolving elsewhere than the relay is refused", False, out, rc,

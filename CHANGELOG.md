@@ -210,6 +210,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
 - Epic 54 Phase 2 — Signal-style device linking via QR provisioning
 
+## 0.23.0 (2026-12-09)
+
+### Breaking Changes
+
+- Bun services stop trusting the distro certificate store; add a private CA with NODE_EXTRA_CA_CERTS (#3601)
+
+### Features
+
+- provision the Asterisk SIP trunk from the app (#1330) (#3491)
+- shift screens state the hub's time zone; hub create lets the admin pick it (#3472)
+- hub ban reasons are sealed to the hub's admins; platform bans carry no free text (#2191) (#3478)
+
+### Fixes
+
+- the wizard's hotline name, quick settings and progress take effect (#2195) (#3480)
+- reporting spam no longer 500s GET /calls/active for the hub (#2028) (#3494)
+- note editor call picker so Save can enable from the Notes tab (#3500)
+- ship the voicemail beep and hold music, and restart music after a wait message (#1316) (#3506)
+- run sip-bridge and signal-notifier images as the unprivileged bun user (#3548)
+- digest-pin every Ansible and Helm image; refuse an allow-all ingress policy (#3546)
+- panic wipe no longer fires on triple-Escape and forgets the server address (#3502)
+- refuse a phone the hotline cannot dial; read national input in the field's country (#3501)
+- preflight asserts the property ACME enforces on acme_email, not one literal (#3544)
+- audit log holds codes only, retention sweep, dedicated at-rest secret (#3418)
+- panic wipe keeps the #788 gate on api_config_set and restarts the app (#3558) (#3562)
+- account id vs device key in assignedTo; event location only inside the sealed details; spec who 'each admin' is (#1683) (#3469)
+- create a user with no phone; a phone, if present, must be dialable (#3556) (#3564)
+- give Kamailio and Asterisk a non-internal network so published SIP/RTP ports and carrier egress work (#3516)
+- released Linux and Windows builds ship in-app audio (#1770) (#3571)
+- bump x/crypto, otel and zlib floors in the static image (#3551)
+- exclude all app data from cloud backup and device transfer (#3464)
+- the PBX's ARI endpoint is deployment configuration; its SIP trunk is a platform control (#1332) (#3517)
+- phone default country from deployment config; ban form reads national input in it (#3563) (#3566)
+- correct the wrong owner in two links, generate every QUICKSTART secret, add an owner allowlist check (#3582) (#3590)
+- note scenarios create a real call and note; fields and replies survive (#3325) (#3591)
+- e2e (3) ejections — the outgoing page took the new server address; publish signal-notifier's port in CI (#3597) (#3600)
+- forward FALLBACK_BASE_URL and OUTAGE_EXPORT_DIR to the app container (#3635)
+- a phone leg presents the hotline number, never the caller's (#3650) (#3652)
+- SIP trunks make no credentials nothing uses (#1333) (#3647)
+- a cancelled admin job run stops, and no hub-chain lock outlives its caller (#3653) (#3671)
+- a 409 refusal is not success — keep refused writes and stop retrying them (#3661) (#3663)
+- zero the HKDF key serverEncrypt/serverDecrypt derive (#3638) (#3676)
+- settle an in-progress call its provider says has ended, so its volunteer is ringable again (#3510) (#3677)
+- pin acme_ca on every Caddy config, adapt them all in CI, one TLS-identity rule (#3585) (#3678)
+- run the Helm chart as the image's pinned uid/gid, and check they cannot drift (#3637) (#3681)
+- set the volunteer notification timer on the contact, not on /v2/send (#3508) (#3686)
+- TURN and metrics secrets off argv and out of 0644 files; name retired .env keys on the host (#3530, #3559) (#3687)
+- generate the release SBOM in an unprivileged job from a pinned, locked tool; guard privileged jobs against unlocked installs (#3693) (#3701)
+- a FreeSWITCH volunteer leg refuses display updates; proved on the wire (#3694) (#3710)
+
+### Security
+
+- upgrade serde_json to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (#3578)
+- remove the dead provider-WebRTC settings and the API secret they stored (#3441) (#3446)
+- Stronghold removed; device keys rest in an atomic 0600 Argon2id envelope file and the unlock lockout survives restart (#3498)
+- read the PBX SIP trunk only with the permission that writes it (#3604)
+- seal every volunteer identity column at rest — names, phones, push tokens, device names, invitee details (#2181) (#3443)
+
+### Privacy
+
+- drop hosting-provider and CI-host hardware names from three comments (#3554)
+
 ## 0.22.0 (2026-12-05)
 
 ### Breaking Changes

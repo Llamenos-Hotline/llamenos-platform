@@ -294,11 +294,22 @@ serviceAccount:
 
 # Pod-level settings
 podAnnotations: {}
+# The IDs below are the numeric user and group the app IMAGE runs as. The image
+# pins them (deploy/docker/Dockerfile creates `llamenos` as uid/gid 999), and the
+# chart repeats them because a Pod's securityContext names numbers, not accounts.
+# Keep all three equal to the image's:
+#   - runAsUser / runAsGroup: what the container process runs as. Anything the
+#     image grants only to its own user is writable only if these match it.
+#   - fsGroup: the group that owns the mounted volumes (the outage-export claim),
+#     so the app can write them.
+# Overriding any of them is only correct if you also build the image with
+# the same IDs. helm-validate.yml fails if the defaults drift from the Dockerfile.
 podSecurityContext:
-  fsGroup: 1000
+  fsGroup: 999
 securityContext:
   runAsNonRoot: true
-  runAsUser: 1000
+  runAsUser: 999
+  runAsGroup: 999
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities:

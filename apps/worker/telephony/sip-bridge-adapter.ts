@@ -99,7 +99,7 @@ export abstract class SipBridgeAdapter implements TelephonyAdapter {
     protected readonly bridgeSecret: string,
   ) {}
 
-  /** PBX-specific endpoint format: e.g. "PJSIP/phone@trunk" or "sofia/internal/phone@trunk" */
+  /** PBX-specific endpoint format: e.g. "PJSIP/phone@trunk" or "sofia/gateway/trunk/phone" */
   abstract getEndpointFormat(phone: string): string
 
   /** PBX type name for logging/debugging */
@@ -134,12 +134,14 @@ export abstract class SipBridgeAdapter implements TelephonyAdapter {
   }
 
   async ringVolunteers(params: RingVolunteersParams): Promise<string[]> {
-    const { callSid, callerNumber, volunteers, appTargets, pushRef, callbackUrl, hubId } = params
+    const { callSid, volunteers, appTargets, pushRef, callbackUrl, hubId } = params
     let result: unknown
     try {
+      // No caller number: the bridge presents the hotline number the call came in
+      // on as every phone leg's caller ID and must never send the caller's own
+      // number outward, so it is not given one to send (#3650).
       result = await this.bridgeRequest('POST', '/ring', {
         parentCallSid: callSid,
-        callerNumber,
         volunteers: volunteers.map((v) => ({ pubkey: v.callToken, phone: v.phone })),
         // In-app legs are INVITEs to a registered AOR on this PBX, not calls out
         // through the trunk, so the bridge needs them as their own list. Omitted

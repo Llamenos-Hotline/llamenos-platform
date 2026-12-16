@@ -18,6 +18,8 @@ import { createLogger } from '../lib/logger'
 import { ServiceError } from './service-error'
 import { recordCallAnswered, recordCallInbound } from '../routes/metrics'
 import type { SealedRecordingEraser } from './call-recordings'
+import type { TelephonyAdapterForHub } from './provider-recordings'
+import type { ProviderCallState } from '../telephony/adapter'
 import { DEFAULT_CALL_SETTINGS } from './call-settings'
 
 const logger = createLogger('services.calls')
@@ -41,8 +43,40 @@ export function ringingTtlMs(queueTimeoutSeconds: number): number {
   return queueTimeoutSeconds * 1000 + RINGING_MARGIN_MS
 }
 
-/** In-progress calls older than 2 hours are stale */
+/**
+ * In-progress calls older than 2 hours are stale. This is the BACKSTOP, not the
+ * mechanism: a call whose provider can be asked is settled long before it, by
+ * {@link CallsService.reconcileInProgressCalls}. It is what ends a call on an
+ * adapter with no call-status lookup, and a call the lookup could not answer for.
+ */
 const IN_PROGRESS_TTL_MS = 2 * 60 * 60 * 1000
+
+/**
+ * How long a call is left to its provider's own callbacks before the provider is
+ * asked whether it is still up (#3510). It is a COST knob, not a safety one: a
+ * call that is still live is never settled however old it is, because the answer
+ * comes from the provider — so a long call costs one status lookup per reaper
+ * tick and nothing else. Short enough that a dropped final callback frees the
+ * volunteer within minutes, long enough that an ordinary short call never
+ * triggers a lookup at all.
+ */
+export const RECONCILE_AFTER_MS = 5 * 60 * 1000
+
+/** What one {@link CallsService.reconcileInProgressCalls} pass did, call by call. */
+export interface ReconcileOutcome {
+  /** Calls the provider said had ended: archived, their volunteer free to be rung. */
+  settled: number
+  /** Calls the provider said are still up: untouched. */
+  live: number
+  /**
+   * Calls left alone because nothing could be asked — the hub's adapter has no
+   * `getCallState` (Asterisk, FreeSWITCH), or no adapter resolves. They end on
+   * the provider's callback or the 2-hour TTL.
+   */
+  unsupported: number
+  /** Calls left alone because the lookup failed or gave no usable answer. */
+  unanswered: number
+}
 
 type ActiveCallRow = typeof activeCalls.$inferSelect
 type CallRecordRow = typeof callRecords.$inferSelect
@@ -53,6 +87,17 @@ type CallRecordRow = typeof callRecords.$inferSelect
  */
 function newPushRef(): string {
   return randomBytes(16).toString('hex')
+}
+
+/**
+ * When a call ended, for its record: the provider's own time when it gave one and it is
+ * possible (not before the call began, not in the future), otherwise now.
+ */
+function plausibleEnd(reported: Date | undefined, startedAt: Date): Date {
+  const now = new Date()
+  if (!reported) return now
+  const at = reported.getTime()
+  return at >= new Date(startedAt).getTime() && at <= now.getTime() ? reported : now
 }
 
 export interface CallsServiceDeps {
@@ -281,6 +326,90 @@ export class CallsService {
     }
 
     return active
+  }
+
+  /**
+   * Settle in-progress calls whose provider says they are over, though its final
+   * status callback never reached us (#3510).
+   *
+   * Without this, a call whose callback is lost (provider incident, webhook 5xx,
+   * network) stays `in-progress` for {@link IN_PROGRESS_TTL_MS}, and its volunteer
+   * is `busy` — filtered out of ringing — the whole time. On a small hotline that
+   * is nobody rung at all.
+   *
+   * A call is a candidate once it has been up {@link RECONCILE_AFTER_MS}. It is
+   * settled ONLY on the provider's positive statement that it ended (see
+   * `TelephonyAdapter.getCallState`). The dangerous mistake is the other one —
+   * settling a genuinely long call frees a volunteer who is still talking to a
+   * caller — so age alone never settles anything, and every doubt leaves the call
+   * as it was: a failed lookup, an unrecognised status, an adapter with no lookup
+   * and a hub whose adapter cannot be resolved all count, and the TTL stays the
+   * backstop. Settling goes through {@link endCall}, the path the status callback
+   * itself takes, so the call's record and the volunteer's availability are
+   * exactly what they would have been had the callback arrived.
+   */
+  async reconcileInProgressCalls(resolveAdapter: TelephonyAdapterForHub): Promise<ReconcileOutcome> {
+    const now = Date.now()
+    const outcome: ReconcileOutcome = { settled: 0, live: 0, unsupported: 0, unanswered: 0 }
+
+    // `started_at` never follows `answered_at`, so it bounds the candidates from above; the exact
+    // test is on the moment the volunteer picked up, which is when the call's own clock starts.
+    const rows = await this.db
+      .select()
+      .from(activeCalls)
+      .where(and(
+        eq(activeCalls.status, 'in-progress'),
+        lte(activeCalls.startedAt, new Date(now - RECONCILE_AFTER_MS)),
+      ))
+    const candidates = rows.filter(
+      (row) => row.hubId && now - new Date(row.answeredAt ?? row.startedAt).getTime() >= RECONCILE_AFTER_MS,
+    )
+
+    const adapters = new Map<string, Awaited<ReturnType<TelephonyAdapterForHub>>>()
+    for (const row of candidates) {
+      const hubId = row.hubId as string
+      let adapter = adapters.get(hubId)
+      if (adapter === undefined) {
+        try {
+          adapter = await resolveAdapter(hubId)
+        } catch (err) {
+          logger.error('telephony adapter unresolvable; in-progress call left as it is', err, { hubId })
+          adapter = null
+        }
+        adapters.set(hubId, adapter)
+      }
+      if (!adapter?.getCallState) {
+        outcome.unsupported++
+        continue
+      }
+
+      let state: ProviderCallState
+      try {
+        state = await adapter.getCallState(row.callId)
+      } catch (err) {
+        // Not an answer: the call stays, and the next pass asks again.
+        logger.warn('provider call state unavailable; in-progress call left as it is', {
+          hubId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        outcome.unanswered++
+        continue
+      }
+      if (state.state === 'live') {
+        outcome.live++
+        continue
+      }
+
+      try {
+        await this.endCall(hubId, row.callId, state.endedAt)
+        outcome.settled++
+        logger.warn('in-progress call ended at the provider with no final status callback; settled', { hubId })
+      } catch (err) {
+        // 404: the callback (or the recording hook) ended it while we were asking.
+        if (!(err instanceof ServiceError && err.status === 404)) throw err
+      }
+    }
+    return outcome
   }
 
   /**
@@ -548,12 +677,13 @@ export class CallsService {
    * resolved again for the new answerer; an answer happens at most once, so
    * the second attempt settles it. A call that is gone is 404, as before.
    */
-  async endCall(hubId: string, callId: string): Promise<CallRecordRow> {
+  async endCall(hubId: string, callId: string, reportedEndedAt?: Date): Promise<CallRecordRow> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const live = await this.getActiveCallById(hubId, callId)
       if (!live) throw new ServiceError(404, 'Call not found')
       const recipients = await this.resolveRecordRecipients(live)
-      const record = await this.archiveEndedCall(hubId, callId, live.answeredBy ?? null, recipients)
+      const endedAt = plausibleEnd(reportedEndedAt, live.startedAt)
+      const record = await this.archiveEndedCall(hubId, callId, live.answeredBy ?? null, recipients, endedAt)
       if (record) return record
     }
     throw new Error(`endCall: call ${callId} kept changing answerer while ending`)
@@ -569,6 +699,7 @@ export class CallsService {
     callId: string,
     answeredBy: string | null,
     recipients: string[] | null,
+    endedAt: Date,
   ): Promise<CallRecordRow | null> {
     return this.db.transaction(async (tx) => {
       const [call] = await tx
@@ -584,7 +715,6 @@ export class CallsService {
 
       if (!call) return null
 
-      const endedAt = new Date()
       const duration = Math.floor(
         (endedAt.getTime() - new Date(call.startedAt).getTime()) / 1000,
       )

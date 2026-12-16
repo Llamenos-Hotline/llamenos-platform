@@ -58,6 +58,13 @@ struct DashboardView: View {
                         )
                     }
 
+                    if let unsaved = vm.unsavedBanReason {
+                        BanReasonUnsavedView(
+                            reason: unsaved,
+                            onDismiss: { vm.dismissUnsavedBanReason() }
+                        )
+                    }
+
                     // 1. Hero shift card
                     heroShiftCard(vm: vm)
 

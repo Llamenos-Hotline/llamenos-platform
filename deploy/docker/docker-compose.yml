@@ -57,6 +57,26 @@ x-secrets-preflight: &secrets-preflight
   volumes:
     - ./secrets-preflight.sh:/usr/local/share/llamenos/secrets-preflight.sh:ro
 
+# TLS identity preflight (#3585). Caddy requests certificates for DOMAIN (and, with
+# the production overlay, APP_/API_/CRYPTO_/DOWNLOADS_/UPDATES_DOMAIN) and gives
+# Let's Encrypt ACME_EMAIL as the account contact. A reserved contact such as
+# admin@example.org is refused by Let's Encrypt (`invalidContact`), after which
+# Caddy never obtains a certificate: every container reports healthy while :443
+# aborts every handshake. Caddy waits on this one-shot, which runs the SAME rule
+# Ansible's preflight runs (tls-identity-check.sh: one copy, not two). It checks
+# the raw values from .env (no defaults here), and an all-`localhost` stack, which
+# Caddy serves from its own CA, needs no contact address.
+x-tls-preflight: &tls-preflight
+  image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
+  restart: "no"
+  network_mode: none
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  entrypoint: ["/bin/sh", "/usr/local/share/llamenos/tls-identity-check.sh", "compose"]
+  volumes:
+    - ./tls-identity-check.sh:/usr/local/share/llamenos/tls-identity-check.sh:ro
+
 services:
   # ── Core ──────────────────────────────────────────────────
   app:
@@ -194,7 +214,7 @@ services:
       - ARI_PASSWORD=${ARI_PASSWORD:-}
       # CoTURN relay (profile: telephony). Both must be set for /sip-token
       # to return time-limited TURN credentials; TURN_SECRET must equal the
-      # coturn --static-auth-secret above. Unset = STUN-only ICE servers.
+      # coturn `static-auth-secret` (the coturn_auth config). Unset = STUN-only ICE servers.
       - TURN_HOST=${TURN_HOST:-}
       - TURN_SECRET=${TURN_SECRET:-}
       # The SIP edge's PUBLIC TLS trust anchor, published to clients in
@@ -279,12 +299,18 @@ services:
       - caddy-config:/config
     environment:
       - DOMAIN=${DOMAIN:-localhost}
-      - ACME_EMAIL=${ACME_EMAIL:-}
+      # The ACME account contact. `tls-preflight` (below) refuses an empty or reserved
+      # one whenever a public DOMAIN is set, so the fallback is reached only on
+      # `localhost`, which Caddy issues from its own internal CA and never takes to
+      # Let's Encrypt. Caddy needs SOME address here: `email` with none does not parse.
+      - ACME_EMAIL=${ACME_EMAIL:-admin@localhost}
     networks:
       - web
     depends_on:
       app:
         condition: service_healthy
+      tls-preflight:
+        condition: service_completed_successfully
 
   rustfs:
     image: rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
@@ -621,8 +647,16 @@ services:
     # credential scheme): the worker mints `username = <expiry>:<vol_…>` /
     # `credential = base64(HMAC-SHA1(TURN_SECRET, username))` tokens for
     # /api/telephony/sip-token, and coturn verifies them against the shared
-    # --static-auth-secret below. The secret stays server-side; a seized
-    # client credential dies at its expiry.
+    # `static-auth-secret` in the `coturn_auth` config below (-c). The secret
+    # stays server-side; a seized client credential dies at its expiry.
+    #
+    # The secret is NOT on the command line (#3530). A container's argv is
+    # /proc/<pid>/cmdline, which every account on the host can read, and with the
+    # secret a local account could mint TURN credentials and relay to the allowed
+    # media peer. Compose places `coturn_auth` in the container as a file of its
+    # own, mode 0400, owned by uid/gid 65534 (the image's user, `nobody`), so only
+    # the relay process and root can read it. `uid`/`gid`/`mode` on a config need a
+    # current Docker Compose v2 (older ones ignore them and leave the file 0444).
     #
     # --external-ip is needed only behind 1:1 NAT (a cloud VM whose public
     # address the host does not see on an interface); set TURN_EXTERNAL_IP to
@@ -676,10 +710,10 @@ services:
     # this ACL whatever is denied — measured. Do not treat the host-address denial
     # as holding there.
     command: >
+      -c /run/llamenos/coturn-auth.conf
       --realm=${DOMAIN:-localhost}
       --fingerprint
       --use-auth-secret
-      --static-auth-secret=${TURN_SECRET:-}
       --listening-port=${TURN_PORT:-3478}
       --min-port=${TURN_RELAY_MIN_PORT:-49160}
       --max-port=${TURN_RELAY_MAX_PORT:-49200}
@@ -708,6 +742,12 @@ services:
       --no-dtls
       --no-cli
       --log-file=stdout
+    configs:
+      - source: coturn_auth
+        target: /run/llamenos/coturn-auth.conf
+        uid: "65534"
+        gid: "65534"
+        mode: 0400
     healthcheck:
       # A STUN Binding request, which coturn answers UNAUTHENTICATED even in
       # --use-auth-secret mode (only TURN allocation needs the credential). So
@@ -877,6 +917,21 @@ services:
       retries: 3
       start_period: 10s
 
+  # ── TLS identity preflight (see x-tls-preflight above) ──
+  # The domain variables are passed through with no default so what is checked is
+  # what the operator wrote; the production overlay's are required by its caddy
+  # service, and are empty here on a base-only stack.
+  tls-preflight:
+    <<: *tls-preflight
+    environment:
+      - "DOMAIN=${DOMAIN:-}"
+      - "ACME_EMAIL=${ACME_EMAIL:-}"
+      - "APP_DOMAIN=${APP_DOMAIN:-}"
+      - "API_DOMAIN=${API_DOMAIN:-}"
+      - "CRYPTO_DOMAIN=${CRYPTO_DOMAIN:-}"
+      - "DOWNLOADS_DOMAIN=${DOWNLOADS_DOMAIN:-}"
+      - "UPDATES_DOMAIN=${UPDATES_DOMAIN:-}"
+
   # ── Secret preflight (one per profile, see x-secrets-preflight above) ──
   # Each is told the raw value of the secrets its profile needs and exits non-zero,
   # naming the variable and the reason (never the value), when one is empty, short,
@@ -960,6 +1015,12 @@ configs:
   ari_credentials:
     content: |
       password = ${ARI_PASSWORD:-}
+  # coturn's shared secret (#3530), placed in the container as a 0400 file owned by
+  # the relay's uid so it is never on coturn's command line. Must equal the app's
+  # TURN_SECRET: both render from the same variable.
+  coturn_auth:
+    content: |
+      static-auth-secret=${TURN_SECRET:-}
 
 volumes:
   asterisk-db:

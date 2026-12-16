@@ -14,9 +14,8 @@
 # the defect is the number of requests, not their spacing.
 #
 # WHAT THIS DOES. Runs the SAME Gradle invocations as ci.yml's
-# `android-build-test` on every push to `main` that can change what Android
-# resolves, so the cache a merge group restores already holds the whole graph and
-# the group makes (almost) no requests to Central. That is also what makes
+# `android-build-test` on every push to `main`, so the cache a merge group restores
+# already holds the whole graph and the group makes (almost) no requests to Central. That is also what makes
 # `max_entries_to_build: 2` safe: the traffic scales with cache misses, not with
 # group concurrency.
 #
@@ -48,7 +47,8 @@
 # dependency (so it lands in this cache) and the tests run Robolectric offline against it.
 # Before that, Robolectric fetched it into ~/.m2 DURING the tests, which no cache covers.
 #
-# `schedule` keeps the entry alive, and the 7-day rule is NOT what evicts it (#3222).
+# Every push and the `schedule` keep the entry alive, and the 7-day rule is NOT what
+# evicts it (#3222).
 # GitHub also evicts the least recently ACCESSED entry whenever the repository passes
 # 10 GB, and every open PR and merge-queue branch writes its own multi-hundred-MB Rust and
 # BuildKit entries that only that ref can read. On 2026-11-30 the repository held 10.68 GB
@@ -56,8 +56,12 @@
 # hours, not 7 days. Every android-e2e shard of the next merge groups then cold-fetched the
 # whole graph from Maven Central and the plugin portal behind one egress address, and a
 # single shard's miss ejected #3133 and #3192. Restoring an entry refreshes its access time,
-# so this job runs every three hours: the Gradle entries are then never the stalest thing in
-# the quota. Each restore costs minutes of a free runner and no registry request. The summary
+# so this job restores it as often as it can: on every push to `main`, and on a three-hourly
+# schedule for quiet stretches. GitHub does not honour that schedule: on 2026-12-09 it fired at
+# 06:07 and then 21:40, the entry last read at 15:58 was gone by 21:03, and two merge groups
+# were ejected by a 429 from Central on a cold graph. So a push may not be filtered by path,
+# however little it changes: its restore is what keeps the entry recent. A restore costs
+# minutes of a free runner and, with the cache present, no dependency download. The summary
 # step at the end prints the quota, so a repository sitting at its ceiling is a number in a
 # run summary and a warning, not an inference from a missing cache.
 #
@@ -69,16 +73,9 @@
 name: Android Cache Warm
 
 on:
+  # No `paths:` filter: restoring is what keeps the cache from being evicted (above).
   push:
     branches: [main]
-    # Only what can change the set of artifacts Android resolves. The generated
-    # Kotlin types (packages/protocol, packages/i18n) change source, not
-    # dependencies, so they are not here. A skipped push produces no run at all.
-    paths:
-      - "apps/android/**"
-      - ".github/workflows/android-cache-warm.yml"
-      - "scripts/ci/gradle-retry.sh"
-      - "scripts/ci/gradle-resolve-connected-test.init.gradle.kts"
   schedule:
     - cron: "37 */3 * * *"
   workflow_dispatch:

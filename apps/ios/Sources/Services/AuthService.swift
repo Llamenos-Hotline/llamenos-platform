@@ -229,6 +229,10 @@ final class AuthService {
         keychainService.delete(key: KeychainKey.deviceID)
         keychainService.deleteBiometricPIN()
         keychainService.clearLockoutState()
+        // The hub chains this device verified name every member of each hub and
+        // their roles: a signed-out device — and the PIN-lockout wipe, which ends
+        // here — must not keep them.
+        keychainService.deleteHubChainRecords()
         hasStoredKeys = false
         isBiometricEnabled = false
         hubURL = nil

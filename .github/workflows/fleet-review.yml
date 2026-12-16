@@ -365,6 +365,9 @@
 # Operator dials (all repo variables, never code changes):
 #   FLEET_REVIEW_PRIMARY    — `kimi` (default) | `claude`; which engine runs
 #                           first. Flipping it back re-pins review to claude.
+#                           Not read by `crypto-security-reviewer`, which
+#                           always runs claude first (`invokeProfileReview`,
+#                           specialist.ts).
 #   FLEET_REVIEW_FALLBACK   — `on` (default) | `off`; disables crossing to
 #                           the other engine on a cannot-run failure
 #                           (either direction — one toggle, because the
@@ -743,6 +746,13 @@ jobs:
       FLEET_REVIEW_FALLBACK: ${{ vars.FLEET_REVIEW_FALLBACK || 'on' }}
       FLEET_REVIEW_KIMI_MODEL: ${{ vars.FLEET_REVIEW_KIMI_MODEL }}
       FLEET_REVIEW_MODEL: ${{ vars.FLEET_REVIEW_MODEL || 'sonnet' }}
+      # Fable is capped at four actual invocations per ISO week, including
+      # smoke, retry, salvage and re-ask calls. The ledger lives under the one
+      # persistent FLEET_HOME shared by review-and-merge and this runner. Any
+      # other host must mount THAT store and set this same explicit marker;
+      # otherwise Fable is refused. Private per-host ledgers are not a global
+      # cap, and the iOS Mac must never acquire an independent allowance.
+      FLEET_REVIEW_BUDGET_SHARED: "1"
       # The reviewer's tool restriction, carried BY THIS WORKFLOW rather than
       # imported from `orchestrator/src/review.ts` at gate time. It must
       # equal `REVIEWER_TOOLS` in that module, and
@@ -1537,6 +1547,20 @@ jobs:
       - name: Smoke-test the review engine
         id: smoke
         if: steps.gate.outputs.outcome == 'run-engine'
+        env:
+          SMOKE_PR: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
+          # What the Fable boundary guard below needs to work out WHICH
+          # reviewers this PR requires, with the trusted base's own code: the
+          # same context the real "Review" step is given, and a token for the
+          # live label/description read (`pull-requests: read`, already held).
+          FLEET_CI_BRANCH: ${{ steps.ctx.outputs.branch }}
+          FLEET_CI_PR: ${{ steps.ctx.outputs.pr }}
+          FLEET_CI_HEAD_DIR: ${{ runner.temp }}/head
+          FLEET_CI_HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
+          FLEET_CI_BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
+          # Named so no engine process inherits it: it is handed to the one
+          # `gh api` call below and unset straight after.
+          BOUNDARY_GH_TOKEN: ${{ github.token }}
         run: |
           # Deliberately without -e (and with `set +e` below to make sure of
           # it): GitHub invokes `run:` steps as `bash -e {0}` by default, and
@@ -1566,8 +1590,8 @@ jobs:
           rev_binary=""
           rev_model=""
 
-          # $1: engine-misconfigured | engine-quota | engine-auth |
-          # engine-unavailable | engine-unreadable (it ran and answered, the
+          # $1: engine-misconfigured | engine-quota | review-quota-exhausted |
+          # engine-auth | engine-unavailable | engine-unreadable (it ran and answered, the
           # answer had no readable verdict — #1508) | base-stale (the PR's
           # base is too old to resolve the engines — not an engine fault).
           # $2: the raw engine
@@ -1642,6 +1666,81 @@ jobs:
               echo "engine-unavailable"
             fi
           }
+
+          # The version boundary for the Fable cap. This job runs the HEAD's
+          # YAML against the BASE's source, so on the PR that introduces the
+          # reservation primitive the base still has the old runClaudeOnce,
+          # which spawns whatever model it is handed with no reservation. A
+          # base WITHOUT the primitive may therefore run no Fable process at
+          # all, so refuse here, before any spawn, when a reviewer this PR
+          # actually requires resolves to Fable:
+          #   - the general reviewer's model (FLEET_REVIEW_MODEL, which the
+          #     claude engine also uses as the fallback and for every chunk),
+          #   - or a required profile's model, its own `model:` pin or, with no
+          #     pin, FLEET_REVIEW_MODEL. A profile pin does not by itself
+          #     refuse anything: a Fable pin on a profile this PR does not
+          #     require spawns nothing, and refusing it would block a review
+          #     set that is demonstrably free of Fable.
+          # The required set is worked out by the BASE's own decideReviewSet
+          # over the live PR labels/description and the base..head file list,
+          # the same inputs the real review reads, so it cannot disagree with
+          # the set that review runs. If it cannot be worked out, refuse: an
+          # unknown set is never read as a Fable-free one. A base that HAS the
+          # primitive skips all of this; every spawn reserves its own slot.
+          if [ ! -f orchestrator/src/review-budget.ts ]; then
+            boundary_why=""
+            if printf '%s' "${FLEET_REVIEW_MODEL:-}" | grep -qi fable; then
+              boundary_why="the general reviewer model ($FLEET_REVIEW_MODEL) is Fable"
+            else
+              boundary_pr_err="$RUNNER_TEMP/fable-boundary-pr-stderr.log"
+              boundary_pr="$(GH_TOKEN="${BOUNDARY_GH_TOKEN:-}" gh api "repos/${GITHUB_REPOSITORY:-}/pulls/${FLEET_CI_PR:-}" 2>"$boundary_pr_err")"
+              boundary_pr_status=$?
+              if [ "$boundary_pr_status" -ne 0 ]; then
+                boundary_why="the PR's labels and description could not be read, so the required reviewers are unknown: $(cat "$boundary_pr_err" 2>/dev/null)"
+              else
+                boundary_json="$(BOUNDARY_PR_JSON="$boundary_pr" bun -e '
+                  import { join } from "node:path"
+                  import { ciContextFromEnv, ciChangedFiles, decideReviewSet } from "./orchestrator/src/ci.ts"
+                  import { resolveReviewerLabel, AGENT_REGISTRY_DIR } from "./orchestrator/src/specialist.ts"
+                  const ctx = ciContextFromEnv(process.env, process.cwd())
+                  if (ctx === undefined) throw new Error("FLEET_CI_BRANCH, FLEET_CI_HEAD_DIR, FLEET_CI_HEAD_SHA and FLEET_CI_BASE_SHA must all be set")
+                  const pr = JSON.parse(process.env.BOUNDARY_PR_JSON || "")
+                  const registry = join(process.cwd(), AGENT_REGISTRY_DIR)
+                  const resolve = (name) => resolveReviewerLabel(name, registry)
+                  const decision = await decideReviewSet({
+                    labels: pr.labels.map((l) => l.name),
+                    changedFiles: await ciChangedFiles(ctx),
+                    description: (pr.title ?? "") + "\n\n" + (pr.body ?? ""),
+                    resolve,
+                  })
+                  if (!decision.ok) throw new Error(decision.reason)
+                  const general = process.env.FLEET_REVIEW_MODEL || "sonnet"
+                  const fable = []
+                  for (const name of decision.profiles) {
+                    const resolved = await resolve(name)
+                    if (!resolved.ok) throw new Error(resolved.reason)
+                    if (/fable/i.test(resolved.profile.model ?? general)) fable.push(name)
+                  }
+                  console.log(JSON.stringify({ profiles: decision.profiles, fable }))
+                ' 2>"$RUNNER_TEMP/fable-boundary-stderr.log")"
+                boundary_status=$?
+                if [ "$boundary_status" -ne 0 ]; then
+                  boundary_why="the required reviewers could not be worked out: $(cat "$RUNNER_TEMP/fable-boundary-stderr.log" 2>/dev/null)"
+                else
+                  boundary_fable="$(printf '%s' "$boundary_json" | jq -r '.fable | join(", ")')"
+                  if [ -n "$boundary_fable" ]; then
+                    boundary_why="a required reviewer resolves to Fable: $boundary_fable"
+                  else
+                    echo "fleet/review: the trusted base has no Fable reservation primitive, and the required review set ($(printf '%s' "$boundary_json" | jq -r '.profiles | if length == 0 then "general only" else join(", ") end')) uses no Fable model — proceeding"
+                  fi
+                fi
+              fi
+            fi
+            if [ -n "$boundary_why" ]; then
+              fail "review-quota-exhausted" "the trusted base has no shared Fable reservation primitive (orchestrator/src/review-budget.ts) and $boundary_why; refusing every Fable spawn across the base/head version boundary"
+            fi
+          fi
+          unset BOUNDARY_GH_TOKEN
 
           # THE single source for what to smoke-test: a `bun -e` import of
           # `reviewerInvocationFor` from THIS job's own BASE checkout of
@@ -2024,6 +2123,31 @@ jobs:
               att_err="the $2 CLI is not on PATH on this runner"
               return 0
             fi
+            # Reserve immediately before the real spawn. A Fable smoke call
+            # spends the same four-slot ISO-week budget as a review. Dynamic
+            # import crosses the head-YAML/base-source boundary fail closed:
+            # a base without the primitive cannot start Fable, while every
+            # non-Fable model remains independent of that new module.
+            if [ "$1" = "claude" ] && printf '%s' "$3" | grep -qi fable; then
+              budget_json="$(SMOKE_MODEL="$3" SMOKE_RUN="${GITHUB_RUN_ID:-}" bun -e '
+                const { reserveFableReviewInvocation } = await import("./orchestrator/src/review-budget.ts")
+                const result = await reserveFableReviewInvocation({
+                  model: process.env.SMOKE_MODEL || "",
+                  kind: "smoke",
+                  pr: process.env.SMOKE_PR || undefined,
+                  run: process.env.SMOKE_RUN || undefined,
+                })
+                console.log(JSON.stringify(result))
+                if (result.status === "refused") process.exitCode = 20
+              ' 2>"$RUNNER_TEMP/fable-budget-stderr.log")"
+              budget_status=$?
+              if [ "$budget_status" -ne 0 ] || [ "$(printf '%s' "$budget_json" | jq -r '.status // empty')" != "reserved" ]; then
+                att_state="cannot-run"; att_class="review-quota-exhausted"; att_exit=1
+                att_out="$budget_json"
+                att_err="$(cat "$RUNNER_TEMP/fable-budget-stderr.log" 2>/dev/null || true)"
+                return 0
+              fi
+            fi
             if [ "$1" = "kimi" ]; then
               att_out="$(cd "$root" && kimi --output-format stream-json -p "$smoke_prompt" $3 --agent-file "$fallback_agent" 2>"$RUNNER_TEMP/kimi-run-stderr.log")"
               att_exit=$?
@@ -2365,7 +2489,37 @@ jobs:
           # two steps below tell a reviewer rejecting the diff from a review
           # that never produced anything. Absent means no result.
           FLEET_REVIEW_RESULT_FILE: ${{ runner.temp }}/fleet-review-result
-        run: bun orchestrator/src/cli.ts review-ci
+        run: |
+          # The guard in the smoke step reads the PR once, so a label added
+          # afterwards could still change which reviewers review-ci runs. On a
+          # base without the reservation primitive that would be an uncapped
+          # Fable spawn, so close the race at the spawn itself: every claude
+          # the review starts (review, chunk, salvage, re-ask, specialist) goes
+          # through a shim that refuses a Fable model and otherwise execs the
+          # real binary. review.ts forwards PATH to its engine, so the shim
+          # sits in front of every one. A base WITH the primitive reserves a
+          # slot at each spawn and needs none.
+          if [ ! -f orchestrator/src/review-budget.ts ]; then
+            real_claude="$(command -v claude || true)"
+            if [ -n "$real_claude" ]; then
+              shim_dir="$RUNNER_TEMP/no-fable-bin"
+              mkdir -p "$shim_dir"
+              shim="$(cat <<'SHIM'
+          #!/usr/bin/env bash
+          for arg in "$@"; do
+            case "$arg" in
+              *[Ff][Aa][Bb][Ll][Ee]*) echo "fleet/review: refusing a Fable spawn: the trusted base has no shared reservation primitive (orchestrator/src/review-budget.ts)" >&2; exit 1 ;;
+            esac
+          done
+          exec @REAL_CLAUDE@ "$@"
+          SHIM
+          )"
+              printf '%s\n' "${shim//@REAL_CLAUDE@/$(printf '%q' "$real_claude")}" > "$shim_dir/claude"
+              chmod +x "$shim_dir/claude"
+              export PATH="$shim_dir:$PATH"
+            fi
+          fi
+          bun orchestrator/src/cli.ts review-ci
 
       # Invariant 5 again, at the STEP level this time. Every reviewing step
       # above is opt-in (`if: ... == 'run-engine'`), which makes GREEN this
@@ -2712,6 +2866,7 @@ jobs:
                   cache-fail) token="REJECTED:cached" ;;
                   unreadable) token="NO-VERDICT:unreadable" ;;
                   budget-exhausted) token="NO-VERDICT:budget-exhausted" ;;
+                  review-quota-exhausted) token="NO-VERDICT:review-quota-exhausted" ;;
                   # #3226: two HOLDS that name no defect. A reviewer that stopped
                   # before it had read the whole diff, and one that read all of
                   # it and wrote no verdict line. Neither is `REJECTED:` (nothing
@@ -2742,6 +2897,7 @@ jobs:
                       # without the smoke step itself failing.
                       *:base-stale) token="NO-VERDICT:base-stale" ;;
                       failure:engine-quota) token="NO-VERDICT:engine-quota" ;;
+                      failure:review-quota-exhausted) token="NO-VERDICT:review-quota-exhausted" ;;
                       failure:engine-auth) token="NO-VERDICT:engine-auth" ;;
                       failure:engine-misconfigured) token="NO-VERDICT:engine-misconfigured" ;;
                       failure:engine-unavailable) token="NO-VERDICT:engine-unavailable" ;;
@@ -2784,6 +2940,7 @@ jobs:
             NO-VERDICT:report-missing) detail="the review reached a verdict but wrote no report, so nothing could be published to the PR; re-request the review (#2082)" ;;
             NO-VERDICT:did-not-run) detail="the gate chose to review but no review result was produced" ;;
             NO-VERDICT:engine-quota) detail="the review engine hit a usage limit before reviewing anything" ;;
+            NO-VERDICT:review-quota-exhausted) detail="the shared four-invocation Fable ISO-week budget is exhausted or cannot be verified; no Fable process was started and spent claims are never refunded" ;;
             NO-VERDICT:engine-auth) detail="the review engine is not logged in on the runner" ;;
             NO-VERDICT:engine-misconfigured) detail="the review engine or its model id is misconfigured" ;;
             NO-VERDICT:engine-unavailable) detail="the review engine could not be run" ;;
@@ -3101,7 +3258,7 @@ jobs:
           # marker keeps even a repeated failure from posting twice.
           if [ "$REVIEW_RESULT" = "failure" ] && [ "$posted" -eq 0 ] && [ -n "${ENGINE_FAILURE:-}" ]; then
             case "$ENGINE_FAILURE" in
-              engine-quota|engine-auth|engine-misconfigured|engine-unavailable)
+              engine-quota|review-quota-exhausted|engine-auth|engine-misconfigured|engine-unavailable)
                 nv_marker="<!-- fleet-review:no-verdict:$ENGINE_FAILURE -->"
                 if grep -qF -- "$nv_marker" "$RUNNER_TEMP/existing.txt"; then
                   echo "already posted: no-verdict notice ($ENGINE_FAILURE)"

@@ -716,25 +716,15 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/bun-install
 
-      - name: Audit dependencies
-        run: |
-          # Fails on any HIGH or CRITICAL advisory that is not in the
-          # explicit, dated, individually-justified allowlist at
-          # .github/ci/audit-allowlist.txt. Any *new* high/critical finding
-          # fails CI immediately — nothing here is a blanket suppression.
-          #
-          # To update: re-run this command locally, diff the findings
-          # against the allowlist, and add a justified entry (or fix the
-          # dependency) for anything new. Do not widen --audit-level.
-          ALLOWLIST=.github/ci/audit-allowlist.txt
-          IGNORE_ARGS=()
-          while IFS= read -r id; do
-            [[ -z "$id" ]] && continue
-            IGNORE_ARGS+=("--ignore=$id")
-          done < <(grep -oE '^GHSA-[a-z0-9-]+' "$ALLOWLIST")
-
-          echo "Ignoring ${#IGNORE_ARGS[@]} allowlisted advisories from $ALLOWLIST"
-          bun audit --audit-level=high "${IGNORE_ARGS[@]}"
+      - name: Audit dependencies (every tree)
+        # Fails on any HIGH or CRITICAL advisory in ANY dependency tree the repo
+        # resolves — the root workspaces and each independently-locked sidecar
+        # (signal-notifier/, sip-bridge/) — that is not in the explicit, dated,
+        # individually-justified allowlist at .github/ci/audit-allowlist.txt.
+        # The trees are derived from the tracked lockfiles, not listed here, and
+        # a lockfile or package.json nothing audits is itself an error (#3389).
+        # Do not widen --audit-level (set inside the script).
+        run: bun scripts/ci/audit-dependency-trees.ts
 
   # ─── E2E + Backend BDD Tests (Docker Compose) ──────────────
   e2e:
@@ -2623,7 +2613,7 @@ jobs:
 
       - name: Install cargo-ndk
         if: steps.crypto-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-ndk --locked
+        run: cargo install cargo-ndk --version 4.1.2 --locked
 
       - name: Build crypto .so for x86_64 emulator
         if: steps.crypto-cache.outputs.cache-hit != 'true'
@@ -2684,19 +2674,15 @@ jobs:
           wait_for_signal: 'true'
           wait_for_sip_bridge: 'true'
 
-      - name: Cache AVD snapshot
-        id: avd-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-34-default-x86_64-${{ runner.os }}
-
-      # The AVD snapshot is a *speed* optimisation: pre-booting the AVD here
-      # populates the cache above and — more importantly — leaves the SDK
-      # packages installed, so the test step's own `sdkmanager --install` is a
-      # no-op instead of a fresh download.
+      # Pre-booting the AVD here leaves the SDK packages installed, so the test
+      # step's own `sdkmanager --install` is a no-op instead of a fresh download,
+      # and puts that download behind the retries below.
+      #
+      # The AVD is deliberately NOT in the Actions cache. It was 1.6 GB of a 10 GB
+      # repository quota, written by merge groups onto refs no later run can read,
+      # and GitHub evicts the least recently used entry past the quota: that is how
+      # the warm Gradle cache disappeared and every job cold-fetched from Maven
+      # Central into a 429 (see android-cache-warm.yml).
       #
       # Creating it is unreliable, and never for emulator reasons. Measured
       # across merge-queue runs 37464036761 and 37467885061, one shard in four
@@ -2714,9 +2700,8 @@ jobs:
       # cost time, not coverage — it must never skip the test steps below.
       # The test steps themselves stay fatal: a real Cucumber failure must
       # still fail this job, and therefore `ci-status`.
-      - name: Create AVD snapshot (cache miss only)
+      - name: Create AVD snapshot
         id: avd-create
-        if: steps.avd-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -3612,6 +3597,31 @@ jobs:
           fi
           echo "No raw crypto label violations found."
 
+      # Pinned-index snapshots are append-only AGAINST THE MERGE BASE (#3641).
+      # `label_registry_indices_are_append_only` (crypto-tests) compares the
+      # registry with the in-tree snapshot, which the PR author regenerates, so
+      # a renumber shipped together with a regenerated snapshot passes it. This
+      # step reads each snapshot in WIRE_SNAPSHOTS at the base and at the head
+      # and fails, naming the index, on any changed, removed, inserted or
+      # gapped entry. It runs on pull_request AND merge_group: in the queue the
+      # head is the group, so two PRs that are each fine alone are judged
+      # together. Exit 1 is a violation; exit 2 is "did not run" (no base, an
+      # unreadable revision); both fail this step, which fails crypto-guardrails
+      # and therefore ci-status.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Check pinned-index snapshots are append-only against the merge base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bun scripts/ci/wire-snapshot-append-only.ts
+
       - name: Check for 'as any' in new code
         if: github.event_name == 'pull_request'
         run: |
@@ -3735,29 +3745,30 @@ jobs:
             RANGE="$BASE..$HEAD"
           fi
 
-          FILES=$(git diff --name-only --diff-filter=d "$RANGE" -- '*.ts' '*.tsx' \
-            | grep -vE '^(dist/|\.features-gen|\.features-gen-backend|packages/protocol/generated/|packages/i18n/generated/)' \
-            || true)
+          # The list stays in a file: in a step output it reaches the next step
+          # through the environment, where Linux caps one string at 128 KiB (#3730).
+          CHANGED="$RUNNER_TEMP/changed-ts.txt"
+          LINTABLE="$RUNNER_TEMP/lintable-ts.txt"
+          git diff --name-only --diff-filter=d "$RANGE" -- '*.ts' '*.tsx' > "$CHANGED"
+          grep -vE '^(dist/|\.features-gen|\.features-gen-backend|packages/protocol/generated/|packages/i18n/generated/)' \
+            "$CHANGED" > "$LINTABLE" || true
 
           echo "Changed lintable files:"
-          echo "$FILES"
+          cat "$LINTABLE"
 
-          {
-            echo "files<<EOF"
-            echo "$FILES"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+          if [[ -s "$LINTABLE" ]]; then
+            echo "list=$LINTABLE" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Run ESLint on changed files
-        if: steps.changed.outputs.files != ''
+        if: steps.changed.outputs.list != ''
         env:
-          # Via env, never `${{ }}` inside the script: the shell would expand
-          # the `$pubkey` in `users_.$pubkey.tsx` (TanStack route files carry a
-          # literal `$`) to nothing, and ESLint then fails on a path that does
-          # not exist (#2266). A filename is data, not shell source.
-          CHANGED_FILES: ${{ steps.changed.outputs.files }}
+          LINT_LIST: ${{ steps.changed.outputs.list }}
         run: |
-          printf '%s\n' "$CHANGED_FILES" | xargs -r -d '\n' bunx eslint
+          # xargs reads the names from the file, one per line, so no shell parses
+          # them: the `$pubkey` in `users_.$pubkey.tsx` (TanStack route files
+          # carry a literal `$`) stays as written (#2266).
+          xargs -r -d '\n' -a "$LINT_LIST" bunx eslint
 
   # ─── Migration Drift Check ────────────────────────────────────
   migration-drift:
@@ -3820,9 +3831,9 @@ jobs:
       # A numbered migration that cannot land as named (a number the base or
       # an older open PR already has, a stale prevId), and a timestamped one
       # without its snapshot, fail HERE with the command that fixes them,
-      # instead of in the merge group (#2391). The open-PR sweep is one
-      # `gh pr list`, made only when the PR adds a migration, and only on
-      # pull_request: in a merge group the queue has already ordered them.
+      # instead of in the merge group (#2391). The open-PR sweep reads every
+      # open PR's files, is made only when the PR adds a migration, and only
+      # on pull_request: in a merge group the queue has already ordered them.
       - name: Check migration claims
         id: claims
         env:
@@ -3931,6 +3942,16 @@ jobs:
       - name: Check CodeQL language coverage
         run: bun scripts/check-codeql-languages.ts
 
+      # A job that can sign, attest or publish must not fetch a program from a registry at
+      # run time without a lockfile (#3693): `npx --yes @cyclonedx/cdxgen` in the release
+      # job meant whatever npm served that day ran with the signing identity. Lists the
+      # privileged jobs it scanned, then fails naming any unpinned `npx`/`bunx`/`pip
+      # install`/`cargo install`. Its own tests (scripts/ci/check-privileged-installs.test.ts)
+      # run in repo-tests and put the removed step back to watch it be refused. Node
+      # built-ins and Bun's YAML parser only, so no `bun install`.
+      - name: Check privileged jobs install nothing unlocked
+        run: bun scripts/ci/check-privileged-installs.ts
+
       # Parallel backend-bdd workers collide on a resource name made unique only
       # by Date.now() (millisecond resolution) — a 409 that surfaces in the merge
       # queue as an ejection of an unrelated PR (#1632). Node built-ins only, so
@@ -4022,6 +4043,18 @@ jobs:
       # what a self-hoster is told to set -- including, since #1622, the webhook IP
       # allowlist posture: production refuses to boot with no allowlist and no
       # explicit WEBHOOK_IP_ALLOWLIST=disabled.
+      #
+      # HTTP_PORT / HTTPS_PORT are the exception: this stack must not compete for
+      # 80 and 443 on a machine it does not own. A run on 2026-12-09 failed to bind
+      # host 443/tcp ("address already in use") and ejected an unrelated PR from the
+      # merge queue; it was the only such failure in the 30 days before. Which process
+      # held the port was never established. It is not a standing service of the
+      # runner image: a passing run on the same image (ubuntu-26.04, 20261129.15.1)
+      # had nothing listening on 80 or 443 before the stack started. The socket
+      # listings below exist to name the holder next time (#3664). Both ports here
+      # are unprivileged and below the ephemeral range, so no outbound connection can
+      # be sitting on them either. HTTPS_PORT carries the TCP and the UDP (HTTP/3)
+      # publish. The compose default stays 443.
       - name: Write a production .env
         run: |
           set -euo pipefail
@@ -4035,6 +4068,8 @@ jobs:
           STORAGE_ACCESS_KEY=smoketestaccess
           STORAGE_SECRET_KEY=$(openssl rand -hex 16)
           DOMAIN=localhost
+          HTTP_PORT=18080
+          HTTPS_PORT=18443
           HOTLINE_NAME=Llamenos
           ENVIRONMENT=production
           WEBHOOK_BASE_URL=https://smoke.invalid
@@ -4053,6 +4088,13 @@ jobs:
           source scripts/lib/server-hash-keys.sh
           ensure_hash_key_files deploy/docker/secrets 0444
           echo "wrote .env with $(grep -c . .env) values"
+
+      # `sudo`: without it `ss` omits the process holding another user's socket.
+      - name: List the host's listening sockets before the stack starts
+        run: |
+          set -euo pipefail
+          sudo ss -ltnp
+          sudo ss -lunp
 
       # No optional profiles. That is the point: the default deployment, which
       # is what a self-hoster gets, is the one that must work.
@@ -4187,6 +4229,58 @@ jobs:
             exit 1
           }
           echo "  ok    readiness is 200 with the Signal profile enabled"
+
+      # Everything above talks to the app from inside its container. This is the
+      # only check that goes in the way a client does: through the ingress, on the
+      # ports the .env published, verifying the certificate against Caddy's own
+      # local CA (DOMAIN=localhost, so no ACME).
+      - name: Assert the ingress serves on its published ports
+        run: |
+          set -euo pipefail
+          compose() { docker compose -p smoke --env-file .env -f deploy/docker/docker-compose.yml "$@"; }
+          http_port=$(sed -n 's/^HTTP_PORT=//p' .env)
+          https_port=$(sed -n 's/^HTTPS_PORT=//p' .env)
+
+          for proto in tcp udp; do
+            bound=$(compose port --protocol "$proto" caddy 443)
+            [ "$bound" = "0.0.0.0:$https_port" ] || {
+              echo "::error::the ingress publishes 443/$proto on '$bound', expected 0.0.0.0:$https_port"
+              exit 1
+            }
+            echo "  ok    443/$proto is published on $bound"
+          done
+
+          # `up` returns when the container is started, not when Caddy has issued
+          # its certificate and is serving.
+          ca="$RUNNER_TEMP/smoke-caddy-root.crt"
+          code=000
+          for _ in $(seq 1 24); do
+            compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$ca" >/dev/null 2>&1 &&
+              code=$(curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}' "https://localhost:$https_port/api/health/ready") &&
+              [ "$code" = "200" ] &&
+              break
+            sleep 5
+          done
+          [ "$code" = "200" ] || {
+            echo "::error::https://localhost:$https_port/api/health/ready returned $code through the ingress, expected 200"
+            compose logs --tail=40 caddy
+            exit 1
+          }
+          echo "  ok    GET https://localhost:$https_port/api/health/ready -> $code"
+
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:$http_port/")
+          [ "$code" = "308" ] || {
+            echo "::error::http://localhost:$http_port/ returned $code, expected a 308 redirect to HTTPS"
+            exit 1
+          }
+          echo "  ok    GET http://localhost:$http_port/ -> $code"
+
+      - name: List the host's listening sockets after a failure
+        if: failure()
+        run: |
+          set -euo pipefail
+          sudo ss -ltnp
+          sudo ss -lunp
 
       - name: Tear down
         if: always()

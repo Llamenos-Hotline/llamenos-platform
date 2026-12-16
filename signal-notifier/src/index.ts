@@ -64,7 +64,7 @@ async function migrate() {
   await pgClient`
     UPDATE signal_audit_log SET error_message = 'unclassified'
     WHERE error_message IS NOT NULL
-      AND error_message !~ '^(not_found|unclassified|unregistered|rate_limited|untrusted_identity|bridge_unreachable|http_[0-9]{3})$'
+      AND error_message !~ '^(not_found|unclassified|unregistered|rate_limited|untrusted_identity|bridge_unreachable|expiration_failed|http_[0-9]{3})$'
   `
   await pgClient`
     UPDATE signal_audit_log SET metadata = split_part(metadata, ':', 1)

@@ -4321,12 +4321,16 @@
   "offline": {
     "banner": "Aad ayaad ka baxday shabakadda. Wicitaannada iyo fariimaha ma shaqeynayaan ilaa isku xirku soo noqdo.",
     "discardQueue": "Tuur ficillada la keydiyay",
+    "dismissRefused": "Ka saar",
     "operationQueued": "Saved offline — will sync when connected",
     "pendingCount": "{{count}} pending",
     "pendingCountOne": "{{count}} pending",
     "pendingSyncMessage": "{{count}} operations waiting to sync",
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Ficillada la keydiyay ee khadka-ka-baxsan ee qalabkan lama akhriyi karo, sidaa darteed wax cusub lagama keydin karo marka aan khadka lagu jirin. Tuur si aad u sii wadato.",
+    "refusedCode": "Koodhka khaladka: {{code}}",
+    "refusedHeadMoved": "Doorarka xarunta ayaa marka hore is beddelay. Hubi, ka dibna mar kale samee isbeddelkan haddii weli loo baahdo.",
+    "refusedLastAdmin": "Xaruntu waxay ku hadhi lahayd maamule la'aan maareyn kara doorarka oo furi kara diiwaankeeda.",
     "rejected": "Lama kaydin: serverku wuu diiday",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -4543,6 +4547,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Qofka wacay waa la mamnuucay wicitaankuna wuu dhammaaday, laakiin sababtaada si ammaan ah looma kaydin karin. Qoraalkaagii wali halkan buu yaal; sababta mamnuucidda waad ku dari kartaa mar dambe.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"
@@ -4874,6 +4879,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Diiwaanka awoodda xaruntan wuu kala qaybsamay",
+      "behindTitle": "Seerfarku wuxuu lumiyay isbeddelladii u dambeeyay ee diiwaanka awoodda xaruntan",
+      "behindBody": "Waxay u egtahay in seerfarka laga soo celiyay kayd. Qalabkani wali wuu hayaa {{count}} isbeddel ee lumay. Wax cusub laguma sir-qarin doono xaruntan ilaa seerfarku mar kale haysto.",
+      "behindResubmit": "Ku soo celi seerfarka",
+      "behindResubmitting": "Waa la soo celinayaa…",
+      "behindResubmitFailed": "Lama soo celin karin. Isku day mar kale.",
+      "behindResubmitStalled": "Server-ku wuu aqbalay isbeddellada laakiin ma hayn. Weydii hawlwadeenka server-ka inuu hubiyo.",
       "refusedTitle": "Diiwaanka awoodda xaruntan waxaa ku jira isbeddel aan cidna oggolaan",
       "sealingStopped": "Wax cusub laguma sir-dhigi doono xaruntan ilaa maamule xalliyo. Server-ku waxa laga yaabaa inuu ku tusayo taariikh ka duwan tan xubnaha kale.",
       "staleSigner": "Isbeddel dhowaan ka dhacay xaruntan waxaa saxeexay qalab uu milkiiluhu ka saaray ({{count}}).",

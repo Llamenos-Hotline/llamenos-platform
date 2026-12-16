@@ -1,4 +1,4 @@
-import type { BridgeClient, BridgeEvent } from './bridge-client'
+import { type BridgeClient, type BridgeEvent, isBridgeLegId, newBridgeLegId } from './bridge-client'
 import type { WebhookSender } from './webhook-sender'
 import {
   CALLBACK_PATHS,
@@ -47,10 +47,18 @@ export class AllRingLegsFailedError extends Error {
   }
 }
 
-/** A volunteer phone to ring for a waiting caller (POST /ring from the worker) */
+/**
+ * A volunteer phone to ring for a waiting caller (POST /ring from the worker).
+ *
+ * There is deliberately no caller number here. A phone leg goes out through a
+ * third-party carrier, and the caller — on a GSM phone, with no account — cannot
+ * consent to their number being handed to it, so a phone leg presents the
+ * hotline number the call came in on (the parent call's `calledNumber`). The
+ * bridge already knows who is calling from the inbound channel; nothing on the
+ * ring path needs it, so the request does not carry it (#3650).
+ */
 export interface RingRequest {
   parentCallSid: string
-  callerNumber: string
   /** `pubkey` carries the opaque call token, never a real pubkey */
   volunteers: Array<{ pubkey: string; phone: string }>
   /**
@@ -180,8 +188,7 @@ export class CommandHandler {
         await this.onChannelCreate(event)
         break
       case 'channel_answer':
-        // Informational — a volunteer leg's answer arrives as its channel_create
-        // (an originated channel enters Stasis when it is answered).
+        // Informational — a volunteer leg's answer arrives as its channel_create.
         break
       case 'channel_hangup':
         await this.onChannelHangup(event)
@@ -246,7 +253,8 @@ export class CommandHandler {
     // Snapshot tracked state BEFORE listing: anything tracked before the listing was
     // taken must appear in it if still alive; calls that begin during the await are
     // not in this snapshot and are never mistaken for vanished.
-    const trackedBefore = this.trackedChannelIds()
+    // A leg still being originated is left out: the PBX does not have its channel yet.
+    const trackedBefore = [...this.trackedChannelIds()].filter((id) => this.legs.get(id)?.placed !== false)
 
     let live: Set<string> | null
     try {
@@ -299,11 +307,13 @@ export class CommandHandler {
   private async onChannelCreate(event: BridgeEvent & { type: 'channel_create' }): Promise<void> {
     const args = event.args ?? []
 
-    // A volunteer leg we originated, now answered: args = dialed,<parentCallSid>,<callToken>
-    if (args[0] === 'dialed') {
-      const [, parentCallSid, callToken] = args
-      if (!parentCallSid || !callToken) {
-        logger.error('[handler]', 'Answered volunteer leg is missing its parent call or token — hanging up')
+    // A volunteer leg we originated, now answered: args = dialed,<parentCallSid>,<callToken>.
+    // Its ID alone makes it ours: a leg of ours that lost its args is hung up here, and
+    // never goes on to be treated as a caller (#3707).
+    if (isBridgeLegId(event.channelId) || args[0] === 'dialed') {
+      const [kind, parentCallSid, callToken] = args
+      if (kind !== 'dialed' || !parentCallSid || !callToken) {
+        logger.error('[handler]', `Answered volunteer leg ${event.channelId} is missing its parent call or token — hanging up`)
         await this.client.hangup(event.channelId)
         return
       }
@@ -498,7 +508,9 @@ export class CommandHandler {
     for (const volunteer of request.volunteers) {
       const id = await this.originateRingLeg(parent, request.parentCallSid, volunteer.pubkey, {
         endpoint: () => ringEndpoint(this.config.pbxType, volunteer.phone),
-        callerId: request.callerNumber,
+        // The hotline number this call arrived on — never the caller's number,
+        // which would be disclosed to the carrier and the volunteer's phone (#3650).
+        callerId: parent.calledNumber,
         what: 'volunteer phone',
       })
       if (id) channelIds.push(id)
@@ -553,28 +565,39 @@ export class CommandHandler {
     callToken: string,
     leg: { endpoint: () => string; callerId: string; what: string; sipHeaders?: Record<string, string> }
   ): Promise<string | null> {
+    // Tracked before the PBX is asked: the leg's answer or hangup, and a cancellation,
+    // can all arrive before originate() returns.
+    const channelId = newBridgeLegId()
+    const tracked: VolunteerLeg = { parentCallSid, callToken, answered: false, placed: false }
+    this.legs.set(channelId, tracked)
+    parent.ringingChannels.push(channelId)
+
     // Resolved inside the try: a PBX type that cannot originate at all
     // (kamailio) is one more reason this leg does not happen, not a reason the
     // whole ring fails.
     let endpoint = leg.what
     try {
       endpoint = leg.endpoint()
-      const channel = await this.client.originate({
+      await this.client.originate({
+        channelId,
         endpoint,
         callerId: leg.callerId,
         timeout: RING_TIMEOUT_SECONDS,
         appArgs: `dialed,${parentCallSid},${callToken}`,
         ...(leg.sipHeaders ? { sipHeaders: leg.sipHeaders } : {}),
       })
-      this.legs.set(channel.id, { parentCallSid, callToken, answered: false })
-      parent.ringingChannels.push(channel.id)
-      return channel.id
     } catch (err) {
+      this.legs.delete(channelId)
+      parent.ringingChannels = parent.ringingChannels.filter((id) => id !== channelId)
       // Unreachable endpoint, TLS failure, a PBX that will not originate: the
       // leg is gone and the caller must not depend on it silently.
       logger.error('[handler]', `Failed to ring ${leg.what} (${endpoint})`, err)
       return null
     }
+    tracked.placed = true
+    // Cancelled (or ended) while it was being placed: a hangup sent then may have found no channel.
+    if (!this.legs.has(channelId)) await this.client.hangup(channelId)
+    return channelId
   }
 
   /** Stop ringing volunteer legs (the worker cancels them when someone answers elsewhere) */
@@ -590,7 +613,8 @@ export class CommandHandler {
   ): Promise<void> {
     logger.info('[handler]', 'Volunteer answered call')
 
-    const leg = this.legs.get(channelId) ?? { parentCallSid, callToken, answered: false }
+    // No entry: the leg was placed before this process started.
+    const leg = this.legs.get(channelId) ?? { parentCallSid, callToken, answered: false, placed: true }
     leg.answered = true
     this.legs.set(channelId, leg)
 
@@ -1004,7 +1028,7 @@ export function ringEndpoint(pbxType: BridgeConfig['pbxType'], phone: string): s
     case 'asterisk':
       return `PJSIP/${phone}@trunk`
     case 'freeswitch':
-      return `sofia/internal/${phone}@trunk`
+      return `sofia/gateway/trunk/${phone}`
     case 'kamailio':
       throw new Error('Kamailio is a SIP proxy — call origination is not supported')
   }

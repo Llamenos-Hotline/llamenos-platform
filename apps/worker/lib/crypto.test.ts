@@ -6,7 +6,7 @@
  * stableJsonStringify, hashAuditEntry, encryptStorageCredential/decrypt.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { x25519, ristretto255_oprf } from '@noble/curves/ed25519.js'
 import { contentOpen, shapeOpen, type Shape } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
@@ -42,7 +42,23 @@ import {
   sealAuditKeyForServer,
   openServerSealedAuditKey,
   serverEncrypt,
+  serverDecrypt,
 } from './crypto'
+
+// Record every buffer `hkdfSha256` hands back, so a test can look at the derived
+// key after the helper has returned. Everything else is the real module.
+const derivedKeys = vi.hoisted(() => [] as Uint8Array[])
+vi.mock('@llamenos/crypto/ffi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@llamenos/crypto/ffi')>()
+  return {
+    ...actual,
+    hkdfSha256: (...args: Parameters<typeof actual.hkdfSha256>) => {
+      const key = actual.hkdfSha256(...args)
+      derivedKeys.push(key)
+      return key
+    },
+  }
+})
 
 const SECRET = 'a'.repeat(64) // 32 hex bytes = valid HMAC secret
 
@@ -712,5 +728,47 @@ describe('sealCallRecording / openCallRecording (#2309)', () => {
   it('is not openable as a caller number: it has its own derived key', () => {
     const sealed = sealCallRecording(utf8ToBytes('+15551234567'), 'hub-1', 'call-1', KEK)
     expect(() => openCallerNumber(bytesToHex(sealed), 'hub-1:call-1', KEK)).toThrow()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// serverEncrypt / serverDecrypt — the derived key does not outlive the call (#3638)
+// ---------------------------------------------------------------------------
+
+describe('serverEncrypt / serverDecrypt key hygiene', () => {
+  const serverSecret = new Uint8Array(32).fill(7)
+  const label = 'llamenos:test:server-seal'
+  const plaintext = utf8ToBytes('at-rest value')
+
+  /** The one HKDF output the call under test derived, asserted zeroed without exposing its contents. */
+  function expectDerivedKeyZeroed(): void {
+    expect(derivedKeys).toHaveLength(1)
+    const key = derivedKeys[0]
+    expect(key.length).toBe(32)
+    expect(key.every((b) => b === 0)).toBe(true)
+  }
+
+  beforeEach(() => {
+    derivedKeys.length = 0
+  })
+
+  it('zeroes the derived key after encrypt', () => {
+    serverEncrypt(plaintext, label, serverSecret)
+    expectDerivedKeyZeroed()
+  })
+
+  it('zeroes the derived key after a successful decrypt', () => {
+    const sealed = serverEncrypt(plaintext, label, serverSecret)
+    derivedKeys.length = 0
+    expect(serverDecrypt(sealed, label, serverSecret)).toEqual(plaintext)
+    expectDerivedKeyZeroed()
+  })
+
+  it('zeroes the derived key after a decrypt that fails', () => {
+    const sealed = serverEncrypt(plaintext, label, serverSecret, 'record-a')
+    derivedKeys.length = 0
+    // Wrong context → AAD mismatch → the cipher throws.
+    expect(() => serverDecrypt(sealed, label, serverSecret, 'record-b')).toThrow()
+    expectDerivedKeyZeroed()
   })
 })

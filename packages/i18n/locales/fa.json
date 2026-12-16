@@ -4441,6 +4441,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "تماس‌گیرنده مسدود شد و تماس پایان یافت، اما دلیل شما به‌طور امن ذخیره نشد. متن شما هنوز اینجاست؛ می‌توانید دلیل را بعداً به مسدودسازی اضافه کنید.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"
@@ -4524,12 +4525,16 @@
   "offline": {
     "banner": "شما آفلاین هستید. تماس‌ها و پیام‌ها تا بازگشت اتصال کار نخواهند کرد.",
     "discardQueue": "حذف اقدام‌های ذخیره‌شده",
+    "dismissRefused": "حذف",
     "operationQueued": "Saved offline — will sync when connected",
     "pendingCount": "{{count}} pending",
     "pendingCountOne": "{{count}} pending",
     "pendingSyncMessage": "{{count}} operations waiting to sync",
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "اقدام‌های آفلاینِ ذخیره‌شده در این دستگاه خوانده نشدند، بنابراین نمی‌توان چیز جدیدی را به‌صورت آفلاین ذخیره کرد. برای ادامه، آن‌ها را حذف کنید.",
+    "refusedCode": "کد خطا: {{code}}",
+    "refusedHeadMoved": "نقش‌های هاب پیش از آن تغییر کرده‌اند. آن‌ها را بررسی کنید و اگر هنوز لازم است، این تغییر را دوباره انجام دهید.",
+    "refusedLastAdmin": "هاب بدون مدیری می‌ماند که بتواند نقش‌ها را مدیریت کند و سوابق آن را باز کند.",
     "rejected": "ذخیره نشد: سرور آن را نپذیرفت",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -4874,6 +4879,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "سابقهٔ اختیارات این مرکز دوشاخه شده است",
+      "behindTitle": "سرور تغییرات اخیر سابقه اختیارات این هاب را از دست داده است",
+      "behindBody": "به نظر می‌رسد سرور از یک نسخه پشتیبان بازیابی شده است. این دستگاه هنوز {{count}} تغییر از دست رفته را نگه داشته است. تا وقتی سرور دوباره آن‌ها را نداشته باشد، هیچ چیز تازه‌ای در این هاب رمزگذاری نمی‌شود.",
+      "behindResubmit": "بازیابی آن‌ها روی سرور",
+      "behindResubmitting": "در حال بازیابی…",
+      "behindResubmitFailed": "بازیابی ممکن نشد. دوباره تلاش کنید.",
+      "behindResubmitStalled": "سرور تغییرات را پذیرفت اما آن‌ها را نگه نداشت. از گردانندهٔ سرور بخواهید آن را بررسی کند.",
       "refusedTitle": "سابقهٔ اختیارات این مرکز شامل تغییری است که هیچ‌کس مجاز نکرده است",
       "sealingStopped": "تا زمانی که یک مدیر این مشکل را حل نکند، هیچ چیز جدیدی در این مرکز رمزگذاری نمی‌شود. ممکن است سرور تاریخچه‌ای متفاوت با سایر اعضا به شما نشان دهد.",
       "staleSigner": "تغییری اخیر در این مرکز با دستگاهی امضا شده که مالکش آن را حذف کرده است ({{count}}).",

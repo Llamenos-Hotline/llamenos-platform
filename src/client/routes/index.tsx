@@ -11,8 +11,9 @@ import { activeInAppLeg, useVoiceStore } from '@/lib/voice'
 import { CallEndedPrompt } from '@/components/call/call-ended-prompt'
 import { callReadiness } from '@/lib/call-readiness'
 import { useClockIn, useClockOut } from '@/lib/queries/shifts'
-import { sealBanReason } from '@/lib/ban-reason'
-import { createNote, banAndHangup, getUserPresence, listUsers, type HubCall, type UserPresence, type User } from '@/lib/api'
+import { banCallerAndHangUp, type CallBanOutcome } from '@/lib/call-ban'
+import { CallBanForm } from '@/components/call-ban-form'
+import { createNote, getUserPresence, listUsers, type HubCall, type UserPresence, type User } from '@/lib/api'
 import { usePersonalStats } from '@/lib/queries/analytics'
 import { encryptNote } from '@/lib/platform'
 import { hubAdminReaders, NoAdminReaderError } from '@/lib/admin-recipient'
@@ -287,16 +288,7 @@ function DashboardPage() {
             hangupCall(currentCall.id).catch(() => toast(t('calls.hangupFailed'), 'error'))
           }}
           onReportSpam={() => reportSpam(currentCall.id)}
-          onBanNumber={async (reason) => {
-            try {
-              // Sealed to the CALL's hub's admins — the hub the ban lands in (#2191).
-              const encryptedReason = await sealBanReason(reason ?? '', currentCall.hubId)
-              await banAndHangup(currentCall.id, currentCall.hubId, encryptedReason)
-              toast(t('common.success'), 'success')
-            } catch (err) {
-              toast(err instanceof NoAdminReaderError ? t('shifts.noAdminReader') : t('common.error'), 'error')
-            }
-          }}
+          onBanNumber={reason => banCallerAndHangUp(currentCall, reason)}
           authorPubkey={publicKey}
         />
       )}
@@ -402,7 +394,7 @@ function ActiveCallPanel({ call, onHangup, onReportSpam, onBanNumber, authorPubk
   call: HubCall
   onHangup: () => void
   onReportSpam: () => void
-  onBanNumber: (reason?: string) => void
+  onBanNumber: (reason: string) => Promise<CallBanOutcome>
   authorPubkey: string
 }) {
   const { t } = useTranslation()
@@ -417,7 +409,6 @@ function ActiveCallPanel({ call, onHangup, onReportSpam, onBanNumber, authorPubk
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [showBanDialog, setShowBanDialog] = useState(false)
-  const [banReason, setBanReason] = useState('')
   const { status: txStatus, transcript, startTranscription, stopTranscription, cancelTranscription, settings: txSettings, progress: txProgress } = useTranscription()
 
   // Start client-side transcription when panel mounts (call answered)
@@ -597,44 +588,7 @@ function ActiveCallPanel({ call, onHangup, onReportSpam, onBanNumber, authorPubk
           </Button>
         </div>
 
-        {/* Ban reason dialog */}
-        {showBanDialog && (
-          <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-950/30">
-            <p className="text-sm font-medium text-red-700 dark:text-red-400 mb-2">
-              {t('callActions.banConfirmTitle', { defaultValue: 'Ban caller and hang up?' })}
-            </p>
-            <input
-              type="text"
-              data-testid="ban-reason-input"
-              placeholder={t('callActions.banReasonPlaceholder', { defaultValue: 'Reason (optional)' })}
-              value={banReason}
-              onChange={e => setBanReason(e.target.value)}
-              className="w-full rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-sm dark:border-red-700 dark:bg-red-950/50 dark:text-red-100 mb-2"
-              {...TEXT_INPUT_PRIVACY_PROPS}
-            />
-            <div className="flex gap-2 justify-end">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => { setShowBanDialog(false); setBanReason('') }}
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                data-testid="ban-confirm-btn"
-                onClick={() => {
-                  onBanNumber(banReason || undefined)
-                  setShowBanDialog(false)
-                  setBanReason('')
-                }}
-              >
-                {t('callActions.banAndHangUp', { defaultValue: 'Ban & Hang Up' })}
-              </Button>
-            </div>
-          </div>
-        )}
+        {showBanDialog && <CallBanForm onBan={onBanNumber} onClose={() => setShowBanDialog(false)} />}
       </CardContent>
     </Card>
   )

@@ -54,7 +54,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.22.0"
+        versionName = "0.23.0"
 
         testInstrumentationRunner = "org.llamenos.hotline.CucumberHiltRunner"
 
@@ -265,6 +265,7 @@ val copyFeatureFiles by tasks.registering(Copy::class) {
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/contacts.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/dashboard.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/note-encryption.feature") { into("core") }
+    from("${rootProject.projectDir}/../../packages/test-specs/features/core/role-deletion.feature") { into("core") }
     into("src/androidTest/assets/features")
 }
 

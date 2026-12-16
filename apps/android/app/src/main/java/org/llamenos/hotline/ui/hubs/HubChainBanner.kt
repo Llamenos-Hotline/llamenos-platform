@@ -6,18 +6,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import org.llamenos.hotline.R
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.HubChainService
@@ -36,11 +43,28 @@ class HubChainViewModel @Inject constructor(
     suspend fun ensureLoaded(hubId: String) {
         if (statuses.value[hubId] == null) runCatching { hubChain.load(hubId) }
     }
+
+    /**
+     * Re-submit the links a restored server lost (#3717). Whether it worked:
+     * false when the append or the re-check failed — never a verdict on the chain.
+     */
+    suspend fun resubmit(hubId: String): Boolean =
+        try {
+            hubChain.resubmitHeldLinks(hubId)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("HubChainBanner", "re-submitting the held links failed", e)
+            false
+        }
 }
 
 /**
  * The active hub's authority-chain alerts (#2963): a fork or a refused
- * (unauthorised or invalid) chain — sealing in the hub has stopped — and the
+ * (unauthorised or invalid) chain — sealing in the hub has stopped — a server
+ * that is behind this device after a restore from a backup (#3717), with the
+ * offer to re-submit the links it lost — and the
  * advisory stale-signer finding (D13). The verdict itself gates sealing for every
  * hub, active or not ([HubChainService.assertSealable]).
  */
@@ -49,8 +73,55 @@ fun HubChainBanner(viewModel: HubChainViewModel) {
     val hubId by viewModel.activeHubId.collectAsState()
     val statuses by viewModel.statuses.collectAsState()
     LaunchedEffect(hubId) { hubId?.let { viewModel.ensureLoaded(it) } }
-    val status = hubId?.let { statuses[it] } ?: return
+    val scope = rememberCoroutineScope()
+    var running by remember(hubId) { mutableStateOf(false) }
+    var failed by remember(hubId) { mutableStateOf(false) }
+    val active = hubId ?: return
+    val status = statuses[active] ?: return
     when (status) {
+        is HubChainService.Status.Behind -> Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.tertiaryContainer)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("hub-chain-alert-behind"),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.hub_chain_alert_behind_title),
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = stringResource(R.string.hub_chain_alert_behind_body, status.resubmit.size.toString()),
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (failed) {
+                Text(
+                    text = stringResource(R.string.hub_chain_alert_behind_resubmit_failed),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            OutlinedButton(
+                enabled = !running,
+                onClick = {
+                    running = true
+                    scope.launch {
+                        failed = !viewModel.resubmit(active)
+                        running = false
+                    }
+                },
+                modifier = Modifier.testTag("hub-chain-resubmit"),
+            ) {
+                Text(
+                    stringResource(
+                        if (running) R.string.hub_chain_alert_behind_resubmitting else R.string.hub_chain_alert_behind_resubmit,
+                    ),
+                )
+            }
+        }
         is HubChainService.Status.Fork -> StoppedBanner(R.string.hub_chain_alert_fork_title, "fork")
         is HubChainService.Status.Refused -> StoppedBanner(
             R.string.hub_chain_alert_refused_title,

@@ -588,6 +588,36 @@ reviewer). An infrastructure failure (timeout, quota, unparseable response)
 is **never** cached, so it is always retried. Adding or removing a
 `-reviewer` label cannot orphan either verdict.
 
+**Fable has a hard cap of four actual invocations per ISO week.** Every Claude
+spawn whose model contains `fable` (case-insensitive) reserves a slot first:
+full and chunked reviews, profiles, fallbacks, smoke calls, turn-budget salvage,
+and verdict re-asks all count. Slots are JSON records under
+`$FLEET_HOME/.llamenos-fleet/fable-review-budget/<ISO-week>/`, published
+atomically: the claimant writes its complete record to a private `0600`
+`.slot-<n>.<pid>.<uuid>.tmp` file and hard-links it to `slot-<n>.json`, so
+exactly one claimant owns a slot and a concurrent reader never sees a
+half-written one. A claimant that fails before publishing spends nothing and
+removes only its own temp file; once published, a crash, failed call,
+unreadable answer, or unreadable record is never refunded. The fifth call
+is a `review-quota-exhausted` cannot-run outcome before process spawn. Non-Fable
+models do not touch the ledger, and a tree/claim cache hit spends no slot.
+
+There is **one designated shared store**, currently the persistent `FLEET_HOME`
+on the `fleet-review` runner. The workflow and direct `review-and-merge` entry
+point require `FLEET_REVIEW_BUDGET_SHARED=1` to acknowledge that `FLEET_HOME`
+names that store. A host without it refuses Fable. Mount the same store on any
+additional review host; independent per-host directories would not be a global
+cap. The iOS Mac has no separate Fable allowance.
+
+**Reusable lessons require human promotion.** `orchestrator/review-lessons.json`
+is the versioned, trusted input shared by general and specialist prompts. A
+model finding is only a candidate: a human must add or promote it through the
+normal reviewed-change process with `validated: true` and a `sourceReview`
+locator. Entries are deduplicated and deterministically ordered, may carry
+repository `paths` scopes, and are bounded to 8 entries, 500 characters each,
+and 4,000 characters overall. Model output never writes this file. Lessons are
+not cache-key inputs, so promoting one does not invalidate existing verdicts.
+
 **`llamenos-fleet review-and-merge` runs the WHOLE set too (#1637).** It
 calls the same `decideReviewSet` from the same base code, resolves each
 profile against the same `.claude/agents/` registry, runs the general

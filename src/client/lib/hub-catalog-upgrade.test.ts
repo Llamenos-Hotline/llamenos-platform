@@ -69,6 +69,8 @@ const chain = vi.hoisted(() => ({
   /** Bundles served instead of the server's own expansion, when set (decision tests). */
   served: undefined as undefined | { bundles: { bundle: string; permissions: string[] }[]; catalogVersion: number },
   anchors: new Map<string, { seq: number; hash: string }>(),
+  /** The chain this device holds per hub (§5.7 "Server behind"). */
+  held: new Map<string, unknown>(),
 }))
 
 vi.mock('./api', async () => {
@@ -102,6 +104,8 @@ vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
   getHubChainAnchor: vi.fn(async (hub: string) => chain.anchors.get(hub) ?? null),
   setHubChainAnchor: vi.fn(async (hub: string, head: { seq: number; hash: string }) => { chain.anchors.set(hub, head) }),
+  getHubChainHeld: vi.fn(async (hub: string) => chain.held.get(hub) ?? null),
+  setHubChainHeld: vi.fn(async (hub: string, held: unknown) => { chain.held.set(hub, held) }),
   hubChainCall: vi.fn(async (op: string) => {
     if (op === 'usersNamed') return { users: [] }
     if (op === 'verifySigchain') return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }

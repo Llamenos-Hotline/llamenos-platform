@@ -240,7 +240,8 @@ class CaseManagementViewModel @Inject constructor(
     // ---- Entity Types ----
 
     /**
-     * Fetch entity type definitions from GET /api/settings/cms/entity-types.
+     * Fetch the active hub's entity type definitions from GET /api/hubs/{hubId}/settings/cms/entity-types.
+     * The unscoped path answers every hub's types, which showed one tab per type per hub.
      *
      * Entity types define the schema for case records: fields, statuses,
      * severities, numbering, and access control. They drive the entire
@@ -252,7 +253,7 @@ class CaseManagementViewModel @Inject constructor(
             try {
                 val response = apiService.request<EntityTypesResponse>(
                     "GET",
-                    "/api/settings/cms/entity-types",
+                    apiService.activeHubPath("/api/settings/cms/entity-types"),
                 )
                 _uiState.update {
                     it.copy(
@@ -260,6 +261,9 @@ class CaseManagementViewModel @Inject constructor(
                         isLoadingEntityTypes = false,
                     )
                 }
+            } catch (_: NoActiveHubException) {
+                // No hub to browse, so no tabs: not a failure (#2405, #2461).
+                _uiState.update { it.copy(entityTypes = emptyList(), isLoadingEntityTypes = false) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(

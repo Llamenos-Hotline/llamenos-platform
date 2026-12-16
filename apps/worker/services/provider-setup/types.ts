@@ -37,8 +37,9 @@ export interface ConnectionTestResult {
  * What a SIP trunk is created from.
  *
  * `domain` means different things per provider: a hosted provider (Twilio,
- * Telnyx, FreeSWITCH gateway) sends calls to it, while a self-hosted Asterisk
- * trunks to it — there it is the carrier's SIP host[:port].
+ * Telnyx) sends calls to it — it is the operator's PBX — while a self-hosted
+ * Asterisk trunks to it: there it is the carrier's SIP host[:port]. The other
+ * fields are the self-hosted PBX's; a hosted provider refuses them.
  */
 export interface SipTrunkRequest {
   domain: string
@@ -59,11 +60,12 @@ export interface SipTrunkRequest {
 
 /**
  * SIP trunk configuration returned by providers that support trunk creation.
+ * No password: this server generates none and returns none.
  */
 export interface SipTrunkConfig {
   sipProvider: string
+  /** The carrier-issued username the operator supplied (self-hosted PBX) */
   sipUsername?: string
-  sipPassword?: string
   trunkSid?: string
   connectionId?: string
 }

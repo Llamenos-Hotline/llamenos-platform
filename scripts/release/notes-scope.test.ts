@@ -1274,10 +1274,17 @@ describe('the pull request workflow runs the same script', () => {
   const pullRequest = read('release-notes-scope.yml')
   const code = pullRequest.replace(/^\s*#.*$/gm, '')
 
-  test('on pull_request, from the PR head, with the full history for the merge base', () => {
+  test('on pull_request, checking out the BASE (the checker), with the full history for the merge base', () => {
     expect(pullRequest).toMatch(/pull_request:\s*\n\s*types: \[[^\]]*synchronize[^\]]*edited[^\]]*\]/)
-    expect(pullRequest).toContain('ref: ${{ github.event.pull_request.head.sha }}')
+    expect(pullRequest).toContain('ref: ${{ github.event.pull_request.base.ref }}')
     expect(pullRequest).toContain('fetch-depth: 0')
+  })
+
+  // #3535: a gate that executes code supplied by the thing under test can be disarmed by it.
+  test('the PR head is fetched as objects to judge and is never checked out or executed', () => {
+    expect(code).not.toMatch(/github\.event\.pull_request\.head\.(sha|ref)/)
+    expect(code).not.toMatch(/\bgit (checkout|switch|merge|rebase|reset)\b/)
+    expect(code).toContain('+refs/pull/${PR}/head:refs/remotes/pull/${PR}/head')
   })
 
   test('it calls check-pr with the base ref, never $LAST_TAG, and the main job still calls check', () => {

@@ -92,8 +92,8 @@
     group: root
     mode: "0644"
   loop:
-    - { file: /etc/subuid, user: dockremap, start: 100000 }
-    - { file: /etc/subgid, user: dockremap, start: 100000 }
+    - { file: /etc/subuid, user: dockremap, start: "{{ docker_userns_remap_base_uid }}" }
+    - { file: /etc/subgid, user: dockremap, start: "{{ docker_userns_remap_base_uid }}" }
     - { file: /etc/subuid, user: "{{ deploy_user }}", start: 200000 }
     - { file: /etc/subgid, user: "{{ deploy_user }}", start: 200000 }
   when: docker_userns_remap

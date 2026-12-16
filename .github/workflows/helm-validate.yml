@@ -17,10 +17,14 @@ on:
     branches: [main]
     paths:
       - "deploy/helm/**"
+      - "deploy/docker/Dockerfile"
+      - "deploy/docker/runtime-ids.sh"
       - ".github/workflows/helm-validate.yml"
   pull_request:
     paths:
       - "deploy/helm/**"
+      - "deploy/docker/Dockerfile"
+      - "deploy/docker/runtime-ids.sh"
       - ".github/workflows/helm-validate.yml"
   workflow_dispatch:
 
@@ -79,6 +83,25 @@ jobs:
             --set rustfs.credentials.secretKey=ci-placeholder \
             --set 'networkPolicy.ingressControllerLabels.app\.kubernetes\.io/name=traefik' \
             > /dev/null
+
+      # The app runs as the numeric user the IMAGE pins (#3637). A Pod's
+      # securityContext names numbers, so a chart default that drifts from the
+      # Dockerfile leaves every path the image grants only to its own user
+      # unwritable, with nothing to notice. The expected IDs are read from the
+      # Dockerfile, not restated here; the script is run against drifted
+      # values to prove it can fail.
+      - name: Verify the chart's security-context IDs equal the image's
+        run: deploy/helm/check-runtime-ids.sh "$CHART"
+
+      - name: Verify the ID check fails when the chart drifts from the image
+        run: |
+          for key in podSecurityContext.fsGroup securityContext.runAsUser securityContext.runAsGroup; do
+            if deploy/helm/check-runtime-ids.sh "$CHART" -- --set "$key=1000" > /tmp/should-have-failed-ids.log 2>&1; then
+              echo "::error::check-runtime-ids.sh accepted $key=1000 — the drift check (#3637) cannot fail."
+              exit 1
+            fi
+            grep -q "runs as" /tmp/should-have-failed-ids.log
+          done
 
       # The network policy (#2149). An empty ingress-controller selector matches
       # every pod in every namespace, which turns "only the ingress controller may

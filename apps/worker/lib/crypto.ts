@@ -167,7 +167,11 @@ function serverSealAad(label: string, context?: string): Uint8Array {
  */
 export function serverEncrypt(plaintext: Uint8Array, label: string, serverSecret: Uint8Array, context?: string): Uint8Array {
   const key = hkdfSha256(serverSecret, new Uint8Array(0), utf8ToBytes(label), 32)
-  return symmetricEncrypt(key, plaintext, serverSealAad(label, context))
+  try {
+    return symmetricEncrypt(key, plaintext, serverSealAad(label, context))
+  } finally {
+    key.fill(0)
+  }
 }
 
 /**
@@ -176,7 +180,12 @@ export function serverEncrypt(plaintext: Uint8Array, label: string, serverSecret
  */
 export function serverDecrypt(ciphertext: Uint8Array, label: string, serverSecret: Uint8Array, context?: string): Uint8Array {
   const key = hkdfSha256(serverSecret, new Uint8Array(0), utf8ToBytes(label), 32)
-  return symmetricDecrypt(key, ciphertext, serverSealAad(label, context))
+  try {
+    return symmetricDecrypt(key, ciphertext, serverSealAad(label, context))
+  } finally {
+    // A decrypt that throws is exactly when the key is most likely to be left behind.
+    key.fill(0)
+  }
 }
 
 // --- Envelope-Pattern Encryption (Tier 3: E2EE) ---

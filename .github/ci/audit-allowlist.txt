@@ -1,8 +1,11 @@
 # bun audit high-severity allowlist
 #
-# `.github/workflows/ci.yml`'s `audit` job runs:
+# `.github/workflows/ci.yml`'s `audit` job runs scripts/ci/audit-dependency-trees.ts,
+# which runs, in EVERY dependency tree the repo tracks a lockfile for (the root
+# workspaces plus each independently-locked sidecar — #3389):
 #   bun audit --audit-level=high $(this file, one --ignore=<GHSA-id> per line)
-# Any HIGH or CRITICAL advisory NOT listed below fails CI immediately.
+# Any HIGH or CRITICAL advisory NOT listed below fails CI immediately. An entry
+# applies to every tree, so name the tree and dependency path it was added for.
 #
 # Every line here is a temporary, individually-justified exception for a
 # finding that existed on the date it was added — not a blanket suppression.

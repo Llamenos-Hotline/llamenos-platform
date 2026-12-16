@@ -4253,12 +4253,16 @@
   "offline": {
     "banner": "ከመስመር ውጭ ነዎት። ግንኙነት እስኪመለስ ድረስ ጥሪዎችና መልዕክቶች አይሰሩም።",
     "discardQueue": "የተቀመጡ እርምጃዎችን ሰርዝ",
+    "dismissRefused": "አስወግድ",
     "operationQueued": "Saved offline — will sync when connected",
     "pendingCount": "{{count}} pending",
     "pendingCountOne": "{{count}} pending",
     "pendingSyncMessage": "{{count}} operations waiting to sync",
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "በዚህ መሣሪያ ላይ የተቀመጡ ከመስመር ውጭ እርምጃዎች ሊነበቡ አልቻሉም፣ ስለዚህ ከመስመር ውጭ ምንም አዲስ ነገር ማስቀመጥ አይቻልም። ለመቀጠል ይሰርዟቸው።",
+    "refusedCode": "የስህተት ኮድ፦ {{code}}",
+    "refusedHeadMoved": "የሃቡ ሚናዎች ቀድመው ተቀይረዋል። ይፈትሿቸው፤ አሁንም ካስፈለገ ይህን ለውጥ እንደገና ያድርጉ።",
+    "refusedLastAdmin": "ሃቡ ሚናዎችን ማስተዳደር እና መዝገቦቹን መክፈት የሚችል አስተዳዳሪ ሳይኖረው ይቀር ነበር።",
     "rejected": "አልተቀመጠም፦ አገልጋዩ አልተቀበለውም",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -4513,6 +4517,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "ደዋዩ ታግዷል ጥሪውም አብቅቷል፣ ነገር ግን ምክንያትዎ በደህንነት ሊቀመጥ አልቻለም። ጽሑፍዎ አሁንም እዚህ አለ፤ ምክንያቱን ወደ እገዳው በኋላ ማከል ይችላሉ።",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"
@@ -4874,6 +4879,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "የዚህ ማዕከል የሥልጣን መዝገብ ለሁለት ተከፍሏል",
+      "behindTitle": "አገልጋዩ በዚህ ማዕከል የሥልጣን መዝገብ ላይ የተደረጉ የቅርብ ጊዜ ለውጦችን አጥቷል",
+      "behindBody": "አገልጋዩ ከመጠባበቂያ የተመለሰ ይመስላል። ይህ መሣሪያ የጠፉትን {{count}} ለውጦች አሁንም ይዟል። አገልጋዩ እንደገና እስኪኖረው ድረስ በዚህ ማዕከል ምንም አዲስ ነገር አይመሰጠርም።",
+      "behindResubmit": "በአገልጋዩ ላይ መልስ",
+      "behindResubmitting": "በመመለስ ላይ…",
+      "behindResubmitFailed": "መመለስ አልተቻለም። እንደገና ይሞክሩ።",
+      "behindResubmitStalled": "አገልጋዩ ለውጦቹን ተቀብሏል ግን አላስቀመጣቸውም። የአገልጋዩን አስተዳዳሪ አገልጋዩን እንዲፈትሽ ይጠይቁ።",
       "refusedTitle": "የዚህ ማዕከል የሥልጣን መዝገብ ማንም ያልፈቀደው ለውጥ ይዟል",
       "sealingStopped": "አስተዳዳሪ ይህን እስኪፈታ ድረስ በዚህ ማዕከል ውስጥ አዲስ ነገር አይመሰጠርም። አገልጋዩ ከሌሎች አባላት የተለየ ታሪክ እያሳየዎት ሊሆን ይችላል።",
       "staleSigner": "በዚህ ማዕከል ውስጥ የቅርብ ጊዜ ለውጥ ባለቤቱ ያስወገደው መሣሪያ ፈርሞበታል ({{count}})።",

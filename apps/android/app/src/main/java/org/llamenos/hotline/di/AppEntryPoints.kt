@@ -3,6 +3,7 @@ package org.llamenos.hotline.di
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.HubOnboardApi
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.hub.ActiveHubState
@@ -19,6 +20,7 @@ import org.llamenos.hotline.telephony.LinphoneService
  * - Test step definitions to read the signing pubkey for admin promotion
  * - Test step definitions to wait for this device's keys to reach the server, which seals to them
  * - Test step definitions to read hub onboarding state back from the server
+ * - Test step definitions to call an API the app has no screen for, as the signed-in device
  *
  * Entry points are defined in main source (not androidTest) because the
  * production Dagger component must implement them. @EntryPoint interfaces
@@ -40,6 +42,12 @@ interface CryptoEntryPoint {
 @InstallIn(SingletonComponent::class)
 interface DeviceRegistrationEntryPoint {
     fun deviceRegistrationManager(): DeviceRegistrationManager
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ApiServiceEntryPoint {
+    fun apiService(): ApiService
 }
 
 @EntryPoint

@@ -67,6 +67,12 @@ final class DashboardViewModel {
     /// the note, locks or logs out. Never written to disk.
     private(set) var endedCall: CallReference?
 
+    /// The reason the volunteer typed for a ban that went through WITHOUT it, because it could
+    /// not be sealed to the hub's admins (#3697). The call card is gone by then, so the text
+    /// is held here and shown beside a notice until dismissed. In memory only; gone on lock
+    /// and logout with every other call detail.
+    private(set) var unsavedBanReason: String?
+
     /// Calls the relay has announced are over. A call id is never reused, and the server
     /// publishes the end only after closing the call row, so a `calls/active` answer that
     /// still lists one of these was read before the end and is stale: it must not put the
@@ -311,6 +317,13 @@ final class DashboardViewModel {
 
     /// Ban the caller and hang up (on the call's own hub).
     ///
+    /// Banning and hanging up never wait on the reason (#3697). The reason is sealed to the
+    /// call's own hub's admins before it leaves the phone (#2191); when that cannot be done
+    /// (the hub has no admin reader, its chain is unverified, the reader list does not load)
+    /// the ban goes without it, and the typed text is kept in ``unsavedBanReason`` with a
+    /// notice. The server still refuses a reason no admin can read, so a reason that was not
+    /// sealed is never sent.
+    ///
     /// The server answers 200 with what it did, not with a refusal: `hungUp` is false when
     /// the provider could not disconnect the caller (the call is still live, exactly as
     /// `hangup` answers 502), `banned` is false when the number could not be banned. The card
@@ -320,17 +333,18 @@ final class DashboardViewModel {
     func banAndHangup(reason: String?) async {
         guard let call = currentCall else { return }
         let path = APIService.hubPath(call.hubId, "/api/calls/\(call.id)/ban")
-        // The reason is sealed to the call's own hub's admins before it leaves the phone
-        // (#2191). If it cannot be sealed the call is left as it is: banning without the
-        // note the volunteer wrote would silently drop it.
-        let sealed: SealedShiftField?
+        let typed = (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        unsavedBanReason = nil
+        var sealed: SealedShiftField?
         do {
             let readers = adminReaders
-            sealed = try await BanReason.seal(reason ?? "", crypto: cryptoService) { try await readers(call.hubId) }
+            sealed = try await BanReason.seal(typed, crypto: cryptoService) { try await readers(call.hubId) }
         } catch {
-            errorMessage = error.localizedDescription
-            return
+            // Nothing about the failure is shown or logged: it may name a hub, and the text is
+            // about a caller. The volunteer is told the reason was not saved, not why.
+            sealed = nil
         }
+        let reasonDropped = !typed.isEmpty && sealed == nil
         let body = BanCallerBody(encryptedReason: sealed)
         let outcome: BanCallResponse
         do {
@@ -339,6 +353,7 @@ final class DashboardViewModel {
             errorMessage = NSLocalizedString("call_actions_ban_failed", comment: "Failed to ban caller")
             return
         }
+        if reasonDropped && outcome.banned { unsavedBanReason = typed }
         guard outcome.hungUp else {
             errorMessage = NSLocalizedString("calls_hangup_failed", comment: "Couldn't end the call. Try again.")
             return
@@ -347,6 +362,11 @@ final class DashboardViewModel {
         if !outcome.banned {
             errorMessage = NSLocalizedString("call_actions_ban_failed", comment: "Failed to ban caller")
         }
+    }
+
+    /// The volunteer dismissed the "reason not saved" notice.
+    func dismissUnsavedBanReason() {
+        unsavedBanReason = nil
     }
 
     // MARK: - Ended Call
@@ -372,6 +392,7 @@ final class DashboardViewModel {
         currentCall = nil
         ringingCalls = []
         endedCall = nil
+        unsavedBanReason = nil
         endedCallIds = []
         answerOnPhoneCallIds = []
         answeringCallIds = []

@@ -27,6 +27,7 @@ import org.llamenos.hotline.hub.HubRepository
 import org.llamenos.hotline.model.ActiveCall
 import org.llamenos.hotline.model.ActiveCallsResponse
 import org.llamenos.hotline.api.SessionState
+import kotlinx.coroutines.CancellationException
 import org.llamenos.hotline.crypto.BanReason
 import org.llamenos.hotline.model.BanRequest
 import org.llamenos.hotline.model.LlamenosEvent
@@ -59,6 +60,12 @@ data class DashboardUiState(
     val isHangingUp: Boolean = false,
     val isReportingSpam: Boolean = false,
     val isBanning: Boolean = false,
+    /**
+     * The reason the volunteer typed for a ban that went through WITHOUT it, because it could not
+     * be sealed to the hub's admins (#3697). Held in memory so the text is not lost with the call
+     * card; the dashboard shows it beside the notice until dismissed.
+     */
+    val unsavedBanReason: String? = null,
     val connectionState: WebSocketService.ConnectionState = WebSocketService.ConnectionState.DISCONNECTED,
     val isRefreshing: Boolean = false,
     val isClockingInOut: Boolean = false,
@@ -407,19 +414,33 @@ class DashboardViewModel @Inject constructor(
 
     /**
      * Ban the caller and hang up the call.
+     *
+     * Banning and hanging up never wait on the reason (#3697). It is sealed to the call's own
+     * hub's admins before it leaves the phone (#2191); when that cannot be done (the hub has no
+     * admin reader, its chain is unverified, the reader list does not load) the ban goes without
+     * it, and the typed text is kept in [DashboardUiState.unsavedBanReason] with a notice. The
+     * server still refuses a reason no admin can read, so none is ever sent that was not sealed.
      */
     fun banAndHangup(reason: String?) {
         val call = _uiState.value.currentCall ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBanning = true, errorRes = null, errorDetail = null) }
-            try {
-                // Sealed to the call's own hub's admins before it leaves the phone (#2191). A reason
-                // that cannot be sealed fails here, before anything is banned or hung up.
-                val sealed = BanReason.seal(reason.orEmpty(), cryptoService) {
+            _uiState.update { it.copy(isBanning = true, errorRes = null, errorDetail = null, unsavedBanReason = null) }
+            val typed = reason?.trim().orEmpty()
+            val sealed = try {
+                BanReason.seal(typed, cryptoService) {
                     sessionState.adminReaders(apiService, call.hubId)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val reasonDropped = typed.isNotEmpty() && sealed == null
+            try {
                 apiService.requestNoContent("POST", callPath(call, "ban"), BanRequest(encryptedReason = sealed))
-                _uiState.update { it.copy(currentCall = null, isBanning = false) }
+                _uiState.update {
+                    it.copy(currentCall = null, isBanning = false, unsavedBanReason = typed.takeIf { reasonDropped })
+                }
                 holdIfOwn(call)
             } catch (e: Exception) {
                 _uiState.update {
@@ -427,6 +448,11 @@ class DashboardViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** The volunteer dismissed the "reason not saved" notice. */
+    fun dismissUnsavedBanReason() {
+        _uiState.update { it.copy(unsavedBanReason = null) }
     }
 
     /** A call action goes to the call's own hub, which need not be the one being browsed. */

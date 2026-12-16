@@ -1,4 +1,4 @@
-name = "Check an ACME contact address Let's Encrypt refuses cannot clear preflight"
+name = "Check an ACME contact address or domain Let's Encrypt refuses cannot clear preflight"
 run = "python3 deploy/ansible/scripts/check-acme-email-guard.py"
 why = """
 preflight asserted acme_email != one literal, the vars.example.yml placeholder.
@@ -7,5 +7,7 @@ certificate ("contact email has forbidden domain example.org") while every
 container reported healthy and :443 aborted every handshake. Judges the shared
 assertion against a table of good and bad addresses (RFC 2606 reserved names,
 malformed values), requires each refusal to name its reason, and checks preflight
-still calls it.
+still calls it. Also covers `domain` (#3585): the rule is written once, in
+deploy/docker/tls-identity-check.sh, which the Docker Compose `tls-preflight`
+one-shot runs too, and every case is judged by the playbook and the script alike.
 """

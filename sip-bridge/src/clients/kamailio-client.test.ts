@@ -45,7 +45,7 @@ describe('KamailioClient', () => {
 
   describe('call-control methods throw', () => {
     it('originate throws', async () => {
-      await expect(client.originate({ endpoint: 'sip:test' })).rejects.toThrow('SIP proxy')
+      await expect(client.originate({ channelId: 'leg-1', endpoint: 'sip:test' })).rejects.toThrow('SIP proxy')
     })
 
     it('hangup throws', async () => {

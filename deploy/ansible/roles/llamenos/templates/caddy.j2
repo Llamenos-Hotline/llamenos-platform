@@ -1,6 +1,19 @@
 # Llamenos Caddyfile — managed by Ansible
 # Do not edit manually; changes will be overwritten on next deploy.
 
+# Global options. Issuance is pinned to Let's Encrypt ONLY, with the ACME contact
+# set once here. A per-site `tls <email>` is NOT equivalent and must not come
+# back: it builds its own issuer list, Let's Encrypt then ZeroSSL, so one failed
+# Let's Encrypt order issues a certificate chained to a root the Android client
+# does not pin (apps/android/app/src/main/res/xml/network_security_config.xml
+# hard-fails it), and the web looks healthy while every Android client is dead
+# (#3585). See roles/llamenos-caddy/templates/caddy.j2 for the full reasoning;
+# deploy/ansible/scripts/check-caddy-adapt.py renders and adapts this file.
+{
+    email {{ acme_email }}
+    acme_ca https://acme-v02.api.letsencrypt.org/directory
+}
+
 # Trusted-reverse-proxy hygiene (#1606). Caddy is the only hop in front of the
 # app, so it is the only thing that gets to say who the client is:
 # X-Forwarded-For is SET to the real remote address (discarding whatever the
@@ -22,21 +35,18 @@
     reverse_proxy app:3000 {
         import client_ip_headers
     }
-    tls {{ acme_email }}
 }
 
 app.{{ domain }} {
     reverse_proxy app:3000 {
         import client_ip_headers
     }
-    tls {{ acme_email }}
 }
 
 api.{{ domain }} {
     reverse_proxy app:3000 {
         import client_ip_headers
     }
-    tls {{ acme_email }}
 }
 
 {% if llamenos_ntfy_enabled | default(false) | bool and ntfy_domain | default("") | length > 0 %}
@@ -47,6 +57,5 @@ api.{{ domain }} {
     reverse_proxy ntfy:80 {
         import client_ip_headers
     }
-    tls {{ acme_email }}
 }
 {% endif %}

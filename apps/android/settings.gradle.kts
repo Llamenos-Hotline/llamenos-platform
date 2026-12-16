@@ -7,7 +7,16 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        mavenCentral()
+        // Never ask Maven Central for a Kotlin plugin marker. Repositories are tried in order, so
+        // this was the build's first request to Central, and the one a 429 ejected merge groups
+        // on. The Plugin Portal hosts these markers itself. It only redirects to Central for the
+        // other plugins' files, so this filter does not make a cold build independent of Central:
+        // the Gradle dependency cache does that (.github/workflows/android-cache-warm.yml).
+        mavenCentral {
+            content {
+                excludeGroupByRegex("org\\.jetbrains\\.kotlin\\.plugin\\..*")
+            }
+        }
         gradlePluginPortal()
     }
 }

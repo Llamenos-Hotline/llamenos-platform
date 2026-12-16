@@ -88,13 +88,42 @@
         dest: "{{ env_check_dest_dir }}/llamenos-check-compose-app{{ env_check_suffix | default('') }}.yml"
         mode: "0600"
 
-    # The relay's own compose file holds --static-auth-secret, which MUST equal
-    # the TURN_SECRET rendered into the app's .env: the worker mints credentials
-    # under it and coturn verifies them, so a mismatch refuses every allocation
-    # with a 200 from /sip-token and no log line anywhere.
+    # The relay's secret is in turnserver.conf, never in its compose file (#3530: a
+    # container's argv is readable by every account on the host). It MUST equal the
+    # TURN_SECRET rendered into the app's .env: the worker mints credentials under it
+    # and coturn verifies them, so a mismatch refuses every allocation with a 200
+    # from /sip-token and no log line anywhere. Both files are rendered so the
+    # checker can prove both halves: equal in the config, absent from the command.
     - name: Render coturn compose template (roles/llamenos-coturn/templates/compose/coturn.j2)
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../roles/llamenos-coturn/templates/compose/coturn.j2"
         dest: "{{ env_check_dest_dir }}/llamenos-check-compose-coturn{{ env_check_suffix | default('') }}.yml"
         mode: "0600"
       when: llamenos_coturn_enabled | default(false) | bool
+
+    - name: Render coturn config template (roles/llamenos-coturn/templates/turnserver.conf.j2)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/llamenos-coturn/templates/turnserver.conf.j2"
+        dest: "{{ env_check_dest_dir }}/llamenos-check-coturn-conf{{ env_check_suffix | default('') }}.conf"
+        mode: "0600"
+      when: llamenos_coturn_enabled | default(false) | bool
+
+    # Prometheus. The scrape job's bearer token must reach the container through a
+    # file of its own and never through prometheus.yml, which is world-readable so
+    # the `nobody` container can read it (#3530). The role's own defaults (scrape
+    # interval, image, retention) are not loaded by this playbook, so they are here.
+    - name: Load the Prometheus role defaults the templates read
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../roles/llamenos-prometheus/defaults/main.yml"
+
+    - name: Render prometheus.yml (roles/llamenos-prometheus/templates/prometheus.yml.j2)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/llamenos-prometheus/templates/prometheus.yml.j2"
+        dest: "{{ env_check_dest_dir }}/llamenos-check-prometheus{{ env_check_suffix | default('') }}.yml"
+        mode: "0600"
+
+    - name: Render Prometheus compose template (templates/compose/prometheus.j2)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/compose/prometheus.j2"
+        dest: "{{ env_check_dest_dir }}/llamenos-check-compose-prometheus{{ env_check_suffix | default('') }}.yml"
+        mode: "0600"

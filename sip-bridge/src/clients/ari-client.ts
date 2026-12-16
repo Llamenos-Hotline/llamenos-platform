@@ -371,8 +371,9 @@ export class AriClient implements BridgeClient {
 
   // ---- BridgeClient: Call Control ----
 
-  async originate(params: OriginateParams): Promise<{ id: string }> {
-    const channel = await this.originateChannel({
+  async originate(params: OriginateParams): Promise<void> {
+    await this.originateChannel({
+      channelId: params.channelId,
       endpoint: params.endpoint,
       callerId: params.callerId,
       timeout: params.timeout,
@@ -388,7 +389,6 @@ export class AriClient implements BridgeClient {
           )
         : undefined,
     })
-    return { id: channel.id }
   }
 
   async hangup(channelId: string): Promise<void> {

@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { IdentifierStore } from './store'
 import type { BridgeConfig } from './signal-client'
-import { sendSignalMessage } from './signal-client'
+import { ExpirationTracker, sendSignalMessage } from './signal-client'
 import { RateLimiter } from './rate-limiter'
 import type { AuditLogger } from './audit'
 
@@ -16,7 +16,8 @@ const RegisterClientSchema = z.object({
 const NotifySchema = z.object({
   identifierHash: z.string().min(1),
   message: z.string().min(1).max(4096),
-  disappearingTimerSeconds: z.number().int().positive().optional(),
+  /** 0 turns the conversation's timer off; absent leaves it as it is. */
+  disappearingTimerSeconds: z.number().int().min(0).optional(),
 })
 
 export interface AuthConfig {
@@ -97,6 +98,7 @@ export function buildRoutes(
   const notifyLimiter = rateLimiter?.notify ?? new RateLimiter(30, 60_000)
   const checkLimiter = rateLimiter?.check ?? new RateLimiter(100, 60_000)
   const unregisterLimiter = rateLimiter?.unregister ?? new RateLimiter(30, 60_000)
+  const expirations = new ExpirationTracker()
 
   app.post('/register-client', async (c) => {
     const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
@@ -180,12 +182,21 @@ export function buildRoutes(
       return c.json({ error: 'Identifier not found' }, 404)
     }
 
-    const result = await sendSignalMessage(
-      bridgeCfg,
-      entry.plaintext,
-      message,
-      disappearingTimerSeconds ?? null
-    )
+    // The timer is a property of the conversation, set through the contacts endpoint:
+    // /v2/send has no field for it on the pinned bridge (#3508). A message whose timer
+    // could not be set is NOT sent: the hub asked for it to disappear, and sending it
+    // anyway would deliver exactly what the hub configured against, with nobody told.
+    if (disappearingTimerSeconds !== undefined) {
+      const timer = await expirations.ensure(bridgeCfg, identifierHash, entry.plaintext, disappearingTimerSeconds)
+      if (!timer.ok) {
+        // Cause is a closed code; the bridge's reply names the number and is never read out.
+        console.error(`[signal-notifier] conversation timer not set (${timer.cause}); message not sent`)
+        await audit.log({ action: 'notify_failed', identifierHash, success: false, errorCode: timer.code })
+        return c.json({ error: 'Notification delivery failed' }, 502)
+      }
+    }
+
+    const result = await sendSignalMessage(bridgeCfg, entry.plaintext, message)
     if (!result.ok) {
       // Only the classified code is kept. The bridge's reply names the recipient's
       // number, so it is neither stored nor returned (#2138).

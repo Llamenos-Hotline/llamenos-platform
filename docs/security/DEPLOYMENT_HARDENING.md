@@ -202,7 +202,8 @@ The Helm chart at `deploy/helm/llamenos/` provides production-grade Kubernetes d
 ```yaml
 # Pod security (all pods)
 runAsNonRoot: true
-runAsUser: 1000
+runAsUser: 999   # the image's own pinned uid/gid (deploy/docker/Dockerfile)
+runAsGroup: 999
 allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
 capabilities:

@@ -4,7 +4,15 @@
 #   APP_DOMAIN    — e.g. app.llamenos.example     (SPA static files)
 #   API_DOMAIN    — e.g. api.llamenos.example     (Bun/Hono backend)
 #   CRYPTO_DOMAIN — e.g. crypto.llamenos.example  (sandboxed crypto iframe)
+#   DOWNLOADS_DOMAIN — e.g. downloads.llamenos.example (release artifacts)
+#   UPDATES_DOMAIN   — e.g. updates.llamenos.example   (Tauri updater metadata)
 #   ACME_EMAIL    — contact for Let's Encrypt
+#
+# docker-compose.production.yml passes every one of these into the caddy
+# container with `:?`, so a missing one stops `docker compose up` by name. A
+# site address that expands to nothing does not parse (it was the case for the
+# last two until #3585), and deploy/ansible/scripts/check-caddy-adapt.py runs
+# `caddy adapt` over this file with exactly the environment the overlay gives it.
 #
 # The caddy container is built from deploy/docker/Dockerfile with
 # `target: static`, which bakes the built SPA into /srv/app/ and swaps in a
@@ -38,6 +46,20 @@
 # in deploy/docker/Dockerfile for detail.
 {
 	email {$ACME_EMAIL}
+
+	# Pin issuance to Let's Encrypt ONLY. Without `acme_ca` Caddy's default issuer
+	# list falls back to ZeroSSL whenever a Let's Encrypt order fails or is rate
+	# limited, and a ZeroSSL certificate chains to a root the Android client does
+	# NOT pin (apps/android/app/src/main/res/xml/network_security_config.xml
+	# hard-fails anything not chained to a pinned ISRG root): the web would look
+	# healthy while every Android client is dead. Fail loudly at issuance instead.
+	# TLS terminates HERE, on this host, never on a CDN or proxy. Do NOT add a
+	# second issuer, `preferred_chains` or an ACME `profile`: see the Ansible
+	# template's global block (deploy/ansible/roles/llamenos-caddy/templates/caddy.j2)
+	# and docs/security/CERTIFICATE_PINS.md. deploy/ansible/scripts/check-caddy-adapt.py
+	# runs `caddy adapt` over every Caddy config in the repo and fails on any
+	# issuer other than this one.
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
 }
 
 # ─── SPA origin — app.<parent> ─────────────────────────────────────

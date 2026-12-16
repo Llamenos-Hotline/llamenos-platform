@@ -118,7 +118,14 @@ const DRIVERS: Record<SchedulerWorkerName, { start: () => void; stop: () => void
     stop: stopSignalQueueDrainWorker,
   },
   'stale-call-reaper': {
-    start: () => startStaleCallReaperWorker({ reapStaleCalls: async () => 0 } as never),
+    start: () =>
+      startStaleCallReaperWorker(
+        {
+          reapStaleCalls: async () => 0,
+          reconcileInProgressCalls: async () => ({ settled: 0, live: 0, unsupported: 0, unanswered: 0 }),
+        } as never,
+        async () => null,
+      ),
     stop: stopStaleCallReaperWorker,
   },
   'provider-recording-sweep': {

@@ -4518,12 +4518,16 @@
   "offline": {
     "banner": "Çevrimdışısınız. Bağlantı yeniden sağlanana kadar aramalar ve mesajlar çalışmayacaktır.",
     "discardQueue": "Kayıtlı işlemleri sil",
+    "dismissRefused": "Kapat",
     "operationQueued": "Saved offline — will sync when connected",
     "pendingCount": "{{count}} pending",
     "pendingCountOne": "{{count}} pending",
     "pendingSyncMessage": "{{count}} operations waiting to sync",
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Bu cihazda kayıtlı çevrimdışı işlemler okunamadı, bu nedenle çevrimdışıyken yeni bir şey kaydedilemiyor. Devam etmek için bunları silin.",
+    "refusedCode": "Hata kodu: {{code}}",
+    "refusedHeadMoved": "Merkezdeki roller önce değişti. Rolleri kontrol edin, hâlâ gerekiyorsa bu değişikliği yeniden yapın.",
+    "refusedLastAdmin": "Merkez, rolleri yönetebilen ve kayıtlarını açabilen bir yöneticisiz kalırdı.",
     "rejected": "Kaydedilmedi: sunucu reddetti",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -4555,6 +4559,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Arayan engellendi ve görüşme sona erdi, ancak gerekçeniz güvenli şekilde kaydedilemedi. Metniniz hâlâ burada; gerekçeyi engellemeye daha sonra ekleyebilirsiniz.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"
@@ -4874,6 +4879,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Bu merkezin yetki kaydı çatallandı",
+      "behindTitle": "Sunucu bu merkezin yetki kaydındaki son değişiklikleri kaybetti",
+      "behindBody": "Sunucu bir yedekten geri yüklenmiş görünüyor. Bu cihaz kaybolan {{count}} değişikliği hâlâ tutuyor. Sunucu onlara yeniden sahip olana kadar bu merkezde yeni hiçbir şey şifrelenmeyecek.",
+      "behindResubmit": "Sunucuda geri yükle",
+      "behindResubmitting": "Geri yükleniyor…",
+      "behindResubmitFailed": "Geri yüklenemedi. Tekrar deneyin.",
+      "behindResubmitStalled": "Sunucu değişiklikleri kabul etti ancak saklamadı. Sunucu yöneticisinden sunucuyu kontrol etmesini isteyin.",
       "refusedTitle": "Bu merkezin yetki kaydında kimsenin yetkilendirmediği bir değişiklik var",
       "sealingStopped": "Bir yönetici bunu çözene kadar bu merkezde yeni hiçbir şey şifrelenmeyecek. Sunucu size diğer üyelerden farklı bir geçmiş gösteriyor olabilir.",
       "staleSigner": "Bu merkezdeki yakın tarihli bir değişiklik, sahibinin kaldırdığı bir cihazla imzalandı ({{count}}).",

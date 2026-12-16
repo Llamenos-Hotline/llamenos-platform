@@ -668,7 +668,8 @@ Caddy is configured with `acme_ca` set to Let's Encrypt only. (Caddy's default
 would fall back to ZeroSSL when Let's Encrypt fails or rate-limits, whose chain
 is not pinned — the fallback would look healthy in a browser and be a total
 outage on Android. This was verified by adapting the Caddyfile: default = two
-issuers, `acme_ca` = one.)
+issuers, `acme_ca` = one.) The Docker Compose Caddyfiles pin it the same way, and CI
+adapts every Caddy config in the repo to prove it (`deploy/ansible/scripts/check-caddy-adapt.py`).
 
 ### Step 10 — Backups
 

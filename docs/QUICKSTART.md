@@ -671,6 +671,50 @@ echo "PBX_TYPE=asterisk" >> .env   # Options: asterisk, freeswitch, kamailio (th
 docker compose --profile telephony up -d
 ```
 
+**Asterisk trunk:** the app writes it for you. The SIP trunk step of the
+[first-deploy guide](deployment/first-deploy.md#the-sip-leg-does-not-need-a-public-certificate--and-is-not-pinned-to-one)
+says how.
+
+**FreeSWITCH trunk:** you write it on your FreeSWITCH host; the app does not provision it. The
+compose stack ships no FreeSWITCH. Save the gateway as
+`sip_profiles/external/trunk.xml` under FreeSWITCH's configuration directory, with the
+host and credentials your carrier issued. The name must be `trunk`: volunteers are rung as
+`sofia/gateway/trunk/<number>`.
+
+```xml
+<include>
+  <gateway name="trunk">
+    <param name="proxy" value="sip.carrier.example"/>
+    <param name="register" value="true"/>   <!-- "false" for an IP-authenticated trunk -->
+    <param name="username" value="your-carrier-username"/>
+    <param name="password" value="your-carrier-password"/>
+    <variables>
+      <!-- Belt and braces: the bridge already sets this on every leg it dials (#3694) -->
+      <variable name="ignore_display_updates" value="true" direction="outbound"/>
+    </variables>
+  </gateway>
+</include>
+```
+
+The `<variables>` block matters for the privacy of the caller. When FreeSWITCH joins two legs
+it can tell each end who the other is, in an `UPDATE` carrying `P-Asserted-Identity` or an
+`INFO` (the SIP profile's `send-display-update`, on by default). The bridge sets
+`ignore_display_updates=true` on every volunteer leg it dials, so the caller's number is not
+sent to the volunteer's carrier or phone whatever your profile says. Setting it on the gateway
+as well keeps that true for any call your own dialplan puts through `trunk`. Leave the SIP
+profile's `send-display-update` and `pass-callee-id` at their defaults: they also serve your
+other legs, and the per-leg variable is what protects these.
+
+Load it and check it, without restarting:
+
+```bash
+fs_cli -x "sofia profile external rescan"
+fs_cli -x "sofia status gateway trunk"
+```
+
+The file holds your carrier password, so make it readable by FreeSWITCH only. To change an
+existing gateway, run `fs_cli -x "sofia profile external killgw trunk"` before the rescan.
+
 ### Signal Messaging
 
 Enables the Signal messaging channel for text-based communication.

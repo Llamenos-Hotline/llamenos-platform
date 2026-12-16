@@ -19,7 +19,7 @@ struct ProviderInfo: Identifiable {
         ProviderInfo(id: .bandwidth, capabilities: [.oauth, .listNumbers, .provisionNumbers, .a2P], supportsOAuth: true),
         ProviderInfo(id: .plivo, capabilities: [.listNumbers, .provisionNumbers], supportsOAuth: false),
         ProviderInfo(id: .asterisk, capabilities: [.sipTrunks], supportsOAuth: false),
-        ProviderInfo(id: .freeswitch, capabilities: [.sipTrunks], supportsOAuth: false),
+        ProviderInfo(id: .freeswitch, capabilities: [], supportsOAuth: false),
     ]
 }
 

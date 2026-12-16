@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -235,8 +235,8 @@ function runStep(r: Repo, file: string, job: string, step: string, event: EventN
 
 function lintedFiles(r: Repo, event: EventName): string[] {
   const { outputs } = runStep(r, 'ci.yml', 'lint', 'Determine changed files', event)
-  expect(outputs, 'the step wrote no `files` output — this rail would pass vacuously').toHaveProperty('files')
-  return (outputs['files'] ?? '').split('\n').filter(Boolean).sort()
+  expect(outputs, 'the step wrote no `list` output — this rail would pass vacuously').toHaveProperty('list')
+  return readFileSync(outputs['list'] ?? '', 'utf8').split('\n').filter(Boolean).sort()
 }
 
 // ci.yml's `changes` job is the only "Detect changes" step left in the repo.
@@ -395,5 +395,44 @@ describe('workflow_dispatch judges the whole branch, not HEAD^ (#3052)', () => {
     checkout(repo, repo.dispatchHead)
     const files = lintedFiles(repo, 'workflow_dispatch')
     expect(files).toEqual([DISPATCH_LAST_FILE, DISPATCH_FIRST_LINT])
+  })
+})
+
+/**
+ * #3730: the list travelled from the diff step to ESLint in one environment variable. Linux
+ * limits one environment string to 128 KiB, so on a large enough change the ESLint step
+ * could not start at all ("Argument list too long"): red, with nothing linted.
+ */
+describe('ci.yml lint on a very large change (#3730)', () => {
+  let dir: string
+  beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'changed-files-large-')) })
+  afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
+
+  it('4,000 changed files, far past one environment string, all reach ESLint with their names intact', () => {
+    // The `$` is a TanStack route file's, which no shell may expand (#2266).
+    const paths = [
+      'src/client/routes/users_.$pubkey.tsx',
+      ...Array.from({ length: 4000 }, (_, i) => `apps/worker/services/a-large-generated-change-set/case-${String(i).padStart(5, '0')}.ts`),
+    ].sort()
+    const work = join(dir, 'repo')
+    mkdirSync(work)
+    git(work, 'init', '--quiet', '--initial-branch=main')
+    git(work, 'commit', '--quiet', '--allow-empty', '-m', 'base')
+    const base = git(work, 'rev-parse', 'HEAD')
+    for (const path of paths) write(work, path, 'export {}\n')
+    const head = commitAll(work, 'the large change')
+
+    const log = join(dir, 'linted')
+    write(dir, 'bin/bunx', `#!/usr/bin/env bash\n[[ "$1" == eslint ]] || exit 64\nshift\nprintf '%s\\n' "$@" >> '${log}'\n`)
+    chmodSync(join(dir, 'bin', 'bunx'), 0o755)
+
+    const repoShape: Repo = { ...repo, dir: work, base, prHead: head }
+    const { outputs } = runStep(repoShape, 'ci.yml', 'lint', 'Determine changed files', 'pull_request')
+    const eslint = getStep(getJob(loadWorkflow('ci.yml'), 'lint'), 'Run ESLint on changed files')
+    const env = resolveEnv(eslint.env, Object.fromEntries(Object.entries(outputs).map(([k, v]) => [`steps.changed.outputs.${k}`, v])))
+    const result = runShellStep(eslint.run ?? '', { ...env, PATH: `${join(dir, 'bin')}:${process.env['PATH'] ?? ''}` }, work)
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(readFileSync(log, 'utf8').split('\n').filter(Boolean).sort()).toEqual(paths)
   })
 })

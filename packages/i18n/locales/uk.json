@@ -3421,12 +3421,16 @@
   "offline": {
     "banner": "Ви офлайн. Дзвінки та повідомлення не працюватимуть, доки зʼєднання не буде відновлено.",
     "discardQueue": "Видалити збережені дії",
+    "dismissRefused": "Закрити",
     "operationQueued": "Saved offline — will sync when connected",
     "pendingCount": "{{count}} pending",
     "pendingCountOne": "{{count}} pending",
     "pendingSyncMessage": "{{count}} operations waiting to sync",
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Не вдалося прочитати збережені офлайн-дії на цьому пристрої, тому нові дії не можна зберігати офлайн. Видаліть їх, щоб продовжити.",
+    "refusedCode": "Код помилки: {{code}}",
+    "refusedHeadMoved": "Ролі в хабі змінилися раніше. Перевірте їх і повторіть цю зміну, якщо вона ще потрібна.",
+    "refusedLastAdmin": "У хабі не залишилося б адміністратора, який може керувати ролями та відкривати його записи.",
     "rejected": "Не збережено: сервер відхилив запит",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -4528,6 +4532,7 @@
     "banConfirmTitle": "Ban caller and hang up?",
     "banFailed": "Failed to ban caller",
     "banReason": "Reason (optional)",
+    "banReasonNotSaved": "Абонента заблоковано, дзвінок завершено, але причину не вдалося надійно зберегти. Ваш текст залишився тут; причину можна додати до блокування пізніше.",
     "banReasonPlaceholder": "Reason (optional)",
     "banSuccess": "Caller banned and call ended",
     "noteForCall": "Note for call {{callId}}"
@@ -4874,6 +4879,12 @@
   "hubChain": {
     "alert": {
       "forkTitle": "Журнал повноважень цього центру роздвоївся",
+      "behindTitle": "Сервер втратив нещодавні зміни в журналі повноважень цього хабу",
+      "behindBody": "Схоже, сервер було відновлено з резервної копії. На цьому пристрої досі є втрачені зміни: {{count}}. Нічого нового в цьому хабі не буде зашифровано, доки вони знову не з'являться на сервері.",
+      "behindResubmit": "Відновити їх на сервері",
+      "behindResubmitting": "Відновлення…",
+      "behindResubmitFailed": "Не вдалося відновити. Спробуйте ще раз.",
+      "behindResubmitStalled": "Сервер прийняв зміни, але не зберіг їх. Попросіть оператора сервера перевірити його.",
       "refusedTitle": "Журнал повноважень цього центру містить зміну, яку ніхто не дозволяв",
       "sealingStopped": "Поки адміністратор не усуне проблему, у цьому центрі нічого нового не шифруватиметься. Можливо, сервер показує вам іншу історію, ніж іншим учасникам.",
       "staleSigner": "Нещодавню зміну в цьому центрі підписано пристроєм, який власник уже видалив ({{count}}).",

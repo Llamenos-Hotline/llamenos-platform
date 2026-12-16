@@ -618,8 +618,6 @@ Then('the SIP trunk status says no trunk is provisioned', ({ world }) => {
   expect(getPS(world).lastData).toEqual({ provisioned: false })
 })
 
-Then('the SIP trunk has sipProvider and sipUsername fields', ({ world }) => {
-  const data = getPS(world).lastData as Record<string, unknown>
-  expect(data).toHaveProperty('sipProvider')
-  expect(data).toHaveProperty('sipUsername')
+Then('the SIP trunk answer names a trunk and no SIP credentials', ({ world }) => {
+  expect(getPS(world).lastData).toEqual({ sipProvider: 'sip.twilio.com', trunkSid: 'TK_test_mock' })
 })

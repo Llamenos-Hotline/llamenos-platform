@@ -629,9 +629,11 @@ calls.post('/:callId/ban',
 
     const body = c.req.valid('json')
 
-    // The volunteer's reason is sealed to the hub's admins (#2191). An unreadable set is refused
-    // before anything happens: the client retries without a reason rather than ban one no admin
-    // could ever explain.
+    // The volunteer's reason is sealed to the hub's admins (#2191). A reason no admin can read is
+    // refused before anything happens, and it stays refused: the server never stores one nobody
+    // could open. A client that cannot resolve the readers to seal to therefore never sends a
+    // reason; it bans and hangs up without one, keeps the volunteer's text, and says the reason
+    // can be added later (#3697). Banning and hanging up never wait on the record-keeping.
     if (body.encryptedReason) {
       await assertAdminCanRead(services, c.env, hubId, body.encryptedReason.envelopes, 'A ban reason', { authorPubkey: pubkey })
     }
