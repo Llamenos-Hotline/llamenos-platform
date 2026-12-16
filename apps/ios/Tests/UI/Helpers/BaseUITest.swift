@@ -578,11 +578,7 @@ class BaseUITest: XCTestCase {
         if reached() { return true }
         for _ in 0..<maxSwipes {
             if hittable, element.exists {
-                let band = visibleBand()
-                let shortBy = element.frame.midY < band.top
-                    ? band.top - element.frame.midY + Self.bandMargin
-                    : band.bottom - element.frame.midY - Self.bandMargin
-                drag(content: shortBy)
+                bringIntoBand(element)
             } else {
                 app.swipeUp()
             }
@@ -595,8 +591,8 @@ class BaseUITest: XCTestCase {
     private static let bandMargin: CGFloat = 40
 
     /// The vertical stretch of the window a tap can reach: below the lowest navigation bar in the
-    /// top third and above the tab bar when it is on screen (a sheet covers it, and then it is
-    /// not hittable).
+    /// top third, above the tab bar when it is on screen (a sheet covers it, and then it is not
+    /// hittable) and above the keyboard when one is up.
     private func visibleBand() -> (top: CGFloat, bottom: CGFloat) {
         let window = app.windows.firstMatch.frame
         let top = app.navigationBars.allElementsBoundByIndex
@@ -604,8 +600,11 @@ class BaseUITest: XCTestCase {
             .filter { $0.maxY < window.height / 3 }
             .map(\.maxY)
             .max() ?? window.minY
+        var bottom = window.maxY
         let tabBar = app.tabBars.firstMatch
-        let bottom = tabBar.exists && tabBar.isHittable ? tabBar.frame.minY : window.maxY
+        if tabBar.exists, tabBar.isHittable { bottom = min(bottom, tabBar.frame.minY) }
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
         return (top, bottom)
     }
 
@@ -614,13 +613,23 @@ class BaseUITest: XCTestCase {
         return element.frame.midY >= band.top && element.frame.midY <= band.bottom
     }
 
-    /// Move the content by `points` — positive down (an element above the band comes down into
-    /// it), negative up — with a slow drag, so the list does not fling past where it was aimed.
-    private func drag(content points: CGFloat) {
-        let height = app.windows.firstMatch.frame.height
-        let shift = points / height
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 - shift / 2))
-        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 + shift / 2))
+    /// Bring `element`, which exists but is outside the band, into it.
+    ///
+    /// A slow drag rather than a swipe, so the list does not fling past where it was aimed, and
+    /// confined to the band itself: a drag that starts on a bar scrolls nothing. A shortfall
+    /// larger than the band is covered over several calls.
+    private func bringIntoBand(_ element: XCUIElement) {
+        let band = visibleBand()
+        let window = app.windows.firstMatch.frame
+        let midY = element.frame.midY
+        let wanted = midY < band.top
+            ? band.top - midY + Self.bandMargin
+            : band.bottom - midY - Self.bandMargin
+        let reach = (band.bottom - band.top) * 0.8
+        let step = max(-reach, min(reach, wanted))
+        let centre = (band.top + band.bottom) / 2
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre - step / 2) / window.height))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre + step / 2) / window.height))
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 
