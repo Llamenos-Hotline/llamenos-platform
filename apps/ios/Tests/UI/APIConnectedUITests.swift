@@ -153,22 +153,22 @@ final class APIConnectedUITests: BaseUITest {
         }
     }
 
-    /// A note belongs to a call (#2125): the editor offers the hub's calls and Save is enabled
-    /// only once one is chosen, so text alone is not a saveable note (`NoteCreateView.canSave`).
-    /// This test used to assert Save enabled with text and no call, which the product does not do;
-    /// it passed only while XCUITest misreported a navigation-bar button's `isEnabled` as true
-    /// (see `NoteFlowUITests.testCreateNoteWithText`), and failed in merge-group run 49964299988
-    /// the moment the snapshot told the truth. It now gives the hub a call and chooses it.
+    /// A note belongs to a call (#2125), so text alone must not save and text plus a chosen
+    /// call must. This test used to assert `isEnabled` on Save after typing alone, against a
+    /// hub with no calls: it passed on iOS 26 only because XCUITest there reported
+    /// `isEnabled == true` for a navigation-bar button whatever `.disabled` said, and failed on
+    /// iOS 27.3, which reports the button as disabled — as the app has always made it.
     func testCreateNoteWithTextViaAPI() {
         var callId = ""
-        given("I am connected as a volunteer and the hub holds a call") {
+        given("I am connected as a volunteer and a call has finished") {
             launchWithAPI()
-            let dashboard = find("dashboard-title")
-            _ = dashboard.waitForExistence(timeout: 15)
-            callId = simulateIncomingCall(callerNumber: "+1555\(Int.random(in: 1_000_000...9_999_999))").callId
-            XCTAssertFalse(callId.isEmpty, "Simulation should return a callId to file the note under")
+            XCTAssertTrue(find("dashboard-title").waitForExistence(timeout: 15))
+            callId = simulateIncomingCall(callerNumber: "+15551110006").callId
+            XCTAssertFalse(callId.isEmpty, "Simulation should return a callId")
+            XCTAssertEqual(simulateAnswerCall(callId: callId, pubkey: mockPubkey), "in-progress")
+            XCTAssertEqual(simulateEndCall(callId: callId), "completed")
         }
-        when("I navigate to notes, enter text in a new note and choose the call") {
+        when("I navigate to notes and enter text in a new note") {
             navigateToNotes()
 
             let createButton = anyElement(["create-note-button", "create-first-note"])
@@ -181,9 +181,15 @@ final class APIConnectedUITests: BaseUITest {
             let textEditor = find("note-text-editor")
             XCTAssertTrue(textEditor.waitForExistence(timeout: 5))
             typeText("API test note - \(Date().timeIntervalSince1970)", into: textEditor)
-            chooseNoteCall(callId)
         }
-        then("the save button should be enabled") {
+        then("saving without a call does nothing") {
+            // Behaviour, not the control's state: see the note on this test.
+            find("save-note").tap()
+            XCTAssertTrue(find("note-text-editor").exists, "The sheet should stay open when saving without a call")
+            XCTAssertFalse(find("note-create-error").exists, "A blocked save should not reach the server")
+        }
+        and("the save button is enabled once the call is chosen") {
+            chooseNoteCall(callId)
             let saveButton = find("save-note")
             XCTAssertTrue(saveButton.exists, "Save button should exist")
             XCTAssertTrue(saveButton.isEnabled, "Save button should be enabled with text and a call")

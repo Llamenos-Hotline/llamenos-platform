@@ -165,7 +165,7 @@ final class BlastsUITests: BaseUITest {
 
             let hide = scrollToVisible("blast-schedule-button")
             XCTAssertTrue(hide.isHittable, "Hide Schedule should be reachable")
-            hide.tap()
+            tapWhenSettled(hide)
             XCTAssertTrue(
                 find("blast-schedule-picker").waitForNonExistence(timeout: 5),
                 "Hide Schedule should remove the date picker"
