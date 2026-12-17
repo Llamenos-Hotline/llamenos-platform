@@ -105,7 +105,7 @@ const playwrightConfig = defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-      workers: Number(process.env.BDD_WORKERS) || (process.env.CI ? 4 : 3),
+      workers: process.env.CI ? 4 : 3,
   reporter: process.env.CI
     ? [
         ["github"],
@@ -198,7 +198,7 @@ const playwrightConfig = defineConfig({
       }),
       use: BACKEND_PROJECT_USE,
       fullyParallel: true,
-      workers: Number(process.env.BDD_WORKERS) || (process.env.CI ? 4 : 3),
+  workers: process.env.CI ? 4 : 3,
       // Wait for bootstrap tests to finish before starting.
       // backend-bdd scenarios create a hub per-scenario via workerHub fixture —
       // if bootstrap's test-reset-no-admin runs concurrently, the admin is gone
