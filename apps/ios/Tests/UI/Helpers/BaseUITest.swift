@@ -662,6 +662,14 @@ extension XCTestCase {
     ) {
         let isOn = { (toggle.value as? String) == "1" }
         if isOn() == wanted { return }
+        guard bringIntoContentArea(toggle) else {
+            XCTFail(
+                "\(toggle) should be clear of the navigation and tab bars before it is tapped"
+                    + " (frame \(toggle.frame), content \(contentArea))",
+                file: file, line: line
+            )
+            return
+        }
         let settled = awaitSettled(toggle, timeout: timeout)
         guard settled.settled else {
             XCTFail(
@@ -677,6 +685,53 @@ extension XCTestCase {
             "\(toggle) should be \(wanted ? "on" : "off") after being tapped",
             file: file, line: line
         )
+    }
+
+    /// The part of the screen a scrolled row can be tapped in: below the lowest navigation bar and
+    /// above the tab bar. Both bars are translucent and content scrolls under them.
+    var contentArea: CGRect {
+        // A proxy for the application under test, as `focus` does: this extension is on
+        // `XCTestCase`, which has no `app`.
+        let app = XCUIApplication()
+        let screen = app.frame
+        let top = app.navigationBars.allElementsBoundByIndex.filter { $0.exists }.map { $0.frame.maxY }.max()
+            ?? screen.minY
+        let bottom = app.tabBars.allElementsBoundByIndex.filter { $0.exists }.map { $0.frame.minY }.min()
+            ?? screen.maxY
+        return CGRect(x: screen.minX, y: top, width: screen.width, height: max(0, bottom - top))
+    }
+
+    /// Scroll `element`, already reachable, until the whole of it lies inside `contentArea`.
+    ///
+    /// `isHittable` is true for a row that is mostly under the navigation bar, and a tap at the row's
+    /// centre then lands on the bar. On iOS 26 that tap scrolls the form back to the top, which
+    /// removes the row from a lazy `Form`'s rendered window and fails the next read with "No matches
+    /// found" (merge group 49964299988, `testIvrSaveStoresTheEnabledLanguages`: the second
+    /// `swipeUp` had left the `ru` switch at y~118 under a bar that ends at y=170). Whether a swipe
+    /// lands a row there depends on the host's timing, so nothing about the tap can be left to it.
+    ///
+    /// Each adjustment is one slow drag that ends with a hold, so no inertia carries it past the
+    /// target; the frame is read again afterwards. Returns false if the row never settles inside.
+    @discardableResult
+    func bringIntoContentArea(_ element: XCUIElement, maxAdjustments: Int = 4) -> Bool {
+        for _ in 0..<maxAdjustments {
+            let area = contentArea
+            guard element.exists else { return false }
+            let frame = element.frame
+            if frame.minY >= area.minY && frame.maxY <= area.maxY { return true }
+            // Rows taller than the area can only be centred.
+            let delta = area.midY - frame.midY
+            let app = XCUIApplication()
+            let screen = app.frame
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: screen.width / 2, dy: area.midY))
+            let end = start.withOffset(CGVector(dx: 0, dy: delta))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+        guard element.exists else { return false }
+        let frame = element.frame
+        let area = contentArea
+        return frame.minY >= area.minY && frame.maxY <= area.maxY
     }
 
     /// Wait until `element` is on screen (hittable), enabled (a tap on a disabled
