@@ -172,17 +172,20 @@ keeps — each case was written to fail against the previous config first:
   endpoint, aor and auth objects, which are what let a client re-register with
   no re-provisioning) holds no contact, nor the Path that carries the client's
   address. The edge has no location table (`kamcmd ul.dump` is unknown).
-* **Media is DTLS-SRTP or nothing.** Through the edge, as a volunteer endpoint
-  provisioned the way `registrar.ts` provisions it: an INVITE offering plain
-  `RTP/AVP` is `488` with no SDP and no channel; an SDES `RTP/SAVP` offer
-  (`a=crypto`) is `488` likewise; `UDP/TLS/RTP/SAVP` with a fingerprint (the
-  DTLS-SRTP profile the clients offer) is answered `200` with the PBX's own
-  fingerprint and no `a=crypto`. (`UDP/TLS/RTP/SAVPF` is answered only by an
-  endpoint with `use_avpf`, which the registrar does not set — measured: a SAVPF
-  offer to a registrar-provisioned endpoint is a 488 as well.) `E2E_MUTATE_MEDIA_ENCRYPTION=no|sdes`
-  provisions the test endpoint with a weaker policy, to show the refusals can fail
-  (`no`: the plain offer is answered; `sdes`: the SDES offer is). The target
-  extension is `e2eecho`, mounted by `docker-compose.edge-e2e.yml`.
+* **Media is DTLS-SRTP over `UDP/TLS/RTP/SAVPF`, or nothing.** Through the edge,
+  against a volunteer endpoint provisioned with the registrar's own
+  `VOLUNTEER_MEDIA_POLICY` (imported from `registrar.ts`, not copied): an INVITE
+  offering plain `RTP/AVP` is `488` with no SDP and no channel; an SDES
+  `RTP/SAVP` offer (`a=crypto`) is `488` likewise; a DTLS-SRTP offer in the
+  non-feedback profile `UDP/TLS/RTP/SAVP` is `488` too; only `UDP/TLS/RTP/SAVPF`
+  with a fingerprint is answered `200`, with the PBX's own fingerprint, the same
+  profile and no `a=crypto`. That needs `use_avpf: yes` on the endpoint: without
+  it Asterisk expects `UDP/TLS/RTP/SAVP`, refuses SAVPF and answers SAVP
+  (`E2E_MUTATE_AVPF=no` provisions that, and the SAVPF and SAVP tests fail).
+  `E2E_MUTATE_MEDIA_ENCRYPTION=no|sdes` provisions the test endpoint with a
+  weaker policy, to show the refusals can fail (`no`: the plain offer is answered;
+  `sdes`: the SDES offer is). The target extension is `e2eecho`, mounted by
+  `docker-compose.edge-e2e.yml`.
 
 `kamailio-logs.e2e.ts` reads the edge's and coturn's logs after the traffic
 that used to write a source address (refusals, malformed input, failed and
@@ -196,6 +199,17 @@ owns. coturn runs here on its own loopback port (`E2E_TURN_PORT`).
 contact is gone and every endpoint kept, then every client re-registers at once,
 retrying while the PBX is down. The `RESTART-BURST` JSON line it prints (and
 `E2E_MEASUREMENTS_FILE`, when set) is what the spec records.
+
+With `E2E_RESTART_WINDOW_SECONDS=600` (the registrar's cap; any other value fails
+the test) it also lives out the real registration window, which takes about 11
+minutes: the clients register asking for 3600 s, the PBX restarts, and each client
+refreshes once at a uniformly random point of the 600 s window after it (what a
+client's own timer does after a restart at an arbitrary moment), while the PBX's
+contact count is sampled every 30 s. Three control clients register after the
+restart asking for 3600 s and never refresh; they must be gone from the PBX by
+window + 15 s, which is the cap enforced in real time. It prints
+`RESTART-WINDOW` (and writes `$E2E_MEASUREMENTS_FILE.window.json`). Unset, the
+test is skipped.
 
 `asterisk-register.e2e.ts`: `/api/telephony/sip-token`
 issues a REAL per-volunteer identity — username `vol_<pubkey16>`, a derived

@@ -200,7 +200,7 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
   test.setTimeout((WINDOW_SECONDS + 240) * 1000)
   const prefix = `edge_win_${randomBytes(3).toString('hex')}_`
   const ids = Array.from({ length: CLIENTS }, (_, i) => `${prefix}${i}`)
-  const controls = Array.from({ length: CONTROL_CLIENTS }, (_, i) => `${prefix}ctl${i}`)
+  const controls = Array.from({ length: CONTROL_CLIENTS }, (_, i) => `${prefix}${1_000_000 + i}`)
   const secrets = new Map([...ids, ...controls].map((id) => [id, randomBytes(16).toString('hex')]))
   const uas = new Map<string, SipUa>()
   const connect = async (id: string, expires: number) => {
@@ -216,7 +216,9 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
     uas.set(id, ua)
     return ua
   }
-  const contactsNow = () => registeredIn(pbxCli('pjsip list contacts'), prefix)
+  // The AOR before the '/': the listing truncates the contact URI after it, which would match a prefix of another id.
+  const heldNow = () => [...new Set(pbxCli('pjsip list contacts').match(new RegExp(`${prefix}\\d+(?=/)`, 'g')) ?? [])].sort()
+  const contactsNow = () => heldNow().length
   try {
     await pool([...ids, ...controls], 10, (id) => provision(id, secrets.get(id) as string))
     await pool(ids, 20, async (id) => expect(await (await connect(id, 3600)).register(), `initial REGISTER of ${id}`).toBe(200))
@@ -228,12 +230,12 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
       .poll(async () => (await fetch(`${ARI_REST_URL}/asterisk/info`, { headers: auth() }).catch(() => ({ status: 0 }))).status, { timeout: 90_000 })
       .toBe(200)
     await expect.poll(() => pbxCli('pjsip list endpoints').includes(ids[0]), { timeout: 60_000 }).toBe(true)
-    expect(contactsNow(), 'the restart blanked every contact').toBe(0)
+    expect(heldNow(), 'the restart blanked every contact').toEqual([])
 
     // Controls: registered now, asking far more than the cap, never refreshed.
     const controlRegisteredAt = Date.now()
     for (const id of controls) expect(await (await connect(id, 3600)).register(), `control REGISTER of ${id}`).toBe(200)
-    expect(contactsNow(), 'the controls hold contacts right after registering').toBe(CONTROL_CLIENTS)
+    expect(heldNow(), 'the controls hold contacts right after registering, and nobody else does').toEqual([...controls].sort())
 
     const statuses = new Map<string, number>()
     const backAt: number[] = []
@@ -277,9 +279,9 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
     // refreshed clients still held (they re-registered with the same cap).
     const controlsLeft = Math.max(0, controlRegisteredAt + (WINDOW_SECONDS + 15) * 1000 - Date.now())
     await sleep(controlsLeft)
-    const listing = pbxCli('pjsip list contacts')
-    const controlsHeldAfterWindow = controls.filter((id) => listing.includes(id)).length
-    const clientsHeldAfterWindow = ids.filter((id) => listing.includes(id)).length
+    const held = new Set(heldNow())
+    const controlsHeldAfterWindow = controls.filter((id) => held.has(id)).length
+    const clientsHeldAfterWindow = ids.filter((id) => held.has(id)).length
 
     const sorted = backAt.sort((a, b) => a - b)
     const result = {
