@@ -1,17 +1,25 @@
-@desktop
+@desktop @mode:default
 Feature: Setup Wizard
   As a new admin
   I want to configure the hotline through a guided wizard
   So that the system is set up correctly for my organization
 
   # The wizard resumes from progress saved on the server (#2195), and that
-  # progress is each admin's own (#3522). Every scenario signs in as an admin of
-  # its own, so each starts with nothing saved and none depends on another.
-  # Launching is the one act that changes the whole deployment; those scenarios
-  # are in setup-wizard-launch.feature, where they take turns.
+  # progress is each admin's own (#3522). But it exists only while setup is in
+  # progress: once setup is complete and has founded a hub, the server refuses to
+  # save wizard answers and has none to resume. Whether setup is in progress is
+  # one fact for the whole deployment, and the suite's deployment has long since
+  # been set up, so every scenario here puts it back in progress first and `After`
+  # restores it. That flag is shared, so the scenarios take turns (@mode:default),
+  # and the launching scenarios live in this file for that reason.
 
+  Rule: The wizard keeps each admin's own progress
+
+  # Every scenario signs in as an admin of its own, so each starts with nothing
+  # saved and none depends on another's answers.
   Background:
     Given I am logged in as a new admin
+    And setup on this deployment is still in progress
 
   Scenario: Wizard displays on first launch
     When I navigate to the setup wizard
@@ -141,3 +149,33 @@ Feature: Setup Wizard
     Then the wizard should be at its first step with nothing filled in
     When the first admin opens the setup wizard again
     Then the wizard should resume at the channels step with the first admin's answers
+
+  # Launching founds the deployment's first hub, names the instance and flips its
+  # one setup-completed flag. They sign in as the deployment's own admin:
+  # founding a hub needs the signed chain this admin was bootstrapped with.
+  Rule: Launching the hotline completes setup for the whole deployment
+
+  Background:
+    Given I am logged in as an admin
+    And the admin has saved no setup wizard progress
+    And setup on this deployment is still in progress
+
+  # Inviting comes after launch: an invite admits someone into a hub, and the
+  # hub only exists once setup completes (#2194).
+  Scenario: Step 6 - after launch, invite a volunteer into the new hub
+    Given I have launched the hotline from the setup wizard
+    When I fill in the volunteer name
+    And I fill in the volunteer phone
+    And I choose the volunteer role in the form
+    Then the "Generate Invite" button should be enabled
+    When I click "Generate Invite"
+    Then I should see "Generated Invites"
+    And the volunteer name should appear with an invite code
+    And the invite should name the hub the wizard launched and the role chosen
+    And the "Back" button should not be visible
+
+  Scenario: Complete setup - full flow to dashboard
+    When I complete the entire setup wizard
+    And I click "Launch Hotline"
+    And I click "Go to Dashboard"
+    Then I should be redirected to the dashboard
