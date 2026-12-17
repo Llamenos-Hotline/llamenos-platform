@@ -390,7 +390,8 @@ describe('role writes are signed links built from intent (#3133)', () => {
     // is what those links make it: appendIntents re-verifies after writing and
     // succeeds only once the chain holds what it was asked to write.
     mocks.verify.mockImplementation(() => {
-      const bundles = new Set(defined)
+      // The signer's own bundle is defined: a founder holding an undefined one has an unfinished founding.
+      const bundles = new Set(['role-hub-admin', ...defined])
       const held = new Set(memberBundles)
       for (const { intent } of mocks.appended as { intent: { type: string; bundle: string; user?: string } }[]) {
         if (intent.type === 'bundlePolicy') bundles.add(intent.bundle)
@@ -468,7 +469,7 @@ describe('role writes are signed links built from intent (#3133)', () => {
     // The crate keeps verifying a chain without the grant, however often it lands.
     mocks.verify.mockImplementation(() => ({
       ...verified(hub, 4 + mocks.appended.length),
-      state: { bootstrap: 0, founder: SIGNER, bundles: [{ bundle: 'role-volunteer', permissions: [], permsHash: H(1) }], members: [{ user: SIGNER, bundles: ['role-hub-admin'], permissions: ['hubs:manage-members'] }] },
+      state: { bootstrap: 0, founder: SIGNER, bundles: ['role-hub-admin', 'role-volunteer'].map(bundle => ({ bundle, permissions: [], permsHash: H(1) })), members: [{ user: SIGNER, bundles: ['role-hub-admin'], permissions: ['hubs:manage-members'] }] },
     }))
     mocks.pages = Array.from({ length: 8 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
     const err = await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).catch((e: unknown) => e)
@@ -516,7 +517,7 @@ describe('invites are signed by the inviter (#3142)', () => {
       state: {
         bootstrap: 0,
         founder: SIGNER,
-        bundles: defined.map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+        bundles: ['role-hub-admin', ...defined].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
         members: [{ user: SIGNER, bundles: ['role-hub-admin'], permissions: ['hubs:manage-members', 'invites:create'] }],
       },
     }))

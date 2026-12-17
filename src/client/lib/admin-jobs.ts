@@ -183,9 +183,10 @@ export async function approvePendingMember(hubId: string, signer: string, pubkey
 
 /**
  * Finish a founding that stopped after the genesis (§5.6): the founder's
- * device defines the bundles its genesis named. Until it does, the hub is in
- * bootstrap, and the first bundle policy of any other bundle would end
- * bootstrap with the founder holding nothing. Decided from the verified chain
+ * device defines the bundles its genesis named. The first bundle policy ends
+ * bootstrap, so a founding that stopped between two policies is out of
+ * bootstrap and still unfinished: it applies until every bundle the genesis
+ * named is defined. Decided from the verified chain
  * ({@link foundingIsShippedWork}), so it resumes on any run, on any of the
  * founder's devices.
  *

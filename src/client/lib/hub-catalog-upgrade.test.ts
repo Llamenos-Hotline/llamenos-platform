@@ -106,9 +106,10 @@ vi.mock('./platform', async importOriginal => ({
   setHubChainAnchor: vi.fn(async (hub: string, head: { seq: number; hash: string }) => { chain.anchors.set(hub, head) }),
   getHubChainHeld: vi.fn(async (hub: string) => chain.held.get(hub) ?? null),
   setHubChainHeld: vi.fn(async (hub: string, held: unknown) => { chain.held.set(hub, held) }),
-  hubChainCall: vi.fn(async (op: string) => {
+  hubChainCall: vi.fn(async (op: string, req?: { links?: { signerPubkey?: string }[] }) => {
     if (op === 'usersNamed') return { users: [] }
-    if (op === 'verifySigchain') return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
+    // This device (SIGNER's key) is active in whichever user chain was asked for.
+    if (op === 'verifySigchain') return { userPubkey: req?.links?.[0]?.signerPubkey ?? SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
     if (op === 'verify') return { hub: chain.state.hub, head: chain.state.head, state: structuredClone(chain.state), stateHash: H(0), alerts: [] }
     throw new Error(`unexpected crate call ${op}`)
   }),
@@ -121,7 +122,7 @@ vi.mock('./platform', async importOriginal => ({
 vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
 
 const { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, catalogVersionOf, expandPermissions, isInstanceLevel, permissionGranted, permissionIntroducedIn, resolveHubPermissions } = await import('@shared/permissions')
-const { HubCatalogUpgradeBlockedError, HubCatalogUpgradeChangedError, HubChainWriteIncompleteError, HubFoundingChangedError, HubFoundingNeedsReviewError, catalogPlanIntents, completeUnfinishedFounding, confirmCatalogUpgrade, confirmFounding, ensureBundlesDefined, managesRoles, reviewCatalogUpgrade, reviewUnfinishedFounding, setMemberBundles, shippedCatalogPlan } = await import('./hub-chain')
+const { HubCatalogUpgradeBlockedError, HubCatalogUpgradeChangedError, HubChainWriteIncompleteError, HubFoundingBlockedError, HubFoundingChangedError, HubFoundingNeedsReviewError, catalogPlanIntents, completeUnfinishedFounding, confirmCatalogUpgrade, confirmFounding, ensureBundlesDefined, managesRoles, reviewCatalogUpgrade, reviewUnfinishedFounding, setMemberBundles, shippedCatalogPlan, unfinishedFoundingBundles } = await import('./hub-chain')
 const { HubCatalogUpgradeNeedsAdminError, adoptCatalog, catalogUpgradeAwaitsAdmin, completeFounding, runAdminJobs, unattendedCatalogIntents } = await import('./admin-jobs')
 const { holdsInHub } = await import('../../../apps/worker/lib/hub-admin')
 const { chainDerivedHubRoles } = await import('../../../apps/worker/services/hub-chain')
@@ -446,6 +447,153 @@ describe('an interrupted founding is resumed (§5.6)', () => {
     newHub(customFounding)
     serveCoordinator(['notes:read-all', 'settings:manage'])
     await expect(reviewUnfinishedFounding(chain.state, SIGNER)).rejects.toThrow('unable to manage it')
+  })
+
+  describe('interrupted between two bundle policies (#3651 review)', () => {
+    /** Defined bundles' ids, in the order they landed. */
+    const definedIds = () => chain.landed.flatMap(i => (i.type === 'bundlePolicy' ? [i.bundle] : []))
+    /** Link `n` of the founding fails to land (the connection drops), after `n` landed. */
+    const dropsAfter = (n: number) => { chain.appends = [...Array.from({ length: n }, () => null), new TypeError('Failed to fetch')] }
+    const founded = (...bundles: string[]) => newHub(h => ({ ...unfinishedFounding(h), members: [{ user: SIGNER, bundles, permissions: [] }] }))
+
+    // Three shipped roles. Whichever order the genesis names them in, the one
+    // conferring role management is signed first, and everything it does not
+    // cover is still defined by the resume once bootstrap has ended.
+    for (const genesis of [['role-hub-admin', 'role-reviewer', 'role-volunteer'], ['role-volunteer', 'role-reviewer', 'role-hub-admin']]) {
+      for (const cut of [1, 2]) {
+        it(`shipped roles named ${genesis.join(', ')}, stopped after ${cut} polic${cut === 1 ? 'y' : 'ies'}: the next unattended run defines the rest`, async () => {
+          const hub = founded(...genesis)
+          dropsAfter(cut)
+          await expect(completeUnfinishedFounding(hub, SIGNER)).rejects.toThrow('Failed to fetch')
+          expect(chain.state.bundles).toHaveLength(cut)
+          expect(chain.state.bootstrap).toBe(0)
+          expect(managesRoles(chain.state, SIGNER)).toBe(true)
+          // Out of bootstrap, with bundles still undefined: still unfinished work.
+          expect(unfinishedFoundingBundles(chain.state)).toHaveLength(genesis.length - cut)
+          expect(completeFounding.applies(chain.state, SIGNER)).toBe(true)
+          await runAdminJobs([hub], SIGNER)
+          expect(unfinishedFoundingBundles(chain.state)).toEqual([])
+          expect([...definedIds()].sort()).toEqual([...genesis].sort())
+          expect(definedIds()[0]).toBe('role-hub-admin')
+          expect(completeFounding.applies(chain.state, SIGNER)).toBe(false)
+        })
+      }
+    }
+
+    it('a retry that resolves has defined every founder bundle: success is never reported with one outstanding', async () => {
+      const hub = founded('role-hub-admin', 'role-reviewer', 'role-volunteer')
+      dropsAfter(1)
+      await expect(completeUnfinishedFounding(hub, SIGNER)).rejects.toThrow('Failed to fetch')
+      const verified = await completeUnfinishedFounding(hub, SIGNER)
+      expect(unfinishedFoundingBundles(verified.state)).toEqual([])
+      expect(verified.state.bundles.map(b => b.bundle).sort()).toEqual(['role-hub-admin', 'role-reviewer', 'role-volunteer'])
+    })
+
+    it('a device that cannot sign them is told so, never that the founding is complete', async () => {
+      const hub = founded('role-hub-admin', 'role-volunteer')
+      dropsAfter(1)
+      await expect(completeUnfinishedFounding(hub, SIGNER)).rejects.toThrow('Failed to fetch')
+      chain.landed = []
+      // Not the founder: nothing here is theirs to define.
+      await expect(completeUnfinishedFounding(hub, OTHER)).rejects.toBeInstanceOf(HubFoundingBlockedError)
+      // The founder, once another admin removed their role management.
+      chain.state.members.push({ user: THIRD, bundles: ['role-hub-admin'], permissions: [] })
+      applyLink(SIGNER, { type: 'roleRevoke', user: SIGNER, bundle: 'role-hub-admin' })
+      chain.landed = []
+      expect(managesRoles(chain.state, SIGNER)).toBe(false)
+      await expect(completeUnfinishedFounding(hub, SIGNER)).rejects.toBeInstanceOf(HubFoundingBlockedError)
+      expect(chain.landed).toEqual([])
+    })
+
+    // Two custom roles whose permissions are disjoint beyond role management.
+    const ARCHIVIST = rolePerms('role-volunteer', CATALOG_VERSION).filter(p => !COORDINATOR.includes(p)).slice(0, 2)
+    const AUDITOR = rolePerms('role-reviewer', CATALOG_VERSION).filter(p => !COORDINATOR.includes(p) && !ARCHIVIST.includes(p)).slice(0, 2)
+    const serveCustom = (widened = false) => {
+      chain.served = {
+        bundles: [{ bundle: 'role-coordinator', permissions: COORDINATOR }, { bundle: 'role-archivist', permissions: widened ? [...ARCHIVIST, ...AUDITOR] : ARCHIVIST }, { bundle: 'role-auditor', permissions: widened ? [...AUDITOR, ...ARCHIVIST] : AUDITOR }, ...serverBundles(CATALOG_VERSION).bundles],
+        catalogVersion: CATALOG_VERSION,
+      }
+    }
+    const reviewed = async () => {
+      const plan = await reviewUnfinishedFounding(chain.state, SIGNER)
+      if (!plan) throw new Error('nothing to review')
+      return plan
+    }
+
+    it('the fixture roles are disjoint', () => {
+      expect(ARCHIVIST.length).toBeGreaterThan(0)
+      expect(AUDITOR.length).toBeGreaterThan(0)
+      expect(ARCHIVIST.some(p => COORDINATOR.includes(p) || AUDITOR.includes(p))).toBe(false)
+    })
+
+    for (const cut of [1, 2]) {
+      it(`custom roles with disjoint permissions, stopped after ${cut} polic${cut === 1 ? 'y' : 'ies'}: the founder's confirmation of what they reviewed finishes it`, async () => {
+        const hub = founded('role-coordinator', 'role-archivist', 'role-auditor')
+        serveCustom()
+        const plan = await reviewed()
+        expect(plan.bundles.map(b => b.bundle)[0]).toBe('role-coordinator')
+        dropsAfter(cut)
+        await expect(confirmFounding(hub, SIGNER, plan)).rejects.toThrow('Failed to fetch')
+        expect(chain.state.bootstrap).toBe(0)
+        expect(chain.state.bundles).toHaveLength(cut)
+        // What the founder was shown is what is still to sign, with the roles
+        // they hold now covering none of the remaining permissions.
+        const rest = await reviewUnfinishedFounding(chain.state, SIGNER)
+        expect(rest?.bundles.map(b => b.bundle).sort()).toEqual(plan.bundles.slice(cut).map(b => b.bundle).sort())
+        expect(await reviewUnfinishedFounding(chain.state, OTHER)).toBeNull()
+        // The unattended job leaves a custom role alone.
+        expect(completeFounding.applies(chain.state, SIGNER)).toBe(false)
+        chain.landed = []
+        await runAdminJobs([hub], SIGNER)
+        expect(chain.landed).toEqual([])
+        // Widened since they looked (whichever is left): refused, nothing signed.
+        serveCustom(true)
+        await expect(confirmFounding(hub, SIGNER, plan)).rejects.toBeInstanceOf(HubFoundingChangedError)
+        expect(chain.landed).toEqual([])
+        // As reviewed: signed, and nothing is left.
+        serveCustom()
+        await confirmFounding(hub, SIGNER, plan)
+        expect(unfinishedFoundingBundles(chain.state)).toEqual([])
+        expect(chain.state.bundles.map(b => b.bundle).sort()).toEqual(['role-archivist', 'role-auditor', 'role-coordinator'])
+        expect(await reviewUnfinishedFounding(chain.state, SIGNER)).toBeNull()
+      })
+    }
+
+    it('a confirmation from a founder who no longer manages roles is refused, not reported done', async () => {
+      const hub = founded('role-coordinator', 'role-archivist')
+      serveCustom()
+      const plan = await reviewed()
+      dropsAfter(1)
+      await expect(confirmFounding(hub, SIGNER, plan)).rejects.toThrow('Failed to fetch')
+      // Another admin, granted the coordinator bundle meanwhile, revokes the founder's.
+      applyLink(SIGNER, { type: 'roleGrant', user: THIRD, bundle: 'role-coordinator' })
+      applyLink(THIRD, { type: 'roleRevoke', user: SIGNER, bundle: 'role-coordinator' })
+      chain.landed = []
+      expect(managesRoles(chain.state, SIGNER)).toBe(false)
+      await expect(confirmFounding(hub, SIGNER, plan)).rejects.toBeInstanceOf(HubFoundingBlockedError)
+      expect(chain.landed).toEqual([])
+    })
+
+    it('someone who is not the founder cannot confirm it, and is not told it worked', async () => {
+      const hub = founded('role-coordinator', 'role-archivist')
+      serveCustom()
+      const plan = await reviewed()
+      dropsAfter(1)
+      await expect(confirmFounding(hub, SIGNER, plan)).rejects.toThrow('Failed to fetch')
+      await expect(confirmFounding(hub, OTHER, plan)).rejects.toBeInstanceOf(HubFoundingBlockedError)
+    })
+
+    it('another admin\'s writes are not held up by the founder\'s unreviewed custom role', async () => {
+      const hub = founded('role-coordinator', 'role-archivist')
+      serveCustom()
+      dropsAfter(1)
+      await expect(confirmFounding(hub, SIGNER, await reviewed())).rejects.toThrow('Failed to fetch')
+      applyLink(SIGNER, { type: 'roleGrant', user: THIRD, bundle: 'role-coordinator' })
+      chain.landed = []
+      await setMemberBundles(hub, THIRD, OTHER, ['role-coordinator'])
+      expect(chain.landed).toEqual([{ type: 'roleGrant', user: OTHER, bundle: 'role-coordinator' }])
+      expect(unfinishedFoundingBundles(chain.state)).toEqual(['role-archivist'])
+    })
   })
 })
 

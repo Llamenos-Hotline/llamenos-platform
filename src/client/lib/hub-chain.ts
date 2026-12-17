@@ -648,16 +648,25 @@ function assertShippedBundle(bundle: string, permissions: readonly string[], cat
  * The bundles the founder's genesis names that the chain has not defined yet:
  * non-empty only while founding is unfinished (§5.6). Founding writes the
  * genesis, then one bundle policy per founder bundle, as separate appends; a
- * run that stops in between leaves the hub in bootstrap with those bundles
- * undefined. The first bundle policy of ANY bundle ends bootstrap, and after
- * that the founder holds only what their defined bundles grant — so these must
- * be defined before, or with, anything else.
+ * run that stops in between leaves those bundles undefined. The first bundle
+ * policy of ANY bundle ends bootstrap, and after that the founder holds only
+ * what their defined bundles grant — so the work is tracked from the founder's
+ * own bundles, NOT from bootstrap: a founding stopped after its first policy
+ * is out of bootstrap and still unfinished.
+ *
+ * Read from the chain alone. A role link naming a bundle with no policy is
+ * refused (`chain_unknown_bundle`), so a bundle the founder holds that has no
+ * policy can only be one the genesis named.
  */
 export function unfinishedFoundingBundles(state: HubChainState): string[] {
-  if (state.bootstrap !== 1) return []
   const defined = new Set(state.bundles.map(b => b.bundle))
   const founder = state.members.find(m => m.user === state.founder)
   return (founder?.bundles ?? []).filter(b => !defined.has(b))
+}
+
+/** What `signer` owes the chain of its own founding: {@link unfinishedFoundingBundles} when they are the founder, else nothing. */
+function foundingBundlesOwedBy(state: HubChainState, signer: string): string[] {
+  return state.founder === signer ? unfinishedFoundingBundles(state) : []
 }
 
 /** Whether this client ships `bundle` as a default role, and so can compute its permission set itself. */
@@ -693,6 +702,23 @@ export class HubFoundingChangedError extends Error {
   }
 }
 
+/** An unfinished founding this device's user cannot finish: they are not the founder, or no longer manage roles. */
+export class HubFoundingBlockedError extends Error {
+  constructor(readonly hubId: string) {
+    super(`Hub ${hubId}'s founding is unfinished, and this device's user cannot finish it: only a founder who still manages roles can`)
+    this.name = 'HubFoundingBlockedError'
+  }
+}
+
+/**
+ * Refuse, by name, to sign the founder's outstanding bundles as a user the
+ * chain does not let sign them: the founder's own authority is whatever their
+ * DEFINED bundles grant once bootstrap has ended.
+ */
+function assertMayFinishFounding(state: HubChainState, signer: string): void {
+  if (foundingBundlesOwedBy(state, signer).length > 0 && !managesRoles(state, signer)) throw new HubFoundingBlockedError(state.hub)
+}
+
 /**
  * The `policy {kind: bundle}` intents that define whichever of `bundleIds` the
  * chain has not defined yet, as part of some other write.
@@ -704,17 +730,30 @@ export class HubFoundingChangedError extends Error {
  * {@link HubFoundingNeedsReviewError}: no other write defines it on the side.
  */
 async function missingBundlePolicies(hubId: string, signer: string, state: HubChainState, bundleIds: readonly string[]): Promise<LinkIntent[]> {
-  const unfinished = unfinishedFoundingBundles(state)
-  if (!unfinished.every(isShippedRole)) throw new HubFoundingNeedsReviewError(hubId)
-  return bundlePoliciesFor(hubId, signer, state, [...unfinished, ...bundleIds])
+  const owed = foundingBundlesOwedBy(state, signer)
+  if (!owed.every(isShippedRole)) throw new HubFoundingNeedsReviewError(hubId)
+  assertMayFinishFounding(state, signer)
+  return bundlePoliciesFor(hubId, signer, state, [...owed, ...bundleIds])
 }
 
 /**
- * The bundle policies defining whichever of `bundleIds` is undefined. The server names a bundle's permission set, but
- * this device signs it, so it is checked here first: a default role's set is
- * computed from the definition this client ships (the server's must match it),
- * and no bundle may declare a permission the signer does not hold in the
- * verified chain — a server cannot borrow an admin's signature to escalate.
+ * The bundle policies defining whichever of `bundleIds` is undefined, the
+ * founder's own outstanding bundles first and — when one of them confers role
+ * management — it first of those, because the first policy signed ends
+ * bootstrap. The server names a bundle's permission set, but this device signs
+ * it, so it is checked here first: a default role's set is computed from the
+ * definition this client ships (the server's must match it), and no bundle may
+ * declare a permission the signer does not hold in the verified chain — a
+ * server cannot borrow an admin's signature to escalate.
+ *
+ * The founder's outstanding bundles are the exception to the last rule, and
+ * only theirs: the genesis granted them to the founder, so defining them
+ * escalates nothing, and out of bootstrap the founder's defined bundles may
+ * cover none of their permissions (two roles with disjoint sets). What they
+ * declare is bounded otherwise: a shipped role's set is this client's own, a
+ * custom role's is the one the founder reviewed ({@link confirmFounding}).
+ * Any other bundle in the same write is held to what the founder will hold
+ * once those are defined.
  */
 async function bundlePoliciesFor(hubId: string, signer: string, state: HubChainState, bundleIds: readonly string[]): Promise<BundlePolicyIntent[]> {
   const defined = new Set(state.bundles.map(b => b.bundle))
@@ -726,15 +765,30 @@ async function bundlePoliciesFor(hubId: string, signer: string, state: HubChainS
   if (catalogVersion !== catalogVersionOf(state)) {
     throw new Error(`The server expanded this hub's bundles at catalogue ${catalogVersion}; its verified chain is at ${catalogVersionOf(state)}`)
   }
-  const own = chainPermissionsFor(state, signer)
-  return missing.map(bundle => {
+  const owed = new Set(foundingBundlesOwedBy(state, signer))
+  const policies = missing.map((bundle): BundlePolicyIntent => {
     const def = bundles.find(b => b.bundle === bundle)
     if (!def) throw new Error(`Bundle ${bundle} cannot be granted in this hub`)
     assertShippedBundle(bundle, def.permissions, catalogVersion)
-    const beyond = own === undefined ? def.permissions : own.all ? [] : def.permissions.filter(p => !own.permissions.includes(p))
-    if (beyond.length > 0) throw new Error(`Bundle ${bundle} would grant permissions this device does not hold: ${beyond.join(', ')}`)
     return { type: 'bundlePolicy', bundle, permissions: def.permissions }
   })
+  const own = chainPermissionsFor(state, signer)
+  const holds = new Set([...(own && !own.all ? own.permissions : []), ...policies.filter(p => owed.has(p.bundle)).flatMap(p => p.permissions)])
+  for (const p of policies) {
+    if (owed.has(p.bundle)) continue
+    const beyond = own === undefined ? p.permissions : own.all ? [] : p.permissions.filter(perm => !holds.has(perm))
+    if (beyond.length > 0) throw new Error(`Bundle ${p.bundle} would grant permissions this device does not hold: ${beyond.join(', ')}`)
+  }
+  // While bootstrap lasts the founder holds everything, and the first policy
+  // signed ends it: if the founder's bundles together confer no role
+  // management, defining them would leave the hub with a founder who can no
+  // longer manage it.
+  if (state.bootstrap === 1 && owed.size > 0 && !policies.some(p => owed.has(p.bundle) && p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))) {
+    throw new Error(`The permissions for the founder role of hub ${state.hub} would leave its founder unable to manage it`)
+  }
+  // The founder's own first, and among them role management first.
+  const rank = (p: BundlePolicyIntent) => (owed.has(p.bundle) ? (p.permissions.includes(ROLE_MANAGEMENT_PERMISSION) ? 0 : 1) : 2)
+  return policies.map((p, i) => ({ p, i })).sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i).map(({ p }) => p)
 }
 
 type BundlePolicyIntent = Extract<LinkIntent, { type: 'bundlePolicy' }>
@@ -749,39 +803,50 @@ export interface FoundingPlan {
  * The founder bundles an interrupted founding still has to define, with the
  * permissions each would declare, for the FOUNDER to look at; `null` when there
  * are none, or `signer` is not the founder. Signed only on their
- * {@link confirmFounding}. Refused when the sets together lack role
- * management: defining them ends bootstrap, and would leave the hub with a
- * founder who can no longer manage it. For the same reason the bundle conferring
- * it comes first: the first policy signed ends bootstrap.
+ * {@link confirmFounding}. Founding is unfinished until every bundle the
+ * genesis named is defined, in bootstrap or after the first policy ended it
+ * ({@link unfinishedFoundingBundles}). While bootstrap lasts it is refused when
+ * the sets together lack role management, since defining them would leave the
+ * hub with a founder who can no longer manage it; for the same reason the
+ * bundle conferring it comes first. Out of bootstrap it is refused to a founder
+ * who no longer manages roles ({@link HubFoundingBlockedError}).
  */
 export async function reviewUnfinishedFounding(state: HubChainState, signer: string): Promise<FoundingPlan | null> {
-  const unfinished = state.founder === signer ? unfinishedFoundingBundles(state) : []
-  if (unfinished.length === 0) return null
-  const policies = await bundlePoliciesFor(state.hub, signer, state, unfinished)
-  const managing = policies.filter(p => p.permissions.includes(ROLE_MANAGEMENT_PERMISSION))
-  if (managing.length === 0) {
-    throw new Error(`The server's permissions for the founder role of hub ${state.hub} would leave its founder unable to manage it`)
-  }
-  return { hubId: state.hub, bundles: [...managing, ...policies.filter(p => !managing.includes(p))].map(p => ({ bundle: p.bundle, permissions: [...p.permissions].sort() })) }
+  const owed = foundingBundlesOwedBy(state, signer)
+  if (owed.length === 0) return null
+  assertMayFinishFounding(state, signer)
+  const policies = await bundlePoliciesFor(state.hub, signer, state, owed)
+  return { hubId: state.hub, bundles: policies.map(p => ({ bundle: p.bundle, permissions: [...p.permissions].sort() })) }
 }
 
 /**
  * The founder's deliberate completion of an interrupted founding: sign exactly
- * the bundles they were shown (`seen`). Re-reviewed on every head the links
- * are signed on; a set that differs is {@link HubFoundingChangedError}. Done
- * only when every bundle they were shown is defined: the first policy ends
- * bootstrap, so a chain out of bootstrap may still lack the others.
+ * the bundles they were shown (`seen`). Every head the links are signed on is
+ * re-reviewed from the chain — what is still undefined, re-fetched from the
+ * server and exactly matched against what they saw; a set that differs is
+ * {@link HubFoundingChangedError} — and requires the founder's CURRENT role
+ * management, which after the first policy is whatever their defined bundles
+ * grant (not the reviewed union: the later bundles may share none of it).
+ *
+ * Resolves only once no bundle the genesis named is left undefined: the first
+ * policy ends bootstrap, so a chain out of bootstrap may still lack the others,
+ * and a confirmation by someone who cannot sign them is
+ * {@link HubFoundingBlockedError}, never success.
  */
-export function confirmFounding(hubId: string, signer: string, seen: FoundingPlan): Promise<HubChainVerified> {
-  return appendIntents(hubId, signer, async v => {
-    const seenIds = seen.bundles.map(b => b.bundle)
-    const now = v.state.bootstrap === 1
-      ? (await reviewUnfinishedFounding(v.state, signer))?.bundles ?? []
-      : (await bundlePoliciesFor(hubId, signer, v.state, seenIds)).map(p => ({ bundle: p.bundle, permissions: [...p.permissions].sort() }))
+export async function confirmFounding(hubId: string, signer: string, seen: FoundingPlan): Promise<HubChainVerified> {
+  const verified = await appendIntents(hubId, signer, async v => {
+    const now = (await reviewUnfinishedFounding(v.state, signer))?.bundles ?? []
     const shown = (b: FoundingPlan['bundles'][number]) => sameIds(seen.bundles.find(s => s.bundle === b.bundle)?.permissions, b.permissions)
     if (seen.hubId !== hubId || !now.every(shown)) throw new HubFoundingChangedError(hubId)
     return now.map(b => ({ type: 'bundlePolicy', ...b }) satisfies LinkIntent)
   })
+  return assertFoundingFinished(verified)
+}
+
+/** `verified` itself, once no founder bundle is left undefined; otherwise {@link HubFoundingBlockedError}. */
+function assertFoundingFinished(verified: HubChainVerified): HubChainVerified {
+  if (unfinishedFoundingBundles(verified.state).length > 0) throw new HubFoundingBlockedError(verified.state.hub)
+  return verified
 }
 
 /** Whether two sorted id lists are the same list. */
@@ -794,8 +859,8 @@ function sameIds(a: readonly string[] | undefined, b: readonly string[]): boolea
  * bundles ({@link unfinishedFoundingBundles}) when all are shipped roles; a
  * custom one is {@link HubFoundingNeedsReviewError}, with nothing signed.
  */
-export function completeUnfinishedFounding(hubId: string, signer: string): Promise<HubChainVerified> {
-  return appendIntents(hubId, signer, v => missingBundlePolicies(hubId, signer, v.state, []))
+export async function completeUnfinishedFounding(hubId: string, signer: string): Promise<HubChainVerified> {
+  return assertFoundingFinished(await appendIntents(hubId, signer, v => missingBundlePolicies(hubId, signer, v.state, [])))
 }
 
 /**
