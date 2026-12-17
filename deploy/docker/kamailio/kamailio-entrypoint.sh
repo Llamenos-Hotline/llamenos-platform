@@ -181,5 +181,30 @@ mv "$carrier_list.tmp" "$carrier_list"
 chmod 644 "$carrier_list"
 echo "llamenos-sip-edge: $carrier_count carrier source address(es) accepted on 5060 from SIP_CARRIER_SOURCES" >&2
 
-# The image's own command (compose clears CMD when it overrides the entrypoint).
-exec kamailio -DD -E -m "${SHM_MEMORY:-64}" -M "${PKG_MEMORY:-8}" -f /etc/kamailio/kamailio.cfg
+# The image's own command (compose clears CMD when it overrides the entrypoint),
+# its output filtered as below.
+# ── Log hygiene (#1173) ─────────────────────────────────────────────────────
+#
+# A log line that says where a client connected from is a record of who was
+# reachable, from where, and when — what the adversaries here seize or subpoena.
+# kamailio.cfg writes none (no log statement prints a source address), but the
+# daemon itself does, at WARNING and ERROR where it cannot be turned off without
+# turning off the errors an operator needs:
+#
+#   WARNING: <core> tcp_do_connect(): <client address>:<port>: could not find ...
+#   ERROR:   tls tls_h_read_f(): src addr: <client address>:<port>
+#
+# So the daemon's output goes through a filter that replaces every IPv4 address
+# (0.0.0.0, the wildcard it binds, excepted) with <addr>; ports and everything
+# else are kept. Through a FIFO rather than a pipe, so that Kamailio is still
+# this process (`exec`): it is PID 1 and takes the container's signals itself.
+# The filter ends when the daemon does, because the FIFO closes.
+# sip-edge-state.test.ts runs this exact expression.
+log_fifo=/tmp/kamailio-log.fifo
+rm -f "$log_fifo"
+mkfifo "$log_fifo"
+sed -u -E -e 's/\b0\.0\.0\.0\b/@wildcard@/g' \
+  -e 's/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/<addr>/g' \
+  -e 's/@wildcard@/0.0.0.0/g' <"$log_fifo" &
+
+exec kamailio -DD -E -m "${SHM_MEMORY:-64}" -M "${PKG_MEMORY:-8}" -f /etc/kamailio/kamailio.cfg >"$log_fifo" 2>&1

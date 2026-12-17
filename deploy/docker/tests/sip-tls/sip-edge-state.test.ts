@@ -16,12 +16,13 @@
  *   3. THERE IS NO WSS EDGE (the other half is in sip-tls-wiring.test.ts).
  *
  * The e2e specs measure the same facts against a running stack
- * (tests/telephony/kamailio-edge.e2e.ts, edge-log-hygiene.e2e.ts,
- * edge-restart-reregistration.e2e.ts); these need no Docker.
+ * (tests/telephony/kamailio-edge.e2e.ts, kamailio-logs.e2e.ts,
+ * kamailio-restart.e2e.ts); these need no Docker.
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 
 const DEPLOY = path.resolve(__dirname, '../../..')
 const DOCKER = path.join(DEPLOY, 'docker')
@@ -140,6 +141,37 @@ describe('no Kamailio log statement writes a source address', () => {
     expect(KAMAILIO.docker).toMatch(/^debug=2$/m)
     expect(read(path.join(ANSIBLE, 'roles/kamailio/defaults/main.yml'))).toMatch(/^kamailio_log_level: 2\b/m)
     expect(KAMAILIO.docker).not.toMatch(/^debug=([3-9]|-?[1-9]\d)/m)
+  })
+})
+
+describe('what the daemon itself writes is filtered of addresses', () => {
+  // kamailio.cfg writes no address, but Kamailio's core and tls module do, at
+  // WARNING/ERROR (measured: tcp_do_connect() and tls_h_read_f() carry the
+  // client's address and port). The output goes through one sed expression, in
+  // the docker entrypoint and in the Ansible compose template.
+  const entrypoint = read(path.join(DOCKER, 'kamailio/kamailio-entrypoint.sh'))
+  const compose = read(path.join(ANSIBLE, 'roles/kamailio/templates/compose/kamailio.j2'))
+  const expressions = (text: string) => [...text.matchAll(/-e '(s\/[^\n]*?\/g)'/g)].map((m) => m[1])
+
+  it('both deployment shapes filter with the same three expressions', () => {
+    expect(expressions(entrypoint)).toHaveLength(3)
+    expect(expressions(compose)).toEqual(expressions(entrypoint))
+  })
+
+  it('both keep Kamailio as PID 1 and send all of its output through the filter', () => {
+    expect(entrypoint).toMatch(/exec kamailio [^\n]*>"\$log_fifo" 2>&1/)
+    expect(compose).toMatch(/exec kamailio [^\n]*>\/tmp\/kamailio-log\.fifo 2>&1/)
+  })
+
+  it('replaces the addresses Kamailio logs and leaves the rest of the line alone', () => {
+    const sed = (input: string) =>
+      spawnSync('sed', ['-u', '-E', ...expressions(entrypoint).flatMap((e) => ['-e', e])], { input, encoding: 'utf8' }).stdout
+    expect(sed('WARNING: <core> [core/tcp_main.c:1367]: tcp_do_connect(): 172.25.0.1:38680: could not find corresponding listening socket for 172.25.0.6, using default...\n')).toBe(
+      'WARNING: <core> [core/tcp_main.c:1367]: tcp_do_connect(): <addr>:38680: could not find corresponding listening socket for <addr>, using default...\n',
+    )
+    expect(sed('ERROR: tls [tls_server.c:1336]: tls_h_read_f(): src addr: 203.0.113.9:54321\n')).toBe('ERROR: tls [tls_server.c:1336]: tls_h_read_f(): src addr: <addr>:54321\n')
+    // The wildcard it binds and version numbers are not clients.
+    expect(sed('udp: 0.0.0.0:5060 advertise kamailio:5060 (kamailio 5.7.1)\n')).toBe('udp: 0.0.0.0:5060 advertise kamailio:5060 (kamailio 5.7.1)\n')
   })
 })
 

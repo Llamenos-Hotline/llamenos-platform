@@ -46,9 +46,10 @@
  *      too — a client has no more say in where the edge sends SIP than a stranger.
  *
  *   9. a client registers on verified TLS 5061 and nowhere else (#3147, V-A):
- *      a REGISTER over plaintext UDP or TCP 5060 is refused 403 from EVERY source
- *      the edge relays for — a stranger, the carrier's address and the PBX's —
- *      while the same listener still answers the PBX and the carrier;
+ *      a REGISTER over plaintext UDP or TCP 5060 is refused 403 from a stranger
+ *      and from the carrier's address — the source the edge used to stamp and
+ *      relay to the registrar — while the same listener still answers the
+ *      carrier;
  *  10. the PBX holds a registration in memory only: the contact is live while the
  *      client is registered and is in none of the PBX's persistent store, and the
  *      edge keeps no location table of its own;
@@ -439,39 +440,39 @@ test('a Path a client writes itself is stripped, so a call carries only the edge
 })
 
 
-test('a REGISTER over plaintext UDP or TCP 5060 is refused 403, whoever sends it', async () => {
+test('a REGISTER over plaintext UDP or TCP 5060 is refused 403, from a stranger and from the carrier\'s address', async () => {
   for (const transport of ['udp', 'tcp'] as const) {
     // A stranger: this host is neither the PBX nor a carrier.
     const stranger = await probePlainRegister({ host: SIP_EDGE_HOST, port: SIP_EDGE_PORT, transport, domain: REGISTRAR_DOMAIN })
     expect(stranger.status, `a stranger's REGISTER over ${transport} 5060: ${stranger.reason}`).toBe(403)
 
-    // The two sources the edge relays an initial request from. Before V-A the
-    // edge stamped the carrier's REGISTER and relayed both to the registrar,
-    // which challenged them: a client could register where it must not.
-    for (const [who, container] of [['the carrier', CARRIER_CONTAINER], ['the PBX', PBX_CONTAINER]] as const) {
-      const result = await plainRegisterFromContainer({ container, host: EDGE_ON_PBX_NETWORK, port: 5060, transport, domain: REGISTRAR_DOMAIN })
-      expect(result.status, `a REGISTER over ${transport} 5060 from ${who}: ${result.reason}`).toBe(403)
-    }
+    // The carrier's address: the one source besides the PBX the edge believes.
+    // Before V-A it stamped the carrier's REGISTER and relayed it to the
+    // registrar, which challenged it (401): a client behind a carrier address
+    // could register where it must not. (The PBX's own source, UDP/TCP 5060 from
+    // its fixed port, cannot be impersonated from a second process; route
+    // [PLAINREGISTER] runs before the source is judged at all, which
+    // sip-carrier-auth.test.ts pins for both deployment shapes.)
+    const result = await plainRegisterFromContainer({ container: CARRIER_CONTAINER, host: EDGE_ON_PBX_NETWORK, port: 5060, transport, domain: REGISTRAR_DOMAIN })
+    expect(result.status, `a REGISTER over ${transport} 5060 from the carrier: ${result.reason}`).toBe(403)
   }
 })
 
-test('the plaintext listener still serves the PBX and the carrier', async () => {
+test('the plaintext listener still serves the carrier', async () => {
   // The control for the test above: refusing REGISTER is not refusing the
-  // listener. A keep-alive from the PBX and from the carrier is answered by the
-  // edge itself (route[REQINIT]); the carrier's and the PBX's calls are the
-  // subject of asterisk-call.e2e.ts, which run-call-e2e.sh runs.
+  // listener. A keep-alive from the carrier's address is answered by the edge
+  // itself (route[REQINIT]); the carrier's and the PBX's calls are the subject
+  // of asterisk-call.e2e.ts, which run-call-e2e.sh runs.
   for (const transport of ['udp', 'tcp'] as const) {
-    for (const [who, container] of [['the carrier', CARRIER_CONTAINER], ['the PBX', PBX_CONTAINER]] as const) {
-      const result = await plainRegisterFromContainer({
-        method: 'OPTIONS',
-        container,
-        host: EDGE_ON_PBX_NETWORK,
-        port: 5060,
-        transport,
-        domain: REGISTRAR_DOMAIN,
-      })
-      expect(result.status, `OPTIONS over ${transport} 5060 from ${who}: ${result.reason}`).toBe(200)
-    }
+    const result = await plainRegisterFromContainer({
+      method: 'OPTIONS',
+      container: CARRIER_CONTAINER,
+      host: EDGE_ON_PBX_NETWORK,
+      port: 5060,
+      transport,
+      domain: REGISTRAR_DOMAIN,
+    })
+    expect(result.status, `OPTIONS over ${transport} 5060 from the carrier: ${result.reason}`).toBe(200)
   }
 })
 

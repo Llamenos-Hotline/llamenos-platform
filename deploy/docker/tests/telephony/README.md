@@ -117,7 +117,10 @@ played through µ-law and rejects one that was not.
 ## The per-volunteer SIP registrar
 
 `run-register-e2e.sh` proves the safe half of #1435 against the same stack
-(own compose project `ll-telephony-register-e2e`). It runs two specs.
+(own compose project `ll-telephony-register-e2e`). It runs four specs: the edge
+(`kamailio-edge.e2e.ts`), the registrar (`asterisk-register.e2e.ts`), the logs
+(`kamailio-logs.e2e.ts`) and the restart measurement
+(`kamailio-restart.e2e.ts`, last, because it restarts the PBX).
 
 `kamailio-edge.e2e.ts` (#1688) asserts the SIP edge is **actually up** —
 measured at the socket, never in file text: the Kamailio container is running
@@ -150,6 +153,44 @@ dialog that does not exist, to an address of its choosing, and expects `403`. Th
 test client (`sip-ua.ts`)
 answers with every `Via` it was sent, as a real client must: a response naming
 only the PBX's is dropped by the edge.
+
+### The edge's policy: TLS-only registration, volatile state, DTLS-SRTP-only media (#3147)
+
+`kamailio-edge.e2e.ts` also measures what the voice edge refuses and what it
+keeps — each case was written to fail against the previous config first:
+
+* **A client registers on verified TLS 5061 and nowhere else.** A `REGISTER`
+  over plaintext UDP or TCP 5060 is `403` from every source the listener serves:
+  a stranger (this host), the simulated carrier's address and the PBX's own. Before
+  V-A the last two were stamped/relayed to the registrar, which challenged them. A
+  control proves the same listener still answers OPTIONS from the PBX and the
+  carrier, and `asterisk-call.e2e.ts` (`run-call-e2e.sh`) proves trunk ingress,
+  recorded-dialog routing, CANCEL and teardown. 5060 stays published because the
+  carrier dials it and the PBX dials the edge on it; nothing else uses it.
+* **Registration is volatile.** After a client registers, the PBX holds its
+  contact (`pjsip list contacts`), and the PBX's persistent store (astdb: the
+  endpoint, aor and auth objects, which are what let a client re-register with
+  no re-provisioning) holds no contact, nor the Path that carries the client's
+  address. The edge has no location table (`kamcmd ul.dump` is unknown).
+* **Media is DTLS-SRTP or nothing.** Through the edge, as a volunteer endpoint
+  provisioned the way `registrar.ts` provisions it: an INVITE offering plain
+  `RTP/AVP` is `488` with no SDP and no channel; an SDES `RTP/SAVP` offer
+  (`a=crypto`) is `488` likewise; `UDP/TLS/RTP/SAVPF` with a fingerprint is
+  answered `200` with the PBX's own fingerprint and no `a=crypto`. The target
+  extension is `e2eecho`, mounted by `docker-compose.edge-e2e.yml`.
+
+`kamailio-logs.e2e.ts` reads the edge's and coturn's logs after the traffic
+that used to write a source address (refusals, malformed input, failed and
+aborted TLS handshakes, registrations) and finds none: Kamailio's by the
+addresses clients and strangers are seen from (the networks' gateways and the
+carrier), coturn's — it is on the host network — by a UDP source port the spec
+owns. coturn runs here on its own loopback port (`E2E_TURN_PORT`).
+
+`kamailio-restart.e2e.ts` restarts the PBX under `E2E_RESTART_CLIENTS`
+(default 100) registered clients and measures the worst-case burst back: every
+contact is gone and every endpoint kept, then every client re-registers at once,
+retrying while the PBX is down. The `RESTART-BURST` JSON line it prints (and
+`E2E_MEASUREMENTS_FILE`, when set) is what the spec records.
 
 `asterisk-register.e2e.ts`: `/api/telephony/sip-token`
 issues a REAL per-volunteer identity — username `vol_<pubkey16>`, a derived

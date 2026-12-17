@@ -10,11 +10,11 @@
 #   and a REGISTER through the verified-TLS listener getting 200 with a real
 #   credential and 401 with a wrong one.
 #
-# edge-log-hygiene.e2e.ts (#3147) — the edge's and coturn's logs, read after a run
+# kamailio-logs.e2e.ts (#3147) — the edge's and coturn's logs, read after a run
 #   that provoked refusals, malformed input, failed handshakes and registrations,
 #   carry no client source address.
 #
-# edge-restart-reregistration.e2e.ts (#3147) — a PBX restart blanks every contact
+# kamailio-restart.e2e.ts (#3147) — a PBX restart blanks every contact
 #   (they are memory-only), keeps every endpoint, and N clients are back; the
 #   burst is measured (RESTART-BURST line). It restarts the PBX, so it runs last.
 #
@@ -114,7 +114,7 @@ docker volume rm -f "${PROJECT}_asterisk-db" "${PROJECT}_asterisk-keys" "${PROJE
 "${COMPOSE[@]}" up -d --build --wait app asterisk kamailio sip-carrier sip-bridge coturn
 
 status=0
-bunx playwright test --config deploy/docker/tests/telephony/playwright.config.ts kamailio-edge.e2e.ts asterisk-register.e2e.ts edge-log-hygiene.e2e.ts edge-restart-reregistration.e2e.ts "$@" || status=$?
+bunx playwright test --config deploy/docker/tests/telephony/playwright.config.ts kamailio-edge.e2e.ts asterisk-register.e2e.ts kamailio-logs.e2e.ts kamailio-restart.e2e.ts "$@" || status=$?
 
 if [[ $status -ne 0 ]]; then
   for service in app asterisk kamailio coturn; do
