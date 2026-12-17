@@ -244,13 +244,10 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
     let sampling = true
     const sampler = (async () => {
       while (sampling) {
-        samples.push({ atSeconds: Math.round((Date.now() - t0) / 1000), contacts: contactsNow() - (controlsHeld() ? CONTROL_CLIENTS : 0) })
+        samples.push({ atSeconds: Math.round((Date.now() - t0) / 1000), contacts: heldNow().filter((id) => !controls.includes(id)).length })
         await sleep(30_000)
       }
     })()
-    // The controls' contacts are in the same listing (shared prefix), so the curve
-    // subtracts them while they are held.
-    const controlsHeld = () => Date.now() - controlRegisteredAt < WINDOW_SECONDS * 1000 - 5000
     await Promise.all(
       ids.map(async (id) => {
         const ua = uas.get(id) as SipUa
@@ -275,8 +272,10 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
     sampling = false
     await sampler
 
-    // The wait: by window + margin the unrefreshed controls must be gone, the
-    // refreshed clients still held (they re-registered with the same cap).
+    // The wait: by window + margin the unrefreshed controls must be gone. The
+    // refreshed clients are counted for the record only: those that came back
+    // early in the window have been unrefreshed for a full cap by now too, so
+    // how many remain depends on when each one's timer fired.
     const controlsLeft = Math.max(0, controlRegisteredAt + (WINDOW_SECONDS + 15) * 1000 - Date.now())
     await sleep(controlsLeft)
     const held = new Set(heldNow())
