@@ -175,8 +175,13 @@ keeps — each case was written to fail against the previous config first:
 * **Media is DTLS-SRTP or nothing.** Through the edge, as a volunteer endpoint
   provisioned the way `registrar.ts` provisions it: an INVITE offering plain
   `RTP/AVP` is `488` with no SDP and no channel; an SDES `RTP/SAVP` offer
-  (`a=crypto`) is `488` likewise; `UDP/TLS/RTP/SAVPF` with a fingerprint is
-  answered `200` with the PBX's own fingerprint and no `a=crypto`. The target
+  (`a=crypto`) is `488` likewise; `UDP/TLS/RTP/SAVP` with a fingerprint (the
+  DTLS-SRTP profile the clients offer) is answered `200` with the PBX's own
+  fingerprint and no `a=crypto`. (`UDP/TLS/RTP/SAVPF` is answered only by an
+  endpoint with `use_avpf`, which the registrar does not set — measured: a SAVPF
+  offer to a registrar-provisioned endpoint is a 488 as well.) `E2E_MUTATE_MEDIA_ENCRYPTION=no|sdes`
+  provisions the test endpoint with a weaker policy, to show the refusals can fail
+  (`no`: the plain offer is answered; `sdes`: the SDES offer is). The target
   extension is `e2eecho`, mounted by `docker-compose.edge-e2e.yml`.
 
 `kamailio-logs.e2e.ts` reads the edge's and coturn's logs after the traffic

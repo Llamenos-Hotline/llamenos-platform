@@ -55,7 +55,7 @@
  *      edge keeps no location table of its own;
  *  11. the PBX only accepts DTLS-SRTP media from a volunteer endpoint: a plain
  *      `RTP/AVP` offer and an SDES `RTP/SAVP` offer each get 488 and no media,
- *      and `UDP/TLS/RTP/SAVPF` with a fingerprint is answered, DTLS-SRTP, with no
+ *      and `UDP/TLS/RTP/SAVP` with a fingerprint (DTLS-SRTP) is answered, with no
  *      SDES key in the answer.
  *
  * Run with run-register-e2e.sh, which boots the stack and exports the
@@ -550,7 +550,10 @@ test('a registration is held in memory only: live at the PBX, in none of its per
  * step with that function on the fields that decide what media the PBX accepts.
  */
 const VOLUNTEER_MEDIA_POLICY = {
-  media_encryption: 'dtls',
+  // E2E_MUTATE_MEDIA_ENCRYPTION=no (or sdes) provisions the endpoint WITHOUT the policy, to
+  // show the refusal tests below can fail: `no` makes the PBX answer the plain RTP/AVP
+  // offer, `sdes` the SDES RTP/SAVP one.
+  media_encryption: process.env.E2E_MUTATE_MEDIA_ENCRYPTION ?? 'dtls',
   dtls_auto_generate_cert: 'yes',
   dtls_verify: 'fingerprint',
   dtls_setup: 'passive',
@@ -605,10 +608,14 @@ test('an SDES RTP/SAVP offer is refused 488 and no media flows', async () => {
   }
 })
 
-test('only DTLS-SRTP (UDP/TLS/RTP/SAVPF with a fingerprint) is answered, and the answer carries no SDES key', async () => {
+test('only DTLS-SRTP (UDP/TLS/RTP/SAVP with a fingerprint) is answered, and the answer carries no SDES key', async () => {
+  // The profile the clients offer (RFC 5764 §4.1.2). The AVPF variant,
+  // UDP/TLS/RTP/SAVPF, is answered only by an endpoint with `use_avpf`, which the
+  // registrar does not set: measured, a SAVPF offer to a registrar-provisioned
+  // endpoint is a 488 too, so the profile the PBX takes is this one.
   const { id, ua, outcome } = await placeCall(
     offer([
-      'm=audio 40000 UDP/TLS/RTP/SAVPF 0',
+      'm=audio 40000 UDP/TLS/RTP/SAVP 0',
       'a=rtpmap:0 PCMU/8000',
       `a=fingerprint:sha-256 ${OFFER_FINGERPRINT}`,
       'a=setup:active',
@@ -619,8 +626,8 @@ test('only DTLS-SRTP (UDP/TLS/RTP/SAVPF with a fingerprint) is answered, and the
   )
   try {
     expect(outcome.status, 'a DTLS-SRTP offer is the one the PBX takes').toBe(200)
-    expect(outcome.answerSdp).toContain('UDP/TLS/RTP/SAVPF')
-    expect(outcome.answerSdp, 'the answer names the PBX\'s DTLS certificate').toMatch(/a=fingerprint:sha-256 [0-9A-F:]{95}/)
+    expect(outcome.answerSdp).toContain('UDP/TLS/RTP/SAVP ')
+    expect(outcome.answerSdp, 'the answer names the PBX\'s DTLS certificate').toMatch(/a=fingerprint:sha-256 [0-9A-F:]{95}/i)
     expect(outcome.answerSdp, 'no media key travels in the signalling').not.toContain('a=crypto')
     expect(pbxCli('core show channels concise')).toContain(`PJSIP/${id}`)
     expect(await outcome.hangUp?.(), 'the BYE through the edge').toBe(200)

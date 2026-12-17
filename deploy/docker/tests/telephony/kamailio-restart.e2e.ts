@@ -80,6 +80,9 @@ async function pool<T>(items: T[], width: number, task: (item: T) => Promise<voi
   )
 }
 
+/** Distinct ids of this run's clients in a `pjsip list contacts` listing (each contact line names its id twice) */
+const registeredIn = (listing: string, prefix: string) => new Set(listing.match(new RegExp(`${prefix}\\d+`, 'g')) ?? []).size
+
 const percentile = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -105,7 +108,7 @@ test(`a PBX restart blanks every contact, keeps every endpoint, and ${CLIENTS} c
       uas.set(id, ua)
       expect(await ua.register(), `initial REGISTER of ${id}`).toBe(200)
     })
-    const contactsBefore = (pbxCli('pjsip list contacts').match(new RegExp(`${prefix}\\d+`, 'g')) ?? []).length
+    const contactsBefore = registeredIn(pbxCli('pjsip list contacts'), prefix)
     expect(contactsBefore, 'every client is registered at the PBX before the restart').toBe(CLIENTS)
 
     // --- the restart, and the worst-case burst back --------------------------
@@ -138,7 +141,7 @@ test(`a PBX restart blanks every contact, keeps every endpoint, and ${CLIENTS} c
     )
 
     // --- what the PBX says now -----------------------------------------------
-    const contactsAfter = (pbxCli('pjsip list contacts').match(new RegExp(`${prefix}\\d+`, 'g')) ?? []).length
+    const contactsAfter = registeredIn(pbxCli('pjsip list contacts'), prefix)
     const endpointsKept = (await ari('GET', 'endpoint', ids[0])).status
     const sorted = reregisteredAt.sort((a, b) => a - b)
     const result = {
