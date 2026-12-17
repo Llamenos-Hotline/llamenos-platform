@@ -379,6 +379,11 @@ mod tests {
             "mandatory DTLS-SRTP, no cleartext fallback"
         );
         assert!(snapshot.media_encryption_mandatory);
+        assert_eq!(
+            snapshot.avpf_mode,
+            ffi::LinphoneAVPFMode::LinphoneAVPFEnabled,
+            "offers UDP/TLS/RTP/SAVPF, the one profile the PBX accepts"
+        );
         // The installed anchor cannot be read back (liblinphone has no getter
         // for root_ca_data); that it is installed, and REPLACES the bundled set,
         // is proven at Tier 2, where registering against the edge's self-signed

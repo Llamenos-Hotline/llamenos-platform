@@ -643,10 +643,38 @@ audio quality under load, and OS audio-device hot-plug quirks only exist here.
    worker died on signal 6 or 11, Kamailio stopped its other workers, and the
    container stayed up serving nothing, so `restart: unless-stopped` never fired.
    The fix is the upgrade to Kamailio 5.8.8 with `tls_threads_mode = 2`; the burst
-   passes at 100 and 300 clients with no crash line. What is still unmeasured is the
-   real 600 s window against a production-size population and a real client
-   refresher; the harness number is the instantaneous worst case, which the
-   steady-state arrival rate above can only improve on.
+   passes at 100 and 300 clients with no crash line.
+
+   **The real 600 s window, lived out rather than compressed.** The table above is
+   the instantaneous worst case. The same spec, with `E2E_RESTART_WINDOW_SECONDS=600`
+   (it refuses any other value, so it is the cap the registrar enforces), takes the
+   whole window, about 11 minutes: 100 clients register asking for 3600 s, the PBX
+   restarts, and each client refreshes once at a uniformly random point of the 600 s
+   window after the restart (what a client's own timer does when the restart lands at
+   an arbitrary moment of its cycle; retries every 2-3 s only if nothing answers),
+   with the PBX's own contact count sampled every 30 s. Three control clients register
+   after the restart, also asking for 3600 s, and never refresh. Measured on the local
+   harness:
+
+   | Clients | First back | p50 | p95 | Last back | REGISTER attempts | Non-200 |
+   |---|---|---|---|---|---|---|
+   | 100 | 8.3 s | 296.1 s | 581.1 s | 600.9 s | 100 | none |
+
+   The PBX's contact count rose from 0 (3 s) through 44 (273 s) and 93 (574 s) to all
+   100: a volunteer is unreachable until their own refresh, so the **worst-case
+   unreachability after a restart is the whole window, 600 s**, and the median one is
+   about 5 minutes. The arrival times are drawn, so that recovery curve is the
+   refresher model's, not a finding; what the run measures is that the PBX accepted
+   every refresh with one REGISTER each and no refusal while it was being
+   re-populated at about 0.17 per second. **The cap holds in real time:** the three
+   controls asked for 3600 s and were gone from the PBX 631.3 s after they registered
+   (and the contact's `expiration_time` was 600 s out when read straight after
+   registering). The extra ~31 s is Asterisk's expiry sweep, which removes a contact
+   some seconds after its expiry rather than at it (a 60 s registration was gone
+   between 75 and 90 s), so the **cap is 600 s plus up to about 30 s, not exactly
+   600 s**: the reachability model's "<= 600 s binding + 60 s qualify" should be read
+   with that sweep lag. Still unmeasured: a production-size population and a real
+   client refresher (liblinphone's own timer), neither of which this harness has.
 6. **The `webrtc-token` endpoint and `webrtc.ts`'s `unsupported` state.** Once
    desktop audio exists, `initWebRtc`'s honest-`unsupported` shim and the whole
    `webrtc-token` route are dead weight, but removing them touches code owned

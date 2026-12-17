@@ -41,6 +41,7 @@ import {
   clockInViaApi,
   createShiftViaApi,
   createUserViaApi,
+  foundHubViaApi,
   setFallbackGroupViaApi,
   updateUserViaApi,
 } from '../../../../tests/api-helpers'
@@ -179,7 +180,8 @@ async function configureKamailioIngressForTest(): Promise<void> {
 /** A hub on this Asterisk with its carrier trunk, and one volunteer who takes phone AND in-app calls, on shift. */
 async function provisionOnShiftVolunteer(request: APIRequestContext) {
   const hotline = uniqueNumber('+1555011')
-  const hub = await apiPost<{ hub: { id: string } }>(request, '/hubs', { name: `Desktop SIP E2E ${hotline}`, phoneNumber: hotline })
+  // POST /hubs takes the founder's signed genesis (#2963); foundHubViaApi signs and commits it.
+  const hub = await foundHubViaApi<{ hub: { id: string } }>(request, { name: `Desktop SIP E2E ${hotline}`, phoneNumber: hotline })
   expect(hub.status, 'the test hotline hub is created').toBe(201)
   const hubId = hub.data.hub.id
   expect((await apiPatch(request, `/hubs/${hubId}/settings/ivr-languages`, { enabledLanguages: ['en'] })).status).toBe(200)
