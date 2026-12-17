@@ -50,8 +50,12 @@ export async function signFounding(request: APIRequestContext, seedHex: string):
   return { id, genesis, bundles: founding.data.bundles, head, seedHex }
 }
 
-/** After the hub exists: commit each founder bundle's permissions, as the founder's client does. */
-export async function commitFounding(request: APIRequestContext, f: Founding): Promise<HubChainLink[]> {
+/**
+ * The founder's `policy {kind: bundle}` links, one per founder bundle, signed
+ * in order on the genesis: what finishes a founding (§5.6). Pure — nothing is
+ * sent — so a test can serve a hub whose founding is complete without a server.
+ */
+export function foundingPolicyLinks(f: Founding): HubChainLink[] {
   const founder = bytesToHex(ed25519.getPublicKey(hexToBytes(f.seedHex)))
   const out: HubChainLink[] = []
   let prev = f.genesis
@@ -64,12 +68,20 @@ export async function commitFounding(request: APIRequestContext, f: Founding): P
       signerUserHead: f.head,
       body: { type: 'policy', kind: 'bundle', bundle: b.bundle, permissions: b.permissions, permsHash: bundlePermsHashMock(b.permissions) },
     }, f.seedHex)
-    const res = await apiPost(request, `/hubs/${f.id}/chain`, { link }, f.seedHex)
-    if (res.status !== 201) throw new Error(`appending bundle policy ${b.bundle} failed: ${res.status} ${JSON.stringify(res.data)}`)
     out.push(link)
     prev = link
   }
   return out
+}
+
+/** After the hub exists: commit each founder bundle's permissions, as the founder's client does. */
+export async function commitFounding(request: APIRequestContext, f: Founding): Promise<HubChainLink[]> {
+  const links = foundingPolicyLinks(f)
+  for (const [i, link] of links.entries()) {
+    const res = await apiPost(request, `/hubs/${f.id}/chain`, { link }, f.seedHex)
+    if (res.status !== 201) throw new Error(`appending bundle policy ${f.bundles[i].bundle} failed: ${res.status} ${JSON.stringify(res.data)}`)
+  }
+  return links
 }
 
 // --- Role writes as an admin's device makes them (#3133) ---

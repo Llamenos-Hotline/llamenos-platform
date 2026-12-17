@@ -2,7 +2,7 @@ import { type Page, type APIRequestContext, expect } from '@playwright/test'
 import { devSurfaceSecret } from './dev-surface-secret'
 import { TestIds } from './test-ids'
 import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from './api-helpers'
-import { admitPendingMemberViaChain, founderHead } from './hub-chain-helpers'
+import { admitPendingMemberViaChain, foundingPolicyLinks, founderHead } from './hub-chain-helpers'
 import { newHubGenesisMock } from './mocks/hub-chain-mock'
 import type { HubFoundingResponse } from '@protocol/schemas/hub-chain'
 import type { z } from 'zod'
@@ -720,14 +720,20 @@ async function mockBackgroundHubReads(page: Page, hubId: string): Promise<void> 
  * What this stands in for is the chain of a hub the test admin founded: a real
  * genesis, signed by the admin's seed over the admin's real user-chain head
  * (tests/mocks/hub-chain-mock, pinned to the crate), naming the founder bundles
- * the server designates. The crate verifies it like any other; during the
- * bootstrap the founder holds every permission — the admin-holds-everything
- * answer the server used to give here.
+ * the server designates, followed by the policy link that defines each of them:
+ * a founding that FINISHED. The crate verifies it like any other, and the
+ * founder holds what those bundles grant.
+ *
+ * Leaving the policies out would be an unfinished founding, which the admin-job
+ * runner finishes on its own (`complete-founding`, #3648) by reading the hub's
+ * bundles from a backend that has never heard of this hub.
  */
 async function mockSyntheticHubChain(page: Page, hubId: string): Promise<void> {
   const head = await founderHead(page.request, ADMIN_SEED)
   const founding = await apiGet<HubFoundingResponse>(page.request, '/hubs/founding', ADMIN_SEED)
   const genesis = newHubGenesisMock(hubId, ADMIN_SEED, head, founding.data.bundles.map(b => b.bundle))
+  const links = [genesis, ...foundingPolicyLinks({ id: hubId, genesis, bundles: founding.data.bundles, head, seedHex: ADMIN_SEED })]
+  const tip = links[links.length - 1]
   await page.route(new RegExp(`/api/hubs/${hubId}/chain(\\?.*)?$`), async (route) => {
     if (route.request().method() !== 'GET') {
       await route.fallback()
@@ -736,7 +742,7 @@ async function mockSyntheticHubChain(page: Page, hubId: string): Promise<void> {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ hubId, links: [genesis], head: { seq: 1, hash: genesis.entryHash }, hasMore: false }),
+      body: JSON.stringify({ hubId, links, head: { seq: tip.seq, hash: tip.entryHash }, hasMore: false }),
     })
   })
 }
