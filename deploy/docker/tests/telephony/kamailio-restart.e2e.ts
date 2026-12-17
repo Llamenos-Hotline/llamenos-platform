@@ -186,18 +186,22 @@ test(`a PBX restart blanks every contact, keeps every endpoint, and ${CLIENTS} c
  *     if the PBX does not answer), and the PBX's contact count is sampled along
  *     the way, so the recovery curve is the PBX's own account, not the clients';
  *   - three control clients register AFTER the restart asking for 3600 s and never
- *     refresh: the cap is real iff the PBX has dropped them by window + margin,
- *     which is the wait a crashed or unreachable client costs everyone else.
+ *     refresh: the cap is real iff the PBX has dropped them within the sweep bound of it,
+ *     which is the wait a crashed or unreachable client costs everyone else (the
+ *     time each control disappears is recorded, since Asterisk removes a contact in
+ *     a sweep after its expiry, not at it).
  *
  * Opt-in (E2E_RESTART_WINDOW_SECONDS, e.g. 600): it takes the whole window.
  */
 const WINDOW_SECONDS = Number(process.env.E2E_RESTART_WINDOW_SECONDS ?? 0)
 const CONTROL_CLIENTS = 3
+/** How long after the cap Asterisk's expiry sweep may take to remove a contact (measured at 15-30 s) */
+const EXPIRY_SWEEP_BOUND_SECONDS = 90
 
 test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTRATION_MAX_EXPIRY_SECONDS} s window: all back by their own timers, the cap drops unrefreshed contacts`, async () => {
   test.skip(WINDOW_SECONDS === 0, 'set E2E_RESTART_WINDOW_SECONDS (600 for the real cap) to run the full-window measurement')
   expect(WINDOW_SECONDS, 'the window under test must be the cap the registrar enforces').toBe(REGISTRATION_MAX_EXPIRY_SECONDS)
-  test.setTimeout((WINDOW_SECONDS + 240) * 1000)
+  test.setTimeout((WINDOW_SECONDS + EXPIRY_SWEEP_BOUND_SECONDS + 240) * 1000)
   const prefix = `edge_win_${randomBytes(3).toString('hex')}_`
   const ids = Array.from({ length: CLIENTS }, (_, i) => `${prefix}${i}`)
   const controls = Array.from({ length: CONTROL_CLIENTS }, (_, i) => `${prefix}${1_000_000 + i}`)
@@ -272,15 +276,20 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
     sampling = false
     await sampler
 
-    // The wait: by window + margin the unrefreshed controls must be gone. The
-    // refreshed clients are counted for the record only: those that came back
-    // early in the window have been unrefreshed for a full cap by now too, so
-    // how many remain depends on when each one's timer fired.
-    const controlsLeft = Math.max(0, controlRegisteredAt + (WINDOW_SECONDS + 15) * 1000 - Date.now())
-    await sleep(controlsLeft)
+    // The wait. A contact is removed by Asterisk's expiry sweep AFTER its
+    // expiration_time, not at it (measured: a 60 s registration is gone 15-30 s
+    // late), so poll for the controls to disappear and record when, rather than
+    // assume a margin. They must be gone within EXPIRY_SWEEP_BOUND_SECONDS of the
+    // cap. The refreshed clients are counted at the end for the record only: those
+    // that came back early in the window have been unrefreshed for a full cap too.
+    const goneAfterSeconds = new Map<string, number>()
+    while (goneAfterSeconds.size < controls.length && Date.now() - controlRegisteredAt < (WINDOW_SECONDS + EXPIRY_SWEEP_BOUND_SECONDS) * 1000) {
+      const heldControls = new Set(heldNow())
+      for (const id of controls) if (!heldControls.has(id) && !goneAfterSeconds.has(id)) goneAfterSeconds.set(id, +((Date.now() - controlRegisteredAt) / 1000).toFixed(1))
+      if (goneAfterSeconds.size < controls.length) await sleep(2000)
+    }
     const held = new Set(heldNow())
-    const controlsHeldAfterWindow = controls.filter((id) => held.has(id)).length
-    const clientsHeldAfterWindow = ids.filter((id) => held.has(id)).length
+    const clientsHeldAtEnd = ids.filter((id) => held.has(id)).length
 
     const sorted = backAt.sort((a, b) => a - b)
     const result = {
@@ -297,15 +306,17 @@ test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTR
       nonOkStatuses: Object.fromEntries(statuses),
       pbxContactSamples: samples,
       controlClients: CONTROL_CLIENTS,
-      controlsStillHeldAfterWindowPlus15s: controlsHeldAfterWindow,
-      refreshedClientsHeldAfterWindow: clientsHeldAfterWindow,
+      controlsRegisteredAskingSeconds: 3600,
+      controlsGoneAfterSeconds: Object.fromEntries(goneAfterSeconds),
+      refreshedClientsStillHeldAtEnd: clientsHeldAtEnd,
     }
     console.log(`RESTART-WINDOW ${JSON.stringify(result)}`)
     if (process.env.E2E_MEASUREMENTS_FILE) writeFileSync(`${process.env.E2E_MEASUREMENTS_FILE}.window.json`, `${JSON.stringify(result, null, 2)}\n`)
 
     expect(sorted.length, 'every client came back on its own refresh timer').toBe(CLIENTS)
     expect(Object.keys(result.nonOkStatuses), 'no refresh was refused or went unanswered').toEqual([])
-    expect(controlsHeldAfterWindow, 'the 600 s cap dropped contacts that asked for 3600 s and never refreshed').toBe(0)
+    expect(goneAfterSeconds.size, `the ${WINDOW_SECONDS} s cap dropped, within ${EXPIRY_SWEEP_BOUND_SECONDS} s of it, every contact that asked for 3600 s and never refreshed`).toBe(CONTROL_CLIENTS)
+    for (const seconds of goneAfterSeconds.values()) expect(seconds, 'a contact is never dropped before its granted expiry').toBeGreaterThanOrEqual(WINDOW_SECONDS - 5)
   } finally {
     for (const ua of uas.values()) ua.close()
     await pool([...ids, ...controls], 10, async (id) => {

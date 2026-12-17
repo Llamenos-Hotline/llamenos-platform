@@ -206,8 +206,8 @@ minutes: the clients register asking for 3600 s, the PBX restarts, and each clie
 refreshes once at a uniformly random point of the 600 s window after it (what a
 client's own timer does after a restart at an arbitrary moment), while the PBX's
 contact count is sampled every 30 s. Three control clients register after the
-restart asking for 3600 s and never refresh; they must be gone from the PBX by
-window + 15 s, which is the cap enforced in real time. It prints
+restart asking for 3600 s and never refresh; they must be gone from the PBX within 90 s after
+the cap (Asterisk removes a contact in a sweep after its expiry, not at it), and the time each goes is recorded. It prints
 `RESTART-WINDOW` (and writes `$E2E_MEASUREMENTS_FILE.window.json`). Unset, the
 test is skipped.
 
