@@ -375,6 +375,10 @@ describe('provisionVolunteerEndpoint', () => {
       aors: username,
       auth: username,
       media_encryption: 'dtls',
+      // DTLS-SRTP over the AVPF profile, UDP/TLS/RTP/SAVPF, and no other: without
+      // use_avpf the one profile the PBX takes is UDP/TLS/RTP/SAVP and it
+      // refuses the SAVPF the issue names (#3147).
+      use_avpf: 'yes',
       // Without this Asterisk discards the candidates the client gathered from
       // the issued ICE servers, which is half the #1188 ICE defect.
       ice_support: 'yes',
@@ -409,6 +413,8 @@ describe('provisionVolunteerEndpoint', () => {
     const { dtls_setup: _a, ...volunteerRest } = volunteer
     const { dtls_setup: _b, identify_by: _c, ...ringRest } = ring
     expect(ringRest).toEqual(volunteerRest)
+    // Offered to the app in the one profile the PBX accepts back.
+    expect(ring.use_avpf).toBe('yes')
   })
 
   it('sends the secret to the auth object only', async () => {

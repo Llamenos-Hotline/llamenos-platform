@@ -55,8 +55,8 @@
  *      edge keeps no location table of its own;
  *  11. the PBX only accepts DTLS-SRTP media from a volunteer endpoint: a plain
  *      `RTP/AVP` offer and an SDES `RTP/SAVP` offer each get 488 and no media,
- *      and `UDP/TLS/RTP/SAVP` with a fingerprint (DTLS-SRTP) is answered, with no
- *      SDES key in the answer.
+ *      and so does `UDP/TLS/RTP/SAVP`; only `UDP/TLS/RTP/SAVPF` with a fingerprint
+ *      (DTLS-SRTP) is answered, with no SDES key in the answer.
  *
  * Run with run-register-e2e.sh, which boots the stack and exports the
  * E2E_SIP_EDGE_* / E2E_ARI_REST_URL environment below.
@@ -66,7 +66,7 @@ import { randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { plainRegisterFromContainer, probeOptions, probePlainRegister, registerOverTcp, registerOverTls } from './sip-register'
 import { SipUa } from './sip-ua'
-import { REGISTRATION_MAX_EXPIRY_SECONDS } from '../../../../apps/worker/telephony/registrar'
+import { REGISTRATION_MAX_EXPIRY_SECONDS, VOLUNTEER_MEDIA_POLICY } from '../../../../apps/worker/telephony/registrar'
 
 const SIP_EDGE_HOST = process.env.E2E_SIP_EDGE_HOST ?? '127.0.0.1'
 const SIP_EDGE_PORT = Number(process.env.E2E_SIP_EDGE_PORT ?? 5060)
@@ -544,21 +544,23 @@ test('a registration is held in memory only: live at the PBX, in none of its per
 })
 
 /**
- * The endpoint as the registrar provisions a volunteer's (apps/worker/telephony/
- * registrar.ts `provisionVolunteerEndpoint`): DTLS-SRTP, no other media
- * protection, and the dialplan context a registered volunteer lands in. Kept in
- * step with that function on the fields that decide what media the PBX accepts.
+ * The media policy of the endpoint the registrar provisions a volunteer
+ * (`VOLUNTEER_MEDIA_POLICY` in apps/worker/telephony/registrar.ts, imported — not
+ * copied, so it cannot drift): DTLS-SRTP over `UDP/TLS/RTP/SAVPF`, no other media
+ * protection. The few fields the test endpoint adds are the ones the registrar
+ * also sets on the endpoint that answers a client.
  */
-const VOLUNTEER_MEDIA_POLICY = {
-  // E2E_MUTATE_MEDIA_ENCRYPTION=no (or sdes) provisions the endpoint WITHOUT the policy, to
-  // show the refusal tests below can fail: `no` makes the PBX answer the plain RTP/AVP
-  // offer, `sdes` the SDES RTP/SAVP one.
-  media_encryption: process.env.E2E_MUTATE_MEDIA_ENCRYPTION ?? 'dtls',
-  dtls_auto_generate_cert: 'yes',
-  dtls_verify: 'fingerprint',
+const VOLUNTEER_ENDPOINT_MEDIA: Record<string, string> = {
+  ...VOLUNTEER_MEDIA_POLICY,
   dtls_setup: 'passive',
   ice_support: 'yes',
+  // E2E_MUTATE_MEDIA_ENCRYPTION=no (or sdes) provisions the endpoint WITHOUT the policy, to
+  // show the refusal tests below can fail: `no` makes the PBX answer the plain RTP/AVP
+  // offer, `sdes` the SDES RTP/SAVP one. E2E_MUTATE_AVPF=no drops `use_avpf`, which
+  // is the defect the DTLS-SRTP/SAVPF test exists for: the PBX then refuses SAVPF and answers SAVP.
+  ...(process.env.E2E_MUTATE_MEDIA_ENCRYPTION ? { media_encryption: process.env.E2E_MUTATE_MEDIA_ENCRYPTION } : {}),
 }
+if (process.env.E2E_MUTATE_AVPF === 'no') delete VOLUNTEER_ENDPOINT_MEDIA.use_avpf
 
 const OFFER_FINGERPRINT = 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89'
 
@@ -569,7 +571,7 @@ function offer(media: string[]): string {
 const placeCall = async (sdp: string) => {
   const id = `edge_media_${randomBytes(6).toString('hex')}`
   const secret = randomBytes(24).toString('hex')
-  await provisionClient(id, secret, VOLUNTEER_MEDIA_POLICY)
+  await provisionClient(id, secret, VOLUNTEER_ENDPOINT_MEDIA)
   const ua = await SipUa.connect({
     host: SIP_EDGE_HOST,
     port: SIP_EDGE_TLS_PORT,
@@ -608,25 +610,36 @@ test('an SDES RTP/SAVP offer is refused 488 and no media flows', async () => {
   }
 })
 
-test('only DTLS-SRTP (UDP/TLS/RTP/SAVP with a fingerprint) is answered, and the answer carries no SDES key', async () => {
-  // The profile the clients offer (RFC 5764 §4.1.2). The AVPF variant,
-  // UDP/TLS/RTP/SAVPF, is answered only by an endpoint with `use_avpf`, which the
-  // registrar does not set: measured, a SAVPF offer to a registrar-provisioned
-  // endpoint is a 488 too, so the profile the PBX takes is this one.
-  const { id, ua, outcome } = await placeCall(
-    offer([
-      'm=audio 40000 UDP/TLS/RTP/SAVP 0',
-      'a=rtpmap:0 PCMU/8000',
-      `a=fingerprint:sha-256 ${OFFER_FINGERPRINT}`,
-      'a=setup:active',
-      'a=mid:0',
-      'a=rtcp-mux',
-      'a=sendrecv',
-    ]),
-  )
+const dtlsOffer = (profile: string) =>
+  offer([
+    `m=audio 40000 ${profile} 0`,
+    'a=rtpmap:0 PCMU/8000',
+    `a=fingerprint:sha-256 ${OFFER_FINGERPRINT}`,
+    'a=setup:active',
+    'a=mid:0',
+    'a=rtcp-mux',
+    'a=sendrecv',
+  ])
+
+test('a DTLS-SRTP offer without the AVPF profile (UDP/TLS/RTP/SAVP) is refused 488 too', async () => {
+  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVP'))
   try {
-    expect(outcome.status, 'a DTLS-SRTP offer is the one the PBX takes').toBe(200)
-    expect(outcome.answerSdp).toContain('UDP/TLS/RTP/SAVP ')
+    expect(outcome.status, 'only UDP/TLS/RTP/SAVPF is accepted').toBe(488)
+    expect(outcome.answerSdp).toBe('')
+    expect(pbxCli('core show channels concise')).not.toContain(`PJSIP/${id}`)
+  } finally {
+    ua.close()
+    await deprovisionClient(id)
+  }
+})
+
+test('only DTLS-SRTP (UDP/TLS/RTP/SAVPF with a fingerprint) is answered, and the answer carries no SDES key', async () => {
+  // The profile of RFC 5764 §4.1.2 with the RFC 4585 feedback profile: the one
+  // the issue names, and the one a volunteer endpoint accepts and offers.
+  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVPF'))
+  try {
+    expect(outcome.status, 'a DTLS-SRTP/SAVPF offer is the one the PBX takes').toBe(200)
+    expect(outcome.answerSdp).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVPF /m)
     expect(outcome.answerSdp, 'the answer names the PBX\'s DTLS certificate').toMatch(/a=fingerprint:sha-256 [0-9A-F:]{95}/i)
     expect(outcome.answerSdp, 'no media key travels in the signalling').not.toContain('a=crypto')
     expect(pbxCli('core show channels concise')).toContain(`PJSIP/${id}`)
