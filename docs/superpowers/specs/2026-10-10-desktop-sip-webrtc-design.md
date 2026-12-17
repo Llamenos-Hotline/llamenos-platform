@@ -216,13 +216,15 @@ sip.js/JsSIP in the webview, signalling over secure WebSocket, media via
 
 1. **The egress boundary (§1.1).** CSP admits only the IPC origin; WSS to the SIP
    edge requires loosening the boundary or a new proxy mode.
-2. **The deployment has no WSS edge.** `deploy/docker/kamailio/kamailio.cfg:26`
-   states it plainly: "WSS is deliberately NOT terminated here: the websocket
-   module is not loaded" [V]. Asterisk has a `transport-wss` on :8089
-   (`asterisk-config/pjsip.conf:93`) [V], but **no compose file or Ansible role
-   publishes it** [V] — it exists for PBX-side integration, not as a client edge.
-   Option (B) requires new deployment surface (publish 8089 or add WSS to
-   Kamailio) that nobody has hardened, on top of the boundary changes.
+2. **The deployment has no WSS edge — and, since #3147, no WSS transport at all.**
+   `deploy/docker/kamailio/kamailio.cfg` states it plainly: WSS is not terminated
+   there, the websocket module is not loaded [V]. Asterisk once carried an unused
+   `transport-wss` on :8089 that no compose file or Ansible role published; #3147
+   removed it with the certificate and NAT generation that fed it, so there is no
+   listener, no config and no expectation left to widen into one
+   (`sip-tls-wiring.test.ts` fails if `wss`, `8089` or `tlsenable` come back) [V].
+   Option (B) would need new deployment surface that nobody has hardened, on top of
+   the boundary changes.
 3. **The credential enters the renderer** (§1.2) — a live receive-calls secret in
    JS, and TURN credentials alongside it.
 4. **WebKitGTK.** Linux is a first-class desktop target and its webview's WebRTC
@@ -458,7 +460,7 @@ How that lands on desktop:
 | 1 | SIP + media live in the Tauri Rust shell; webview keeps signalling-derived state and UI | the CSP/pinning boundary, credential confinement, and media-engine maturity all point the same way (§1) |
 | 2 | The webview never sees the SIP or TURN credential; the shell fetches `/sip-token` itself | the credential is a live receive-calls capability; renderer compromise must not yield call interception (§1.2) |
 | 3 | liblinphone (bindgen over the C API), prebuilt and checksum-pinned per OS | same proven dialect as mobile against the same edge; the only option that keeps SFrame reachable in-process (§3) |
-| 4 | No webview WebRTC/WSS path; Kamailio stays without a websocket module | the deploys publish no WSS edge and the boundary forbids it; Asterisk :8089 is not a client surface (§3.2) |
+| 4 | No webview WebRTC/WSS path; Kamailio stays without a websocket module, and Asterisk has no WSS transport | the deploys publish no WSS edge and the boundary forbids it; the unused :8089 transport was removed in #3147 (§3.2) |
 | 5 | M1 media encryption is mandatory DTLS-SRTP, hop-by-hop; SFrame unbound | the far end is a GSM phone and the PBX must hold plaintext to do its job; SFrame is reserved for app-to-app (§4) |
 | 6 | One SIP registration per volunteer device, clock-in driven, never gated on active hub | the identity is per-volunteer; hub attribution rides the relay channel that is already multi-hub-correct and tested (§5.3) |
 | 7 | Re-registration rides the liblinphone refresher; the app re-fetches credentials at ~80% of the TURN TTL | the stack already refreshes correctly (#1200 verified upstream); the binding constraint is the 3600 s TURN credential, not the REGISTER (§5.3) |
@@ -595,17 +597,56 @@ audio quality under load, and OS audio-device hot-plug quirks only exist here.
    single-device policy) must be chosen before multi-device ships. *Answered by: a
    product decision plus, if per-device, a registrar change to key endpoints by
    device, not user.*
-4. **Does Kamailio earn its place on the volunteer leg long-term?** Today it is a
-   TLS-terminating dispatcher in front of one PBX; registration and media both
-   terminate on Asterisk regardless. Its value is multi-backend dispatch and edge
-   hardening; re-evaluating that is explicitly **not** this spec's scope, but the
-   question is recorded so the next reader knows it was seen.
-5. **PBX-restart re-registration storm.** Endpoint objects persist in astdb while
-   contacts are in-memory [V, `registrar.ts` doc comment], so a PBX restart blanks
-   every contact at once and all clients re-register within their refresh windows.
-   Routing fails open meanwhile (§7), so the caller-visible damage is bounded; the
-   thundering-herd behaviour is unmeasured. *Answered by: observation in Tier 4 /
-   production.*
+4. **Does Kamailio earn its place on the volunteer leg long-term?** *Resolved by
+   #3147 (V-A): yes, Kamailio stays.* Asterisk's own TLS transport is unpublished
+   and its PJSIP stack is not the place to meet the open internet, and the edge does
+   three things nothing else on the host does: it **terminates client TLS** (5061)
+   so the PBX never holds a client-facing certificate or listener; it **refuses
+   every plaintext client REGISTER** on UDP/TCP 5060 with a 403, before the source
+   is even judged (`route[PLAINREGISTER]`, pinned in both deployment shapes by
+   `sip-carrier-auth.test.ts`); and it **authenticates the carrier** by source and
+   stamps `X-Llamenos-Trunk` only for it, so the PBX identifies the trunk by that
+   header and never by an address (#3232/#3249). The 5060 audit behind that:
+   UDP/TCP 5060 carries exactly two things, the carrier's inbound calls and the
+   PBX's traffic through the edge; no client uses it, and the stranger that is
+   neither is answered 403. It therefore stays published (the carrier needs it) and
+   never carries a registration. Multi-backend dispatch remains available to
+   deployments that want it, but the Ansible role now asserts every dispatcher
+   target is the PBX on this host: the registrar is on the encrypted host, so a
+   dispatch target elsewhere would put registrations on a machine nobody has
+   hardened.
+5. **PBX-restart re-registration storm.** *Measured by #3147 (V-A).* Endpoint
+   objects persist in astdb while contacts are memory-only (`contact = memory`, a
+   guard test and a live check that no contact reaches `astdb` or a backup), so a
+   PBX restart blanks every contact at once and every client must re-register.
+   The registrar caps the granted expiry at 600 s (`REGISTRATION_MAX_EXPIRY_SECONDS`)
+   and clients refresh inside that window, so in steady state N clients arrive at
+   about N/600 per second (0.17/s per 100 clients), and a restart collapses only
+   the clients whose refresh is due. The measured **worst case is every client
+   re-registering at the same instant**: `kamailio-restart.e2e.ts` registers N
+   clients over verified TLS, restarts the PBX container, and has all N retry every
+   2-3 s from the restart until they succeed. Result, on the local harness:
+
+   | Clients | First back | p50 | p95 | Last back | REGISTER attempts | Non-200 |
+   |---|---|---|---|---|---|---|
+   | 100 | 4.0 s | 4.0 s | 4.0 s | 4.05 s | 100 | none |
+   | 300 | 2.6 s | 2.7 s | 4.7 s | 4.7 s | 300 | none |
+
+   (seconds after the restart command was issued; the PBX takes roughly 2.5-4 s to
+   boot, so the burst itself is under 100 ms for 100 clients and about 2 s for 300.)
+   Every client came back with its endpoint intact, with no re-provisioning, and
+   the contact count equalled the client count. Nothing was lost to retries: each
+   client needed exactly one REGISTER. **The burst also found a real defect:**
+   Kamailio 5.7.1's tls module shares OpenSSL 3's thread-local state between its
+   workers, so concurrent handshakes freed the same block twice
+   (`qm_free(): BUG: freeing already freed pointer … tls_init.c: ser_free`), a
+   worker died on signal 6 or 11, Kamailio stopped its other workers, and the
+   container stayed up serving nothing, so `restart: unless-stopped` never fired.
+   The fix is the upgrade to Kamailio 5.8.8 with `tls_threads_mode = 2`; the burst
+   passes at 100 and 300 clients with no crash line. What is still unmeasured is the
+   real 600 s window against a production-size population and a real client
+   refresher; the harness number is the instantaneous worst case, which the
+   steady-state arrival rate above can only improve on.
 6. **The `webrtc-token` endpoint and `webrtc.ts`'s `unsupported` state.** Once
    desktop audio exists, `initWebRtc`'s honest-`unsupported` shim and the whole
    `webrtc-token` route are dead weight, but removing them touches code owned
