@@ -661,7 +661,7 @@ export function scopeOwns(scope: LaneScope, file: string): boolean {
 
 /** A fragment path that exists in no tree: an ownership probe for a fragment
  *  that has not been written yet. */
-const NEW_FRAGMENT_PROBE = `${FRAGMENTS_DIR}new-supervisor.md`
+const NEW_FRAGMENT_PROBE = `${FRAGMENTS_DIR}new-supervisor.md.source`
 
 /**
  * What no fragment may grant, whatever a reviewer approves (#3537). Two limits,

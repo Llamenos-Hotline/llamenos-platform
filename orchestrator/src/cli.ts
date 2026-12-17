@@ -231,7 +231,7 @@ export async function doctor(deps: DoctorDeps = {}): Promise<number> {
   const lanes = await loadLanes(REPO_ROOT, LANE_MODES_FILE, rejectLogger)
   for (const l of lanes) {
     checks.push([`lane ${l.id} has scope paths`, l.scope.owned.length > 0,
-      `check .claude/agents/fragments/${l.id}-supervisor.md "**Owned paths:**" section`])
+      `check .claude/agents/fragments/${l.id}-supervisor.md.source "**Owned paths:**" section`])
   }
 
   // A live opencode lane with no opencode binary dispatches workers that all
@@ -437,7 +437,7 @@ export async function doctor(deps: DoctorDeps = {}): Promise<number> {
     if (missing.length > 0) {
       warnings++
       process.stdout.write(` WARN  lane ${l.id} owns path(s) that do not exist on disk: ${missing.join(', ')}\n`)
-      process.stdout.write(`        check .claude/agents/fragments/${l.id}-supervisor.md "**Owned paths:**" section\n`)
+      process.stdout.write(`        check .claude/agents/fragments/${l.id}-supervisor.md.source "**Owned paths:**" section\n`)
     }
   }
 
