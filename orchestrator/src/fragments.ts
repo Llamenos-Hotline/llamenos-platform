@@ -9,7 +9,7 @@ export interface LaneScope {
 
 /**
  * Fragment authors write the "Owned paths" / "Does NOT own" sections in two
- * shapes, both of which appear in the real `.claude/agents/fragments/*.md`
+ * shapes, both of which appear in the real `.claude/agents/fragments/` source
  * files:
  *   - bulleted-block: the heading sits alone on its own line, and each path
  *     underneath is a `- \`path\`` bullet (ios, android, desktop, backend,
@@ -583,12 +583,13 @@ export function matchesSecretPath(
 /** The directory of lane-scope fragments, repo-relative. */
 export const FRAGMENTS_DIR = '.claude/agents/fragments/'
 
-/** A fragment: a `.md` file directly inside `FRAGMENTS_DIR` — a lane's
- *  `<id>-supervisor.md` or the shared `_worker-rules.md`. Nothing nested. */
+/** A fragment directly inside `FRAGMENTS_DIR`: a lane's
+ *  `<id>-supervisor.md.source` or the shared `_worker-rules.md`. Lane sources
+ *  are not `.md` files because agent discovery scans this tree recursively. */
 export function isFragmentPath(file: string): boolean {
   if (!file.startsWith(FRAGMENTS_DIR)) return false
   const name = file.slice(FRAGMENTS_DIR.length)
-  return name.length > '.md'.length && !name.includes('/') && name.endsWith('.md')
+  return name.length > '.md'.length && !name.includes('/') && (name.endsWith('.md') || name.endsWith('.md.source'))
 }
 
 /** One fragment file: its repo-relative path and its text. */
@@ -600,8 +601,8 @@ export interface FragmentSource {
 /** The lane a fragment declares the scope of, or `undefined` for a fragment
  *  that declares none (`_worker-rules.md`). */
 export function laneOfFragment(file: string): string | undefined {
-  if (!isFragmentPath(file) || !file.endsWith('-supervisor.md')) return undefined
-  return file.slice(FRAGMENTS_DIR.length).replace(/-supervisor\.md$/, '')
+  if (!isFragmentPath(file) || !file.endsWith('-supervisor.md.source')) return undefined
+  return file.slice(FRAGMENTS_DIR.length).replace(/-supervisor\.md\.source$/, '')
 }
 
 /** Every lane's scope as parsed from `sources`. The ONE parse: the gate's
@@ -656,7 +657,7 @@ export function scopeOwns(scope: LaneScope, file: string): boolean {
 
 /** A fragment path that exists in no tree: an ownership probe for a fragment
  *  that has not been written yet. */
-const NEW_FRAGMENT_PROBE = `${FRAGMENTS_DIR}new-supervisor.md`
+const NEW_FRAGMENT_PROBE = `${FRAGMENTS_DIR}new-supervisor.md.source`
 
 /**
  * What no fragment may grant, whatever a reviewer approves (#3537). Two limits,

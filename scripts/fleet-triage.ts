@@ -7,7 +7,7 @@
  * `reason: 'other-lane'`, so an open issue with no `lane:` label is unroutable
  * even when it is otherwise dispatchable. Assigning the lane is mechanical —
  * the body cites paths, and each lane's scope paths already live in
- * `.claude/agents/fragments/<lane>-supervisor.md`, loaded by the SAME
+ * `.claude/agents/fragments/<lane>-supervisor.md.source`, loaded by the SAME
  * `loadLanes()` the tick uses, and judged by the SAME router. This script
  * reads that table rather than duplicating it, so the triage agent and the
  * dispatcher cannot drift apart. The tick also labels an unlabelled

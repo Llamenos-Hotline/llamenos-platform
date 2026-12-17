@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Assembles self-contained supervisor agent definitions from:
-#   1. Domain-specific fragment  (.claude/agents/fragments/<name>.md)
+#   1. Domain-specific fragment  (.claude/agents/fragments/<name>.md.source)
 #   2. Shared worker rules       (.claude/agents/fragments/_worker-rules.md — every lane, one copy)
 #   3. Shared supervisor skill   (.claude/agents/shared/SKILL.md)
 #   4. Model routing guide       (.claude/agents/shared/model-routing.md)
@@ -84,7 +84,7 @@ SHARED_SOURCES=("$SHARED_FRAGMENT" "$SKILL_DIR/SKILL.md" "$SKILL_DIR/model-routi
 built=0
 leaks=""
 for name in "${SUPERVISORS[@]}"; do
-  fragment="$FRAGMENTS_DIR/$name.md"
+  fragment="$FRAGMENTS_DIR/$name.md.source"
   output="$BUILD_DIR/$name.md"
 
   if [[ ! -f "$fragment" ]]; then
