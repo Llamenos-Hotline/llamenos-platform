@@ -820,62 +820,36 @@ extension XCTestCase {
     /// Type `text` into `field` — the only way a UI test should type.
     ///
     /// `tap()` returns once the touch is synthesized, not once the field has become first
-    /// responder, and `XCUIElement.typeText` gives up after a few seconds with "Neither element
-    /// nor any descendant has keyboard focus" if focus has not arrived. Every caller that wrote
-    /// `field.tap(); field.typeText(...)` carried that race, and it surfaced field by field:
-    /// the Add Ban identifier (merge group 40426201858, shard 3 — tapped while its sheet was
-    /// still sliding in) and the note editor behind the Call Ended prompt (run 40777327221,
-    /// shard 2 — tapped on a settled sheet while the hosted simulator was saturated, and typed
-    /// into 1.6 s later, before the tap had been turned into focus). So this waits for the
-    /// field to be settled, taps it once, and waits on keyboard focus itself before a single
-    /// keystroke is synthesized. A field that never takes focus fails here, naming the field
-    /// and whatever holds focus instead, rather than inside `typeText` with neither.
+    /// responder, so wait for the field to settle, tap once, then wait for it — or an element
+    /// inside it, as with a SwiftUI container carrying the identifier — to report keyboard focus.
+    ///
+    /// The focus query is only a wait: it must not be the verdict. On iOS 26.5 it can report no
+    /// focus anywhere while the field visibly has an insertion caret (nightly 48613599405, shard
+    /// 2, and the same contradiction in #2362). `typeText` is the behavioral check that settles
+    /// that disagreement: text is synthesized after the wait even when the query stays negative,
+    /// and XCTest still fails a field that genuinely has no keyboard focus.
     func typeText(
         _ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line
     ) {
-        guard focus(field, file: file, line: line) else { return }
-        field.typeText(text)
-    }
-
-    /// Tap `field` once it is settled on screen and return once it — or an element inside it, as
-    /// with a SwiftUI container carrying the identifier — holds keyboard focus.
-    ///
-    /// One tap, then a wait on the condition. A settled, hittable field that a delivered tap
-    /// does not focus is a defect worth seeing, not one to tap past.
-    @discardableResult
-    func focus(
-        _ field: XCUIElement, timeout: TimeInterval = BaseUITest.eventBackstop,
-        file: StaticString = #filePath, line: UInt = #line
-    ) -> Bool {
-        let settled = awaitSettled(field, timeout: timeout)
+        let settled = awaitSettled(field, timeout: BaseUITest.eventBackstop)
         guard settled.settled else {
             XCTFail(
                 "\(field) should be on screen, enabled and still before it is given keyboard focus"
                     + " (last seen: \(settled.lastSeen))",
                 file: file, line: line
             )
-            return false
+            return
         }
         field.tap()
 
         // `hasKeyboardFocus` is not exposed on XCUIElement in Swift; XCTest evaluates it only
         // as a predicate key, which is also how its own typeText checks focus.
         let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
-        let isFocused = {
+        _ = awaitCondition(timeout: BaseUITest.eventBackstop) {
             hasFocus.evaluate(with: field)
                 || field.descendants(matching: .any).matching(hasFocus).firstMatch.exists
         }
-        if awaitCondition(timeout: timeout, isFocused) { return true }
-
-        let holder = XCUIApplication().descendants(matching: .any).matching(hasFocus).firstMatch
-        let elsewhere = holder.exists
-            ? "keyboard focus is on '\(holder.identifier.isEmpty ? holder.label : holder.identifier)' instead"
-            : "nothing in the app holds keyboard focus"
-        XCTFail(
-            "\(field) was tapped but did not take keyboard focus within \(Int(timeout))s; \(elsewhere)",
-            file: file, line: line
-        )
-        return false
+        field.typeText(text)
     }
 }
 

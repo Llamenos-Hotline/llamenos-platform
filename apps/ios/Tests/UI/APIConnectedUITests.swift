@@ -734,9 +734,9 @@ final class APIConnectedUITests: BaseUITest {
                 "reports-list", "reports-empty-state",
             ])
 
-            let createButton = find("create-report-button")
+            let createButton = app.buttons["create-report-button"].firstMatch
             XCTAssertTrue(createButton.waitForExistence(timeout: 5), "createButton should exist")
-            createButton.tap()
+            tapWhenSettled(createButton)
         }
         then("I should see the report creation form") {
             let titleInput = find("report-title-input")

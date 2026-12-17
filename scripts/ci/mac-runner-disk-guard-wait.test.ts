@@ -189,7 +189,9 @@ describe('no workflow admits an iOS Mac job through the bare guard', () => {
       // The step cap must outlast the wait, or the step's own timeout kills
       // the attempt and hides the verdict.
       expect(step['timeout-minutes']).toBeGreaterThan(maxMin)
-      // The job's budget is its own work PLUS the step cap (ios-e2e.yml: 45 + 36).
+      // This lower bound leaves room for work beyond the disk wait. The exact
+      // work + disk + install arithmetic for all four Mac jobs is pinned by
+      // mac-job-budgets.test.ts.
       expect(job['timeout-minutes']).toBeGreaterThanOrEqual(30 + (step['timeout-minutes'] as number))
     }
   })
