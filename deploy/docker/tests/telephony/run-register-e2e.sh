@@ -10,6 +10,14 @@
 #   and a REGISTER through the verified-TLS listener getting 200 with a real
 #   credential and 401 with a wrong one.
 #
+# edge-log-hygiene.e2e.ts (#3147) — the edge's and coturn's logs, read after a run
+#   that provoked refusals, malformed input, failed handshakes and registrations,
+#   carry no client source address.
+#
+# edge-restart-reregistration.e2e.ts (#3147) — a PBX restart blanks every contact
+#   (they are memory-only), keeps every endpoint, and N clients are back; the
+#   burst is measured (RESTART-BURST line). It restarts the PBX, so it runs last.
+#
 # asterisk-register.e2e.ts, which:
 #   1. configures the Asterisk provider through the API,
 #   2. fetches /api/telephony/sip-token as a volunteer and checks the issued
@@ -45,6 +53,14 @@ export E2E_SIP_EDGE_PORT="${E2E_SIP_EDGE_PORT:-35060}"
 export E2E_SIP_EDGE_TLS_PORT="${E2E_SIP_EDGE_TLS_PORT:-35061}"
 export E2E_PBX_ARI_PORT="${E2E_PBX_ARI_PORT:-38088}"
 export E2E_BRIDGE_PORT="${E2E_BRIDGE_PORT:-33200}"
+export E2E_CARRIER_CONTAINER="$PROJECT-sip-carrier-1"
+export E2E_COTURN_CONTAINER="$PROJECT-coturn-1"
+# coturn runs on the HOST network, so give it ports of its own: it must not meet a
+# dev stack's relay on 3478 or its relay range. Loopback only (the dev default).
+export E2E_TURN_PORT="${E2E_TURN_PORT:-33478}"
+export TURN_PORT="$E2E_TURN_PORT"
+export TURN_RELAY_MIN_PORT="${TURN_RELAY_MIN_PORT:-49300}"
+export TURN_RELAY_MAX_PORT="${TURN_RELAY_MAX_PORT:-49400}"
 export SIP_UDP_PORT="$E2E_SIP_EDGE_PORT"
 export SIP_TCP_PORT="$E2E_SIP_EDGE_PORT"
 export SIPS_PORT="$E2E_SIP_EDGE_TLS_PORT"
@@ -79,6 +95,7 @@ COMPOSE=(docker compose -p "$PROJECT"
   -f deploy/docker/docker-compose.dev.yml
   -f deploy/docker/tests/telephony/docker-compose.carrier.yml
   -f deploy/docker/tests/telephony/docker-compose.ports.yml
+  -f deploy/docker/tests/telephony/docker-compose.edge-e2e.yml
   --profile telephony)
 
 cleanup() {
@@ -94,13 +111,13 @@ if ss -ltnH "( sport = :$PORT )" | grep -q .; then
   exit 1
 fi
 docker volume rm -f "${PROJECT}_asterisk-db" "${PROJECT}_asterisk-keys" "${PROJECT}_kamailio-keys" "${PROJECT}_sip-tls-anchor" "${PROJECT}_pgdata" "${PROJECT}_rustfsdata" >/dev/null 2>&1 || true
-"${COMPOSE[@]}" up -d --build --wait app asterisk kamailio sip-carrier sip-bridge
+"${COMPOSE[@]}" up -d --build --wait app asterisk kamailio sip-carrier sip-bridge coturn
 
 status=0
-bunx playwright test --config deploy/docker/tests/telephony/playwright.config.ts kamailio-edge.e2e.ts asterisk-register.e2e.ts "$@" || status=$?
+bunx playwright test --config deploy/docker/tests/telephony/playwright.config.ts kamailio-edge.e2e.ts asterisk-register.e2e.ts edge-log-hygiene.e2e.ts edge-restart-reregistration.e2e.ts "$@" || status=$?
 
 if [[ $status -ne 0 ]]; then
-  for service in app asterisk kamailio; do
+  for service in app asterisk kamailio coturn; do
     echo "── $service ──" >&2; "${COMPOSE[@]}" logs --no-color --tail 80 "$service" >&2 || true
   done
 fi

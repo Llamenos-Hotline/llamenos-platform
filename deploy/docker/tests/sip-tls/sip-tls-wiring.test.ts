@@ -85,13 +85,25 @@ describe('Asterisk: the configured cert and key reach the transports', () => {
     expect(assignments).toEqual([])
   })
 
-  it('generates a fragment that sets them for both TLS transports', () => {
+  it('generates a fragment that sets them for the TLS transport', () => {
     expect(entrypoint).toContain('tls.conf')
     expect(entrypoint).toContain('cert_file = ${tls_cert_file}')
     expect(entrypoint).toContain('priv_key_file = ${tls_key_file}')
-    for (const transport of ['transport-tls', 'transport-wss']) {
-      expect(entrypoint).toContain(transport)
-    }
+    expect(entrypoint).toContain('transport-tls')
+  })
+
+  it('has no WSS transport: nothing in the PBX\'s config binds 8089 or serves SIP over WebSocket (#3147)', () => {
+    // The webview WebRTC path was rejected (spec 2026-10-10 decision 4), so no
+    // client reaches the PBX over WSS. A transport nobody uses is a listener nobody
+    // watches, and a certificate and NAT fragment generated for it.
+    const http = read(path.join(DOCKER, 'asterisk-config/http.conf'))
+    const active = (text: string, comment: string) => text.split('\n').filter((l) => !l.trimStart().startsWith(comment)).join('\n')
+    expect(active(pjsip, ';')).not.toMatch(/protocol\s*=\s*wss?\b/i)
+    expect(active(pjsip, ';')).not.toContain('8089')
+    expect(active(pjsip, ';')).not.toContain('transport-wss')
+    expect(active(http, ';')).not.toMatch(/tlsenable|tlsbindaddr|8089/)
+    expect(entrypoint).not.toContain('transport-wss')
+    expect(entrypoint).not.toContain('8089')
   })
 
   it('writes the fragment into a directory pjsip.conf includes', () => {

@@ -1,0 +1,181 @@
+/**
+ * What the voice edge remembers and what it writes down (#3147, V-A of #2976 stage
+ * 2; the edge threat items of #1173).
+ *
+ * A hotline's adversaries seize disks, backups and logs. So three things are
+ * pinned at the source, in both deployment shapes (the docker config and the
+ * Ansible template are separate files and drift apart):
+ *
+ *   1. REGISTRATION IS VOLATILE. The registrar is the PBX, on the encrypted host,
+ *      and its contacts are memory-only; the edge is a relay and keeps no location
+ *      table. No backup role names the PBX's persistent store, and the contact is
+ *      in none of it.
+ *   2. NO SOURCE ADDRESS IN A LOG. No Kamailio log statement prints where a request
+ *      came from or where it is going, and no coturn command asks for the verbosity
+ *      that does.
+ *   3. THERE IS NO WSS EDGE (the other half is in sip-tls-wiring.test.ts).
+ *
+ * The e2e specs measure the same facts against a running stack
+ * (tests/telephony/kamailio-edge.e2e.ts, edge-log-hygiene.e2e.ts,
+ * edge-restart-reregistration.e2e.ts); these need no Docker.
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+
+const DEPLOY = path.resolve(__dirname, '../../..')
+const DOCKER = path.join(DEPLOY, 'docker')
+const ANSIBLE = path.join(DEPLOY, 'ansible')
+const read = (p: string) => readFileSync(p, 'utf8')
+
+const withoutComments = (text: string, marker: string) =>
+  text
+    .split('\n')
+    .filter((line) => !line.trim().startsWith(marker))
+    .join('\n')
+
+const KAMAILIO = {
+  docker: withoutComments(read(path.join(DOCKER, 'kamailio/kamailio.cfg')), '#'),
+  ansible: withoutComments(read(path.join(ANSIBLE, 'roles/kamailio/templates/kamailio.cfg.j2')), '#'),
+} as const
+
+const walk = (dir: string): string[] =>
+  readdirSync(dir).flatMap((entry) => {
+    const full = path.join(dir, entry)
+    if (entry === 'node_modules' || entry === '.git') return []
+    return statSync(full).isDirectory() ? walk(full) : [full]
+  })
+
+describe('registration state is volatile', () => {
+  const sorcery = read(path.join(DOCKER, 'asterisk-config/sorcery.conf'))
+
+  it('keeps every contact in memory, while the objects it hangs off persist in astdb', () => {
+    const settings = Object.fromEntries(
+      withoutComments(sorcery, ';')
+        .split('\n')
+        .map((l) => l.match(/^(\w+)\s*=\s*(.+)$/))
+        .filter((m): m is RegExpMatchArray => m !== null)
+        .map((m) => [m[1], m[2].trim()]),
+    )
+    expect(settings.contact).toBe('memory')
+    // Endpoint, aor and auth are the persistent objects — what lets a client
+    // re-register after a restart without being provisioned again.
+    for (const type of ['auth', 'aor', 'endpoint']) expect(settings[type], type).toBe('astdb,llamenos-pjsip')
+  })
+
+  it.each(Object.entries(KAMAILIO))('the %s edge is a relay: no registrar, no location table, no database', (_name, cfg) => {
+    for (const module of ['usrloc', 'registrar', 'db_mysql', 'db_postgres', 'db_sqlite', 'db_text', 'db_flatstore', 'p_usrloc', 'htable']) {
+      if (module === 'htable') continue // the ansible pike ban table: in memory, keyed by source, expires in 300 s
+      expect(cfg, `${module} is loaded`).not.toMatch(new RegExp(`loadmodule\\s+"${module}\\.so"`))
+    }
+    expect(cfg).not.toMatch(/db_url/)
+    expect(cfg).not.toMatch(/db_mode/)
+    expect(cfg).not.toMatch(/save\(\s*"location"/)
+    expect(cfg).not.toMatch(/\blookup\(\s*"location"/)
+  })
+
+  it('the Ansible pike ban table is memory-only: no db_url, expires on its own', () => {
+    expect(KAMAILIO.ansible).toMatch(/modparam\("htable", "htable", "ipban=>size=8;autoexpire=300"\)/)
+  })
+
+  it('the registrar is on the same host as the PBX: the edge dispatches to the PBX service and nowhere else', () => {
+    // The registrar IS the PBX (it relays REGISTER to it), so where the PBX runs
+    // is where registrations live — the encrypted host.
+    const dispatcher = read(path.join(DOCKER, 'kamailio/dispatcher.list'))
+    const targets = withoutComments(dispatcher, '#').split('\n').filter((l) => l.trim())
+    expect(targets).toEqual(['1 sip:asterisk:5060 0 0'])
+
+    const tasks = read(path.join(ANSIBLE, 'roles/kamailio/tasks/main.yml'))
+    expect(tasks).toContain('Assert every dispatcher target is the PBX on this host')
+    expect(tasks).toContain("asterisk_internal_ip | default('asterisk')")
+  })
+
+  it('no backup role reaches the PBX\'s persistent store', () => {
+    const backupFiles = readdirSync(path.join(ANSIBLE, 'roles'))
+      .filter((role) => role === 'backup' || role.startsWith('backup-'))
+      .flatMap((role) => walk(path.join(ANSIBLE, 'roles', role)))
+    expect(backupFiles.length, 'the scan found the backup roles').toBeGreaterThan(0)
+    for (const file of backupFiles) {
+      const text = read(file)
+      expect(text, path.relative(DEPLOY, file)).not.toMatch(/astdb|asterisk-db|\/var\/lib\/asterisk|usrloc|\blocation table\b/i)
+    }
+    // The config archive is the services directory: compose projects and .env
+    // files. The PBX's store is a named volume, outside it.
+    const defaults = read(path.join(ANSIBLE, 'roles/backup-config/defaults/main.yml'))
+    expect(defaults).toContain('- "{{ llamenos_services_dir }}"')
+    const asterisk = read(path.join(ANSIBLE, 'roles/llamenos-asterisk/templates/compose/asterisk.j2'))
+    expect(asterisk).toMatch(/^\s+- asterisk-db:\/var\/lib\/asterisk\/astdb$/m)
+    expect(asterisk, 'astdb must be a named volume, never a bind mount under the services directory').not.toMatch(/-\s+\.\/[^\n]*:\/var\/lib\/asterisk\/astdb/)
+  })
+})
+
+describe('no Kamailio log statement writes a source address', () => {
+  // The variables that name where a request came from or is going: source and
+  // destination address and port, the received/outbound address, From/To/Request
+  // URIs (a client's Contact and AOR carry its address), and the destination set.
+  const ADDRESSY = /\$(?:si|sp|siz|sas|Ri|Rp|RAi|rd|rp|ru|rU|du|dd|dp|fu|fd|tu|td|cu|ct|ci|pu|via|hdr\([^)]*\)|var\([^)]*\))\b|\$si:|\$sp\b/
+
+  function xlogs(cfg: string): string[] {
+    // Whole statements, so one spread over lines is read as one.
+    return [...cfg.replace(/\n\s*/g, ' ').matchAll(/xlog\s*\((?:[^()"]|"(?:[^"\\]|\\.)*")*\)/g)].map((m) => m[0])
+  }
+
+  it.each(Object.entries(KAMAILIO))('%s: no xlog prints an address', (_name, cfg) => {
+    const statements = xlogs(cfg)
+    expect(statements.length, 'the scan found the log statements').toBeGreaterThan(3)
+    for (const statement of statements) expect(statement).not.toMatch(ADDRESSY)
+  })
+
+  it('the instrument can fail: it flags the statements this change removed', () => {
+    for (const bad of [
+      'xlog("L_WARN", "refused $rm from $si:$sp: not the PBX\\n")',
+      'xlog("L_ALERT","Banning IP $si\\n")',
+      'xlog("L_INFO", "DISPATCH: $rm $ru -> $du (src: $si:$sp)\\n")',
+    ]) {
+      expect(bad).toMatch(ADDRESSY)
+    }
+  })
+
+  it('the log level stays at INFO (2) or below, so the core and tls module do not narrate connections', () => {
+    expect(KAMAILIO.docker).toMatch(/^debug=2$/m)
+    expect(read(path.join(ANSIBLE, 'roles/kamailio/defaults/main.yml'))).toMatch(/^kamailio_log_level: 2\b/m)
+    expect(KAMAILIO.docker).not.toMatch(/^debug=([3-9]|-?[1-9]\d)/m)
+  })
+})
+
+describe('coturn keeps the log verbosity that holds no client address', () => {
+  // Measured against the pinned image: at the default verbosity a successful
+  // allocation, a refused one, a bad credential and malformed UDP/TCP write no
+  // client address or port. --verbose/--Verbose log "New UDP endpoint: local addr
+  // …, remote addr <client>", and --log-binding logs every STUN binding with it.
+  const FORBIDDEN = /(?:^|\s)(?:--verbose|--Verbose|--log-binding|--debug|--syslog|-v|-V)(?:\s|=|$)/
+
+  const files = [
+    path.join(DOCKER, 'docker-compose.yml'),
+    path.join(DOCKER, 'docker-compose.dev.yml'),
+    path.join(ANSIBLE, 'roles/llamenos-coturn/templates/compose/coturn.j2'),
+    path.join(ANSIBLE, 'roles/llamenos-coturn/templates/turnserver.conf.j2'),
+  ]
+
+  it.each(files.map((f) => [path.relative(DEPLOY, f), f] as const))('%s asks for no verbose, binding or debug logging', (_name, file) => {
+    const text = withoutComments(read(file), '#')
+    // Scope a compose file to its coturn service; the template files are all coturn.
+    const scope = file.endsWith('.yml')
+      ? (() => {
+          const lines = text.split('\n')
+          const start = lines.findIndex((l) => l === '  coturn:')
+          const end = lines.findIndex((l, i) => i > start && /^ {0,2}\S/.test(l))
+          return lines.slice(start, end === -1 ? undefined : end).join('\n')
+        })()
+      : text
+    expect(scope.length, 'found the coturn definition').toBeGreaterThan(20)
+    expect(scope).not.toMatch(FORBIDDEN)
+    expect(scope).not.toMatch(/^\s*(?:verbose|Verbose|log-binding|debug|syslog)\s*$/m)
+  })
+
+  it('the instrument can fail', () => {
+    expect('--no-cli --verbose --log-file=stdout').toMatch(FORBIDDEN)
+    expect('--no-cli --log-binding').toMatch(FORBIDDEN)
+    expect('--fingerprint --use-auth-secret --log-file=stdout').not.toMatch(FORBIDDEN)
+  })
+})

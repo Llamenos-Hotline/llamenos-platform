@@ -43,6 +43,19 @@ export interface SipRequest {
 interface SipResponse {
   status: number
   headers: Record<string, string>
+  body: string
+  /** Every Record-Route value, in the order received */
+  recordRoutes: string[]
+}
+
+/** What the PBX did with a call this UA placed (see `SipUa.invite`). */
+export interface InviteOutcome {
+  /** The final status: 200 = the PBX answered, 488 = it refused the offered media, … */
+  status: number
+  /** The SDP body of the final response; empty when the PBX refused the call */
+  answerSdp: string
+  /** Hang the answered call up (BYE through the route set the edge gave); resolves with the PBX's status. Undefined unless the call was answered. */
+  hangUp?: () => Promise<number>
 }
 
 interface ParsedMessage {
@@ -167,7 +180,12 @@ export class SipUa {
 
   private onMessage(message: ParsedMessage): void {
     if (message.start.startsWith('SIP/2.0')) {
-      const response: SipResponse = { status: Number(message.start.split(' ')[1]), headers: message.headers }
+      const response: SipResponse = {
+        status: Number(message.start.split(' ')[1]),
+        headers: message.headers,
+        body: message.body,
+        recordRoutes: headerValues(message.raw, 'record-route'),
+      }
       this.responseWaiters.shift()?.(response)
       return
     }
@@ -376,6 +394,104 @@ export class SipUa {
       if (response.status < 200) continue
       if (response.status < 300) this.sendInDialog('ACK', invite, cseq)
       return response.status
+    }
+  }
+
+  /**
+   * Place a call as the volunteer: INVITE `sip:<to>@<domain>` with `sdp` as the
+   * offer, answering the PBX's digest challenge, and report what the PBX said.
+   * It is the UAC half of what a client does when it dials out, and the one way
+   * to put an offer of this test's choosing in front of the PBX's media policy:
+   * what the PBX does with an offer is read off the status (200 with an answer,
+   * or 488 with no media at all), not off a log line.
+   *
+   * A 2xx is acknowledged and the call is left up for the caller to `hangUp`.
+   */
+  async invite(to: string, sdp: string): Promise<InviteOutcome> {
+    const callId = `${randomBytes(16).toString('hex')}@llamenos-ua-e2e-out`
+    const fromTag = randomBytes(8).toString('hex')
+    const target = `sip:${to}@${this.opts.domain}`
+    let cseq = 0
+
+    const build = (method: string, requestUri: string, extra: string[], toHeader: string, body: string, routes: string[] = []) =>
+      [
+        `${method} ${requestUri} SIP/2.0`,
+        `Via: SIP/2.0/TLS ${this.socket.localAddress}:${this.socket.localPort};branch=z9hG4bK${randomBytes(8).toString('hex')};rport`,
+        ...routes.map((route) => `Route: ${route}`),
+        `From: <sip:${this.opts.username}@${this.opts.domain}>;tag=${fromTag}`,
+        `To: ${toHeader}`,
+        `Call-ID: ${callId}`,
+        `CSeq: ${cseq} ${method}`,
+        'Max-Forwards: 70',
+        ...extra,
+        `Content-Length: ${Buffer.byteLength(body)}`,
+      ].join('\r\n') + '\r\n\r\n' + body
+
+    const sendInvite = (authorization?: { header: string; value: string }) => {
+      cseq += 1
+      this.send(
+        build(
+          'INVITE',
+          target,
+          [`Contact: ${this.contact}`, 'Content-Type: application/sdp', ...(authorization ? [`${authorization.header}: ${authorization.value}`] : [])],
+          `<${target}>`,
+          sdp,
+        ),
+      )
+    }
+    const finalResponse = async (): Promise<SipResponse> => {
+      for (;;) {
+        const response = await this.nextResponse(10_000)
+        if (response.status >= 200) return response
+      }
+    }
+    // The ACK for a final response that is not a 2xx belongs to the transaction
+    // (RFC 3261 §17.1.1.3): same request-URI, same branch rules as a new request here.
+    const ackRefusal = (response: SipResponse) => {
+      this.send(build('ACK', target, [], response.headers['to'] ?? `<${target}>`, ''))
+    }
+
+    sendInvite()
+    let response = await finalResponse()
+    if (response.status === 401 || response.status === 407) {
+      const proxy = response.status === 407
+      const challenge = response.headers[proxy ? 'proxy-authenticate' : 'www-authenticate']
+      if (!challenge) throw new Error(`${response.status} without a challenge`)
+      ackRefusal(response)
+      const value = digestAuthorization(
+        parseDigestChallenge(challenge.replace(/^Digest\s+/i, '')),
+        { username: this.opts.username, password: this.opts.password },
+        'INVITE',
+        target,
+        randomBytes(8).toString('hex'),
+      )
+      sendInvite({ header: proxy ? 'Proxy-Authorization' : 'Authorization', value })
+      response = await finalResponse()
+    }
+
+    if (response.status >= 300) {
+      ackRefusal(response)
+      return { status: response.status, answerSdp: response.body }
+    }
+
+    // Answered: ACK it to the callee's Contact over the route set the edge wrote
+    // (reversed — a UAC's route set is the Record-Route in reverse order).
+    const toHeader = response.headers['to'] ?? `<${target}>`
+    const remote = /<([^>]+)>/.exec(response.headers['contact'] ?? '')?.[1] ?? target
+    const routes = [...response.recordRoutes].reverse()
+    this.send(build('ACK', remote, [], toHeader, '', routes))
+    const inviteCseq = cseq
+    return {
+      status: response.status,
+      answerSdp: response.body,
+      hangUp: async () => {
+        cseq = inviteCseq + 1
+        this.send(build('BYE', remote, [], toHeader, '', routes))
+        for (;;) {
+          const bye = await this.nextResponse(10_000)
+          if (bye.status >= 200) return bye.status
+        }
+      },
     }
   }
 

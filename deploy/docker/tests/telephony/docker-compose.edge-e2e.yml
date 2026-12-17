@@ -1,0 +1,12 @@
+# Overlay for run-register-e2e.sh: what the edge specs need from the PBX beyond
+# the shipped config. TEST ONLY.
+#
+# Paths are relative to deploy/docker/ (the first compose file's directory).
+services:
+  asterisk:
+    volumes:
+      # The answer-and-echo target (extensions.d/e2e-volunteer-echo.conf) the
+      # media-policy specs dial: the PBX ANSWERS it, so what it agreed to accept
+      # can be read off its 200 OK (kamailio-edge.e2e.ts). The shipped
+      # [volunteers-sframe] is unchanged and simply gains the extension.
+      - ./tests/telephony/extensions.d:/etc/asterisk/extensions.d:ro
