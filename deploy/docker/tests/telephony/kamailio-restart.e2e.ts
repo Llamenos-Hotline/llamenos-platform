@@ -171,6 +171,148 @@ test(`a PBX restart blanks every contact, keeps every endpoint, and ${CLIENTS} c
   }
 })
 
+/**
+ * The REAL registration window (#3147). The burst above is the instantaneous worst
+ * case; in production a client re-registers when ITS refresh timer fires, which
+ * after a restart at an arbitrary moment is a uniformly random point of its window,
+ * and a volunteer is unreachable until then. This test lives that out for the full
+ * REGISTRATION_MAX_EXPIRY_SECONDS (600 s) cap, instead of compressing it:
+ *
+ *   - N clients register asking for MORE than the cap (3600 s);
+ *   - the PBX restarts at an arbitrary phase of every client's refresh cycle, so
+ *     each client's next refresh is `phase_i` ~ U(0, window) after the restart
+ *     (refresh interval = the whole cap, the slowest refresher the cap allows);
+ *   - each client re-registers when its timer fires (retrying every 2-3 s only
+ *     if the PBX does not answer), and the PBX's contact count is sampled along
+ *     the way, so the recovery curve is the PBX's own account, not the clients';
+ *   - three control clients register AFTER the restart asking for 3600 s and never
+ *     refresh: the cap is real iff the PBX has dropped them by window + margin,
+ *     which is the wait a crashed or unreachable client costs everyone else.
+ *
+ * Opt-in (E2E_RESTART_WINDOW_SECONDS, e.g. 600): it takes the whole window.
+ */
+const WINDOW_SECONDS = Number(process.env.E2E_RESTART_WINDOW_SECONDS ?? 0)
+const CONTROL_CLIENTS = 3
+
+test(`a PBX restart with ${CLIENTS} clients refreshing across the real ${REGISTRATION_MAX_EXPIRY_SECONDS} s window: all back by their own timers, the cap drops unrefreshed contacts`, async () => {
+  test.skip(WINDOW_SECONDS === 0, 'set E2E_RESTART_WINDOW_SECONDS (600 for the real cap) to run the full-window measurement')
+  expect(WINDOW_SECONDS, 'the window under test must be the cap the registrar enforces').toBe(REGISTRATION_MAX_EXPIRY_SECONDS)
+  test.setTimeout((WINDOW_SECONDS + 240) * 1000)
+  const prefix = `edge_win_${randomBytes(3).toString('hex')}_`
+  const ids = Array.from({ length: CLIENTS }, (_, i) => `${prefix}${i}`)
+  const controls = Array.from({ length: CONTROL_CLIENTS }, (_, i) => `${prefix}ctl${i}`)
+  const secrets = new Map([...ids, ...controls].map((id) => [id, randomBytes(16).toString('hex')]))
+  const uas = new Map<string, SipUa>()
+  const connect = async (id: string, expires: number) => {
+    const ua = await SipUa.connect({
+      host: SIP_EDGE_HOST,
+      port: SIP_EDGE_TLS_PORT,
+      domain: REGISTRAR_DOMAIN,
+      username: id,
+      password: secrets.get(id) as string,
+      caPem: sipEdgeTrustAnchor(),
+      expires,
+    })
+    uas.set(id, ua)
+    return ua
+  }
+  const contactsNow = () => registeredIn(pbxCli('pjsip list contacts'), prefix)
+  try {
+    await pool([...ids, ...controls], 10, (id) => provision(id, secrets.get(id) as string))
+    await pool(ids, 20, async (id) => expect(await (await connect(id, 3600)).register(), `initial REGISTER of ${id}`).toBe(200))
+    expect(contactsNow(), 'every client is registered before the restart').toBe(CLIENTS)
+
+    const t0 = Date.now()
+    execFileSync('docker', ['restart', '-t', '5', PBX_CONTAINER], { encoding: 'utf8', stdio: 'ignore' })
+    await expect
+      .poll(async () => (await fetch(`${ARI_REST_URL}/asterisk/info`, { headers: auth() }).catch(() => ({ status: 0 }))).status, { timeout: 90_000 })
+      .toBe(200)
+    await expect.poll(() => pbxCli('pjsip list endpoints').includes(ids[0]), { timeout: 60_000 }).toBe(true)
+    expect(contactsNow(), 'the restart blanked every contact').toBe(0)
+
+    // Controls: registered now, asking far more than the cap, never refreshed.
+    const controlRegisteredAt = Date.now()
+    for (const id of controls) expect(await (await connect(id, 3600)).register(), `control REGISTER of ${id}`).toBe(200)
+    expect(contactsNow(), 'the controls hold contacts right after registering').toBe(CONTROL_CLIENTS)
+
+    const statuses = new Map<string, number>()
+    const backAt: number[] = []
+    let attempts = 0
+    const samples: { atSeconds: number; contacts: number }[] = []
+    let sampling = true
+    const sampler = (async () => {
+      while (sampling) {
+        samples.push({ atSeconds: Math.round((Date.now() - t0) / 1000), contacts: contactsNow() - (controlsHeld() ? CONTROL_CLIENTS : 0) })
+        await sleep(30_000)
+      }
+    })()
+    // The controls' contacts are in the same listing (shared prefix), so the curve
+    // subtracts them while they are held.
+    const controlsHeld = () => Date.now() - controlRegisteredAt < WINDOW_SECONDS * 1000 - 5000
+    await Promise.all(
+      ids.map(async (id) => {
+        const ua = uas.get(id) as SipUa
+        await sleep(Math.random() * WINDOW_SECONDS * 1000) // this client's refresh timer
+        while (Date.now() - t0 < (WINDOW_SECONDS + 120) * 1000) {
+          attempts += 1
+          let status: number
+          try {
+            status = await ua.register()
+          } catch {
+            status = 0
+          }
+          if (status === 200) {
+            backAt.push(Date.now() - t0)
+            return
+          }
+          statuses.set(String(status), (statuses.get(String(status)) ?? 0) + 1)
+          await sleep(2000 + Math.random() * 1000)
+        }
+      }),
+    )
+    sampling = false
+    await sampler
+
+    // The wait: by window + margin the unrefreshed controls must be gone, the
+    // refreshed clients still held (they re-registered with the same cap).
+    const controlsLeft = Math.max(0, controlRegisteredAt + (WINDOW_SECONDS + 15) * 1000 - Date.now())
+    await sleep(controlsLeft)
+    const listing = pbxCli('pjsip list contacts')
+    const controlsHeldAfterWindow = controls.filter((id) => listing.includes(id)).length
+    const clientsHeldAfterWindow = ids.filter((id) => listing.includes(id)).length
+
+    const sorted = backAt.sort((a, b) => a - b)
+    const result = {
+      mode: 'full-window',
+      clients: CLIENTS,
+      registrationWindowSeconds: WINDOW_SECONDS,
+      refreshModel: 'each client refreshes once, uniformly at random within the window after the restart; retries every 2-3 s only on no-answer',
+      reRegistered: sorted.length,
+      firstBackSeconds: sorted[0] === undefined ? null : +(sorted[0] / 1000).toFixed(1),
+      p50Seconds: sorted.length ? +(percentile(sorted, 50) / 1000).toFixed(1) : null,
+      p95Seconds: sorted.length ? +(percentile(sorted, 95) / 1000).toFixed(1) : null,
+      lastBackSeconds: sorted.length ? +((sorted.at(-1) as number) / 1000).toFixed(1) : null,
+      registerAttempts: attempts,
+      nonOkStatuses: Object.fromEntries(statuses),
+      pbxContactSamples: samples,
+      controlClients: CONTROL_CLIENTS,
+      controlsStillHeldAfterWindowPlus15s: controlsHeldAfterWindow,
+      refreshedClientsHeldAfterWindow: clientsHeldAfterWindow,
+    }
+    console.log(`RESTART-WINDOW ${JSON.stringify(result)}`)
+    if (process.env.E2E_MEASUREMENTS_FILE) writeFileSync(`${process.env.E2E_MEASUREMENTS_FILE}.window.json`, `${JSON.stringify(result, null, 2)}\n`)
+
+    expect(sorted.length, 'every client came back on its own refresh timer').toBe(CLIENTS)
+    expect(Object.keys(result.nonOkStatuses), 'no refresh was refused or went unanswered').toEqual([])
+    expect(controlsHeldAfterWindow, 'the 600 s cap dropped contacts that asked for 3600 s and never refreshed').toBe(0)
+  } finally {
+    for (const ua of uas.values()) ua.close()
+    await pool([...ids, ...controls], 10, async (id) => {
+      for (const type of ['endpoint', 'aor', 'auth']) await ari('DELETE', type, id).catch(() => {})
+    })
+  }
+})
+
 test('after a restart the PBX holds no contact: registration state did not survive on disk', async () => {
   // Own client, own restart: the burst test above re-registers everything, so the
   // state right after a restart has to be observed before anyone re-registers.
