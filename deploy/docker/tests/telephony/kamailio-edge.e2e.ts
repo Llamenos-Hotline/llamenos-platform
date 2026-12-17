@@ -556,11 +556,12 @@ const VOLUNTEER_ENDPOINT_MEDIA: Record<string, string> = {
   ice_support: 'yes',
   // E2E_MUTATE_MEDIA_ENCRYPTION=no (or sdes) provisions the endpoint WITHOUT the policy, to
   // show the refusal tests below can fail: `no` makes the PBX answer the plain RTP/AVP
-  // offer, `sdes` the SDES RTP/SAVP one. E2E_MUTATE_AVPF=no drops `use_avpf`, which
+  // offer, `sdes` the SDES RTP/SAVP one. E2E_MUTATE_AVPF=no drops only `use_avpf`, which
   // is the defect the DTLS-SRTP/SAVPF test exists for: the PBX then refuses SAVPF and answers SAVP.
   ...(process.env.E2E_MUTATE_MEDIA_ENCRYPTION ? { media_encryption: process.env.E2E_MUTATE_MEDIA_ENCRYPTION } : {}),
 }
-if (process.env.E2E_MUTATE_AVPF === 'no') delete VOLUNTEER_ENDPOINT_MEDIA.use_avpf
+// A weaker encryption policy also drops use_avpf, or the profile mismatch alone would still refuse the offer it is meant to let through.
+if (process.env.E2E_MUTATE_AVPF === 'no' || process.env.E2E_MUTATE_MEDIA_ENCRYPTION) delete VOLUNTEER_ENDPOINT_MEDIA.use_avpf
 
 const OFFER_FINGERPRINT = 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89'
 
