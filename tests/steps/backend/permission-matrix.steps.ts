@@ -377,6 +377,10 @@ When('the {string} user sends {string} to the test note reply endpoint with repl
 
 When('the {string} user sends {string} to {string} with valid invite body', async ({ request, world, workerHub }, role: string, _method: string, _path: string) => {
   const user = await roleUser(request, world, role)
+  // `role-volunteer` is the role the invite grants, and a hub's chain defines a
+  // role only once one of its members carries it — so a volunteer is a member
+  // of this hub before anyone invites into it.
+  await roleUser(request, world, 'volunteer')
 
   getSharedState(world).lastResponse = await apiPost(request, '/invites', {
     hubId: workerHub,
