@@ -156,13 +156,22 @@ class DashboardSteps : BaseSteps() {
     @Given("I am off shift")
     fun iAmOffShift() {
         // A new identity has not clocked in: the card says so, rather than the step assuming it.
-        assertEquals("Shift status", appString(R.string.shifts_off_shift), displayedText("shift-status-text"))
+        // The shifts screen and the dashboard each have their own status line.
+        val status = awaitAnyTag("clock-status-text", "shift-status-text")
+        assertEquals("Shift status", appString(R.string.shifts_off_shift), displayedText(status))
     }
 
     @Given("I am on shift")
     fun iAmOnShift() {
-        // Clock in — the shifts screen's button when it is showing, else the dashboard's.
-        clickFirstOf(listOf("clock-in-button", "dashboard-clock-button"))
+        // Clock in — the shifts screen's button when it is showing, else the dashboard's —
+        // and wait for the server's answer, so what follows runs against someone on shift.
+        val button = awaitAnyTag("clock-in-button", "dashboard-clock-button")
+        clickTag(button)
+        if (button == "clock-in-button") {
+            waitForNode("clock-out-button", timeoutMillis = 15_000)
+        } else {
+            awaitShiftStatus(appString(R.string.shifts_on_shift))
+        }
     }
 
     @Then("the dashboard clock button should say {string}")
