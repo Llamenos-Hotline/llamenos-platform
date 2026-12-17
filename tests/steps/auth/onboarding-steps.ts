@@ -331,7 +331,7 @@ Then("the invited volunteer should now be a member of the invite's hub", async (
   expect(user, `no user named ${invite.name} after redemption`).toBeTruthy()
   expect(user!.pubkey).toMatch(/^[0-9a-f]{64}$/)
   // Redemption made a PENDING member (#3133): no role in the hub yet...
-  const before = await getUserViaApi(backendRequest, user!.pubkey) as { hubRoles?: Array<{ hubId: string; roleIds: string[] }> }
+  const before = await getUserViaApi(backendRequest, user!.pubkey) as { hubRoles?: HubRoleAssignment[] }
   expect((before.hubRoles ?? []).map(hr => hr.hubId)).not.toContain(invite.hubId)
   // ...until the admin's device signs the invite's role (the admin-client job).
   await admitPendingMemberViaChain(backendRequest, invite.hubId, ADMIN_SEED, user!.pubkey)

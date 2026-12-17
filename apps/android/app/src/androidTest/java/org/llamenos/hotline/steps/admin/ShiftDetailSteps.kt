@@ -1,80 +1,75 @@
 package org.llamenos.hotline.steps.admin
 
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import org.junit.Assert.assertEquals
 import org.llamenos.hotline.steps.BaseSteps
 
 /**
- * Step definitions for shift-detail.feature.
- *
- * Covers navigation to shift detail, viewing shift info,
- * volunteer assignment toggling, and back navigation.
+ * Step definitions for the shift detail scenarios of shift-management.feature: opening a shift
+ * from the schedule, its info card, the volunteer assignment list, and going back.
  */
 class ShiftDetailSteps : BaseSteps() {
 
+    /** What the tapped card showed, which the detail screen must show too. */
+    private var tappedName: String? = null
+    private var tappedTime: String? = null
+    private var countBeforeToggle: String? = null
+
     @When("I tap a shift card")
     fun iTapAShiftCard() {
-        composeRule.waitForIdle()
-        val shiftCards = composeRule.onAllNodes(hasTestTagPrefix("shift-card-")).fetchSemanticsNodes()
-        if (shiftCards.isEmpty()) {
-            // No shifts — create one via the FAB
-            clickTag("create-shift-fab")
-            typeIntoTag("shift-name-input", "E2E Test Shift")
-            typeIntoTag("shift-start-input", "09:00")
-            typeIntoTag("shift-end-input", "17:00")
-            clickTag("confirm-shift-save")
-            // Wait for shift cards to appear
-            awaitTagPrefix("shift-card-")
-        }
-        clickFirstWithTagPrefix("shift-card-")
+        // The scenarios name no precondition for the card, so one is made on the server.
+        val id = seedShiftOnShiftsTab()
+        tappedName = textInCard("shift-name-$id")
+        tappedTime = textInCard("shift-time-$id")
+        clickTag("shift-card-$id")
     }
 
     @Then("I should see the shift detail screen")
     fun iShouldSeeTheShiftDetailScreen() {
-        assertAnyTagDisplayed(
-            "shift-detail-title",
-            "shift-detail-loading",
-            "shift-detail-not-found",
-        )
+        waitForNode("shift-info-card", timeoutMillis = 10_000)
+        assertTagDisplayed("shift-detail-back")
+        assertEquals("The detail screen's shift", tappedName, displayedText("shift-detail-name"))
     }
 
     @Then("I should see the shift info card")
     fun iShouldSeeTheShiftInfoCard() {
-        assertAnyTagDisplayed("shift-info-card", "shift-detail-not-found")
+        waitForNode("shift-info-card", timeoutMillis = 10_000)
+        assertTagDisplayed("shift-info-card")
+        assertEquals("Name on the info card", tappedName, textInCard("shift-detail-name"))
+        assertEquals("Hours on the info card", tappedTime, textInCard("shift-detail-time"))
     }
 
     @Then("I should see the volunteer assignment section")
     fun iShouldSeeTheVolunteerAssignmentSection() {
-        assertAnyTagDisplayed(
-            "shift-assigned-count",
-            "shift-detail-not-found",
-        )
+        waitForNode("shift-assigned-count", timeoutMillis = 10_000)
+        assertTagDisplayed("shift-assigned-count")
+        awaitTagPrefix("volunteer-assign-")
     }
 
     @When("I tap a volunteer assignment card")
     fun iTapAVolunteerAssignmentCard() {
-        composeRule.onAllNodes(hasTestTagPrefix("volunteer-assign-"))
-            .onFirst()
-            .performClick()
-        composeRule.waitForIdle()
+        waitForNode("shift-assigned-count", timeoutMillis = 10_000)
+        countBeforeToggle = displayedText("shift-assigned-count")
+        clickFirstWithTagPrefix("volunteer-assign-")
     }
 
     @Then("the volunteer assignment should toggle")
     fun theVolunteerAssignmentShouldToggle() {
-        // If we got here without crashing, the toggle worked
-        assertAnyTagDisplayed(
-            "shift-assigned-count",
-            "shift-detail-not-found",
-        )
+        val before = checkNotNull(countBeforeToggle) { "No assignment card was tapped" }
+        try {
+            composeRule.waitUntil(5_000) { displayedText("shift-assigned-count") != before }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("The assigned count stayed '$before' after tapping a volunteer", e)
+        }
     }
 
     @When("I tap the back button on the shift detail")
     fun iTapTheBackButtonOnTheShiftDetail() {
+        waitForNode("shift-info-card", timeoutMillis = 10_000)
         clickTag("shift-detail-back")
+        onNodeWithTag("shift-info-card").assertDoesNotExist()
     }
 }
