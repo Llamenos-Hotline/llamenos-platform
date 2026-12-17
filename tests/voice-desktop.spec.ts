@@ -13,8 +13,7 @@
  */
 import type { Page } from '@playwright/test'
 import { test, expect } from './console-guard'
-import { Timeouts, loginAsVolunteer, useScenarioHub } from './helpers'
-import { createHubViaApi, createBrowserVolunteerViaApi } from './api-helpers'
+import { Timeouts, useScenarioHub, useScenarioVolunteer } from './helpers'
 import { simulateIncomingCall, uniqueCallerNumber } from './simulation-helpers'
 
 test.setTimeout(90_000)
@@ -48,19 +47,9 @@ async function ringingCall(page: Page, request: import('@playwright/test').APIRe
 test.describe('desktop in-app voice (mock IPC)', () => {
   test('clocking in registers, and clocking out unregisters, the one in-app endpoint', async ({ page, request }) => {
     // Registration follows "clocked into at least ONE member hub" — per user,
-    // across hubs (the multi-hub axiom). Every other spec signs in as the shared
-    // admin and may leave it clocked in to its own hub while this one runs, so
-    // the absence asserted below is only this test's to assert for a user no
-    // other spec can clock in: a fresh volunteer whose only hub is this one.
-    const hubId = await createHubViaApi(request, `voice-lifecycle-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
-    const volunteer = await createBrowserVolunteerViaApi(request, { hubId })
-    await page.addInitScript((id) => {
-      (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
-    }, hubId)
-    await loginAsVolunteer(page, volunteer.seedHex)
-    await expect
-      .poll(() => page.evaluate(() => window.__TEST_GET_ACTIVE_HUB?.() ?? null), { timeout: Timeouts.AUTH })
-      .toBe(hubId)
+    // across hubs (the multi-hub axiom), so the absence asserted below is only this
+    // test's to assert for a user no other spec can clock in.
+    await useScenarioVolunteer(page, request, 'voice-lifecycle')
     await clockInAndRegister(page)
     await page.getByTestId('clock-toggle-btn').click()
     // Unregistered is silent (nothing to say off shift): the badge goes away.
