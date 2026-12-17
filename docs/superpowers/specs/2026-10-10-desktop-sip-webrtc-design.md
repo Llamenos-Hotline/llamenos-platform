@@ -310,6 +310,22 @@ path") [V]. The disagreement is apparent, not real, and this spec resolves it:
   answer with a fingerprint (`apps/desktop/voice/src/offer.rs`). The server states `dtls-srtp` per credential and
   the client applies it with encryption mandatory; an unencrypted media path is
   never negotiated as a fallback.
+  *Amended by #3147 (V-A):* the endpoint is also `use_avpf: yes`
+  (`VOLUNTEER_MEDIA_POLICY`, `registrar.ts`), so the one media profile the PBX
+  accepts, and offers, is `UDP/TLS/RTP/SAVPF`. Measured on the live PBX: plain
+  `RTP/AVP` and an SDES `RTP/SAVP` offer are `488` with no channel, a DTLS offer
+  in the non-feedback `UDP/TLS/RTP/SAVP` profile is `488` too, and only
+  `UDP/TLS/RTP/SAVPF` is answered (in the same profile, with the PBX's fingerprint
+  and no `a=crypto`). Without `use_avpf` the profile is exactly the reverse
+  (SAVP answered, SAVPF `488`). `use_avpf` is the only Asterisk switch that
+  does this: `media_use_received_transport` makes the PBX answer an offer in any
+  profile, `RTP/AVP` and SDES included, so it is not an option. A client must
+  therefore **offer** SAVPF: the desktop client does (`linphone_core_set_avpf_mode`
+  in `apps/desktop/voice/src/core.rs`; its real-client echo call was `488`
+  with `use_avpf` and the client unchanged). Android and iOS set no AVPF mode and
+  need the same one line (`core.avpfMode = AVPFMode.Enabled` / `core.avpfMode = .Enabled`)
+  before this reaches a deployment (iOS also still sets SDES, `.SRTP`, which this
+  PBX refuses regardless, #1173).
 - **SFrame is reserved for the paths where both ends are ours** — the future
   app-to-app call (volunteer↔volunteer, volunteer↔admin), where no GSM endpoint
   forces decryption. The `[volunteers-sframe]` context, the bridge's mode marker
