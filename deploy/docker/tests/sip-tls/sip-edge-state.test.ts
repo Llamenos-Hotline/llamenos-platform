@@ -211,3 +211,38 @@ describe('coturn keeps the log verbosity that holds no client address', () => {
     expect('--fingerprint --use-auth-secret --log-file=stdout').not.toMatch(FORBIDDEN)
   })
 })
+
+describe('the edge survives concurrent TLS handshakes (#3147)', () => {
+  // Kamailio 5.7's tls module shares OpenSSL 3's thread-local state between its
+  // workers: a burst of handshakes (every client re-registering after a PBX restart,
+  // measured in kamailio-restart.e2e.ts) frees one block twice, a worker dies on
+  // signal 6 or 11, Kamailio stops the others, and the container stays up serving
+  // nothing — `restart: unless-stopped` never fires. Fixed in 5.8, behind
+  // `tls_threads_mode`, which defaults to off.
+  const IMAGES = [
+    path.join(DOCKER, 'docker-compose.yml'),
+    path.join(DOCKER, 'docker-compose.dev.yml'),
+    path.join(ANSIBLE, 'roles/kamailio/defaults/main.yml'),
+  ]
+
+  it.each(IMAGES)('%s pins a Kamailio of 5.8 or later, by digest', (file) => {
+    const refs = [...read(file).matchAll(/^\s*(?:image|kamailio_image):\s*(ghcr\.io\/kamailio\/kamailio:\S+)/gm)].map((m) => m[1])
+    expect(refs.length, 'found no Kamailio image').toBeGreaterThan(0)
+    for (const ref of refs) {
+      const [, major, minor] = /:(\d+)\.(\d+)\.\d+-/.exec(ref) ?? []
+      expect(Number(major) > 5 || (Number(major) === 5 && Number(minor) >= 8), `${ref} predates the OpenSSL 3 fix`).toBe(true)
+      expect(ref, 'pinned by digest').toMatch(/@sha256:[0-9a-f]{64}/)
+    }
+  })
+
+  it('the three pins are one image', () => {
+    const refs = new Set(
+      IMAGES.flatMap((file) => [...read(file).matchAll(/ghcr\.io\/kamailio\/kamailio:\S+@sha256:[0-9a-f]{64}/g)].map((m) => m[0])),
+    )
+    expect([...refs]).toHaveLength(1)
+  })
+
+  it.each(['docker', 'ansible'] as const)('the %s config clears OpenSSL\'s per-thread state in every worker', (shape) => {
+    expect(KAMAILIO[shape]).toMatch(/^tls_threads_mode\s*=\s*2\s*$/m)
+  })
+})

@@ -5,8 +5,10 @@ services:
     # NOTE: "kamailio/kamailio" does not exist on Docker Hub and ":5.7" was
     # never a published tag anywhere (see #722). The default
     # (defaults/main.yml) is the official ghcr.io/kamailio/kamailio
-    # 5.7.1-bookworm image, pinned by digest like every image on this path
-    # (#2149). Keep that digest in step with deploy/docker/docker-compose.yml.
+    # 5.8.8-bookworm image (not 5.7.x: its tls module corrupts shared memory under
+    # concurrent TLS handshakes on OpenSSL 3, see deploy/docker/docker-compose.yml),
+    # pinned by digest like every image on this path (#2149). Keep that digest in
+    # step with deploy/docker/docker-compose.yml.
     image: {{ kamailio_image }}
     restart: unless-stopped
     # The image's own command, with its output filtered (#1173). Kamailio writes

@@ -27,7 +27,7 @@ images=(
   "rustfs/rustfs:latest"
   "fedirz/faster-whisper-server:0.4.1"
   "andrius/asterisk:latest"
-  "kamailio/kamailio:5.7"
+  "kamailio/kamailio:5.8"
   "coturn/coturn:4"
   "glitchtip/glitchtip:v4.1"
   "redis:7-alpine"
@@ -40,7 +40,7 @@ images=(
   # Ansible + Helm paths (#2149)
   "fedirz/faster-whisper-server:0.4.0-cpu"
   "andrius/asterisk:22.10.1_debian-trixie"
-  "ghcr.io/kamailio/kamailio:5.7.1-bookworm"
+  "ghcr.io/kamailio/kamailio:5.8.8-bookworm"
   "grafana/grafana-oss:11.5.2"
   "grafana/loki:3.4.2"
   "grafana/promtail:3.4.2"

@@ -8,7 +8,7 @@
 kamailio_enabled: false
 
 # Docker image
-kamailio_image: ghcr.io/kamailio/kamailio:5.7.1-bookworm@sha256:a5c0564fe4bf12315ec3aed97303bc63207c0cec0c5b1150ea6500f4747163e9
+kamailio_image: ghcr.io/kamailio/kamailio:5.8.8-bookworm@sha256:c34cad7d31b72a715d5cc37c7fd63fde5b555a41bcae4a362b2ce6d902c0395b
 
 # Service configuration
 kamailio_service_name: llamenos-kamailio
