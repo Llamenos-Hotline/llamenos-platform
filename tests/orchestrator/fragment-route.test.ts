@@ -88,7 +88,8 @@ function judged(base: Files, head: Files, remove: string[] = []): { dir: string;
   return { dir, baseSha, headSha }
 }
 
-const INFRA = '.claude/agents/fragments/infra-supervisor.md'
+const INFRA = '.claude/agents/fragments/infra-supervisor.md.source'
+const INFRA_LEGACY = '.claude/agents/fragments/infra-supervisor.md'
 const INFRA_RENDERED = '.claude/agents/infra-supervisor.md'
 const SITE_BULLET = '- `site/` — Marketing site (Cloudflare Pages)\n'
 const PROBE_BULLET = '- `tools/fleet-probe/` — a path added by the scope-delta test\n'
@@ -110,7 +111,12 @@ function sourceMigration(base: Files): { base: Files; head: Files; remove: strin
   const remove: string[] = []
   for (const lane of SUPERVISORS) {
     const legacy = `.claude/agents/fragments/${lane}-supervisor.md`
-    head[`${legacy}.source`] = migrationBase[legacy] as string
+    const source = `${legacy}.source`
+    const content = migrationBase[source]
+    expect(content).toBeDefined()
+    migrationBase[legacy] = content as string
+    delete migrationBase[source]
+    head[source] = content as string
     remove.push(legacy)
   }
   return { base: migrationBase, head, remove }
@@ -205,22 +211,22 @@ describe('the fragment route (#3537)', () => {
 
     it('a rename whose .source counterpart already existed at the base', async () => {
       const migration = sourceMigration(base)
-      migration.base[`${INFRA}.source`] = 'pre-existing source content\n'
-      migration.head[`${INFRA}.source`] = migration.base[INFRA] as string
+      migration.base[INFRA] = 'pre-existing source content\n'
+      migration.head[INFRA] = migration.base[INFRA_LEGACY] as string
       const verdict = await run('unit9-3772', judged(migration.base, migration.head, migration.remove))
       expect(verdict.ok, verdict.summary).toBe(false)
-      expect(verdict.summary).toContain(`refuses a deletion (${INFRA}`)
+      expect(verdict.summary).toContain(`refuses a deletion (${INFRA_LEGACY}`)
       expect(verdict.summary).not.toContain('refusal lifted')
     })
 
     it('a rename whose .source content differs from the legacy source', async () => {
       const migration = sourceMigration(base)
-      migration.head[`${INFRA}.source`] = `${migration.base[INFRA] as string}\nA prose-only change smuggled into a rename.\n`
+      migration.head[INFRA] = `${migration.base[INFRA_LEGACY] as string}\nA prose-only change smuggled into a rename.\n`
       const rendered = render({ ...migration.base, ...migration.head })
       migration.head[INFRA_RENDERED] = rendered[INFRA_RENDERED] as string
       const verdict = await run('unit9-3772', judged(migration.base, migration.head, migration.remove))
       expect(verdict.ok, verdict.summary).toBe(false)
-      expect(verdict.summary).toContain(`refuses a deletion (${INFRA}`)
+      expect(verdict.summary).toContain(`refuses a deletion (${INFRA_LEGACY}`)
       expect(verdict.summary).not.toContain('refusal lifted')
     })
 
@@ -256,7 +262,7 @@ describe('the fragment route (#3537)', () => {
     })
 
     it('a lane-less PR deleting a fragment', async () => {
-      const verdict = await run('unit9-3537', judged(base, {}, ['.claude/agents/fragments/mac-supervisor.md']))
+      const verdict = await run('unit9-3537', judged(base, {}, ['.claude/agents/fragments/mac-supervisor.md.source']))
       expect(verdict.ok, verdict.summary).toBe(false)
       expect(verdict.summary).toContain('refuses a deletion')
     })
@@ -267,7 +273,7 @@ describe('the fragment route (#3537)', () => {
     ])('a lane branch touching a fragment — %s (%s)', async (_who, branch) => {
       const verdict = await run(branch, judged(base, changed(base, edited)))
       expect(verdict.ok, verdict.summary).toBe(false)
-      expect(verdict.summary).toMatch(/only their owning lane's own PR may write .*fragments\/infra-supervisor\.md/)
+      expect(verdict.summary).toMatch(/only their owning lane's own PR may write .*fragments\/infra-supervisor\.md\.source/)
       expect(verdict.summary).not.toContain('refusal lifted')
     })
 
@@ -280,7 +286,7 @@ describe('the fragment route (#3537)', () => {
       const claiming: Lane = { ...infra, scope: { owned: ['.claude/'], notOwned: [] } }
       const report = await verifyMechanical({ worktree: r.dir, base: r.baseSha, branch: r.headSha, lane: claiming, skipTests: true })
       expect(report.passed).toBe(false)
-      expect(report.reasons.join('\n')).toMatch(/only their owning lane's own PR may write .*fragments\/infra-supervisor\.md/)
+      expect(report.reasons.join('\n')).toMatch(/only their owning lane's own PR may write .*fragments\/infra-supervisor\.md\.source/)
       expect(report.fragmentRoute).toBeUndefined()
     })
 
@@ -293,10 +299,10 @@ describe('the fragment route (#3537)', () => {
     })
 
     it('a lane-less PR whose head fragment grants a fragment path, even rendered byte-identically', async () => {
-      const bad = render({ ...base, [INFRA]: (base[INFRA] as string).replace(SITE_BULLET, '- `.claude/agents/fragments/infra-supervisor.md` — my own scope\n') })
+      const bad = render({ ...base, [INFRA]: (base[INFRA] as string).replace(SITE_BULLET, '- `.claude/agents/fragments/infra-supervisor.md.source` — my own scope\n') })
       const verdict = await run('unit9-3537', judged(base, changed(base, bad)))
       expect(verdict.ok, verdict.summary).toBe(false)
-      expect(verdict.summary).toContain('which grants the fragment `.claude/agents/fragments/infra-supervisor.md`')
+      expect(verdict.summary).toContain('which grants the fragment `.claude/agents/fragments/infra-supervisor.md.source`')
     })
   })
 
@@ -339,7 +345,10 @@ describe('the loader refuses a fragment that grants what no lane may own (#3537)
   const fragment = (owned: string[], notOwned: string[] = []): string =>
     `# x\n\n**Owned paths:**\n${owned.map((p) => `- \`${p}\``).join('\n')}\n\n**Does NOT own:** ${notOwned.map((p) => `\`${p}\``).join(', ')}\n`
   const violations = (owned: string[], notOwned: string[] = []) =>
-    laneScopeViolations([{ file: '.claude/agents/fragments/infra-supervisor.md', markdown: fragment(owned, notOwned) }], NEVER_WRITE_PATHS)
+    laneScopeViolations([
+      { file: '.claude/agents/fragments/infra-supervisor.md.source', markdown: fragment(owned, notOwned) },
+      { file: '.claude/agents/fragments/_worker-rules.md', markdown: '# shared\n' },
+    ], NEVER_WRITE_PATHS)
 
   it.each([
     '.env', '/.env', 'apps/worker/.env.production', 'deploy/ansible/vars-production.yml', 'certs/*.pem', 'apps/android/keystore.properties',
@@ -348,14 +357,14 @@ describe('the loader refuses a fragment that grants what no lane may own (#3537)
   })
 
   it.each([
-    '.claude/agents/fragments/', '.claude/agents/fragments/infra-supervisor.md', '.claude/', '/.claude/agents/', '*.md',
+    '.claude/agents/fragments/', '.claude/agents/fragments/infra-supervisor.md.source', '.claude/', '/.claude/agents/', '*.md',
   ])('a fragment path: %s', (p) => {
     expect(violations(['apps/ios/', p]).join('\n')).toContain(`owns \`${p}\`, which grants the fragment`)
   })
 
   it('a fragment that is not written yet is covered too', () => {
     // Matches no fragment that exists, only one that could be added.
-    expect(violations(['.claude/agents/fragments/n*']).join('\n')).toContain('which grants the fragment `.claude/agents/fragments/new-supervisor.md`')
+    expect(violations(['.claude/agents/fragments/n*']).join('\n')).toContain('which grants the fragment `.claude/agents/fragments/new-supervisor.md.source`')
   })
 
   it('an entry its own "Does NOT own" carves out at equal length is not a grant — a tie goes to not-owned', () => {
@@ -373,7 +382,7 @@ describe('the loader refuses a fragment that grants what no lane may own (#3537)
 
   it('the real fragments pass', async () => {
     const dir = join(process.cwd(), '.claude/agents/fragments')
-    const sources: FragmentSource[] = readdirSync(dir).filter((f) => f.endsWith('.md'))
+    const sources: FragmentSource[] = readdirSync(dir).filter((f) => f.endsWith('.md') || f.endsWith('.md.source'))
       .map((f) => ({ file: `.claude/agents/fragments/${f}`, markdown: readFileSync(join(dir, f), 'utf8') }))
     expect(sources.length).toBeGreaterThan(5)
     expect(laneScopeViolations(sources, NEVER_WRITE_PATHS)).toEqual([])
@@ -382,14 +391,14 @@ describe('the loader refuses a fragment that grants what no lane may own (#3537)
   it.each([
     ['a never-write path', '- `deploy/ansible/inventory-production.yml` — hosts\n', /never-write path/],
     // Longer than infra's own "Does NOT own" `.claude/agents/fragments/`, so it wins the longest match.
-    ['a fragment path', '- `.claude/agents/fragments/infra-supervisor.md` — my own scope\n', /grants the fragment/],
+    ['a fragment path', '- `.claude/agents/fragments/infra-supervisor.md.source` — my own scope\n', /grants the fragment/],
   ])('loadLanes throws on a fragment granting %s — fail closed, never run with it', async (_what, bullet, message) => {
     const root = mkdtempSync(join(tmpdir(), 'llamenos-loader-'))
     repos.push(root)
     const src = join(process.cwd(), '.claude/agents/fragments')
     for (const f of readdirSync(src)) {
       let text = readFileSync(join(src, f), 'utf8')
-      if (f === 'infra-supervisor.md') text = text.replace(SITE_BULLET, bullet)
+      if (f === 'infra-supervisor.md.source') text = text.replace(SITE_BULLET, bullet)
       put(root, { [`.claude/agents/fragments/${f}`]: text })
     }
     await expect(loadLanes(root, join(root, 'no-lanes.json'))).rejects.toThrow(message)

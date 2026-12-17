@@ -3,7 +3,7 @@
 `.claude/agents/build-agents.sh` composes every generated
 `.claude/agents/<lane>-supervisor.md` from three in-repo inputs:
 
-1. the lane fragment — `.claude/agents/fragments/<lane>-supervisor.md`
+1. the lane fragment — `.claude/agents/fragments/<lane>-supervisor.md.source`
 2. the shared worker rules — `.claude/agents/fragments/_worker-rules.md`
 3. the four files in this directory:
    - `SKILL.md` — core dispatch protocol (its leading YAML frontmatter is stripped)

@@ -154,7 +154,7 @@ describe('the scope-declaring fragments are refused to every lane (#2935, #3056)
   const fragments = (): string[] => tracked.filter((f) => f.startsWith('.claude/agents/fragments/'))
 
   it('the fragments are tracked (so the assertions below are about real files)', () => {
-    expect(fragments()).toContain('.claude/agents/fragments/infra-supervisor.md')
+    expect(fragments()).toContain('.claude/agents/fragments/infra-supervisor.md.source')
     expect(fragments()).toContain('.claude/agents/fragments/_worker-rules.md')
   })
 
