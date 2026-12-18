@@ -4453,11 +4453,11 @@
   "notification": {
     "incomingCall": "Petinaq Oyonik",
     "callBody": "A caller needs assistance",
-    "newActivity": "You have new activity.",
-    "newMessage": "You have a new message.",
-    "newVoicemail": "You have a new voicemail.",
-    "shiftReminder": "Your shift is starting soon.",
-    "newAssignment": "You have a new assignment."
+    "newActivity": "K'o jun k'ak' b'antajik chawe.",
+    "newMessage": "K'o jun k'ak' tzijob'al chawe.",
+    "newVoicemail": "K'o jun k'ak' ruch'ab'al taqonem chawe.",
+    "shiftReminder": "Ri a samaj xtitikir pa jub'a'.",
+    "newAssignment": "K'o jun k'ak' samaj ya'on chawe."
   },
   "accountSidLabel": "Account SID",
   "eventType": {

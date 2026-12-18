@@ -4501,11 +4501,11 @@
   "notification": {
     "incomingCall": "ገቢ ጥሪ",
     "callBody": "A caller needs assistance",
-    "newActivity": "You have new activity.",
-    "newMessage": "You have a new message.",
-    "newVoicemail": "You have a new voicemail.",
-    "shiftReminder": "Your shift is starting soon.",
-    "newAssignment": "You have a new assignment."
+    "newActivity": "አዲስ እንቅስቃሴ አለዎት።",
+    "newMessage": "አዲስ መልዕክት አለዎት።",
+    "newVoicemail": "አዲስ የድምጽ መልዕክት አለዎት።",
+    "shiftReminder": "ፈረቃዎ በቅርቡ ይጀምራል።",
+    "newAssignment": "አዲስ ምደባ አለዎት።"
   },
   "yes": "አዎ",
   "delete": "ሰርዝ",

@@ -4599,11 +4599,11 @@
   "notification": {
     "incomingCall": "Wicitaan Soo socda",
     "callBody": "A caller needs assistance",
-    "newActivity": "You have new activity.",
-    "newMessage": "You have a new message.",
-    "newVoicemail": "You have a new voicemail.",
-    "shiftReminder": "Your shift is starting soon.",
-    "newAssignment": "You have a new assignment."
+    "newActivity": "Waxaad haysaa dhaqdhaqaaq cusub.",
+    "newMessage": "Waxaad heshay fariin cusub.",
+    "newVoicemail": "Waxaad heshay fariin codeed cusub.",
+    "shiftReminder": "Wareegaaga wuxuu bilaaban doonaa dhawaan.",
+    "newAssignment": "Waxaad heshay shaqo cusub oo laguu qoondeeyay."
   },
   "accountNameLabel": "Account Name",
   "actionCopy": "Copy",

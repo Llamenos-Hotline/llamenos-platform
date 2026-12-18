@@ -4579,11 +4579,11 @@
   "notification": {
     "incomingCall": "Banga Hatinî",
     "callBody": "A caller needs assistance",
-    "newActivity": "You have new activity.",
-    "newMessage": "You have a new message.",
-    "newVoicemail": "You have a new voicemail.",
-    "shiftReminder": "Your shift is starting soon.",
-    "newAssignment": "You have a new assignment."
+    "newActivity": "Çalakiyeke te ya nû heye.",
+    "newMessage": "Peyamek te ya nû heye.",
+    "newVoicemail": "Peyamek dengî ya nû ji te re heye.",
+    "shiftReminder": "Şifta te di demeke nêzîk de dest pê dike.",
+    "newAssignment": "Peywirek te ya nû heye."
   },
   "methodSms": "SMS",
   "assignment": {

@@ -4561,11 +4561,11 @@
   "notification": {
     "incomingCall": "Llamada Kíkii",
     "callBody": "A caller needs assistance",
-    "newActivity": "You have new activity.",
-    "newMessage": "You have a new message.",
-    "newVoicemail": "You have a new voicemail.",
-    "shiftReminder": "Your shift is starting soon.",
-    "newAssignment": "You have a new assignment."
+    "newActivity": "Tienes actividad nueva.",
+    "newMessage": "Tienes un mensaje nuevo.",
+    "newVoicemail": "Tienes un mensaje de voz nuevo.",
+    "shiftReminder": "Tu turno comienza pronto.",
+    "newAssignment": "Tienes una nueva asignación."
   },
   "telephonyCrm": {
     "skipLinking": "Sandákua",
