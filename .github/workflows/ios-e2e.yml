@@ -132,11 +132,10 @@ jobs:
     permissions:
       contents: read
     # 45 minutes for the build itself (measured max 10.0 over 71 green Mac
-    # builds), PLUS the disk guard's 36-minute step cap below. The guard's
-    # wait must not come out of the build's own budget: a wait that ends in a
-    # pass at minute 35 would otherwise leave the build 10 minutes, and turn
-    # an honest fast refusal into a timeout cancellation.
-    timeout-minutes: 81
+    # builds), PLUS the disk guard's 36-minute step cap below and the serialized
+    # install's 40-minute ceiling: 45 + 36 + 40 = 121. Neither wait may come out
+    # of the build's own budget and turn an honest fast refusal into a timeout.
+    timeout-minutes: 121
 
     steps:
       # MANDATORY, and must stay the literal first step: this job now runs on
@@ -235,8 +234,9 @@ jobs:
       # queue's 240-minute check_response_timeout: a merge-group run's iOS
       # leg finishes at p90 72 min, so a full wait leaves it under ~110.
       #
-      # The job's timeout-minutes is 45 + this step's cap, so the build that
-      # follows a full wait still has its whole 45. Change them together.
+      # The job's timeout-minutes is 45 + this step's cap + the install's 37,
+      # so a full disk wait and install still leave the build its whole 45.
+      # Change them together; scripts/ci/mac-job-budgets.test.ts pins all four.
       # THE GUARD ITSELF MUST NOT BE ABLE TO HANG (2026-10-21).
       #
       # Six consecutive `build (mac)` jobs across three merge groups failed at
@@ -434,6 +434,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       # TMPDIR is still pinned on the bun/node steps: it is what node and
       # bun's own JS `os.tmpdir()` use, and keeping those files under
@@ -470,9 +473,19 @@ jobs:
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
+      # The cold cache has 926 entries and resumes between attempts. One Mac had
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
@@ -775,7 +788,10 @@ jobs:
       # shards concluded (#2618). Without it that read fails, the step sees no
       # sibling evidence, and every failure stands exactly as before.
       actions: read
-    timeout-minutes: 65
+    # The original 65 minutes covered the 50-minute test step and 15 minutes of
+    # setup, warm-up, reporting and cleanup. The serialized install adds its full
+    # 40-minute wait-plus-attempts ceiling: 65 + 40 = 105.
+    timeout-minutes: 105
 
     strategy:
       fail-fast: false
@@ -949,6 +965,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       # TMPDIR pinned on every bun/node step for node's and bun's JS temp
       # files — see `build` for why it is not what `bun install` uses. HOME is
@@ -963,9 +982,19 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
+      # The cold cache has 926 entries and resumes between attempts. One Mac had
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
@@ -1240,11 +1269,12 @@ jobs:
             >"$RUNNER_TEMP/app-shard-${{ matrix.shard }}.log" 2>&1 &
           echo "APP_LOG_PID=$!" >> "$GITHUB_ENV"
 
-      # Inside the job's 65: leaves room for setup (5-7 min) and the always()
-      # report/upload steps. Shards are balanced by measured time (ui-tests.py
-      # shard) at ~37 min per-PR; the nightly adds the quarantined tests. At 45 the
-      # heaviest count-balanced shard timed out after its last test had passed
-      # (43.2 min of test time, run 36368999711).
+      # The job's 105-minute cap includes this 50, the 40-minute serialized
+      # install ceiling, and the original 15-minute setup/report/cleanup reserve
+      # (which also contains the warm-up's 10-minute cap). Shards are balanced by
+      # measured time (ui-tests.py shard) at ~37 min per-PR; the nightly adds the
+      # quarantined tests. At 45 the heaviest count-balanced shard timed out after
+      # its last test had passed (43.2 min of test time, run 36368999711).
       - name: Run XCUITests (shard ${{ matrix.shard }})
         timeout-minutes: 50
         env:
@@ -1666,7 +1696,7 @@ jobs:
 
       # Sweep by AGE, never by name alone: other PRs' shards run on this same
       # host concurrently and their devices are also called ios-e2e-*.
-      # Deleting those would kill a live run. A shard's job cap is 65 min, so
+      # Deleting those would kill a live run. A shard's job cap is 102 min, so
       # anything untouched for 6h provably belongs to no running job.
       - name: Sweep simulators orphaned by earlier runs
         if: always()
