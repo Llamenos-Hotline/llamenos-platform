@@ -14,6 +14,13 @@ run  = "python3 deploy/ansible/scripts/check-x.py"      # required; bash, cwd = 
 why  = "The incident this guard prevents."              # optional
 ```
 
+An optional `scope = "deploy-config"` says the guard reads **only** the Ansible and
+Docker deploy trees (`deploy/ansible/`, `deploy/docker/`) and the CI definition. ci.yml
+leaves such a guard out when the changed-file detector says none of those changed
+(`--exclude-scope deploy-config`, #3800), so a backend-only change does not pay for it.
+Leave `scope` off when in doubt, or when the guard reads anything else: the worker
+(`required-env`, `consumed-env`), `docs/`, `.github/`. An unscoped guard always runs.
+
 Name the file for the guard, not a number. Use `'''…'''` for multi-line `run`
 bodies. Each guard gets its own log group and an `::error` annotation naming it,
 and all guards run even after one fails. Scripts that need extra tooling beyond

@@ -200,6 +200,16 @@ jobs:
       app: ${{ steps.filter.outputs.app }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
       ansible: ${{ steps.filter.outputs.ansible }}
+      # STEP-level path flags (#3800): they never start a job, they let a job that
+      # runs for a wider reason skip the one step whose inputs did not change. The
+      # inputs of each are in detect-changed-platforms.sh. Read them as
+      # `!= 'false'`, never `== 'true'`: an output that is missing or empty (a
+      # rename that reached one file and not the other) must run the step.
+      # tests/orchestrator/ci-tooling-inputs.test.ts holds every consumer to that.
+      deploy_config: ${{ steps.filter.outputs.deploy_config }}
+      crypto_crate: ${{ steps.filter.outputs.crypto_crate }}
+      migration_tooling: ${{ steps.filter.outputs.migration_tooling }}
+      ci_tooling: ${{ steps.filter.outputs.ci_tooling }}
       android: ${{ steps.filter.outputs.android }}
       ios: ${{ steps.filter.outputs.ios }}
       ios_tier: ${{ steps.filter.outputs.ios_tier }}
@@ -678,8 +688,27 @@ jobs:
         with:
           workspaces: packages/crypto
 
+      # The job also runs when only a client or mobile source changed, so that
+      # tests/envelope_aad_cross_platform.rs can fail on a label table that drifted
+      # from the registry (#1941). That diff leaves the crate's own sources, and
+      # the vectors and fixtures its tests read, as they were on the commit that
+      # already passed here, so only the cross-platform test can have changed its
+      # verdict (#3800). Any change to the crate or to a file the crate reads
+      # (detect-changed-platforms.sh CRYPTO_CRATE_RE) runs everything, and so does
+      # a `crypto_crate` output that is missing: the narrowing needs the detector
+      # to have said `false`. `--test` names a target that must exist, so a
+      # renamed test fails this step instead of running nothing.
       - name: Run tests
-        run: cargo test --manifest-path packages/crypto/Cargo.toml --features mobile
+        env:
+          CRYPTO_CRATE: ${{ needs.changes.outputs.crypto_crate }}
+        run: |
+          set -euo pipefail
+          if [ "$CRYPTO_CRATE" = "false" ]; then
+            echo "The crate and the files it reads are unchanged: running the cross-platform envelope test only."
+            cargo test --manifest-path packages/crypto/Cargo.toml --features mobile --test envelope_aad_cross_platform
+          else
+            cargo test --manifest-path packages/crypto/Cargo.toml --features mobile
+          fi
 
       # `--all-targets` is deliberate (#1686): without it clippy lints only the
       # library and never looks at the crate's test code — where #1484, #1658
@@ -2050,12 +2079,25 @@ jobs:
       # moved file or a typo in the script's path list would land here as a
       # green job that measured nothing. Comparing bun's own "Ran N tests
       # across M files" against the path list is what makes that a failure.
+      #
+      # The CI-tooling tier (scripts/ci/*.test.ts, ~130 s) reads only the workflows,
+      # scripts and manifests CI_TOOLING_RE names, so a diff that touches none of them
+      # runs the rest of the tier (#3800). Only a detector answer of `false` narrows it:
+      # a missing or empty output runs everything. The summary check below holds
+      # whichever tier ran to the same "collected something" standard.
       - name: Run repo-level bun tests
+        env:
+          CI_TOOLING: ${{ needs.changes.outputs.ci_tooling }}
         run: |
           set -o pipefail
           rc=0
           mkdir -p test-results
-          bun run test:repo 2>&1 | tee test-results/repo-tests.log || rc=$?
+          tier=all
+          if [ "$CI_TOOLING" = "false" ]; then
+            tier=rest
+            echo "No CI-tooling test input changed: skipping the scripts/ci tier."
+          fi
+          bun scripts/test-repo.ts --tier="$tier" 2>&1 | tee test-results/repo-tests.log || rc=$?
 
           summary=$(grep -oE 'Ran [0-9]+ tests across [0-9]+ files' test-results/repo-tests.log | tail -1 || true)
           if [ -z "$summary" ]; then
@@ -2331,11 +2373,23 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Ansible and ansible-lint
+      # Ansible itself is needed whenever this job runs: the required-env guard
+      # renders the worker's .env through the real templates with ansible-playbook,
+      # and that guard reads apps/worker/lib/config.ts, which is why a backend change
+      # starts this job at all. ansible-lint and the guards that read only the deploy
+      # trees are behind `deploy_config` (#3800; see "Run ansible-lint").
+      - name: Install Ansible
         run: |
-          pip install --user ansible==14.1.0 ansible-lint==26.6.0
+          pip install --user ansible==14.1.0
           # pip installs console scripts into ~/.local/bin, which is not on PATH.
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Same pins as before, resolved together, so ansible-lint runs against the
+      # ansible-core the playbooks are checked with. Skipped only when the detector
+      # says the Ansible and Docker deploy trees and CI tooling are unchanged.
+      - name: Install ansible-lint
+        if: needs.changes.outputs.deploy_config != 'false'
+        run: pip install --user ansible==14.1.0 ansible-lint==26.6.0
 
       # `min` is the profile ansible-lint itself defines as "prevents fatal
       # errors" (syntax/parser/load failures) — the appropriate bar for this
@@ -2352,6 +2406,7 @@ jobs:
       # on it. This step has been a false green. Do not reintroduce the
       # trailing dot (#1125).
       - name: Run ansible-lint
+        if: needs.changes.outputs.deploy_config != 'false'
         run: cd deploy/ansible && ansible-lint --profile min
 
       # Every playbook, discovered by glob — not a hand-maintained list.
@@ -2401,8 +2456,22 @@ jobs:
       # `::error title=...::` annotation naming it, and every guard runs even
       # after one fails, so a single push shows all of them. The `why` in each
       # file carries the incident the guard exists for.
+      #
+      # A guard that declares `scope = "deploy-config"` (Caddy adapt, ~190 s, and the
+      # ACME contact check, ~46 s: they read only the Ansible and Docker deploy
+      # trees) is left out only when the detector said the deploy-config flag is
+      # `false` (#3800). Anything else, including an empty or missing output, runs
+      # every guard.
       - name: Run ansible guards (deploy/ansible/ci-guards/)
-        run: python3 deploy/ansible/scripts/run-ci-guards.py
+        env:
+          DEPLOY_CONFIG: ${{ needs.changes.outputs.deploy_config }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$DEPLOY_CONFIG" = "false" ]; then
+            args+=(--exclude-scope deploy-config)
+          fi
+          python3 deploy/ansible/scripts/run-ci-guards.py "${args[@]}"
 
       # The justfile is every operator entry point — `just backup`,
       # `just restore`, `just deploy`. It sat un-parseable on main with
@@ -4097,7 +4166,12 @@ jobs:
         id: order
         run: scripts/ci-run-gate.sh migration-order -- bun run migration:order --ci --base "$MIGRATION_BASE"
 
+      # The tests build scratch repos and read only what the inputs below name
+      # (MIGRATION_TOOLING_RE): a change to the schema, migrations or these scripts
+      # runs them; a backend change elsewhere cannot change their verdict (#3800).
+      # The four gates above still judge THIS change's migrations either way.
       - name: Test the migration gates
+        if: needs.changes.outputs.migration_tooling != 'false'
         run: >-
           bun test scripts/check-migration-safety.test.ts scripts/check-migration-claims.test.ts
           scripts/check-migration-order.test.ts scripts/db-generate.test.ts scripts/lib/migration-graph.test.ts

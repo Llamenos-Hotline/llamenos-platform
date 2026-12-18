@@ -227,6 +227,51 @@ BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/in
 # toward a silent skip while an extra one costs ~3.5 min on a hosted runner.
 CRYPTO_RE='^(packages/crypto/|apps/android/|apps/ios/|src/client/)'
 ANSIBLE_RE='^deploy/ansible/'
+# ── Path flags that narrow a STEP inside a job that runs for a wider reason (#3800) ──
+# Each one names the files a particular step actually reads, so the step can be
+# skipped when none of them changed. They are narrower than the platform flags
+# above and are never a reason for a job to start: a job's own `if:` still says
+# that. ci.yml and this script are inputs to every one of them — the step's
+# definition lives in the first and the classification in the second, and a gate
+# whose own definition changed has to run (the SITE_RE reasoning). They are
+# matched against the file NAME, with no ci.yml content class: several of the
+# tests below read ci.yml's raw text, so a comment-only edit is still an edit.
+#
+# Consumers must read these as `!= 'false'`, never `== 'true'`: an output that is
+# missing or empty (a flag renamed here and not in ci.yml) must run the step. A
+# skip is only ever the detector saying "false".
+#
+# Every regex below is checked against what its consumer really reads, not
+# trusted: tests/orchestrator/ci-tooling-inputs.test.ts derives the inputs from
+# the tests and guards themselves and fails when one is not matched here.
+CI_DEFINITION_RE='\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$'
+# `ansible-validate`'s deploy-config steps: ansible-lint, and the Caddy-adapt and
+# ACME-contact guards (deploy/ansible/ci-guards/, `scope = "deploy-config"`).
+# `caddy adapt` renders every Caddy config under deploy/ and judges them with the
+# Compose files that mount them; the ACME guard reads preflight.yml and
+# deploy/docker/tls-identity-check.sh. Both read only the Ansible and Docker
+# deploy trees. The worker-reading guards (required-env, consumed-env) are NOT
+# behind this flag.
+DEPLOY_CONFIG_RE="^(deploy/(ansible|docker)/|$CI_DEFINITION_RE)"
+# `crypto-tests`: whether the crate itself changed, as opposed to a client or
+# mobile source the cross-platform envelope test merely reads (see CRYPTO_RE).
+# The crate's own tests read three JSON files from packages/protocol through
+# include_str! (crypto-formats, crypto-labels, hub-chain-permissions) and
+# payload_sizes.rs reads that directory's payload-sizes.snapshot.
+CRYPTO_CRATE_RE="^(packages/crypto/|packages/protocol/(crypto-formats|crypto-labels|hub-chain-permissions)\.json$|packages/protocol/payload-sizes\.snapshot$|$CI_DEFINITION_RE)"
+# `migration-drift`'s "Test the migration gates" step. The tests copy whole
+# trees into a scratch repo (db-generate.test.ts's copy list: drizzle, scripts,
+# orchestrator/src/gh-pr-files.ts, apps/worker/db, the crypto-format pair,
+# docker-compose.dev.yml, package.json, tsconfig.json), and
+# check-migration-safety.test.ts reads the backup role's template.
+MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|tsconfig\.json$|$CI_DEFINITION_RE)"
+# `repo-tests`' CI-tooling tier (`bun scripts/test-repo.ts --tier=ci-tooling`,
+# scripts/ci/*.test.ts). What those tests read from the repo: the workflows,
+# actions and scripts they assert on (.github/), every dependency manifest and
+# lockfile (audit-dependency-trees), the Mac and release helper trees, the
+# Android build files robolectric-offline walks, and a few single files the
+# audit tests name.
+CI_TOOLING_RE="^(scripts/ci/|scripts/release/|deploy/scripts/|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|app/src/test/)|packages/crypto/label-registry\.wire\.snapshot$|apps/worker/app\.ts$|signal-notifier/src/index\.ts$|README\.md$|bun\.lock|vitest\.[a-z]+\.config\.ts$)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
@@ -599,6 +644,10 @@ desktop=false
 backend=false
 crypto=false
 ansible=false
+deploy_config=false
+crypto_crate=false
+migration_tooling=false
+ci_tooling=false
 audit=false
 site=false
 orchestrator=false
@@ -639,6 +688,10 @@ while IFS= read -r file; do
   echo "$file" | grep -qE "$BACKEND_TESTS_RE" && { backend=true; echo "Backend-bdd test input changed: $file" >&2; }
   echo "$file" | grep -qE "$CRYPTO_RE" && { crypto=true; echo "Crypto file changed: $file" >&2; }
   echo "$file" | grep -qE "$ANSIBLE_RE" && { ansible=true; echo "Ansible file changed: $file" >&2; }
+  echo "$file" | grep -qE "$DEPLOY_CONFIG_RE" && { deploy_config=true; echo "Deploy-config input changed: $file" >&2; }
+  echo "$file" | grep -qE "$CRYPTO_CRATE_RE" && { crypto_crate=true; echo "Crypto crate input changed: $file" >&2; }
+  echo "$file" | grep -qE "$MIGRATION_TOOLING_RE" && { migration_tooling=true; echo "Migration-gate test input changed: $file" >&2; }
+  echo "$file" | grep -qE "$CI_TOOLING_RE" && { ci_tooling=true; echo "CI-tooling test input changed: $file" >&2; }
   echo "$file" | grep -qE "$AUDIT_RE" && { audit=true; echo "Dependency manifest changed: $file" >&2; }
   echo "$file" | grep -qE "$SITE_RE" && { site=true; echo "Marketing site file changed: $file" >&2; }
   echo "$file" | grep -qE "$ORCHESTRATOR_RE" && { orchestrator=true; echo "Fleet orchestrator file changed: $file" >&2; }
@@ -667,6 +720,10 @@ desktop=$desktop
 backend=$backend
 crypto=$crypto
 ansible=$ansible
+deploy_config=$deploy_config
+crypto_crate=$crypto_crate
+migration_tooling=$migration_tooling
+ci_tooling=$ci_tooling
 audit=$audit
 site=$site
 orchestrator=$orchestrator

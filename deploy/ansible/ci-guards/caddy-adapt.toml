@@ -13,3 +13,4 @@ environment it ships with, and fails on a config that does not parse or has any
 issuer but Let's Encrypt production. Needs Docker and builds the xcaddy image the
 production Caddyfile's rate_limit directive requires.
 """
+scope = "deploy-config"
