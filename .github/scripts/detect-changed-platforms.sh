@@ -197,6 +197,24 @@ DESKTOP_EXCLUDE_RE='^tests/(orchestrator|live|load|iso-builder|eslint)/'
 # `desktop` flag, but backend-bdd itself only gates on `backend`, so it needs
 # its own hit here too.
 BACKEND_RE='^(apps/worker/|sip-bridge/|signal-notifier/|deploy/docker/|src/server/|drizzle/|drizzle\.config\.ts$|tests/steps/backend/|vitest\.(unit|integration)\.(config|setup)\.ts$)'
+# The rest of what backend-bdd executes under tests/ (#3788). It runs on pull
+# requests, so a file it imports that matches only DESKTOP_RE (`^tests/`) set
+# `desktop=true backend=false` and skipped the suite on a change that can break
+# it. The Playwright `backend-bdd` project's steps import tests/api-helpers.ts
+# (107 files), db-helpers, hub-chain-helpers and the other root helpers named
+# below; tests/mocks/ and tests/helpers/ are imported by the helpers;
+# tests/steps/fixtures.ts is the worker fixture file; tests/global-setup.ts runs
+# before any scenario; and tests/steps/common/ is named by the #3788
+# measurement as shared with the suite (no backend step imports it today, so the
+# closure test below does not hold it — only an explicit row does). Directories whose every file a backend step can reach are
+# prefixes; the root files are named, so a desktop-only spec beside them
+# (tests/*.spec.ts) does not wake an 11-minute suite.
+#
+# NOT a hand-kept list that is trusted: tests/orchestrator/backend-bdd-inputs.test.ts
+# walks the import closure of the project's steps glob and globalSetup, read from
+# playwright.config.ts, and fails when a tests/ file in it is not matched here —
+# a new helper turns that red instead of silently skipping the suite.
+BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|integrity-helpers|identity-helpers|conversation-seeding|global-setup|helpers|test-ids)\.ts$)'
 # `crypto-tests` is not only the crate's own unit tests: packages/crypto/tests/
 # envelope_aad_cross_platform.rs reads Android's CryptoService.kt and generated
 # binding, every hand-written Kotlin/Swift file under apps/android/app/src/main
@@ -618,6 +636,7 @@ while IFS= read -r file; do
   echo "$file" | grep -qE "$DESKTOP_RE" && ! echo "$file" | grep -qE "$DESKTOP_EXCLUDE_RE" \
     && { desktop=true; echo "Desktop file changed: $file" >&2; }
   echo "$file" | grep -qE "$BACKEND_RE" && { backend=true; echo "Backend file changed: $file" >&2; }
+  echo "$file" | grep -qE "$BACKEND_TESTS_RE" && { backend=true; echo "Backend-bdd test input changed: $file" >&2; }
   echo "$file" | grep -qE "$CRYPTO_RE" && { crypto=true; echo "Crypto file changed: $file" >&2; }
   echo "$file" | grep -qE "$ANSIBLE_RE" && { ansible=true; echo "Ansible file changed: $file" >&2; }
   echo "$file" | grep -qE "$AUDIT_RE" && { audit=true; echo "Dependency manifest changed: $file" >&2; }
