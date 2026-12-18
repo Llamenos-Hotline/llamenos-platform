@@ -2752,7 +2752,12 @@
   },
   "notification": {
     "callBody": "A caller needs assistance",
-    "incomingCall": "Incoming Call"
+    "incomingCall": "Incoming Call",
+    "newActivity": "새로운 활동이 있습니다.",
+    "newMessage": "새 메시지가 있습니다.",
+    "newVoicemail": "새 음성 메시지가 있습니다.",
+    "shiftReminder": "곧 교대가 시작됩니다.",
+    "newAssignment": "새 배정이 있습니다."
   },
   "notificationChannelCalls": "Calls",
   "notificationChannelGeneral": "General",

@@ -2752,7 +2752,12 @@
   },
   "notification": {
     "callBody": "A caller needs assistance",
-    "incomingCall": "Incoming Call"
+    "incomingCall": "Incoming Call",
+    "newActivity": "您有新的动态。",
+    "newMessage": "您有一条新消息。",
+    "newVoicemail": "您有一条新的语音留言。",
+    "shiftReminder": "您的班次即将开始。",
+    "newAssignment": "您有一项新的任务分配。"
   },
   "notificationChannelCalls": "Calls",
   "notificationChannelGeneral": "General",

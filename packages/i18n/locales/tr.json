@@ -3779,7 +3779,12 @@
   "incomingCall": "Gelen Arama",
   "notification": {
     "incomingCall": "Gelen Arama",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "Yeni bir etkinliğiniz var.",
+    "newMessage": "Yeni bir mesajınız var.",
+    "newVoicemail": "Yeni bir sesli mesajınız var.",
+    "shiftReminder": "Vardiyanız yakında başlıyor.",
+    "newAssignment": "Yeni bir görevlendirmeniz var."
   },
   "help": {
     "adminAuditDetail": "Every action is logged in a tamper-evident chain. View who answered calls, created notes, and made changes. The hash chain ensures logs cannot be modified after the fact.",

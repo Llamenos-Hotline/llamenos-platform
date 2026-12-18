@@ -4500,7 +4500,12 @@
   "incomingCall": "ገቢ ጥሪ",
   "notification": {
     "incomingCall": "ገቢ ጥሪ",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "አዲስ እንቅስቃሴ አለዎት።",
+    "newMessage": "አዲስ መልዕክት አለዎት።",
+    "newVoicemail": "አዲስ የድምጽ መልዕክት አለዎት።",
+    "shiftReminder": "ፈረቃዎ በቅርቡ ይጀምራል።",
+    "newAssignment": "አዲስ ምደባ አለዎት።"
   },
   "yes": "አዎ",
   "delete": "ሰርዝ",

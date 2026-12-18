@@ -2752,7 +2752,12 @@
   },
   "notification": {
     "callBody": "A caller needs assistance",
-    "incomingCall": "Incoming Call"
+    "incomingCall": "Incoming Call",
+    "newActivity": "May bago kang aktibidad.",
+    "newMessage": "May bago kang mensahe.",
+    "newVoicemail": "May bago kang voicemail.",
+    "shiftReminder": "Malapit nang magsimula ang iyong shift.",
+    "newAssignment": "May bago kang assignment."
   },
   "notificationChannelCalls": "Calls",
   "notificationChannelGeneral": "General",

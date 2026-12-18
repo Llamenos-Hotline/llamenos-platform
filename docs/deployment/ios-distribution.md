@@ -88,13 +88,20 @@ fastlane does not build, archive or sign anything, and there is no `match`
    distribution certificate and provisioning profile from the signing secrets,
    archives, exports with `apps/ios/ExportOptions.plist`, and publishes the IPA, its
    `.sha256` and `ios-build-meta.json` to the `v<version>-ios` GitHub Release.
-2. **The archive and the export agree.** The archive step reads the profile name and
-   the signing certificate from `ExportOptions.plist` and passes them to
-   `xcodebuild archive` as `PROVISIONING_PROFILE_SPECIFIER` and `CODE_SIGN_IDENTITY`
-   (with `CODE_SIGN_STYLE=Manual` and `DEVELOPMENT_TEAM`). It first checks that the
-   installed profile's internal `Name` is the one `ExportOptions.plist` asks for, and
-   fails with both names if not. `-allowProvisioningUpdates` is not used: manual
-   signing must use the installed profile, never one Xcode fetches itself.
+2. **The archive and the export agree.** The archive step reads each bundle's profile name
+   and the signing certificate from `ExportOptions.plist` and passes them to
+   `xcodebuild archive` (with `CODE_SIGN_STYLE=Manual`, `DEVELOPMENT_TEAM` and
+   `CODE_SIGN_IDENTITY`). There are **two signed bundles** — the app and its notification
+   service extension (see "Notification service extension" below) — so there are two
+   profiles, passed as the per-target variables `LLAMENOS_APP_PROFILE` and
+   `LLAMENOS_NSE_PROFILE` that `project.yml`'s Release configuration maps onto each
+   target's own `PROVISIONING_PROFILE_SPECIFIER`. They are never passed as
+   `PROVISIONING_PROFILE_SPECIFIER` itself: a command-line specifier applies to every
+   target, and the app's profile cannot sign the extension. The step first checks that
+   each installed profile's internal `Name` is the one `ExportOptions.plist` asks for,
+   and that it is for the right bundle id, and fails with both names if not.
+   `-allowProvisioningUpdates` is not used: manual signing must use the installed
+   profiles, never ones Xcode fetches itself.
 3. **The operator downloads and verifies.** From the `v<version>-ios` release, on the
    Mac, put the IPA and its checksum side by side and check them:
 
@@ -122,6 +129,58 @@ fastlane does not build, archive or sign anything, and there is no `match`
 
 `bundle exec fastlane lanes` lists what exists: `beta`, `release` and `screenshots`.
 
+## Notification service extension (#747)
+
+`NotificationService.appex` is embedded in the app (`PlugIns/`). iOS runs it before an
+alert push is shown, when the push carries `mutable-content: 1` **and an `alert`**. It
+decrypts the push's `encrypted` field (the push-wake tier, `Shape.pushWake`) with the
+device's wake key and shows localized, *generic* text chosen by the push's type — "You have
+a new message", "You have a new voicemail", and so on. It never shows `previewText`, and it
+never opens `encryptedFull`: that tier is sealed to the device identity key, which the
+extension cannot reach, and it rides along in the notification's `userInfo` for the
+unlocked app. Before first unlock, with no wake key, or with a malformed, tampered or
+undecryptable payload, the user sees one opaque "You have new activity." notification.
+The tap metadata (`hubId`, `deepLinkType`, `deepLinkEntityId`) is what the app's tap handler
+already reads; the incident push carries no `hubId`, so tapping it never switches hub.
+
+What it can reach, and why that is enough and no more:
+
+| | App | Extension |
+|---|---|---|
+| Keychain access groups | `<team>.org.llamenos.hotline` (first), `<team>.org.llamenos.hotline.wake` | `<team>.org.llamenos.hotline.wake` only |
+| Wake private key | yes | yes (read-only use) |
+| PIN-protected identity / device keys | yes | **no** — they live in the app's own group, which the extension is not entitled to |
+| Compiled sources | the whole app | the wake decryptor, the content builder and the crate binding; not `CryptoService`, `KeychainService` or any view |
+
+The wake key is stored `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and
+non-synchronizable. It used to be `WhenUnlockedThisDeviceOnly`, which would have made it
+unreadable for exactly the push the extension exists for (one arriving while the phone is
+locked). The `ThisDeviceOnly` half still keeps it out of backups and iCloud Keychain. An
+app update moves an existing key into the shared group **unchanged** (same bytes, so the
+public key the server holds stays valid — no rotation, no re-registration) the next time
+the app runs unlocked, and removes the old copy. Until then, and before the first unlock
+after a reboot, notifications are shown generically.
+
+The extension's `CFBundleShortVersionString` and `CFBundleVersion` are copied from the
+app's `Sources/App/Info.plist` by a build phase, because App Store Connect rejects an
+extension whose version differs from its containing app. `mobile-release.yml` then reads
+the signed archive back and fails the job unless the extension is embedded, version-matched,
+and entitled to the wake group and nothing else.
+
+### What this does not do yet
+
+- **The server does not send an `alert`.** `apps/worker/lib/push-dispatch.ts` sends the
+  wake-only APNs payload with `mutable-content` and `content-available` but no `alert`,
+  and iOS only invokes a notification service extension for a push that has one. Until the
+  server adds a generic placeholder alert, the extension is built, signed and tested but
+  never runs on a real push. The same change has to settle the app's own
+  `didReceiveRemoteNotification` path, which builds a local notification from `encrypted`
+  and would otherwise show a second one. Both are outside this change (backend wire and
+  `LlamenosApp.swift`).
+- **No on-device proof.** Keychain access-group enforcement, the extension's real memory
+  and time budget, and delivery through APNs need a physical device and TestFlight; that
+  is operator-side work (#745). PushKit / CallKit incoming-call handling is #748.
+
 ## What the repo is configured to do today
 
 ### Signing configuration (Verified)
@@ -134,7 +193,10 @@ fastlane does not build, archive or sign anything, and there is no `match`
 | Export destination | `export` (local IPA; was `upload`) | `apps/ios/ExportOptions.plist` |
 | Signing style at export | `manual` | `apps/ios/ExportOptions.plist` |
 | Profile name the export asks for | `org.llamenos.hotline AppStore` (the profile's internal `Name`) | `ExportOptions.plist` |
-| Archive profile / identity | read from `ExportOptions.plist` and passed as `PROVISIONING_PROFILE_SPECIFIER` / `CODE_SIGN_IDENTITY` (`Apple Distribution`) | `mobile-release.yml` |
+| Extension bundle ID | `org.llamenos.hotline.NotificationService` | `apps/ios/project.yml` |
+| Profile name the export asks for (extension) | `org.llamenos.hotline.NotificationService AppStore` (the profile's internal `Name`) | `ExportOptions.plist` |
+| Archive profiles / identity | read from `ExportOptions.plist` and passed per target as `LLAMENOS_APP_PROFILE` / `LLAMENOS_NSE_PROFILE`, plus `CODE_SIGN_IDENTITY` (`Apple Distribution`) | `mobile-release.yml` |
+| Keychain access groups | app: `<team>.org.llamenos.hotline` then `<team>.org.llamenos.hotline.wake`; extension: `<team>.org.llamenos.hotline.wake` only | `Sources/App/Llamenos.{Debug,Release}.entitlements`, `NotificationService/NotificationService.entitlements` |
 | Supported orientations | iPhone: portrait + both landscapes; iPad: all four | `project.yml` (`UISupportedInterfaceOrientations`, `~ipad`) |
 | Push entitlement | Debug `development`, Release `production` | `Sources/App/Llamenos.{Debug,Release}.entitlements` |
 
@@ -212,12 +274,20 @@ Four defects are now fixed. The rest are recorded; the operator has chosen
 ### Missing secrets (Verified per the task brief; not re-checked with `gh secret list`)
 
 `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`,
-`IOS_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID`, `APPLE_API_KEY_BASE64`,
-`APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`.
+`IOS_PROVISIONING_PROFILE_BASE64`, `IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE_BASE64`,
+`APPLE_TEAM_ID`, `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`.
+
+`IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE_BASE64` is new with the notification
+service extension (#747): the base64 of an App Store profile for
+`org.llamenos.hotline.NotificationService`, whose internal `Name` is
+`org.llamenos.hotline.NotificationService AppStore`. Creating the App ID and the profile
+in the Apple Developer portal, and adding the secret, are operator-side steps; until they
+are done the iOS release job stops at "Require iOS signing credentials", naming the
+secret.
 
 `mobile-release.yml` **fails honestly** without them: the `| xcpretty || true` that
 used to turn `** ARCHIVE FAILED **` into a green job was removed, the job checks the
-four signing secrets up front, and it only writes `v<version>-ios` after archive and
+five signing secrets up front, and it only writes `v<version>-ios` after archive and
 export both succeeded.
 
 ---

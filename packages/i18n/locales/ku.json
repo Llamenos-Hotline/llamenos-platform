@@ -4578,7 +4578,12 @@
   "incomingCall": "Banga Hatinî",
   "notification": {
     "incomingCall": "Banga Hatinî",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "Çalakiyeke te ya nû heye.",
+    "newMessage": "Peyamek te ya nû heye.",
+    "newVoicemail": "Peyamek dengî ya nû ji te re heye.",
+    "shiftReminder": "Şifta te di demeke nêzîk de dest pê dike.",
+    "newAssignment": "Peywirek te ya nû heye."
   },
   "methodSms": "SMS",
   "assignment": {
