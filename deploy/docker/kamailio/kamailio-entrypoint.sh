@@ -194,9 +194,18 @@ echo "llamenos-sip-edge: $carrier_count carrier source address(es) accepted on 5
 #   WARNING: <core> tcp_do_connect(): <client address>:<port>: could not find ...
 #   ERROR:   tls tls_h_read_f(): src addr: <client address>:<port>
 #
+# A client reaching the edge over IPv6 is logged the same way. Kamailio's tls module
+# writes it with its port run on, unbracketed (`src addr: fd00:3789:1::3:33808`,
+# measured against the pinned image), which cannot be told from a further address
+# group; other lines may bracket it (`[2001:db8::1]:port`).
+#
 # So the daemon's output goes through a filter that replaces every IPv4 address
-# (0.0.0.0, the wildcard it binds, excepted) with <addr>; ports and everything
-# else are kept. Through a FIFO rather than a pipe, so that Kamailio is still
+# (0.0.0.0, the wildcard it binds, excepted) and every IPv6 address (full,
+# `::`-compressed, loopback; the `[::]` wildcard holds no address and is kept) with
+# <addr>. IPv4 ports and everything else are kept; the IPv6 expression takes the
+# whole token, so an unbracketed IPv6 client's port goes with its address. It is
+# applied after the IPv4 one, so an IPv4-mapped `::ffff:a.b.c.d` loses both halves.
+# Through a FIFO rather than a pipe, so that Kamailio is still
 # this process (`exec`): it is PID 1 and takes the container's signals itself.
 # The filter ends when the daemon does, because the FIFO closes.
 # sip-edge-state.test.ts runs this exact expression.
@@ -205,6 +214,7 @@ rm -f "$log_fifo"
 mkfifo "$log_fifo"
 sed -u -E -e 's/\b0\.0\.0\.0\b/@wildcard@/g' \
   -e 's/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/<addr>/g' \
-  -e 's/@wildcard@/0.0.0.0/g' <"$log_fifo" &
+  -e 's/@wildcard@/0.0.0.0/g' \
+  -e 's/([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]+|(([0-9A-Fa-f]{1,4}:){1,7}|:)(:[0-9A-Fa-f]{1,4}){1,7}[0-9A-Fa-f]*|([0-9A-Fa-f]{1,4}:){1,7}:/<addr>/g' <"$log_fifo" &
 
 exec kamailio -DD -E -m "${SHM_MEMORY:-64}" -M "${PKG_MEMORY:-8}" -f /etc/kamailio/kamailio.cfg >"$log_fifo" 2>&1

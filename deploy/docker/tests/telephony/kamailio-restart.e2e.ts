@@ -121,7 +121,7 @@ test(`a PBX restart blanks every contact, keeps every endpoint, and ${CLIENTS} c
     let attempts = 0
     const clients = [...uas.entries()]
     await Promise.all(
-      clients.map(async ([id, ua]) => {
+      clients.map(async ([_id, ua]) => {
         while (Date.now() - t0 < GIVE_UP_MS) {
           attempts += 1
           let status: number

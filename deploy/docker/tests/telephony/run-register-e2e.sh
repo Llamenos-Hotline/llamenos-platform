@@ -116,6 +116,10 @@ docker volume rm -f "${PROJECT}_asterisk-db" "${PROJECT}_asterisk-keys" "${PROJE
 status=0
 bunx playwright test --config deploy/docker/tests/telephony/playwright.config.ts kamailio-edge.e2e.ts asterisk-register.e2e.ts kamailio-logs.e2e.ts kamailio-restart.e2e.ts "$@" || status=$?
 
+# The same edge-log guarantee for a client that connects over IPv6, which a published port
+# never presents to the container (self-contained: its own network and a throwaway Kamailio).
+bash "$ROOT/deploy/docker/tests/telephony/run-kamailio-log-ipv6.sh" || status=$?
+
 if [[ $status -ne 0 ]]; then
   for service in app asterisk kamailio coturn; do
     echo "── $service ──" >&2; "${COMPOSE[@]}" logs --no-color --tail 80 "$service" >&2 || true

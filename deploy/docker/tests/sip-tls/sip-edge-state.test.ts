@@ -153,8 +153,8 @@ describe('what the daemon itself writes is filtered of addresses', () => {
   const compose = read(path.join(ANSIBLE, 'roles/kamailio/templates/compose/kamailio.j2'))
   const expressions = (text: string) => [...text.matchAll(/-e '(s\/[^\n]*?\/g)'/g)].map((m) => m[1])
 
-  it('both deployment shapes filter with the same three expressions', () => {
-    expect(expressions(entrypoint)).toHaveLength(3)
+  it('both deployment shapes filter with the same four expressions', () => {
+    expect(expressions(entrypoint)).toHaveLength(4)
     expect(expressions(compose)).toEqual(expressions(entrypoint))
   })
 
@@ -172,6 +172,73 @@ describe('what the daemon itself writes is filtered of addresses', () => {
     expect(sed('ERROR: tls [tls_server.c:1336]: tls_h_read_f(): src addr: 203.0.113.9:54321\n')).toBe('ERROR: tls [tls_server.c:1336]: tls_h_read_f(): src addr: <addr>:54321\n')
     // The wildcard it binds and version numbers are not clients.
     expect(sed('udp: 0.0.0.0:5060 advertise kamailio:5060 (kamailio 5.7.1)\n')).toBe('udp: 0.0.0.0:5060 advertise kamailio:5060 (kamailio 5.7.1)\n')
+  })
+
+  describe('IPv6 client addresses', () => {
+    const sed = (input: string) =>
+      spawnSync('sed', ['-u', '-E', ...expressions(entrypoint).flatMap((e) => ['-e', e])], { input, encoding: 'utf8' }).stdout
+    // The addresses a client on an IPv6 network is seen from, in every spelling
+    // the daemon can print one: bracketed with a port, bare, compressed in the
+    // middle, at the head or at the tail, link-local, loopback, IPv4-mapped.
+    const clients: Array<[string, string]> = [
+      ['bracketed with a port', '[2001:db8:85a3::8a2e:370:7334]:38680'],
+      ['fully written out', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
+      ['compressed in the middle', '2001:db8::1'],
+      ['compressed at the tail', 'fe80::'],
+      ['loopback', '::1'],
+      ['link-local', 'fe80::a00:27ff:fe4e:66a1'],
+      ['uppercase', '2001:DB8::ABCD'],
+      ['IPv4-mapped', '::ffff:203.0.113.9'],
+    ]
+
+    it.each(clients)('replaces a client address (%s)', (_name, address) => {
+      for (const line of [
+        `WARNING: <core> [core/tcp_main.c:1367]: tcp_do_connect(): ${address}: could not find corresponding listening socket\n`,
+        `ERROR: tls [tls_server.c:1336]: tls_h_read_f(): src addr: ${address}\n`,
+      ]) {
+        const out = sed(line)
+        expect(out).toContain('<addr>')
+        // No hex group of the address survives.
+        for (const group of address.replace(/[[\]]/g, '').replace(/:\d+$/, '').split(/[:.]/).filter((g) => g.length >= 3)) {
+          expect(out.toLowerCase(), `${group} of ${address} survived`).not.toContain(group.toLowerCase())
+        }
+      }
+    })
+
+    it('takes a whole address-and-port token as Kamailio writes it, with no digit of it left over (measured live)', () => {
+      expect(sed('ERROR: tls [tls_server.c:1323]: tls_h_read_f(): src addr: fd00:3789:1::3:33808\n')).toBe('ERROR: tls [tls_server.c:1323]: tls_h_read_f(): src addr: <addr>\n')
+      expect(sed('ERROR: tls [tls_server.c:1326]: tls_h_read_f(): dst addr: fd00:3789:1::2:5061\n')).toBe('ERROR: tls [tls_server.c:1326]: tls_h_read_f(): dst addr: <addr>\n')
+      expect(sed('src addr: 2001:db8:85a3:0:0:8a2e:370:73345 x\n')).toBe('src addr: <addr> x\n')
+    })
+
+    it('keeps the port and the rest of the line', () => {
+      expect(sed('WARNING: <core> [core/tcp_main.c:1367]: tcp_do_connect(): [2001:db8::1]:38680: could not find corresponding listening socket for [2001:db8::6], using default...\n')).toBe(
+        'WARNING: <core> [core/tcp_main.c:1367]: tcp_do_connect(): [<addr>]:38680: could not find corresponding listening socket for [<addr>], using default...\n',
+      )
+      expect(sed('ERROR: tls [tls_server.c:1336]: tls_h_read_f(): src addr: [fe80::1]:54321\n')).toBe('ERROR: tls [tls_server.c:1336]: tls_h_read_f(): src addr: [<addr>]:54321\n')
+    })
+
+    it('does not touch what an operator needs: the IPv6 wildcard, timestamps, source locations, ports, versions, MACs', () => {
+      for (const line of [
+        'tls: [::]:5061 advertise kamailio.example.org:5061\n',
+        'udp: [::]:5060\n',
+        '12:34:56 kamailio[1]: refused a plaintext REGISTER: clients register on TLS only\n',
+        'Dec 17 18:44:51 WARNING: <core> [core/tcp_main.c:1367]: could not find corresponding listening socket\n',
+        'ERROR: tls [tls_server.c:1336]: tls_h_read_f(): handshake failed (port 5061, kamailio 5.8.8)\n',
+        'link 02:42:ac:11:00:02 up\n',
+        'listening on 0.0.0.0:5060 and 0.0.0.0:5061\n',
+      ]) {
+        expect(sed(line)).toBe(line)
+      }
+    })
+
+    it('the instrument can fail: without the IPv6 expression every address above survives', () => {
+      const ipv4Only = (input: string) =>
+        spawnSync('sed', ['-u', '-E', ...expressions(entrypoint).slice(0, 3).flatMap((e) => ['-e', e])], { input, encoding: 'utf8' }).stdout
+      for (const [, address] of clients.filter(([name]) => name !== 'IPv4-mapped')) {
+        expect(ipv4Only(`src addr: ${address}\n`)).toContain(address)
+      }
+    })
   })
 })
 
