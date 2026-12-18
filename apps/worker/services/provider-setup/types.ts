@@ -64,6 +64,11 @@ export interface SipTrunkRequest {
  */
 export interface SipTrunkConfig {
   sipProvider: string
+  /**
+   * The carrier's source addresses, for a trunk on a PBX behind this
+   * deployment's SIP edge: the edge's allowlist, stored by the caller.
+   */
+  carrierSources?: string[]
   /** The carrier-issued username the operator supplied (self-hosted PBX) */
   sipUsername?: string
   trunkSid?: string

@@ -1,21 +1,28 @@
 /**
  * The self-hosted PBX's ARI endpoint is the deployment's (#1332), so the provider-setup
  * service neither accepts one from a hub nor needs a hub to have configured Asterisk before
- * it provisions the one PBX-wide trunk. None of these paths reaches the database.
+ * it provisions the one PBX-wide trunk. The only thing it writes to the database is the
+ * carrier's addresses, the SIP edge's allowlist.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Database } from '@worker/db'
 import { ProviderSetup, ProviderApiError, registerAllProviders } from '@worker/services/provider-setup'
 import { declareDeploymentAri } from '../helpers/deployment-ari'
+import { declareDeploymentSipEdge } from '../helpers/deployment-sip-edge'
 
-const setup = () => new ProviderSetup({} as Database, 'k'.repeat(64), 'https://hotline.example.org')
+const allowlistOnly = {
+  insert: () => ({ values: () => ({ onConflictDoUpdate: async () => {} }) }),
+} as unknown as Database
+const setup = () => new ProviderSetup(allowlistOnly, 'k'.repeat(64), 'https://hotline.example.org')
 
 let restoreAri: () => void
+let restoreEdge: () => void
 let origins: Set<string>
 
 beforeEach(() => {
   registerAllProviders()
   restoreAri = declareDeploymentAri()
+  restoreEdge = declareDeploymentSipEdge()
   origins = new Set()
   vi.stubGlobal('fetch', async (input: string | URL) => {
     origins.add(new URL(String(input)).origin)
@@ -26,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   restoreAri()
+  restoreEdge()
 })
 
 describe('ProviderSetup.configure — asterisk', () => {
@@ -47,12 +55,12 @@ describe('ProviderSetup.createSipTrunk — asterisk', () => {
   it('provisions on the deployment\'s PBX with no hub and no stored provider config', async () => {
     const trunk = await setup().createSipTrunk('asterisk', { domain: 'sip.carrier.example' })
     expect(trunk.sipProvider).toBe('sip.carrier.example')
-    expect([...origins]).toEqual(['http://asterisk:8088'])
+    expect([...origins]).toEqual(['http://asterisk:8088', 'http://kamailio:5070'])
   })
 
   it('does not take the hub it is handed as a PBX to provision on', async () => {
     await setup().createSipTrunk('asterisk', { domain: 'sip.carrier.example' }, 'hub-1')
-    expect([...origins]).toEqual(['http://asterisk:8088'])
+    expect([...origins]).toEqual(['http://asterisk:8088', 'http://kamailio:5070'])
   })
 
   it('answers 503 when the deployment declares no PBX', async () => {

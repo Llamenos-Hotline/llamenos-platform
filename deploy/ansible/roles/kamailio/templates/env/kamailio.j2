@@ -1,2 +1,8 @@
 # Kamailio environment — managed by Ansible
 # Do not edit manually; changes will be overwritten on next deploy.
+
+# The same two the app is given (templates/env/_worker-required-env.j2).
+SIP_TRUNK_HEADER_SECRET={{ sip_trunk_header_secret }}
+SIP_EDGE_TOKEN={{ sip_edge_token }}
+# The app as this proxy reaches it: it pulls the carrier list from here.
+SIP_EDGE_APP_URL={{ sip_edge_app_url | default('http://app:3000') }}

@@ -98,14 +98,18 @@ For a self-hosted Asterisk, `domain` is the carrier's SIP host and `username` + 
 (both or neither) make it a registration trunk. `inboundMatch` lists the **carrier's own
 source addresses** (IPv4, IPv4 CIDR with a prefix of `/8` or longer, or hostnames) and
 is **the SIP edge's allowlist**: the edge (Kamailio) is where the carrier is
-authenticated, so configure it with the same list (`SIP_CARRIER_SOURCES` /
-`kamailio_carrier_sources`). The PBX does not use it — it identifies the trunk by the
-`X-Llamenos-Trunk` header the edge stamps on a request from a listed address, and by
+authenticated. The same call that writes the trunk on the PBX stores the list in
+the app, and the edge pulls it from `GET /internal/sip-edge/carrier-sources`
+(bearer `SIP_EDGE_TOKEN`; the reverse proxy answers `404` for `/internal` from
+outside); there is no second list to configure. The PBX does not use the addresses —
+it identifies the trunk by the `X-Llamenos-Trunk` header the edge stamps on a request
+from a listed address, whose value is `<trunk id>.<SIP_TRUNK_HEADER_SECRET>`, and by
 nothing else — not by source address, not by a From user, and not by a registration's
 `line` (a registration trunk sets none; its calls are identified like any carrier's, so
-the edge must list the carrier's addresses for a registration trunk too). The server refuses an entry that names the edge or the PBX, a loopback
-or unspecified address, or a network wider than `/8`: listing any of them would make
-everything that reaches the edge the carrier.
+the edge must list the carrier's addresses for a registration trunk too). The server
+refuses an entry that names the edge or the PBX, a loopback or unspecified address, or
+a network wider than `/8`: listing any of them would make everything that reaches the
+edge the carrier.
 
 ```
 GET  /api/provider-setup/sip-trunk

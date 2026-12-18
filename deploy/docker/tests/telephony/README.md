@@ -25,20 +25,26 @@ Because Kamailio relays the call, Asterisk sees it from Kamailio's address and
 never from the carrier's — so the PBX cannot tell the carrier from anyone else by
 source address, and nothing in it tries to. **The edge authenticates the
 carrier**: Kamailio accepts an initial request on UDP/TCP 5060 only from the PBX
-or from an address in `SIP_CARRIER_SOURCES` (here the simulated carrier,
+or from an address the app lists as the carrier's (it pulls the list from
+`GET /internal/sip-edge/carrier-sources`, here the simulated carrier,
 `docker-compose.carrier.yml`), refuses everything else with `403` before it is
 relayed, strips any `X-Llamenos-Trunk` header a request arrives with, and stamps
-`X-Llamenos-Trunk: trunk` on a request from a carrier address. Asterisk
-identifies relayed carrier traffic as the trunk by that header
-(`endpoint_identifier_order = username,header`), never by address. The trunk endpoint is identifiable by that header and nothing
-else (`identify_by = header`), so a From user of `trunk` selects nothing (#3249).
-The IP-authenticated trunk is therefore
-provisioned with `inboundMatch: [<the carrier's own address>]` — the list the
-edge is configured to accept — and **never** with the edge in it: that would make
-everything the edge relays, which is everything that can reach its published
-port, the carrier. The registration trunk is identified the same way (it sets
-no `line` parameter, which would be a second way in), so its calls must arrive
-from an address in the edge's allowlist too.
+`X-Llamenos-Trunk: <trunk id>.<SIP_TRUNK_HEADER_SECRET>` on a request from a
+carrier address. Asterisk identifies relayed carrier traffic as the trunk by that
+header (`endpoint_identifier_order = username,header`), never by address. The
+trunk endpoint is identifiable by that header and nothing else
+(`identify_by = header`), so a From user of `trunk` selects nothing (#3249).
+The header is believable because of its VALUE, not because the PBX is out of
+reach: the secret half is held only by the edge and the trunk's `identify`, so a
+sender that reaches Asterisk directly (another container on its network) cannot
+be identified as the trunk (#3579). Where addresses are pinned (Ansible) a pjsip
+ACL also refuses SIP from every internal address but the edge's. The trunk is
+provisioned with `inboundMatch: [<the carrier's own address>]` — the one call that
+writes both the PBX's `identify` and the edge's allowlist (#3240) — and **never**
+with the edge in it: that would make everything the edge relays, which is
+everything that can reach its published port, the carrier. The registration trunk
+is identified the same way (it sets no `line` parameter, which would be a second
+way in), so its calls must arrive from an address in the edge's allowlist too.
 
 1. **Answered call** — provisions a hub, the Asterisk provider, a volunteer and
    the trunk through the API; the carrier dials the hotline over SIP; the worker's IVR and

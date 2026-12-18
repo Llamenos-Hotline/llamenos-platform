@@ -101,24 +101,35 @@ different legs with different trust roots:
    host firewall rather than bypassing it the way published Docker ports do.
    Behind 1:1 NAT (a cloud VM whose public address the host cannot see on an
    interface), also set `TURN_EXTERNAL_IP=public/private`.
-4. If your hotline takes calls from a **SIP trunk**, tell the edge who the carrier
-   is: set `SIP_CARRIER_SOURCES` (Ansible: `kamailio_carrier_sources`) to the
-   carrier's own signalling addresses — IPv4 addresses or CIDRs from your
-   carrier's documentation — and give the **same list** as `inboundMatch` when
-   you create the trunk (`POST /api/provider-setup/create-sip-trunk` — an instance-operator action,
-   `system:manage-instance`, because the one trunk serves every hub). The edge
-   is where the carrier is authenticated: it relays an initial request on
-   UDP/TCP 5060 only from the carrier's addresses (and the PBX), refuses
-   everything else with `403`, and tells the PBX which calls are the trunk's with
-   a header only it can write. The PBX cannot do this itself — behind the edge it
-   only ever sees the edge's address. **Never list the edge, the PBX or a wide
-   network** (Kamailio refuses a prefix shorter than `/8`, and the API refuses
-   the edge and the PBX): that would make everyone who can reach port 5060 the
-   carrier. With the list empty, no carrier is accepted and the trunk takes no
-   call. A registration trunk is identified the same way — by that header, on a
-   call from a listed address, and by nothing else — so list the carrier's
-   addresses for it too. A carrier whose inbound signalling comes from addresses
-   you cannot list is not supported.
+4. If your hotline takes calls from a **SIP trunk**, tell the app who the carrier
+   is: create the trunk with `POST /api/provider-setup/create-sip-trunk` — an
+   instance-operator action, `system:manage-instance`, because the one trunk
+   serves every hub — and give `inboundMatch` as the carrier's own signalling
+   addresses (IPv4 addresses or CIDRs from your carrier's documentation). That
+   one call writes the trunk on the PBX and stores the addresses for the SIP edge,
+   which pulls them from the app with `SIP_EDGE_TOKEN`; there is no second list to
+   keep in step. Before the first start set `SIP_TRUNK_HEADER_SECRET` and
+   `SIP_EDGE_TOKEN` (Ansible: `sip_trunk_header_secret`, `sip_edge_token`; each
+   `openssl rand -hex 32`) — preflight refuses an empty or default value. The edge
+   is where the carrier is authenticated: it relays an initial request on UDP/TCP
+   5060 only from the carrier's addresses (and the PBX), refuses everything else
+   with `403`, and tells the PBX which calls are the trunk's with a header only it
+   can write. The header's value ends in `SIP_TRUNK_HEADER_SECRET`, which only the
+   edge and the trunk's `identify` hold, so another container that can reach the
+   PBX still cannot be the trunk; on Ansible, where addresses are pinned, the PBX
+   also refuses SIP from every internal address but the edge's. The PBX cannot
+   authenticate the carrier itself — behind the edge it only ever sees the edge's
+   address. **Never list the edge, the PBX or a wide network** (Kamailio refuses a
+   prefix shorter than `/8`, and the API refuses the edge and the PBX): that would
+   make everyone who can reach port 5060 the carrier. With no trunk created, no
+   carrier is accepted and the trunk takes no call. A registration trunk is
+   identified the same way — by that header, on a call from a listed address, and
+   by nothing else — so list the carrier's addresses for it too. A carrier whose
+   inbound signalling comes from addresses you cannot list is not supported.
+
+   **Upgrading:** set both secrets before the upgrade, then re-create the SIP
+   trunk once so its `identify` carries the new header value. `SIP_CARRIER_SOURCES`
+   and `kamailio_carrier_sources` are gone; preflight names a leftover.
 5. Open the **RTP range** too: UDP 10000–10199 (`RTP_MIN_PORT`/`RTP_MAX_PORT`).
    Signalling reaches the PBX through Kamailio, but **media does not** —
    Kamailio is a signalling proxy with no media relay, so RTP runs directly

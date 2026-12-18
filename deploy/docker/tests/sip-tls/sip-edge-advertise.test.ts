@@ -46,6 +46,8 @@ describe('docker Kamailio: listeners are rendered with an advertise address', ()
     for (const proto of ['udp', 'tcp', 'tls']) {
       expect(entrypoint).toMatch(new RegExp(`echo "listen=${proto}:0\\.0\\.0\\.0:\\d+ advertise \\$\\{`))
     }
+    // …and the control listener the app asks for a carrier reload on.
+    expect(entrypoint).toContain('echo "listen=tcp:0.0.0.0:5070 advertise ${pbx_host}:5070"')
     expect(entrypoint).toContain('>/etc/kamailio/listen.cfg')
   })
 
@@ -74,7 +76,8 @@ describe('Ansible Kamailio: every listener advertises', () => {
 
   it('puts an advertise address on every listen line', () => {
     const listens = cfg.split('\n').filter((line) => /^\s*listen\s*=/.test(line))
-    expect(listens.length).toBe(3)
+    // UDP, TCP, TLS, and the control listener (tcp 5070).
+    expect(listens.length).toBe(4)
     for (const line of listens) expect(line, line).toMatch(/\sadvertise\s+\{\{/)
   })
 
