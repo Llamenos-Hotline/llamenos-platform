@@ -58,8 +58,8 @@ bash scripts/build-iso.sh \
   --disk /dev/vda
 ```
 
-For static IP configuration (required for 1984 Hosting and other providers
-that don't run DHCP during install):
+For static IP configuration (required for 1984 Hosting and any other provider
+that does not run DHCP during installation):
 
 ```bash
 bash scripts/build-iso.sh \
@@ -71,6 +71,13 @@ bash scripts/build-iso.sh \
 
 (`203.0.113.0/24` is the RFC 5737 documentation range — substitute the address
 and gateway your provider assigned.)
+
+`--static-ip` configures **both** the installer's own network (so an unattended
+install does not stall at "Configure the network" on a host with no DHCP) and
+the installed system, including the dropbear remote-unlock initramfs. The
+`--dns` servers are used by the installer as well. A provider that hands out a
+fixed address and runs no DHCP during installation needs `--static-ip` and
+`--gateway`; without them the ISO uses DHCP throughout.
 
 For console unlock instead of dropbear (if your network is unreliable):
 
@@ -179,9 +186,10 @@ attach a custom ISO if you provide a URL**. FDE install on 1984 was verified on
 
 ### Required build parameters for 1984
 
-**1984 uses static IP — you must pass `--static-ip` or the installer hangs.**
-The preseed defaults to DHCP, which 1984 does not provide during install. The
-install will stop silently at "Configure the network" with no auto-recovery.
+**1984 uses static IP — you must pass `--static-ip`.**
+Without it the preseed uses DHCP, which 1984 does not provide during install,
+and the install stops at "Configure the network" with no auto-recovery. With
+`--static-ip` the installer's own network is preseeded as static.
 
 Get your IP, netmask/CIDR, and gateway from the 1984 control panel. The disk
 device on 1984 KVM is `/dev/vda`.
@@ -352,9 +360,10 @@ DNS records → `inventory-production.yml` + `vars-production.yml` →
 
 **Installer hangs at "Configure the network"**
 
-The provider does not run DHCP during install. Rebuild with
-`--static-ip <CIDR> --gateway <ip>`. This is required for 1984 Hosting
-and any provider that assigns static IPs.
+The provider does not run DHCP during install and the ISO was built without
+`--static-ip`. Rebuild with `--static-ip <CIDR> --gateway <ip>`; it configures
+the installer's network as well as the installed system. This is required for
+1984 Hosting and any provider that assigns static IPs.
 
 **Dropbear doesn't start (no port 2222 response after reboot)**
 

@@ -7,7 +7,13 @@ d-i debian-installer/locale string ${LOCALE}
 d-i keyboard-configuration/xkb-keymap select us
 
 #--- Network ---
+# The placeholder below is empty for DHCP; with --static-ip it holds the static
+# netcfg answers (disable_autoconfig, address, netmask, gateway, nameservers,
+# confirm_static) so the installer itself needs no DHCP (#3818). Rendered by
+# render-preseed.sh. Never write the placeholder in a comment: envsubst would
+# expand it there too.
 d-i netcfg/choose_interface select auto
+${NETCFG_STATIC}
 d-i netcfg/get_hostname string ${HOSTNAME}
 d-i netcfg/get_domain string local
 d-i netcfg/wireless_wep string
