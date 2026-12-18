@@ -3873,8 +3873,10 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     [
       'a workflows-only change (not ci.yml itself)',
       ['.github/workflows/fleet-verify.yml'],
-      [] as string[],
-      ALL_GATED_JOBS,
+      // `audit` runs on every non-docs-only change (#3796): shipped-code advisories and
+      // an expired tooling-only deadline block every merge, so any code change wakes it.
+      ['audit'],
+      ALL_GATED_JOBS.filter((j) => j !== 'audit'),
     ],
     [
       // `crypto-tests` RUNS here: packages/crypto/tests/envelope_aad_cross_platform.rs
@@ -3883,32 +3885,30 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // It used to be listed as skipped, which pinned the #1941 gap in place.
       'an apps/ios/-only change',
       ['apps/ios/Sources/App/Foo.swift'],
-      ['ios-build-test', 'crypto-tests'],
-      ALL_GATED_JOBS.filter((j) => j !== 'ios-build-test' && j !== 'crypto-tests'),
+      ['ios-build-test', 'crypto-tests', 'audit'],
+      ALL_GATED_JOBS.filter((j) => j !== 'ios-build-test' && j !== 'crypto-tests' && j !== 'audit'),
     ],
     [
       'an apps/android/-only change (CryptoService.kt label-id table)',
       ['apps/android/app/src/main/java/org/llamenos/hotline/crypto/CryptoService.kt'],
-      ['android-build-test', 'crypto-tests'],
-      ['ios-build-test', 'audit'],
+      ['android-build-test', 'crypto-tests', 'audit'],
+      ['ios-build-test'],
     ],
     [
       'a src/client/-only change (hub-key-manager.ts is read by the AAD cross-platform test)',
       ['src/client/lib/hub-key-manager.ts'],
-      ['crypto-tests'],
-      ['ios-build-test', 'android-build-test', 'android-e2e', 'audit'],
+      ['crypto-tests', 'audit'],
+      ['ios-build-test', 'android-build-test', 'android-e2e'],
     ],
     [
       'a packages/protocol/-only change',
       ['packages/protocol/schemas/foo.ts'],
-      ['ios-build-test', 'android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'crypto-tests'],
-      // `audit` stays scoped to dependency manifests even on a shared-dep
-      // change that runs everything else — this PR touched neither
-      // package.json nor bun.lock and must not be blocked by a pre-existing
-      // advisory. `migration-drift` and `ansible-validate` run too (both
-      // gate on `backend`, which a shared-dep change sets), so only `audit`
-      // is expected to skip.
-      ['audit'],
+      ['ios-build-test', 'android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'crypto-tests', 'audit'],
+      // `audit` used to be the one job a shared-dep change skipped (it was scoped to
+      // dependency manifests). It now runs on any non-docs-only change (#3796), so it is
+      // in the run list and nothing is expected to skip. `migration-drift` and
+      // `ansible-validate` run too (both gate on `backend`, which a shared-dep change sets).
+      [],
     ],
     [
       // Round 2 of #664's review (fleet/review on PR #862): a
@@ -3924,13 +3924,13 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // above, for the pair that pins both directions.
       'a packages/test-specs/-only change, outside the mobile corpus',
       ['packages/test-specs/features/security/foo.feature'],
-      ['desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate'],
+      ['desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit'],
       // `ios-build-test` and `crypto-tests` correctly skip — iOS doesn't
       // consume packages/test-specs/ yet (ios-e2e.yml stays dispatch-only
-      // pending #661) and this touches no Rust. `audit` stays scoped to
-      // dependency manifests. The android jobs skip because this feature is
-      // not one Android reads.
-      ['ios-build-test', 'crypto-tests', 'audit', 'android-build-test', 'android-e2e'],
+      // pending #661) and this touches no Rust. `audit` RUNS: it wakes on any
+      // non-docs-only change (#3796). The android jobs skip because this
+      // feature is not one Android reads.
+      ['ios-build-test', 'crypto-tests', 'android-build-test', 'android-e2e'],
     ],
     [
       // The mobile half of the same corpus DOES reach Android: ci.yml's
@@ -3941,8 +3941,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // row fail, so the narrowing cannot be over-applied either.
       'a packages/test-specs/ change INSIDE the mobile corpus',
       ['packages/test-specs/features/platform/mobile/hubs/hub-self-service.feature'],
-      ['android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate'],
-      ['ios-build-test', 'crypto-tests', 'audit'],
+      ['android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit'],
+      ['ios-build-test', 'crypto-tests'],
     ],
     [
       // The marketing site is built and tested by `site-tests` and by nothing else; a
@@ -3974,8 +3974,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
         'tests/orchestrator/ci.test.ts',
         'tests/orchestrator/guards.test.ts',
       ],
-      ['backend-unit'],
-      ALL_GATED_JOBS.filter((j) => j !== 'backend-unit'),
+      ['backend-unit', 'audit'],
+      ALL_GATED_JOBS.filter((j) => j !== 'backend-unit' && j !== 'audit'),
     ],
   ])('%s: the right ci.yml jobs run and skip', (_name, files, expectRun, expectSkip) => {
     const outputs = classify(files as string[])
@@ -4028,7 +4028,10 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     // merge queue — fail this test rather than let that happen quietly (#1167).
     ['backend-integration', "needs.changes.outputs.backend == 'true'"],
     ['ansible-validate', "needs.changes.outputs.ansible == 'true' || needs.changes.outputs.backend == 'true'"],
-    ['audit', "needs.changes.outputs.audit == 'true'"],
+    // Every non-docs-only change, not only manifest changes (#3796): shipped-code advisories
+    // and an expired tooling-only deadline block every merge. Narrowing it back to `audit`
+    // alone would let a PR with no manifest change merge past either rule.
+    ['audit', "needs.changes.outputs.app == 'true' || needs.changes.outputs.audit == 'true'"],
     // Runs only for site/ (and CHANGELOG.md, and this file). `docs_only` is no substitute:
     // site/ is exempt from it so that a site change counts as "not docs-only", which
     // names no suite — before this job, no workflow ran site/'s tests at all (#3455).

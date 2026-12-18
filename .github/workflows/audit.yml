@@ -1,0 +1,62 @@
+# Scheduled dependency audit (#3796).
+#
+# ci.yml's `audit` job judges each change. This workflow is the other half of the policy:
+# it keeps the tracking issues that give a tooling-only high advisory its 7-day fix
+# deadline, and it is the ONLY place that writes them.
+#
+#   - per tooling-only `high` advisory: open (or reopen, or update) ONE issue labelled
+#     `audit-deadline`; the deadline is that issue's creation date + 7 days;
+#   - once the advisory is no longer reported (or became production / critical, which block
+#     directly): close the issue and drop the label;
+#   - the run itself fails on anything that blocks (a shipped high, any critical, an overdue
+#     tooling advisory), so a lapse shows up red here as well as in every merge.
+#
+# Runs on a schedule and by hand only: never on a pull_request, because a PR job that could
+# open issues would let a PR author spend or reset the deadline. Contents are read-only; the
+# one write permission is `issues`, on this job alone.
+#
+# The rules, severities and the allowlist live in scripts/ci/audit-policy.ts and
+# .github/ci/audit-allowlist.txt, shared with ci.yml's gate; nothing is restated here.
+
+name: Dependency Audit (scheduled)
+
+on:
+  schedule:
+    # Daily, offset from security-audit.yml (02:00) and the nightly image builds.
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  # One sync at a time: two concurrent runs would both see "no issue" and open two.
+  group: dependency-audit-tracking
+  cancel-in-progress: false
+
+permissions: {} # deny-all; per-job permissions below
+
+env:
+  BUN_VERSION: "1.3.5"
+
+jobs:
+  audit-tracking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # No install step: `bun audit` reads the tracked lockfiles, and a scheduled job that
+      # holds `issues: write` has no reason to execute package install scripts.
+      - name: Audit every tree and sync the tracking issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bun scripts/ci/audit-dependency-trees.ts --sync-tracking

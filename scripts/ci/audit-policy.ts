@@ -1,0 +1,274 @@
+/**
+ * audit-policy.ts — what a `bun audit` finding is allowed to do to a merge (#3796).
+ *
+ * Pure and offline: audit output, the allowlist, the tracking issues and the clock all come
+ * in as arguments, so every rule is testable with stubbed output (audit-policy.test.ts).
+ *
+ * SCOPE. `bun audit --prod` reports only packages reachable from a production dependency:
+ * the server's runtime AND the client runtime libraries bundled into the web and desktop
+ * apps (they are `dependencies`, never `devDependencies`). That set is `production`.
+ * Whatever the full `bun audit` reports beyond it is `tooling`: it runs on developer
+ * machines and in CI, and ships nowhere. Scope is only ever read from the audit; no
+ * package list is kept here that could drift, and no finding is promoted or demoted by
+ * name.
+ *
+ * VERDICT (high = `high`; critical = `critical`; lower severities never block):
+ *
+ *   production high | critical          blocks every merge                 production-high | -critical
+ *   tooling    critical                 blocks every merge                 tooling-critical
+ *   tooling    high, deps changed       blocks that PR                     tooling-high-dependency-change
+ *   tooling    high, deps unchanged     passes; tracked, 7-day deadline    tooling-high-tracked | -untracked
+ *   tooling    high, past its deadline  blocks every merge                 tooling-high-overdue
+ *   tooling    high, tracking unreadable blocks (fail closed)              tracking-unreadable
+ *
+ * The dated allowlist (.github/ci/audit-allowlist.txt) applies to both scopes, by GHSA id.
+ * Nothing unreadable ever passes: see AuditUnreadableError.
+ */
+
+export const DEADLINE_DAYS = 7
+export const TRACKING_LABEL = 'audit-deadline'
+const DAY_MS = 86_400_000
+
+export type Severity = 'low' | 'moderate' | 'high' | 'critical'
+export type Scope = 'production' | 'tooling'
+
+const SEVERITIES: ReadonlySet<string> = new Set(['low', 'moderate', 'high', 'critical'])
+const GHSA_RE = /GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}/i
+
+export interface Advisory {
+  /** Repo-relative directory the audit ran in (`.` is the root). */
+  readonly tree: string
+  readonly pkg: string
+  /** Canonical GHSA id, as it appears in the advisory URL. */
+  readonly ghsa: string
+  readonly severity: Severity
+  readonly title: string
+  readonly url: string
+  readonly range: string
+}
+
+export interface Finding extends Advisory {
+  readonly scope: Scope
+}
+
+/** A tracking issue as the gate needs it. `createdAt` anchors the deadline; `state` is informational. */
+export interface TrackingRecord {
+  readonly ghsa: string
+  readonly createdAt: string
+  readonly state: 'open' | 'closed'
+  readonly number: number
+}
+
+/**
+ * The evidence could not be read: empty output, an error message, a shape this code does not
+ * understand. A gate that cannot read its evidence has no verdict to give, so every caller
+ * turns this into a failure. It is never swallowed and never mapped to "no advisories".
+ */
+export class AuditUnreadableError extends Error {
+  constructor(what: string, detail: string) {
+    super(`${what} unreadable — ${detail}`)
+    this.name = 'AuditUnreadableError'
+  }
+}
+
+/** Parse `bun audit --json` output for one tree. `{}` is a real "no advisories" answer; nothing else empty is. */
+export function parseAuditJson(text: string, tree: string): Advisory[] {
+  const what = `bun audit output for ${tree}`
+  if (text.trim() === '') throw new AuditUnreadableError(what, 'empty output (bun audit failed before printing a result)')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new AuditUnreadableError(what, `not JSON: ${text.trim().slice(0, 160)}`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new AuditUnreadableError(what, 'expected an object keyed by package name')
+  }
+  const out: Advisory[] = []
+  for (const [pkg, list] of Object.entries(parsed)) {
+    if (!Array.isArray(list)) throw new AuditUnreadableError(what, `${pkg}: advisories are not a list`)
+    for (const raw of list as unknown[]) {
+      const a = raw as Record<string, unknown> | null
+      const url = typeof a?.url === 'string' ? a.url : ''
+      const severity = typeof a?.severity === 'string' ? a.severity : ''
+      const id = GHSA_RE.exec(url)?.[0]
+      if (!id) throw new AuditUnreadableError(what, `${pkg}: advisory has no GHSA id in its url (${JSON.stringify(url)})`)
+      if (!SEVERITIES.has(severity)) throw new AuditUnreadableError(what, `${pkg}: unknown severity ${JSON.stringify(severity)}`)
+      out.push({
+        tree,
+        pkg,
+        ghsa: `GHSA-${id.slice(5).toLowerCase()}`,
+        severity: severity as Severity,
+        title: typeof a?.title === 'string' ? a.title : '',
+        url,
+        range: typeof a?.vulnerable_versions === 'string' ? a.vulnerable_versions : '',
+      })
+    }
+  }
+  return out
+}
+
+const key = (a: Pick<Advisory, 'pkg' | 'ghsa'>): string => `${a.pkg}\0${a.ghsa}`
+
+/**
+ * Attach a scope to every advisory. `prod` is the `bun audit --prod` result over the same trees,
+ * and it WINS: a package+advisory the production audit reports is `production` in every tree, so
+ * a tooling copy can never launder a shipped library, and a production finding the full audit
+ * somehow omitted is added rather than dropped. Scope is never inferred any other way.
+ */
+export function classify(all: readonly Advisory[], prod: readonly Advisory[]): Finding[] {
+  const prodKeys = new Set(prod.map(key))
+  const seen = new Set<string>()
+  const out: Finding[] = []
+  for (const a of all) {
+    seen.add(`${a.tree}\0${key(a)}`)
+    out.push({ ...a, scope: prodKeys.has(key(a)) ? 'production' : 'tooling' })
+  }
+  for (const a of prod) {
+    if (!seen.has(`${a.tree}\0${key(a)}`)) out.push({ ...a, scope: 'production' })
+  }
+  return out
+}
+
+/** Read the tracking issues `gh api ... --jq '.[]'` printed: one JSON issue object per line. */
+export function parseTracking(text: string): TrackingRecord[] {
+  const what = 'audit tracking issues'
+  const out: TrackingRecord[] = []
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue
+    let issue: Record<string, unknown>
+    try {
+      issue = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      throw new AuditUnreadableError(what, `not JSON: ${line.slice(0, 160)}`)
+    }
+    // The issues API also lists pull requests; a PR carrying the label is not a tracking issue.
+    if (issue.pull_request) continue
+    const title = typeof issue.title === 'string' ? issue.title : ''
+    const ghsa = GHSA_RE.exec(title)?.[0]
+    if (!ghsa) throw new AuditUnreadableError(what, `#${String(issue.number)} carries the ${TRACKING_LABEL} label but its title names no advisory`)
+    const createdAt = typeof issue.created_at === 'string' ? issue.created_at : ''
+    if (Number.isNaN(Date.parse(createdAt))) throw new AuditUnreadableError(what, `#${String(issue.number)} has no readable created_at`)
+    out.push({
+      ghsa: `GHSA-${ghsa.slice(5).toLowerCase()}`,
+      createdAt,
+      state: issue.state === 'closed' ? 'closed' : 'open',
+      number: typeof issue.number === 'number' ? issue.number : 0,
+    })
+  }
+  return out
+}
+
+export const deadlineOf = (r: Pick<TrackingRecord, 'createdAt'>): Date => new Date(Date.parse(r.createdAt) + DEADLINE_DAYS * DAY_MS)
+
+export type BlockReason =
+  | 'production-high'
+  | 'production-critical'
+  | 'tooling-critical'
+  | 'tooling-high-dependency-change'
+  | 'tooling-high-overdue'
+  | 'tracking-unreadable'
+export type WarnReason = 'tooling-high-tracked' | 'tooling-high-untracked'
+
+export interface Outcome<R> {
+  readonly reason: R
+  readonly finding: Finding
+  readonly detail: string
+}
+
+export interface Verdict {
+  readonly blocked: boolean
+  readonly blocks: readonly Outcome<BlockReason>[]
+  readonly warnings: readonly Outcome<WarnReason>[]
+  readonly allowlisted: readonly Finding[]
+}
+
+export interface DecideInput {
+  readonly findings: readonly Finding[]
+  /** GHSA ids from the allowlist file. */
+  readonly allowlist: ReadonlySet<string>
+  /** Whether THIS change touches a manifest or lockfile. */
+  readonly depsChanged: boolean
+  /** The tracking issues, or `null` when they could not be read. */
+  readonly tracking: readonly TrackingRecord[] | null
+  readonly now: Date
+}
+
+export function decide(input: DecideInput): Verdict {
+  const allow = new Set([...input.allowlist].map((s) => s.toLowerCase()))
+  const blocks: Outcome<BlockReason>[] = []
+  const warnings: Outcome<WarnReason>[] = []
+  const allowlisted: Finding[] = []
+
+  for (const f of input.findings) {
+    if (f.severity !== 'high' && f.severity !== 'critical') continue
+    if (allow.has(f.ghsa.toLowerCase())) {
+      allowlisted.push(f)
+      continue
+    }
+    if (f.scope === 'production') {
+      blocks.push({
+        reason: f.severity === 'critical' ? 'production-critical' : 'production-high',
+        finding: f,
+        detail: 'ships in a production dependency (server runtime or a bundled client library); blocks every merge',
+      })
+    } else if (f.severity === 'critical') {
+      blocks.push({ reason: 'tooling-critical', finding: f, detail: 'tooling-only, but critical always blocks every merge' })
+    } else if (input.depsChanged) {
+      blocks.push({
+        reason: 'tooling-high-dependency-change',
+        finding: f,
+        detail: 'tooling-only high; this change touches a manifest or lockfile, so it may not add or keep a vulnerable tool version',
+      })
+    } else if (input.tracking === null) {
+      blocks.push({
+        reason: 'tracking-unreadable',
+        finding: f,
+        detail: 'tooling-only high; the tracking issues could not be read, so its deadline is unknown (fail closed)',
+      })
+    } else {
+      const records = input.tracking.filter((r) => r.ghsa.toLowerCase() === f.ghsa.toLowerCase())
+      // Oldest wins: a second issue for the same advisory must not restart the clock.
+      const oldest = records.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0]
+      if (!oldest) {
+        warnings.push({
+          reason: 'tooling-high-untracked',
+          finding: f,
+          detail: 'tooling-only high with no tracking issue yet; the scheduled audit opens one with a 7-day deadline',
+        })
+      } else {
+        const deadline = deadlineOf(oldest)
+        if (input.now.getTime() > deadline.getTime()) {
+          blocks.push({
+            reason: 'tooling-high-overdue',
+            finding: f,
+            detail: `tooling-only high, tracked in #${oldest.number}; the fix deadline ${deadline.toISOString().slice(0, 10)} has passed, so every merge is blocked until it is fixed`,
+          })
+        } else {
+          const left = Math.max(0, Math.ceil((deadline.getTime() - input.now.getTime()) / DAY_MS))
+          warnings.push({
+            reason: 'tooling-high-tracked',
+            finding: f,
+            detail: `tooling-only high, tracked in #${oldest.number}; fix deadline ${deadline.toISOString().slice(0, 10)} (${left} day(s) left)`,
+          })
+        }
+      }
+    }
+  }
+  return { blocked: blocks.length > 0, blocks, warnings, allowlisted }
+}
+
+const where = (f: Finding): string => `${f.pkg} (${f.ghsa}, ${f.severity}, ${f.scope}, tree ${f.tree}, range ${f.range || 'unknown'})`
+
+/** The verdict as workflow-command log lines: provenance for every block, warning and suppression. */
+export function renderVerdict(v: Verdict): string[] {
+  const lines: string[] = []
+  for (const b of v.blocks) lines.push(`::error title=audit blocks (${b.reason})::${where(b.finding)} — ${b.detail}`)
+  for (const w of v.warnings) lines.push(`::warning title=audit tracks (${w.reason})::${where(w.finding)} — ${w.detail}`)
+  for (const f of v.allowlisted) lines.push(`allowlisted (.github/ci/audit-allowlist.txt, applies to both scopes): ${where(f)}`)
+  return lines
+}
+
+/** True when a path is a dependency manifest or lockfile: the files whose change makes tooling-only highs blocking. */
+export const MANIFEST_RE = /(^|\/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/
+export const changesDependencies = (changedFiles: readonly string[]): boolean => changedFiles.some((f) => MANIFEST_RE.test(f))
