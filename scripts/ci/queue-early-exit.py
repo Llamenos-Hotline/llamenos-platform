@@ -33,7 +33,8 @@ resolves to "keep going":
     * `cancelled`, `timed_out`, `neutral`, `stale`, an abandoned job, anything that is
       not `failure` -- the buckets `ci-status` calls NO_VERDICT;
     * a failure in a step that says nothing about the code: job setup, checkout, the
-      fork-PR guard, the disk-headroom guard (INFRASTRUCTURE_STEPS);
+      fork-PR and disk-headroom guards, tool and dependency installation, caches,
+      artifact downloads, simulator creation (INFRASTRUCTURE_STEPS);
     * a job that itself exited early: it is a consequence, never a cause.
     * a job list that cannot be read.
 
@@ -60,14 +61,26 @@ from typing import Optional
 #: for a step with this prefix and a `failure` conclusion.
 EARLY_EXIT_STEP_PREFIX = "queue-early-exit:"
 
-#: Steps whose failure is about the environment, not the code under test.
+#: Steps whose failure is about the environment, not the code under test: the runner's own
+#: set-up, the guards that refuse a host, and the installation of tools and caches. A job
+#: that failed in one of these never reached the code, so it is not a verdict on it.
+#: Anything not listed here (codegen, build, test, lint) is a real step.
 INFRASTRUCTURE_STEPS = re.compile(
     r"^(?:Set up job"
+    r"|Complete job"
     r"|Checkout"
     r"|Refuse to run on a fork PR"
     r"|Guard the runner's disk headroom"
     r"|Allocate this runner's backend ports"
-    r"|Complete job)\b",
+    r"|Reclaim this runner's backend ports"
+    r"|Give bun a per-runner temp dir"
+    r"|Setup Bun|Install Bun|Install dependencies"
+    r"|Setup Java|Setup Gradle|Enable KVM"
+    r"|Install Rust|Rust cache|Install cargo-ndk"
+    r"|Install xcodegen|Install xcbeautify"
+    r"|Install Playwright|Get Playwright version"
+    r"|Cache |Download "
+    r"|Create simulator|Boot simulator)",
     re.IGNORECASE,
 )
 

@@ -216,6 +216,19 @@ describe('an infrastructure or no-verdict outcome never stops it', () => {
       },
     ],
   ]
+  for (const step of [
+    'Setup Bun',
+    'Install dependencies',
+    'Install xcodegen',
+    'Install xcbeautify',
+    'Install Rust stable (for crypto xcframework)',
+    'Setup Gradle',
+    'Install Playwright browsers',
+    'Download build artifact',
+    'Create simulator',
+  ]) {
+    infra.push([`a failed set-up/install step: ${step}`, { ...realFailure('ios-build-test'), steps: [{ name: step, conclusion: 'failure' }] }])
+  }
   for (const [label, job] of infra) {
     test(label, async () => {
       const r = await check(['^ios-build-test$'], [job])
@@ -223,6 +236,13 @@ describe('an infrastructure or no-verdict outcome never stops it', () => {
       expect(r.outputs.early_exit).toBeUndefined()
     })
   }
+
+  test('a failure in a build or test step is still real', async () => {
+    for (const step of ['Build and test', 'Run codegen', 'Run unit tests', 'Lint', 'Run XCUITests (shard 0)']) {
+      const r = await check(['^ios-build-test$'], [{ ...realFailure('ios-build-test'), steps: [{ name: step, conclusion: 'failure' }] }])
+      expect(r.code, step).toBe(1)
+    }
+  })
 
   test('a watched job still in progress does not stop it, even with a failed step so far', async () => {
     const midFlight: FakeJob = {
