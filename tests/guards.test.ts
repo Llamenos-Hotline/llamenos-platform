@@ -677,6 +677,7 @@ describe('every long merge-queue job stops early once a real failure has decided
       'android-e2e',
       'backend-bdd',
       'backend-bdd-opt-in',
+      'backend-images',
       'desktop-e2e',
       'e2e',
       'ios-build-test',

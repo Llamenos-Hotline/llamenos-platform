@@ -194,6 +194,8 @@ jobs:
     if: ${{ needs.gate.outputs.run == 'true' }}
     permissions:
       contents: read
+      # Read-only; the called job's queue-early-exit reads this run's job list (#3787).
+      actions: read
       packages: write
     uses: ./.github/workflows/backend-images.yml
 
