@@ -38,6 +38,10 @@ pub use crate::stats::AudioStats;
 #[cfg(feature = "linphone")]
 pub const VENDORED_SDK_SHARE: &str = env!("LLAMENOS_VOICE_SDK_SHARE");
 
+/// The vendored SDK's dynamically loaded mediastreamer2 plugins.
+#[cfg(feature = "linphone")]
+pub const VENDORED_SDK_PLUGINS: &str = env!("LLAMENOS_VOICE_SDK_PLUGINS");
+
 /// Why the stack could not do what it was asked. Never carries a credential.
 #[derive(Debug)]
 pub enum VoiceError {
@@ -83,6 +87,22 @@ pub(crate) mod tests {
     pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_missing_plugin_directory_is_refused_before_core_creation() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("no-mediastreamer2-plugins");
+        let result = VoiceCore::start(VoiceConfig::new(
+            dir.path().join("state"),
+            VENDORED_SDK_SHARE.into(),
+            missing.clone(),
+            Arc::new(|_| {}),
+        ));
+        assert!(
+            matches!(result, Err(VoiceError::Policy(message)) if message.contains("mediastreamer2 plugins missing") && message.contains(missing.to_string_lossy().as_ref()))
+        );
     }
 
     #[test]

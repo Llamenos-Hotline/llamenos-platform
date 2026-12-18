@@ -22,6 +22,8 @@ import {
   findSwallowingKotlinSteps,
   findSwallowingTsSteps,
   androidScenariosThroughSwallow,
+  androidSilentStepsOnDevice,
+  classifyAndroidSilentReach,
   auditAndroidSteps,
   auditDesktopBackendSteps,
   auditSwallowingSteps,
@@ -388,6 +390,89 @@ describe("androidScenariosThroughSwallow", () => {
   });
 });
 
+describe("androidSilentStepsOnDevice (#3673)", () => {
+  /** A device-run feature (platform/mobile, shipped) and an unshipped one (core), bound by one steps file. */
+  function fixture(stepsKt: string, mobile: string, core: string) {
+    const dir = mkdtempSync(join(tmpdir(), "silent-device-"));
+    const features = join(dir, "features");
+    mkdirSync(join(features, "platform/mobile"), { recursive: true });
+    mkdirSync(join(features, "core"), { recursive: true });
+    mkdirSync(join(dir, "steps"), { recursive: true });
+    writeFileSync(join(features, "platform/mobile/f.feature"), mobile);
+    writeFileSync(join(features, "core/g.feature"), core);
+    writeFileSync(join(dir, "steps/S.kt"), stepsKt);
+    writeFileSync(join(dir, "Runner.kt"), `@CucumberOptions(tags = "@android")\nclass Runner\n`);
+    writeFileSync(
+      join(dir, "build.gradle.kts"),
+      `val copyFeatureFiles by tasks.registering(Copy::class) {\n    from("$rootDir/packages/test-specs/features/platform/mobile")\n}\n`
+    );
+    const paths = {
+      runnerKt: join(dir, "Runner.kt"),
+      buildGradle: join(dir, "build.gradle.kts"),
+      stepsDir: join(dir, "steps"),
+      featuresDir: features,
+      baseline: join(dir, "baseline.json"),
+    };
+    const scenarios = [
+      ...parseFeatureFile(join(features, "platform/mobile/f.feature"), features),
+      ...parseFeatureFile(join(features, "core/g.feature"), features),
+    ];
+    const silent = findSilentKotlinSteps(join(dir, "steps/S.kt"), stepsKt);
+    return { paths, scenarios, silent };
+  }
+  const feature = (title: string, steps: string) => `Feature: F\n  @android\n  Scenario: ${title}\n${steps}`;
+  const STEPS = `class S {
+  @Given("the thing exists")
+  fun a() {}
+  @When("I do the thing")
+  fun b() { clickTag("go") }
+  @Then("the thing is done")
+  fun c() { assertTagDisplayed("done") }
+}
+`;
+
+  test("names an empty step bound by a scenario the device runs, whatever its keyword", () => {
+    const f = fixture(
+      STEPS,
+      feature("Runs", "    Given the thing exists\n    When I do the thing\n    Then the thing is done\n"),
+      feature("Never ships", "    Given the thing exists\n")
+    );
+    expect(f.silent.map((s) => s.pattern)).toEqual(["the thing exists"]);
+    const hits = androidSilentStepsOnDevice(f.scenarios, f.silent, f.paths);
+    expect(hits.map((h) => `${h.scenario.featureFile} :: ${h.scenario.title} :: ${h.step}`)).toEqual([
+      "platform/mobile/f.feature :: Runs :: the thing exists",
+    ]);
+  });
+
+  test("a silent step bound only by an unshipped scenario is ratcheted debt, not a device-run defect", () => {
+    const f = fixture(
+      STEPS,
+      feature("Runs", "    When I do the thing\n    Then the thing is done\n"),
+      feature("Never ships", "    Given the thing exists\n")
+    );
+    expect(androidSilentStepsOnDevice(f.scenarios, f.silent, f.paths)).toEqual([]);
+    const reach = classifyAndroidSilentReach(f.scenarios, f.silent, f.paths);
+    expect(reach.map((r) => [r.finding.pattern, r.reach])).toEqual([["the thing exists", "never-reaches-a-device"]]);
+  });
+
+  test("shipping the feature turns the same step into a defect", () => {
+    // The #3673 shape: role-deletion lived in an unshipped file, so its empty steps went unseen.
+    const unshipped = fixture(STEPS, feature("Runs", "    When I do the thing\n"), feature("S", "    Given the thing exists\n"));
+    expect(androidSilentStepsOnDevice(unshipped.scenarios, unshipped.silent, unshipped.paths)).toEqual([]);
+    const shipped = fixture(STEPS, feature("S", "    Given the thing exists\n"), feature("Other", "    When I do the thing\n"));
+    expect(androidSilentStepsOnDevice(shipped.scenarios, shipped.silent, shipped.paths)).toHaveLength(1);
+  });
+
+  test("a step no selected scenario binds is reported as bound-by-no-scenario", () => {
+    const f = fixture(
+      STEPS,
+      feature("Runs", "    When I do the thing\n"),
+      feature("Other", "    When I do the thing\n")
+    );
+    expect(classifyAndroidSilentReach(f.scenarios, f.silent, f.paths).map((r) => r.reach)).toEqual(["bound-by-no-scenario"]);
+  });
+});
+
 // ---- #2678: throwing waits, vacuous assertions, per-step baseline, the repo contract ----
 
 const REPO_ROOT = join(import.meta.dir, "../../..");
@@ -547,6 +632,14 @@ describe("repo contract: the guard passes on this tree", () => {
       expect(e.reason.trim().length).toBeGreaterThan(20);
       expect(findings.some((f) => f.platform === e.platform && f.file === e.file && f.pattern === e.pattern)).toBe(true);
     }
+  });
+
+  test("no silent step is bound by a scenario the device runs, and no baseline can say otherwise (#3673)", () => {
+    const hits = androidSilentStepsOnDevice(
+      loadAllScenarios(),
+      findings.filter((f) => f.platform === "android")
+    );
+    expect(hits.map((h) => `${h.scenario.featureFile} :: ${h.scenario.title} :: ${h.step} -> ${h.silent.file}:${h.silent.line}`)).toEqual([]);
   });
 
   test("swallowed-failure counts are at or below the ratchet", () => {

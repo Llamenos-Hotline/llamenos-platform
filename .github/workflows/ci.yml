@@ -3024,7 +3024,7 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
-    timeout-minutes: 81
+    timeout-minutes: 121
 
     steps:
       # MANDATORY, and must stay the literal first step — same guard, same
@@ -3081,8 +3081,9 @@ jobs:
       # (#2470, #2518). The wait is a script shared with every other
       # caller, not a step flag, so a caller cannot ship without it —
       # scripts/ci/mac-runner-disk-guard-wait.test.ts fails CI on the bare
-      # guard. The job's timeout-minutes is its own 45 PLUS this step's cap;
-      # change them together.
+      # guard. The job's timeout-minutes is its own 45 PLUS this step's 36-minute
+      # cap and the install's 40-minute ceiling: 45 + 36 + 40 = 121. Change them
+      # together; scripts/ci/mac-job-budgets.test.ts pins the arithmetic.
       - name: Guard the runner's disk headroom (wait out a co-tenant)
         timeout-minutes: 36
         env:
@@ -3110,6 +3111,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       # TMPDIR pinned on every bun/node step for node's and bun's JS temp
       # files; it is NOT what `bun install` uses (see the step above). HOME is
@@ -3127,9 +3131,19 @@ jobs:
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
+      # The cold cache has 926 entries and resumes between attempts. One Mac had
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
@@ -3204,11 +3218,17 @@ jobs:
             exit 1
           fi
 
+      # The runner is a non-admin user and /opt/homebrew belongs to the admin, so a
+      # `brew install` here dies on its own lock directory ("Permission denied @
+      # rb_sysopen - /opt/homebrew/var/homebrew/locks/..."), even for a formula
+      # that is already installed. The admin installs these once; this only
+      # installs where one is genuinely absent (a runner that is not the Mac).
+      # scripts/ci/mac-brew-installs.test.ts pins this for every self-hosted job.
       - name: Install xcodegen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Install xcbeautify
-        run: brew install xcbeautify
+        run: command -v xcbeautify >/dev/null 2>&1 || brew install xcbeautify
 
       # Cache DerivedData for incremental Swift builds
       - name: Cache DerivedData
@@ -3332,7 +3352,7 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
-    timeout-minutes: 66
+    timeout-minutes: 106
 
     steps:
       # MANDATORY, and must stay the literal first step. Unlike ios-build-test
@@ -3357,7 +3377,8 @@ jobs:
       # Same guard, same reasoning as ios-build-test's copy: refuse loudly
       # rather than let the shared volume fill and kill the runner agent.
       # It waits for a co-tenant like ios-build-test's copy, for the same
-      # reason (#2533); the job's timeout-minutes is its own 30 PLUS the cap.
+      # reason (#2533). The job's timeout-minutes is its own 30 PLUS this step's
+      # 36-minute cap and the install's 40-minute ceiling: 30 + 36 + 40 = 106.
       - name: Guard the runner's disk headroom (wait out a co-tenant)
         timeout-minutes: 36
         env:
@@ -3380,6 +3401,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       - name: Setup Bun (for codegen)
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -3392,9 +3416,19 @@ jobs:
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
+      # The cold cache has 926 entries and resumes between attempts. One Mac had
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated

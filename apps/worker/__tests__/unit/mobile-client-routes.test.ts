@@ -176,9 +176,15 @@ const SWIFT_WRAPPED_PATH =
  */
 const SWIFT_HUB_OWNED_GET = /getHubOwned\(\s*"(?<path>[^"]*)"/
 
+/**
+ * Kotlin: the hub argument of `hubPath(hubId, ...)` — a name or a qualifier chain, optionally
+ * ending in a no-argument call (`hubId.getOrThrow()`, `apiService.activeHubIdOrThrow()`).
+ */
+const KOTLIN_HUB_ARG = String.raw`[\w.?!]+(?:\(\))?`
+
 /** Kotlin: any qualifier chain; `hubPath(hubId, ...)` carries the hub as its first argument. */
 const KOTLIN_PATH_EXPR =
-  String.raw`(?:[A-Za-z_]\w*\.)*(?:(?<wrapper>hubPath|hp|activeHubPath)\(\s*(?:[\w.?!]+\s*,\s*)?)?"(?<path>[^"]*)"`
+  String.raw`(?:[A-Za-z_]\w*\.)*(?:(?<wrapper>hubPath|hp|activeHubPath)\(\s*(?:${KOTLIN_HUB_ARG}\s*,\s*)?)?"(?<path>[^"]*)"`
 
 /**
  * Android: `apiService.request<T>("PATCH", "/api/settings/spam", body)` and
@@ -189,7 +195,9 @@ const KOTLIN_CALL = new RegExp(
 )
 
 /** Android: a hub-scoping wrapper around a literal, wherever it appears. Verb unseen. */
-const KOTLIN_WRAPPED_PATH = /(?:[A-Za-z_]\w*\.)*(?<wrapper>hubPath|hp|activeHubPath)\(\s*(?:[\w.?!]+\s*,\s*)?"(?<path>[^"]*)"/
+const KOTLIN_WRAPPED_PATH = new RegExp(
+  String.raw`(?:[A-Za-z_]\w*\.)*(?<wrapper>hubPath|hp|activeHubPath)\(\s*(?:${KOTLIN_HUB_ARG}\s*,\s*)?"(?<path>[^"]*)"`,
+)
 
 /** Android: `request<T>(method = "GET", path = "/api/config", ...)`, with named arguments. */
 const KOTLIN_NAMED_CALL = new RegExp(
@@ -470,6 +478,15 @@ describe('#1728 every literal route the mobile clients call is one the worker mo
     // Interpolated paths are skipped rather than mis-resolved; there are always
     // some, and a zero here would mean the regex stopped seeing them.
     expect(scanned[platform].skipped).toBeGreaterThan(0)
+  })
+
+  it('Android: a hub argument that is itself a call is read, so a fallback-group save is scoped to its hub', () => {
+    // `hubPath(hubId.getOrThrow(), "/api/shifts/fallback")` (AdminViewModel.setFallbackGroup) was
+    // unreadable while the hub argument could not end in `()`; the literal then looked unmatched.
+    const saves = scanned.Android.resolvable.filter(
+      s => s.method === 'PUT' && s.path === `/api/hubs/${PARAM}/shifts/fallback` && s.file.endsWith('AdminViewModel.kt'),
+    )
+    expect(saves).toHaveLength(1)
   })
 
   it.each(PLATFORMS)('%s: every /api/ literal in the sources is matched as a call or accounted for', platform => {

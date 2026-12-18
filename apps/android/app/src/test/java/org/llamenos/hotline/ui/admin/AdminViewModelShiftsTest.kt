@@ -5,9 +5,16 @@ import org.llamenos.hotline.crypto.CryptoService
 import androidx.lifecycle.SavedStateHandle
 import io.mockk.every
 import io.mockk.mockk
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -32,7 +39,11 @@ import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.HubMembership
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import org.llamenos.hotline.hub.InviteSigner
 import org.llamenos.hotline.hub.SignedInviteFields
 import org.llamenos.protocol.ChainHead
@@ -65,6 +76,22 @@ class AdminViewModelShiftsTest {
 
     private lateinit var server: MockWebServer
     private val hubFlow = MutableStateFlow<String?>("hub-a")
+    private val membershipFlow = MutableStateFlow<HubMembership>(HubMembership.Loaded)
+
+    /** What `GET .../shifts` and `GET .../shifts/fallback` answer; a test sets them before loading. */
+    private var shiftsBody = """{"shifts":[]}"""
+    private var fallbackResponse = 200 to """{"userPubkeys":[]}"""
+
+    /**
+     * What a held request waits on: a test closes a gate to keep one request pending on the server,
+     * and opens it to let it finish. A held request is answered with what the server held when it
+     * ARRIVED (a read) or applies its change when it is RELEASED (a write), as a real server does.
+     */
+    private var putGate: CountDownLatch? = null
+    private var getFallbackGate: CountDownLatch? = null
+    private var putResponse = 200
+    private var savedFallbackBody: String? = null
+    private val viewModels = mutableListOf<AdminViewModel>()
     private val requests: MutableList<RecordedRequest> = Collections.synchronizedList(mutableListOf())
     private val bodies: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf())
 
@@ -90,6 +117,8 @@ class AdminViewModelShiftsTest {
      */
     private val routes = listOf(
         Route("GET", "/api/hubs/hub-a/shifts", """{"shifts":[]}"""),
+        Route("GET", "/api/hubs/hub-a/shifts/fallback"),
+        Route("GET", "/api/hubs/hub-a/identity/members", DIRECTORY),
         Route("POST", "/api/hubs/hub-a/shifts"),
         Route("PATCH", "/api/hubs/hub-a/shifts/{id}"),
         Route("DELETE", "/api/hubs/hub-a/shifts/{id}"),
@@ -110,7 +139,20 @@ class AdminViewModelShiftsTest {
                 // but they differ by method, so order is not load-bearing here.
                 val route = routes.firstOrNull { it.matches(request) }
                     ?: return MockResponse().setResponseCode(404).setBody("""{"error":"Not Found"}""")
-                return MockResponse().setBody(route.body)
+                return when (route.method to route.path) {
+                    "GET" to "/api/hubs/hub-a/shifts" -> MockResponse().setBody(shiftsBody)
+                    "GET" to "/api/hubs/hub-a/shifts/fallback" -> {
+                        val answer = savedFallbackBody?.let { 200 to it } ?: fallbackResponse
+                        getFallbackGate?.await(HOLD_SECONDS, TimeUnit.SECONDS)
+                        MockResponse().setResponseCode(answer.first).setBody(answer.second)
+                    }
+                    "PUT" to "/api/hubs/hub-a/shifts/fallback" -> {
+                        putGate?.await(HOLD_SECONDS, TimeUnit.SECONDS)
+                        if (putResponse == 200) savedFallbackBody = body
+                        MockResponse().setResponseCode(putResponse).setBody(route.body)
+                    }
+                    else -> MockResponse().setBody(route.body)
+                }
             }
         }
         server.start()
@@ -118,15 +160,25 @@ class AdminViewModelShiftsTest {
 
     @After
     fun tearDown() {
+        // A request still held on the server would resume on Main after it is reset and fail the
+        // next test: let it go and wait for every view model's work to finish first.
+        putGate?.countDown()
+        getFallbackGate?.countDown()
+        runBlocking { viewModels.forEach { it.viewModelScope.coroutineContext[Job]!!.cancelAndJoin() } }
         Dispatchers.resetMain()
         server.shutdown()
     }
 
-    private fun newViewModel(): AdminViewModel {
+    /**
+     * [io] is what requests run on. The default is the test dispatcher, which runs a request on
+     * the calling thread — a test that holds a request on the server needs a real one.
+     */
+    private fun newViewModel(io: CoroutineContext = UnconfinedTestDispatcher()): AdminViewModel {
         val store = InMemoryKeyValueStore()
         store.store(KeystoreService.KEY_HUB_URL, server.url("/").toString().trimEnd('/'))
         val activeHubState = mockk<ActiveHubState>(relaxed = true)
         every { activeHubState.activeHubId } returns hubFlow
+        every { activeHubState.membership } returns membershipFlow
         val apiService = ApiService(
             authInterceptor = mockk(relaxed = true),
             retryInterceptor = mockk(relaxed = true),
@@ -134,9 +186,10 @@ class AdminViewModelShiftsTest {
             activeHubState = activeHubState,
         ).also {
             it.client = OkHttpClient()
-            it.ioDispatcher = UnconfinedTestDispatcher()
+            it.ioDispatcher = io
         }
-        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), activeHubState)
+            .also { viewModels += it }
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path}" }
@@ -238,6 +291,274 @@ class AdminViewModelShiftsTest {
             assertNull(vm.uiState.value.auditError)
         }
 
+    private fun shiftJson(id: String) =
+        """{"id":"$id","encryptedName":"Night","startTime":"09:00","endTime":"17:00","days":[1],"userPubkeys":[],"createdAt":"2026-01-01T00:00:00Z"}"""
+
+    /**
+     * Requests run on OkHttp's own threads, so an assertion on what a load produced has to wait
+     * for the state itself rather than for the test dispatcher to go idle.
+     */
+    private suspend fun AdminViewModel.awaitState(predicate: (AdminUiState) -> Boolean): AdminUiState =
+        uiState.first(predicate)
+
+    /**
+     * [awaitState] with a deadline in real time: `runTest` skips a plain `withTimeout` forward in
+     * virtual time, which would fail a test that is only waiting on the server.
+     */
+    private suspend fun AdminViewModel.awaitStateWithin(predicate: (AdminUiState) -> Boolean): AdminUiState =
+        withContext(Dispatchers.Default) {
+            withTimeout(HOLD_SECONDS * 1000) { uiState.first(predicate) }
+        }
+
+    // ── the tab follows the hub (#3324, same shape as #2565) ─────────────────
+
+    @Test
+    fun `a pending hub membership is not shown as an error`() = runTest(UnconfinedTestDispatcher()) {
+        hubFlow.value = null
+        membershipFlow.value = HubMembership.Unknown
+        val vm = newViewModel()
+
+        vm.selectTab(AdminTab.SHIFTS)
+        vm.loadShiftsTab()
+
+        val state = vm.uiState.value
+        assertNull("the hub list is still loading, which is not a failure", state.adminShiftsError)
+        assertTrue("nothing is known yet, so the tab is still loading", state.isLoadingAdminShifts)
+        assertNull(state.fallbackError)
+    }
+
+    @Test
+    fun `the Shifts tab reloads when the hub list settles after a pending load`() =
+        runTest(UnconfinedTestDispatcher()) {
+            hubFlow.value = null
+            membershipFlow.value = HubMembership.Unknown
+            shiftsBody = """{"shifts":[${shiftJson("shift-1")}]}"""
+            val vm = newViewModel()
+            vm.selectTab(AdminTab.SHIFTS)
+            vm.loadShiftsTab()
+
+            hubFlow.value = "hub-a"
+
+            val state = vm.awaitState { !it.isLoadingAdminShifts && it.adminShifts.isNotEmpty() }
+            assertEquals(listOf("shift-1"), state.adminShifts.map { it.id })
+            assertNull(state.adminShiftsError)
+        }
+
+    @Test
+    fun `no hub shows the empty state, not an error`() = runTest(UnconfinedTestDispatcher()) {
+        hubFlow.value = null
+        val vm = newViewModel()
+
+        vm.selectTab(AdminTab.SHIFTS)
+        vm.loadShiftsTab()
+
+        val state = vm.uiState.value
+        assertNull(state.adminShiftsError)
+        assertTrue(!state.isLoadingAdminShifts && state.adminShifts.isEmpty())
+        assertNull("no hub, so there is no fallback group to show", state.fallbackPubkeys)
+    }
+
+    @Test
+    fun `switching hubs drops the previous hub's shifts and fallback group`() =
+        runTest(UnconfinedTestDispatcher()) {
+            shiftsBody = """{"shifts":[${shiftJson("shift-1")}]}"""
+            fallbackResponse = 200 to """{"userPubkeys":["$MEMBER"]}"""
+            val vm = newViewModel()
+            vm.loadShiftsTab()
+            vm.awaitState { it.adminShifts.isNotEmpty() && it.fallbackPubkeys != null }
+
+            // hub-b has no routes in this server: nothing of hub-a's may survive the switch.
+            hubFlow.value = "hub-b"
+
+            assertTrue(vm.uiState.value.adminShifts.isEmpty())
+            assertNull(vm.uiState.value.fallbackPubkeys)
+        }
+
+    // ── fallback group ───────────────────────────────────────────────────────
+
+    @Test
+    fun `the fallback section lists the saved members`() = runTest(UnconfinedTestDispatcher()) {
+        fallbackResponse = 200 to """{"userPubkeys":["$MEMBER"]}"""
+        val vm = newViewModel()
+
+        vm.loadShiftsTab()
+
+        val state = vm.awaitState { it.fallbackPubkeys != null && it.fallbackCandidates.isNotEmpty() }
+        assertEquals(listOf(MEMBER), state.fallbackPubkeys)
+        assertEquals("Rosa", state.fallbackCandidates.single().displayName)
+    }
+
+    @Test
+    fun `saving the fallback group sends PUT with the chosen pubkeys and shows them`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel()
+            vm.loadShiftsTab()
+            vm.awaitState { it.fallbackPubkeys != null }
+
+            vm.setFallbackGroup(listOf(MEMBER))
+
+            vm.awaitState { it.fallbackPubkeys == listOf(MEMBER) && !it.isSavingFallback }
+            val sent = Json.parseToJsonElement(bodies.getValue("PUT /api/hubs/hub-a/shifts/fallback"))
+                .jsonObject.getValue("userPubkeys").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf(MEMBER), sent)
+            assertNull(vm.uiState.value.fallbackError)
+        }
+
+    @Test
+    fun `a fallback group this user may not manage is not offered`() = runTest(UnconfinedTestDispatcher()) {
+        fallbackResponse = 403 to """{"error":"Forbidden"}"""
+        shiftsBody = """{"shifts":[${shiftJson("shift-1")}]}"""
+        val vm = newViewModel()
+
+        vm.loadShiftsTab()
+        vm.awaitState { it.adminShifts.isNotEmpty() }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.fallbackPubkeys)
+        assertNull(vm.uiState.value.adminShiftsError)
+    }
+
+    @Test
+    fun `a fallback group that cannot be read is an error, never an empty group`() =
+        runTest(UnconfinedTestDispatcher()) {
+            fallbackResponse = 500 to """{"error":"boom"}"""
+            val vm = newViewModel()
+
+            vm.loadShiftsTab()
+
+            val state = vm.awaitState { it.fallbackError != null }
+            assertNull(state.fallbackPubkeys)
+        }
+
+    // ── a reload never costs the admin a save (#3324) ────────────────────────
+
+    /** `loadShiftsTab` is what the Shifts tab calls each time it is shown (its `LaunchedEffect`). */
+    @Test
+    fun `reloading the Shifts tab while a fallback save is pending does not lose the save`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel(Dispatchers.IO)
+            vm.loadShiftsTab()
+            vm.awaitStateWithin { it.fallbackPubkeys != null && it.fallbackCandidates.isNotEmpty() }
+            putGate = CountDownLatch(1)
+
+            vm.setFallbackGroup(listOf(MEMBER))
+            vm.awaitStateWithin { it.isSavingFallback }
+            vm.loadShiftsTab()
+
+            assertTrue("the save is still pending", vm.uiState.value.isSavingFallback)
+            assertEquals("a pending save has not changed the group yet", emptyList<String>(), vm.uiState.value.fallbackPubkeys)
+            putGate!!.countDown()
+
+            val state = vm.awaitStateWithin { !it.isSavingFallback && it.fallbackPubkeys == listOf(MEMBER) }
+            assertNull(state.fallbackError)
+            // The reload ran after the save: it is asked once the save has gone through, so what it
+            // reads is the saved group, not the old one.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HOLD_SECONDS)
+            while (seen().count { it == "GET /api/hubs/hub-a/shifts/fallback" } < 2) {
+                check(System.nanoTime() < deadline) { "the reload never read the group: ${seen()}" }
+                Thread.sleep(5)
+            }
+            val order = seen().filter { it.endsWith("/shifts/fallback") }
+            assertEquals(
+                "the read is asked only once the save has gone through: $order",
+                listOf("GET", "PUT", "GET"), order.map { it.substringBefore(' ') },
+            )
+            vm.awaitStateWithin { !it.isSavingFallback && it.fallbackCandidates.isNotEmpty() }
+            assertEquals(listOf(MEMBER), vm.uiState.value.fallbackPubkeys)
+            assertTrue(!vm.uiState.value.isSavingFallback)
+            vm.showFallbackDialog()
+            assertTrue("editing is available again", vm.uiState.value.showFallbackDialog)
+        }
+
+    @Test
+    fun `a read asked before a save finishes cannot put the old group back`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel(Dispatchers.IO)
+            getFallbackGate = CountDownLatch(1)
+            vm.loadFallbackGroup()
+            // The read is on the server, holding the old (empty) group.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HOLD_SECONDS)
+            while (seen().none { it == "GET /api/hubs/hub-a/shifts/fallback" }) {
+                check(System.nanoTime() < deadline) { "the read never reached the server" }
+                Thread.sleep(5)
+            }
+
+            vm.setFallbackGroup(listOf(MEMBER))
+            vm.awaitStateWithin { it.fallbackPubkeys == listOf(MEMBER) && !it.isSavingFallback }
+            getFallbackGate!!.countDown()
+            // Let the released read finish, then ask what the screen holds.
+            vm.loadFallbackGroup()
+            val state = vm.awaitStateWithin { it.fallbackCandidates.isNotEmpty() }
+
+            assertEquals(listOf(MEMBER), state.fallbackPubkeys)
+        }
+
+    @Test
+    fun `a failed fallback save reports the error, keeps the old group and re-enables editing`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel(Dispatchers.IO)
+            vm.loadShiftsTab()
+            vm.awaitStateWithin { it.fallbackPubkeys != null }
+            putResponse = 500
+            putGate = CountDownLatch(1)
+
+            vm.setFallbackGroup(listOf(MEMBER))
+            vm.awaitStateWithin { it.isSavingFallback }
+            vm.loadShiftsTab()
+            putGate!!.countDown()
+
+            val state = vm.awaitStateWithin { !it.isSavingFallback && it.fallbackError != null }
+            assertEquals(emptyList<String>(), state.fallbackPubkeys)
+            vm.showFallbackDialog()
+            assertTrue(vm.uiState.value.showFallbackDialog)
+        }
+
+    @Test
+    fun `a save cancelled by a hub switch stops saving and does not land on the next hub`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel(Dispatchers.IO)
+            vm.loadShiftsTab()
+            vm.awaitStateWithin { it.fallbackPubkeys != null }
+            putGate = CountDownLatch(1)
+
+            vm.setFallbackGroup(listOf(MEMBER))
+            vm.awaitStateWithin { it.isSavingFallback }
+            hubFlow.value = "hub-b"
+            putGate!!.countDown()
+
+            val state = vm.awaitStateWithin { !it.isSavingFallback }
+            assertNull("hub-a's save must not be shown on hub-b", state.fallbackPubkeys)
+            assertNull(state.fallbackError)
+        }
+
+    @Test
+    fun `a save queued behind another is dropped by a hub switch too`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel(Dispatchers.IO)
+            vm.loadShiftsTab()
+            vm.awaitStateWithin { it.fallbackPubkeys != null }
+            putGate = CountDownLatch(1)
+
+            vm.setFallbackGroup(listOf(MEMBER))
+            vm.awaitStateWithin { it.isSavingFallback }
+            vm.setFallbackGroup(emptyList())
+            hubFlow.value = "hub-b"
+            // The view model has seen the switch once it stops showing hub-a's save as pending.
+            vm.awaitStateWithin { !it.isSavingFallback }
+            putGate!!.countDown()
+
+            // A read waits for every save before it, so once hub-b's read has answered (hub-b has
+            // no routes here: 404) both of hub-a's saves are over.
+            vm.loadFallbackGroup()
+            val state = vm.awaitStateWithin { it.fallbackError != null }
+            assertNull("hub-a's saves must not be shown on hub-b", state.fallbackPubkeys)
+            assertTrue(!state.isSavingFallback)
+            assertEquals(
+                "only the save that was already on the wire is sent",
+                1, seen().count { it.startsWith("PUT ") },
+            )
+        }
+
     /// The mock is a server, not an echo: it must refuse a method the worker does not
     /// mount. Without this, the dispatcher's 404 branch is never exercised and the
     /// assertions above could pass against a mock that answers anything.
@@ -268,6 +589,13 @@ class AdminViewModelShiftsTest {
             )
         }
 }
+
+private const val HOLD_SECONDS = 10L
+
+private val MEMBER = "ab".repeat(32)
+
+private val DIRECTORY =
+    """{"members":[{"id":"u1","pubkey":"$MEMBER","displayName":"Rosa","role":"volunteer","status":"active","createdAt":"2026-01-01T00:00:00Z"}]}"""
 
 /** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
 private val TEST_INVITE_ANCHORS = InviteSigner { hubId, _ ->

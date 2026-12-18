@@ -826,3 +826,31 @@ export async function useScenarioHub(
     .toBe(hubId)
   return hubId
 }
+
+/**
+ * Sign in as a fresh volunteer whose only hub is a hub this scenario owns.
+ *
+ * Every spec that signs in as the shared admin may leave that admin clocked in to
+ * its own hub, and the app acts on every hub its user is a member of (multi-hub
+ * axiom) — so an absence asserted about clock-in-driven behaviour (heartbeats,
+ * voice registration) can only be asserted for a user no other spec can clock in.
+ * A fresh volunteer in a fresh hub is that user. Returns the hub id.
+ */
+export async function useScenarioVolunteer(
+  page: Page,
+  request: APIRequestContext,
+  namePrefix: string,
+): Promise<string> {
+  const { createHubViaApi, createBrowserVolunteerViaApi } = await import('./api-helpers')
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const hubId = await createHubViaApi(request, `${namePrefix}-${suffix}`)
+  const volunteer = await createBrowserVolunteerViaApi(request, { hubId })
+  await page.addInitScript((id) => {
+    (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
+  }, hubId)
+  await loginAsVolunteer(page, volunteer.seedHex)
+  await expect
+    .poll(() => page.evaluate(() => window.__TEST_GET_ACTIVE_HUB?.() ?? null), { timeout: Timeouts.AUTH })
+    .toBe(hubId)
+  return hubId
+}

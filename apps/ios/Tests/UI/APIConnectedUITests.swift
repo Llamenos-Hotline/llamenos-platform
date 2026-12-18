@@ -153,11 +153,20 @@ final class APIConnectedUITests: BaseUITest {
         }
     }
 
+    /// A note belongs to a call (#2125), so text alone must not save and text plus a chosen
+    /// call must. This test used to assert `isEnabled` on Save after typing alone, against a
+    /// hub with no calls: it passed on iOS 26 only because XCUITest there reported
+    /// `isEnabled == true` for a navigation-bar button whatever `.disabled` said, and failed on
+    /// iOS 27.3, which reports the button as disabled — as the app has always made it.
     func testCreateNoteWithTextViaAPI() {
-        given("I am connected as a volunteer") {
+        var callId = ""
+        given("I am connected as a volunteer and a call has finished") {
             launchWithAPI()
-            let dashboard = find("dashboard-title")
-            _ = dashboard.waitForExistence(timeout: 15)
+            XCTAssertTrue(find("dashboard-title").waitForExistence(timeout: 15))
+            callId = simulateIncomingCall(callerNumber: "+15551110006").callId
+            XCTAssertFalse(callId.isEmpty, "Simulation should return a callId")
+            XCTAssertEqual(simulateAnswerCall(callId: callId, pubkey: mockPubkey), "in-progress")
+            XCTAssertEqual(simulateEndCall(callId: callId), "completed")
         }
         when("I navigate to notes and enter text in a new note") {
             navigateToNotes()
@@ -173,10 +182,17 @@ final class APIConnectedUITests: BaseUITest {
             XCTAssertTrue(textEditor.waitForExistence(timeout: 5))
             typeText("API test note - \(Date().timeIntervalSince1970)", into: textEditor)
         }
-        then("the save button should be enabled") {
+        then("saving without a call does nothing") {
+            // Behaviour, not the control's state: see the note on this test.
+            find("save-note").tap()
+            XCTAssertTrue(find("note-text-editor").exists, "The sheet should stay open when saving without a call")
+            XCTAssertFalse(find("note-create-error").exists, "A blocked save should not reach the server")
+        }
+        and("the save button is enabled once the call is chosen") {
+            chooseNoteCall(callId)
             let saveButton = find("save-note")
             XCTAssertTrue(saveButton.exists, "Save button should exist")
-            XCTAssertTrue(saveButton.isEnabled, "Save button should be enabled with text")
+            XCTAssertTrue(saveButton.isEnabled, "Save button should be enabled with text and a call")
         }
     }
 
@@ -724,9 +740,9 @@ final class APIConnectedUITests: BaseUITest {
                 "reports-list", "reports-empty-state",
             ])
 
-            let createButton = find("create-report-button")
+            let createButton = app.buttons["create-report-button"].firstMatch
             XCTAssertTrue(createButton.waitForExistence(timeout: 5), "createButton should exist")
-            createButton.tap()
+            tapWhenSettled(createButton)
         }
         then("I should see the report creation form") {
             let titleInput = find("report-title-input")

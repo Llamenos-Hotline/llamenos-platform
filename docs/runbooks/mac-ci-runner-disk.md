@@ -241,3 +241,76 @@ report. Every host is attempted even after another fails; all failures are
 aggregated before the single repair-dispatch decision. Repair evidence is
 delimited per host and contains the guard report or bounded connection/report
 error used for the verdict. A healthy host never cancels another host's failure.
+
+## How many runners one Mac sustains (measured 2026-12-18: four)
+
+The runner count on a single Mac is a capacity decision with a measured answer, not a
+number to raise because the hardware allows it. Each host is sized on its own; the
+measurement below does not transfer to a host with different cores, memory or disk.
+It is from one 14-core (10 performance, 4 efficiency), 64 GiB Apple-silicon Mac with
+one internal disk (no CI work volume), Spotlight indexing disabled, one iOS 27.3 runtime and one
+Xcode, running full-tier `ios-e2e` groups (`ios-build-test`, `ios-e2e / build (mac)`,
+four `ui` shards).
+
+| runners | what ran | wall | `ui` shard time | notes |
+|---|---|---|---|---|
+| 2 | one full group, nothing else competing (a merge-group run) | ~72 min | 29.2-31.3 min | two waves of two shards; `ios-build-test` 8.3 min, `build (mac)` 8.8 min |
+| 4 | one full group (a `workflow_dispatch` of `ci.yml` on the default branch) | 43 min | 29.8-31.2 min | all four shards in one wave, first attempt, 303 tests executed, 0 failures, no infrastructure retry |
+
+Going from two to four runners removed the second wave and did not slow a single
+shard: the shard cost is the same ~31 min whether two or four run at once. A full
+group costs about 130 runner-minutes, so N runners drain a group in roughly
+`8.8 + 130/N` minutes when nothing else is queued. During the four-shard wave, 84
+samples at 20 s: CPU idle averaged 50% (0% only in the first seconds, when four
+`xcodebuild` processes start together), memory free stayed at or above 83%, the
+compressor held at most 2.9 GiB, swap stayed at 0 MiB, and the internal disk went
+from 837 to a 816 GiB minimum and back to 832 GiB. Afterwards there were no
+leftover `ios-e2e-*` simulators, no PostgreSQL process and no listener on a runner's
+slot ports, and every runner was online and idle.
+
+What the count was **not** shown to do: a fifth or sixth runner. That needs its own
+stage (below) and has not been measured; do not add runners on the strength of the
+table above.
+
+### Adding a runner to a host
+
+Everything a job writes is already per runner: the backend and PostgreSQL ports come
+from the runner name's trailing number (`NATIVE_BACKEND_PORT=3100+N`,
+`NATIVE_BACKEND_PGPORT=5500+N`, valid for N = 1..50), the checkout and `RUNNER_TEMP`
+live in the runner's own `_work`, the Rust toolchain in `~/.ci-rust/<runner name>`
+(#3115), and each shard creates its own simulator. So a new runner needs only:
+
+1. Extract the same runner release into `~/actions-runner-<prefix>-N` (the `MAC_CI_RUNNER_GLOB` pattern must match it) (never copy a
+   configured directory: it carries `.credentials`).
+2. `config.sh --unattended --labels ios-e2e --name <prefix>-N` with a repository
+   registration token. Pass the token on stdin or as `ACTIONS_RUNNER_INPUT_TOKEN`,
+   never as an argument, and never print it. `config.sh` and `env.sh` rewrite `.path`
+   from the calling shell's `PATH`: copy a working runner's `.path` over it **after**
+   `config.sh` runs, or the runner finds no `node`.
+3. `./svc.sh install` writes the LaunchAgent; load it into the same login domain as
+   the other runners (`launchctl bootstrap gui/<uid> <plist>`). It is not started
+   by `install`, and a registered runner whose service is not loaded takes no job,
+   so register first, check, then load.
+4. Check, as that runner's environment (`env -i PATH="$(cat .path)" ...`): `xcodegen`,
+   `xcbeautify`, `node`, `xcrun simctl list runtimes`, a throwaway simulator that
+   creates and boots, and that its two slot ports are free.
+5. Put `MAC_DISK_CONCURRENT_JOBS=<total runner count on this host>` in **every**
+   runner's `.env` on that host (the guard derives each volume's refusal floor from that figure
+   and defaults to 2, so the 12, 5 and 7 GiB floors above scale with it), and restart
+   the older runners while they are idle so they read it. Never lower a floor to make
+   a larger count fit: confirm `bash scripts/ci/mac-runner-disk-guard.sh report` shows
+   every write volume above its new floor, and let the host count stay at the last
+   proven figure when it does not.
+
+Do this only while no job is running or queued on the pool: a registration is cheap,
+but the first job the new runner takes is real work. Back out in the reverse order:
+remove the `ios-e2e` label, unload the service, `config.sh remove` with a removal
+token.
+
+### The next stage, if one is wanted
+
+Add one runner at a time. Dispatch two `ci.yml` runs together (eight shards for the
+new slot count), and compare shard time with the ~31 min above. If shards stay near
+31 min the extra slot is real capacity; if they slow past about 35 min, or memory
+free, swap or the compressor move, the host is the limit and the count goes back to
+the last proven one. Record the samples and run ids here, as above.

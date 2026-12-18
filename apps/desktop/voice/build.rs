@@ -1,5 +1,5 @@
-//! Hands the vendored SDK's resource directory (belr grammars, sounds) to this
-//! crate's own tests and the Tier 2 harness, as `LLAMENOS_VOICE_SDK_SHARE`.
+//! Hands the vendored SDK's resource and mediastreamer2 plugin directories to
+//! this crate's own tests and the Tier 2 harness.
 //! The paths come from llamenos-voice-sys (`links = "linphone"`), which has
 //! already refused a missing or stale vendored tree.
 fn main() {
@@ -16,4 +16,10 @@ fn main() {
         share.display()
     );
     println!("cargo:rustc-env=LLAMENOS_VOICE_SDK_LIB={lib}");
+    println!(
+        "cargo:rustc-env=LLAMENOS_VOICE_SDK_PLUGINS={}",
+        std::path::Path::new(&lib)
+            .join("mediastreamer/plugins")
+            .display()
+    );
 }
