@@ -54,7 +54,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.23.0"
+        versionName = "0.23.1"
 
         testInstrumentationRunner = "org.llamenos.hotline.CucumberHiltRunner"
 
