@@ -1566,10 +1566,28 @@ jobs:
       # same profile as the backend unit suite above — so its safety-rail
       # tests (guards.test.ts asserts every documented safety property) run
       # here rather than only when a human types `bun run test:fleet`.
-      - name: Run fleet orchestrator tests
+      #
+      # Two groups (#3817, tests/orchestrator/split/groups.ts). The WIDE group
+      # reads the tree broadly and runs whenever this job does, exactly as the
+      # whole suite did before. The NARROW group reads a small named set of files
+      # and runs only when the `orchestrator` flag is not `false`: a backend-only
+      # change cannot have changed anything it reads. Read it as `!= 'false'`,
+      # never `== 'true'`, like every step-level flag (#3800): an output that is
+      # missing or empty runs the step, and a skip is only ever the detector
+      # saying "false". The narrow group runs under a read fence, so it cannot
+      # quietly start reading something the flag does not cover;
+      # tests/orchestrator/split/split-groups.test.ts holds the flag, the fence's
+      # input list and these two steps together.
+      - name: Run fleet orchestrator tests (wide)
         run: |
           mkdir -p test-results
-          bunx vitest run --config vitest.orchestrator.config.ts --reporter=default --reporter=junit --outputFile=test-results/fleet.xml
+          bunx vitest run --config vitest.orchestrator.config.ts --project fleet-wide --reporter=default --reporter=junit --outputFile=test-results/fleet-wide.xml
+
+      - name: Run fleet orchestrator tests (narrow)
+        if: needs.changes.outputs.orchestrator != 'false'
+        run: |
+          mkdir -p test-results
+          bunx vitest run --config vitest.orchestrator.config.ts --project fleet-narrow --reporter=default --reporter=junit --outputFile=test-results/fleet-narrow.xml
 
       - name: Upload test results
         if: always()

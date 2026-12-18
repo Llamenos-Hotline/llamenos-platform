@@ -154,7 +154,7 @@ export function describeViolations(vs: readonly Violation[]): string {
     const key = `${v.kind} ${v.path}`
     if (seen.has(key)) continue
     seen.add(key)
-    lines.push(`  ${v.kind.padEnd(7)} ${v.path}  (${v.op})`)
+    lines.push(`  ${v.kind} ${v.path}  (${v.op})`)
   }
   return lines.join('\n')
 }

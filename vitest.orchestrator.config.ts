@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
-import { WIDE_TEST_FILES } from './tests/orchestrator/split/groups'
+import { WIDE_TEST_FILES } from './tests/orchestrator/split/groups.ts'
 
 /**
  * This box runs both this test suite and a real fleet. `orchestrator/src/
