@@ -49,6 +49,8 @@ interface RoleUser {
 
 interface PermMatrixState {
   roleUsers: Record<string, RoleUser>
+  /** Bundle ids the scenario's hub chain may grant (`GET /hubs/:hubId/bundles`). */
+  hubGrantable?: Set<string>
   /** Reusable test resources created by Given steps */
   testVolunteerPubkey?: string
   deletableVolunteerPubkey?: string
@@ -87,10 +89,18 @@ function roleIdFromName(roleName: string): string {
   return map[roleName] ?? `role-${roleName}`
 }
 
-// ── Background: create test users ───────────────────────────────────
+// ── Background: role users, provisioned on demand ──────────────────
+//
+// Every row of the matrix drives exactly ONE role, so a row provisions that
+// role's user and no other. Creating all five up front made each of the ~300
+// rows pay for four users it never called — a hub-scoped member costs a signed
+// chain event plus a device registration, and that setup, not the one request
+// under test, was most of the suite's runtime (#3775). The hub is still the
+// scenario's own, so rows share nothing.
+
+const ROLES = ['super-admin', 'hub-admin', 'reviewer', 'volunteer', 'reporter']
 
 Given('test users exist for all default roles', async ({ request, world }) => {
-  const roles = ['super-admin', 'hub-admin', 'reviewer', 'volunteer', 'reporter']
   // Each role user is a MEMBER of the scenario's hub, which is what makes a role
   // count inside `/hubs/:hubId/*` (`hubContext` 403s before `requirePermission`
   // runs for a non-member). Adding a member writes the grant to `hubRoles` ONLY —
@@ -107,18 +117,32 @@ Given('test users exist for all default roles', async ({ request, world }) => {
   const hubId = getScenarioState(world).hubId
   const grantable = await apiGet<HubFoundingResponse>(request, `/hubs/${hubId}/bundles`)
   expect(grantable.status, 'the hub names its grantable bundles').toBe(200)
-  const inHub = new Set(grantable.data.bundles.map(b => b.bundle))
-  for (const role of roles) {
-    const roleId = roleIdFromName(role)
-    const vol = await createVolunteerViaApi(request, {
-      name: `PM ${role} ${Date.now()}`,
-      roleIds: [roleId],
-      ...(inHub.has(roleId) ? { hubId } : {}),
-    })
-    await updateUserViaApi(request, vol.pubkey, { roles: [roleIdFromName(role)] })
-    getPermMatrixState(world).roleUsers[role] = { deviceKey: vol.deviceKey, pubkey: vol.pubkey, name: vol.name }
-  }
+  getPermMatrixState(world).hubGrantable = new Set(grantable.data.bundles.map(b => b.bundle))
 })
+
+/** The scenario's user for `role`, provisioned on first use. */
+async function roleUser(
+  request: import('@playwright/test').APIRequestContext,
+  world: Record<string, unknown>,
+  role: string,
+): Promise<RoleUser> {
+  const pm = getPermMatrixState(world)
+  const existing = pm.roleUsers[role]
+  if (existing) return existing
+  if (!ROLES.includes(role)) throw new Error(`No default role "${role}" (expected one of ${ROLES.join(', ')})`)
+  if (!pm.hubGrantable) throw new Error('role users are provisioned after the "test users exist for all default roles" background step')
+  const roleId = roleIdFromName(role)
+  const hubId = getScenarioState(world).hubId
+  const vol = await createVolunteerViaApi(request, {
+    name: `PM ${role} ${Date.now()}`,
+    roleIds: [roleId],
+    ...(pm.hubGrantable.has(roleId) ? { hubId } : {}),
+  })
+  await updateUserViaApi(request, vol.pubkey, { roles: [roleId] })
+  const user = { deviceKey: vol.deviceKey, pubkey: vol.pubkey, name: vol.name }
+  pm.roleUsers[role] = user
+  return user
+}
 
 // ── Resource creation Given steps ───────────────────────────────────
 
@@ -149,9 +173,8 @@ Given('a test shift exists', async ({ request, world }) => {
 // with only the volunteer on it would make the assertion vacuous.
 Given('a test shift rosters the volunteer alongside another user', async ({ request, world }) => {
   const pm = getPermMatrixState(world)
-  const volunteer = pm.roleUsers['volunteer']
-  const other = pm.roleUsers['reporter']
-  if (!volunteer || !other) throw new Error('role users were not created')
+  const volunteer = await roleUser(request, world, 'volunteer')
+  const other = await roleUser(request, world, 'reporter')
   const hubId = getScenarioState(world).hubId
   const shift = await createShiftViaApi(request, {
     name: `PM Roster ${Date.now()}`,
@@ -163,8 +186,7 @@ Given('a test shift rosters the volunteer alongside another user', async ({ requ
 })
 
 When('the {string} user lists the hub schedule', async ({ request, world }, role: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
   const hubId = getScenarioState(world).hubId
   getSharedState(world).lastResponse = await apiGet(request, `/hubs/${hubId}/shifts`, user.deviceKey)
 })
@@ -226,8 +248,7 @@ Given('a test note exists', async ({ request, world, workerHub }) => {
 // ── Generic request steps ───────────────────────────────────────────
 
 When('the {string} user sends {string} to {string}', async ({ request, world }, role: string, method: string, path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   // `:hubId` stands for the scenario's own hub, the way a client addresses it.
   const hubPath = path.replace(':hubId', getScenarioState(world).hubId ?? ':hubId')
@@ -235,8 +256,7 @@ When('the {string} user sends {string} to {string}', async ({ request, world }, 
 })
 
 When('the {string} user sends {string} to {string} with valid volunteer body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   const kp = generateTestKeypair()
   getSharedState(world).lastResponse = await apiPost(request, '/users', {
@@ -248,8 +268,7 @@ When('the {string} user sends {string} to {string} with valid volunteer body', a
 })
 
 When('the {string} user sends {string} to the test volunteer endpoint with update body', async ({ request, world }, role: string, _method: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, `/users/${getPermMatrixState(world).testVolunteerPubkey}`, {
     name: uniqueName('PM Updated'),
@@ -257,15 +276,13 @@ When('the {string} user sends {string} to the test volunteer endpoint with updat
 })
 
 When('the {string} user sends {string} to the deletable volunteer endpoint', async ({ request, world }, role: string, _method: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiDelete(request, `/users/${getPermMatrixState(world).deletableVolunteerPubkey}`, user.deviceKey)
 })
 
 When('the {string} user sends {string} to {string} with valid shift body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   const hubId = getScenarioState(world).hubId
   getSharedState(world).lastResponse = await apiPost(request, `/hubs/${hubId}/shifts`, {
@@ -279,8 +296,7 @@ When('the {string} user sends {string} to {string} with valid shift body', async
 })
 
 When('the {string} user sends {string} to the test shift endpoint with shift update body', async ({ request, world }, role: string, _method: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   const hubId = getScenarioState(world).hubId
   getSharedState(world).lastResponse = await apiPatch(request, `/hubs/${hubId}/shifts/${getPermMatrixState(world).testShiftId}`, {
@@ -289,16 +305,14 @@ When('the {string} user sends {string} to the test shift endpoint with shift upd
 })
 
 When('the {string} user sends {string} to the deletable shift endpoint', async ({ request, world }, role: string, _method: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   const hubId = getScenarioState(world).hubId
   getSharedState(world).lastResponse = await apiDelete(request, `/hubs/${hubId}/shifts/${getPermMatrixState(world).deletableShiftId}`, user.deviceKey)
 })
 
 When('the {string} user sends {string} to {string} with fallback body', async ({ request, world }, role: string, _method: string, path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   // Fallback groups are per hub (#2460): the path names the scenario's hub.
   const hubId = getScenarioState(world).hubId
@@ -309,8 +323,7 @@ When('the {string} user sends {string} to {string} with fallback body', async ({
 })
 
 When('the {string} user sends {string} to {string} with valid ban body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPost(request, `/hubs/${getScenarioState(world).hubId}/bans`, {
     phone: uniquePhone(),
@@ -319,8 +332,7 @@ When('the {string} user sends {string} to {string} with valid ban body', async (
 })
 
 When('the {string} user sends {string} to {string} with valid bulk ban body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPost(request, `/hubs/${getScenarioState(world).hubId}/bans/bulk`, {
     phones: [uniquePhone()],
@@ -329,8 +341,7 @@ When('the {string} user sends {string} to {string} with valid bulk ban body', as
 })
 
 When('the {string} user sends {string} to the test ban endpoint', async ({ request, world }, role: string, _method: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   // The ban was made in the scenario's hub, so the unban addresses that hub. The
   // unscoped /bans path is the platform list: it used to answer 200 while lifting
@@ -344,8 +355,7 @@ When('the {string} user sends {string} to the test ban endpoint', async ({ reque
 })
 
 When('the {string} user sends {string} to {string} with valid note body', async ({ request, world, workerHub }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPost(
     request,
@@ -356,8 +366,7 @@ When('the {string} user sends {string} to {string} with valid note body', async 
 })
 
 When('the {string} user sends {string} to the test note reply endpoint with reply body', async ({ request, world, workerHub }, role: string, _method: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   const { encryptedContent, envelopes } = await encryptForTest('pm-test-reply', [user.deviceKey, ADMIN_SEED])
   getSharedState(world).lastResponse = await apiPost(request, `/hubs/${workerHub}/notes/${getPermMatrixState(world).testNoteId}/replies`, {
@@ -367,8 +376,11 @@ When('the {string} user sends {string} to the test note reply endpoint with repl
 })
 
 When('the {string} user sends {string} to {string} with valid invite body', async ({ request, world, workerHub }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
+  // `role-volunteer` is the role the invite grants, and a hub's chain defines a
+  // role only once one of its members carries it — so a volunteer is a member
+  // of this hub before anyone invites into it.
+  await roleUser(request, world, 'volunteer')
 
   getSharedState(world).lastResponse = await apiPost(request, '/invites', {
     hubId: workerHub,
@@ -382,15 +394,13 @@ When('the {string} user sends {string} to {string} with valid invite body', asyn
 })
 
 When('the {string} user sends {string} to the test invite endpoint', async ({ request, world }, role: string, _method: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiDelete(request, `/invites/${getPermMatrixState(world).testInviteCode}`, user.deviceKey)
 })
 
 When('the {string} user sends {string} to {string} with spam settings body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/spam', {
     voiceCaptchaEnabled: false,
@@ -398,8 +408,7 @@ When('the {string} user sends {string} to {string} with spam settings body', asy
 })
 
 When('the {string} user sends {string} to {string} with telephony body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/telephony-provider', {
     type: 'twilio',
@@ -410,8 +419,7 @@ When('the {string} user sends {string} to {string} with telephony body', async (
 })
 
 When('the {string} user sends {string} to {string} with messaging body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/messaging', {
     smsEnabled: false,
@@ -419,8 +427,7 @@ When('the {string} user sends {string} to {string} with messaging body', async (
 })
 
 When('the {string} user sends {string} to {string} with IVR body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/ivr-languages', {
     enabledLanguages: ['en'],
@@ -428,8 +435,7 @@ When('the {string} user sends {string} to {string} with IVR body', async ({ requ
 })
 
 When('the {string} user sends {string} to {string} with transcription body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/transcription', {
     globalEnabled: false,
@@ -437,8 +443,7 @@ When('the {string} user sends {string} to {string} with transcription body', asy
 })
 
 When('the {string} user sends {string} to {string} with custom fields body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPut(request, '/settings/custom-fields', {
     fields: [],
@@ -446,8 +451,7 @@ When('the {string} user sends {string} to {string} with custom fields body', asy
 })
 
 When('the {string} user sends {string} to {string} with call settings body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/call', {
     queueTimeoutSeconds: 120,
@@ -455,8 +459,7 @@ When('the {string} user sends {string} to {string} with call settings body', asy
 })
 
 When('the {string} user sends {string} to {string} with webauthn body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/webauthn', {
     requireForAdmins: false,
@@ -464,8 +467,7 @@ When('the {string} user sends {string} to {string} with webauthn body', async ({
 })
 
 When('the {string} user sends {string} to {string} with TTL body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPatch(request, '/settings/ttl', {
     captchaChallenge: 600000,
@@ -473,8 +475,7 @@ When('the {string} user sends {string} to {string} with TTL body', async ({ requ
 })
 
 When('the {string} user sends {string} to {string} with report type body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   getSharedState(world).lastResponse = await apiPost(request, '/settings/report-types', {
     name: uniqueName('PM ReportType'),
@@ -482,8 +483,7 @@ When('the {string} user sends {string} to {string} with report type body', async
 })
 
 When('the {string} user sends {string} to {string} with valid role body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   // A valid body carries no plaintext name, slug or description (#2780): a platform
   // role's name exists only in per-admin envelopes.
@@ -493,8 +493,7 @@ When('the {string} user sends {string} to {string} with valid role body', async 
 })
 
 When('the {string} user sends {string} to {string} with share body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   // A real file of the scenario hub (#2462: files live only under a hub), and a
   // real re-wrap of its key for the role user — the request a sharing admin's
@@ -511,8 +510,7 @@ When('the {string} user sends {string} to {string} with share body', async ({ re
 })
 
 When('the {string} user sends {string} to {string} with valid hub body', async ({ request, world }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   // A real founder's body: this user's own device signs the genesis (#2963), so
   // a refusal is the permission check's, never a malformed body's.
@@ -527,8 +525,7 @@ When('the {string} user sends {string} to {string} with valid hub body', async (
 })
 
 When('the {string} user sends {string} to {string} with valid report body', async ({ request, world, workerHub }, role: string, _method: string, _path: string) => {
-  const user = getPermMatrixState(world).roleUsers[role]
-  if (!user) throw new Error(`No test user for role "${role}"`)
+  const user = await roleUser(request, world, role)
 
   // Sealed to the reporter AND the admin, as the real report form does (#2113).
   const { encryptedContent, envelopes } = await encryptForTest('pm-test-report', [user.deviceKey, ADMIN_SEED])

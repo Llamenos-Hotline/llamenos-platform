@@ -114,7 +114,7 @@ class AdminDeletionConfirmationTest {
         server.shutdown()
     }
 
-    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), server.activeHubState)
 
     private fun deletesSent() = routes.seen().filter { it.startsWith("DELETE ") || it.startsWith("PUT ") }
 
@@ -336,7 +336,7 @@ class AdminDeletionConfirmationTest {
     @Test
     fun `one tap on delete category leaves the category in place and asks first`() {
         seedReportTypes()
-        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), server.activeHubState)
         setReportCategories(vm)
 
         composeRule.onNodeWithTag("delete-category-rt-1").performClick()
@@ -349,7 +349,7 @@ class AdminDeletionConfirmationTest {
     @Test
     fun `cancelling the delete category dialog keeps the category`() {
         seedReportTypes()
-        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), server.activeHubState)
         setReportCategories(vm)
 
         composeRule.onNodeWithTag("delete-category-rt-1").performClick()
@@ -363,7 +363,7 @@ class AdminDeletionConfirmationTest {
     @Test
     fun `confirming the delete category dialog archives it and the list drops it`() {
         seedReportTypes()
-        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+        val vm = AdminViewModel(server.apiService, SavedStateHandle(mapOf(AdminViewModel.SECTION_ARG to "report-types")), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), server.activeHubState)
         setReportCategories(vm)
 
         composeRule.onNodeWithTag("delete-category-rt-1").performClick()

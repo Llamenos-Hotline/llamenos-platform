@@ -424,16 +424,14 @@ These steps set up automated deployment via `fastlane supply` so future releases
 
 ### Set the GitHub Secret
 
-1. Base64-encode the JSON key:
-   ```bash
-   base64 -w 0 llamenos-fastlane-key.json
-   ```
-2. In the GitHub repo → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
-   - **Name:** `PLAY_SERVICE_ACCOUNT`
-   - **Value:** the base64-encoded JSON string
-3. Click **Add secret**
+CI never uploads to Play (store submission is local, with `fastlane supply` and the key file on your machine). The one thing CI does with this secret is read-only: `verify-release-live.yml` ("Surface 3 — Play internal track versionCode") signs in as the service account and asks Play which `versionCode` is live on the internal track.
 
-The CI `mobile-release` workflow reads `PLAY_SERVICE_ACCOUNT`, decodes it, and passes it to `fastlane supply` for automated uploads.
+1. In the GitHub repo → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
+   - **Name:** `PLAY_SERVICE_ACCOUNT`
+   - **Value:** the **contents of the downloaded `.json` key file, verbatim** — paste the JSON itself (starting `{"type": "service_account", ...}`), **not** a base64-encoded copy and not a file path. The verifier reads it with `json.loads` and refuses any other shape, naming it ("it is the key file BASE64-ENCODED") rather than guessing.
+2. Click **Add secret**
+
+To check what you stored without printing it: `gh secret list | grep PLAY_SERVICE_ACCOUNT` shows it exists; the next **Verify Release Live** run tells you if its shape is wrong. A secret that holds base64 fails Surface 3 with `UNVERIFIED (credential)`, which says nothing about the release.
 
 ---
 
@@ -451,7 +449,7 @@ Before submitting for review (when moving from internal to closed/open track or 
 - [ ] Target audience set to 18+
 - [ ] Internal test track has at least one release uploaded
 - [ ] Play App Signing configured with Google-managed signing key
-- [ ] Service account created and `PLAY_SERVICE_ACCOUNT` secret set in GitHub
+- [ ] Service account created and `PLAY_SERVICE_ACCOUNT` secret set in GitHub as the raw key-file JSON (not base64)
 - [ ] Contact email `support@llamenos-platform.com` is a monitored inbox
 - [ ] Review export compliance: HPKE/AES-256-GCM qualifies for EAR encryption exemption (ENC unrestricted) — confirm before submitting for production
 - [ ] Confirm no advertising SDKs in `apps/android/app/build.gradle.kts`
@@ -473,4 +471,4 @@ Before submitting for review (when moving from internal to closed/open track or 
 → Testers must click the internal testing opt-in link before the app appears. Share the link from the Internal testing → Testers tab.
 
 **Fastlane `supply` fails with 401**
-→ The service account JSON may be malformed after base64 encoding. Decode and re-validate: `echo $PLAY_SERVICE_ACCOUNT | base64 -d | python3 -m json.tool`
+→ The key file may be malformed. Validate it locally: `python3 -m json.tool llamenos-fastlane-key.json`. (For the `PLAY_SERVICE_ACCOUNT` GitHub secret, the value must be that same JSON verbatim, not base64 — see "Set the GitHub Secret".)

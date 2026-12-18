@@ -33,6 +33,7 @@ import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.HubMembership
 import org.llamenos.hotline.model.TelephonyProviderType
 import java.util.Collections
 import org.llamenos.hotline.hub.InviteSigner
@@ -164,11 +165,14 @@ class AdminSettingsRoutesTest {
         server.shutdown()
     }
 
-    private fun apiService(): ApiService {
+    private fun noActiveHub(): ActiveHubState = mockk<ActiveHubState>(relaxed = true).also {
+        every { it.activeHubId } returns MutableStateFlow(null)
+        every { it.membership } returns MutableStateFlow(HubMembership.Loaded)
+    }
+
+    private fun apiService(activeHubState: ActiveHubState = noActiveHub()): ApiService {
         val store = InMemoryKeyValueStore()
         store.store(KeystoreService.KEY_HUB_URL, server.url("/").toString().trimEnd('/'))
-        val activeHubState = mockk<ActiveHubState>(relaxed = true)
-        every { activeHubState.activeHubId } returns MutableStateFlow(null)
         return ApiService(
             authInterceptor = mockk(relaxed = true),
             retryInterceptor = mockk(relaxed = true),
@@ -180,7 +184,10 @@ class AdminSettingsRoutesTest {
         }
     }
 
-    private fun newViewModel() = AdminViewModel(apiService(), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true))
+    private fun newViewModel(): AdminViewModel {
+        val activeHubState = noActiveHub()
+        return AdminViewModel(apiService(activeHubState), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), activeHubState)
+    }
 
     private fun seen() = requests.map { "${it.method} ${it.path?.substringBefore('?')}" }
 

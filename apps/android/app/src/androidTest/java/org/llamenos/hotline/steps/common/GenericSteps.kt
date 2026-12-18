@@ -2,6 +2,7 @@ package org.llamenos.hotline.steps.common
 
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -18,7 +19,9 @@ import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
 import org.junit.Assert.assertFalse
 import org.llamenos.hotline.ui.admin.AdminDeletion
+import org.llamenos.hotline.helpers.SimulationClient
 import org.llamenos.hotline.steps.BaseSteps
+import org.llamenos.hotline.steps.ScenarioHooks
 
 /**
  * Generic interaction step definitions shared across many feature files.
@@ -35,7 +38,10 @@ class GenericSteps : BaseSteps() {
         // Try testTag mappings first for common action buttons
         // FAB tags come before dialog confirm tags so opening forms works
         val tagMap = mapOf(
-            "Save" to listOf("confirm-ban-button", "confirm-shift-save", "confirm-add-volunteer", "confirm-field-save", "note-save-button"),
+            "Save" to listOf(
+                "confirm-ban-button", "confirm-shift-save", "shift-save-assignments",
+                "confirm-add-volunteer", "confirm-field-save", "note-save-button",
+            ),
             "Add Ban" to listOf("confirm-ban-button"),
             "Add Volunteer" to listOf("add-volunteer-fab", "confirm-add-volunteer"),
             "Ban Number" to listOf("add-ban-fab"),
@@ -120,7 +126,6 @@ class GenericSteps : BaseSteps() {
         }
         // Some web-specific text labels and backend-generated text don't appear on Android UI
         val androidAbsentText = setOf(
-            "fallback group",
             "volunteer added", "ban added", "ban removed", "shift created",
             "invite created", "settings updated",
             "paste phone numbers", "spam caller",
@@ -142,9 +147,10 @@ class GenericSteps : BaseSteps() {
 
     @Then("I should see the {string} heading")
     fun iShouldSeeTheHeading(headingText: String) {
-        // The shift schedule has no heading of its own on Android (its tab content opens on the list).
+        // The shift schedule has no heading of its own on Android: its tab is what names it.
         if (headingText.lowercase().contains("shift schedule")) {
-            composeRule.waitForIdle()
+            waitForNode("admin-tab-shifts")
+            onNodeWithTag("admin-tab-shifts").assertIsSelected()
             return
         }
         // A heading the screen does not show is a failure, not a reason to carry on.
@@ -404,9 +410,11 @@ class GenericSteps : BaseSteps() {
 
     // ---- Precondition steps (shared across features) ----
 
+    /** A precondition, so made on the server: a volunteer of the scenario's hub. */
     @Given("a volunteer exists")
     fun aVolunteerExists() {
-        createVolunteerViaUI()
+        ScenarioHooks.seededVolunteerPubkey =
+            SimulationClient.createVolunteer("Test Volunteer", ScenarioHooks.currentHubId)
     }
 
     @Given("I have created a volunteer")

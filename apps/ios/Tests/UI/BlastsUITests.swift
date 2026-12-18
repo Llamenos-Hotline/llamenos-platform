@@ -157,22 +157,22 @@ final class BlastsUITests: BaseUITest {
         }
         then("the date picker and Confirm Schedule appear, and tapping again hides them") {
             XCTAssertTrue(find("blast-schedule-picker").waitForExistence(timeout: 5), "The schedule date picker should appear")
-            // The picker pushes the action rows down the form, and a form renders only the rows
-            // near the screen: Confirm Schedule is the last row, so it is in the accessibility
-            // tree once scrolled to, not when the picker appears.
-            XCTAssertTrue(
-                scroll(to: find("blast-confirm-schedule"), maxSwipes: 5, hittable: false),
-                "Confirm schedule button should appear"
-            )
+            // The picker's section pushes the Actions section down, and a SwiftUI `Form` only
+            // instantiates rows near the viewport: Confirm Schedule is in the data, not yet in
+            // the hierarchy, until the form is scrolled to it (merge group 49964299988).
+            let confirm = scrollToVisible("blast-confirm-schedule")
+            XCTAssertTrue(confirm.exists && confirm.isHittable, "Confirm schedule button should appear")
 
-            scrollAndTap("blast-schedule-button")
+            let hide = scrollToVisible("blast-schedule-button")
+            XCTAssertTrue(hide.isHittable, "Hide Schedule should be reachable")
+            hide.tap()
             XCTAssertTrue(
                 find("blast-schedule-picker").waitForNonExistence(timeout: 5),
                 "Hide Schedule should remove the date picker"
             )
             XCTAssertTrue(
                 find("blast-confirm-schedule").waitForNonExistence(timeout: 5),
-                "Hide Schedule should remove Confirm Schedule too"
+                "Hide Schedule should remove Confirm Schedule"
             )
         }
     }
