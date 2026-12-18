@@ -57,6 +57,8 @@ interface Step {
   name?: string
   uses?: string
   run?: string
+  if?: unknown
+  'continue-on-error'?: unknown
   env?: Record<string, unknown>
 }
 interface Job {
@@ -64,9 +66,16 @@ interface Job {
   env?: Record<string, unknown>
   strategy?: { matrix?: Record<string, unknown> }
   steps?: Step[]
+  if?: unknown
+  needs?: string | string[]
+  uses?: string
+  'timeout-minutes'?: number
+  'continue-on-error'?: unknown
+  permissions?: Record<string, string>
 }
 interface Workflow {
   env?: Record<string, unknown>
+  permissions?: Record<string, string>
   jobs?: Record<string, Job>
 }
 
@@ -538,5 +547,160 @@ describe('`ubuntu-latest` is resolved from the hosted runner the guard runs on',
       '1.64.1',
     ])
     expect([rangeFloor('latest'), rangeFloor('*'), rangeFloor('1.64.1-beta.1')]).toEqual([undefined, undefined, undefined])
+  })
+})
+
+// ── A long merge-queue job stops once a real failure has decided the run (#3787) ──
+//
+// In a merge-queue run the first real failure of a required job decides the
+// outcome: `ci-status` fails whatever the other jobs do next, and the retry is a
+// new merge commit that runs everything again. A long job therefore calls
+// scripts/ci/queue-early-exit.py (its behaviour is tested in
+// scripts/ci/queue-early-exit.test.ts) at its start and between its batches.
+//
+// "Queue-gated" is `needs.changes.outputs.revalidate == 'true'` (a merge-group or
+// manual run). A job that calls a reusable workflow is as long as the longest job
+// in it. What each rule below defends:
+//   * every such job over 15 minutes calls the helper — a new long queue job that
+//     forgets it is a red check here, not a Mac held for 45 minutes;
+//   * the step is named `queue-early-exit:<job id>[:<phase>]`, the structured
+//     marker `ci-status` reads to tell an early exit from a real failure;
+//   * the step can neither be skipped nor swallowed (no `if`, no
+//     `continue-on-error`): an early exit is a FAILED step, so the job concludes
+//     `failure`, "Re-run failed jobs" re-runs it, and it is never a pass;
+//   * the first call comes before any real work, and `actions: read` is granted
+//     to the jobs that call it, never to the whole workflow.
+
+export const EARLY_EXIT_MIN_MINUTES = 15
+export const EARLY_EXIT_STEP_PREFIX = 'queue-early-exit:'
+const EARLY_EXIT_HELPER = 'scripts/ci/queue-early-exit.py'
+
+const asList = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
+
+/**
+ * Steps allowed ahead of the first early-exit check: the checkout it needs, the fork-PR guard
+ * that must stay first, and the port allocation that only sets two env vars.
+ */
+const MAY_PRECEDE_FIRST_CHECK = /^(Checkout|Refuse to run on a fork PR|Allocate this runner's backend ports)/
+
+export interface EarlyExitTarget {
+  /** The ci.yml job id: the name every marker step carries. */
+  id: string
+  /** `file:job` of each job that actually runs the steps. */
+  runners: Array<{ where: string; job: Job; workflow: Workflow }>
+}
+
+/** Every ci.yml job gated on the merge queue whose longest job exceeds the threshold. */
+export function longQueueGatedJobs(workflows: Map<string, Workflow>): EarlyExitTarget[] {
+  const ci = workflows.get('ci.yml')
+  if (!ci) throw new Error('ci.yml not found')
+  const out: EarlyExitTarget[] = []
+  for (const [id, job] of Object.entries(ci.jobs ?? {})) {
+    if (!/needs\.changes\.outputs\.revalidate\s*==\s*'true'/.test(String(job.if ?? ''))) continue
+    if (job.uses) {
+      const called = workflows.get(job.uses.replace('./.github/workflows/', ''))
+      const long = Object.entries(called?.jobs ?? {}).filter(([, j]) => (j['timeout-minutes'] ?? 0) > EARLY_EXIT_MIN_MINUTES)
+      if (long.length > 0) {
+        out.push({
+          id,
+          runners: long.map(([jid, j]) => ({ where: `${job.uses!.replace('./.github/workflows/', '')}:${jid}`, job: j, workflow: called! })),
+        })
+      }
+    } else if ((job['timeout-minutes'] ?? 0) > EARLY_EXIT_MIN_MINUTES) {
+      out.push({ id, runners: [{ where: `ci.yml:${id}`, job, workflow: ci }] })
+    }
+  }
+  return out
+}
+
+/** What is wrong with one runner's early-exit steps; an empty list is a pass. */
+export function earlyExitProblems(id: string, where: string, job: Job): string[] {
+  const problems: string[] = []
+  const steps = job.steps ?? []
+  const checks = steps.map((s, i) => ({ s, i })).filter(({ s }) => (s.name ?? '').startsWith(EARLY_EXIT_STEP_PREFIX))
+  const first = checks[0]
+  if (!first) return [`${where}: calls ${EARLY_EXIT_HELPER} nowhere (no step named ${EARLY_EXIT_STEP_PREFIX}${id})`]
+  if (first.s.name !== `${EARLY_EXIT_STEP_PREFIX}${id}`) {
+    problems.push(`${where}: the first check is named "${first.s.name}", not "${EARLY_EXIT_STEP_PREFIX}${id}"`)
+  }
+  if (checks.length < 2) problems.push(`${where}: checks only once; it must also check between batches`)
+  for (const { s } of checks) {
+    const label = `${where}: "${s.name}"`
+    const parts = (s.name ?? '').split(':')
+    if (parts[1] !== id || parts.length > 3) problems.push(`${label} is not named ${EARLY_EXIT_STEP_PREFIX}${id}[:<phase>]`)
+    if (!(s.run ?? '').includes(`${EARLY_EXIT_HELPER} check --watch `)) problems.push(`${label} does not run ${EARLY_EXIT_HELPER} check --watch …`)
+    if (!s.env || !('GITHUB_TOKEN' in s.env)) problems.push(`${label} passes no GITHUB_TOKEN, so it could never read the job list`)
+    if (s.if !== undefined) problems.push(`${label} has an \`if\`: an early exit that can be skipped is not one`)
+    if (s['continue-on-error'] !== undefined) problems.push(`${label} sets continue-on-error: an early exit must FAIL the job, never be swallowed`)
+  }
+  if (job['continue-on-error'] !== undefined) problems.push(`${where}: the job sets continue-on-error, which would turn an early exit into a pass`)
+  const before = steps.slice(0, first.i).filter((s) => !MAY_PRECEDE_FIRST_CHECK.test(s.name ?? ''))
+  if (before.length > 0) {
+    problems.push(`${where}: real work runs before the first check: ${before.map((s) => s.name ?? s.uses).join(', ')}`)
+  }
+  if (job.permissions?.actions !== 'read') problems.push(`${where}: the job does not grant \`actions: read\`, so the check could not read the run`)
+  return problems
+}
+
+describe('every long merge-queue job stops early once a real failure has decided the run (#3787)', () => {
+  const workflows = loadWorkflows()
+  const targets = longQueueGatedJobs(workflows)
+
+  test('finds exactly the long queue-gated jobs (an empty scan would pass vacuously)', () => {
+    expect(targets.map((t) => t.id).sort()).toEqual([
+      'android-build-test',
+      'android-e2e',
+      'backend-bdd',
+      'backend-bdd-opt-in',
+      'desktop-e2e',
+      'e2e',
+      'ios-build-test',
+      'ios-e2e',
+    ])
+    // A reusable workflow's long jobs are the ones that run, not the caller.
+    expect(targets.find((t) => t.id === 'ios-e2e')!.runners.map((r) => r.where).sort()).toEqual(['ios-e2e.yml:build', 'ios-e2e.yml:ui'])
+  })
+
+  test('each calls the helper first, between batches, as a step that cannot be skipped or swallowed', () => {
+    const problems = targets.flatMap((t) => t.runners.flatMap((r) => earlyExitProblems(t.id, r.where, r.job)))
+    expect(problems).toEqual([])
+  })
+
+  test('actions: read is granted to the jobs that call it, never to a whole workflow', () => {
+    for (const [file, wf] of workflows) {
+      expect(`${file}: ${JSON.stringify(wf.permissions ?? {})}`).not.toMatch(/"actions"/)
+    }
+    const ci = workflows.get('ci.yml')!
+    expect(ci.jobs!['ios-e2e'].permissions?.actions).toBe('read')
+  })
+
+  test('ci-status requires every one of them, so an early exit can never be missed', () => {
+    const needs = asList(workflows.get('ci.yml')!.jobs!['ci-status'].needs)
+    for (const t of targets) expect(needs).toContain(t.id)
+  })
+
+  test('ci-status reads the same marker the helper documents', () => {
+    const helper = readFileSync(join(import.meta.dir, '..', EARLY_EXIT_HELPER), 'utf8')
+    expect(helper).toContain(`EARLY_EXIT_STEP_PREFIX = "${EARLY_EXIT_STEP_PREFIX}"`)
+    const script = (workflows.get('ci.yml')!.jobs!['ci-status'].steps ?? []).map((s) => s.run ?? '').join('\n')
+    expect(script).toContain(`startswith("${EARLY_EXIT_STEP_PREFIX}")`)
+  })
+
+  test('a long queue-gated job that forgot the helper is reported', () => {
+    const forgetful: Job = { steps: [{ name: 'Checkout' }, { name: 'Run tests' }], permissions: { contents: 'read' } }
+    expect(earlyExitProblems('e2e', 'ci.yml:e2e', forgetful)).toEqual([expect.stringContaining('nowhere')])
+  })
+
+  test('a check that is conditional, swallowed or late is reported', () => {
+    const good: Step = { name: 'queue-early-exit:e2e', run: `python3 ${EARLY_EXIT_HELPER} check --watch any`, env: { GITHUB_TOKEN: 'x' } }
+    const mid: Step = { ...good, name: 'queue-early-exit:e2e:mid' }
+    const base: Job = { steps: [{ name: 'Checkout' }, good, mid], permissions: { actions: 'read' } }
+    expect(earlyExitProblems('e2e', 'w', base)).toEqual([])
+    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, { ...good, if: "github.event_name == 'merge_group'" }, mid] })).toEqual([expect.stringContaining('`if`')])
+    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, { ...good, 'continue-on-error': true }, mid] })).toEqual([expect.stringContaining('continue-on-error')])
+    expect(earlyExitProblems('e2e', 'w', { ...base, 'continue-on-error': true })).toEqual([expect.stringContaining('continue-on-error')])
+    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, { name: 'Install dependencies' }, good, mid] })).toEqual([expect.stringContaining('real work runs before')])
+    expect(earlyExitProblems('e2e', 'w', { ...base, permissions: { contents: 'read' } })).toEqual([expect.stringContaining('actions: read')])
+    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, good] })).toEqual([expect.stringContaining('only once')])
   })
 })
