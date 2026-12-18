@@ -742,6 +742,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
     timeout-minutes: 30
 
     strategy:
@@ -752,6 +754,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -787,6 +797,12 @@ jobs:
         with:
           name: app-build
           path: dist
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:e2e:before-bootstrap-backend"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
@@ -925,6 +941,8 @@ jobs:
     if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
 
     strategy:
       fail-fast: false
@@ -940,6 +958,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:desktop-e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Install Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -982,6 +1008,12 @@ jobs:
         with:
           admin_pubkey: ${{ env.TEST_ADMIN_PUBKEY }}
           admin_decryption_pubkey: ${{ env.TEST_ADMIN_DECRYPTION_PUBKEY }}
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:desktop-e2e:before-install-rust-stable"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       # ── WASM build (required for crypto-interop-wasm.spec.ts) ──
       - name: Install Rust stable
@@ -1084,11 +1116,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
     timeout-minutes: 30
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:backend-bdd"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -1118,6 +1160,12 @@ jobs:
       # Probes with ldd and touches apt only if a library is missing; bounded retries (#2736).
       - name: Install Playwright OS deps
         run: bash scripts/ci/playwright-deps.sh
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:backend-bdd:before-bootstrap-backend"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
@@ -1205,11 +1253,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
     timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:backend-bdd-opt-in"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -1275,6 +1333,12 @@ jobs:
           # The ban-list and messaging-thread hash keys are secret FILES the app mounts, never .env entries.
           source scripts/lib/server-hash-keys.sh
           ensure_hash_key_files deploy/docker/secrets 0444
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:backend-bdd-opt-in:before-build-and-start-docker-compose-core-services"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Build and start Docker Compose (core services)
         run: |
@@ -2402,6 +2466,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
     timeout-minutes: 25
     # app/build.gradle.kts relocates the build directory off the checkout (to
     # $RUNNER_TEMP/llamenos-android-build-<hash>) unless ANDROID_BUILD_DIR names
@@ -2415,6 +2481,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:android-build-test"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-e2e \('
 
       - name: Setup Bun (for codegen)
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -2451,6 +2525,12 @@ jobs:
       - name: Run unit tests
         working-directory: apps/android
         run: bash ../../scripts/ci/gradle-retry.sh testDebugUnitTest --console=plain
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:android-build-test:before-lint"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-e2e \('
 
       - name: Lint
         working-directory: apps/android
@@ -2530,6 +2610,8 @@ jobs:
     runs-on: ubuntu-latest  # android emulator needs KVM (hosted x86_64 images provide it)
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
     timeout-minutes: 45
     # See android-build-test: without this the result paths below never exist.
     env:
@@ -2543,6 +2625,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:android-e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
 
       - name: Enable KVM hardware acceleration
         run: |
@@ -2660,6 +2750,12 @@ jobs:
       - name: Prove the emulator step needs no network (--offline)
         working-directory: apps/android
         run: bash ../../scripts/ci/assert-connected-test-offline.sh
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:android-e2e:before-bootstrap-backend"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
 
       # ── Start backend services ──────────────────────────────────
       # Android E2E tests need a running backend for hub creation,
@@ -3024,6 +3120,8 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
     timeout-minutes: 121
 
     steps:
@@ -3046,6 +3144,14 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:ios-build-test"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-e2e / '
 
       # Disk headroom, before anything expensive and before this job creates a
       # simulator or a build product.
@@ -3260,6 +3366,12 @@ jobs:
           UDID=$(xcrun simctl create "ios-build-test-${{ github.run_id }}-${{ github.run_attempt }}" "iPhone 17 Pro" "$RUNTIME")
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           echo "Created simulator $UDID on $RUNTIME"
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:ios-build-test:before-build-and-test"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-e2e / '
 
       - name: Build and test
         working-directory: apps/ios
@@ -4555,6 +4667,56 @@ jobs:
           check_job "authorship" "${{ needs.authorship.result }}"
           check_job "platform-suite-coverage" "${{ needs.platform-suite-coverage.result }}"
 
+          # EARLY EXITS (#3787). In a merge-queue run a long job stops itself, on a
+          # failed step named `queue-early-exit:<job id>[:<phase>]`
+          # (scripts/ci/queue-early-exit.py), once a job it watches has really
+          # failed. Such a job concludes `failure` ON PURPOSE (so "Re-run failed
+          # jobs" re-runs it together with the failure that stopped it; a
+          # cancellation would leave no conclusion, #1639), and it is a
+          # CONSEQUENCE, not a second failure. The step name is the structured marker:
+          # no log text is read. The cause named below is the earliest-completed
+          # failed job that is not itself an early exit, under the same
+          # `conclusion == failure` rule check_job uses. A job list that cannot be
+          # read leaves every failure reported as a failure, as before.
+          EARLY=""
+          CAUSE=""
+          REAL_FAILURES=""
+          if [[ -n "$FAILED" ]]; then
+            jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[]' 2>/dev/null | jq -s '.' 2>/dev/null) || jobs_json=""
+            if [[ -n "$jobs_json" ]] && jq -e 'length > 0' <<<"$jobs_json" >/dev/null 2>&1; then
+              early_ids=$(jq -r '[.[] | select(.conclusion == "failure") | .steps[]? | select((.name | startswith("queue-early-exit:")) and .conclusion == "failure") | .name | split(":")[1]] | unique | .[]' <<<"$jobs_json")
+              REAL_FAILURES=$(jq -r '[.[] | select(.conclusion == "failure") | select(any(.steps[]?; (.name | startswith("queue-early-exit:")) and .conclusion == "failure") | not)] | sort_by(.completed_at) | .[] | .name' <<<"$jobs_json")
+              CAUSE=$(head -n 1 <<<"$REAL_FAILURES")
+              kept=""
+              for entry in $FAILED; do
+                if grep -qxF "${entry%%(*}" <<<"$early_ids"; then
+                  EARLY="$EARLY $entry"
+                else
+                  kept="$kept $entry"
+                fi
+              done
+              FAILED="$kept"
+            else
+              echo "(could not read the job list from the Actions API: failures are reported as failures, with no early-exit attribution)"
+            fi
+          fi
+          if [[ -n "$EARLY" ]]; then
+            echo "::error title=ci-status: first real failure::${CAUSE:-none found in the job list of this attempt}. The jobs that stopped early were stopped by it; they did not fail on their own:${EARLY}"
+            {
+              echo "### ci-status: first real failure"
+              echo ""
+              echo "**${CAUSE:-none found in the job list of this attempt}**"
+              echo ""
+              echo "These jobs stopped early because of it (\`not run: <job> failed\`); they are consequences, not independent failures, and a re-run of the failed jobs re-runs them too:${EARLY}"
+              if [[ -n "$REAL_FAILURES" ]]; then
+                echo ""
+                echo "Every real failure, earliest first:"
+                echo ""
+                while IFS= read -r real; do echo "- $real"; done <<<"$REAL_FAILURES"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
           if [[ -n "$NO_VERDICT" ]]; then
             # Which jobs inside the affected matrices were lost, and did they
             # ever get a runner? A job with a runner_name was lost mid-flight;
@@ -4588,7 +4750,11 @@ jobs:
           if [[ -n "$FAILED" ]]; then
             echo "Failed jobs:$FAILED"
           fi
-          if [[ -n "$FAILED" || -n "$NO_VERDICT" ]]; then
+          if [[ -n "$EARLY" ]]; then
+            echo "First real failure: ${CAUSE:-none found in the job list of this attempt}"
+            echo "Stopped early by it (not independent failures):$EARLY"
+          fi
+          if [[ -n "$FAILED" || -n "$NO_VERDICT" || -n "$EARLY" ]]; then
             [[ -z "$NO_VERDICT" ]] || echo "No-verdict jobs (infrastructure, not failures):$NO_VERDICT"
             exit 1
           fi
