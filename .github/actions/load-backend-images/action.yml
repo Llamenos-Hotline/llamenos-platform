@@ -1,0 +1,69 @@
+name: 'Load backend images'
+description: >-
+  Makes the backend's locally built Docker images present on this runner, from the
+  run's single image job (backend-images.yml), and proves they were built from this
+  run's commit. Never builds: an absent, tag-only or mismatched image fails the job
+  (#3797). Run it before any `docker compose up --no-build`.
+
+inputs:
+  backend_images:
+    description: >-
+      The manifest the image job outputs (`needs.backend-images.outputs.images`).
+      Empty or malformed is a failure: the image job did not run or did not finish.
+    required: true
+  github_token:
+    description: >-
+      `github.token`. Used only to `docker login` for a registry-mode pull, so the
+      calling job needs `packages: read` and never `packages: write`.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Read the image manifest
+      id: manifest
+      shell: bash
+      env:
+        BACKEND_IMAGES: ${{ inputs.backend_images }}
+        SOURCE_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error title=Backend images::$*"; exit 2; }
+        [ -n "$BACKEND_IMAGES" ] || fail "no image manifest: the backend-images job did not run or did not finish, and a consumer never rebuilds"
+        jq -e . >/dev/null <<<"$BACKEND_IMAGES" || fail "the image manifest is not JSON"
+        mode="$(jq -r '.mode // empty' <<<"$BACKEND_IMAGES")"
+        case "$mode" in registry|artifact) ;; *) fail "the image manifest has mode '$mode', expected registry or artifact" ;; esac
+        sha="$(jq -r '.sha // empty' <<<"$BACKEND_IMAGES")"
+        [ "$sha" = "$SOURCE_SHA" ] || fail "the image manifest is for commit '$sha', this run tests $SOURCE_SHA"
+        {
+          echo "CI_SOURCE_SHA=$SOURCE_SHA"
+          echo "CI_IMAGE_OWNER=${GITHUB_REPOSITORY_OWNER,,}"
+        } >> "$GITHUB_ENV"
+        echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+    - name: Download the image artifact
+      if: steps.manifest.outputs.mode == 'artifact'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: backend-images
+        path: ${{ runner.temp }}/backend-images
+
+    - name: Load the images from the artifact
+      if: steps.manifest.outputs.mode == 'artifact'
+      shell: bash
+      run: scripts/ci/backend-images.sh load "$RUNNER_TEMP/backend-images/backend-images.tar.zst"
+
+    - name: Log in to the CI package registry (read-only)
+      if: steps.manifest.outputs.mode == 'registry'
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.github_token }}
+
+    - name: Pull the images by digest
+      if: steps.manifest.outputs.mode == 'registry'
+      shell: bash
+      env:
+        BACKEND_IMAGES: ${{ inputs.backend_images }}
+      run: scripts/ci/backend-images.sh pull "$BACKEND_IMAGES"

@@ -186,15 +186,28 @@ jobs:
           path: dist/
           retention-days: 1
 
+  # The backend images, built once for every shard and repeat (#3797), by the same
+  # reusable workflow ci.yml calls. A scheduled run is on `main`, so it also refreshes the
+  # registry layer cache that merge groups import.
+  backend-images:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/backend-images.yml
+
   # The desktop BDD shards: the ci.yml `e2e` job's steps and command (kept in
   # step on purpose: a canary that runs a DIFFERENT command from the queue
   # proves nothing about the queue), run CANARY_REPEATS times per shard. No path
   # filter here: the `gate` job already decided this run is relevant.
   e2e:
-    needs: build
+    needs: [build, backend-images]
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only: the images are pulled by digest from the CI package.
+      packages: read
     # Two passes of a shard; the queue's single pass fits well inside 30.
     timeout-minutes: 60
     strategy:
@@ -243,6 +256,8 @@ jobs:
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
         with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
           admin_pubkey: ${{ env.TEST_ADMIN_PUBKEY }}
           admin_decryption_pubkey: ${{ env.TEST_ADMIN_DECRYPTION_PUBKEY }}
           with_sidecars: "true"
@@ -331,10 +346,10 @@ jobs:
   # a canary hit needs a human (or the supervisor) to decide revert-vs-forward-
   # fix; it must not auto-dispatch a worker onto a moving main.
   report:
-    needs: [gate, build, e2e]
+    needs: [gate, build, backend-images, e2e]
     # `failure()` only - a cancelled run (operator/runner) is not a verdict. A
     # failed gate is reported too: a canary that could not decide is not green.
-    if: ${{ always() && (needs.gate.result == 'failure' || needs.build.result == 'failure' || needs.e2e.result == 'failure') }}
+    if: ${{ always() && (needs.gate.result == 'failure' || needs.build.result == 'failure' || needs.backend-images.result == 'failure' || needs.e2e.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -430,8 +445,8 @@ jobs:
   # Green -> close the open canary issue, so an issue that is still open
   # always means main is still red.
   recover:
-    needs: [build, e2e]
-    if: ${{ always() && needs.build.result == 'success' && needs.e2e.result == 'success' }}
+    needs: [build, backend-images, e2e]
+    if: ${{ always() && needs.build.result == 'success' && needs.backend-images.result == 'success' && needs.e2e.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

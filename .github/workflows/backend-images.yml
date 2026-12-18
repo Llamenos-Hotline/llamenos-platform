@@ -1,0 +1,143 @@
+# Builds the backend's Docker images ONCE per CI run (#3797) and hands the same
+# bytes to every job that starts the stack.
+#
+# Called by ci.yml, main-canary.yml and android-nightly.yml as the job
+# `backend-images`. Before this, ten jobs per merge-queue run each ran
+# `docker compose up --build` and rebuilt the app image (bun install, the Rust
+# crypto library, the server bundle) plus three sidecars on their own runner:
+# ~33 runner-minutes per run, measured on run 50196392952.
+#
+# THE IMAGES AND HOW THEY TRAVEL. scripts/ci/backend-images.sh builds four images
+# (app, sip-bridge, signal-notifier, asterisk), labels each with
+# `io.llamenos.ci.source-sha=<commit>`, and the job outputs a manifest:
+#
+#   registry  merge-group and default-branch runs. Each image is pushed to its own package in the
+#             internal CI namespace (`ghcr.io/<owner>/llamenos-ci-<name>`, never the
+#             release package) and the manifest carries `name@sha256:<digest>`.
+#             Consumers pull by digest. A tag (`sha-<commit>`) is written for humans
+#             only and is never what a consumer resolves, so no other run, including
+#             another PR's with write access, can substitute an image.
+#   artifact  every pull request (fork, Dependabot and same-repo) and every other branch.
+#             The job builds with no registry credential at all and uploads
+#             `docker save | zstd` as a run artifact; consumers `docker load` it.
+#
+# The mode is decided once, here, from the event. A consumer never chooses and never
+# falls back: a missing artifact, a tag-only ref, an image from another commit all
+# fail the consuming job (see .github/actions/load-backend-images).
+#
+# PERMISSIONS. `packages: write` is on THIS job's caller (the job `backend-images`
+# in each calling workflow) and nowhere else; every consumer has `packages: read`
+# or nothing. The workflow-level default is none. The `mode` step routes every
+# pull request to artifact mode before any login is attempted, so a pull request
+# never logs in to the registry, and a fork PR's token is read-only whatever is
+# requested.
+#
+# Operator-side: the token of a run of this workflow can write any package the
+# repository is linked to. Keep the release package's "Manage Actions access" at
+# Read for this repository, and give the CI packages (`llamenos-ci-*`) Write (and
+# Admin, for ci-image-retention.yml).
+#
+# LAYER CACHE (#2628). BuildKit's registry cache for each image lives in
+# `ghcr.io/<owner>/llamenos-ci-cache:<service>`, imported with the job's own
+# authenticated login: the previous cache sat in the release package and was
+# imported anonymously, got a 401 and rebuilt from scratch in 58 of 96 jobs. Only the
+# runs that use registry mode (merge group, default branch) read or write it, so an
+# unreviewed PR can neither seed layers a gating run imports nor see them.
+#
+# RETENTION. ci-image-retention.yml deletes CI image versions older than 14 days,
+# keeping any commit a still-running workflow is testing.
+name: Backend images
+
+on:
+  workflow_call:
+    outputs:
+      images:
+        description: >-
+          JSON manifest {mode, sha, images}. mode is `registry` (images maps each
+          service to a digest-pinned ref) or `artifact` (the images are in the
+          `backend-images` run artifact). Consumers pass it to
+          .github/actions/load-backend-images and never interpret it themselves.
+        value: ${{ jobs.build.outputs.images }}
+
+permissions: {} # deny-all; per-job permissions below
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # The only write scope in a run's backend-image path. The calling job grants it.
+      packages: write
+    outputs:
+      images: ${{ steps.build.outputs.images }}
+    env:
+      CI_SOURCE_SHA: ${{ github.sha }}
+      CI_SOURCE_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Decided from the event and ref alone, before any credential is used. Registry mode
+      # (push to the internal CI package, write the layer cache) is for runs of reviewed code
+      # only: a merge group, or the default branch. Every pull request, fork or same-repo,
+      # and every run on any other branch builds locally and ships an artifact, and logs in
+      # to nothing: a pull request runs ITS OWN copy of this workflow and script, so a token
+      # it could use is a token it could point at any package linked to the repository,
+      # the release package included. (A fork PR and a Dependabot PR hold a read-only token
+      # in any case.)
+      - name: Choose how the images travel
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          mode=artifact
+          if [ "$EVENT_NAME" = merge_group ] || [ "$REF" = refs/heads/main ]; then mode=registry; fi
+          {
+            echo "mode=$mode"
+            # Whoever may push images may seed the layer cache later gating runs import.
+            echo "cache_write=$([ "$mode" = registry ] && echo true || echo false)"
+            echo "owner=${GITHUB_REPOSITORY_OWNER,,}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to the CI package registry
+        if: steps.mode.outputs.mode == 'registry'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build the images
+        id: build
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          CACHE_WRITE: ${{ steps.mode.outputs.cache_write }}
+          CI_IMAGE_OWNER: ${{ steps.mode.outputs.owner }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/backend-images"
+          flags=(--mode "$MODE" --out "$out")
+          if [ "$CACHE_WRITE" = true ]; then flags+=(--cache-write); fi
+          scripts/ci/backend-images.sh build "${flags[@]}"
+          echo "images=$(jq -c . "$out/manifest.json")" >> "$GITHUB_OUTPUT"
+
+      # Artifact mode only. `if-no-files-found: error`: an image job that produced
+      # no archive must fail here, not leave ten consumers to discover it.
+      - name: Upload the image archive
+        if: steps.mode.outputs.mode == 'artifact'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-images
+          path: ${{ runner.temp }}/backend-images/backend-images.tar.zst
+          if-no-files-found: error
+          retention-days: 3
+          # Already compressed with zstd.
+          compression-level: 0
+          overwrite: true

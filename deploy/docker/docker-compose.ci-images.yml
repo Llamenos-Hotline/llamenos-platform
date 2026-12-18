@@ -1,0 +1,35 @@
+# Overlay for CI jobs that start the backend from the images the run's single
+# image job built (#3797). Layer it LAST:
+#
+#   CI_SOURCE_SHA=<commit> docker compose --env-file .env \
+#     -f deploy/docker/docker-compose.yml \
+#     -f deploy/docker/docker-compose.test.yml \
+#     -f deploy/docker/docker-compose.ci-images.yml \
+#     up -d --no-build --wait app
+#
+# Every locally built service is pinned to `llamenos-ci/<service>:<commit>`, the
+# name scripts/ci/backend-images.sh gives the image it loaded (artifact mode) or
+# pulled by digest and retagged (registry mode), and `pull_policy: never` means
+# compose can neither rebuild it nor quietly fetch a different one: an absent
+# image is an error. The commit is in the name, so an image from any other run
+# cannot be mistaken for this one. `backend-images.sh verify` additionally checks
+# the source-SHA label inside the image before compose starts anything.
+#
+# Compose still holds the `build:` of each service (this overlay does not remove
+# it), so a developer's `up --build` against the base files is unchanged. CI never
+# passes --build: tests/orchestrator/backend-image-reuse.test.ts fails a workflow
+# that does. The names here are mirrored in the table at the top of
+# backend-images.sh; the same test compares them.
+services:
+  app:
+    image: llamenos-ci/app:${CI_SOURCE_SHA:?set CI_SOURCE_SHA to the commit the images were built from}
+    pull_policy: never
+  sip-bridge:
+    image: llamenos-ci/sip-bridge:${CI_SOURCE_SHA:?set CI_SOURCE_SHA to the commit the images were built from}
+    pull_policy: never
+  signal-notifier:
+    image: llamenos-ci/signal-notifier:${CI_SOURCE_SHA:?set CI_SOURCE_SHA to the commit the images were built from}
+    pull_policy: never
+  asterisk:
+    image: llamenos-ci/asterisk:${CI_SOURCE_SHA:?set CI_SOURCE_SHA to the commit the images were built from}
+    pull_policy: never

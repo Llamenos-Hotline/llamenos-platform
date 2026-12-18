@@ -13,8 +13,10 @@
  * puts any edit to it on the full iOS tier (`platform-suite-coverage` needs both).
  *
  * The changes, all of them:
- *   1. `needs:` and `if:` are dropped (there is no `changes` job: the nightly always runs all of
- *      it) and the job gets a display name, so its checks do not read like the queue's.
+ *   1. `needs:` becomes `needs: backend-images` and `if:` is dropped (there is no `changes` job: the
+ *      nightly always runs all of it), and the job gets a display name, so its checks do not read
+ *      like the queue's. The nightly builds the backend images once, in its own `backend-images`
+ *      job calling the reusable workflow ci.yml calls (#3797); the shards only load them.
  *   2. Setup Gradle is read-only. The nightly runs ON the default branch, where the action would
  *      otherwise write one Gradle home per shard into a cache quota whose eviction already costs
  *      merge groups (#3222). A merge group is read-only for the same step already.
@@ -86,6 +88,16 @@ permissions: {} # deny-all; per-job permissions below
 
 `
 
+/** The nightly's own image job: the same reusable workflow ci.yml calls, so the shards below never build. */
+const BACKEND_IMAGES_JOB = `  backend-images:
+    # The only job here with \`packages: write\`; the shards below only read it.
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/backend-images.yml
+
+`
+
 /** Replace exactly one occurrence, or say which anchor is gone. */
 function once(text: string, find: RegExp, replace: (m: string) => string, what: string): string {
   const hits = text.match(new RegExp(find.source, `${find.flags}g`))?.length ?? 0
@@ -116,7 +128,12 @@ function jobBlock(ci: string): string {
 
 export function render(ci: string): string {
   let job = jobBlock(ci)
-  job = once(job, /^ {4}needs: .*\n/m, () => '    name: nightly android-e2e (${{ matrix.shard }})\n', '`needs:` line')
+  job = once(
+    job,
+    /^ {4}needs: .*\n/m,
+    () => '    name: nightly android-e2e (${{ matrix.shard }})\n    needs: backend-images\n',
+    '`needs:` line',
+  )
   job = once(job, /^ {4}if: .*\n/m, () => '', 'job-level `if:` line')
   job = once(
     job,
@@ -127,7 +144,7 @@ export function render(ci: string): string {
   const upload = job.match(/^ {8}uses: actions\/upload-artifact@.*$/m)?.[0]
   if (!upload) throw new Error("gen-android-nightly: ci.yml's android-e2e job has no upload-artifact step to take the pin from")
   job = once(job, new RegExp(`^ {6}- name: ${ANCHOR_STEP}\\n`, 'm'), (m) => `${addedSteps(upload)}${m}`, `"${ANCHOR_STEP}" step`)
-  return `${HEADER}${envBlock(ci)}\njobs:\n${job}`
+  return `${HEADER}${envBlock(ci)}\njobs:\n${BACKEND_IMAGES_JOB}${job}`
 }
 
 if (import.meta.main) {
