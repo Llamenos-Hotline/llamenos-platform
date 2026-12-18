@@ -9,11 +9,31 @@
 # costing 20 min - 2 h of queue wall clock. The queue was the only detector
 # AND the only victim.
 #
-# WHAT THIS DOES. Runs the same desktop BDD shards ONCE PER PUSH TO `main`
-# (a push is one merged group - not once per queue entry), on GitHub-hosted
-# Linux runners. When they fail it opens (or comments on) an issue that names
-# the commit range since the last green canary and the PR behind each commit,
-# so "main is red" is a list of suspects instead of "the queue is flaky".
+# WHAT THIS DOES. Every four hours (and on demand) it runs the same desktop BDD
+# shards the queue runs, each TWICE (`CANARY_REPEATS`), on GitHub-hosted Linux
+# runners. A race that passed the queue once is found by the repeat, not by
+# running once per merge. When anything fails it opens (or comments on) an issue
+# that names the commit range since the last green canary and the PR behind each
+# commit, so "main is red" is a list of suspects instead of "the queue is flaky".
+#
+# WHY NOT PER PUSH (#3799). It used to run once per push to `main`: 325 runs in
+# 30 days, 321 green, ~54 runner-minutes each, on trees the merge queue had
+# just passed with the same shards, holding the hosted-runner slots the queue's
+# own jobs were waiting for. Catching an intermittent race needs repetition, not
+# one run per merge. NEVER add a `push`, `pull_request`, `merge_group` or
+# `workflow_run` trigger back: tests/orchestrator/main-canary-schedule.test.ts
+# fails on one.
+#
+# WHEN A SCHEDULED RUN DOES NOTHING. The `gate` job skips a scheduled run when
+# nothing the queue's desktop scope covers has changed since the last green
+# canary (docs, mobile, site and CI-tooling-only changes - the same file
+# classification ci.yml's `changes` job uses, .github/scripts/
+# detect-changed-platforms.sh, so the two cannot drift). A skipped run is
+# reported green, which is correct: it asserts "nothing relevant moved since the
+# last green", so the next range is measured from it. A manual dispatch always
+# runs. Every case the gate cannot decide (no green run on record, the history
+# unreadable, the last green commit gone) RUNS the canary: it fails toward
+# testing, never toward silence.
 #
 # WHAT THIS IS NOT.
 #   * Not a gate. It is not in ci-status's `needs`, it is not a required
@@ -33,25 +53,22 @@
 
 name: Main Canary
 
+# What started the run and which commit it tested, readable in the run list.
+run-name: Main Canary (${{ github.event_name }}) @ ${{ github.sha }}
+
 on:
-  push:
-    branches: [main]
-    # Mirror of what cannot change the desktop/backend BDD verdict. Skipped
-    # pushes produce no run at all, so "last successful run" below always
-    # means "last run that actually exercised the shards".
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "site/**"
-      - "apps/ios/**"
-      - "apps/android/**"
+  # Every four hours. A fixed minute off the hour: GitHub delays and drops
+  # schedules that fire on :00 under load.
+  schedule:
+    - cron: "17 */4 * * *"
   # Manual run for proving the canary works / re-checking main on demand.
+  # Always runs: the skip decision below applies to scheduled runs only.
   workflow_dispatch:
 
 # One canary at a time, never cancelled: a cancelled canary is a missing
 # verdict. GitHub keeps at most one run pending behind the running one, which
 # is fine - the pending run tests a tree that contains everything it replaced,
-# and `report` names the range back to the last GREEN run, not just the push.
+# and `report` names the range back to the last GREEN run.
 concurrency:
   group: main-canary
   cancel-in-progress: false
@@ -67,10 +84,73 @@ env:
   TEST_ADMIN_DECRYPTION_PUBKEY: "27f9c3be4b64aa793509386bc20da41a1ce70df8f360d574f20035a17726a177"
 
 jobs:
+  # Decides whether this run has anything to test (see the header). Fails open:
+  # every path that cannot decide writes run=true.
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The diff against the last green canary can span many commits.
+          fetch-depth: 0
+
+      - name: Decide whether anything relevant changed since the last green canary
+        id: decide
+        run: |
+          set -uo pipefail
+
+          decide() {
+            echo "run=$1" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Main canary gate: run=$1"
+              echo
+              echo "- Trigger: \`$EVENT_NAME\` at \`$SHA\`"
+              echo "- $2"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "main canary gate: run=$1 - $2"
+            exit 0
+          }
+
+          if [[ "$EVENT_NAME" != "schedule" ]]; then
+            decide true "manual run: always tests, whatever changed"
+          fi
+
+          # A skipped run is a success too, so "last green" below can be a run
+          # that tested nothing; that is deliberate (see the header).
+          GREEN="$(gh run list --repo "$REPO" --workflow main-canary.yml --branch main \
+            --status success --limit 1 --json headSha -q '.[0].headSha // empty' 2>/dev/null)" || GREEN=""
+          [[ -n "$GREEN" ]] || decide true "no green canary run on record (or the run history could not be read)"
+          git cat-file -e "${GREEN}^{commit}" 2>/dev/null || decide true "last green canary commit ${GREEN:0:9} is not in this history"
+          git merge-base --is-ancestor "$GREEN" "$SHA" 2>/dev/null || decide true "last green canary commit ${GREEN:0:9} is not an ancestor of ${SHA:0:9}"
+          [[ "$GREEN" != "$SHA" ]] || decide false "main has not moved since the last green canary (${GREEN:0:9})"
+
+          CHANGED="$(git diff --name-only "$GREEN" "$SHA")" || decide true "could not list the files changed since ${GREEN:0:9}"
+          FLAGS="$(printf '%s\n' "$CHANGED" | bash .github/scripts/detect-changed-platforms.sh)" || decide true "the changed-platform classifier failed"
+
+          # The same two flags that gate ci.yml's `e2e` job in the queue.
+          if grep -qE '^(desktop|backend)=true$' <<< "$FLAGS"; then
+            decide true "desktop/backend scope changed since the last green canary (${GREEN:0:9})"
+          fi
+          decide false "nothing in the desktop/backend scope changed since the last green canary (${GREEN:0:9})"
+
   # Same build ci.yml's `build` does for the e2e shards, minus the validators
   # (codegen:check, i18n validate, typecheck): those gate PRs and the queue and
   # have already run on this tree; the canary only needs the artifact.
   build:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -106,16 +186,17 @@ jobs:
           path: dist/
           retention-days: 1
 
-  # The desktop BDD shards, byte-for-byte the ci.yml `e2e` job's steps (kept in
+  # The desktop BDD shards: the ci.yml `e2e` job's steps and command (kept in
   # step on purpose: a canary that runs a DIFFERENT command from the queue
-  # proves nothing about the queue). Only the `if:` differs - no path filter,
-  # because paths-ignore above already decided this push is relevant.
+  # proves nothing about the queue), run CANARY_REPEATS times per shard. No path
+  # filter here: the `gate` job already decided this run is relevant.
   e2e:
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 30
+    # Two passes of a shard; the queue's single pass fits well inside 30.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -185,9 +266,22 @@ jobs:
             sleep 1
           done
 
+      # Each pass is the queue's own command. EVERY pass runs even when an
+      # earlier one is red (a race may show in only one), and any red pass fails
+      # the shard. Per-pass output dirs keep pass 1's traces from being cleaned
+      # away by pass 2.
       - name: Run E2E tests
-        run: bunx playwright test --project=bootstrap --project=bdd --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1
+        run: |
+          rc=0
+          for pass in $(seq 1 "$CANARY_REPEATS"); do
+            echo "::group::canary pass $pass of $CANARY_REPEATS (shard ${{ matrix.shard }}/${{ strategy.job-total }})"
+            bunx playwright test --project=bootstrap --project=bdd --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1 --output="test-results/pass-$pass" || rc=$?
+            mv test-results/results.json "test-results/results-pass-$pass.json" 2>/dev/null || true
+            echo "::endgroup::"
+          done
+          exit "$rc"
         env:
+          CANARY_REPEATS: "2"
           CI: "true"
           PLAYWRIGHT_BASE_URL: "http://localhost:8788"
           TEST_HUB_URL: http://localhost:3000
@@ -237,9 +331,10 @@ jobs:
   # a canary hit needs a human (or the supervisor) to decide revert-vs-forward-
   # fix; it must not auto-dispatch a worker onto a moving main.
   report:
-    needs: [build, e2e]
-    # `failure()` only - a cancelled run (operator/runner) is not a verdict.
-    if: ${{ always() && (needs.build.result == 'failure' || needs.e2e.result == 'failure') }}
+    needs: [gate, build, e2e]
+    # `failure()` only - a cancelled run (operator/runner) is not a verdict. A
+    # failed gate is reported too: a canary that could not decide is not green.
+    if: ${{ always() && (needs.gate.result == 'failure' || needs.build.result == 'failure' || needs.e2e.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -253,24 +348,20 @@ jobs:
       SHA: ${{ github.sha }}
       RUN_ID: ${{ github.run_id }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      BEFORE: ${{ github.event.before }}
+      EVENT_NAME: ${{ github.event_name }}
     steps:
       - name: Name the suspects and report
         run: |
           set -euo pipefail
 
           # Lower bound of the suspect range: the head of the last GREEN
-          # canary run, not this push's `before`. Pushes whose run was
-          # superseded while another canary was in flight (see `concurrency`)
-          # are folded into this one, so `before` alone would blame too few
-          # commits. Falls back to `before` when there has never been a green
-          # run, and to just this commit when neither resolves.
+          # canary run - everything merged since it, which at a four-hourly
+          # cadence is several pushes, not one. (A skipped scheduled run counts
+          # as green: it asserts nothing relevant moved.) When there has never
+          # been a green run it is just this commit.
           GREEN="$(gh run list --repo "$REPO" --workflow main-canary.yml --branch main \
             --status success --limit 1 --json headSha -q '.[0].headSha // empty' || true)"
           LOWER="${GREEN:-}"
-          if [[ -z "$LOWER" && "$BEFORE" =~ ^[0-9a-f]{40}$ && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
-            LOWER="$BEFORE"
-          fi
 
           SUSPECTS="$(mktemp)"
           if [[ -n "$LOWER" ]] && gh api "repos/$REPO/compare/$LOWER...$SHA" \
@@ -279,7 +370,7 @@ jobs:
             RANGE="since the last green canary (${LOWER:0:9})"
           else
             gh api "repos/$REPO/commits/$SHA" --jq '[.sha, (.commit.message | split("\n")[0])] | @tsv' > "$SUSPECTS"
-            RANGE="this push only (no earlier green canary to bound the range)"
+            RANGE="this commit only (no earlier green canary to bound the range)"
           fi
 
           # One line per suspect: "- `sha9` #PR - subject". The PR comes from
@@ -300,9 +391,10 @@ jobs:
 
           BODY="$(mktemp)"
           {
-            echo "The post-merge canary (desktop BDD shards, the suites that run **only** in the merge queue) failed on \`main\`."
+            echo "The scheduled canary (desktop BDD shards, the suites that run **only** in the merge queue, each run twice) failed on \`main\`."
             echo
-            echo "**Merge commit:** \`$SHA\`${HEAD_PR:+ - PR #$HEAD_PR}"
+            echo "**Tested commit:** \`$SHA\`${HEAD_PR:+ - PR #$HEAD_PR}"
+            echo "**Trigger:** \`$EVENT_NAME\`"
             echo "**Run:** $RUN_URL"
             echo
             echo "### Failed jobs"
