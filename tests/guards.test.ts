@@ -54,6 +54,7 @@ import { join } from 'node:path'
 const WORKFLOWS = join(import.meta.dir, '..', '.github', 'workflows')
 
 interface Step {
+  id?: string
   name?: string
   uses?: string
   run?: string
@@ -642,6 +643,30 @@ export function earlyExitProblems(id: string, where: string, job: Job): string[]
   return problems
 }
 
+/**
+ * A step that reports on a test log runs under `always()`, so a shard that stopped at an
+ * early-exit check would still run it and add a second red step that buries the cause. It must
+ * therefore skip on EVERY check of its job, not only the first: each check needs an `id` and the
+ * report's `if` must test `steps.<id>.outcome`. An empty list is a pass.
+ */
+export const REPORT_STEP_MARKER = 'ui-tests.py report'
+export function earlyExitReportGateProblems(where: string, job: Job): string[] {
+  const steps = job.steps ?? []
+  const checks = steps.filter((s) => (s.name ?? '').startsWith(EARLY_EXIT_STEP_PREFIX))
+  const problems: string[] = []
+  for (const report of steps.filter((s) => (s.run ?? '').includes(REPORT_STEP_MARKER))) {
+    const cond = String(report.if ?? '')
+    for (const check of checks) {
+      if (!check.id) {
+        problems.push(`${where}: "${check.name}" has no \`id\`, so "${report.name}" cannot skip when it stops the shard`)
+      } else if (!cond.includes(`steps.${check.id}.outcome`)) {
+        problems.push(`${where}: "${report.name}" does not skip when "${check.name}" (steps.${check.id}) stops the shard`)
+      }
+    }
+  }
+  return problems
+}
+
 describe('every long merge-queue job stops early once a real failure has decided the run (#3787)', () => {
   const workflows = loadWorkflows()
   const targets = longQueueGatedJobs(workflows)
@@ -664,6 +689,24 @@ describe('every long merge-queue job stops early once a real failure has decided
   test('each calls the helper first, between batches, as a step that cannot be skipped or swallowed', () => {
     const problems = targets.flatMap((t) => t.runners.flatMap((r) => earlyExitProblems(t.id, r.where, r.job)))
     expect(problems).toEqual([])
+  })
+
+  test('a report step skips on every early-exit check of its job, so no stopped shard reports', () => {
+    const ui = workflows.get('ios-e2e.yml')!.jobs!.ui
+    const reports = (ui.steps ?? []).filter((s) => (s.run ?? '').includes(REPORT_STEP_MARKER))
+    expect(reports).toHaveLength(1) // an empty scan would pass vacuously
+    expect(earlyExitReportGateProblems('ios-e2e.yml:ui', ui)).toEqual([])
+  })
+
+  test('a report that omits any early-exit check, or a check with no id, is reported', () => {
+    const check = (name: string, id?: string): Step => ({ id, name, run: `python3 ${EARLY_EXIT_HELPER} check --watch any`, env: { GITHUB_TOKEN: 'x' } })
+    const report = (cond: string): Step => ({ name: 'Report', if: cond, run: `python3 apps/ios/scripts/${REPORT_STEP_MARKER} log` })
+    const all = "always() && steps.a.outcome != 'failure' && steps.b.outcome != 'failure'"
+    const job = (r: Step, bId?: string): Job => ({ steps: [check('queue-early-exit:x', 'a'), check('queue-early-exit:x:mid', bId), r] })
+    expect(earlyExitReportGateProblems('w', job(report(all), 'b'))).toEqual([])
+    expect(earlyExitReportGateProblems('w', job(report("always() && steps.a.outcome != 'failure'"), 'b'))).toEqual([expect.stringContaining('steps.b')])
+    expect(earlyExitReportGateProblems('w', job(report('always()'), 'b'))).toHaveLength(2)
+    expect(earlyExitReportGateProblems('w', job(report(all), undefined))).toEqual([expect.stringContaining('no `id`')])
   })
 
   test('actions: read is granted to the jobs that call it, never to a whole workflow', () => {

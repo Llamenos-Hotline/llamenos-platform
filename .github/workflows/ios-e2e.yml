@@ -1039,6 +1039,7 @@ jobs:
 
       # Between batches (#3787): see the first queue-early-exit step of this job.
       - name: "queue-early-exit:ios-e2e:before-backend"
+        id: early_exit_before_backend
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
@@ -1303,6 +1304,7 @@ jobs:
 
       # Between batches (#3787): see the first queue-early-exit step of this job.
       - name: "queue-early-exit:ios-e2e:before-tests"
+        id: early_exit_before_tests
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
@@ -1608,9 +1610,13 @@ jobs:
 
       # always(): a shard that hits its timeout must still report what ran.
       - name: Report (shard ${{ matrix.shard }})
-        # Not when this shard stopped early: it has no test log, and a second red step
-        # would bury the one that says why (#3787).
-        if: always() && steps.early_exit.outcome != 'failure'
+        # Not when this shard stopped early, at ANY of its checks: it has no (or a partial)
+        # test log, and a second red step would bury the one that says why (#3787).
+        if: >-
+          always()
+          && steps.early_exit.outcome != 'failure'
+          && steps.early_exit_before_backend.outcome != 'failure'
+          && steps.early_exit_before_tests.outcome != 'failure'
         run: |
           # --host lets the report say when ci-timings.json no longer prices a
           # class the way this host ran it — the packer balances the shards by
