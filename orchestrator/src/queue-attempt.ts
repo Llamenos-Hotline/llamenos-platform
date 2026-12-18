@@ -181,6 +181,12 @@ export interface RunJob {
   startedAt: string | undefined
   completedAt: string | undefined
   steps: RunStep[]
+  /** The runner the job ran on (`runner_name`), when the API reported one.
+   *  Read only to tell WHETHER two failures came from distinct hosts — it is
+   *  never printed (queue-outage.ts keeps identities out of every message). */
+  runnerName?: string | undefined
+  /** The job's runner labels (`self-hosted`, `macOS`, …). */
+  labels?: readonly string[] | undefined
 }
 
 /** A job of one of a queue attempt's runs. */
@@ -595,7 +601,7 @@ export interface AttemptReadCache {
 
 export const newAttemptReadCache = (): AttemptReadCache => ({ jobs: new Map(), limits: new Map(), recentRuns: new Map(), annotations: new Map() })
 
-function memo<K, V>(map: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
+export function memo<K, V>(map: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
   const hit = map.get(key)
   if (hit !== undefined) return hit
   const p = load()
@@ -625,6 +631,28 @@ async function normalSamples(
 export interface AttemptRun { id: number; path: string; headSha: string; conclusion: string }
 
 /**
+ * Every job of an attempt's non-passing runs, each stamped with the run that
+ * holds it. One run whose jobs cannot be read makes the whole attempt unread
+ * (`runId` names it): a partial job list could hide the very failure that
+ * decides the verdict. Shared by the verdict above and by the outage
+ * correlation (queue-outage.ts), so both read an attempt through one memo.
+ */
+export async function readAttemptJobs(
+  runs: readonly AttemptRun[],
+  deps: Pick<AttemptReadDeps, 'readRunJobs'>,
+  cache: AttemptReadCache,
+): Promise<{ ok: true; jobs: AttemptJob[] } | { ok: false; runId: number }> {
+  const jobs: AttemptJob[] = []
+  for (const run of runs) {
+    if (PASSING_CONCLUSIONS.includes(run.conclusion)) continue // a passing run holds no failed or cancelled job
+    const runJobs = await memo(cache.jobs, run.id, () => deps.readRunJobs(run.id))
+    if (runJobs === undefined) return { ok: false, runId: run.id }
+    for (const j of runJobs) jobs.push({ ...j, runId: run.id, workflowPath: run.path, headSha: run.headSha })
+  }
+  return { ok: true, jobs }
+}
+
+/**
  * The verdict on one failed queue attempt (all of its workflow runs). The
  * order IS the safety property: failures first, and only an attempt with no
  * failure-class job at all ever reaches the cancellation judgement.
@@ -635,13 +663,9 @@ export async function classifyAttempt(
   deps: AttemptReadDeps,
   cache: AttemptReadCache = newAttemptReadCache(),
 ): Promise<AttemptVerdict> {
-  const jobs: AttemptJob[] = []
-  for (const run of runs) {
-    if (PASSING_CONCLUSIONS.includes(run.conclusion)) continue // a passing run holds no failed or cancelled job
-    const runJobs = await memo(cache.jobs, run.id, () => deps.readRunJobs(run.id))
-    if (runJobs === undefined) return { kind: 'unreadable', reason: `the jobs of run ${run.id} could not be read — cannot rule out its own diff` }
-    for (const j of runJobs) jobs.push({ ...j, runId: run.id, workflowPath: run.path, headSha: run.headSha })
-  }
+  const read = await readAttemptJobs(runs, deps, cache)
+  if (!read.ok) return { kind: 'unreadable', reason: `the jobs of run ${read.runId} could not be read — cannot rule out its own diff` }
+  const jobs = read.jobs
 
   // Reason over shard: a failed job the diff schedules is read for a
   // declaration of its own before the shard map judges it.

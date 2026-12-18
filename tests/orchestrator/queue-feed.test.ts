@@ -1211,6 +1211,205 @@ describe('a deep queue still restores EJECTED entries — add and re-arm are dif
   })
 })
 
+describe('a break shared across independent PRs is not each PR\'s own defect (#2585)', () => {
+  const sha = 'd'.repeat(40)
+  const STEP = 'Generate project'
+  const IOS_JOB = 'ios-e2e / build (mac)'
+  /** A failed job whose failing step is named, on a named runner. */
+  function stepJob(name: string, step: string, over: Partial<RunJob> & { endSec?: number } = {}): RunJob {
+    const { endSec = 0, ...rest } = over
+    const end = new Date(Date.parse('2026-11-05T15:30:00Z') + endSec * 1000).toISOString()
+    return {
+      nodeId: `CR_${name}_${step}`, name, conclusion: 'failure',
+      startedAt: '2026-11-05T15:20:00Z', completedAt: end,
+      steps: [{ name: 'Set up job', conclusion: 'success', completedAt: '2026-11-05T15:20:05Z' }, { name: step, conclusion: 'failure', completedAt: end }],
+      ...rest,
+    }
+  }
+  const fileFor: Record<number, string[]> = {
+    100: ['CHANGELOG.md', 'apps/ios/Info.plist'],
+    101: ['apps/worker/scope.ts'],
+    102: ['apps/android/app/build.gradle.kts'],
+  }
+  interface Rig { prs?: number[]; jobsByRun?: Record<number, RunJob[]>; overrides?: Partial<QueueFeedDeps>; prOver?: Record<number, Partial<QueueFeedPr>> }
+
+  function rig({ prs = [100, 101], jobsByRun, overrides = {}, prOver = {} }: Rig = {}) {
+    const armed: string[] = []
+    const runs = prs.map((n, i) => mkRun(40 + i, 'failure', { headBranch: `gh-readonly-queue/main/pr-${n}-${sha}`, headSha: String(i + 1).repeat(40) }))
+    const jobs = jobsByRun ?? Object.fromEntries(prs.map((n, i) => [40 + i, [stepJob(IOS_JOB, STEP), mkJob('ci-status', 'failure', 7)]]))
+    const logs: string[] = []
+    const deps = mkDeps({
+      listOpenPrNumbers: async () => prs.map((n) => ({ number: n, baseRefName: 'main' })),
+      readPr: async (n) => (prs.includes(n) ? mkPr({ number: n, headRefName: `fleet/backend/${n}`, ...prOver[n] }) : undefined),
+      readPrFiles: async (n) => fileFor[n] ?? [`apps/other/${n}.ts`],
+      platformFlags: async () => ({ ...NO_FLAGS, ios: true }),
+      listMergeGroupRuns: async () => runs,
+      readRunJobs: async (id) => jobs[id],
+      readHeadFirstSeen: async () => '2026-11-05T15:00:00Z',
+      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
+      enableAutoMerge: async (p) => { armed.push(p) },
+      log: (m) => { logs.push(m) },
+      ...overrides,
+    })
+    return { deps, armed, logs }
+  }
+  const reasonFor = (r: Awaited<ReturnType<typeof runQueueFeedWith>>, pr: number) => r.branches[0]?.skipped.find((s) => s.pr === pr)?.reason ?? ''
+
+  it('two disjoint PRs failing the same concrete step are reported as a shared break — and neither is armed', async () => {
+    const t = rig()
+    const r = await runQueueFeedWith(t.deps)
+    expect(t.armed).toEqual([])
+    expect(r.branches[0]?.armed).toEqual([])
+    expect(reasonFor(r, 100)).toMatch(/also failed in the last queue attempt of #101/)
+    expect(reasonFor(r, 101)).toMatch(/also failed in the last queue attempt of #100/)
+    expect(reasonFor(r, 100)).toContain(`${IOS_JOB} › ${STEP}`)
+    expect(reasonFor(r, 100)).toMatch(/not armed until the break clears/)
+    expect(reasonFor(r, 100)).not.toMatch(/a defect to fix, not a retry/)
+    expect(reasonFor(r, 100)).not.toMatch(/#\d{4,}/) // no blocker named without evidence
+  })
+
+  it('the original single-PR own-diff failure is unchanged: one PR is never a shared break', async () => {
+    const t = rig({ prs: [100] })
+    const r = await runQueueFeedWith(t.deps)
+    expect(t.armed).toEqual([])
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+  })
+
+  it('a shared shard alone is not a shared break — different failing steps stay each PR\'s own defect', async () => {
+    const t = rig({ jobsByRun: { 40: [stepJob(IOS_JOB, STEP)], 41: [stepJob(IOS_JOB, 'Run xcodebuild test')] } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(t.armed).toEqual([])
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+    expect(reasonFor(r, 101)).toMatch(/defect to fix, not a retry/)
+  })
+
+  it('a failed job with no failed step is never corroborated', async () => {
+    const bare = [mkJob(IOS_JOB, 'failure', 300)]
+    const t = rig({ jobsByRun: { 40: bare, 41: bare } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+  })
+
+  it('PRs that share a changed file are not independent witnesses', async () => {
+    const t = rig({ overrides: { readPrFiles: async (n) => [n === 100 ? 'CHANGELOG.md' : 'apps/worker/scope.ts', 'package.json'] } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+    expect(reasonFor(r, 101)).toMatch(/defect to fix, not a retry/)
+  })
+
+  it('a peer whose diff cannot be read corroborates nothing', async () => {
+    const t = rig({ overrides: { readPrFiles: async (n) => (n === 101 ? undefined : fileFor[n]) } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(t.armed).toEqual([])
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+    expect(reasonFor(r, 101)).toMatch(/changed-file list could not be read/)
+  })
+
+  it('a peer whose attempt belongs to an EARLIER head is stale evidence and corroborates nothing', async () => {
+    // Run 41 (PR 101) was created 2026-11-05T15:15:19Z; PR 101's head first appeared after it.
+    const t = rig({ overrides: { readHeadFirstSeen: async (head) => (head === 'f'.repeat(40) ? '2026-11-05T16:00:00Z' : '2026-11-05T15:00:00Z') }, prOver: { 101: { headRefOid: 'f'.repeat(40) } } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+    expect(r.branches[0]?.notes.some((n) => n.includes('predates head'))).toBe(true)
+  })
+
+  it('a peer whose head age cannot be read corroborates nothing — a claim fails closed', async () => {
+    const t = rig({ overrides: { readHeadFirstSeen: async (head) => (head === 'f'.repeat(40) ? undefined : '2026-11-05T15:00:00Z') }, prOver: { 101: { headRefOid: 'f'.repeat(40) } } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+  })
+
+  it('a peer that is itself not a candidate (BLOCKED) still counts as evidence', async () => {
+    const t = rig({ prOver: { 101: { mergeStateStatus: 'BLOCKED' } } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(t.armed).toEqual([])
+    expect(reasonFor(r, 100)).toMatch(/also failed in the last queue attempt of #101/)
+  })
+
+  it('a peer whose own diff cannot schedule the shard is a sibling\'s victim, not a witness', async () => {
+    const t = rig({ overrides: { platformFlags: async (files) => ({ ...NO_FLAGS, ios: files.includes('CHANGELOG.md'), backend: !files.includes('CHANGELOG.md') }) } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+    expect(t.armed).toEqual(['101']) // the sibling path is preserved: eligible, as before
+  })
+
+  it('a genuine failure beside the shared one keeps the PR a defect', async () => {
+    const t = rig({ jobsByRun: { 40: [stepJob(IOS_JOB, STEP), stepJob('backend-bdd', 'Run scenarios')], 41: [stepJob(IOS_JOB, STEP)] }, overrides: { platformFlags: async () => ({ ...NO_FLAGS, ios: true, backend: true }) } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+  })
+
+  it('two distinct self-hosted runners failing within 60 s is classified as a host condition, without naming either', async () => {
+    const t = rig({ jobsByRun: {
+      40: [stepJob(IOS_JOB, STEP, { runnerName: 'mac-one', labels: ['self-hosted', 'macOS'], endSec: 0 })],
+      41: [stepJob(IOS_JOB, STEP, { runnerName: 'mac-two', labels: ['self-hosted', 'macOS'], endSec: 40 })],
+    } })
+    const r = await runQueueFeedWith(t.deps)
+    const reason = reasonFor(r, 100)
+    expect(reason).toMatch(/host\/toolchain condition/)
+    expect(`${reason}\n${renderQueueFeed(r)}\n${t.logs.join('\n')}`).not.toMatch(/mac-one|mac-two/)
+    expect(t.armed).toEqual([])
+  })
+
+  it('the same two runners further apart than 60 s are a shared break, not a host claim', async () => {
+    const t = rig({ jobsByRun: {
+      40: [stepJob(IOS_JOB, STEP, { runnerName: 'mac-one', labels: ['self-hosted'], endSec: 0 })],
+      41: [stepJob(IOS_JOB, STEP, { runnerName: 'mac-two', labels: ['self-hosted'], endSec: 300 })],
+    } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).toMatch(/also failed in the last queue attempt/)
+    expect(reasonFor(r, 100)).not.toMatch(/host\/toolchain/)
+  })
+
+  it('one runner failing twice is one machine — no host claim', async () => {
+    const same = { runnerName: 'mac-one', labels: ['self-hosted'] }
+    const t = rig({ jobsByRun: { 40: [stepJob(IOS_JOB, STEP, { ...same, endSec: 0 })], 41: [stepJob(IOS_JOB, STEP, { ...same, endSec: 5 })] } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(reasonFor(r, 100)).not.toMatch(/host\/toolchain/)
+  })
+
+  it('names a blocking issue only when the correlated failures themselves name it', async () => {
+    const named = rig({ overrides: { readJobAnnotations: async () => ['::error::project.yml rejected — fleet-outage-tracker: #2576'] } })
+    const r1 = await runQueueFeedWith(named.deps)
+    expect(reasonFor(r1, 100)).toMatch(/Tracked by #2576/)
+
+    const unnamed = rig({ overrides: { readJobAnnotations: async () => ['::error::project.yml rejected'] } })
+    expect(reasonFor(await runQueueFeedWith(unnamed.deps), 100)).not.toMatch(/Tracked by/)
+
+    const unreadable = rig({ overrides: { readJobAnnotations: async () => undefined } })
+    const r3 = await runQueueFeedWith(unreadable.deps)
+    // An unreadable annotation list is the existing fail-closed skip, never a claim.
+    expect(reasonFor(r3, 100)).toMatch(/annotations of .* could not be read/)
+    expect(reasonFor(r3, 100)).not.toMatch(/Tracked by|also failed in the last queue attempt/)
+  })
+
+  it('an environmental declaration is still honoured: the job re-queues once, it is not called a shared break', async () => {
+    const declared = ['::error::THIS IS NOT A TEST FAILURE AND NOT THIS PR\'S FAULT (disk-headroom)']
+    const backend = (name: string) => stepJob(name, 'Run scenarios')
+    const t = rig({
+      jobsByRun: { 40: [backend('backend-bdd')], 41: [backend('backend-bdd')] },
+      overrides: { readJobAnnotations: async () => declared, platformFlags: async () => ({ ...NO_FLAGS, backend: true }) },
+    })
+    const r = await runQueueFeedWith(t.deps)
+    expect(r.branches[0]?.infraRequeued.map((q) => q.pr)).toEqual([100, 101])
+    expect(t.armed).toEqual(['100', '101'])
+  })
+
+  it('a merge-held PR is still held, and does not count as armed evidence either way', async () => {
+    const t = rig({ prOver: { 100: { labels: [MERGE_HOLD_LABEL] } }, overrides: { addHoldLabel: async () => {} } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(t.armed).toEqual([])
+    expect(reasonFor(r, 100)).toMatch(/merge-hold|held/i)
+  })
+
+  it('unreadable evidence leaves the verdict as it was — the original own-diff skip', async () => {
+    const t = rig({ overrides: { readRunJobs: async (id) => (id === 41 ? undefined : [stepJob(IOS_JOB, STEP)]) } })
+    const r = await runQueueFeedWith(t.deps)
+    expect(t.armed).toEqual([])
+    expect(reasonFor(r, 100)).toMatch(/defect to fix, not a retry/)
+  })
+})
+
 describe('rail: QUEUE_ONLY_JOB_FLAGS names exactly the revalidate-gated jobs of ci.yml', () => {
   interface WorkflowDoc { jobs?: Record<string, { if?: unknown }> }
   const doc = parseYaml(readFileSync(join(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8')) as WorkflowDoc
