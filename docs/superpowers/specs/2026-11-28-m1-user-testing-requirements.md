@@ -17,7 +17,7 @@ when the wave is done. The guide says how a tester does it.
 | Feedback | The team's existing channel. Findings become GitHub issues (§6) |
 | Data | Fictional only, and the deployment is reset freely (#3068) |
 
-*Amended:* carrier calls move into wave 1. The calls row above previously read "simulated, no audio, no carrier" with real calls in a later wave. The carrier pathway is now the default for this wave, gated by E7.
+*Amended by #3813:* carrier calls move into wave 1. The calls row above previously read "simulated, no audio, no carrier" with real calls in a later wave. The carrier pathway is now the default for this wave, gated by E7.
 
 It is an internal testing release (#1695). That relaxes **polish**, never **architecture**. A rough screen is
 acceptable. An envelope its intended reader can't open, plaintext where the spec says ciphertext, or a wipe
@@ -68,7 +68,7 @@ invented details only. "Admin" means a tester acting as the hub founder or a pro
 
 A = Android, W = Windows desktop, L = Linux desktop.
 
-*Amended:* T12–T16 are the carrier scenarios that E7 gates. T8's voicemail and caller hang-up remain the simulated versions. The 60-second and 3-second bounds are the pass thresholds for this wave.
+*Amended by #3813:* T12–T16 are the carrier scenarios that E7 gates. T8's voicemail and caller hang-up remain the simulated versions. The 60-second and 3-second bounds are the pass thresholds for this wave.
 
 ## 4. Security and privacy checks the team runs during the wave
 
