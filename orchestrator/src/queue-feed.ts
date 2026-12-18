@@ -1182,15 +1182,20 @@ interface MergeQueueResponse {
 }
 
 /** `detect-changed-platforms.sh` parses `key=value` lines; the feed needs
- *  exactly these five. */
+ *  exactly these six. */
 function parsePlatformFlags(out: string): PlatformFlags | undefined {
   const get = (key: string): boolean | undefined => {
     const m = new RegExp(`^${key}=(true|false)$`, 'm').exec(out)
     return m === null ? undefined : m[1] === 'true'
   }
-  const [ios, android, desktop, backend, crypto] = [get('ios'), get('android'), get('desktop'), get('backend'), get('crypto')]
-  if (ios === undefined || android === undefined || desktop === undefined || backend === undefined || crypto === undefined) return undefined
-  return { ios, android, desktop, backend, crypto }
+  const [ios, android, desktop, backend, crypto, ansible] = [
+    get('ios'), get('android'), get('desktop'), get('backend'), get('crypto'), get('ansible'),
+  ]
+  if (
+    ios === undefined || android === undefined || desktop === undefined ||
+    backend === undefined || crypto === undefined || ansible === undefined
+  ) return undefined
+  return { ios, android, desktop, backend, crypto, ansible }
 }
 
 /** Runs the shared platform path map with the file list on STDIN (never

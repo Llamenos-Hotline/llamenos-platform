@@ -109,6 +109,7 @@ export interface PlatformFlags {
   desktop: boolean
   backend: boolean
   crypto: boolean
+  ansible: boolean
 }
 
 /** Flags a failed job's name maps to. ci.yml job names are prefixed onto
@@ -125,6 +126,8 @@ export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly (keyof PlatformFlags)
   'android-e2e': ['android'],
   'ios-build-test': ['ios'],
   'ios-e2e': ['ios'],
+  // The shared image job (#3797): scheduled by the union of its consumers' conditions.
+  'backend-images': ['android', 'ansible', 'backend', 'desktop'],
 }
 
 /** Jobs whose failure names no culprit: `ci-status` fails because a member

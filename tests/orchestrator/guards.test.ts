@@ -4736,7 +4736,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     // name both sides agree on is the contract.
     expect(jobBlock(ciYaml(), 'build')).toContain('name: app-build')
     expect(chromium).toContain('name: app-build')
-    expect(chromium.match(/\n {4}needs: (.+)/)?.[1]).toBe('[changes, build]')
+    expect(chromium.match(/\n {4}needs: (.+)/)?.[1]).toBe('[changes, build, backend-images]')
   })
 
   // desktop-e2e.yml is gone: its chromium tier moved into ci.yml above. The

@@ -1,7 +1,16 @@
 name: 'Bootstrap Backend for E2E'
-description: 'Shared composite action to bootstrap the Llámenos backend for E2E tests. Creates .env, starts Docker Compose core services + optional sidecars, waits for health, and optionally shows container status.'
+description: 'Shared composite action to bootstrap the Llámenos backend for E2E tests. Creates .env, loads the prebuilt backend images, starts Docker Compose core services + optional sidecars WITHOUT building, waits for health, and optionally shows container status.'
 
 inputs:
+  backend_images:
+    description: >-
+      The manifest the run's backend-images job outputs (`needs.backend-images.outputs.images`).
+      This action never builds: it loads those images, proves they carry this run's commit,
+      and starts compose with `--no-build` (#3797).
+    required: true
+  github_token:
+    description: '`github.token`, for the read-only registry login of a registry-mode pull (the job needs `packages: read`, never write)'
+    required: true
   admin_pubkey:
     description: 'Admin Ed25519 public key for the test backend (signature verification)'
     required: true
@@ -42,6 +51,14 @@ runs:
           echo "TIMEOUT_CMD=timeout" >> "$GITHUB_ENV"
         fi
 
+    # Loads (artifact) or digest-pulls (registry) the images the run's one image job
+    # built, then asserts each carries this commit. Sets CI_SOURCE_SHA for compose.
+    - name: Load backend images
+      uses: ./.github/actions/load-backend-images
+      with:
+        backend_images: ${{ inputs.backend_images }}
+        github_token: ${{ inputs.github_token }}
+
     - name: Create .env for Docker Compose
       shell: bash
       run: |
@@ -71,26 +88,25 @@ runs:
         source scripts/lib/server-hash-keys.sh
         ensure_hash_key_files deploy/docker/secrets 0444
 
-    - name: Build and start Docker Compose (core services)
+    - name: Start Docker Compose (core services, prebuilt images)
       shell: bash
       run: |
         $TIMEOUT_CMD 600 docker compose --env-file .env \
           -f deploy/docker/docker-compose.yml \
           -f deploy/docker/docker-compose.test.yml \
-          up -d --build --wait app
+          -f deploy/docker/docker-compose.ci-images.yml \
+          up -d --no-build --wait app
 
-    - name: Pull sidecar images (signal + telephony, retry/backoff)
+    - name: Pull registry-hosted sidecar images (signal-cli, retry/backoff)
       if: inputs.with_sidecars == 'true'
       shell: bash
       run: |
         # Registry-hosted images only (bbernhard/signal-cli-rest-api). sip-bridge,
-        # signal-notifier and asterisk are local builds: asterisk is
-        # llamenos-asterisk:local (deploy/docker/Dockerfile.asterisk, the vetted
-        # andrius/asterisk image plus the resolver module), which exists in no
-        # registry and carries `pull_policy: build`, so `pull asterisk` skips it
-        # instead of failing "pull access denied" (#2030). The asterisk pull is
-        # kept so that a future registry-hosted asterisk image is still pulled
-        # with retry. A single Docker Hub connection reset must
+        # signal-notifier and asterisk are the run's prebuilt images, loaded and
+        # verified by the "Load backend images" step above (asterisk is the vetted
+        # andrius/asterisk image plus the resolver module, deploy/docker/
+        # Dockerfile.asterisk, which exists in no registry: #2030), so there is
+        # nothing to pull for them and nothing to retry. A single Docker Hub connection reset must
         # not fail the whole job: the core `app` service is already up from
         # the previous step and is all the BDD suite strictly requires. Pull
         # each registry image independently with retry/backoff, so a failure
@@ -121,6 +137,7 @@ runs:
                 --profile "$profile" \
                 -f deploy/docker/docker-compose.yml \
                 -f deploy/docker/docker-compose.test.yml \
+                -f deploy/docker/docker-compose.ci-images.yml \
                 pull "$service"; then
               ok=true
               break
@@ -134,9 +151,7 @@ runs:
           echo "$ok"
         }
         signal_pull_ok=$(pull_one signal-cli signal)
-        asterisk_pull_ok=$(pull_one asterisk asterisk)
         echo "SIGNAL_PULL_OK=$signal_pull_ok" >> "$GITHUB_ENV"
-        echo "ASTERISK_PULL_OK=$asterisk_pull_ok" >> "$GITHUB_ENV"
 
     - name: Start signal sidecar profile
       if: inputs.with_sidecars == 'true' && env.SIGNAL_PULL_OK == 'true'
@@ -146,19 +161,21 @@ runs:
             --profile signal \
             -f deploy/docker/docker-compose.yml \
             -f deploy/docker/docker-compose.test.yml \
-            up -d --build --no-recreate; then
+            -f deploy/docker/docker-compose.ci-images.yml \
+            up -d --no-build --no-recreate; then
           echo "::warning::signal sidecar containers failed to start after a successful pull — continuing without them. @signal BDD scenarios will fail explicitly (they check signal-notifier health directly); the core backend-bdd suite is unaffected."
         fi
 
     - name: Start telephony (asterisk) sidecar profile
-      if: inputs.with_sidecars == 'true' && env.ASTERISK_PULL_OK == 'true'
+      if: inputs.with_sidecars == 'true'
       shell: bash
       run: |
         if ! $TIMEOUT_CMD 300 docker compose --env-file .env \
             --profile asterisk \
             -f deploy/docker/docker-compose.yml \
             -f deploy/docker/docker-compose.test.yml \
-            up -d --build --no-recreate; then
+            -f deploy/docker/docker-compose.ci-images.yml \
+            up -d --no-build --no-recreate; then
           echo "::warning::telephony (asterisk/sip-bridge) sidecar containers failed to start after a successful pull — continuing without them. @telephony BDD scenarios will fail explicitly (they check sip-bridge health directly); the core backend-bdd suite is unaffected."
         fi
 

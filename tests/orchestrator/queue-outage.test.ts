@@ -6,7 +6,7 @@ import {
 } from '../../orchestrator/src/queue-outage.js'
 import type { AttemptJob, PlatformFlags } from '../../orchestrator/src/queue-attempt.js'
 
-const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false }
+const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false, ansible: false }
 const IOS: PlatformFlags = { ...NO_FLAGS, ios: true }
 
 const CI = '.github/workflows/ci.yml'

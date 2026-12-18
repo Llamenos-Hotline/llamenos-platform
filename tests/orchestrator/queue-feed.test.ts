@@ -22,7 +22,7 @@ const TREE = 'a'.repeat(40)
 const OTHER_TREE = 'c'.repeat(40)
 const HEAD = 'b'.repeat(40)
 
-const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false }
+const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false, ansible: false }
 
 function mkPr(overrides: Partial<QueueFeedPr> = {}): QueueFeedPr {
   return {
@@ -166,6 +166,13 @@ describe('attributeJob / ownDiffFailures — the not-a-retry guard', () => {
     expect(attributeJob('ios-build-test')).toEqual({ kind: 'platforms', flags: ['ios'] })
     expect(attributeJob('ios-e2e / build (mac)')).toEqual({ kind: 'platforms', flags: ['ios'] })
     expect(attributeJob('backend-bdd')).toEqual({ kind: 'platforms', flags: ['backend'] })
+    expect(attributeJob('backend-images / build')).toEqual({ kind: 'platforms', flags: ['android', 'ansible', 'backend', 'desktop'] })
+  })
+
+  it('the shared image job failing is the diff\'s fault for a backend or ansible diff, a sibling\'s for an iOS-only one', () => {
+    expect(ownDiffFailures(['backend-images / build'], { ...NO_FLAGS, ansible: true })).toEqual(['backend-images / build'])
+    expect(ownDiffFailures(['backend-images / build'], { ...NO_FLAGS, backend: true })).toEqual(['backend-images / build'])
+    expect(ownDiffFailures(['backend-images / build'], { ...NO_FLAGS, ios: true })).toEqual([])
   })
 
   it('an aggregate job names no culprit', () => {
@@ -1429,7 +1436,7 @@ describe('rail: QUEUE_ONLY_JOB_FLAGS names exactly the revalidate-gated jobs of 
 
   it('the parser found the gated jobs — a silent-empty table would pass vacuously', () => {
     expect(Object.keys(gated).sort()).toEqual([
-      'android-build-test', 'android-e2e', 'backend-bdd', 'backend-bdd-opt-in',
+      'android-build-test', 'android-e2e', 'backend-bdd', 'backend-bdd-opt-in', 'backend-images',
       'desktop-e2e', 'e2e', 'ios-build-test', 'ios-e2e',
     ])
   })

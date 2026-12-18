@@ -1,6 +1,4 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   loadWorkflow, getJob, getStep, resolveEnv, runShellStep,
   type WorkflowJob, type WorkflowDoc,
@@ -20,10 +18,12 @@ import {
  *   "ghcr.io/Llamenos-Hotline/llamenos-platform:buildcache":
  *   repository name must be lowercase
  *
- * Scope note. This rail covers every address this project DERIVES from
- * `github.repository` and hands to a registry: the two build caches
- * (docker-buildcache.yml, image-smoke.yml) and the release publish
- * (release.yml's `docker-stable`).
+ * Scope note. This rail covers the address this project DERIVES from
+ * `github.repository` and hands to a registry: the release publish
+ * (release.yml's `docker-stable`). The CI image packages are derived from
+ * `github.repository_owner` and folded in backend-images.yml; that fold is
+ * pinned in backend-image-reuse.test.ts. The two registry build caches this
+ * file used to cover (docker-buildcache.yml, image-smoke.yml) are gone (#2628).
  *
  * `docker-stable` used to be excluded here on the theory that folding its
  * case "would make an unwritable push *look* fixed". That reasoning was
@@ -96,31 +96,6 @@ const CASES: ReadonlyArray<{
   /** What that output must be once folded. */
   expectedFolded: string
 }> = [
-  {
-    file: 'docker-buildcache.yml',
-    job: 'refresh',
-    step: 'Compute cache image reference',
-    inheritedEnv: (doc) => resolveEnv(doc.env, EXPRESSIONS),
-    foldedOutput: 'image',
-    expectedFolded: FOLDED_REPOSITORY,
-    consumers: (j) => {
-      const build = getStep(j, 'Build app image and export layer cache')
-      return [
-        String(build.with?.['tags']),
-        String(build.with?.['cache-from']),
-        String(build.with?.['cache-to']),
-      ]
-    },
-  },
-  {
-    file: 'image-smoke.yml',
-    job: 'smoke',
-    step: 'Compute cache image reference',
-    inheritedEnv: () => ({}),
-    foldedOutput: 'image',
-    expectedFolded: FOLDED_REPOSITORY,
-    consumers: (j) => [String(getStep(j, 'Build app image').with?.['cache-from'])],
-  },
   {
     // The release publish itself. Unlike the two cache refreshes above, this
     // step reads its `REGISTRY`/`IMAGE_NAME` from JOB-level env, not
@@ -209,43 +184,4 @@ describe.each(CASES)('rail: $file folds the repository path to lowercase before 
       expect(value).toContain('steps.meta.outputs.')
     }
   })
-})
-
-describe('rail: every buildcache consumer tracks the producer tag', () => {
-  // docker-buildcache.yml PRODUCES `<repo>:buildcache`. Other places CONSUME
-  // it, and a mismatch in any of them is *silent* — cache import is a soft
-  // dependency, so a wrong address costs a full rebuild and fails nothing.
-  // Nothing else would catch that, so it is pinned here against the address
-  // the producer actually computes.
-  function producedTag(): string {
-    const doc = loadWorkflow('docker-buildcache.yml')
-    const { run } = getStep(getJob(doc, 'refresh'), 'Compute cache image reference')
-    if (!run) throw new Error('the cache-ref step has no run block — the parser must not pass vacuously')
-    const r = runShellStep(run, resolveEnv(doc.env, EXPRESSIONS))
-    expect(r.status, r.stderr).toBe(0)
-    return `${r.outputs['image']}:buildcache`
-  }
-
-  it('docker-compose.test.yml cache_from matches the tag docker-buildcache.yml pushes', () => {
-    // Compose has no expression context, so this one is a hand-written
-    // mirror — the most drift-prone of the three.
-    const composeSrc = readFileSync(
-      join(process.cwd(), 'deploy', 'docker', 'docker-compose.test.yml'),
-      'utf8',
-    )
-    const match = composeSrc.match(/cache_from:\s*\n\s*-\s*type=registry,ref=(\S+)/)
-    if (!match) throw new Error('no cache_from ref in docker-compose.test.yml — the parser must not pass vacuously')
-    expect(match[1]).toBe(producedTag())
-  })
-
-  it('image-smoke.yml imports the tag docker-buildcache.yml pushes', () => {
-    const doc = loadWorkflow('image-smoke.yml')
-    const j = getJob(doc, 'smoke')
-    const { run } = getStep(j, 'Compute cache image reference')
-    if (!run) throw new Error('no run block — the parser must not pass vacuously')
-    const r = runShellStep(run, resolveEnv(getStep(j, 'Compute cache image reference').env, EXPRESSIONS))
-    expect(r.status, r.stderr).toBe(0)
-    expect(`${r.outputs['image']}:buildcache`).toBe(producedTag())
-  })
-
 })
