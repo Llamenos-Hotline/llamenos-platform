@@ -246,11 +246,34 @@ error used for the verdict. A healthy host never cancels another host's failure.
 
 The runner count on a single Mac is a capacity decision with a measured answer, not a
 number to raise because the hardware allows it. Each host is sized on its own; the
-measurement below does not transfer to a host with different cores, memory or disk.
-It is from one 14-core (10 performance, 4 efficiency), 64 GiB Apple-silicon Mac with
-one internal disk (no CI work volume), Spotlight indexing disabled, one iOS 27.3 runtime and one
-Xcode, running full-tier `ios-e2e` groups (`ios-build-test`, `ios-e2e / build (mac)`,
-four `ui` shards).
+measurement below transfers only to a host that provides the per-runner resources in
+the next list. It is from one Apple-silicon Mac with one internal disk (no CI work
+volume), Spotlight indexing disabled, one iOS 27.3 runtime and one Xcode, running
+full-tier `ios-e2e` groups (`ios-build-test`, `ios-e2e / build (mac)`, four `ui`
+shards).
+
+Per concurrent `ui` shard (one runner), the measured peak demand was:
+
+- **CPU:** about 1.75 cores busy on average over the shard, with a start-up burst: when
+  every shard's `xcodebuild` starts in the same few seconds the CPU is fully busy for
+  those seconds, then settles. Provision about two cores per runner. Fewer cores do not
+  fail a job, they stretch shard time, which is what the staged check below measures.
+- **Memory:** at most about 3 GiB in use per shard, an upper bound that includes each
+  shard's share of the operating system's own baseline. Provision about 3 GiB per runner
+  and keep free memory above about 80% while the shards run; the compressor holding
+  about 3 GiB in total and swap staying at 0 MiB is the healthy picture. Growing swap
+  means the host is over its count.
+- **Disk:** about 5 GiB per shard, in line with the guard's per-job budget (the figures
+  in [Storage layouts and disk semantics](#storage-layouts-and-disk-semantics)): four
+  concurrent shards took the volume down about 21 GiB at the low point and it returned
+  within about 5 GiB of where it started once they finished. The refusal floor the guard
+  derives is that 5 GiB per concurrent job plus a 2 GiB agent reserve, once, on the
+  volume `_diag` is on (12 GiB for two jobs, 22 GiB for four on an internal-only host).
+  The floor is the minimum free space to *start* a job; the host must also hold the
+  runtime, Xcode and caches that are there before any job starts.
+
+These are peaks from one measured run, not a guarantee; the staged check below is how a
+host proves its own count.
 
 | runners | what ran | wall | `ui` shard time | notes |
 |---|---|---|---|---|
@@ -263,8 +286,9 @@ group costs about 130 runner-minutes, so N runners drain a group in roughly
 `8.8 + 130/N` minutes when nothing else is queued. During the four-shard wave, 84
 samples at 20 s: CPU idle averaged 50% (0% only in the first seconds, when four
 `xcodebuild` processes start together), memory free stayed at or above 83%, the
-compressor held at most 2.9 GiB, swap stayed at 0 MiB, and the internal disk went
-from 837 to a 816 GiB minimum and back to 832 GiB. Afterwards there were no
+compressor held at most 2.9 GiB, swap stayed at 0 MiB, and the internal disk dipped
+about 21 GiB at its low point and returned to within about 5 GiB of its starting
+level. Afterwards there were no
 leftover `ios-e2e-*` simulators, no PostgreSQL process and no listener on a runner's
 slot ports, and every runner was online and idle.
 
