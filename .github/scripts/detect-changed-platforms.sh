@@ -303,7 +303,18 @@ SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'
 # <lane>-supervisor.md is stale against its fragment. Its `.md` files match
 # DOCS_ONLY_EXEMPT_RE, so before this an agents-only PR (#981) set no flag and
 # skipped backend-unit, the one job that checks them.
-ORCHESTRATOR_RE='^(orchestrator/|tests/orchestrator/|vitest\.orchestrator\.(config|setup)\.ts$|\.claude/agents/)'
+#
+# The suite runs in two groups (#3817; tests/orchestrator/split/groups.ts). The WIDE
+# group reads the tree broadly and runs whenever backend-unit does. The NARROW group
+# runs only when this flag is not `false`, so this flag must be true for every path the
+# narrow group reads. Those paths are not trusted to this regex: the narrow group runs
+# under a read fence (tests/orchestrator/split/read-fence.setup.ts) that fails a test
+# reading anything outside tests/orchestrator/split/narrow-inputs.ts, and
+# tests/orchestrator/split/split-groups.test.ts runs THIS script on a probe under every
+# entry of that list. Keep the two lists in step; the second half is the part that
+# fails when they are not.
+ORCHESTRATOR_NARROW_INPUTS_RE='\.github/(workflows|scripts)/|\.gitignore$|CODEOWNERS$|knope\.toml$|package\.json$|vitest\.unit\.config\.ts$|deploy/docker/docker-compose(\.(dev|test))?\.yml$|apps/desktop/(build\.rs|linphone-sdk-checksums\.txt|tauri\.conf\.json|tauri\.voice\.(linux|windows)-x86_64\.conf\.json)$|docs/(REPRODUCIBLE_BUILDS\.md|deployment/(first-deploy|ios-distribution)\.md|runbooks/(android-release|desktop-update-release|mac-ci-runner-disk|mac-ci-runner-rust|trust-signoff)\.md)$|packages/protocol/(package\.json|tools/(package\.json|trust-snapshot(-cli)?\.ts))$|scripts/(dev-bun\.sh|verify-build\.sh|ci/(mac-ci-work-volume|mac-runner-disk-guard|mac-rust-toolchain)\.sh|lib/(ios-build-data|server-hash-keys|worktree-db)\.sh|release/(promote-release|release-assets|sign-artifacts)\.sh)$|site/src/config\.ts$'
+ORCHESTRATOR_RE="^(orchestrator/|tests/orchestrator/|vitest\\.orchestrator\\.(config|setup)\\.ts\$|\\.claude/agents/|$ORCHESTRATOR_NARROW_INPUTS_RE)"
 # The cross-platform BDD feature corpus (packages/test-specs/features/**)
 # and the one composite action every backend-bootstrapping job shares
 # (.github/actions/bootstrap-backend). Both are read directly by ci.yml's

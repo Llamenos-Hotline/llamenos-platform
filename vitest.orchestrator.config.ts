@@ -1,7 +1,8 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
+import { WIDE_TEST_FILES } from './tests/orchestrator/split/groups'
 
 /**
  * This box runs both this test suite and a real fleet. `orchestrator/src/
@@ -24,12 +25,41 @@ import { defineConfig } from 'vitest/config'
  */
 const testFleetHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-test-home-'))
 
+/**
+ * Two projects over one directory (#3817). `vitest run --config
+ * vitest.orchestrator.config.ts` with no `--project` runs BOTH — the whole suite, which
+ * is what `bun run test:fleet`, `fleet/verify` and a human get. CI runs them as two
+ * steps (`--project fleet-wide`, `--project fleet-narrow`) so the narrow one can be
+ * skipped when none of its inputs changed. Which file is in which group, and why, is
+ * `tests/orchestrator/split/groups.ts`; what the narrow group may read is
+ * `tests/orchestrator/split/narrow-inputs.ts`, enforced at runtime by the read fence.
+ *
+ * The narrow project is "everything the wide list does not name", so a file nobody
+ * classified lands in the group that is fenced. Both projects extend this root config
+ * (`FLEET_HOME`, timeout, environment).
+ */
 export default defineConfig({
   test: {
-    name: 'fleet',
-    include: ['tests/orchestrator/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30_000,
     env: { FLEET_HOME: testFleetHome },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'fleet-narrow',
+          include: ['tests/orchestrator/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, ...WIDE_TEST_FILES.map((f) => `tests/orchestrator/${f}`)],
+          setupFiles: ['./tests/orchestrator/split/read-fence.setup.ts'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'fleet-wide',
+          include: WIDE_TEST_FILES.map((f) => `tests/orchestrator/${f}`),
+        },
+      },
+    ],
   },
 })
