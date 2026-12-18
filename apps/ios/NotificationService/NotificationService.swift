@@ -3,7 +3,7 @@ import os
 
 /// The notification service extension (#747).
 ///
-/// Every alert push from the server carries `mutable-content`, so iOS runs this before the
+/// A push that carries `mutable-content` and an `alert` makes iOS run this before the
 /// notification is shown. It opens the push-wake tier (`encrypted`) with the device wake
 /// key and replaces the placeholder with localized GENERIC copy chosen by the push's type.
 /// It never shows `previewText` and never opens `encryptedFull`: that tier is sealed to the

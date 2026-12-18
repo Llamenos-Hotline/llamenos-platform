@@ -31,6 +31,8 @@
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<true/>
+	<key>LlamenosKeychainGroupPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Llamenos uses the camera to scan QR codes when linking a new device to your account.</string>
 	<key>NSFaceIDUsageDescription</key>

@@ -83,10 +83,10 @@ final class WakePayloadDecryptorTests: XCTestCase {
     func testTamperedCiphertextFailsAsDecryptionFailed() throws {
         let key = try Fixture.wakeKey()
         let sealed = try Fixture.seal(Fixture.wakeJSON(["hubId": "h", "type": "message"]), to: key.pub)
-        var envelope = try JSONDecoder().decode(HpkeEnvelope.self, from: Data(sealed.utf8))
+        let original = try JSONDecoder().decode(HpkeEnvelope.self, from: Data(sealed.utf8))
         // Flip the last hex digit of the ciphertext (its AEAD tag).
-        let last = envelope.ct.removeLast()
-        envelope.ct.append(last == "0" ? "1" : "0")
+        let flipped = String(original.ct.dropLast()) + (original.ct.last == "0" ? "1" : "0")
+        let envelope = HpkeEnvelope(enc: original.enc, ct: flipped)
         let tampered = String(decoding: try JSONEncoder().encode(envelope), as: UTF8.self)
 
         XCTAssertThrowsError(try Fixture.decryptor(secret: key.secret).decrypt(encrypted: tampered)) {

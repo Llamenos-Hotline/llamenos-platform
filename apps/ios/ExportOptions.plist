@@ -3,7 +3,11 @@
 <!--
   ExportOptions for App Store Connect / TestFlight distribution.
 
-  teamID and the provisioningProfiles entry are real values. xcodebuild
+  teamID and the provisioningProfiles entries are real values. There is ONE entry per
+  signed bundle: the app and its notification service extension (#747) have different
+  bundle ids and so different App Store profiles. mobile-release.yml passes each to the
+  archive as its own variable (LLAMENOS_APP_PROFILE / LLAMENOS_NSE_PROFILE), never as the
+  global PROVISIONING_PROFILE_SPECIFIER, which would apply the app's profile to the extension. xcodebuild
   -exportArchive resolves a provisioningProfiles value by the profile's
   INTERNAL Name (as shown by `security cms -D -i <file> | plutil -extract Name
   raw -`), not by its filename. mobile-release.yml reads the profile name and
@@ -41,6 +45,8 @@
     <dict>
         <key>org.llamenos.hotline</key>
         <string>org.llamenos.hotline AppStore</string>
+        <key>org.llamenos.hotline.NotificationService</key>
+        <string>org.llamenos.hotline.NotificationService AppStore</string>
     </dict>
 </dict>
 </plist>
