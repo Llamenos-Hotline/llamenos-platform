@@ -201,7 +201,7 @@
 # before it costs anybody a queue cycle.
 #
 # USAGE
-#   mac-runner-disk-guard.sh report    # measure and print; never fails
+#   mac-runner-disk-guard.sh report    # measure and print; fails if an expected write path cannot be measured
 #   mac-runner-disk-guard.sh reclaim   # prune CI-owned space; never fails
 #   mac-runner-disk-guard.sh guard     # check write paths, report, reclaim, re-measure, then gate
 #   mac-runner-disk-guard.sh gate      # check write paths, then gate: df only, nothing walked (the workflow's hang fallback)
@@ -431,26 +431,67 @@ needs_of() {
 gib_of_mib() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
 
 # The volumes `report` and `reclaim` account for when no job has told us where
-# it writes: the host volume, plus wherever each runner's `_work` and the
-# CoreSimulator device set really are (symlinks followed). A path df cannot stat
-# is skipped here - the job-start `guard` is what refuses it.
+# it writes: the host volume, plus wherever each active runner's `_work` and the
+# CoreSimulator device set really are (symlinks followed). An install without
+# `_work` has never run a job and is skipped, matching mac-ci-work-volume.sh;
+# a present or dangling `_work` makes the installation active. Reclaim retains
+# its best-effort discovery. A standalone report must instead name and reject
+# every active path it cannot resolve, so its consumer never mistakes a partial
+# measurement for a healthy internal-only layout.
+report_invalid_path() {
+  log "::error::mac-runner-disk-guard report is incomplete: expected write path $1 is $2"
+  log "disk-guard-report: invalid path=$1 reason=$2"
+}
+
 ensure_measured_volumes() {
-  local p mp host
+  local p mp host runner consumer entry found_runner=0
+  local strict="${1:-}"
+  local -a paths=()
   [ -z "$MEASURED_VOLUMES" ] || return 0
   host="$(mount_point_of "$VOLUME")"
-  [ -n "$host" ] || host="$VOLUME"
+  if [ -z "$host" ]; then
+    if [ "$strict" = report ]; then report_invalid_path "$VOLUME" unstatable; return 1; fi
+    host="$VOLUME"
+  fi
   add_measured_volume "$host"
   add_need "$host" host
-  for p in "$HOME"/actions-runner-*/_work "$SIM_DEVICES" "$HOME"/actions-runner-*/_diag; do
-    [ -e "$p" ] || continue
+
+  if [ "$strict" = report ]; then
+    for runner in "$HOME"/actions-runner-*; do
+      [ -d "$runner" ] || continue
+      [ -e "$runner/_work" ] || [ -L "$runner/_work" ] || continue
+      found_runner=1
+      paths+=("temp|$runner/_work" "agent|$runner/_diag")
+    done
+    if [ "$found_runner" -eq 1 ] || [ -e "$SIM_DEVICES" ] || [ -L "$SIM_DEVICES" ]; then
+      paths+=("sim|$SIM_DEVICES")
+    fi
+  else
+    for p in "$HOME"/actions-runner-*/_work "$SIM_DEVICES" "$HOME"/actions-runner-*/_diag; do
+      [ -e "$p" ] || continue
+      case "$p" in
+        */_work) consumer=temp ;;
+        */_diag) consumer=agent ;;
+        *) consumer=sim ;;
+      esac
+      paths+=("$consumer|$p")
+    done
+  fi
+
+  for entry in "${paths[@]}"; do
+    consumer="${entry%%|*}"
+    p="${entry#*|}"
+    if [ ! -e "$p" ]; then
+      if [ "$strict" = report ]; then report_invalid_path "$p" missing; return 1; fi
+      continue
+    fi
     mp="$(mount_point_of "$p")"
-    [ -n "$mp" ] || continue
+    if [ -z "$mp" ]; then
+      if [ "$strict" = report ]; then report_invalid_path "$p" unstatable; return 1; fi
+      continue
+    fi
     add_measured_volume "$mp"
-    case "$p" in
-      */_work) add_need "$mp" temp ;;
-      */_diag) add_need "$mp" agent ;;
-      *) add_need "$mp" sim ;;
-    esac
+    add_need "$mp" "$consumer"
   done
   # No runner install found (a host being set up, or a sandbox): the agent's
   # log goes to the host volume, which is where every install keeps it.
@@ -784,17 +825,32 @@ runner_dd_roots() {
 
 # ── report ──────────────────────────────────────────────────────────────────
 
+# The machine-readable expected-volume lines and final complete marker let the
+# watchdog distinguish a complete internal-only layout from a split report that
+# omitted its work volume. An unresolved expected path emits `invalid` instead
+# and returns nonzero; reclaim still uses its original best-effort discovery.
+
 report() {
-  local mp
+  local mp kib
   log "── disk (every volume this host's CI writes to; each is held to the floor) ──"
-  ensure_measured_volumes
+  if ! ensure_measured_volumes report; then
+    log "::error::mac-runner-disk-guard report failed: an expected write volume could not be measured"
+    return 1
+  fi
   while IFS= read -r mp; do
     [ -n "$mp" ] || continue
+    log "disk-guard-expected: $mp"
     df -h "$mp" || true
-    log "free on $mp: $(awk -v k="$(df_available_kib "$mp")" 'BEGIN { printf "%.1f", k / 1048576 }') GiB   (refuse below $(gib_of_mib "$(floor_mib "$mp")") GiB, warn below $(gib_of_mib "$(warn_mib "$mp")") GiB; floor is $(needs_of "$mp"))"
+    kib="$(df_available_kib "$mp")"
+    if [[ ! "$kib" =~ ^[0-9]+$ ]]; then
+      report_invalid_path "$mp" unmeasurable
+      return 1
+    fi
+    log "free on $mp: $(awk -v k="$kib" 'BEGIN { printf "%.1f", k / 1048576 }') GiB   (refuse below $(gib_of_mib "$(floor_mib "$mp")") GiB, warn below $(gib_of_mib "$(warn_mib "$mp")") GiB; floor is $(needs_of "$mp"))"
   done <<VOLS
 $MEASURED_VOLUMES
 VOLS
+  log "disk-guard-report: complete"
   log ""
 
   # Swap is on this same volume and grows on demand. macOS gives it back by
@@ -1416,6 +1472,36 @@ selftest_floor_layout() (
   check_write_paths && gate
 )
 
+# Runs the standalone report's path discovery against runner installations.
+# `inactive` adds configured installs with no _work, `dangling` has a link whose
+# target is gone, and `unstatable` has a directory whose filesystem cannot be resolved.
+selftest_report_path_layout() (
+  local root="$1" layout="$2"
+  HOME="$root/home"
+  VOLUME="$root/host"
+  SIM_DEVICES="$HOME/Library/Developer/CoreSimulator/Devices"
+  mkdir -p "$VOLUME" "$HOME/actions-runner-ci/_diag" "$SIM_DEVICES"
+  case "$layout" in
+    internal | inactive) mkdir -p "$HOME/actions-runner-ci/_work" ;;
+    dangling) ln -s "$root/detached-work" "$HOME/actions-runner-ci/_work" ;;
+    unstatable) mkdir -p "$HOME/actions-runner-ci/_work" ;;
+  esac
+  if [ "$layout" = inactive ]; then
+    mkdir -p "$HOME/actions-runner-ios-3" "$HOME/actions-runner-ios-4"
+    : > "$HOME/actions-runner-ios-3/.runner"
+    : > "$HOME/actions-runner-ios-4/.runner"
+  fi
+  mount_point_of() {
+    if [ "$layout" = unstatable ] && [ "$1" = "$HOME/actions-runner-ci/_work" ]; then return 0; fi
+    case "$1" in
+      "$HOME"/actions-runner-ios-3/* | "$HOME"/actions-runner-ios-4/*) printf '/fake-stale\n'; return ;;
+    esac
+    printf '/fake-host\n'
+  }
+  ensure_measured_volumes report || exit $?
+  printf 'VOLUMES=%s\nNEEDS=%s\n' "$MEASURED_VOLUMES" "$VOLUME_NEEDS"
+)
+
 #
 # Audits the delete guard by trying to BREAK it, which is the only way to know
 # it holds (`feedback_audit_gates_by_breaking`). Reading the DENY array proves
@@ -1736,6 +1822,46 @@ EOF
     log "  ok    a consumer is counted once per volume, however many runners' paths land there"
   else
     log "  FAIL  two runners' RUNNER_TEMP on one volume were double-counted: floor_mib=$fl_out, expected 7168"
+    fails=$((fails + 1))
+  fi
+
+  log "── selftest: standalone reports fail closed on omitted write volumes ──"
+  local report_layout report_out report_rc report_article
+  for report_layout in dangling unstatable; do
+    report_article=a
+    [ "$report_layout" != unstatable ] || report_article=an
+    report_rc=0
+    report_out="$(selftest_report_path_layout "$sandbox/report-$report_layout" "$report_layout" 2>&1)" || report_rc=$?
+    if [ "$report_rc" = "1" ] \
+       && [[ "$report_out" == *"disk-guard-report: invalid"* ]] \
+       && [[ "$report_out" == *"actions-runner-ci/_work"* ]]; then
+      log "  ok    report refuses $report_article $report_layout work volume instead of omitting its measurement"
+    else
+      log "  FAIL  report silently omitted $report_article $report_layout work volume (rc=$report_rc): $report_out"
+      fails=$((fails + 1))
+    fi
+  done
+  report_rc=0
+  report_out="$(selftest_report_path_layout "$sandbox/report-inactive" inactive 2>&1)" || report_rc=$?
+  if [ "$report_rc" = "0" ] \
+     && [[ "$report_out" == *"VOLUMES=/fake-host"* ]] \
+     && [[ "$report_out" != *"fake-stale"* ]]; then
+    log "  ok    report ignores configured but inactive runner installations"
+  else
+    log "  FAIL  report rejected or measured configured but inactive runner installations (rc=$report_rc): $report_out"
+    fails=$((fails + 1))
+  fi
+  report_rc=0
+  report_out="$(selftest_report_path_layout "$sandbox/report-internal" internal 2>&1)" || report_rc=$?
+  if [ "$report_rc" = "0" ] \
+     && [[ "$report_out" == *"VOLUMES=/fake-host"* ]] \
+     && [[ "$report_out" == *"/fake-host|host|"* ]] \
+     && [[ "$report_out" == *"/fake-host|temp|"* ]] \
+     && [[ "$report_out" == *"/fake-host|agent|"* ]] \
+     && [[ "$report_out" == *"/fake-host|sim|"* ]]; then
+    log "  ok    report accepts a complete internal-only layout"
+  else
+    log "  FAIL  report rejected or mismeasured a complete internal-only layout (rc=$report_rc): $report_out"
     fails=$((fails + 1))
   fi
 

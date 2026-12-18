@@ -28,12 +28,15 @@
 #        non-draft, base-main PRs that are CLEAN/MERGEABLE with NO
 #        autoMergeRequest while the merge queue is empty. This is the #1826
 #        symptom; a sustained non-zero count here went unreported for hours.
-#     9. iOS runner headroom — free space on the Mac host's /System/Volumes/Data
-#        below the disk guard's warn band (WATCHDOG_MAC_WARN_FREE_GIB, default
-#        16 GiB — the same number scripts/ci/mac-runner-disk-guard.sh warns at;
-#        the refusal that ejects PRs is 4 GiB below it). An UNREACHABLE host is
-#        a FAIL, never a pass: the Mac runners gate every merge, so silence from
-#        them is a red condition, not an unknown one
+#     9. iOS runner headroom — every volume in the disk guard's report on every
+#        WATCHDOG_MAC_HOSTS alias (scripts/ci/mac-runner-disk-guard.sh report),
+#        compared with that report's own
+#        warning and refusal values. The reviewed script is streamed from REPO over
+#        ssh as `bash -s report`. The host list must be nonempty. Each successful
+#        report declares its expected mounts and a complete marker; an unreachable
+#        host, timeout, empty/incomplete report, omitted expected mount, or malformed
+#        measurement is a FAIL, never a pass: the Mac runners gate every
+#        merge, so silence from them is a red condition, not an unknown one
 #        (project_mac_runners_gate_every_merge).
 #
 # Every failure message names the measurement AND the threshold, so the repair
@@ -46,9 +49,9 @@
 # Tunables (environment; the systemd unit sources ~/.llamenos-fleet/env):
 #   WATCHDOG_MERGE_DROUGHT_HOURS   merge-drought threshold in hours (default 6)
 #   WATCHDOG_UNQUEUED_MAX          unqueued-mergeable count tolerated (default 2)
-#   WATCHDOG_MAC_WARN_FREE_GIB     Mac disk warn band in GiB (default 16)
+#   WATCHDOG_MAC_HOSTS             whitespace-separated ssh aliases (default: mac)
 #   WATCHDOG_SSH_CONNECT_TIMEOUT   ssh connect timeout in seconds (default 15)
-#   MAC_SSH_HOST                   ssh host alias for the Mac (default: mac)
+#   WATCHDOG_MAC_REPORT_TIMEOUT    overall per-host report timeout (default 120)
 #
 # Test/override hooks (tests/orchestrator/watchdog.test.ts uses these; the
 # systemd unit never sets them):
@@ -90,9 +93,14 @@ fail=()
 
 MERGE_DROUGHT_HOURS="${WATCHDOG_MERGE_DROUGHT_HOURS:-6}"
 UNQUEUED_MAX="${WATCHDOG_UNQUEUED_MAX:-2}"
-MAC_WARN_FREE_GIB="${WATCHDOG_MAC_WARN_FREE_GIB:-16}"
 SSH_CONNECT_TIMEOUT="${WATCHDOG_SSH_CONNECT_TIMEOUT:-15}"
-MAC_HOST="${MAC_SSH_HOST:-mac}"
+MAC_REPORT_TIMEOUT="${WATCHDOG_MAC_REPORT_TIMEOUT:-120}"
+MAC_HOSTS_TEXT="${WATCHDOG_MAC_HOSTS-mac}"
+read -r -a MAC_HOSTS <<< "${MAC_HOSTS_TEXT//$'\n'/ }"
+if ((${#MAC_HOSTS[@]} == 0)); then
+  fail+=("WATCHDOG_MAC_HOSTS has no configured hosts — refusing to call the Mac gates healthy without measuring one")
+fi
+mac_evidence=()
 
 # ── Liveness checks (1–6) ────────────────────────────────────────────────────
 
@@ -197,26 +205,83 @@ else
   fi
 fi
 
-# 9. iOS runner headroom. The disk guard on the Mac warns below 16 GiB and
-# refuses below 12; the refusal is what ejects PRs (#1833), so the warn band is
-# the leading indicator. Read the same number the guard reads (df -k, 4th
-# column of the POSIX line) over ssh. An unreachable host is a FAIL — the Mac
-# runners gate every merge, so an unreachable iOS runner means nothing can
-# merge at all.
-mac_df=""
-if mac_df=$(ssh -o BatchMode=yes -o "ConnectTimeout=$SSH_CONNECT_TIMEOUT" "$MAC_HOST" "df -k /System/Volumes/Data" 2>&1); then
-  mac_avail_kib=$(awk 'NR==2 {print $4}' <<<"$mac_df")
-  if [[ ! $mac_avail_kib =~ ^[0-9]+$ ]]; then
-    fail+=("iOS runner disk headroom unreadable on $MAC_HOST (df said: $(head -2 <<<"$mac_df" | tail -1)) — refusing to call an unmeasured gate healthy")
-  else
-    mac_free_gib=$(awk -v k="$mac_avail_kib" 'BEGIN { printf "%.1f", k / 1048576 }')
-    if awk -v f="$mac_free_gib" -v w="$MAC_WARN_FREE_GIB" 'BEGIN { exit !(f < w) }'; then
-      fail+=("iOS runner disk headroom: ${mac_free_gib} GiB free on /System/Volumes/Data, below the ${MAC_WARN_FREE_GIB} GiB warn band (refusal at 12 GiB ejects iOS PRs, #1833). Run scripts/ci/mac-runner-disk-guard.sh reclaim on the Mac before the queue ejects something")
+# 9. iOS runner headroom. Stream the reviewed checkout's guard to every host;
+# report needs no remote checkout. Its complete per-volume lines are the sole
+# source of warning bands, refusal floors, and floor consumers; its expected-mount
+# declarations prove that no write volume was omitted. Every host is attempted,
+# and unreadable or incomplete measurements fail closed without hiding other hosts.
+for MAC_HOST in "${MAC_HOSTS[@]}"; do
+  mac_report=""
+  mac_rc=0
+  mac_report=$(timeout "$MAC_REPORT_TIMEOUT" ssh -o BatchMode=yes \
+    -o "ConnectTimeout=$SSH_CONNECT_TIMEOUT" "$MAC_HOST" bash -s report \
+    < "$REPO/scripts/ci/mac-runner-disk-guard.sh" 2>&1) || mac_rc=$?
+  mac_evidence_output="${mac_report:-<no output>}"
+  mac_evidence+=("Mac guard report ($MAC_HOST):"$'\n'"${mac_evidence_output:0:20000}")
+
+  if (( mac_rc == 124 )); then
+    fail+=("iOS runner disk report on $MAC_HOST timed out after ${MAC_REPORT_TIMEOUT}s — refusing to call an unmeasured gate healthy")
+    continue
+  elif (( mac_rc != 0 )); then
+    if (( mac_rc == 255 )); then
+      fail+=("iOS runner $MAC_HOST unreachable over ssh: ${mac_report:0:200} — the Mac runners gate every merge, so nothing can merge until this host answers")
+    else
+      fail+=("iOS runner disk report failed on $MAC_HOST (exit $mac_rc): ${mac_report:0:200} — refusing to call an unmeasured gate healthy")
     fi
+    continue
   fi
-else
-  fail+=("iOS runner $MAC_HOST unreachable over ssh: ${mac_df:0:200} — the Mac runners gate every merge, so nothing can merge until this host answers")
-fi
+
+  mac_measurements=0
+  mac_report_complete=0
+  mac_expected_mounts=()
+  mac_measured_mounts=()
+  mac_measurement_pattern='^free on (.+): ([0-9]+([.][0-9]+)?) GiB[[:space:]]+\(refuse below ([0-9]+([.][0-9]+)?) GiB, warn below ([0-9]+([.][0-9]+)?) GiB; floor is (.+)\)$'
+  while IFS= read -r mac_line; do
+    if [[ $mac_line =~ $mac_measurement_pattern ]]; then
+      mac_mount="${BASH_REMATCH[1]}"
+      mac_free_gib="${BASH_REMATCH[2]}"
+      mac_refuse_gib="${BASH_REMATCH[4]}"
+      mac_warn_gib="${BASH_REMATCH[6]}"
+      mac_consumers="${BASH_REMATCH[8]}"
+      ((mac_measurements += 1))
+      mac_measured_mounts+=("$mac_mount")
+      if awk -v f="$mac_free_gib" -v w="$mac_warn_gib" 'BEGIN { exit !(f < w) }'; then
+        mac_refusal_note=""
+        if awk -v f="$mac_free_gib" -v r="$mac_refuse_gib" 'BEGIN { exit !(f < r) }'; then
+          mac_refusal_note="; also below the refusal floor"
+        fi
+        fail+=("iOS runner disk headroom: $MAC_HOST:$mac_mount: $mac_free_gib GiB free, below the $mac_warn_gib GiB warn band (refusal floor $mac_refuse_gib GiB; floor is $mac_consumers$mac_refusal_note)")
+      fi
+    elif [[ $mac_line =~ ^disk-guard-expected:\ (.+)$ ]]; then
+      mac_expected_mounts+=("${BASH_REMATCH[1]}")
+    elif [[ $mac_line == 'disk-guard-report: complete' ]]; then
+      mac_report_complete=1
+    elif [[ $mac_line == disk-guard-report:\ invalid* ]]; then
+      fail+=("iOS runner disk report on $MAC_HOST is explicitly invalid (${mac_line:0:200}) — refusing to call an unmeasured gate healthy")
+    elif [[ $mac_line == free\ on* ]]; then
+      fail+=("iOS runner disk report on $MAC_HOST has a malformed or incomplete measurement (${mac_line:0:200}) — refusing to call an unmeasured gate healthy")
+    fi
+  done <<< "$mac_report"
+  if (( mac_measurements == 0 )); then
+    fail+=("iOS runner disk report on $MAC_HOST has no complete per-volume measurements — refusing to call an unmeasured gate healthy")
+  fi
+  if (( mac_report_complete == 0 || ${#mac_expected_mounts[@]} == 0 )); then
+    fail+=("iOS runner disk report on $MAC_HOST has no complete expected-volume declaration — refusing to call an unmeasured gate healthy")
+  fi
+  mac_missing_text=""
+  for mac_expected in "${mac_expected_mounts[@]}"; do
+    mac_found=0
+    for mac_measured in "${mac_measured_mounts[@]}"; do
+      [[ $mac_measured == "$mac_expected" ]] && { mac_found=1; break; }
+    done
+    if (( mac_found == 0 )); then
+      mac_missing_text="${mac_missing_text}${mac_missing_text:+, }$mac_expected"
+    fi
+  done
+  if [[ -n $mac_missing_text ]]; then
+    fail+=("iOS runner disk report on $MAC_HOST is missing expected measurements: $mac_missing_text — refusing to call an unmeasured gate healthy")
+  fi
+done
 
 # ── Verdict ───────────────────────────────────────────────────────────────────
 
@@ -241,7 +306,7 @@ BRIEF_TEMPLATE="$REPO/orchestrator/systemd/llamenos-fleet-watchdog-brief.md"
   printf 'open CLEAN/MERGEABLE PRs (base main): %s\n' "${mergeable_open:-unread}"
   printf 'mergeable PRs with no autoMergeRequest: %s\n' "${unqueued:-unread}"
   printf 'merge queue entries: %s\n' "${queue_count:-unread}"
-  printf 'Mac df (%s):\n%s\n' "$MAC_HOST" "${mac_df:-unread}"
+  for mac_host_evidence in "${mac_evidence[@]}"; do printf '%s\n' "$mac_host_evidence"; done
   printf '```\n'
   printf '\n### last tick journal\n```\n%s\n```\n' "$(journalctl --user -u llamenos-fleet-tick --since -3h --no-pager | grep -v -E 'rejected before dispatch|exhausted 3' | tail -40)"
 } >"$brief"
