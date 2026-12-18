@@ -6,7 +6,10 @@
   teamID and the provisioningProfiles entry are real values. xcodebuild
   -exportArchive resolves a provisioningProfiles value by the profile's
   INTERNAL Name (as shown by `security cms -D -i <file> | plutil -extract Name
-  raw -`), not by its filename. Keep this in sync with fastlane/Fastfile.
+  raw -`), not by its filename. mobile-release.yml reads the profile name and
+  signingCertificate from here and passes them to `xcodebuild archive` as
+  PROVISIONING_PROFILE_SPECIFIER / CODE_SIGN_IDENTITY, so the archive and the
+  export always agree. fastlane never signs (it only uploads the CI IPA).
 
   `destination` MUST stay `export`: it makes `xcodebuild -exportArchive` write a
   local .ipa into the export path, which mobile-release.yml attaches to the
@@ -30,6 +33,8 @@
     <false/>
     <key>stripSwiftSymbols</key>
     <true/>
+    <key>signingCertificate</key>
+    <string>Apple Distribution</string>
     <key>teamID</key>
     <string>KN6NH935ZU</string>
     <key>provisioningProfiles</key>

@@ -75,6 +75,19 @@ targets:
       properties:
         UIDesignRequiresCompatibility: true
         UILaunchScreen: {}
+        # Declared orientations (App Store Connect warns on upload when absent). The app
+        # targets iPhone and iPad (xcodegen's default TARGETED_DEVICE_FAMILY is 1,2).
+        # iPhone omits upside-down, as is conventional; iPad lists all four, which Apple
+        # requires for multitasking unless UIRequiresFullScreen is set.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # NOTE (App Store v1): `voip` UIBackgroundMode is intentionally NOT declared.
         # iOS 13+ requires apps with `voip` mode to register PKPushRegistry and
         # immediately invoke CXProvider.reportNewIncomingCall on every PushKit push;

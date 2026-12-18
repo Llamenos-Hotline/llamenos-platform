@@ -647,6 +647,30 @@ jobs:
           # nothing (#743).
           set -o pipefail
           if command -v xcpretty >/dev/null; then FORMATTER="xcpretty"; else FORMATTER="cat"; fi
+
+          # One signing path (#744): this job signs, and the archive and the export
+          # must name the SAME profile and identity. ExportOptions.plist is the
+          # single source of both, so read them from it rather than restating them
+          # here. -allowProvisioningUpdates is deliberately absent: manual signing
+          # must use the profile installed above, never one Xcode fetches itself.
+          BUNDLE_ID="org.llamenos.hotline"
+          PROFILE_SPECIFIER=$(/usr/libexec/PlistBuddy -c "Print :provisioningProfiles:${BUNDLE_ID}" ExportOptions.plist)
+          SIGNING_IDENTITY=$(/usr/libexec/PlistBuddy -c "Print :signingCertificate" ExportOptions.plist)
+          if [ -z "$PROFILE_SPECIFIER" ] || [ -z "$SIGNING_IDENTITY" ]; then
+            echo "::error::ExportOptions.plist must name provisioningProfiles:${BUNDLE_ID} and signingCertificate"
+            exit 1
+          fi
+
+          # xcodebuild resolves a specifier by the profile's INTERNAL Name, not its
+          # file name. Refuse to archive when the installed profile's Name is not
+          # the one ExportOptions.plist asks for: otherwise the archive signs with
+          # one profile and the export looks for another.
+          INSTALLED_NAME=$(security cms -D -i ~/Library/MobileDevice/Provisioning\ Profiles/build.mobileprovision | /usr/libexec/PlistBuddy -c "Print :Name" /dev/stdin)
+          if [ "$INSTALLED_NAME" != "$PROFILE_SPECIFIER" ]; then
+            echo "::error::IOS_PROVISIONING_PROFILE_BASE64 holds a profile named '${INSTALLED_NAME}', but ExportOptions.plist asks for '${PROFILE_SPECIFIER}'"
+            exit 1
+          fi
+
           xcodebuild archive \
             -project Llamenos.xcodeproj \
             -scheme Llamenos \
@@ -654,9 +678,10 @@ jobs:
             -configuration Release \
             -archivePath build/Llamenos.xcarchive \
             -destination generic/platform=iOS \
-            -allowProvisioningUpdates \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_SPECIFIER" \
+            CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
             INFOPLIST_FILE=Sources/App/Info.plist \
             2>&1 | "$FORMATTER"
 
@@ -670,7 +695,6 @@ jobs:
             -archivePath build/Llamenos.xcarchive \
             -exportOptionsPlist ExportOptions.plist \
             -exportPath build/export \
-            -allowProvisioningUpdates \
             2>&1 | "$FORMATTER"
 
           # ExportOptions.plist has destination=export, so an .ipa MUST exist here.

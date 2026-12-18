@@ -3,8 +3,8 @@
 **Status: TestFlight is the decided distribution path** (operator decision). This
 document states what this repo is configured to do, what that means for a person
 holding a downloaded iOS build, and the alternatives that were considered. CI never
-submits to a store: it produces a local IPA and the operator uploads it with fastlane
-from the Mac.
+submits to a store: it signs and publishes the IPA, and the operator uploads that same
+IPA with fastlane from the Mac. See [the one signing and upload path](#the-one-signing-and-upload-path).
 
 Every claim is tagged where it matters:
 
@@ -78,6 +78,50 @@ you meant to change, then `bun run trust:signoff`. A wrong value disconnects eve
 and only an app-store release undoes it. There is no bypass; `sign-artifacts.sh` and
 `promote-release.sh` repeat the check and exit 3. The check runs from the *last release's* tree, never the candidate's own.
 
+## The one signing and upload path
+
+There is exactly one place an iOS build is signed, and one place it is uploaded (#744).
+fastlane does not build, archive or sign anything, and there is no `match`
+(no certificates repository, no `MATCH_*` variables, no `certificates` lane).
+
+1. **CI signs and publishes.** `mobile-release.yml` (`build-ios`) imports the
+   distribution certificate and provisioning profile from the signing secrets,
+   archives, exports with `apps/ios/ExportOptions.plist`, and publishes the IPA, its
+   `.sha256` and `ios-build-meta.json` to the `v<version>-ios` GitHub Release.
+2. **The archive and the export agree.** The archive step reads the profile name and
+   the signing certificate from `ExportOptions.plist` and passes them to
+   `xcodebuild archive` as `PROVISIONING_PROFILE_SPECIFIER` and `CODE_SIGN_IDENTITY`
+   (with `CODE_SIGN_STYLE=Manual` and `DEVELOPMENT_TEAM`). It first checks that the
+   installed profile's internal `Name` is the one `ExportOptions.plist` asks for, and
+   fails with both names if not. `-allowProvisioningUpdates` is not used: manual
+   signing must use the installed profile, never one Xcode fetches itself.
+3. **The operator downloads and verifies.** From the `v<version>-ios` release, on the
+   Mac, put the IPA and its checksum side by side and check them:
+
+   ```bash
+   gh release download v<version>-ios --repo <owner>/<repo> \
+     --pattern 'Llamenos.ipa' --pattern 'Llamenos.ipa.sha256' --dir ~/llamenos-ios
+   cd ~/llamenos-ios && shasum -a 256 -c Llamenos.ipa.sha256
+   ```
+
+   (Use the IPA's actual file name if it differs; the `.sha256` records the bare name.)
+4. **fastlane only uploads.** Set `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY` (the
+   contents of the App Store Connect API `.p8` key; see `apps/ios/fastlane/.env.example`),
+   then:
+
+   ```bash
+   cd apps/ios
+   bundle exec fastlane beta ipa:$HOME/llamenos-ios/Llamenos.ipa     # TestFlight
+   bundle exec fastlane release ipa:$HOME/llamenos-ios/Llamenos.ipa  # App Store Review
+   ```
+
+   Before any upload the lane recomputes the IPA's SHA-256 and compares it with the
+   adjacent `<ipa>.sha256`. A missing checksum file, a malformed one, one naming a
+   different file, or a digest that does not match stops the lane with an error and
+   nothing is sent to Apple. `IPA_PATH` may be set instead of `ipa:`.
+
+`bundle exec fastlane lanes` lists what exists: `beta`, `release` and `screenshots`.
+
 ## What the repo is configured to do today
 
 ### Signing configuration (Verified)
@@ -85,11 +129,13 @@ and only an app-store release undoes it. There is no bypass; `sign-artifacts.sh`
 | Item | Value | Source |
 |---|---|---|
 | Bundle ID | `org.llamenos.hotline` | `apps/ios/project.yml` |
-| Team ID | `KN6NH935ZU` | `project.yml`, `ExportOptions.plist`, `fastlane/Appfile`, `fastlane/Matchfile` |
+| Team ID | `KN6NH935ZU` | `project.yml`, `ExportOptions.plist`, `fastlane/Appfile` |
 | Export method | `app-store-connect` | `apps/ios/ExportOptions.plist` |
 | Export destination | `export` (local IPA; was `upload`) | `apps/ios/ExportOptions.plist` |
 | Signing style at export | `manual` | `apps/ios/ExportOptions.plist` |
-| Profile name the export asks for | `org.llamenos.hotline AppStore` (the profile's internal `Name`) | `ExportOptions.plist`, `fastlane/Fastfile` |
+| Profile name the export asks for | `org.llamenos.hotline AppStore` (the profile's internal `Name`) | `ExportOptions.plist` |
+| Archive profile / identity | read from `ExportOptions.plist` and passed as `PROVISIONING_PROFILE_SPECIFIER` / `CODE_SIGN_IDENTITY` (`Apple Distribution`) | `mobile-release.yml` |
+| Supported orientations | iPhone: portrait + both landscapes; iPad: all four | `project.yml` (`UISupportedInterfaceOrientations`, `~ipad`) |
 | Push entitlement | Debug `development`, Release `production` | `Sources/App/Llamenos.{Debug,Release}.entitlements` |
 
 ### The Apple account is active (Verified, Mac)
@@ -114,7 +160,7 @@ directly — consistent with the short answer above.
 
 ### Known defects in the current iOS export path
 
-Two defects are now fixed. The rest are recorded; the operator has chosen
+Four defects are now fixed. The rest are recorded; the operator has chosen
 **TestFlight**, so `method = app-store-connect` stays.
 
 **Fixed**
@@ -123,11 +169,12 @@ Two defects are now fixed. The rest are recorded; the operator has chosen
    `match AppStore org.llamenos.hotline.mobileprovision` but its **internal `Name`** is
    `org.llamenos.hotline AppStore` (Verified, Mac), and `xcodebuild -exportArchive`
    resolves `provisioningProfiles` by internal `Name`. `ExportOptions.plist` and
-   `fastlane/Fastfile` now both reference `org.llamenos.hotline AppStore`. Chosen over
-   regenerating via `fastlane match` (which names profiles `match AppStore <id>`)
-   because regenerating needs Apple portal access and rotates a profile in use.
-   Caveat: if the profile is ever regenerated by `match`, these two references must
-   change back. Not yet run — needs the Mac with the profile installed.
+   the archive step (which reads it from `ExportOptions.plist`) now both use
+   `org.llamenos.hotline AppStore`. Chosen over regenerating the profile because
+   regenerating needs Apple portal access and rotates a profile in use. If the profile
+   is ever regenerated under another name, change `ExportOptions.plist` — the archive
+   step follows it and fails early if the installed profile's name differs.
+   Not yet run — needs the Mac with the profile installed.
 2. ~~**`destination = upload` conflicted with the "CI never submits" policy**~~ —
    **Fixed.** Per #969 CI builds and publishes artifacts and never uploads to a store.
    With `method = app-store-connect`, `destination = upload` makes
@@ -141,19 +188,25 @@ Two defects are now fixed. The rest are recorded; the operator has chosen
    `ios-build-meta.json`. `mobile-release.yml` no longer contains `xcrun altool` or any
    `APPLE_API_KEY*` wiring.
 
+4. ~~**Two signing implementations / no explicit profile at archive**~~ — **Fixed
+   (unexercised) by #744.** `fastlane` no longer builds, signs or uses `match`; it
+   uploads the CI-signed IPA after verifying its checksum. The archive step passes
+   `PROVISIONING_PROFILE_SPECIFIER` and `CODE_SIGN_IDENTITY` explicitly, taken from
+   `ExportOptions.plist`. Whether Xcode accepts the global specifier for every target
+   in the archive (including Swift package targets) is only provable on the Mac with
+   the secrets — #745.
+5. ~~**No `UISupportedInterfaceOrientations`**~~ — **Fixed (unexercised).** Declared in
+   `project.yml` and the generated `Info.plist`; App Store Connect's upload validation
+   is the proof.
+
 **Still open**
 
-1. **Archive step has no explicit profile/identity (Unverified).** The archive step
-   passes `CODE_SIGN_STYLE=Manual` and `DEVELOPMENT_TEAM` but no
-   `PROVISIONING_PROFILE_SPECIFIER` or `CODE_SIGN_IDENTITY`. Whether Xcode resolves
-   these from the installed profile is not something that can be confirmed without
-   running it with the secrets.
-3. **`APPLE_API_KEY_*` secrets are not used by the build.** (Verified, repo.)
+1. **`APPLE_API_KEY_*` secrets are not used by the build.** (Verified, repo.)
    `mobile-release.yml` does not read them. They are read by
    `verify-release-live.yml`, which compares the recorded build number against the
    **live TestFlight** build number. That verifier only makes sense if the chosen
    path is TestFlight (see recommendation).
-4. **The IPA is not installable from the release page.** See the short answer: with
+2. **The IPA is not installable from the release page.** See the short answer: with
    `method = app-store-connect` it is only submittable. This is the method decision.
 
 ### Missing secrets (Verified per the task brief; not re-checked with `gh secret list`)
@@ -182,11 +235,11 @@ Distribution goes through Apple's TestFlight app; nobody handles an IPA directly
 
 - An **App Store Connect app record** for `org.llamenos.hotline`. *Unverified* —
   whether one exists cannot be seen from this repo. Check App Store Connect.
-- The IPA exported with `method = app-store-connect` (what the repo already has),
-  fixed per open defect 1 above, and uploaded to App Store Connect. Per #969 that
-  upload is done **locally**, with the existing `fastlane beta` lane
-  (`apps/ios/fastlane/Fastfile`; needs `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY`, plus
-  `MATCH_GIT_URL` for the `match` certificates step), not by CI.
+- The IPA exported with `method = app-store-connect` (what the repo already has) and
+  uploaded to App Store Connect. Per #969 that upload is done **locally**, with the
+  `fastlane beta` lane (`apps/ios/fastlane/Fastfile`; needs `ASC_KEY_ID`,
+  `ASC_ISSUER_ID`, `ASC_KEY`), which uploads the CI-signed IPA from `v<version>-ios`
+  after verifying its checksum — not by CI.
 - The App Store Connect API key (`APPLE_API_KEY_BASE64` / `_ID` / `APPLE_API_ISSUER_ID`)
   if the CI verifier `verify-release-live.yml` is to keep checking the live
   TestFlight build number.
@@ -291,7 +344,7 @@ commands.
 | Re-export when testers change | No | **Yes, every time** | n/a |
 | `method` in ExportOptions | `app-store-connect` (current) | `ad-hoc` (change) | n/a (Xcode) |
 | Secrets in CI | cert, profile, team; ASC key only for verifier | cert, ad-hoc profile, team | none |
-| Works today | No — needs secrets, app record, fix open defect 1 | No — needs new profile + secrets | Partially — identity exists; Mac-mini host issue unresolved |
+| Works today | No — needs secrets and the app record | No — needs new profile + secrets | Partially — identity exists; Mac-mini host issue unresolved |
 | Fits #969 (CI builds, local submits) | Yes — `fastlane beta` locally | Yes — IPA is the artifact | Yes |
 
 ---
@@ -332,14 +385,14 @@ Trade-offs to accept knowingly:
 ### Remaining before an IPA reaches TestFlight
 
 The operator has chosen **TestFlight**, so `method = app-store-connect` is settled.
-Defects 1 and 2 are fixed. What remains:
+Defects 1, 2, 4 and 5 are fixed. What remains:
 
 1. Confirm or create the App Store Connect app record for `org.llamenos.hotline`, and
    add internal testers.
 2. Populate the signing secrets (#745) — or drop the `APPLE_API_KEY_*` trio and the
    `verify-release-live.yml` verifier if TestFlight uploads are only ever done locally.
-3. Run the export on the Mac with the profile installed, to exercise the defect-1 fix
-   end to end, then upload with `fastlane beta`.
+3. Run `mobile-release.yml` for iOS with the secrets, download `v<version>-ios`, verify
+   the checksum and upload with `fastlane beta ipa:<path>` (end-to-end proof is #745).
 
 A downloaded IPA is still **not** user-installable: testers install through the
 TestFlight app after accepting an invite. Docs, release notes and tester guides must
