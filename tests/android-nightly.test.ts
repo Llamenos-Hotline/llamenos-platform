@@ -29,6 +29,7 @@ interface Job {
   needs?: unknown
   if?: string
   'runs-on'?: string
+  uses?: string
   permissions?: Record<string, string>
   steps: Step[]
   [key: string]: unknown
@@ -67,13 +68,15 @@ describe('the nightly runs what the merge queue runs', () => {
   // Independent of the generator: a transformation bug cannot hide behind byte equality.
   test('job for job, the only differences are the gate, the name, a read-only cache and two added steps', () => {
     const { needs, if: gate, steps: ciSteps, ...ciJob } = CI.jobs['android-e2e']
-    const { name, steps: nightlySteps, ...nightlyJob } = NIGHTLY.jobs['android-e2e']
+    const { name, needs: nightlyNeeds, steps: nightlySteps, ...nightlyJob } = NIGHTLY.jobs['android-e2e']
+    // The queue's job waits on `changes` and `backend-images`; the nightly has no classifier, only the image job.
+    expect(nightlyNeeds).toBe('backend-images')
     expect(nightlyJob).toEqual(ciJob)
     expect(gate).toBeDefined()
     expect(needs).toBeDefined()
     expect(name).toStartWith('nightly ')
     expect(NIGHTLY.env).toEqual(CI.env)
-    expect(Object.keys(NIGHTLY.jobs)).toEqual(['android-e2e'])
+    expect(Object.keys(NIGHTLY.jobs)).toEqual(['backend-images', 'android-e2e'])
 
     const added = ['Record the shard verdict', 'Upload the shard verdict']
     const at = nightlySteps.findIndex((s) => s.name === added[0])
@@ -120,7 +123,14 @@ describe('the nightly runs what the merge queue runs', () => {
   test('scheduled, hosted runners only, and no way to publish', () => {
     expect(NIGHTLY.on.schedule).toBeDefined()
     for (const wf of [NIGHTLY, REPORT]) {
-      for (const job of Object.values(wf.jobs)) {
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        // The one job that is not a runner job: the nightly's call to the reusable image workflow
+        // (#3797). It holds the only package write, and the shards below it only read.
+        if (job.uses !== undefined) {
+          expect([wf.name, name, job.uses]).toEqual([NIGHTLY.name, 'backend-images', './.github/workflows/backend-images.yml'])
+          expect(job.permissions).toEqual({ contents: 'read', packages: 'write' })
+          continue
+        }
         expect(job['runs-on']).toBe('ubuntu-latest')
         for (const [scope, level] of Object.entries(job.permissions!)) {
           if (level === 'write') expect(`${wf.name}: ${scope}`).toBe('Android Nightly Report: issues')

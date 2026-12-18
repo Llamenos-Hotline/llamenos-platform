@@ -1,7 +1,7 @@
 // @suite: repo
 // scripts/ci/prune-ci-images.ts (#3797): which CI image versions the 14-day retention deletes.
 import { describe, expect, test } from 'bun:test'
-import { CI_PACKAGES, RETENTION_DAYS, selectVersionsToDelete, type PackageVersion } from './prune-ci-images.ts'
+import { CI_PACKAGES, RETENTION_DAYS, selectVersionsToDelete, type PackageVersion } from './prune-ci-images'
 
 const NOW = new Date('2026-12-18T12:00:00Z')
 const daysAgo = (d: number): string => new Date(NOW.getTime() - d * 86_400_000).toISOString()
@@ -44,7 +44,7 @@ describe('retention', () => {
   })
 
   test('names exactly the four image packages and the cache', () => {
-    expect([...CI_PACKAGES].sort()).toEqual(
+    expect([...(CI_PACKAGES as readonly string[])].sort()).toEqual(
       ['llamenos-ci-asterisk', 'llamenos-ci-backend', 'llamenos-ci-cache', 'llamenos-ci-signal-notifier', 'llamenos-ci-sip-bridge'].sort(),
     )
   })
