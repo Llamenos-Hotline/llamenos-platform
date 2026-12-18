@@ -376,7 +376,6 @@ impl VoiceCore {
                             media_encryption: ffi::linphone_core_get_media_encryption(core),
                             media_encryption_mandatory:
                                 ffi::linphone_core_is_media_encryption_mandatory(core) != 0,
-                            avpf_mode: ffi::linphone_core_get_avpf_mode(core),
                             ice_enabled: !nat.is_null()
                                 && ffi::linphone_nat_policy_ice_enabled(nat) != 0,
                             turn_enabled: !nat.is_null()
@@ -416,7 +415,6 @@ pub(crate) struct AccountSnapshot {
     pub expires: i32,
     pub media_encryption: ffi::LinphoneMediaEncryption,
     pub media_encryption_mandatory: bool,
-    pub avpf_mode: ffi::LinphoneAVPFMode,
     pub ice_enabled: bool,
     pub turn_enabled: bool,
     pub stun_server: Option<String>,
@@ -562,10 +560,6 @@ unsafe fn create_core(config: &VoiceConfig) -> Result<*mut ffi::LinphoneCore, Vo
     let menc_ok = ffi::linphone_core_media_encryption_supported(core, menc) != 0
         && ffi::linphone_core_set_media_encryption(core, menc) == 0;
     ffi::linphone_core_set_media_encryption_mandatory(core, 1);
-    //   ...in the AVPF profile: the PBX accepts a volunteer's media only as
-    //   `UDP/TLS/RTP/SAVPF` (registrar.ts VOLUNTEER_MEDIA_POLICY, `use_avpf`), and
-    //   answers an offer in the plain `UDP/TLS/RTP/SAVP` profile with 488.
-    ffi::linphone_core_set_avpf_mode(core, ffi::LinphoneAVPFMode::LinphoneAVPFEnabled);
     if !transports_ok || !menc_ok {
         ffi::linphone_core_unref(core);
         return Err(VoiceError::Policy(if menc_ok {

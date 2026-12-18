@@ -320,12 +320,16 @@ path") [V]. The disagreement is apparent, not real, and this spec resolves it:
   (SAVP answered, SAVPF `488`). `use_avpf` is the only Asterisk switch that
   does this: `media_use_received_transport` makes the PBX answer an offer in any
   profile, `RTP/AVP` and SDES included, so it is not an option. A client must
-  therefore **offer** SAVPF: the desktop client does (`linphone_core_set_avpf_mode`
-  in `apps/desktop/voice/src/core.rs`; its real-client echo call was `488`
-  with `use_avpf` and the client unchanged). Android and iOS set no AVPF mode and
-  need the same one line (`core.avpfMode = AVPFMode.Enabled` / `core.avpfMode = .Enabled`)
-  before this reaches a deployment (iOS also still sets SDES, `.SRTP`, which this
-  PBX refuses regardless, #1173).
+  therefore **offer** SAVPF, and **no client in this PR does**: V-A (#3789) is
+  server and harness only. Desktop needs `linphone_core_set_avpf_mode` in
+  `apps/desktop/voice/src/core.rs` (a real-client echo call was `488` against
+  `use_avpf` with the client unchanged); that change, with the desktop SIP e2e's
+  signed-genesis hub repair, is salvaged on branch `fleet/desktop/1188-avpf` and
+  must be coordinated with #3755 under #1188. Android and iOS set no AVPF mode and
+  need the same one line (`core.avpfMode = AVPFMode.Enabled` / `core.avpfMode = .Enabled`);
+  iOS also still sets SDES, `.SRTP`, which this PBX refuses regardless (#1173).
+  **No client lands the profile yet, so V-A must not be deployed ahead of the
+  client changes.**
 - **SFrame is reserved for the paths where both ends are ours** — the future
   app-to-app call (volunteer↔volunteer, volunteer↔admin), where no GSM endpoint
   forces decryption. The `[volunteers-sframe]` context, the bridge's mode marker
