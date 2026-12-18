@@ -45,6 +45,7 @@ on:
       - "scripts/release/stage-linphone-runtime.ts"
       - "scripts/release/check-desktop-voice-artifact.ts"
       - "scripts/release/check-desktop-voice-artifact.test.ts"
+      - "scripts/release/probe-desktop-voice.rs"
       - "apps/desktop/build.rs"
       - "apps/desktop/tauri.voice.*.conf.json"
       - "apps/desktop/linphone-sdk-NOTICES.md"
@@ -62,6 +63,7 @@ on:
       - "scripts/release/stage-linphone-runtime.ts"
       - "scripts/release/check-desktop-voice-artifact.ts"
       - "scripts/release/check-desktop-voice-artifact.test.ts"
+      - "scripts/release/probe-desktop-voice.rs"
       - "apps/desktop/build.rs"
       - "apps/desktop/tauri.voice.*.conf.json"
       - "apps/desktop/linphone-sdk-NOTICES.md"
@@ -117,7 +119,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
       # Same rail as desktop-rust: `cargo test` reports "0 passed" and exits 0
@@ -217,7 +219,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
       - name: Rust cache

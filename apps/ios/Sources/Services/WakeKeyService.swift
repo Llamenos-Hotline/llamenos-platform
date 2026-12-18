@@ -51,8 +51,12 @@ enum WakeKeyError: LocalizedError {
 /// without requiring PIN unlock — critical for lock-screen call notifications.
 ///
 /// V3: Uses HPKE (X25519) for push payload encryption instead of legacy ECIES.
-/// The private key is stored in the Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
-/// and `kSecAttrSynchronizable: false` — it never leaves this device via iCloud Keychain.
+/// The private key is stored in the Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
+/// and `kSecAttrSynchronizable: false` — it never leaves this device via iCloud Keychain — in a
+/// keychain access group shared with the notification service extension (#747). The extension
+/// can only read what is in that group: the wake key, and nothing else. The PIN-protected
+/// identity/device keys stay in the app's own group, which the extension's entitlements do not
+/// list. `WakeKeyStore` (WakePayloadDecryptor.swift) owns the keychain mechanics.
 ///
 /// Note: The Secure Enclave (kSecAttrTokenIDSecureEnclave) only supports P-256/P-384 keys.
 /// X25519 wake keys cannot be stored in the Secure Enclave; device-only Keychain is used instead.
@@ -62,8 +66,9 @@ enum WakeKeyError: LocalizedError {
 /// 2. After every unlock, and again when the APNs token arrives: `registerDeviceIfUnlocked()`
 ///    sends the device's X25519/Ed25519 public keys (+ wake pubkey and token once known),
 ///    signed, and retries until the server accepts it
-/// 3. On push receipt: notification service extension calls `decryptWakePayload()` to
-///    decrypt the HPKE-encrypted notification content
+/// 3. On push receipt: the notification service extension opens the push-wake tier with
+///    `WakePayloadDecryptor`; the app's foreground handler uses `decryptWakePayload()`, which
+///    goes through the same decryptor
 ///
 /// `@MainActor` (#1920 audit): `registerDevice` ran on the global executor from
 /// the push-token callback's `Task`, reading `publicKeyHex` and writing the registration state,
@@ -100,7 +105,11 @@ final class WakeKeyService {
     private let cryptoService: CryptoService
     private let apiService: APIService
 
-    private static let wakePrivateKeyAccount = "wake-private-key"
+    /// The wake private key's keychain location, shared with the notification service
+    /// extension. `nil` when the bundle names no keychain group prefix: every key operation
+    /// then fails loudly rather than storing the key somewhere the extension cannot read.
+    private let wakeKeyStore: WakeKeyStore?
+
     private static let wakePublicKeyAccount = "wake-public-key"
 
     private static let log = Logger(subsystem: "org.llamenos.hotline", category: "DeviceRegistration")
@@ -124,13 +133,21 @@ final class WakeKeyService {
         keychainService: KeychainService,
         cryptoService: CryptoService,
         apiService: APIService,
-        retryDelays: [Duration] = [.seconds(5), .seconds(30), .seconds(120), .seconds(600), .seconds(900)]
+        retryDelays: [Duration] = [.seconds(5), .seconds(30), .seconds(120), .seconds(600), .seconds(900)],
+        wakeKeyStore: WakeKeyStore? = WakeKeyStore.shared()
     ) {
         self.keychainService = keychainService
         self.cryptoService = cryptoService
         self.apiService = apiService
         self.retryDelays = retryDelays
+        self.wakeKeyStore = wakeKeyStore
         loadExistingKeys()
+        // Move a key stored by an older build into the shared group as early as possible:
+        // the extension reads only the shared group, so until this runs it has no key. A
+        // device that is still locked retries on the next launch; nothing here can fail the init.
+        do { try migrateWakeKeyIfNeeded() } catch {
+            Self.log.error("Wake key migration failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Key Management
@@ -157,6 +174,7 @@ final class WakeKeyService {
 
         // Generate 32 random bytes for the wake private key (X25519)
         var privateKeyBytes = [UInt8](repeating: 0, count: 32)
+        defer { privateKeyBytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
         let status = SecRandomCopyBytes(kSecRandomDefault, 32, &privateKeyBytes)
         guard status == errSecSuccess else {
             throw WakeKeyError.keyGenerationFailed
@@ -178,94 +196,36 @@ final class WakeKeyService {
         publicKeyHex = publicKey
     }
 
-    /// Store the wake private key with device-only, non-syncable Keychain attributes (H8).
+    /// Store the wake private key in the shared group with device-only, non-syncable
+    /// attributes (H8): `AfterFirstUnlockThisDeviceOnly`, `kSecAttrSynchronizable: false`.
     ///
-    /// Uses `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` — the key is never synced to iCloud
-    /// Keychain and never migrates to a new device. `kSecAttrSynchronizable: false` is set
-    /// explicitly as a defense-in-depth measure.
+    /// `AfterFirstUnlock` rather than `WhenUnlocked` because the extension must open a push
+    /// that arrives while the phone is locked; `ThisDeviceOnly` keeps the key out of iCloud
+    /// Keychain and backups, and it never migrates to a new device.
     ///
     /// Note: `kSecAttrTokenIDSecureEnclave` is intentionally omitted — the Secure Enclave only
     /// supports P-256/P-384 keys. X25519 wake keys must use the software Keychain.
     private func storeWakePrivateKey(_ privateKeyHex: String) throws {
-        guard let data = privateKeyHex.data(using: .utf8) else {
-            throw WakeKeyError.keyStorageFailed(errSecParam)
-        }
-
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "org.llamenos.hotline.wake",
-            kSecAttrAccount as String: Self.wakePrivateKeyAccount,
-            kSecValueData as String: data,
-            // H8: WhenUnlockedThisDeviceOnly — never syncs to iCloud, never migrates to new device
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            // H8: Defense-in-depth — explicitly disable iCloud Keychain synchronization
-            kSecAttrSynchronizable as String: kCFBooleanFalse!,
-        ]
-
-        // Delete any existing key first (including synced variants via kSecAttrSynchronizableAny)
-        let deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "org.llamenos.hotline.wake",
-            kSecAttrAccount as String: Self.wakePrivateKeyAccount,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-        ]
-        SecItemDelete(deleteQuery as CFDictionary)
-
-        let addStatus = SecItemAdd(query as CFDictionary, nil)
-        guard addStatus == errSecSuccess else {
-            throw WakeKeyError.keyStorageFailed(addStatus)
+        guard let store = wakeKeyStore else { throw WakeKeyError.keyStorageFailed(errSecParam) }
+        do {
+            try store.writeKey(privateKeyHex)
+        } catch let WakeKeyStoreError.storageFailed(status) {
+            throw WakeKeyError.keyStorageFailed(status)
         }
     }
 
-    /// Migrate wake key from iCloud-syncable or wrong-accessibility storage to device-only.
-    ///
-    /// Older app versions stored the wake private key without explicit `kSecAttrSynchronizable`
-    /// or with `kSecAttrAccessibleAfterFirstUnlock` (without `ThisDeviceOnly`), allowing iCloud
-    /// Keychain to sync the key to other devices. This method detects such keys and re-stores
-    /// them with the correct device-only attributes.
+    /// Move a wake key an older build stored in the app's own group (`WhenUnlocked…`, and
+    /// possibly synced) into the shared group — the SAME key, so the wake public key the
+    /// server already holds stays valid — and delete the old copy.
     private func migrateWakeKeyIfNeeded() throws {
-        // Query for the key matching any sync state to detect legacy syncable items.
-        let migrateQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "org.llamenos.hotline.wake",
-            kSecAttrAccount as String: Self.wakePrivateKeyAccount,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-
-        var result: AnyObject?
-        let status = SecItemCopyMatching(migrateQuery as CFDictionary, &result)
-
-        // Nothing to migrate if not found
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let privateKeyHex = String(data: data, encoding: .utf8) else {
-            return
-        }
-
-        // Re-store with correct device-only, non-syncable attributes.
-        // storeWakePrivateKey already deletes via kSecAttrSynchronizableAny before adding.
-        try storeWakePrivateKey(privateKeyHex)
-    }
-
-    /// Retrieve the wake private key from Keychain.
-    private func retrieveWakePrivateKey() throws -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "org.llamenos.hotline.wake",
-            kSecAttrAccount as String: Self.wakePrivateKeyAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data,
-              let hex = String(data: data, encoding: .utf8) else {
+        guard let store = wakeKeyStore else { return }
+        do {
+            try store.migrateLegacyKeyIfNeeded()
+        } catch let WakeKeyStoreError.storageFailed(status) {
+            throw WakeKeyError.keyStorageFailed(status)
+        } catch let WakeKeyReadError.failed(status) {
             throw WakeKeyError.keyRetrievalFailed(status)
         }
-        return hex
     }
 
     // MARK: - Device Registration
@@ -400,7 +360,8 @@ final class WakeKeyService {
     // MARK: - Wake Payload Decryption
 
     /// Decrypt an HPKE-encrypted push notification payload using the wake private key.
-    /// This is called by the notification service extension when a push arrives.
+    /// The app's foreground handler uses this; the notification service extension uses the
+    /// same `WakePayloadDecryptor` directly.
     ///
     /// The server seals the push payload to the wake public key as the push-wake
     /// shape. The payload is the JSON envelope `{enc, ct}`.
@@ -408,22 +369,22 @@ final class WakeKeyService {
     /// - Parameter envelopeJSON: JSON string of the HPKE envelope from the push payload.
     /// - Returns: The decrypted plaintext string (typically JSON).
     func decryptWakePayload(envelopeJSON: String) throws -> String {
-        let privateKeyHex = try retrieveWakePrivateKey()
-
-        guard let data = envelopeJSON.data(using: .utf8) else {
-            throw WakeKeyError.decryptionFailed("Invalid JSON encoding")
+        guard let store = wakeKeyStore else { throw WakeKeyError.noPrivateKey }
+        let decryptor = WakePayloadDecryptor(readKey: store.readKey)
+        var plaintext: Data
+        do {
+            plaintext = try decryptor.decryptPlaintext(encrypted: envelopeJSON)
+        } catch WakePayloadError.keyUnavailable(.missing) {
+            throw WakeKeyError.noPrivateKey
+        } catch WakePayloadError.keyUnavailable(.lockedBeforeFirstUnlock) {
+            throw WakeKeyError.keyRetrievalFailed(errSecInteractionNotAllowed)
+        } catch WakePayloadError.keyUnavailable(.failed(let status)) {
+            throw WakeKeyError.keyRetrievalFailed(status)
+        } catch let error as WakePayloadError {
+            throw WakeKeyError.decryptionFailed(error.logLabel)
         }
-
-        let envelope = try JSONDecoder().decode(HpkeEnvelope.self, from: data)
-
-        // Open with the WAKE key, not the device key: load it into Rust state,
-        // then open as the push-wake shape (the crate supplies label and AAD).
-        // The device key opened this before, so no wake payload could decrypt.
-        try mobileLoadWakeKey(secretHex: privateKeyHex)
-        let plaintextHex = try mobileShapeOpenWithWakeKey(shape: .pushWake, envelope: envelope)
-
-        guard let resultData = hexToData(plaintextHex),
-              let result = String(data: resultData, encoding: .utf8) else {
+        defer { plaintext.zeroize() }
+        guard let result = String(data: plaintext, encoding: .utf8) else {
             throw WakeKeyError.decryptionFailed("Invalid UTF-8 in decrypted payload")
         }
         return result
@@ -449,27 +410,11 @@ final class WakeKeyService {
             kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
         ]
         SecItemDelete(deleteQuery as CFDictionary)
+        wakeKeyStore?.deleteKey()
         keychainService.delete(key: Self.wakePublicKeyAccount)
         publicKeyHex = nil
         cancelRegistration()
         registeredFingerprint = nil
         registrationError = nil
-    }
-
-    // MARK: - Hex Utility
-
-    private func hexToData(_ hex: String) -> Data? {
-        var data = Data(capacity: hex.count / 2)
-        var index = hex.startIndex
-        while index < hex.endIndex {
-            let nextIndex = hex.index(index, offsetBy: 2)
-            guard nextIndex <= hex.endIndex,
-                  let byte = UInt8(hex[index..<nextIndex], radix: 16) else {
-                return nil
-            }
-            data.append(byte)
-            index = nextIndex
-        }
-        return data
     }
 }

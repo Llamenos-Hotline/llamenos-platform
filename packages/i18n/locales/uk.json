@@ -4402,7 +4402,12 @@
   "incomingCall": "Вхідний дзвінок",
   "notification": {
     "incomingCall": "Вхідний дзвінок",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "У вас нова активність.",
+    "newMessage": "У вас нове повідомлення.",
+    "newVoicemail": "У вас нове голосове повідомлення.",
+    "shiftReminder": "Ваша зміна незабаром почнеться.",
+    "newAssignment": "У вас нове призначення."
   },
   "activeCalls": "Активні дзвінки",
   "cancel": "Скасувати",

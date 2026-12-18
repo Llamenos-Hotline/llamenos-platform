@@ -3,7 +3,8 @@
  *
  * Covers the first-run setup terminal act — POST /api/setup/complete — plus
  * the setup-state routes around it, none of which any scenario touched before:
- *   - state round-trip (GET/PATCH /api/setup/state),
+ *   - per-admin progress round-trip (GET/PUT /api/setup/state): each admin keeps their
+ *     own answers and never sees another's (#3522),
  *   - completion flipping the deployment-wide setupCompleted flag and the
  *     public /api/config reflecting it,
  *   - idempotent re-completion (no second default hub is founded),
@@ -13,9 +14,9 @@
  * Every scenario begins from a REAL first-run state. The suite's bootstrap
  * completes setup before any scenario runs, so "setupCompleted is true after
  * completing" would otherwise hold with the route deleted. The Given writes the
- * state a fresh install holds (an empty setup_state row — what getSetupState
- * maps to its not-completed default) and the After hook restores the original,
- * so no scenario leaves the shared deployment looking un-set-up.
+ * state a fresh install holds (setup not completed, no name, no founded hub, no
+ * admin's saved answers) and the After hook restores the original, so no
+ * scenario leaves the shared deployment looking un-set-up.
  *
  * The default-hub idempotency assertion keys on the slug the route derives
  * from HOTLINE_NAME (read back out of the public config rather than assumed)
@@ -24,25 +25,30 @@
  * creates and destroys around it.
  */
 import { expect, type APIRequestContext } from '@playwright/test'
+import type postgres from 'postgres'
 import { signFounding } from '../../hub-chain-helpers'
-import type { JSONValue } from 'postgres'
 import { Given, When, Then, After, getState, setState } from './fixtures'
 import { TestDB } from '../../db-helpers'
 import { getSharedState, setLastResponse } from './shared-state'
 import {
   ADMIN_SEED,
   apiGet,
-  apiPatch,
   apiPost,
+  apiPut,
   createUserViaApi,
   readJsonResponse,
   uniqueName,
 } from '../../api-helpers'
 
+/** The columns of the `system_settings` singleton that hold what the deployment shares about setup. */
+const SETUP_COLUMNS = ['setup_completed', 'hotline_name', 'founding_hub_id', 'reports_enabled'] as const
+
 interface SetupCompletionState {
-  /** The setup_state row as found, to put back after a scenario that reset it. */
-  originalSetupState?: JSONValue
+  /** The deployment's setup facts as found, to put back after a scenario that reset them. */
+  originalSetup?: Record<(typeof SETUP_COLUMNS)[number], postgres.Serializable>
   volunteerSeed?: string
+  /** A second admin on the same deployment. */
+  secondAdminSeed?: string
   defaultHubSlug?: string
   defaultHubCountBefore?: number
 }
@@ -59,7 +65,7 @@ function setS(world: Record<string, unknown>, s: SetupCompletionState): void {
 
 interface SetupStateBody {
   setupCompleted?: unknown
-  step?: unknown
+  nextStep?: unknown
   [key: string]: unknown
 }
 
@@ -92,13 +98,18 @@ async function publicSetupCompleted(request: APIRequestContext): Promise<unknown
 Given('the deployment is in its first-run state', async ({ request, world }) => {
   const row = await TestDB.getRow('system_settings', SETTINGS_ROW_ID)
   expect(row, 'system_settings singleton row is missing — is the suite pointed at the right database?').not.toBeNull()
-  setS(world, { ...getS(world), originalSetupState: row!.setup_state as JSONValue })
-  await TestDB.updateJsonbColumn('system_settings', SETTINGS_ROW_ID, 'setup_state', {})
+  const original = Object.fromEntries(SETUP_COLUMNS.map((c) => [c, row![c] as postgres.Serializable])) as NonNullable<SetupCompletionState['originalSetup']>
+  setS(world, { ...getS(world), originalSetup: original })
+  await TestDB.updateColumn('system_settings', SETTINGS_ROW_ID, 'setup_completed', false)
+  await TestDB.updateColumn('system_settings', SETTINGS_ROW_ID, 'hotline_name', null)
+  await TestDB.updateColumn('system_settings', SETTINGS_ROW_ID, 'founding_hub_id', null)
+  // Nobody has started the wizard either.
+  await TestDB.clearSetupProgress()
   // Proved at the public surface, not assumed from the write: if the reset did
   // not take, every flag assertion below would be measuring the wrong thing.
   expect(
     await publicSetupCompleted(request),
-    'resetting setup_state did not make /api/config report setup as not completed',
+    'resetting the setup facts did not make /api/config report setup as not completed',
   ).toBe(false)
 })
 
@@ -109,16 +120,48 @@ Given('a user with the volunteer role', async ({ request, world }) => {
   setS(world, { ...getS(world), volunteerSeed: user.seedHex })
 })
 
+Given('a second admin', async ({ request, world }) => {
+  // Holds settings:manage-setup through the same role bundle as the first.
+  const user = await createUserViaApi(request, { name: uniqueName('setup-second-admin'), roleIds: ['role-super-admin'] })
+  setS(world, { ...getS(world), secondAdminSeed: user.seedHex })
+})
+
+/** The wizard's answers as one admin saves them: a name, and the channels they chose. */
+function wizardDraft(hotlineName: string, channel: string): Record<string, unknown> {
+  return {
+    hotlineName,
+    organization: '',
+    hubUrl: '',
+    language: 'en',
+    selectedChannels: [channel],
+    voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 120 },
+    messagingSettings: { autoResponse: '', inactivityTimeout: 60, maxConcurrent: 3 },
+    reportCategories: [],
+  }
+}
+
+function secondAdminSeed(world: Record<string, unknown>): string {
+  const seed = getS(world).secondAdminSeed
+  expect(seed, 'no second admin created — is "a second admin" above?').toBeDefined()
+  return seed!
+}
+
 // ── When ─────────────────────────────────────────────────────────────
 
 When('the admin reads the setup state', async ({ request, world }) => {
   setLastResponse(world, await apiGet(request, '/setup/state'))
 })
 
-When('the admin saves wizard progress at step {string}', async ({ request, world }, step: string) => {
-  // PATCH /api/setup/state validates against setupStateSchema, which admits
-  // exactly {completed, step} — anything else is stripped server-side.
-  setLastResponse(world, await apiPatch(request, '/setup/state', { step }))
+When('the second admin reads the setup state', async ({ request, world }) => {
+  setLastResponse(world, await apiGet(request, '/setup/state', secondAdminSeed(world)))
+})
+
+When('the admin saves wizard progress with the hotline name {string} and the {string} channel', async ({ request, world }, hotlineName: string, channel: string) => {
+  setLastResponse(world, await apiPut(request, '/setup/state', { draft: wizardDraft(hotlineName, channel) }))
+})
+
+When('the second admin saves wizard progress with the hotline name {string} and the {string} channel', async ({ request, world }, hotlineName: string, channel: string) => {
+  setLastResponse(world, await apiPut(request, '/setup/state', { draft: wizardDraft(hotlineName, channel) }, secondAdminSeed(world)))
 })
 
 // The admin's device signs the default hub's genesis, as the wizard does
@@ -146,21 +189,6 @@ When('the admin completes setup with a queue timeout of {int} seconds', async ({
   }))
 })
 
-When('the admin saves wizard progress with the hotline name {string} at wizard step {int}', async ({ request, world }, hotlineName: string, step: number) => {
-  setLastResponse(world, await apiPatch(request, '/setup/state', {
-    draft: {
-      step,
-      hotlineName,
-      organization: '',
-      hubUrl: '',
-      language: 'en',
-      voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 120 },
-      messagingSettings: { autoResponse: '', inactivityTimeout: 60, maxConcurrent: 3 },
-      reportCategories: [],
-    },
-  }))
-})
-
 When('the admin notes the founded default hubs', async ({ request, world }) => {
   // The slug the default hub would carry comes from the hotline name the
   // deployment actually serves — never a hardcoded one, or the assertion
@@ -179,8 +207,8 @@ When('an anonymous caller reads the setup state', async ({ request, world }) => 
   setLastResponse(world, await readJsonResponse(await request.get('/api/setup/state')))
 })
 
-When('an anonymous caller saves wizard progress at step {string}', async ({ request, world }, step: string) => {
-  setLastResponse(world, await readJsonResponse(await request.patch('/api/setup/state', { data: { step } })))
+When('an anonymous caller saves wizard progress', async ({ request, world }) => {
+  setLastResponse(world, await readJsonResponse(await request.put('/api/setup/state', { data: { draft: wizardDraft('Anonymous Line', 'reports') } })))
 })
 
 When('an anonymous caller completes setup', async ({ request, world }) => {
@@ -193,10 +221,10 @@ When('that user reads the setup state', async ({ request, world }) => {
   setLastResponse(world, await apiGet(request, '/setup/state', seed))
 })
 
-When('that user saves wizard progress at step {string}', async ({ request, world }, step: string) => {
+When('that user saves wizard progress', async ({ request, world }) => {
   const seed = getS(world).volunteerSeed
   expect(seed, 'no volunteer created — is "a user with the volunteer role" above?').toBeDefined()
-  setLastResponse(world, await apiPatch(request, '/setup/state', { step }, seed))
+  setLastResponse(world, await apiPut(request, '/setup/state', { draft: wizardDraft('Volunteer Line', 'reports') }, seed))
 })
 
 When('that user completes setup', async ({ request, world }) => {
@@ -207,21 +235,20 @@ When('that user completes setup', async ({ request, world }) => {
 
 // ── Then ─────────────────────────────────────────────────────────────
 
-Then('the setup state body shows wizard step {string}', ({ world }, step: string) => {
+Then('the setup state body shows the next wizard step is {string}', ({ world }, step: string) => {
   const body = lastData(world)
-  expect(body.step, `setup state should show wizard step "${step}", got: ${JSON.stringify(body)}`).toBe(step)
+  expect(body.nextStep, `setup state should put the admin at "${step}", got: ${JSON.stringify(body)}`).toBe(step)
 })
 
-Then('the setup state body holds the saved wizard progress for {string} at wizard step {int}', ({ world }, hotlineName: string, step: number) => {
-  const draft = lastData(world).draft as { hotlineName?: unknown; step?: unknown } | undefined
+Then('the setup state body holds the saved wizard progress for {string}', ({ world }, hotlineName: string) => {
+  const draft = lastData(world).draft as { hotlineName?: unknown } | undefined
   expect(draft, `setup state should hold the wizard's draft, got: ${JSON.stringify(lastData(world))}`).toBeDefined()
   expect(draft?.hotlineName).toBe(hotlineName)
-  expect(draft?.step).toBe(step)
 })
 
 Then('the setup state body holds no wizard progress', ({ world }) => {
   const body = lastData(world)
-  expect(body.draft, `completing setup should clear the wizard's draft, got: ${JSON.stringify(body)}`).toBeUndefined()
+  expect(body.draft, `the admin should hold no saved wizard progress, got: ${JSON.stringify(body)}`).toBeUndefined()
 })
 
 Then('the public config names the hotline {string}', async ({ request }, hotlineName: string) => {
@@ -275,7 +302,10 @@ Then('completing setup again founded no additional default hub', async ({ reques
 // ── After ────────────────────────────────────────────────────────────
 
 After({ tags: '@global-setting and @setup-completion' }, async ({ world }) => {
-  const original = getS(world).originalSetupState
+  const original = getS(world).originalSetup
   if (original === undefined) return
-  await TestDB.updateJsonbColumn('system_settings', SETTINGS_ROW_ID, 'setup_state', original)
+  for (const column of SETUP_COLUMNS) {
+    await TestDB.updateColumn('system_settings', SETTINGS_ROW_ID, column, original[column])
+  }
+  await TestDB.clearSetupProgress()
 })

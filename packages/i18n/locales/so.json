@@ -4598,7 +4598,12 @@
   "incomingCall": "Wicitaan Soo socda",
   "notification": {
     "incomingCall": "Wicitaan Soo socda",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "Waxaad haysaa dhaqdhaqaaq cusub.",
+    "newMessage": "Waxaad heshay fariin cusub.",
+    "newVoicemail": "Waxaad heshay fariin codeed cusub.",
+    "shiftReminder": "Wareegaaga wuxuu bilaaban doonaa dhawaan.",
+    "newAssignment": "Waxaad heshay shaqo cusub oo laguu qoondeeyay."
   },
   "accountNameLabel": "Account Name",
   "actionCopy": "Copy",

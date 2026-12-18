@@ -2752,7 +2752,12 @@
   },
   "notification": {
     "callBody": "A caller needs assistance",
-    "incomingCall": "Incoming Call"
+    "incomingCall": "Incoming Call",
+    "newActivity": "Você tem nova atividade.",
+    "newMessage": "Você tem uma nova mensagem.",
+    "newVoicemail": "Você tem um novo correio de voz.",
+    "shiftReminder": "Seu turno começa em breve.",
+    "newAssignment": "Você tem uma nova atribuição."
   },
   "notificationChannelCalls": "Calls",
   "notificationChannelGeneral": "General",

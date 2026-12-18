@@ -42,8 +42,9 @@
 #   DISK_GUARD_SCRIPT           the guard to run (tests); default: the sibling script
 #
 # The calling step's `timeout-minutes` must exceed DISK_WAIT_MAX_MIN, and the
-# job's must be its own budget PLUS that step's cap, so a wait that ends in a
-# pass leaves the job its whole budget. Change them together.
+# job's must be its own budget PLUS that step's cap and any bounded install
+# window, so a wait that ends in a pass leaves the job its whole budget. Change
+# them together; mac-job-budgets.test.ts pins the four Mac jobs' arithmetic.
 set -uo pipefail
 
 GUARD="${DISK_GUARD_SCRIPT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mac-runner-disk-guard.sh}"

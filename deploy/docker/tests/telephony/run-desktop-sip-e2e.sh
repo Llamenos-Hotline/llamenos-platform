@@ -12,8 +12,10 @@
 #      Kamailio's TLS edge on 127.0.0.1:5061, Asterisk, sip-bridge, simulated
 #      carrier), then CoTURN with its relay on this stack's bridge gateway and
 #      Asterisk as its ONE permitted peer.
-#   2. Builds the headless client against the vendored, sha256-verified
-#      liblinphone SDK (scripts/fetch-linphone-sdk.sh linux-x86_64).
+#   2. Builds and extracts the release AppImage from the vendored,
+#      sha256-verified SDK, then runs its installed media path with /opt absent.
+#      Set E2E_SIP_APPIMAGE to reuse an existing build. Only the headless control
+#      harness is development-linked; LD_LIBRARY_PATH selects the AppImage libs.
 #   3. Runs desktop-sip.e2e.ts, which provisions a hub + volunteer through the
 #      API, fetches a REAL /api/telephony/sip-token, and:
 #        - crash mode: registers, abort()s with no shutdown, and searches every
@@ -44,13 +46,13 @@ EVIDENCE_DIR="${E2E_EVIDENCE_DIR:-$ROOT/.desktop-sip-evidence}"
 
 export E2E_WORKER_PORT="$PORT"
 export E2E_SIP_TLS_PORT="$SIP_TLS_PORT"
-export SIP_TLS_SANS=127.0.0.1
+export SIP_TLS_SANS=127.0.0.1,kamailio
 # What the edge writes into Record-Route and Path (#3151): the address the
 # headless client dials. Pinned to the port this overlay publishes, so the
 # PBX's in-dialog requests reach the client over its own TLS connection.
 export SIPS_PORT="$SIP_TLS_PORT"
 export SIP_EDGE_ADVERTISE="127.0.0.1:$SIP_TLS_PORT"
-export E2E_REGISTRAR_DOMAIN=127.0.0.1
+export E2E_REGISTRAR_DOMAIN=kamailio
 export E2E_PBX_ARI_PORT="${E2E_PBX_ARI_PORT:-38089}"
 export E2E_ARI_REST_URL="http://127.0.0.1:$E2E_PBX_ARI_PORT/ari"
 export E2E_ASTERISK_CONTAINER="$PROJECT-asterisk-1"
@@ -77,6 +79,8 @@ export STORAGE_SECRET_KEY="${STORAGE_SECRET_KEY:-rustfsadmin}"
 export ADMIN_PUBKEY="$(bun -e "import { seedHexToPubkey, ADMIN_SEED } from './tests/api-helpers'; console.log(seedHexToPubkey(ADMIN_SEED))")"
 export ADMIN_DECRYPTION_PUBKEY="$(bun -e "import { deriveAdminKeys } from './scripts/bootstrap-admin'; import { ADMIN_SEED } from './tests/api-helpers'; import { hexToBytes } from '@noble/hashes/utils.js'; console.log(deriveAdminKeys(hexToBytes(ADMIN_SEED)).decryptionPubkey)")"
 
+source "$ROOT/deploy/docker/tests/telephony/sip-edge-env.sh"
+
 COMPOSE=(docker compose -p "$PROJECT"
   -f deploy/docker/docker-compose.dev.yml
   -f deploy/docker/tests/telephony/docker-compose.carrier.yml
@@ -100,15 +104,43 @@ for port in "$PORT" "$SIP_TLS_PORT" "$E2E_PBX_ARI_PORT" 3478; do
   fi
 done
 
-echo "── the client, against the pinned SDK ──────────────────────────────────"
+echo "── the installed AppImage, against the pinned SDK ─────────────────────"
 if [[ -n "${LLAMENOS_LINPHONE_SDK_TARBALL:-}" ]]; then
   scripts/fetch-linphone-sdk.sh linux-x86_64 --local "$LLAMENOS_LINPHONE_SDK_TARBALL"
 else
   scripts/fetch-linphone-sdk.sh linux-x86_64
 fi
+if [[ -z "${E2E_SIP_APPIMAGE:-}" ]]; then
+  bun scripts/release/stage-linphone-runtime.ts linux-x86_64
+  bun run tauri:build -- --features voice \
+    --config apps/desktop/tauri.voice.linux-x86_64.conf.json \
+    --config '{"bundle":{"createUpdaterArtifacts":false}}' \
+    --bundles appimage
+  mapfile -t appimages < <(find apps/desktop/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -type f | sort)
+  [[ ${#appimages[@]} -eq 1 ]] || { echo "expected one AppImage, found ${#appimages[@]}" >&2; exit 1; }
+  E2E_SIP_APPIMAGE="${appimages[0]}"
+fi
+E2E_SIP_APPIMAGE="$(realpath "$E2E_SIP_APPIMAGE")"
+bun scripts/release/check-desktop-voice-artifact.ts "$E2E_SIP_APPIMAGE"
+mkdir -p "$EVIDENCE_DIR"
+rm -rf "$EVIDENCE_DIR/appimage"
+mkdir -p "$EVIDENCE_DIR/appimage"
+cp "$E2E_SIP_APPIMAGE" "$EVIDENCE_DIR/appimage/client.AppImage"
+chmod +x "$EVIDENCE_DIR/appimage/client.AppImage"
+(cd "$EVIDENCE_DIR/appimage" && ./client.AppImage --appimage-extract >/dev/null)
+APPIMAGE_ROOT="$EVIDENCE_DIR/appimage/squashfs-root"
+[[ ! -e /opt/linphone-sdk ]] || { echo "/opt/linphone-sdk must be absent for the installed-artifact test" >&2; exit 1; }
+export E2E_SIP_RESOURCES_DIR="$APPIMAGE_ROOT/usr/lib/Hotline/linphone-sdk/share"
+export E2E_SIP_PLUGINS_DIR="$APPIMAGE_ROOT/usr/lib/Hotline/linphone-sdk/lib/mediastreamer/plugins"
+[[ -d "$E2E_SIP_RESOURCES_DIR/belr/grammars" && -f "$E2E_SIP_PLUGINS_DIR/libmswebrtc.so" ]]
+
+# Only the control harness is development-linked. Every liblinphone/
+# mediastreamer2 library and resource it uses comes from the installed AppImage.
 cargo build --manifest-path apps/desktop/Cargo.toml -p llamenos-voice --features e2e --example sip_e2e
 export E2E_SIP_CLIENT="$ROOT/apps/desktop/target/debug/examples/sip_e2e"
-export E2E_SIP_CLIENT_LIB="$ROOT/apps/desktop/vendor/linphone-sdk/linux-x86_64/lib"
+export E2E_SIP_CLIENT_LIB="$APPIMAGE_ROOT/usr/lib"
+LD_LIBRARY_PATH="$E2E_SIP_CLIENT_LIB" ldd "$E2E_SIP_CLIENT" >"$EVIDENCE_DIR/client-ldd.log"
+grep -F "$APPIMAGE_ROOT/usr/lib/liblinphone.so" "$EVIDENCE_DIR/client-ldd.log" >/dev/null
 
 echo "── booting the telephony stack ─────────────────────────────────────────"
 mkdir -p "$EVIDENCE_DIR"
@@ -119,9 +151,8 @@ docker volume rm -f \
 # address is chosen from it.
 "${COMPOSE[@]}" up --no-start --build app asterisk kamailio sip-carrier sip-bridge
 
-# The relay listens AND relays on this stack's bridge gateway: an address the
-# host owns, that Asterisk can answer, and that the client gathers a host
-# candidate for. It used to listen on loopback. liblinphone gathers a
+# The relay listens AND relays at a static address on this stack's bridge
+# network: an address Asterisk and the containerized client can reach. It used to listen on loopback. liblinphone gathers a
 # loopback candidate only when the call's remote is itself on loopback. That
 # held for the client-placed echo call (Request-URI @127.0.0.1), but not for
 # the PBX's INVITE (remote media on the bridge). There the allocate response
@@ -132,10 +163,23 @@ docker volume rm -f \
 # address is the one permitted peer; the shipped peer ACL otherwise denies
 # every private range, as it should.
 NETWORK="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
-GATEWAY="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$NETWORK")"
-export TURN_HOST="$GATEWAY" TURN_LISTENING_IP="$GATEWAY" TURN_RELAY_IP="$GATEWAY" TURN_REALM="$GATEWAY"
-# The app is recreated with the relay's address in the iceServers it issues.
+export TURN_HOST=172.30.254.10 TURN_LISTENING_IP=172.30.254.10 TURN_RELAY_IP=172.30.254.10 TURN_REALM=172.30.254.10
+# The client runs beside Asterisk on this network, not on the host: a host with
+# many interfaces fills liblinphone's 32-candidate cap before the PBX's address.
+export E2E_CLIENT_NETWORK="$NETWORK"
+export E2E_ROOT="$ROOT"
+export E2E_CLIENT_IMAGE="$PROJECT-client"
+docker build -t "$E2E_CLIENT_IMAGE" -f - "$ROOT/deploy/docker/tests/telephony" <<EOF
+FROM $PROJECT-app
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends iptables && rm -rf /var/lib/apt/lists/*
+EOF
 "${COMPOSE[@]}" up -d --wait app asterisk kamailio sip-carrier sip-bridge
+export E2E_REGISTRAR_DOMAIN=kamailio
+export SIP_TLS_SANS="127.0.0.1,kamailio"
+export SIP_EDGE_ADVERTISE="127.0.0.1:$SIP_TLS_PORT"
+# The app is recreated with the relay's address in the iceServers it issues.
+"${COMPOSE[@]}" up -d --wait --force-recreate app kamailio sip-carrier sip-bridge
 export TURN_MEDIA_PEER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$E2E_ASTERISK_CONTAINER")"
 echo "relay $TURN_RELAY_IP (listening and relaying) → permitted peer (Asterisk) $TURN_MEDIA_PEER_IP"
 "${COMPOSE[@]}" up -d --wait coturn

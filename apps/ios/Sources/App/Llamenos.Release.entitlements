@@ -4,5 +4,16 @@
 <dict>
 	<key>aps-environment</key>
 	<string>production</string>
+	<!--
+	  Keychain access groups, in this order: the app's own group FIRST — an item stored
+	  without an explicit group goes to the first one listed, and every existing item
+	  (including the PIN-protected identity keys) must keep landing there — then the
+	  wake-key group shared with the notification service extension (#747).
+	-->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)org.llamenos.hotline</string>
+		<string>$(AppIdentifierPrefix)org.llamenos.hotline.wake</string>
+	</array>
 </dict>
 </plist>

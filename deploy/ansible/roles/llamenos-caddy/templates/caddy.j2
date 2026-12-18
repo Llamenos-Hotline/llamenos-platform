@@ -131,6 +131,12 @@
 {% if api_subdomain | default("") | length > 0 %}
 # Subdomain mode: API served from {{ api_subdomain }}.{{ domain }}
 {{ api_subdomain }}.{{ domain }} {
+    # The app's internal routes (the SIP edge's carrier list) are for the
+    # internal network only: no public request reaches them (#3240).
+    handle /internal* {
+        respond 404
+    }
+
     reverse_proxy app:3000 {
         import client_ip_headers
     }
@@ -144,6 +150,12 @@
 {% else %}
 # Single-domain mode: API served directly from {{ domain }}
 {{ domain }} {
+    # The app's internal routes (the SIP edge's carrier list) are for the
+    # internal network only: no public request reaches them (#3240).
+    handle /internal* {
+        respond 404
+    }
+
     reverse_proxy app:3000 {
         import client_ip_headers
     }

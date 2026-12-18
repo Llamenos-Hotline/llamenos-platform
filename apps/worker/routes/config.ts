@@ -89,7 +89,7 @@ config.get('/',
     // Fetch setup state
     let setupCompleted = true
     try {
-      setupCompleted = (await services.setupState.getSetupState()).setupCompleted
+      setupCompleted = (await services.setupState.getDeployment()).setupCompleted
     } catch { /* setup state unreadable — assume complete */ }
 
     // What the admin named the hotline in the setup wizard; the deployment's

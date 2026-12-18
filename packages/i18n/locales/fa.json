@@ -4220,7 +4220,12 @@
   "incomingCall": "تماس ورودی",
   "notification": {
     "incomingCall": "تماس ورودی",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "فعالیت جدیدی دارید.",
+    "newMessage": "پیام جدیدی دارید.",
+    "newVoicemail": "پیام صوتی جدیدی دارید.",
+    "shiftReminder": "شیفت شما به‌زودی شروع می‌شود.",
+    "newAssignment": "ارجاع جدیدی دارید."
   },
   "phoneNumber": {
     "searchButton": "جستجو",

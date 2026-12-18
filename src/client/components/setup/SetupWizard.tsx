@@ -7,7 +7,7 @@ import { completeFounding, signGenesis } from '@/lib/hub-chain'
 import { useToast } from '@/lib/toast'
 import {
   getSetupState,
-  updateSetupState,
+  saveSetupDraft,
   completeSetup,
   listHubs,
   setActiveHub,
@@ -15,7 +15,7 @@ import {
 import * as keyManager from '@/lib/key-manager'
 import { ensureDeviceRegistered } from '@/lib/device-registration'
 import type { ChannelType } from '@shared/types'
-import type { SetupDraft } from '@protocol/schemas/settings'
+import { SETUP_STEP_IDS, type SetupDraft } from '@protocol/schemas/settings'
 import type { TelephonyProviderConfig, WhatsAppConfig, SignalConfig } from '@shared/types'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -149,10 +149,13 @@ function quickSettingsOf(data: SetupData) {
   }
 }
 
-/** The answers worth keeping if the admin leaves and comes back: everything but what a step saves itself. */
-function draftOf(data: SetupData, step: number): SetupDraft {
+/**
+ * The answers worth keeping if the admin leaves and comes back: everything but
+ * what a step saves itself. Answers only — where the admin resumes is derived by
+ * the server from these and from the settings the deployment holds.
+ */
+function draftOf(data: SetupData): SetupDraft {
   return {
-    step,
     hotlineName: data.hotlineName,
     organization: data.organization,
     hubUrl: data.hubUrl,
@@ -160,6 +163,7 @@ function draftOf(data: SetupData, step: number): SetupDraft {
     voiceSettings: data.voiceSettings,
     messagingSettings: data.messagingSettings,
     reportCategories: data.reportCategories,
+    selectedChannels: data.selectedChannels,
   }
 }
 
@@ -213,7 +217,7 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
     getSetupState()
       .then(state => {
         if (cancelled) return
-        const { draft } = state
+        const { draft, nextStep } = state
         if (draft) {
           setData(prev => ({
             ...prev,
@@ -224,9 +228,11 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
             voiceSettings: draft.voiceSettings,
             messagingSettings: draft.messagingSettings,
             reportCategories: draft.reportCategories,
-            selectedChannels: state.selectedChannels ?? prev.selectedChannels,
+            selectedChannels: draft.selectedChannels,
           }))
-          setStep(draft.step)
+          // Where THIS admin is, as the server derived it from their answers and
+          // the deployment's settings — never a step someone saved.
+          setStep(SETUP_STEP_IDS.indexOf(nextStep))
         }
       })
       // No saved progress to read (or the server could not be reached): start at the first step.
@@ -292,11 +298,7 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
     if (step >= SUMMARY_STEP) return
     setSaving(true)
     try {
-      await updateSetupState({
-        selectedChannels: data.selectedChannels,
-        completedSteps: Array.from({ length: step + 1 }, (_, i) => String(i)),
-        draft: draftOf(data, step + 1),
-      })
+      await saveSetupDraft(draftOf(data))
       setStep(s => s + 1)
     } catch {
       toast(t('setup.saveFailed'), 'error')
@@ -344,6 +346,7 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
         hub: { id: hubId, genesis: founding.genesis },
         hotlineName: data.hotlineName.trim(),
         settings: quickSettingsOf(data),
+        channels: data.selectedChannels,
       })
       sessionStorage.removeItem('bootstrapComplete')
       // The hotline is named and setup is done: the dashboard's checklist and the

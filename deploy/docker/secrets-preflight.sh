@@ -19,7 +19,9 @@
 #     or one that contains `changeme`/`change-me`/`placeholder`,
 #   - made of fewer than 8 distinct characters (aaaa..., 0000...),
 #   - for a *_PASSWORD, outside the URL-safe set [A-Za-z0-9._~-]: these are
-#     embedded in a connection URL unescaped.
+#     embedded in a connection URL unescaped,
+#   - for the SIP edge's two, outside [A-Za-z0-9_-]: they are written into a SIP
+#     header, an Asterisk `match_header` and an HTTP header unescaped.
 #
 # Prints the NAME and the reason, never the value. POSIX sh: it runs in the
 # postgres:alpine image (busybox), which has no bash.
@@ -60,6 +62,10 @@ for name in "$@"; do
             *PASSWORD)
               if printf '%s' "$value" | grep -q '[^A-Za-z0-9._~-]'; then
                 reason="contains a character that is not URL-safe ([A-Za-z0-9._~-]); it is embedded in a connection URL"
+              fi ;;
+            SIP_TRUNK_HEADER_SECRET|SIP_EDGE_TOKEN)
+              if printf '%s' "$value" | grep -q '[^A-Za-z0-9_-]'; then
+                reason="contains a character other than A-Z a-z 0-9 _ - ; it is written into a SIP or HTTP header"
               fi ;;
           esac
         fi ;;

@@ -20,16 +20,40 @@
  *     hard error too.
  *
  * So a fourth sidecar added tomorrow is audited the day its lockfile lands, and one added
- * without a lockfile fails CI until it has one. The advisory policy is unchanged and shared
- * by every tree: `--audit-level=high`, plus the dated, individually justified entries in
- * `.github/ci/audit-allowlist.txt`.
+ * without a lockfile fails CI until it has one.
  *
- *   bun scripts/ci/audit-dependency-trees.ts            audit every tree (CI)
- *   bun scripts/ci/audit-dependency-trees.ts --list     print the trees and exit
+ * WHAT A FINDING MAY DO (#3796) is decided in audit-policy.ts, from two audits per tree:
+ * `bun audit --prod` (what ships: the server runtime and the client libraries bundled into
+ * the apps) and the full `bun audit`. Shipped high/critical blocks every merge; tooling-only
+ * critical blocks every merge; tooling-only high blocks a PR that changes a manifest or
+ * lockfile and is otherwise tracked with a 7-day deadline (audit-tracking.ts), after which it
+ * blocks every merge. The dated entries in `.github/ci/audit-allowlist.txt` apply to both
+ * scopes. Output nothing can read — an empty or errored `bun audit`, an unreadable tracking
+ * list the verdict needs — fails the run; it is never read as "no advisories".
+ *
+ *   bun scripts/ci/audit-dependency-trees.ts --deps-changed=git --tracking-file=<f>   gate (CI)
+ *   bun scripts/ci/audit-dependency-trees.ts --sync-tracking                          scheduled audit
+ *   bun scripts/ci/audit-dependency-trees.ts --list                                   print the trees and exit
+ *
+ * `--deps-changed` is `true` (default — the strict reading), `false`, or `git`: diff
+ * HEAD^1..HEAD, which is this change on a PR merge ref and on a merge-queue entry.
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import {
+  AuditUnreadableError,
+  changesDependencies,
+  classify,
+  decide,
+  parseAuditJson,
+  parseTracking,
+  renderVerdict,
+  type Advisory,
+  type Finding,
+  type TrackingRecord,
+} from './audit-policy'
+import { applySync, listTrackingIssues, planSync } from './audit-tracking'
 
 export const ALLOWLIST_PATH = '.github/ci/audit-allowlist.txt'
 
@@ -110,20 +134,62 @@ export function planTrees(trackedFiles: readonly string[], readText: (path: stri
   return { trees: treeList, problems }
 }
 
-/** `--ignore=<GHSA>` arguments for every allowlisted advisory. */
-export function ignoreArgs(allowlistText: string): string[] {
+/** GHSA ids of every allowlisted advisory. The allowlist applies to both scopes. */
+export function allowlistIds(allowlistText: string): string[] {
   const ids: string[] = []
   for (const line of allowlistText.split('\n')) {
     const m = /^(GHSA-[a-z0-9-]+)/.exec(line)
-    if (m?.[1]) ids.push(`--ignore=${m[1]}`)
+    if (m?.[1]) ids.push(m[1])
   }
   return ids
+}
+
+/** Runs one `bun audit --json` (optionally `--prod`) in a tree and returns its stdout. */
+export type AuditExec = (tree: string, prod: boolean) => string
+
+const bunAudit: AuditExec = (tree, prod) => {
+  // bun is handed no severity floor and no ignore list: severity and the allowlist are applied by
+  // audit-policy.ts, where they can be tested and where the scope of every suppression is visible.
+  const r = spawnSync('bun', ['audit', '--json', ...(prod ? ['--prod'] : [])], { cwd: tree, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  // bun exits 1 when it FINDS advisories, so the exit code cannot separate "found" from "broke":
+  // the output decides, and only output that parses counts.
+  if (r.error) throw new AuditUnreadableError(`bun audit${prod ? ' --prod' : ''} in ${tree}`, String(r.error))
+  if (r.stdout.trim() === '' && r.stderr.trim() !== '') {
+    throw new AuditUnreadableError(`bun audit${prod ? ' --prod' : ''} in ${tree}`, r.stderr.trim().slice(0, 300))
+  }
+  return r.stdout
+}
+
+/** Audit every tree twice (full, then production only) and classify. Throws AuditUnreadableError. */
+export function auditTrees(trees: readonly string[], exec: AuditExec = bunAudit): Finding[] {
+  const all: Advisory[] = []
+  const prod: Advisory[] = []
+  for (const tree of trees) {
+    all.push(...parseAuditJson(exec(tree, false), tree))
+    prod.push(...parseAuditJson(exec(tree, true), tree))
+  }
+  return classify(all, prod)
 }
 
 function gitTrackedFiles(): string[] {
   const r = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
   if (r.status !== 0) throw new Error(`git ls-files failed: ${r.stderr}`)
   return r.stdout.split('\0').filter(Boolean)
+}
+
+function flag(name: string): string | undefined {
+  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`))
+  return hit === undefined ? undefined : hit.includes('=') ? hit.slice(hit.indexOf('=') + 1) : 'true'
+}
+
+/** Whether THIS change touches a manifest or lockfile. Unreadable git history is an error, never "no". */
+function depsChanged(mode: string): boolean {
+  if (mode === 'true') return true
+  if (mode === 'false') return false
+  if (mode !== 'git') throw new Error(`--deps-changed must be true, false or git, got ${JSON.stringify(mode)}`)
+  const r = spawnSync('git', ['diff', '--name-only', '-z', 'HEAD^1', 'HEAD'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  if (r.status !== 0) throw new Error(`git diff HEAD^1 HEAD failed (checkout needs fetch-depth >= 2): ${r.stderr}`)
+  return changesDependencies(r.stdout.split('\0').filter(Boolean))
 }
 
 function main(): number {
@@ -140,25 +206,65 @@ function main(): number {
     return 1
   }
 
-  const ignores = ignoreArgs(readFileSync(ALLOWLIST_PATH, 'utf8'))
+  const allowlist = new Set(allowlistIds(readFileSync(ALLOWLIST_PATH, 'utf8')))
   console.log(`Auditing ${plan.trees.length} dependency tree(s): ${plan.trees.join(', ')}`)
-  console.log(`Ignoring ${ignores.length} allowlisted advisories from ${ALLOWLIST_PATH}`)
+  console.log(`Allowlisted advisories (${ALLOWLIST_PATH}, both scopes): ${allowlist.size}`)
 
-  const failed: string[] = []
-  for (const tree of plan.trees) {
-    console.log(`\n::group::bun audit — ${tree}`)
-    // Never relax --audit-level: any HIGH or CRITICAL advisory not individually
-    // allowlisted fails the job.
-    const r = spawnSync('bun', ['audit', '--audit-level=high', ...ignores], { cwd: tree, stdio: 'inherit' })
-    console.log('::endgroup::')
-    if (r.status !== 0) {
-      failed.push(tree)
-      console.error(`::error title=bun audit failed::${tree} has a high or critical advisory (or bun audit itself failed, exit ${r.status})`)
+  let findings: Finding[]
+  try {
+    findings = auditTrees(plan.trees)
+  } catch (e) {
+    if (!(e instanceof AuditUnreadableError)) throw e
+    console.error(`::error title=audit evidence unreadable::${e.message} — failing closed; this is not "no advisories"`)
+    return 1
+  }
+  console.log(`${findings.length} advisory(ies): ${findings.filter((f) => f.scope === 'production').length} production, ${findings.filter((f) => f.scope === 'tooling').length} tooling-only`)
+
+  const now = new Date()
+  const scheduled = process.argv.includes('--sync-tracking')
+  let tracking: readonly TrackingRecord[] | null = null
+  let changed = false
+  if (scheduled) {
+    // Scheduled run: no PR, so nothing "changes dependencies". Bring the issues in line, then
+    // judge against what is now on GitHub. A sync that fails fails the run — a deadline nobody
+    // can see is the defect this exists to prevent.
+    try {
+      const repo = process.env.GITHUB_REPOSITORY
+      if (!repo) throw new Error('GITHUB_REPOSITORY is not set')
+      const actions = planSync({ findings, allowlist, existing: listTrackingIssues(repo).issues, now })
+      for (const a of actions) console.log(`tracking: ${a.kind} ${a.ghsa}${'number' in a ? ` #${a.number}` : ''}`)
+      applySync(repo, actions)
+      tracking = parseTracking(listTrackingIssues(repo).raw)
+    } catch (e) {
+      console.error(`::error title=audit tracking sync failed::${e instanceof Error ? e.message : String(e)}`)
+      return 1
+    }
+  } else {
+    const file = flag('tracking-file')
+    if (file && existsSync(file)) {
+      try {
+        tracking = parseTracking(readFileSync(file, 'utf8'))
+      } catch (e) {
+        if (!(e instanceof AuditUnreadableError)) throw e
+        console.error(`::error title=audit tracking unreadable::${e.message}`)
+      }
+    } else {
+      console.warn(`::warning title=audit tracking unavailable::${file ?? 'no --tracking-file'} — a tooling-only high that needs its deadline fails closed`)
+    }
+    try {
+      changed = depsChanged(flag('deps-changed') ?? 'true')
+    } catch (e) {
+      console.error(`::error title=audit scope unreadable::${e instanceof Error ? e.message : String(e)} — cannot tell whether this change touches dependencies, failing closed`)
+      return 1
     }
   }
 
-  if (failed.length > 0 || plan.problems.length > 0) {
-    console.error(`\naudit FAILED — advisories/errors in: ${[...failed, ...plan.problems.map(() => 'unaudited tree')].join(', ')}`)
+  const verdict = decide({ findings, allowlist, depsChanged: changed, tracking, now })
+  console.log(`dependencies changed by this change: ${changed}`)
+  for (const l of renderVerdict(verdict)) console.log(l)
+
+  if (verdict.blocked || plan.problems.length > 0) {
+    console.error(`\naudit FAILED — ${verdict.blocks.length} blocking finding(s)${plan.problems.length > 0 ? `, ${plan.problems.length} unaudited tree problem(s)` : ''}`)
     return 1
   }
   console.log(`\naudit passed over ${plan.trees.length} tree(s)`)

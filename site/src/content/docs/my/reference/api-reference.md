@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 ဒိုမိန်းအလိုက် စုစည်းထားသော ရရှိနိုင်သည့် ခွင့်ပြုချက်အားလုံးကို ပြန်ပေးသည်။
 
-### တည်ဆောက်မှုအခြေအနေ
-
-```
-GET /api/settings/setup
-```
-
-**ခွင့်ပြုချက်:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**ခွင့်ပြုချက်:** `settings:manage`
-
 ---
 
 ## ဖိုင်များ
@@ -1364,19 +1350,19 @@ PUT /api/hubs/:hubId/key
 GET /api/setup/state
 ```
 
-**စစ်မှန်ကြောင်းအထောက်အထားပြခြင်း:** လိုအပ်သည်
+**ခွင့်ပြုချက်:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**ခွင့်ပြုချက်:** `settings:manage`
+**ခွင့်ပြုချက်:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**ခွင့်ပြုချက်:** `settings:manage`
+**ခွင့်ပြုချက်:** `settings:manage-setup`
 
 **ကိုယ်ထည်-**
 

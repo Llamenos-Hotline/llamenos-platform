@@ -249,6 +249,7 @@ missing from this section, so a new table cannot ship without being classified h
 | `puk_envelopes` | owned:user | V | **E** per-user key envelopes |
 | `sigchain_links` | owned:user | V | **R** signed device-authorisation records (public) |
 | `user_security_prefs` | owned:user | V | **R** notification and alert preferences |
+| `setup_progress` | owned:user | V | **R** the setup-wizard answers one admin saved (hotline name, organisation, chosen channels, quick settings); deleted when setup completes |
 | `user_role_envelopes` | owned:user | V | **E** wrapped role permissions |
 | `platform_role_envelopes` | owned:platform | n | **E** role name and description for super-admins |
 | `sessions` | ttl | V | **R** token, pubkey, device info |

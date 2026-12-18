@@ -5,12 +5,21 @@ Feature: Setup Wizard
   So that the system is set up correctly for my organization
 
   # The wizard resumes from progress saved on the server (#2195), and that
-  # progress is one per deployment. Every scenario therefore opens the wizard
-  # with no saved progress, and the scenarios run one after another
-  # (@mode:default) so one cannot save progress while another is opening it.
+  # progress is each admin's own (#3522). But it exists only while setup is in
+  # progress: once setup is complete and has founded a hub, the server refuses to
+  # save wizard answers and has none to resume. Whether setup is in progress is
+  # one fact for the whole deployment, and the suite's deployment has long since
+  # been set up, so every scenario here puts it back in progress first and `After`
+  # restores it. That flag is shared, so the scenarios take turns (@mode:default),
+  # and the launching scenarios live in this file for that reason.
 
+  Rule: The wizard keeps each admin's own progress
+
+  # Every scenario signs in as an admin of its own, so each starts with nothing
+  # saved and none depends on another's answers.
   Background:
-    Given I am logged in as an admin
+    Given I am logged in as a new admin
+    And setup on this deployment is still in progress
 
   Scenario: Wizard displays on first launch
     When I navigate to the setup wizard
@@ -94,21 +103,6 @@ Feature: Setup Wizard
     And the "Next" button should not be visible
     And the "Back" button should not be visible
 
-  # Inviting comes after launch: an invite admits someone into a hub, and the
-  # hub only exists once setup completes (#2194).
-  Scenario: Step 6 - after launch, invite a volunteer into the new hub
-    Given setup on this deployment is still in progress
-    And I have launched the hotline from the setup wizard
-    When I fill in the volunteer name
-    And I fill in the volunteer phone
-    And I choose the volunteer role in the form
-    Then the "Generate Invite" button should be enabled
-    When I click "Generate Invite"
-    Then I should see "Generated Invites"
-    And the volunteer name should appear with an invite code
-    And the invite should name the hub the wizard launched and the role chosen
-    And the "Back" button should not be visible
-
   Scenario: Step 1 - next disabled with empty hotline name
     When I navigate to the setup wizard
     Then the "Next" button should be disabled
@@ -146,8 +140,41 @@ Feature: Setup Wizard
     Then I should see "Name Your Hotline"
     And the previously entered hotline name should still be filled
 
+  # #3522: setup progress was one record for the whole deployment, so whichever
+  # admin saved last decided what the other saw.
+  Scenario: Two admins setting up one deployment each resume at their own step
+    Given two admins are setting up the same deployment
+    When the first admin completes the identity step
+    And the second admin opens the setup wizard
+    Then the wizard should be at its first step with nothing filled in
+    When the first admin opens the setup wizard again
+    Then the wizard should resume at the channels step with the first admin's answers
+
+  # Launching founds the deployment's first hub, names the instance and flips its
+  # one setup-completed flag. They sign in as the deployment's own admin:
+  # founding a hub needs the signed chain this admin was bootstrapped with.
+  Rule: Launching the hotline completes setup for the whole deployment
+
+  Background:
+    Given I am logged in as an admin
+    And the admin has saved no setup wizard progress
+    And setup on this deployment is still in progress
+
+  # Inviting comes after launch: an invite admits someone into a hub, and the
+  # hub only exists once setup completes (#2194).
+  Scenario: Step 6 - after launch, invite a volunteer into the new hub
+    Given I have launched the hotline from the setup wizard
+    When I fill in the volunteer name
+    And I fill in the volunteer phone
+    And I choose the volunteer role in the form
+    Then the "Generate Invite" button should be enabled
+    When I click "Generate Invite"
+    Then I should see "Generated Invites"
+    And the volunteer name should appear with an invite code
+    And the invite should name the hub the wizard launched and the role chosen
+    And the "Back" button should not be visible
+
   Scenario: Complete setup - full flow to dashboard
-    Given setup on this deployment is still in progress
     When I complete the entire setup wizard
     And I click "Launch Hotline"
     And I click "Go to Dashboard"

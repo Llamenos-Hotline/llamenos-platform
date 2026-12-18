@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 Alana göre düzenlenmiş tüm kullanılabilir izinleri döndürür.
 
-### Kurulum durumu
-
-```
-GET /api/settings/setup
-```
-
-**İzin:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**İzin:** `settings:manage`
-
 ---
 
 ## Dosyalar
@@ -1364,19 +1350,19 @@ PUT /api/hubs/:hubId/key
 GET /api/setup/state
 ```
 
-**Kimlik doğrulama:** Gerekli
+**İzin:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**İzin:** `settings:manage`
+**İzin:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**İzin:** `settings:manage`
+**İzin:** `settings:manage-setup`
 
 **Gövde:**
 

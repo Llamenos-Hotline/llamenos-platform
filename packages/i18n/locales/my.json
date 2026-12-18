@@ -4068,7 +4068,12 @@
   "incomingCall": "ဝင်လာသောခေါ်ဆိုမှု",
   "notification": {
     "incomingCall": "ဝင်လာသောခေါ်ဆိုမှု",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "လုပ်ဆောင်ချက်အသစ် ရှိပါသည်။",
+    "newMessage": "မက်ဆေ့ချ်အသစ် ရှိပါသည်။",
+    "newVoicemail": "အသံမက်ဆေ့ချ်အသစ် ရှိပါသည်။",
+    "shiftReminder": "သင့်အလှည့် မကြာမီ စတင်ပါမည်။",
+    "newAssignment": "တာဝန်အသစ်တစ်ခု ရှိပါသည်။"
   },
   "apiSecretLabel": "API Secret",
   "continueButton": "ဆက်လုပ်မည်",

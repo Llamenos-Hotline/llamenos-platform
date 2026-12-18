@@ -35,9 +35,8 @@ code PR unless the evidence below points at a specific defect.
 
 - **`merge drought: no merge to main in <age>h (threshold <N>h) while <K> open PR(s)
   are CLEAN/MERGEABLE`** — main has not moved although mergeable work exists.
-  Check, in order: the iOS Mac runner (disk full → guard refuses → queue ejects;
-  `ssh mac df -k /System/Volumes/Data`, then
-  `scripts/ci/mac-runner-disk-guard.sh reclaim` on the Mac); the Mac runners
+  Check, in order: the implicated iOS Mac hosts and volumes using the appended
+  guard reports (disk full → guard refuses → queue ejects); the Mac runners
   being online at all (they gate every merge); the review runner; and
   `llamenos-fleet missing-checks` for a required context that is ABSENT rather
   than red on every head (#1662 shape — re-run the owning workflow).
@@ -47,14 +46,32 @@ code PR unless the evidence below points at a specific defect.
   running: the last tick's outcome in the fleet log, the review gate's state on
   those PRs (`gh pr view <N> --json statusCheckRollup,autoMergeRequest`), not
   the PRs themselves.
-- **`iOS runner disk headroom: <F> GiB free ... below the <W> GiB warn band`** —
-  the disk guard's refusal is 4 GiB below the warn band, and the refusal is what
-  ejects PRs (#1833). Reclaim on the Mac before it reaches refusal.
+- **`iOS runner disk headroom: <host>:<mount>: <F> GiB free ... below the <W>
+  GiB warn band (refusal floor <R> GiB; floor is <consumers>)`** — inspect
+  `scripts/ci/mac-runner-disk-guard.sh report` on the implicated
+  `<mac-ci-host>` and identify `<ci-work-volume>` or the host volume from the
+  evidence. The report's values and consumers are authoritative for that
+  volume. Only after confirming CI-owned, idle reclaim candidates under the
+  guard's existing age and ownership rules, consider the existing
+  `scripts/ci/mac-runner-disk-guard.sh reclaim`; use `df` for the verdict.
 - **`iOS runner <host> unreachable over ssh`** — nothing can merge while the Mac
   runners are down; they gate every merge. Bring the host back (network, sshd,
   runner processes) and the drought checks will clear on their own.
 - **`could not read GitHub state` / `unreachable`/`unreadable` evidence lines** —
   a measurement failure is reported as a failure on purpose; an unmeasured fleet
   is not a healthy one. If GitHub or the Mac is down, that IS the incident.
+
+Mac headroom is measured on every alias in `WATCHDOG_MAC_HOSTS`
+(whitespace-separated, default `mac`); an empty effective list is a failure. The
+watchdog streams the reviewed `scripts/ci/mac-runner-disk-guard.sh report` to
+each alias as `bash -s report`. `WATCHDOG_SSH_CONNECT_TIMEOUT` (default 15
+seconds) bounds SSH connection and `WATCHDOG_MAC_REPORT_TIMEOUT` (default 120
+seconds) bounds each complete report. The report declares each expected mount
+and ends its disk section with `disk-guard-report: complete`; every declaration
+must have a corresponding measurement. Unresolved expected paths make the guard
+report fail. Unreachable, timed out, empty, incomplete, omitted, malformed, or
+non-numeric measurements fail closed without skipping later hosts. Use the
+delimited per-host report or error below; one healthy host does not clear
+another host's failure.
 
 ## Evidence from the watchdog

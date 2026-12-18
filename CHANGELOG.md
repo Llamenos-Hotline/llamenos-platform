@@ -210,6 +210,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
 - Epic 54 Phase 2 — Signal-style device linking via QR provisioning
 
+## 0.23.1 (2026-12-18)
+
+### Features
+
+- a server restored from backup is behind, not forked; clients re-submit the lost links (#3717) (#3721)
+
+### Fixes
+
+- keep Android merge groups off a cold Gradle cache and Maven Central (#3712)
+- ban and hang up without the reason when its readers cannot be resolved (#3697) (#3705)
+- "Clear cache" keeps hub chain anchors, held chains and other records (#3724) (#3728)
+- a volunteer who answers on FreeSWITCH is joined to the caller, never treated as a new call (#3707) (#3732)
+- role-deletion scenarios ship to the device and their steps can fail (#3673) (#3675)
+- ship admin/shift-management.feature; shift cards open, admin Shifts tab follows the hub, fallback group screen (#3324) (#3640)
+- resolve io.cucumber:query from a fixed version, not a 24h-expiring range (#3222) (#3773)
+- upgrade Vite to 8.4.4 past GHSA-p4f5-76q4-ffq7 (#3781)
+
 ## 0.23.0 (2026-12-09)
 
 ### Breaking Changes

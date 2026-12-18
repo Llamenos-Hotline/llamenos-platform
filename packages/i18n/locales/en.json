@@ -2679,7 +2679,12 @@
   },
   "notification": {
     "callBody": "A caller needs assistance",
-    "incomingCall": "Incoming Call"
+    "incomingCall": "Incoming Call",
+    "newActivity": "You have new activity.",
+    "newMessage": "You have a new message.",
+    "newVoicemail": "You have a new voicemail.",
+    "shiftReminder": "Your shift is starting soon.",
+    "newAssignment": "You have a new assignment."
   },
   "notificationChannelCalls": "Calls",
   "pushSetup": {

@@ -33,6 +33,8 @@ stage a library that this table does not name
 |---|---|---|---|---|
 | liblinphone (Belledonne Communications) | `liblinphone.so.10` | `liblinphone.dll` | AGPL-3.0-or-later | `licenses/AGPL-3.0.txt` |
 | mediastreamer2 (Belledonne Communications) | `libmediastreamer2.so.11` | `mediastreamer2.dll` | AGPL-3.0-or-later | `licenses/AGPL-3.0.txt` |
+| mediastreamer2 WebRTC AEC plugin (Belledonne Communications; WebRTC authors) | `libmswebrtc.so` | `libmswebrtc.dll` | AGPL-3.0-or-later | `licenses/AGPL-3.0.txt` |
+| mediastreamer2 WASAPI plugin (Belledonne Communications) | (not shipped) | `libmswasapi.dll` | AGPL-3.0-or-later | `licenses/AGPL-3.0.txt` |
 | oRTP (Belledonne Communications) | `libortp.so.15` | `ortp.dll` | AGPL-3.0-or-later | `licenses/AGPL-3.0.txt` |
 | belle-sip (Belledonne Communications) | `libbelle-sip.so.1` | `belle-sip.dll` | GPL-3.0-or-later | `licenses/GPL-3.0.txt` |
 | bctoolbox (Belledonne Communications) | `libbctoolbox.so.1` | `bctoolbox.dll` | GPL-3.0-or-later | `licenses/GPL-3.0.txt` |
@@ -65,4 +67,6 @@ the app does not use.
 
 The installer also carries the SDK's runtime resources, under
 `linphone-sdk/share/`: the belr grammars, the default sounds and `rootca.pem`.
-They come from the same SDK and are under the same licences.
+Dynamically loaded mediastreamer2 filters live under
+`linphone-sdk/lib/mediastreamer/plugins/`. They come from the same SDK and are
+under the same licences.
