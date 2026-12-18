@@ -34,6 +34,7 @@ import {
   SIP_REVOCATION_EVENT,
   TURN_CREDENTIAL_TTL_SECONDS,
   VOLUNTEER_DIALPLAN_CONTEXT,
+  VOLUNTEER_MEDIA_POLICY,
 } from '@worker/telephony/registrar'
 import { sipCredentialsMayBeIssued } from '@worker/telephony/sip-tokens'
 import webrtc from '@worker/routes/webrtc'
@@ -375,10 +376,6 @@ describe('provisionVolunteerEndpoint', () => {
       aors: username,
       auth: username,
       media_encryption: 'dtls',
-      // DTLS-SRTP over the AVPF profile, UDP/TLS/RTP/SAVPF, and no other: without
-      // use_avpf the one profile the PBX takes is UDP/TLS/RTP/SAVP and it
-      // refuses the SAVPF the issue names (#3147).
-      use_avpf: 'yes',
       // Without this Asterisk discards the candidates the client gathered from
       // the issued ICE servers, which is half the #1188 ICE defect.
       ice_support: 'yes',
@@ -394,6 +391,30 @@ describe('provisionVolunteerEndpoint', () => {
     // The volunteer's endpoint is identified by username, as the REGISTER
     // and the client's own INVITEs require.
     expect(put(`endpoint/${username}`)?.fields).not.toHaveProperty('identify_by')
+  })
+
+  // #3147: DTLS-SRTP is mandatory, and the profile is the one every shipped
+  // client offers. The Android and desktop Linphone cores set no AVPF mode, so
+  // they offer UDP/TLS/RTP/SAVP; `use_avpf: yes` makes Asterisk accept only
+  // UDP/TLS/RTP/SAVPF and 488 that offer, which would take every volunteer's
+  // calls down. It is turned on in the change that lands the last client.
+  it('requires DTLS-SRTP in the profile current clients offer, UDP/TLS/RTP/SAVP', async () => {
+    expect(VOLUNTEER_MEDIA_POLICY).toMatchObject({
+      media_encryption: 'dtls',
+      dtls_auto_generate_cert: 'yes',
+      dtls_verify: 'fingerprint',
+    })
+    expect(VOLUNTEER_MEDIA_POLICY).not.toHaveProperty('use_avpf')
+
+    await provisionVolunteerEndpoint(asteriskConfig(), username, secret)
+    for (const endpoint of [username, volunteerRingEndpoint(username)]) {
+      const fields = put(`endpoint/${endpoint}`)?.fields ?? {}
+      expect(fields, `${endpoint} is DTLS-SRTP only`).toMatchObject({ media_encryption: 'dtls', dtls_verify: 'fingerprint' })
+      expect(fields, `${endpoint} accepts SAVP, not only SAVPF`).not.toHaveProperty('use_avpf')
+      // Never relaxed to take SDES or plain RTP.
+      expect(fields.media_encryption_optimistic).toBeUndefined()
+      expect(fields.media_use_received_transport).toBeUndefined()
+    }
   })
 
   // #3181: Asterisk offers what dtls_setup says. A `passive` OFFER is outside
@@ -413,8 +434,9 @@ describe('provisionVolunteerEndpoint', () => {
     const { dtls_setup: _a, ...volunteerRest } = volunteer
     const { dtls_setup: _b, identify_by: _c, ...ringRest } = ring
     expect(ringRest).toEqual(volunteerRest)
-    // Offered to the app in the one profile the PBX accepts back.
-    expect(ring.use_avpf).toBe('yes')
+    // Offered to the app in the one profile the PBX accepts back, which is the
+    // one the client offers (no use_avpf on either).
+    expect(ring).not.toHaveProperty('use_avpf')
   })
 
   it('sends the secret to the auth object only', async () => {

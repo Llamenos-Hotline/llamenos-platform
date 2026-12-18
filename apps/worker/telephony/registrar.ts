@@ -366,17 +366,21 @@ function requireAri(config: TelephonyProviderConfig): DeploymentAri {
 
 /**
  * The media policy of a volunteer endpoint: the only media the PBX accepts from
- * (and offers to) a volunteer is DTLS-SRTP, profile `UDP/TLS/RTP/SAVPF`
- * (RFC 5764 §4.1.2 with the RFC 4585 feedback profile). Exported so the live
- * tests provision exactly this and cannot drift from it (#3147).
+ * (and offers to) a volunteer is DTLS-SRTP, profile `UDP/TLS/RTP/SAVP`
+ * (RFC 5764 §4.1.2). Exported so the live tests provision exactly this and
+ * cannot drift from it (#3147).
  *
- * `media_encryption: dtls` alone is not enough to refuse everything else's
- * profile: it makes Asterisk refuse plain `RTP/AVP` and SDES `RTP/SAVP` (488),
- * but the transport it then expects is `UDP/TLS/RTP/SAVP`, so the profile the
- * issue names, `UDP/TLS/RTP/SAVPF`, is refused as well. Measured on the live
- * PBX: with `use_avpf` unset a SAVPF offer is a 488 and a SAVP one is answered.
- * `use_avpf: yes` moves the one accepted (and offered) profile to SAVPF, and
- * leaves `RTP/AVP`, `RTP/SAVP` and `UDP/TLS/RTP/SAVP` refused.
+ * `media_encryption: dtls` is what refuses everything else: plain `RTP/AVP` and
+ * SDES `RTP/SAVP` (`a=crypto`) are a 488 with no channel.
+ *
+ * `use_avpf` is deliberately NOT set. With it unset the one profile Asterisk
+ * accepts is `UDP/TLS/RTP/SAVP`, which is what every shipped client offers: the
+ * Android and desktop Linphone cores set no AVPF mode, so they offer SAVP.
+ * `use_avpf: yes` moves the accepted (and offered) profile to
+ * `UDP/TLS/RTP/SAVPF` and makes Asterisk answer a 488 to a SAVP offer, so
+ * setting it before every client offers SAVPF (`linphone_core_set_avpf_mode` /
+ * `core.avpfMode = Enabled`) would take every volunteer's calls down. Turn it on
+ * in the same change that lands the last client, not before (#3147).
  */
 export const VOLUNTEER_MEDIA_POLICY = {
   // DTLS-SRTP (RFC 5764), and the client applies what this says rather than
@@ -399,7 +403,6 @@ export const VOLUNTEER_MEDIA_POLICY = {
   // pass-through codec on both legs rather than the `ulaw,alaw,opus` set the
   // endpoint allows.
   media_encryption: 'dtls',
-  use_avpf: 'yes',
   // Without these, `media_encryption: dtls` is inert: Asterisk has no
   // certificate to offer, puts an EMPTY `a=fingerprint:SHA-256` in its SDP
   // answer, and every DTLS handshake the client attempts fails with

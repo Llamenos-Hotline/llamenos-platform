@@ -54,9 +54,11 @@
  *      client is registered and is in none of the PBX's persistent store, and the
  *      edge keeps no location table of its own;
  *  11. the PBX only accepts DTLS-SRTP media from a volunteer endpoint: a plain
- *      `RTP/AVP` offer and an SDES `RTP/SAVP` offer each get 488 and no media,
- *      and so does `UDP/TLS/RTP/SAVP`; only `UDP/TLS/RTP/SAVPF` with a fingerprint
- *      (DTLS-SRTP) is answered, with no SDES key in the answer.
+ *      `RTP/AVP` offer and an SDES `RTP/SAVP` offer each get 488 and no media;
+ *      only DTLS-SRTP, `UDP/TLS/RTP/SAVP` with a fingerprint (the profile the
+ *      shipped Android and desktop clients offer), is answered, with no SDES key
+ *      in the answer. The endpoint sets no `use_avpf`, so a SAVPF offer is not
+ *      yet accepted: that flips in the change that lands the last client's AVPF.
  *
  * Run with run-register-e2e.sh, which boots the stack and exports the
  * E2E_SIP_EDGE_* / E2E_ARI_REST_URL environment below.
@@ -546,7 +548,7 @@ test('a registration is held in memory only: live at the PBX, in none of its per
 /**
  * The media policy of the endpoint the registrar provisions a volunteer
  * (`VOLUNTEER_MEDIA_POLICY` in apps/worker/telephony/registrar.ts, imported — not
- * copied, so it cannot drift): DTLS-SRTP over `UDP/TLS/RTP/SAVPF`, no other media
+ * copied, so it cannot drift): DTLS-SRTP over `UDP/TLS/RTP/SAVP`, no other media
  * protection. The few fields the test endpoint adds are the ones the registrar
  * also sets on the endpoint that answers a client.
  */
@@ -556,12 +558,12 @@ const VOLUNTEER_ENDPOINT_MEDIA: Record<string, string> = {
   ice_support: 'yes',
   // E2E_MUTATE_MEDIA_ENCRYPTION=no (or sdes) provisions the endpoint WITHOUT the policy, to
   // show the refusal tests below can fail: `no` makes the PBX answer the plain RTP/AVP
-  // offer, `sdes` the SDES RTP/SAVP one. E2E_MUTATE_AVPF=no drops only `use_avpf`, which
-  // is the defect the DTLS-SRTP/SAVPF test exists for: the PBX then refuses SAVPF and answers SAVP.
+  // offer, `sdes` the SDES RTP/SAVP one. E2E_MUTATE_AVPF=yes adds `use_avpf`, the
+  // defect the DTLS-SRTP/SAVP test exists for: the PBX then refuses the SAVP offer every
+  // shipped client makes (and answers SAVPF).
   ...(process.env.E2E_MUTATE_MEDIA_ENCRYPTION ? { media_encryption: process.env.E2E_MUTATE_MEDIA_ENCRYPTION } : {}),
 }
-// A weaker encryption policy also drops use_avpf, or the profile mismatch alone would still refuse the offer it is meant to let through.
-if (process.env.E2E_MUTATE_AVPF === 'no' || process.env.E2E_MUTATE_MEDIA_ENCRYPTION) delete VOLUNTEER_ENDPOINT_MEDIA.use_avpf
+if (process.env.E2E_MUTATE_AVPF === 'yes') VOLUNTEER_ENDPOINT_MEDIA.use_avpf = 'yes'
 
 const OFFER_FINGERPRINT = 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89'
 
@@ -622,10 +624,18 @@ const dtlsOffer = (profile: string) =>
     'a=sendrecv',
   ])
 
-test('a DTLS-SRTP offer without the AVPF profile (UDP/TLS/RTP/SAVP) is refused 488 too', async () => {
-  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVP'))
+test('the provisioned media policy keeps DTLS-SRTP mandatory and sets no use_avpf', () => {
+  // The same object the registrar provisions both endpoints from: a SAVPF-only
+  // endpoint (use_avpf) refuses the SAVP offer every shipped client makes (#3147).
+  expect(VOLUNTEER_MEDIA_POLICY.media_encryption).toBe('dtls')
+  expect(VOLUNTEER_MEDIA_POLICY.dtls_verify).toBe('fingerprint')
+  expect(VOLUNTEER_MEDIA_POLICY).not.toHaveProperty('use_avpf')
+})
+
+test('a DTLS-SRTP offer in the AVPF profile (UDP/TLS/RTP/SAVPF) is not accepted until every client offers it', async () => {
+  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVPF'))
   try {
-    expect(outcome.status, 'only UDP/TLS/RTP/SAVPF is accepted').toBe(488)
+    expect(outcome.status, 'the endpoint accepts UDP/TLS/RTP/SAVP only, with use_avpf unset').toBe(488)
     expect(outcome.answerSdp).toBe('')
     expect(pbxCli('core show channels concise')).not.toContain(`PJSIP/${id}`)
   } finally {
@@ -634,13 +644,13 @@ test('a DTLS-SRTP offer without the AVPF profile (UDP/TLS/RTP/SAVP) is refused 4
   }
 })
 
-test('only DTLS-SRTP (UDP/TLS/RTP/SAVPF with a fingerprint) is answered, and the answer carries no SDES key', async () => {
-  // The profile of RFC 5764 §4.1.2 with the RFC 4585 feedback profile: the one
-  // the issue names, and the one a volunteer endpoint accepts and offers.
-  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVPF'))
+test('only DTLS-SRTP (UDP/TLS/RTP/SAVP with a fingerprint) is answered, and the answer carries no SDES key', async () => {
+  // RFC 5764 §4.1.2: the profile liblinphone offers on Android and desktop when
+  // DTLS is mandatory and no AVPF mode is set, i.e. what is shipped today.
+  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVP'))
   try {
-    expect(outcome.status, 'a DTLS-SRTP/SAVPF offer is the one the PBX takes').toBe(200)
-    expect(outcome.answerSdp).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVPF /m)
+    expect(outcome.status, 'the DTLS-SRTP/SAVP offer current clients make is the one the PBX takes').toBe(200)
+    expect(outcome.answerSdp).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVP /m)
     expect(outcome.answerSdp, 'the answer names the PBX\'s DTLS certificate').toMatch(/a=fingerprint:sha-256 [0-9A-F:]{95}/i)
     expect(outcome.answerSdp, 'no media key travels in the signalling').not.toContain('a=crypto')
     expect(pbxCli('core show channels concise')).toContain(`PJSIP/${id}`)

@@ -310,26 +310,28 @@ path") [V]. The disagreement is apparent, not real, and this spec resolves it:
   answer with a fingerprint (`apps/desktop/voice/src/offer.rs`). The server states `dtls-srtp` per credential and
   the client applies it with encryption mandatory; an unencrypted media path is
   never negotiated as a fallback.
-  *Amended by #3147 (V-A):* the endpoint is also `use_avpf: yes`
-  (`VOLUNTEER_MEDIA_POLICY`, `registrar.ts`), so the one media profile the PBX
-  accepts, and offers, is `UDP/TLS/RTP/SAVPF`. Measured on the live PBX: plain
-  `RTP/AVP` and an SDES `RTP/SAVP` offer are `488` with no channel, a DTLS offer
-  in the non-feedback `UDP/TLS/RTP/SAVP` profile is `488` too, and only
-  `UDP/TLS/RTP/SAVPF` is answered (in the same profile, with the PBX's fingerprint
-  and no `a=crypto`). Without `use_avpf` the profile is exactly the reverse
-  (SAVP answered, SAVPF `488`). `use_avpf` is the only Asterisk switch that
-  does this: `media_use_received_transport` makes the PBX answer an offer in any
-  profile, `RTP/AVP` and SDES included, so it is not an option. A client must
-  therefore **offer** SAVPF, and **no client in this PR does**: V-A (#3789) is
-  server and harness only. Desktop needs `linphone_core_set_avpf_mode` in
-  `apps/desktop/voice/src/core.rs` (a real-client echo call was `488` against
-  `use_avpf` with the client unchanged); that change, with the desktop SIP e2e's
-  signed-genesis hub repair, is salvaged on branch `fleet/desktop/1188-avpf` and
-  must be coordinated with #3755 under #1188. Android and iOS set no AVPF mode and
-  need the same one line (`core.avpfMode = AVPFMode.Enabled` / `core.avpfMode = .Enabled`);
-  iOS also still sets SDES, `.SRTP`, which this PBX refuses regardless (#1173).
-  **No client lands the profile yet, so V-A must not be deployed ahead of the
-  client changes.**
+  *Amended by #3147 (V-A):* the media policy is `VOLUNTEER_MEDIA_POLICY`
+  (`registrar.ts`), shared by both endpoints and by the e2e, and the one media
+  profile the PBX accepts, and offers, is DTLS-SRTP in `UDP/TLS/RTP/SAVP`.
+  Measured on the live PBX: plain `RTP/AVP` and an SDES `RTP/SAVP` offer are
+  `488` with no channel, and a DTLS offer in `UDP/TLS/RTP/SAVP` is answered in
+  the same profile with the PBX's fingerprint and no `a=crypto`. The endpoint
+  deliberately sets **no** `use_avpf`. `use_avpf: yes` is the only Asterisk
+  switch that moves the accepted profile to `UDP/TLS/RTP/SAVPF`, but it moves it
+  rather than adding to it: Asterisk then answers a SAVP offer `488`. No shipped
+  client offers SAVPF (Android and desktop set no AVPF mode, so they offer SAVP;
+  iOS also sets SDES, `.SRTP`, which this PBX refuses regardless, #1173), so
+  setting it now would take every volunteer's calls down. (`media_use_received_transport`
+  would answer in whatever profile is offered, `RTP/AVP` and SDES included, so it
+  is not an option either.) Mandatory DTLS-SRTP and TLS-only registration are
+  unchanged. SAVPF-only is a follow-up that must land in ONE change with the
+  clients: desktop needs `linphone_core_set_avpf_mode` in
+  `apps/desktop/voice/src/core.rs` (salvaged on branch `fleet/desktop/1188-avpf`,
+  to be coordinated with #3755 under #1188), Android and iOS the same one line
+  (`core.avpfMode = AVPFMode.Enabled` / `core.avpfMode = .Enabled`); that change
+  adds `use_avpf: 'yes'` to `VOLUNTEER_MEDIA_POLICY` and flips the two profile
+  tests in `kamailio-edge.e2e.ts` (and `sip-registrar.test.ts`) together. Until
+  then there is nothing to deploy in order.
 - **SFrame is reserved for the paths where both ends are ours** — the future
   app-to-app call (volunteer↔volunteer, volunteer↔admin), where no GSM endpoint
   forces decryption. The `[volunteers-sframe]` context, the bridge's mode marker
@@ -549,7 +551,7 @@ spec does not pin.
 The pattern already exists for Android: `run-android-sip-e2e.sh` drives the
 production `LinphoneService` against the register stack and reads the evidence off
 Asterisk's log — TLS trust verified (not disabled), SDP answer carries
-`UDP/TLS/RTP/SAVPF` + fingerprint, `StreamsRunning` with DTLS, ICE candidates
+`UDP/TLS/RTP/SAVP` + fingerprint, `StreamsRunning` with DTLS, ICE candidates
 beyond `host`, and an answer-and-echo dialplan target proving RTP in **both**
 directions [V, `deploy/docker/tests/telephony/README.md`].
 

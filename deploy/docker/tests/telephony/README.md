@@ -178,20 +178,23 @@ keeps — each case was written to fail against the previous config first:
   endpoint, aor and auth objects, which are what let a client re-register with
   no re-provisioning) holds no contact, nor the Path that carries the client's
   address. The edge has no location table (`kamcmd ul.dump` is unknown).
-* **Media is DTLS-SRTP over `UDP/TLS/RTP/SAVPF`, or nothing.** Through the edge,
+* **Media is DTLS-SRTP over `UDP/TLS/RTP/SAVP`, or nothing.** Through the edge,
   against a volunteer endpoint provisioned with the registrar's own
   `VOLUNTEER_MEDIA_POLICY` (imported from `registrar.ts`, not copied): an INVITE
   offering plain `RTP/AVP` is `488` with no SDP and no channel; an SDES
-  `RTP/SAVP` offer (`a=crypto`) is `488` likewise; a DTLS-SRTP offer in the
-  non-feedback profile `UDP/TLS/RTP/SAVP` is `488` too; only `UDP/TLS/RTP/SAVPF`
-  with a fingerprint is answered `200`, with the PBX's own fingerprint, the same
-  profile and no `a=crypto`. That needs `use_avpf: yes` on the endpoint: without
-  it Asterisk expects `UDP/TLS/RTP/SAVP`, refuses SAVPF and answers SAVP
-  (`E2E_MUTATE_AVPF=no` provisions that, and the SAVPF and SAVP tests fail).
-  `E2E_MUTATE_MEDIA_ENCRYPTION=no|sdes` provisions the test endpoint with a
-  weaker policy, to show the refusals can fail (`no`: the plain offer is answered;
-  `sdes`: the SDES offer is). The target extension is `e2eecho`, mounted by
-  `docker-compose.edge-e2e.yml`.
+  `RTP/SAVP` offer (`a=crypto`) is `488` likewise; only a DTLS-SRTP offer in
+  `UDP/TLS/RTP/SAVP` with a fingerprint, the profile the shipped Android and
+  desktop clients offer, is answered `200`, with the PBX's own fingerprint, the
+  same profile and no `a=crypto`. The endpoint sets **no** `use_avpf`:
+  `use_avpf: yes` makes Asterisk accept only `UDP/TLS/RTP/SAVPF` and `488` the
+  SAVP offer, which would take every volunteer's calls down while no client
+  offers SAVPF. So a DTLS offer in `UDP/TLS/RTP/SAVPF` is `488` today, and a test
+  says so; the change that makes the last client offer SAVPF flips `use_avpf` and
+  both of those tests together. `E2E_MUTATE_AVPF=yes` provisions the endpoint with
+  `use_avpf: yes`, and the SAVP test fails. `E2E_MUTATE_MEDIA_ENCRYPTION=no|sdes`
+  provisions the test endpoint with a weaker policy, to show the refusals can fail
+  (`no`: the plain offer is answered; `sdes`: the SDES offer is). The target
+  extension is `e2eecho`, mounted by `docker-compose.edge-e2e.yml`.
 
 `kamailio-logs.e2e.ts` reads the edge's and coturn's logs after the traffic
 that used to write a source address (refusals, malformed input, failed and
@@ -253,7 +256,7 @@ produced a client that believed it was configured correctly.
 | Defect | What was wrong | Evidence it is fixed |
 |---|---|---|
 | TLS trust | The client set no root CA, the edge certificate is self-signed → `tlsv1 alert unknown ca`. | A `200 OK` for a `REGISTER` through Kamailio's TLS listener, with `verifyServerCertificates`/`verifyServerCn` still on; Asterisk receives the forwarded request over its internal UDP transport. |
-| SRTP vs DTLS | The client mandated `SRTP`; the endpoint is provisioned `media_encryption: dtls`. Nothing could negotiate. | Asterisk's SDP answer (`UDP/TLS/RTP/SAVPF`, `a=fingerprint`) and `StreamsRunning` with `currentParams.mediaEncryption == DTLS`. |
+| SRTP vs DTLS | The client mandated `SRTP`; the endpoint is provisioned `media_encryption: dtls`. Nothing could negotiate. | Asterisk's SDP answer (`UDP/TLS/RTP/SAVP`, `a=fingerprint`) and `StreamsRunning` with `currentParams.mediaEncryption == DTLS`. |
 | ICE dropped | `iceServers` was deserialised and discarded — no STUN, no TURN, no `natPolicy`. | `a=candidate` lines of types beyond `host` in the offer Asterisk logs. |
 
 It also grants the app the runtime `RECORD_AUDIO` permission it now asks a
