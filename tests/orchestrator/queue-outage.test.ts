@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   stepFailuresOf, findOutage, describeOutage, outageTrackerRefs, resolveBlocker,
   HOST_CORROBORATION_WINDOW_SEC,
-  type OutageSubject, type StepFailure,
+  type OutageFinding, type OutageSubject, type StepFailure,
 } from '../../orchestrator/src/queue-outage.js'
 import type { AttemptJob, PlatformFlags } from '../../orchestrator/src/queue-attempt.js'
 
@@ -17,6 +17,11 @@ function fail(over: Partial<StepFailure> = {}): StepFailure {
     runner: undefined, selfHosted: false, at: undefined, nodeId: 'CR_1',
     ...over,
   }
+}
+
+function must(f: OutageFinding | undefined): OutageFinding {
+  if (f === undefined) throw new Error('expected an outage finding')
+  return f
 }
 
 function subject(pr: number, files: string[], failures: StepFailure[] = [fail()]): OutageSubject {
@@ -171,19 +176,18 @@ describe('findOutage — a host/toolchain condition needs corroboration', () => 
   })
 
   it('never prints a runner identity', () => {
-    const f = findOutage(1, ['ios-e2e / build (mac)'], [subject(1, ['a'], [onRunner('mac-a', 0)]), subject(2, ['b'], [onRunner('mac-b', 5)])])
-    expect(f).toBeDefined()
-    const text = describeOutage(f!, 'run 9', undefined)
+    const f = must(findOutage(1, ['ios-e2e / build (mac)'], [subject(1, ['a'], [onRunner('mac-a', 0)]), subject(2, ['b'], [onRunner('mac-b', 5)])]))
+    const text = describeOutage(f, 'run 9', undefined)
     expect(text).not.toMatch(/mac-a|mac-b/)
     expect(text).toMatch(/two distinct self-hosted runners/i)
   })
 })
 
 describe('describeOutage — what the skip reason says', () => {
-  const finding = findOutage(1, ['ios-e2e / build (mac)'], [subject(1, ['a']), subject(2, ['b']), subject(3, ['c'])])
+  const finding = must(findOutage(1, ['ios-e2e / build (mac)'], [subject(1, ['a']), subject(2, ['b']), subject(3, ['c'])]))
 
   it('names every correlated PR and the step, and says the PR is not armed', () => {
-    const text = describeOutage(finding!, 'run 9', undefined)
+    const text = describeOutage(finding, 'run 9', undefined)
     expect(text).toContain('#2')
     expect(text).toContain('#3')
     expect(text).toContain('ios-e2e / build (mac) › Generate project')
@@ -192,8 +196,8 @@ describe('describeOutage — what the skip reason says', () => {
   })
 
   it('names no blocking issue unless explicit evidence gave one', () => {
-    expect(describeOutage(finding!, 'run 9', undefined)).not.toMatch(/#\d{4}/)
-    expect(describeOutage(finding!, 'run 9', '#2576')).toContain('#2576')
+    expect(describeOutage(finding, 'run 9', undefined)).not.toMatch(/#\d{4}/)
+    expect(describeOutage(finding, 'run 9', '#2576')).toContain('#2576')
   })
 })
 
