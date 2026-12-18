@@ -1009,8 +1009,8 @@ class M1CapabilityProbe {
      *
      * The server seals inbound content to `readersFor(hub, 'admin')` — the registered device keys
      * of the hub's admins — and refuses with a 503 when that set is empty
-     * ("this hub has no admin able to read it"). `test-create-hub` founds every hub the probe
-     * builds with this admin, but a founder with no registered device reads nothing, so a hub of
+     * ("this hub has no admin able to read it"). `SimulationClient.createTestHub` founds every
+     * hub the probe builds with this admin, but a founder with no registered device reads nothing, so a hub of
      * only that is the hub the refusal exists to reject. The desktop registers its device on
      * unlock and the setup wizard before it founds the hub (#1034); this is the same step, taken
      * through the same `POST /api/devices/register` a real client uses. Nothing here relaxes the

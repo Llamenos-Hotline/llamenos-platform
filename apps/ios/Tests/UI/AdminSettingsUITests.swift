@@ -678,7 +678,9 @@ final class AdminSettingsUITests: BaseUITest {
         // whatever is actually there. On the IVR screen that read back as "the
         // switch did not change", indistinguishable from the product defect
         // these tests exist to catch.
-        if scroll(to: direct, maxSwipes: 14, hittable: true) { return direct }
+        // `precise`: this switch is about to be tapped, so the scroll must leave the row
+        // where it stopped, not where a flick was still carrying it (see `scroll`).
+        if scroll(to: direct, maxSwipes: 14, hittable: true, precise: true) { return direct }
         XCTFail("\(identifier) should be a switch on screen and hittable", file: file, line: line)
         return nil
     }
