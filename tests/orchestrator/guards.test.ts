@@ -4819,14 +4819,19 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // satisfied with a comment mentioning the filename. Both of the other two
   // have since lost their own `changes` job — ios-e2e.yml to #1420/#1428,
   // desktop-e2e.yml to the consolidation above — so the property worth
-  // pinning is the stronger one: exactly one workflow EXECUTES the
-  // classifier, and it is ci.yml. A second copy anywhere fails here.
-  it('exactly one workflow executes the shared classification script — no second copy of the path map', () => {
+  // pinning is the stronger one: the classifier is only ever EXECUTED, never
+  // re-derived. ci.yml is its owner; main-canary.yml's `gate` job (#3799) is the
+  // one other caller, because "skip the scheduled canary when nothing the
+  // queue's desktop scope covers has changed" is the same question and must not
+  // get its own path list (its old `paths-ignore` was exactly that second copy,
+  // and had drifted: it ran on CI-tooling-only pushes the queue skips). A third
+  // caller, or any copy of the map, fails here.
+  it('only ci.yml and the main-canary gate execute the shared classification script — no second copy of the path map', () => {
     const dir = join(process.cwd(), '.github', 'workflows')
     const callers = readdirSync(dir)
       .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
       .filter((f) => /bash \.github\/scripts\/detect-changed-platforms\.sh/.test(workflowText(f)))
-    expect(callers).toEqual(['ci.yml'])
+    expect(callers).toEqual(['ci.yml', 'main-canary.yml'])
   })
 
   /**
