@@ -95,6 +95,88 @@ describe('run-ci-guards', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Scopes (#3800). A guard that reads only the Ansible and Docker deploy trees
+// declares `scope = "deploy-config"`, and ci.yml leaves it out when the detector
+// says those trees and the CI definition are unchanged. The exclusion must be
+// something only an explicit `--exclude-scope` can do, and must never be
+// able to turn the runner into one that checks nothing.
+// ---------------------------------------------------------------------------
+describe('scopes', () => {
+  const scoped = (id: string, scope: string) =>
+    guard(id, `name = "Guard ${id}"\nrun = "echo ran-${id}"\nscope = "${scope}"\n`)
+
+  test('without --exclude-scope every guard runs, scoped or not', () => {
+    guard('a', 'name = "Guard a"\nrun = "echo ran-a"\n')
+    scoped('b', 'deploy-config')
+    const r = run('--min', '2')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('ran-a')
+    expect(r.out).toContain('ran-b')
+  })
+
+  test('--exclude-scope leaves out exactly the guards of that scope, and says which', () => {
+    guard('a', 'name = "Guard a"\nrun = "echo ran-a"\n')
+    scoped('b', 'deploy-config')
+    const r = run('--min', '2', '--exclude-scope', 'deploy-config')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('ran-a')
+    expect(r.out).not.toContain('ran-b')
+    expect(r.out).toContain('Skipping 1 guard(s) of scope deploy-config')
+    expect(r.out).toContain('Guard b')
+  })
+
+  test('a failing guard outside the excluded scope still fails the run', () => {
+    guard('a', 'name = "Guard a"\nrun = "exit 4"\n')
+    scoped('b', 'deploy-config')
+    const r = run('--min', '2', '--exclude-scope', 'deploy-config')
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('x Guard a')
+  })
+
+  test('the floor counts every guard on disk, so excluding a scope cannot be what makes it pass vacuously', () => {
+    scoped('a', 'deploy-config')
+    scoped('b', 'deploy-config')
+    const r = run('--min', '2', '--exclude-scope', 'deploy-config')
+    expect(r.code).toBe(2)
+    expect(r.err).toContain('no guard left to run')
+  })
+
+  test('an unknown scope is refused, in a manifest and on the command line', () => {
+    scoped('a', 'deploy-confg')
+    guard('b', 'name = "Guard b"\nrun = "true"\n')
+    const manifest = run('--min', '1')
+    expect(manifest.code).toBe(2)
+    expect(manifest.err).toContain('unknown scope')
+    rmSync(join(dir, 'a.toml'))
+    const flag = run('--min', '1', '--exclude-scope', 'deploy-confg')
+    expect(flag.code).toBe(2)
+    expect(flag.err).toContain('unknown scope')
+  })
+})
+
+describe('the real manifest scopes', () => {
+  const real = (...args: string[]) =>
+    Bun.spawnSync(['python3', '-I', RUNNER, '--dir', REAL_DIR, '--list', ...args], { cwd: REPO })
+  const names = (p: ReturnType<typeof real>) => p.stdout.toString().split('\n').filter((l) => l.startsWith('- '))
+
+  test('exactly the Caddy-adapt and ACME-contact guards are deploy-config, and nothing else is', () => {
+    const all = names(real())
+    const kept = names(real('--exclude-scope', 'deploy-config'))
+    const left = all.filter((n) => !kept.includes(n))
+    expect(left).toEqual([
+      "- Check an ACME contact address or domain Let's Encrypt refuses cannot clear preflight",
+      "- Check every Caddy config parses and issues only from Let's Encrypt production",
+    ])
+  })
+
+  test('the two guards that read the worker keep running when the deploy trees are unchanged', () => {
+    const kept = names(real('--exclude-scope', 'deploy-config')).join('\n')
+    expect(kept).toContain('Check required env vars across templates')
+    expect(kept).toContain('Check consumed env vars are rendered')
+  })
+})
+
 describe('the real manifest', () => {
   test('parses and every guard script it names exists', () => {
     const files = readdirSync(REAL_DIR).filter((f) => f.endsWith('.toml'))

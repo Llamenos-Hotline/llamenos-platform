@@ -14,6 +14,7 @@ Now a guard is a new file, `deploy/ansible/ci-guards/<id>.toml`:
     name = "Check X cannot happen"        # shown in the log + failure summary
     run  = "python3 deploy/ansible/scripts/check-x.py"   # bash, run from repo root
     why  = "Free text: the incident this guard prevents."  # optional
+    scope = "deploy-config"               # optional, see "Scopes" below
 
 Two authors adding two guards add two files, which git never conflicts. ci.yml
 carries exactly one step that calls this runner.
@@ -24,7 +25,20 @@ and the end-of-run summary lists every guard that tripped (it does not stop at
 the first, so one push shows all of them). The runner never exits 0 on an empty
 or under-populated directory: that would be a gate that checks nothing.
 
-Usage: run-ci-guards.py [--dir DIR] [--min N]   (cwd must be the repo root)
+Scopes (#3800)
+--------------
+A guard that reads nothing but the Ansible and Docker deploy trees (and the CI
+definition that runs it) may declare `scope = "deploy-config"`. ci.yml passes
+`--exclude-scope deploy-config` only when the changed-file detector answered
+`false` for that flag, so a backend-only change does not pay for ~4 minutes of
+Caddy and ACME checks it cannot affect. A guard with no scope always runs: the
+guards that read the worker (required-env, consumed-env) are unscoped, and so is
+a new guard until its author says what it reads. Exclusion is explicit and
+named, never inferred, and the floor below counts every guard on disk, so an
+exclusion can never be what makes the runner pass having checked nothing.
+
+Usage: run-ci-guards.py [--dir DIR] [--min N] [--exclude-scope SCOPE]... [--list]
+(cwd must be the repo root; --list prints the guards that would run and exits)
 """
 
 from __future__ import annotations
@@ -40,7 +54,11 @@ DEFAULT_DIR = Path("deploy/ansible/ci-guards")
 # A floor, not a count to keep current: it only has to be high enough that a
 # moved directory or a bad glob cannot pass vacuously. Do not bump it per guard.
 DEFAULT_MIN = 8
-ALLOWED_KEYS = {"name", "run", "why"}
+ALLOWED_KEYS = {"name", "run", "why", "scope"}
+# The scopes a manifest may declare and ci.yml may exclude. A typo in either place
+# must be an error: a misspelt `scope` would otherwise be a guard nobody can exclude,
+# and a misspelt `--exclude-scope` would silently exclude nothing.
+KNOWN_SCOPES = {"deploy-config"}
 
 
 class ManifestError(Exception):
@@ -75,7 +93,11 @@ def load_guards(directory: Path) -> list[dict[str, str]]:
             problems.append(f"{path}: duplicate name {data['name']!r} (also {seen[data['name']]})")
             continue
         seen[data["name"]] = str(path)
-        guards.append({"name": data["name"], "run": data["run"], "file": str(path)})
+        scope = data.get("scope")
+        if scope is not None and scope not in KNOWN_SCOPES:
+            problems.append(f"{path}: unknown scope {scope!r} (known: {sorted(KNOWN_SCOPES)})")
+            continue
+        guards.append({"name": data["name"], "run": data["run"], "file": str(path), "scope": scope})
     if problems:
         raise ManifestError("\n".join(problems))
     return guards
@@ -100,7 +122,7 @@ def run_guards(guards: list[dict[str, str]]) -> list[str]:
     return failed
 
 
-def write_summary(total: int, failed: list[str]) -> None:
+def write_summary(total: int, failed: list[str], skipped: list[dict[str, str]]) -> None:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary:
         return
@@ -110,13 +132,26 @@ def write_summary(total: int, failed: list[str]) -> None:
             fh.writelines(f"- :x: {name}\n" for name in failed)
         else:
             fh.write(f"### Ansible guards: all {total} passed\n")
+        if skipped:
+            fh.write(f"\n{len(skipped)} guard(s) skipped, their scope's inputs unchanged:\n\n")
+            fh.writelines(f"- {g['name']} (scope {g['scope']})\n" for g in skipped)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--dir", type=Path, default=DEFAULT_DIR)
     parser.add_argument("--min", type=int, default=DEFAULT_MIN, dest="minimum")
+    parser.add_argument(
+        "--exclude-scope", action="append", default=[], metavar="SCOPE", dest="exclude_scopes",
+        help=f"leave out the guards that declare this scope (one of {sorted(KNOWN_SCOPES)}); repeatable",
+    )
+    parser.add_argument("--list", action="store_true", help="print the guards that would run and exit")
     args = parser.parse_args(argv)
+
+    unknown = sorted(set(args.exclude_scopes) - KNOWN_SCOPES)
+    if unknown:
+        print(f"::error::unknown scope {unknown} for --exclude-scope (known: {sorted(KNOWN_SCOPES)})", file=sys.stderr)
+        return 2
 
     try:
         guards = load_guards(args.dir)
@@ -132,17 +167,33 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    print(f"Running {len(guards)} ansible guards from {args.dir}:")
-    for guard in guards:
+    skipped = [g for g in guards if g["scope"] in args.exclude_scopes]
+    to_run = [g for g in guards if g["scope"] not in args.exclude_scopes]
+    if not to_run:
+        print(f"::error::{len(skipped)} guard(s) excluded by scope and no guard left to run; this gate would pass without checking anything.", file=sys.stderr)
+        return 2
+
+    if args.list:
+        for guard in to_run:
+            print(f"- {guard['name']}")
+        return 0
+
+    print(f"Running {len(to_run)} ansible guards from {args.dir}:")
+    for guard in to_run:
         print(f"  - {guard['name']}")
-    failed = run_guards(guards)
-    write_summary(len(guards), failed)
+    for scope in args.exclude_scopes:
+        left_out = [g for g in skipped if g["scope"] == scope]
+        print(f"Skipping {len(left_out)} guard(s) of scope {scope}: their inputs are unchanged (ci.yml asked for --exclude-scope {scope}):")
+        for guard in left_out:
+            print(f"  - {guard['name']}  [{guard['file']}]")
+    failed = run_guards(to_run)
+    write_summary(len(to_run), failed, skipped)
     if failed:
-        print(f"\n{len(failed)} of {len(guards)} ansible guards FAILED:", file=sys.stderr)
+        print(f"\n{len(failed)} of {len(to_run)} ansible guards FAILED:", file=sys.stderr)
         for name in failed:
             print(f"  x {name}", file=sys.stderr)
         return 1
-    print(f"\nAll {len(guards)} ansible guards passed.")
+    print(f"\nAll {len(to_run)} ansible guards passed.")
     return 0
 
 

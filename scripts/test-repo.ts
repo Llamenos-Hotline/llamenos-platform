@@ -62,21 +62,59 @@ export function discoverMarked(root: string): string[] {
   return found.sort()
 }
 
+/**
+ * The CI-tooling slice of the tier: the self-tests of the CI helper scripts, which read only the
+ * workflows, scripts and manifests `CI_TOOLING_RE` in `.github/scripts/detect-changed-platforms.sh`
+ * names. ci.yml runs it only when one of those changed (#3800); a path under here is the whole rule.
+ */
+export const CI_TOOLING_ROOTS: readonly string[] = ['scripts/ci/']
+
+/** `all` is the local default; CI asks for `rest` only when the detector says no CI-tooling input changed. */
+export type Tier = 'all' | 'ci-tooling' | 'rest'
+export const TIERS: readonly Tier[] = ['all', 'ci-tooling', 'rest']
+
+const isCiTooling = (path: string): boolean => CI_TOOLING_ROOTS.some((dir) => path.startsWith(dir))
+
 /** The bun test path arguments for the tier: directory roots, then marked files not already under one. */
-export function repoTestPaths(root: string): string[] {
+export function repoTestPaths(root: string, tier: Tier = 'all'): string[] {
   const marked = discoverMarked(root).filter((file) => !DIRECTORY_ROOTS.some((dir) => file.startsWith(dir)))
-  return [...DIRECTORY_ROOTS, ...marked]
+  const all = [...DIRECTORY_ROOTS, ...marked]
+  if (tier === 'ci-tooling') return all.filter(isCiTooling)
+  if (tier === 'rest') return all.filter((path) => !isCiTooling(path))
+  return all
+}
+
+/** `--tier=<name>`, removed from the argument list so the rest is passed to bun unchanged. */
+export function parseTier(args: readonly string[]): { tier: Tier; rest: string[] } {
+  let tier: Tier = 'all'
+  const rest: string[] = []
+  for (const arg of args) {
+    if (!arg.startsWith('--tier=')) {
+      rest.push(arg)
+      continue
+    }
+    const value = arg.slice('--tier='.length)
+    if (!(TIERS as readonly string[]).includes(value)) {
+      throw new Error(`test:repo: unknown --tier=${value} (expected ${TIERS.join(', ')})`)
+    }
+    tier = value as Tier
+  }
+  return { tier, rest }
 }
 
 if (import.meta.main) {
   const root = join(import.meta.dir, '..')
-  const paths = repoTestPaths(root)
-  if (paths.length === DIRECTORY_ROOTS.length) {
-    console.error('test:repo: discovered no `// @suite: repo` test files — discovery is broken, refusing to run an empty tier.')
+  const { tier, rest } = parseTier(process.argv.slice(2))
+  const paths = repoTestPaths(root, tier)
+  // A tier that selected no marked file would pass having measured nothing: `bun test` exits 0 when
+  // its path arguments match nothing. `rest` and `all` always carry the directory roots, so count files.
+  const files = paths.filter((p) => !DIRECTORY_ROOTS.includes(p))
+  if (files.length === 0) {
+    console.error(`test:repo: tier "${tier}" discovered no \`// @suite: repo\` test files — discovery is broken, refusing to run an empty tier.`)
     process.exit(1)
   }
-  console.log(`test:repo: ${paths.length} path(s):\n${paths.map((p) => `  ${p}`).join('\n')}`)
-  const proc = Bun.spawn(['bun', 'test', ...process.argv.slice(2), ...paths], {
+  console.log(`test:repo (tier ${tier}): ${paths.length} path(s):\n${paths.map((p) => `  ${p}`).join('\n')}`)
+  const proc = Bun.spawn(['bun', 'test', ...rest, ...paths], {
     cwd: root,
     stdio: ['inherit', 'inherit', 'inherit'],
   })
