@@ -696,17 +696,28 @@ jobs:
   # ─── Dependency Vulnerability Scan ───────────────────────────
   audit:
     needs: changes
-    # Scoped to dependency-manifest changes only (#664) — a docs- or
-    # workflow-only PR must not be blocked by a pre-existing advisory it
-    # could not possibly have introduced.
-    if: needs.changes.outputs.audit == 'true'
+    # Every code change, not only manifest changes (#3796). Two rules need a run on an
+    # unrelated PR: shipped code with a high/critical advisory blocks EVERY merge, and a
+    # tooling-only advisory past its 7-day fix deadline blocks every merge. A docs-only PR
+    # still skips it (#664) — it can carry neither. Whether THIS change touches a manifest
+    # or lockfile is decided inside the script, from git, because that is what makes a
+    # tooling-only high blocking for this PR rather than a tracked deadline.
+    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.audit == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read the tracking issues the scheduled audit (audit.yml) keeps. Never written here:
+      # a pull_request job that could open issues would let a PR author spend the deadline.
+      issues: read
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD^1..HEAD is this change: the PR merge ref's base parent, or the queue
+          # entry's previous group head. Depth 1 has no HEAD^1 and the script fails closed.
+          fetch-depth: 2
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -716,15 +727,37 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/bun-install
 
-      - name: Audit dependencies (every tree)
-        # Fails on any HIGH or CRITICAL advisory in ANY dependency tree the repo
-        # resolves — the root workspaces and each independently-locked sidecar
-        # (signal-notifier/, sip-bridge/) — that is not in the explicit, dated,
-        # individually-justified allowlist at .github/ci/audit-allowlist.txt.
-        # The trees are derived from the tracked lockfiles, not listed here, and
-        # a lockfile or package.json nothing audits is itself an error (#3389).
-        # Do not widen --audit-level (set inside the script).
-        run: bun scripts/ci/audit-dependency-trees.ts
+      - name: Read the audit tracking issues
+        # Bounded-retry read (gh-read.sh, #2481). A read that never succeeds leaves NO file,
+        # and the script then fails closed — but only if a tooling-only high actually needs
+        # its deadline, so a GitHub API outage cannot eject a merge that has no such finding.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GH_READ_LIB: ${{ github.workspace }}/.github/scripts/gh-read.sh
+        run: |
+          # shellcheck source=.github/scripts/gh-read.sh
+          . "$GH_READ_LIB"
+          if gh_read "audit tracking issues" --paginate "repos/$REPO/issues?labels=audit-deadline&state=all&per_page=100" --jq '.[]'; then
+            printf '%s' "$GH_READ_OUT" > "$RUNNER_TEMP/audit-tracking.ndjson"
+          else
+            echo "::warning title=audit tracking unavailable::could not read the audit-deadline issues: $GH_READ_ERR"
+          fi
+
+      - name: Audit dependencies (every tree, by scope)
+        # Scope policy (#3796), implemented in scripts/ci/audit-policy.ts:
+        #   shipped code (`bun audit --prod`: server runtime + bundled client libraries)
+        #     high or critical ............................ blocks every merge
+        #   tooling-only critical ......................... blocks every merge
+        #   tooling-only high ............................. blocks a PR that changes a manifest
+        #                                                   or lockfile; otherwise passes, tracked
+        #                                                   by audit.yml with a 7-day deadline,
+        #                                                   after which it blocks every merge
+        # The dated allowlist (.github/ci/audit-allowlist.txt) applies to both scopes. The trees
+        # are derived from the tracked lockfiles, not listed here, and a lockfile or package.json
+        # nothing audits is itself an error (#3389). Unreadable audit output fails closed.
+        # Do not widen severity or add an ignore: change the allowlist, with a justification.
+        run: bun scripts/ci/audit-dependency-trees.ts --deps-changed=git --tracking-file="$RUNNER_TEMP/audit-tracking.ndjson"
 
   # ─── E2E + Backend BDD Tests (Docker Compose) ──────────────
   e2e:

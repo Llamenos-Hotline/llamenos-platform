@@ -218,7 +218,7 @@ ANSIBLE_RE='^deploy/ansible/'
 # and lockfile outside the root workspaces. The root-only anchor let a PR that
 # bumped just `signal-notifier/package.json` skip the audit entirely. Also the
 # policy inputs: the allowlist and the script that reads every tree.
-AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$|^(\.github/ci/audit-allowlist\.txt|scripts/ci/audit-dependency-trees\.ts)$'
+AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$|^(\.github/ci/audit-allowlist\.txt|scripts/ci/audit-(dependency-trees|policy|tracking)\.ts)$'
 # The marketing site (site/) and the one file outside it that it reads at build
 # time (CHANGELOG.md, imported raw by pages/changelog.astro and read by
 # site/src/utils/changelog.test.ts). `site-tests` builds the site and runs its
