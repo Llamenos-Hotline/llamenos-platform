@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getJob, getStep, loadWorkflow, runShellStep } from './helpers/workflow-shell'
+import { getJob, getStep, loadWorkflow, runShellStep, type WorkflowJob } from './helpers/workflow-shell'
 
 /**
  * Rail for #3788: `android-build-test` (the Android unit tests and lint) and
@@ -32,7 +32,7 @@ function audit(event: string, overrides: Record<string, string>) {
 
 describe('platform-suite-coverage audits the two jobs moved onto pull_request (#3788)', () => {
   it('reads both jobs\' results — the audit cannot see a skip it was never handed', () => {
-    const job = getJob(ci, 'platform-suite-coverage') as { needs: string[] }
+    const job = getJob(ci, 'platform-suite-coverage') as WorkflowJob & { needs: string[] }
     expect(job.needs).toEqual(expect.arrayContaining(['android-build-test', 'backend-bdd']))
     expect(script).toContain('R_ANDROID_BUILD')
     expect(script).toContain('R_BACKEND_BDD')
@@ -87,7 +87,7 @@ describe('platform-suite-coverage audits the two jobs moved onto pull_request (#
 
 describe('`pr_gate` is the pull_request event and nothing else (#3788)', () => {
   it('the `changes` job derives pr_gate from the event, never from a path flag', () => {
-    const changes = getJob(ci, 'changes') as { outputs: Record<string, string> }
+    const changes = getJob(ci, 'changes') as WorkflowJob & { outputs: Record<string, string> }
     expect(changes.outputs['pr_gate']).toBe("${{ github.event_name == 'pull_request' }}")
     expect(changes.outputs['revalidate']).not.toContain('pull_request')
   })
