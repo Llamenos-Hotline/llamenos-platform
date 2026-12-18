@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  The ONE keychain access group this extension belongs to: the wake key's. It must not
+	  list the app's own group (`$(AppIdentifierPrefix)org.llamenos.hotline`), where the
+	  PIN-protected identity/device keys live — listing it would hand the extension those
+	  keys. NotificationServiceTests pins this.
+	-->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)org.llamenos.hotline.wake</string>
+	</array>
+</dict>
+</plist>

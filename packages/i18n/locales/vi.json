@@ -2752,7 +2752,12 @@
   },
   "notification": {
     "callBody": "A caller needs assistance",
-    "incomingCall": "Incoming Call"
+    "incomingCall": "Incoming Call",
+    "newActivity": "Bạn có hoạt động mới.",
+    "newMessage": "Bạn có tin nhắn mới.",
+    "newVoicemail": "Bạn có thư thoại mới.",
+    "shiftReminder": "Ca trực của bạn sắp bắt đầu.",
+    "newAssignment": "Bạn có một phân công mới."
   },
   "notificationChannelCalls": "Calls",
   "notificationChannelGeneral": "General",

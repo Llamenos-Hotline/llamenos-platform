@@ -4578,7 +4578,12 @@
   "incomingCall": "Banga Hatinî",
   "notification": {
     "incomingCall": "Banga Hatinî",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "You have new activity.",
+    "newMessage": "You have a new message.",
+    "newVoicemail": "You have a new voicemail.",
+    "shiftReminder": "Your shift is starting soon.",
+    "newAssignment": "You have a new assignment."
   },
   "methodSms": "SMS",
   "assignment": {

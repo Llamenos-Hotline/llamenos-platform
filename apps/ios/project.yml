@@ -70,6 +70,11 @@ targets:
       - framework: LlamenosCoreFFI.xcframework
         embed: false
       - package: linphonesw
+      # The notification service extension (#747), embedded in PlugIns/. It is signed
+      # with ITS OWN profile (see PROVISIONING_PROFILE_SPECIFIER below): a bundle id,
+      # entitlements and profile each of its own, never the app's.
+      - target: NotificationService
+        embed: true
     info:
       path: Sources/App/Info.plist
       properties:
@@ -120,6 +125,10 @@ targets:
         NSLocationWhenInUseUsageDescription: Llamenos uses your location to autofill location fields in reports, with your permission.
         NSCameraUsageDescription: Llamenos uses the camera to scan QR codes when linking a new device to your account.
         NSFaceIDUsageDescription: Llamenos uses Face ID to unlock the app and protect your encrypted reports.
+        # The team prefix ("<TEAMID>.") that the keychain access-group strings are built
+        # from. The app and the extension share ONE group, `<prefix>org.llamenos.hotline.wake`,
+        # holding the wake key and nothing else (WakeKeychain in WakePayloadDecryptor.swift).
+        LlamenosKeychainGroupPrefix: $(AppIdentifierPrefix)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.llamenos.hotline
@@ -131,6 +140,12 @@ targets:
         Release:
           CODE_SIGN_ENTITLEMENTS: Sources/App/Llamenos.Release.entitlements
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: RELEASE_HARDENED
+          # Per-TARGET manual-signing profile (#747). mobile-release.yml passes the profile
+          # names as LLAMENOS_*_PROFILE, never as PROVISIONING_PROFILE_SPECIFIER: a
+          # command-line specifier applies to every target in the build, and the app's
+          # profile cannot sign the extension (different bundle id). Unset (local and CI
+          # simulator builds), this is empty and signing stays automatic / disabled.
+          PROVISIONING_PROFILE_SPECIFIER: $(LLAMENOS_APP_PROFILE)
         UITesting:
           CODE_SIGN_ENTITLEMENTS: Sources/App/Llamenos.Debug.entitlements
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) UI_TESTING
@@ -147,6 +162,72 @@ targets:
       gatherCoverageData: true
       coverageTargets:
         - Llamenos
+
+  # ─── Notification Service Extension (#747) ───────────────────
+  # Decrypts the APNs `encrypted` wake tier (Shape.pushWake) with the device wake key and
+  # shows localized generic content, so a locked phone never shows `previewText`.
+  #
+  # What it can reach is exactly what is listed here and in its entitlements:
+  #   - the wake key, via the shared keychain group `<prefix>org.llamenos.hotline.wake`
+  #     (and no other group: the PIN-protected identity/device keys live in the app's own
+  #     group, which this target does not list);
+  #   - the crate's UniFFI binding, but it only ever calls the wake open.
+  # It deliberately does NOT compile CryptoService, KeychainService, WakeKeyService or any
+  # view, so a change that makes it reach for those fails to build.
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+        excludes:
+          - "*.entitlements"
+      - path: Sources/Services/WakePayloadDecryptor.swift
+      - path: Sources/Services/PushNotificationContent.swift
+      - path: Sources/Generated/LlamenosCoreExtensions.swift
+      # Copied in before every build, as for the app (gitignored); optional so generating
+      # the project never depends on it — compiling does.
+      - path: Sources/Generated/LlamenosCore.swift
+        optional: true
+      # The generic copy is localized from the same catalogue as the app. As for the UI
+      # tests, this is the whole directory (one Localizable.strings variant group), never
+      # a single .lproj file (#2576).
+      - path: Resources/Localizable
+    dependencies:
+      - framework: LlamenosCoreFFI.xcframework
+        embed: false
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Llamenos
+        # xcodegen writes 1.0 here; the "Match the app's version" build phase below copies
+        # the app's CFBundleShortVersionString/CFBundleVersion in, because App Store
+        # Connect rejects an extension whose version differs from its containing app.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+        LlamenosKeychainGroupPrefix: $(AppIdentifierPrefix)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.llamenos.hotline.NotificationService
+        INFOPLIST_FILE: NotificationService/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
+        SKIP_INSTALL: true
+        APPLICATION_EXTENSION_API_ONLY: true
+      configs:
+        Release:
+          PROVISIONING_PROFILE_SPECIFIER: $(LLAMENOS_NSE_PROFILE)
+    postBuildScripts:
+      - name: Match the app's version
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          APP_PLIST="${SRCROOT}/Sources/App/Info.plist"
+          OUT_PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            value=$(/usr/libexec/PlistBuddy -c "Print :${key}" "${APP_PLIST}")
+            /usr/libexec/PlistBuddy -c "Set :${key} ${value}" "${OUT_PLIST}"
+          done
 
   # ─── Unit Tests ──────────────────────────────────────────────
   LlamenosTests:
