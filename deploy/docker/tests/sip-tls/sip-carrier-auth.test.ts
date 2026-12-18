@@ -103,8 +103,10 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: the carrier is authe
   it('pulls the list from the app\'s internal route with the edge token, and keeps it through a failure', () => {
     const pull = normalise(routeBody(cfg, 'route[CARRIERPULL]'))
     expect(pull).toContain(
-      'http_client_query("$env(SIP_EDGE_APP_URL)/internal/sip-edge/carrier-sources", "", "Authorization: Bearer $env(SIP_EDGE_TOKEN)", "$var(body)")',
+      'http_client_query("$env(SIP_EDGE_APP_URL)/internal/sip-edge/carrier-sources", "", "Authorization: $var(auth)", "$var(body)")',
     )
+    // …and the timer is what sets that credential to the edge's own token.
+    expect(normalise(routeBody(cfg, 'route[CARRIERTICK]'))).toContain('$var(auth) = "Bearer $env(SIP_EDGE_TOKEN)"; route(CARRIERPULL);')
     // Anything but a 200 list returns before the table is touched.
     const refusal = pull.indexOf('return -1;')
     expect(refusal).toBeGreaterThan(pull.indexOf('$var(code) != 200 || !jansson_array_size'))
@@ -116,14 +118,32 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: the carrier is authe
     expect(cfg).toContain('modparam("http_client", "query_result", 0)')
   })
 
-  it('pulls on a timer, and when the app asks on the control listener with the edge token', () => {
+  it('pulls on a timer, and when the app asks on the control listener with a credential the APP verifies', () => {
     expect(cfg).toContain('modparam("rtimer", "exec", "timer=carriers;route=CARRIERTICK")')
     expect(normalise(routeBody(cfg, 'route[CARRIERTICK]'))).toContain('route(CARRIERPULL);')
     const http = normalise(routeBody(cfg, 'event_route[xhttp:request]'))
-    // Refusals first: another listener, then a missing or wrong token, then any other request.
-    expect(http).toMatch(/^if \(\$Rp != 5070\) \{ [^}]*exit; \} if \(\$env\(SIP_EDGE_TOKEN\) == \$null \|\| \$hdr\(Authorization\) != "Bearer " \+ \$env\(SIP_EDGE_TOKEN\)\) \{ xhttp_reply\("403"/)
+    // Refusals first: another listener, then a request with no bearer credential of the
+    // token's shape, then any other request. Only then is the credential forwarded to
+    // the app, which compares it in constant time; the app's 401 is the caller's 403.
+    expect(http).toMatch(/^if \(\$Rp != 5070\) \{ [^}]*exit; \} if \(!\(\$hdr\(Authorization\) =~ "\^Bearer \[A-Za-z0-9_-\]\{32,\}\$"\)\) \{ xhttp_reply\("403"/)
     expect(http).toContain('if ($rm != "POST" || $hu != "/carriers/reload")')
-    expect(http.indexOf('route(CARRIERPULL);')).toBeGreaterThan(http.indexOf('/carriers/reload'))
+    expect(http).toContain('$var(auth) = $hdr(Authorization); route(CARRIERPULL); if ($rc < 0) { if ($var(code) == 401) { xhttp_reply("403"')
+    expect(http.indexOf('$var(auth) = $hdr(Authorization);')).toBeGreaterThan(http.indexOf('/carriers/reload'))
+    expect(http.indexOf('route(CARRIERPULL);')).toBeGreaterThan(http.indexOf('$var(auth) = $hdr(Authorization);'))
+  })
+
+  it('never compares the edge token or a presented bearer credential with a Kamailio operator', () => {
+    // `==`, `!=` and `=~` stop at the first byte that differs: a timing oracle on a secret.
+    // The one constant-time comparison is the app's (routes/sip-edge.ts), so the token is
+    // only ever SENT from here, and a presented credential is only shape-checked and forwarded.
+    const lines = cfg.split('\n').map((line) => line.trim())
+    const tokenUses = lines.filter((line) => line.includes('SIP_EDGE_TOKEN'))
+    expect(tokenUses).toEqual(['$var(auth) = "Bearer $env(SIP_EDGE_TOKEN)";'])
+    const authorizationUses = lines.filter((line) => /\$hdr\(Authorization\)/i.test(line))
+    expect(authorizationUses).toEqual([
+      'if (!($hdr(Authorization) =~ "^Bearer [A-Za-z0-9_-]{32,}$")) {',
+      '$var(auth) = $hdr(Authorization);',
+    ])
   })
 
   it('takes no SIP on the control listener', () => {

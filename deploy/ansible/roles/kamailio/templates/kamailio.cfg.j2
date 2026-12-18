@@ -465,14 +465,17 @@ route[CARRIER] {
 # Every 5s: pull while there is no list yet, and when the last good one is 30s old.
 route[CARRIERTICK] {
     if ($sht(carriers=>pulled) == $null || $Ts - $sht(carriers=>pulled) >= 30) {
+        $var(auth) = "Bearer $env(SIP_EDGE_TOKEN)";
         route(CARRIERPULL);
     }
 }
 
-# Replace the carrier list with the app's. Any failure leaves the list as it is.
+# Replace the carrier list with the app's, presenting $var(auth) as the
+# Authorization header; the caller sets it. Any failure leaves the list as it is,
+# and the app's status stays in $var(code) for the caller.
 # One PBX has one trunk, so the list carries one trunk id.
 route[CARRIERPULL] {
-    $var(code) = http_client_query("$env(SIP_EDGE_APP_URL)/internal/sip-edge/carrier-sources", "", "Authorization: Bearer $env(SIP_EDGE_TOKEN)", "$var(body)");
+    $var(code) = http_client_query("$env(SIP_EDGE_APP_URL)/internal/sip-edge/carrier-sources", "", "Authorization: $var(auth)", "$var(body)");
     if ($var(code) != 200 || !jansson_array_size("", $var(body), "$var(n)")) {
         xlog("L_ERR", "carrier list NOT reloaded (HTTP $var(code)); the previous list stays in force\n");
         return -1;
@@ -514,7 +517,14 @@ event_route[xhttp:request] {
         xlog("L_WARN", "dropped an HTTP request on a SIP listener from $si\n");
         exit;
     }
-    if ($env(SIP_EDGE_TOKEN) == $null || $hdr(Authorization) != "Bearer " + $env(SIP_EDGE_TOKEN)) {
+    # This proxy never compares the token. Kamailio can only compare strings with
+    # `==`, which stops at the first differing byte, so the caller's credential is
+    # not tested here at all: it is the credential the app is asked for the list
+    # with, and the app compares it in constant time (routes/sip-edge.ts). A wrong
+    # one gets a 401 from the app, the list is not touched, and the caller gets a 403.
+    # Only a bearer credential of the shape the token has (entrypoint: A-Za-z0-9_-,
+    # 32 or more) is forwarded, so nothing else can ride in the header.
+    if (!($hdr(Authorization) =~ "^Bearer [A-Za-z0-9_-]{32,}$")) {
         xhttp_reply("403", "Forbidden", "text/plain", "forbidden");
         exit;
     }
@@ -522,9 +532,14 @@ event_route[xhttp:request] {
         xhttp_reply("404", "Not Found", "text/plain", "not found");
         exit;
     }
+    $var(auth) = $hdr(Authorization);
     route(CARRIERPULL);
     if ($rc < 0) {
-        xhttp_reply("502", "Bad Gateway", "text/plain", "carrier list not reloaded");
+        if ($var(code) == 401) {
+            xhttp_reply("403", "Forbidden", "text/plain", "forbidden");
+        } else {
+            xhttp_reply("502", "Bad Gateway", "text/plain", "carrier list not reloaded");
+        }
         exit;
     }
     xhttp_reply("200", "OK", "text/plain", "reloaded");
