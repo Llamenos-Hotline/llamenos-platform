@@ -597,9 +597,16 @@ describe('rail: a desktop installer without in-app audio must not publish (#1770
       bundle: { linux: Record<'deb' | 'rpm' | 'appimage', { files: Record<string, string> }> }
     }
     for (const pkg of ['deb', 'rpm'] as const) {
-      expect(Object.keys(linux.bundle.linux[pkg].files)).toEqual([`/usr/lib/${product}/linphone-sdk/lib`])
+      expect(Object.keys(linux.bundle.linux[pkg].files)).toEqual([
+        `/usr/lib/${product}/linphone-sdk/lib`,
+        `/usr/lib/${product}/linphone-sdk/lib/mediastreamer/plugins`,
+      ])
     }
-    expect(Object.keys(linux.bundle.linux.appimage.files)).toEqual(['/usr/lib'])
+    expect(Object.keys(linux.bundle.linux.appimage.files)).toEqual([
+      '/usr/lib',
+      '/usr/lib/libmswebrtc.so',
+      `/usr/lib/${product}/linphone-sdk/lib/mediastreamer/plugins/libmswebrtc.so`,
+    ])
     const buildRs = readFileSync(join(DESKTOP, 'build.rs'), 'utf8')
     expect(buildRs).toContain('conf["productName"]')
     expect(buildRs).toContain('-Wl,-rpath,$ORIGIN/../lib/{product}/linphone-sdk/lib:$ORIGIN/../lib')
