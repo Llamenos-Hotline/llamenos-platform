@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 Devuelve todos permisos disponibles organizados por dominio.
 
-### Estado configuración
-
-```
-GET /api/settings/setup
-```
-
-**Permiso:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**Permiso:** `settings:manage`
-
 ---
 
 ## Archivos
@@ -1364,19 +1350,19 @@ PUT /api/hubs/:hubId/key
 GET /api/setup/state
 ```
 
-**Auth:** Requerido
+**Permiso:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**Permiso:** `settings:manage`
+**Permiso:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**Permiso:** `settings:manage`
+**Permiso:** `settings:manage-setup`
 
 **Cuerpo:**
 

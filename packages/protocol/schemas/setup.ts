@@ -1,19 +1,22 @@
 import { z } from 'zod'
-import { channelTypeSchema, setupDraftSchema } from './settings'
+import { setupDraftSchema, setupStepIdSchema } from './settings'
 
 // --- Response schemas ---
 
+/**
+ * What `/setup/state` tells the calling admin: whether the deployment is set
+ * up, their own saved answers, and where they are. `completedSteps` and
+ * `nextStep` are DERIVED on every read from those answers and from the settings
+ * the deployment holds (a provider written by anyone counts); neither is stored.
+ */
 export const setupStateResponseSchema = z.object({
   setupCompleted: z.boolean(),
-  completedSteps: z.array(z.string()).optional(),
-  pendingChannels: z.array(channelTypeSchema).optional(),
-  selectedChannels: z.array(channelTypeSchema).optional(),
-  /** What the admin named the hotline when completing setup; absent until then. */
-  hotlineName: z.string().optional(),
-  /** The unfinished wizard answers, so the wizard resumes. Absent once none were saved. */
+  /** This admin's saved answers; absent when they have saved none, or setup is complete. */
   draft: setupDraftSchema.optional(),
-  /** The hub completing setup founded; absent until it founds one. */
-  foundingHubId: z.string().optional(),
+  /** The steps whose settings are in place, in wizard order. */
+  completedSteps: z.array(setupStepIdSchema),
+  /** The first step still to do; the last step once the rest are done. */
+  nextStep: setupStepIdSchema,
 })
 export type SetupStateResponse = z.infer<typeof setupStateResponseSchema>
 

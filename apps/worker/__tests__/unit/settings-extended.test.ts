@@ -26,7 +26,10 @@ function makeSettingsRow(overrides: Record<string, unknown> = {}) {
     },
     callSettings: { queueTimeoutSeconds: 90, voicemailMaxSeconds: 120 },
     ivrLanguages: ['en'],
-    setupState: null,
+    setupCompleted: false,
+    hotlineName: null,
+    foundingHubId: null,
+    reportsEnabled: false,
     messagingConfig: null,
     reportCategories: null,
     reportTypes: null,
@@ -855,44 +858,38 @@ describe('MessagingConfigService.updateMessagingConfig', () => {
 })
 
 // ---------------------------------------------------------------------------
-// getSetupState / updateSetupState
+// SetupStateService: the deployment's own facts (progress is per admin, #3522)
 // ---------------------------------------------------------------------------
 
-describe('SetupStateService.getSetupState', () => {
-  it('returns setup state from DB', async () => {
+describe('SetupStateService.getDeployment', () => {
+  it('reads the deployment\'s setup facts from the singleton\'s columns', async () => {
     const { db, service } = setup()
-    const state = {
+    db.$setSelectResult([makeSettingsRow({ setupCompleted: true, hotlineName: 'Night Line', foundingHubId: 'hub-1' })])
+
+    expect(await service.setupState.getDeployment()).toEqual({
       setupCompleted: true,
-      completedSteps: ['welcome'],
-      pendingChannels: [],
-      selectedChannels: ['voice'],
-    }
-    db.$setSelectResult([makeSettingsRow({ setupState: state })])
-
-    const result = await service.setupState.getSetupState()
-    expect(result.setupCompleted).toBe(true)
+      hotlineName: 'Night Line',
+      foundingHubId: 'hub-1',
+    })
   })
 
-  it('returns default setup state when null', async () => {
+  it('reports a fresh install as not set up, with no name and no founded hub', async () => {
     const { db, service } = setup()
-    db.$setSelectResult([makeSettingsRow({ setupState: null })])
+    db.$setSelectResult([makeSettingsRow({})])
 
-    const result = await service.setupState.getSetupState()
-    expect(result).toBeDefined()
-    expect(typeof result.setupCompleted).toBe('boolean')
+    expect(await service.setupState.getDeployment()).toEqual({ setupCompleted: false })
   })
-})
 
-describe('SetupStateService.updateSetupState', () => {
-  it('merges partial update', async () => {
+  it('names the instance what the admin named it, else the deployment default, else Hotline', async () => {
     const { db, service } = setup()
-    db.$setSelectResult([makeSettingsRow({
-      setupState: { setupCompleted: false, completedSteps: [], pendingChannels: [], selectedChannels: [] },
-    })])
+    db.$setSelectResult([makeSettingsRow({ hotlineName: 'Night Line' })])
+    expect(await service.setupState.getHotlineName('Env Name')).toBe('Night Line')
 
-    const result = await service.setupState.updateSetupState({ setupCompleted: true })
-    expect(result.setupCompleted).toBe(true)
-    expect(db.update).toHaveBeenCalled()
+    db.$setSelectResult([makeSettingsRow({})])
+    expect(await service.setupState.getHotlineName('Env Name')).toBe('Env Name')
+
+    db.$setSelectResult([makeSettingsRow({})])
+    expect(await service.setupState.getHotlineName(undefined)).toBe('Hotline')
   })
 })
 
@@ -906,7 +903,7 @@ describe('MessagingConfigService.getEnabledChannels', () => {
     db.$setSelectResults([
       [makeSettingsRow({
         messagingConfig: { enabledChannels: ['sms'], inactivityTimeout: 60, maxConcurrentPerUser: 5, requireAssignment: false },
-        setupState: { selectedChannels: ['voice', 'sms', 'reports'], completedSteps: [], pendingChannels: [], setupCompleted: true },
+        reportsEnabled: true,
       })],
       [{ id: 'pc-1', hubId: '', providerType: 'twilio', credentials: JSON.stringify({ type: 'twilio', accountSid: 'AC123', authToken: 'tok', phoneNumber: '+15551234567' }), status: 'connected', capabilities: [], phoneNumbers: ['+15551234567'] }],
     ])
@@ -921,7 +918,7 @@ describe('MessagingConfigService.getEnabledChannels', () => {
   it('returns voice enabled via env vars when no provider configured', async () => {
     const { db, service } = setup()
     db.$setSelectResults([
-      [makeSettingsRow({ messagingConfig: null, setupState: null })],
+      [makeSettingsRow({ messagingConfig: null })],
       [],
     ])
 
@@ -945,29 +942,15 @@ describe('MessagingConfigService.getEnabledChannels', () => {
   })
 
   /**
-   * On a real deployment `system_settings.setup_state` is `{}` — that is what
-   * `getSettings()` upserts for the singleton row, so it is the shape every
-   * fresh install has until the setup wizard writes to it. `getEnabledChannels`
-   * read `row.setupState` directly and cast it `as SetupState | null`, then did
-   * `setupState?.selectedChannels.includes(...)`: the `?.` guards a null row but
-   * not a present-and-empty one, so `{}` threw a TypeError.
-   *
-   * `GET /api/config` catches that and returns every channel `false`, and the
-   * desktop gates its whole Conversations page on those flags
-   * (`src/client/lib/config.tsx` `hasAnyMessaging`) — so a deployment with
-   * `enabledChannels: ['signal']` persisted rendered "No messaging channels
-   * enabled" and the messaging UI was unreachable.
-   *
-   * Every other test here supplies a complete `setupState` or `null`, which is
-   * exactly why this was never caught. Do not "fix" this case by giving the
-   * fixture a fuller object than production has.
+   * A fresh install stores `{}` for `messaging_config` until a channel is
+   * configured. A channel that is persisted must still read as enabled, and the
+   * reports channel must stay off until setup records that it was chosen.
    */
-  it('reads channels when setupState is the empty object a fresh install stores', async () => {
+  it('reads channels on a fresh install, with reports off until setup chooses them', async () => {
     const { db, service } = setup()
     db.$setSelectResults([
       [makeSettingsRow({
         messagingConfig: { enabledChannels: ['signal'], inactivityTimeout: 60, maxConcurrentPerUser: 5, requireAssignment: false },
-        setupState: {},
       })],
       [],
     ])

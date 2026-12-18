@@ -17,6 +17,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { users } from './users'
 
 // ---------------------------------------------------------------------------
 // system_settings (singleton, id always = 1)
@@ -35,7 +36,24 @@ export const systemSettings = pgTable('system_settings', {
     .notNull()
     .default(sql`'{}'::text[]`),
   messagingConfig: jsonb('messaging_config').notNull().default({}),
-  setupState: jsonb('setup_state').notNull().default({}),
+  /**
+   * Whether first-run setup is done. The one fact about setup the whole
+   * deployment shares: `/api/config` serves it to a client choosing between the
+   * wizard and the sign-in screen. How far any one admin has got is NOT here —
+   * it is theirs (`setup_progress`, #3522).
+   */
+  setupCompleted: boolean('setup_completed').notNull().default(false),
+  /** What the admin named the hotline when completing setup; null until then. */
+  hotlineName: text('hotline_name'),
+  /**
+   * The hub completing setup founded, recorded before it is created so a retry
+   * of a completion that failed after founding finds it. Deliberately not a
+   * foreign key: the record exists before the hub it names, and a record whose
+   * hub was never created is replaced by the next founding.
+   */
+  foundingHubId: text('founding_hub_id'),
+  /** Whether the reports channel was chosen when setup completed. */
+  reportsEnabled: boolean('reports_enabled').notNull().default(false),
   webauthnSettings: jsonb('webauthn_settings').notNull().default({}),
   caseManagementEnabled: boolean('case_management_enabled').default(false),
   crossHubSharingEnabled: boolean('cross_hub_sharing_enabled').default(false),
@@ -57,6 +75,30 @@ export const systemSettings = pgTable('system_settings', {
   cleanupMetrics: jsonb('cleanup_metrics').notNull().default({}),
   geocodingConfig: jsonb('geocoding_config').notNull().default({}),
   platformSettings: jsonb('platform_settings').notNull().default({}),
+})
+
+// ---------------------------------------------------------------------------
+// setup_progress (one row per admin, #3522)
+// ---------------------------------------------------------------------------
+
+/**
+ * The answers one admin has entered in the setup wizard, so it resumes for
+ * THEM. Keyed by user: two admins setting up one deployment each keep their own
+ * and never see the other's. Only the answers are stored — which step an admin
+ * is on is derived from them and from the settings the deployment holds, never
+ * kept (a stored step goes stale the moment a setting changes under it).
+ *
+ * The parent is the admin: setup is what founds the first hub, so no hub exists
+ * for this row to belong to. Nothing personal lives here — the answers describe
+ * the hotline and the organisation, and are deleted when setup completes.
+ */
+export const setupProgress = pgTable('setup_progress', {
+  userPubkey: text('user_pubkey')
+    .primaryKey()
+    .references(() => users.pubkey, { onDelete: 'cascade' }),
+  /** The wizard's answers (`setupDraftSchema`). */
+  draft: jsonb('draft').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
 // ---------------------------------------------------------------------------

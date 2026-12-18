@@ -22,7 +22,10 @@ function makeSettingsRow(overrides: Record<string, unknown> = {}) {
       voicemailMaxSeconds: 120,
     },
     ivrLanguages: ['en'],
-    setupState: null,
+    setupCompleted: false,
+    hotlineName: null,
+    foundingHubId: null,
+    reportsEnabled: false,
     messagingConfig: null,
     ...overrides,
   }

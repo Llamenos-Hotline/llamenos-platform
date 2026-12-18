@@ -1,19 +1,19 @@
 import { deviceTimezone } from '../timezone'
 import { request } from './client'
-import type { ConnectionTestResponse, SetupCompleteBody, SetupState, SetupStateResponse, TestSignalBody, TestWhatsAppBody } from '@protocol/schemas'
-
-export type { SetupState }
+import type { ConnectionTestResponse, SetupCompleteBody, SetupDraft, SetupStateResponse, TestSignalBody, TestWhatsAppBody } from '@protocol/schemas'
 
 // --- Setup State ---
 
+/** The calling admin's own wizard progress: their saved answers and where they are. */
 export async function getSetupState() {
   return request<SetupStateResponse>('/setup/state')
 }
 
-export async function updateSetupState(data: SetupState) {
+/** Save the calling admin's answers; the server answers with where those put them. */
+export async function saveSetupDraft(draft: SetupDraft) {
   return request<SetupStateResponse>('/setup/state', {
-    method: 'PATCH',
-    body: JSON.stringify(data),
+    method: 'PUT',
+    body: JSON.stringify({ draft }),
   })
 }
 
@@ -25,7 +25,7 @@ export async function updateSetupState(data: SetupState) {
  * (#2195): the server puts them in force as part of completing.
  */
 export async function completeSetup(
-  answers: Pick<SetupCompleteBody, 'hub' | 'hotlineName' | 'settings'>,
+  answers: Pick<SetupCompleteBody, 'hub' | 'hotlineName' | 'settings' | 'channels'>,
 ) {
   // The default hub is created in the setup admin's own zone.
   const body: SetupCompleteBody = { timezone: deviceTimezone(), ...answers }

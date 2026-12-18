@@ -42,6 +42,7 @@ import {
   pukEnvelopes,
   securityEvents,
   sessions,
+  setupProgress,
   sigchainLinks,
   teamMembers,
   userRoleEnvelopes,
@@ -120,6 +121,12 @@ export const USER_REFERENCE_DECISIONS: readonly UserReferenceDecision[] = [
     column: userSignalContacts.userPubkey,
     decision: 'delete',
     reason: 'A sealed phone number or Signal username — a person’s identifier.',
+  },
+  {
+    table: setupProgress,
+    column: setupProgress.userPubkey,
+    decision: 'delete',
+    reason: 'The setup wizard answers this admin had saved (#3522): their own work in progress, kept only for them to resume.',
   },
   {
     table: userSecurityPrefs,

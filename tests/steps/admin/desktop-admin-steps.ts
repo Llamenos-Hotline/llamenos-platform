@@ -12,11 +12,10 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import type { JSONValue } from 'postgres'
+import { expect, type Page } from '@playwright/test'
 import { Given, When, Then, After } from '../fixtures'
 import { TestIds, navTestIdMap } from '../../test-ids'
-import { Timeouts, navigateAfterLogin, reenterPinAfterReload } from '../../helpers'
+import { Timeouts, navigateAfterLogin, reenterPinAfterReload, loginAsVolunteer } from '../../helpers'
 
 /** A `setup.*` string as the English locale states it — the text the wizard shows. */
 function setupString(key: string): string {
@@ -41,48 +40,35 @@ async function selectWizardChannel(page: Page, channelLabel: string) {
 /** system_settings is a singleton row (SINGLETON_ID in apps/worker/services/system-settings-row.ts). */
 const SETTINGS_ROW_ID = '1'
 
-type SetupStateRow = { [key: string]: JSONValue }
-
-async function readSetupState(): Promise<SetupStateRow> {
-  const { TestDB } = await import('../../db-helpers')
-  const row = await TestDB.getRow('system_settings', SETTINGS_ROW_ID)
-  expect(row, 'system_settings singleton row is missing — is the suite pointed at the right database?').not.toBeNull()
-  return (row!.setup_state ?? {}) as SetupStateRow
-}
-
-async function writeSetupState(state: SetupStateRow): Promise<void> {
-  const { TestDB } = await import('../../db-helpers')
-  await TestDB.updateJsonbColumn('system_settings', SETTINGS_ROW_ID, 'setup_state', state)
-}
-
 /**
- * Open the setup wizard at its first step with nothing carried over.
+ * Open the setup wizard for the signed-in admin, which must be at its first step.
  *
- * The wizard keeps its unfinished answers on the server and resumes from them
- * (#2195): every Next saves a `draft` (the step reached and the answers so far)
- * on the setup state, and opening /setup restores it. There is one setup state
- * per deployment, so a draft an earlier scenario left behind would open this
- * one mid-wizard. The API ends a draft only by completing setup, which would
- * also mark setup complete; so the draft — and nothing else — is removed
- * directly, and the removal is proved through the API the wizard reads.
+ * The wizard resumes from progress saved on the server, and that progress is the
+ * admin's own (#3522) and exists only while setup is in progress: the scenario puts
+ * the deployment back in progress ("setup on this deployment is still in progress")
+ * and signs in as an admin of its own ("I am logged in as a new admin") or clears
+ * the deployment admin's ("the admin has saved no setup wizard progress"). That
+ * the admin has nothing to resume is proved by what the wizard renders for them —
+ * its first step, nothing filled in — not by asking the API as a different user.
  */
-async function openFreshSetupWizard(page: Page, request: APIRequestContext) {
-  const state = await readSetupState()
-  delete state.draft
-  await writeSetupState(state)
-  const { apiGet } = await import('../../api-helpers')
-  const { status, data } = await apiGet<{ draft?: unknown }>(request, '/setup/state')
-  expect(status).toBe(200)
-  expect(data.draft, 'no wizard progress is left to resume').toBeUndefined()
+async function openSetupWizard(page: Page) {
+  await openSetupWizardAsSignedInAdmin(page)
+  await wizardAtStep(page, 1)
+}
 
+/** Open /setup and wait for the wizard to render the step the signed-in admin resumes at. */
+async function openSetupWizardAsSignedInAdmin(page: Page) {
   // Navigate away first to force SetupWizard remount and reset local step state.
   // TanStack Router won't remount the component on same-URL navigation, so if we're
   // already on /setup the wizard local state (step, data) would carry over.
   await navigateAfterLogin(page, '/')
   await navigateAfterLogin(page, '/setup')
-  // The wizard renders once it has read the (now empty) saved progress: step 1 of 6.
   await expect(page.getByTestId(TestIds.SETUP_WIZARD)).toBeVisible({ timeout: Timeouts.ELEMENT })
-  await expect(page.locator('[role="progressbar"][aria-valuenow="1"]')).toBeVisible({ timeout: Timeouts.ELEMENT })
+}
+
+/** The wizard's step, 1-based, as its progress bar states it. */
+function wizardAtStep(page: Page, step: number) {
+  return expect(page.locator(`[role="progressbar"][aria-valuenow="${step}"]`)).toBeVisible({ timeout: Timeouts.ELEMENT })
 }
 
 /**
@@ -92,12 +78,16 @@ async function openFreshSetupWizard(page: Page, request: APIRequestContext) {
  * up before any scenario runs (tests/global-setup.ts), so a scenario that
  * launches puts setup back in progress first — only the flag; channels and
  * everything else stay — and `After` puts the original state back, the name the
- * launch gave the hotline included.
+ * launch gave the hotline included. Setup being in progress is deployment-wide, so
+ * the scenarios that need it take turns (@mode:default on setup-wizard.feature).
  */
 Given('setup on this deployment is still in progress', async ({ adminWorld, backendRequest }) => {
-  const before = await readSetupState()
-  adminWorld.setupStateBefore = before
-  await writeSetupState({ ...before, setupCompleted: false })
+  const { TestDB } = await import('../../db-helpers')
+  const row = await TestDB.getRow('system_settings', SETTINGS_ROW_ID)
+  expect(row, 'system_settings singleton row is missing — is the suite pointed at the right database?').not.toBeNull()
+  adminWorld.setupCompletedBefore = row!.setup_completed as boolean
+  adminWorld.setupHotlineNameBefore = row!.hotline_name as string | null
+  await TestDB.updateColumn('system_settings', SETTINGS_ROW_ID, 'setup_completed', false)
   // Proved at the public surface, not assumed from the write.
   const res = await backendRequest.get('/api/config')
   expect(res.status()).toBe(200)
@@ -105,8 +95,17 @@ Given('setup on this deployment is still in progress', async ({ adminWorld, back
 })
 
 After(async ({ adminWorld }) => {
-  if (adminWorld.setupStateBefore === undefined) return
-  await writeSetupState(adminWorld.setupStateBefore)
+  if (adminWorld.setupCompletedBefore === undefined) return
+  const { TestDB } = await import('../../db-helpers')
+  await TestDB.updateColumn('system_settings', SETTINGS_ROW_ID, 'setup_completed', adminWorld.setupCompletedBefore)
+  await TestDB.updateColumn('system_settings', SETTINGS_ROW_ID, 'hotline_name', adminWorld.setupHotlineNameBefore ?? null)
+})
+
+/** Nobody has started the wizard: the first-run state a launch scenario takes turns in. */
+Given('the admin has saved no setup wizard progress', async () => {
+  const { TestDB } = await import('../../db-helpers')
+  const { ADMIN_SEED, seedHexToPubkey } = await import('../../api-helpers')
+  await TestDB.clearSetupProgress(seedHexToPubkey(ADMIN_SEED))
 })
 
 /**
@@ -114,8 +113,8 @@ After(async ({ adminWorld }) => {
  * Starts at step 0 (Identity), advances through prior steps automatically.
  * @param channel - channel to select on step 1 (default: 'Reports')
  */
-async function advanceWizardToStep(page: Page, request: APIRequestContext, targetStep: number, channel = 'Reports') {
-  await openFreshSetupWizard(page, request)
+async function advanceWizardToStep(page: Page, targetStep: number, channel = 'Reports') {
+  await openSetupWizard(page)
 
   // Step 0 – Identity: fill hotline name. The Organization field (StepIdentity.tsx) is
   // optional to fill but always rendered — the old isVisible/catch probe just raced the
@@ -423,8 +422,56 @@ Then('the hub should be removed', async ({ page, adminWorld }) => {
 
 // --- Setup wizard ---
 
-When('I navigate to the setup wizard', async ({ page, backendRequest }) => {
-  await openFreshSetupWizard(page, backendRequest)
+When('I navigate to the setup wizard', async ({ page }) => {
+  await openSetupWizard(page)
+})
+
+// Two admins, one deployment (#3522): each resumes at their own step.
+
+Given('two admins are setting up the same deployment', async ({ page, backendRequest, adminWorld }) => {
+  const { createUserViaApi } = await import('../../api-helpers')
+  const [first, second] = await Promise.all([
+    createUserViaApi(backendRequest, { roleIds: ['role-super-admin'] }),
+    createUserViaApi(backendRequest, { roleIds: ['role-super-admin'] }),
+  ])
+  adminWorld.setupAdminSeeds = { first: first.seedHex, second: second.seedHex }
+  await loginAsVolunteer(page, first.seedHex)
+})
+
+function setupAdminSeeds(adminWorld: { setupAdminSeeds?: { first: string; second: string } }) {
+  expect(adminWorld.setupAdminSeeds, 'no admins created — is "two admins are setting up the same deployment" above?').toBeDefined()
+  return adminWorld.setupAdminSeeds!
+}
+
+When('the first admin completes the identity step', async ({ page }) => {
+  await openSetupWizardAsSignedInAdmin(page)
+  await page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT).fill(`FirstAdmin ${Date.now()}`)
+  await page.getByTestId(TestIds.SETUP_NEXT_BTN).click()
+  // The step was saved: the wizard moved on only once the server took the answers.
+  await wizardAtStep(page, 2)
+})
+
+When('the second admin opens the setup wizard', async ({ page, adminWorld }) => {
+  await loginAsVolunteer(page, setupAdminSeeds(adminWorld).second)
+  await openSetupWizardAsSignedInAdmin(page)
+})
+
+When('the first admin opens the setup wizard again', async ({ page, adminWorld }) => {
+  await loginAsVolunteer(page, setupAdminSeeds(adminWorld).first)
+  await openSetupWizardAsSignedInAdmin(page)
+})
+
+Then('the wizard should be at its first step with nothing filled in', async ({ page }) => {
+  await wizardAtStep(page, 1)
+  await expect(page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT)).toHaveValue('')
+})
+
+Then('the wizard should resume at the channels step with the first admin\'s answers', async ({ page }) => {
+  await wizardAtStep(page, 2)
+  // The answers came back too, not only the position: going back shows the name they typed.
+  await page.getByTestId('setup-back-btn').click()
+  await wizardAtStep(page, 1)
+  await expect(page.getByTestId(TestIds.SETUP_HOTLINE_NAME_INPUT)).toHaveValue(/^FirstAdmin /)
 })
 
 Then('the hotline name input should be visible', async ({ page }) => {
@@ -442,8 +489,8 @@ When('I fill in the organization name', async ({ page }) => {
   await orgInput.fill('Test Organization')
 })
 
-Given('I am on the channels step', async ({ page, backendRequest }) => {
-  await advanceWizardToStep(page, backendRequest, 1)
+Given('I am on the channels step', async ({ page }) => {
+  await advanceWizardToStep(page, 1)
 })
 
 When('I select the {string} channel', async ({ page }, channel: string) => {
@@ -484,17 +531,17 @@ Then('the validation error should reappear', async ({ page }) => {
   await expect(page.getByText(/select at least/i).first()).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
 
-Given('I am on the providers step', async ({ page, backendRequest }) => {
-  await advanceWizardToStep(page, backendRequest, 2)
+Given('I am on the providers step', async ({ page }) => {
+  await advanceWizardToStep(page, 2)
 })
 
-Given('I selected only {string} on the channels step', async ({ page, backendRequest }, channel: string) => {
-  await advanceWizardToStep(page, backendRequest, 1)
+Given('I selected only {string} on the channels step', async ({ page }, channel: string) => {
+  await advanceWizardToStep(page, 1)
   await selectWizardChannel(page, channel)
 })
 
-Given('I selected {string} on the channels step', async ({ page, backendRequest }, channel: string) => {
-  await advanceWizardToStep(page, backendRequest, 1)
+Given('I selected {string} on the channels step', async ({ page }, channel: string) => {
+  await advanceWizardToStep(page, 1)
   await selectWizardChannel(page, channel)
 })
 
@@ -502,12 +549,12 @@ When('I advance to the providers step', async ({ page }) => {
   await page.getByTestId(TestIds.SETUP_NEXT_BTN).click()
 })
 
-Given('I selected {string} and advanced to settings step', async ({ page, backendRequest }, channel: string) => {
-  await advanceWizardToStep(page, backendRequest, 3, channel)
+Given('I selected {string} and advanced to settings step', async ({ page }, channel: string) => {
+  await advanceWizardToStep(page, 3, channel)
 })
 
-Given('I have launched the hotline from the setup wizard', async ({ page, backendRequest }) => {
-  await advanceWizardToStep(page, backendRequest, 4)
+Given('I have launched the hotline from the setup wizard', async ({ page }) => {
+  await advanceWizardToStep(page, 4)
   await page.getByTestId(TestIds.SETUP_COMPLETE_BTN).click()
   // Step 5, the invite step, renders only once `POST /api/setup/complete` succeeded.
   await expect(page.locator('[role="progressbar"][aria-valuenow="6"]')).toBeVisible({ timeout: Timeouts.API })
@@ -544,8 +591,8 @@ Then('the volunteer name should appear with an invite code', async ({ page }) =>
   await expect(page.getByText(/SetupVol/).first()).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
 
-Given('I have completed all wizard steps', async ({ page, backendRequest }) => {
-  await advanceWizardToStep(page, backendRequest, 4)
+Given('I have completed all wizard steps', async ({ page }) => {
+  await advanceWizardToStep(page, 4)
 })
 
 Then('I should see the configured hotline name', async ({ page }) => {
@@ -608,8 +655,8 @@ Then('the quick settings should be accepted', async ({ page }) => {
   await expect(page.getByTestId(TestIds.SETUP_NEXT_BTN)).toBeEnabled()
 })
 
-Given('I have advanced to the providers step', async ({ page, backendRequest }) => {
-  await advanceWizardToStep(page, backendRequest, 2)
+Given('I have advanced to the providers step', async ({ page }) => {
+  await advanceWizardToStep(page, 2)
 })
 
 Then('the previously selected channel should still be selected', async ({ page }) => {
@@ -624,8 +671,8 @@ Then('the previously entered hotline name should still be filled', async ({ page
   expect(value.length).toBeGreaterThan(0)
 })
 
-When('I complete the entire setup wizard', async ({ page, backendRequest }) => {
-  await advanceWizardToStep(page, backendRequest, 4)
+When('I complete the entire setup wizard', async ({ page }) => {
+  await advanceWizardToStep(page, 4)
   // Should now be on the summary, with its "Launch Hotline" button
   await expect(page.getByText(/review|summary|launch/i).first()).toBeVisible({ timeout: Timeouts.ELEMENT })
 })
@@ -690,8 +737,8 @@ Then('I should see the report content', async ({ page }) => {
 
 // --- Setup wizard ---
 
-When('I navigate to the setup wizard summary step', async ({ page, backendRequest }) => {
-  await advanceWizardToStep(page, backendRequest, 4)
+When('I navigate to the setup wizard summary step', async ({ page }) => {
+  await advanceWizardToStep(page, 4)
 })
 
 // 'I visit the login page' -> defined in common/navigation-steps.ts

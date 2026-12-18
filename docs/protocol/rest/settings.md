@@ -316,14 +316,6 @@ Response: {
 
 #### Setup State
 
-```
-GET /api/settings/setup
-Permission: settings:manage
-Response: SetupState
-
-PATCH /api/settings/setup
-Permission: settings:manage
-Body: partial SetupState
-Response: SetupState
-```
+There is no deployment-wide setup record under `/api/settings`: the setup wizard's progress is per admin, at
+`/api/setup/state` (see hubs-setup-and-audit.md §4.16, #3522).
 

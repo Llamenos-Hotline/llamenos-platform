@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 Soo celiyaa dhammaan permissions la heli karo organized by domain.
 
-### Setup state
-
-```
-GET /api/settings/setup
-```
-
-**Permission:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**Permission:** `settings:manage`
-
 ---
 
 ## Files
@@ -1364,19 +1350,19 @@ PUT /api/hubs/:hubId/key
 GET /api/setup/state
 ```
 
-**Auth:** Required
+**Permission:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**Permission:** `settings:manage`
+**Permission:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**Permission:** `settings:manage`
+**Permission:** `settings:manage-setup`
 
 **Body:**
 

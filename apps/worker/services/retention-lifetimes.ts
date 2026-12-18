@@ -174,6 +174,7 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   puk_envelopes: owned('user'),
   sigchain_links: owned('user'),
   user_security_prefs: owned('user'),
+  setup_progress: owned('user'),
   user_role_envelopes: owned('user'),
   platform_role_envelopes: owned('platform'),
   system_settings: owned('platform'),

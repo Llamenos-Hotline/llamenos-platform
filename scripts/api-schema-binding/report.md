@@ -7,9 +7,9 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 413 |
+| BOUND | 412 |
 | N/A | 229 |
-| UNRESOLVED | 158 |
+| UNRESOLVED | 159 |
 | NO_SERVER_ROUTE | 2 |
 
 Client functions analyzed: **401**
@@ -341,8 +341,8 @@ Server mount targets that could not be statically resolved: **0**
 | `updateHubRole` | src/client/lib/api/roles.ts:74 | PATCH | `/settings/roles/:param` | BOUND | BOUND |  |
 | `deleteHubRole` | src/client/lib/api/roles.ts:81 | DELETE | `/settings/roles/:param` | N/A | BOUND |  |
 | `getPermissionsCatalog` | src/client/lib/api/roles.ts:85 | GET | `/settings/permissions` | N/A | BOUND |  |
-| `getSetupState` | src/client/lib/api/setup.ts:9 | GET | `/setup/state` | N/A | BOUND |  |
-| `updateSetupState` | src/client/lib/api/setup.ts:13 | PATCH | `/setup/state` | BOUND | BOUND |  |
+| `getSetupState` | src/client/lib/api/setup.ts:8 | GET | `/setup/state` | N/A | BOUND |  |
+| `saveSetupDraft` | src/client/lib/api/setup.ts:13 | PUT | `/setup/state` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `completeSetup` | src/client/lib/api/setup.ts:27 | POST | `/setup/complete` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `testSignalBridge` | src/client/lib/api/setup.ts:38 | POST | `/setup/test/signal` | BOUND | BOUND |  |
 | `testWhatsAppConnection` | src/client/lib/api/setup.ts:45 | POST | `/setup/test/whatsapp` | BOUND | BOUND |  |
