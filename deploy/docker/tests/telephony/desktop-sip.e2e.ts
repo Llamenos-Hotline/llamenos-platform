@@ -19,7 +19,7 @@
  *   - both directions crossed the relay: the client's ICE pair is `relay`, and
  *     the PBX's own RTP trace shows packets received from, and sent to, the
  *     relay's allocation address;
- *   - the media was DTLS-SRTP: Asterisk's own SIP trace has the SAVPF profile
+ *   - the media was DTLS-SRTP: Asterisk's own SIP trace has the SAVP profile
  *     and a real fingerprint on both sides of the in-app leg;
  *   - the installed libmswebrtc loaded and MSWebRTCAEC appeared in the media
  *     graph, through an e2e-only logger that cannot emit SIP messages;
@@ -144,9 +144,9 @@ function inAppLegSdp(since: string, aor: string): { offer?: string; answer?: str
   }
 }
 
-/** DTLS-SRTP on both sides of a leg: the SAVP(F) profile, never plain RTP, and a real fingerprint. */
+/** DTLS-SRTP on both sides of a leg: the SAVP profile, never plain RTP, and a real fingerprint. */
 function expectDtlsSrtp(sdp: string, what: string): void {
-  expect(sdp, `${what}: the DTLS-SRTP profile`).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVPF? /m)
+  expect(sdp, `${what}: the DTLS-SRTP profile`).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVP /m)
   expect(sdp, `${what}: never plain RTP`).not.toMatch(/^m=audio \d+ RTP\/AVPF? /m)
   expect(sdp, `${what}: a real DTLS fingerprint`).toMatch(/^a=fingerprint:SHA-256 [0-9A-F]{2}:/im)
 }

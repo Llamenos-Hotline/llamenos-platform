@@ -92,6 +92,20 @@ describe('Asterisk: the configured cert and key reach the transports', () => {
     expect(entrypoint).toContain('transport-tls')
   })
 
+  it('has no WSS transport: nothing in the PBX\'s config binds 8089 or serves SIP over WebSocket (#3147)', () => {
+    // The webview WebRTC path was rejected (spec 2026-10-10 decision 4), so no
+    // client reaches the PBX over WSS. A transport nobody uses is a listener nobody
+    // watches, and a certificate and NAT fragment generated for it.
+    const http = read(path.join(DOCKER, 'asterisk-config/http.conf'))
+    const active = (text: string, comment: string) => text.split('\n').filter((l) => !l.trimStart().startsWith(comment)).join('\n')
+    expect(active(pjsip, ';')).not.toMatch(/protocol\s*=\s*wss?\b/i)
+    expect(active(pjsip, ';')).not.toContain('8089')
+    expect(active(pjsip, ';')).not.toContain('transport-wss')
+    expect(active(http, ';')).not.toMatch(/tlsenable|tlsbindaddr|8089/)
+    expect(entrypoint).not.toContain('transport-wss')
+    expect(entrypoint).not.toContain('8089')
+  })
+
   it('writes the fragment into a directory pjsip.conf includes', () => {
     const includes = [...pjsip.matchAll(/^#include\s+"([^"]+)"/gm)].map((m) => m[1])
     const fragDir = entrypoint.match(/pjsip_frag_dir=(\S+)/)

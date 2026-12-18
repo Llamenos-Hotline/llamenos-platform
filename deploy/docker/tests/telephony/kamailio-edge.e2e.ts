@@ -45,14 +45,30 @@
  *   8. a request inside a dialog the edge never recorded is refused 403 over TLS
  *      too — a client has no more say in where the edge sends SIP than a stranger.
  *
+ *   9. a client registers on verified TLS 5061 and nowhere else (#3147, V-A):
+ *      a REGISTER over plaintext UDP or TCP 5060 is refused 403 from a stranger
+ *      and from the carrier's address — the source the edge used to stamp and
+ *      relay to the registrar — while the same listener still answers the
+ *      carrier;
+ *  10. the PBX holds a registration in memory only: the contact is live while the
+ *      client is registered and is in none of the PBX's persistent store, and the
+ *      edge keeps no location table of its own;
+ *  11. the PBX only accepts DTLS-SRTP media from a volunteer endpoint: a plain
+ *      `RTP/AVP` offer and an SDES `RTP/SAVP` offer each get 488 and no media;
+ *      only DTLS-SRTP, `UDP/TLS/RTP/SAVP` with a fingerprint (the profile the
+ *      shipped Android and desktop clients offer), is answered, with no SDES key
+ *      in the answer. The endpoint sets no `use_avpf`, so a SAVPF offer is not
+ *      yet accepted: that flips in the change that lands the last client's AVPF.
+ *
  * Run with run-register-e2e.sh, which boots the stack and exports the
  * E2E_SIP_EDGE_* / E2E_ARI_REST_URL environment below.
  */
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { probeOptions, registerOverTls } from './sip-register'
+import { plainRegisterFromContainer, probeOptions, probePlainRegister, registerOverTcp, registerOverTls } from './sip-register'
 import { SipUa } from './sip-ua'
+import { REGISTRATION_MAX_EXPIRY_SECONDS, VOLUNTEER_MEDIA_POLICY } from '../../../../apps/worker/telephony/registrar'
 
 const SIP_EDGE_HOST = process.env.E2E_SIP_EDGE_HOST ?? '127.0.0.1'
 const SIP_EDGE_PORT = Number(process.env.E2E_SIP_EDGE_PORT ?? 5060)
@@ -63,6 +79,9 @@ const ARI_USERNAME = process.env.ARI_USERNAME ?? 'llamenos'
 const ARI_PASSWORD = process.env.ARI_PASSWORD ?? ''
 const REGISTRAR_DOMAIN = process.env.E2E_REGISTRAR_DOMAIN ?? '127.0.0.1'
 const PBX_CONTAINER = process.env.E2E_ASTERISK_CONTAINER ?? 'll-telephony-register-e2e-asterisk-1'
+const CARRIER_CONTAINER = process.env.E2E_CARRIER_CONTAINER ?? 'll-telephony-register-e2e-sip-carrier-1'
+/** The edge's name on the network the PBX and the carrier share — what they dial for 5060 */
+const EDGE_ON_PBX_NETWORK = 'kamailio'
 
 function kamailioInspect(format: string): string {
   return execFileSync('docker', ['inspect', '-f', format, KAMAILIO_CONTAINER], { encoding: 'utf8' }).trim()
@@ -130,7 +149,7 @@ async function provisionClient(id: string, secret: string, endpointExtra: Record
     ['auth', { auth_type: 'userpass', username: id, password: secret }],
     // support_path + rewrite_contact=no: the contact stays the client's own and
     // the Path the edge left on the REGISTER is how the PBX reaches it (#3013).
-    ['aor', { max_contacts: '1', remove_existing: 'yes', support_path: 'yes' }],
+    ['aor', { max_contacts: '1', remove_existing: 'yes', support_path: 'yes', maximum_expiration: String(REGISTRATION_MAX_EXPIRY_SECONDS) }],
     ['endpoint', {
       context: 'volunteers-sframe',
       aors: id,
@@ -418,6 +437,226 @@ test('a Path a client writes itself is stripped, so a call carries only the edge
     expect(invite?.raw ?? '').not.toContain('203.0.113.9')
   } finally {
     ua?.close()
+    await deprovisionClient(id)
+  }
+})
+
+
+test('a REGISTER over plaintext UDP or TCP 5060 is refused 403, from a stranger and from the carrier\'s address', async () => {
+  for (const transport of ['udp', 'tcp'] as const) {
+    // A stranger: this host is neither the PBX nor a carrier.
+    const stranger = await probePlainRegister({ host: SIP_EDGE_HOST, port: SIP_EDGE_PORT, transport, domain: REGISTRAR_DOMAIN })
+    expect(stranger.status, `a stranger's REGISTER over ${transport} 5060: ${stranger.reason}`).toBe(403)
+
+    // The carrier's address: the one source besides the PBX the edge believes.
+    // Before V-A it stamped the carrier's REGISTER and relayed it to the
+    // registrar, which challenged it (401): a client behind a carrier address
+    // could register where it must not. (The PBX's own source, UDP/TCP 5060 from
+    // its fixed port, cannot be impersonated from a second process; route
+    // [PLAINREGISTER] runs before the source is judged at all, which
+    // sip-carrier-auth.test.ts pins for both deployment shapes.)
+    const result = await plainRegisterFromContainer({ container: CARRIER_CONTAINER, host: EDGE_ON_PBX_NETWORK, port: 5060, transport, domain: REGISTRAR_DOMAIN })
+    expect(result.status, `a REGISTER over ${transport} 5060 from the carrier: ${result.reason}`).toBe(403)
+  }
+})
+
+test('the plaintext listener still serves the carrier', async () => {
+  // The control for the test above: refusing REGISTER is not refusing the
+  // listener. A keep-alive from the carrier's address is answered by the edge
+  // itself (route[REQINIT]); the carrier's and the PBX's calls are the subject
+  // of asterisk-call.e2e.ts, which run-call-e2e.sh runs.
+  for (const transport of ['udp', 'tcp'] as const) {
+    const result = await plainRegisterFromContainer({
+      method: 'OPTIONS',
+      container: CARRIER_CONTAINER,
+      host: EDGE_ON_PBX_NETWORK,
+      port: 5060,
+      transport,
+      domain: REGISTRAR_DOMAIN,
+    })
+    expect(result.status, `OPTIONS over ${transport} 5060 from the carrier: ${result.reason}`).toBe(200)
+  }
+})
+
+test('a registration with the right secret over plaintext TCP never reaches the registrar', async () => {
+  const id = `edge_plain_${randomBytes(6).toString('hex')}`
+  const secret = randomBytes(24).toString('hex')
+  try {
+    await provisionClient(id, secret)
+    // Over TLS this exact credential registers (the tests above). Over the
+    // plaintext listener the edge answers 403 before the digest is ever asked
+    // for — a 401 here would be the registrar challenging a client on a channel
+    // that carries its source address and credential response in the clear.
+    const refused = await registerOverTcp({ host: SIP_EDGE_HOST, port: SIP_EDGE_PORT, domain: REGISTRAR_DOMAIN, username: id, password: secret })
+    expect(refused.status, `plaintext REGISTER with a valid credential: ${refused.reason}`).toBe(403)
+    expect(pbxCli('pjsip list contacts')).not.toContain(id)
+  } finally {
+    await deprovisionClient(id)
+  }
+})
+
+test('a registration is held in memory only: live at the PBX, in none of its persistent store, and not at the edge', async () => {
+  const id = `edge_volatile_${randomBytes(6).toString('hex')}`
+  const secret = randomBytes(24).toString('hex')
+  let ua: SipUa | undefined
+  try {
+    await provisionClient(id, secret)
+    ua = await SipUa.connect({
+      host: SIP_EDGE_HOST,
+      port: SIP_EDGE_TLS_PORT,
+      domain: REGISTRAR_DOMAIN,
+      username: id,
+      password: secret,
+      caPem: sipEdgeTrustAnchor(),
+    })
+    expect(await ua.register(), 'REGISTER through the edge').toBe(200)
+
+    // The PBX is the registrar and holds the contact — live, and only there.
+    expect(pbxCli('pjsip list contacts'), 'the PBX holds the registration').toContain(id)
+
+    // astdb is the persistent store (sorcery.conf): the endpoint, aor and auth
+    // objects are in it, the contact must not be. The Path the edge left on the
+    // REGISTER (`received=` names the client's address) is the part of a
+    // contact that would put a volunteer's address on disk, so it is what is
+    // looked for — in the live database and in every file of the astdb volume.
+    const persisted = execFileSync(
+      'docker',
+      ['exec', PBX_CONTAINER, 'sh', '-c', 'cat /var/lib/asterisk/astdb/* 2>/dev/null | grep -ac "received=" || true'],
+      { encoding: 'utf8' },
+    ).trim()
+    expect(persisted, 'a contact (its Path/received) reached the PBX\'s persistent astdb files').toBe('0')
+    expect(pbxCli('database show'), 'a contact is in the live astdb').not.toContain('received=')
+    // …and the object the registration is attached to IS persisted: that is
+    // what lets a client re-register after a restart with no re-provisioning.
+    expect((await ariConfigObject('GET', 'endpoint', id)).status, 'the endpoint is persisted').toBe(200)
+
+    // The edge has no location table to leak: it relays and keeps nothing. Its
+    // management socket knows no usrloc commands because the module is not loaded.
+    let ulDump = ''
+    try {
+      ulDump = execFileSync('docker', ['exec', KAMAILIO_CONTAINER, 'kamcmd', 'ul.dump'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (error) {
+      ulDump = String((error as { stderr?: unknown }).stderr ?? error)
+    }
+    expect(ulDump, 'the edge must not have a location table').toMatch(/not found|unknown|error/i)
+  } finally {
+    ua?.close()
+    await deprovisionClient(id)
+  }
+})
+
+/**
+ * The media policy of the endpoint the registrar provisions a volunteer
+ * (`VOLUNTEER_MEDIA_POLICY` in apps/worker/telephony/registrar.ts, imported — not
+ * copied, so it cannot drift): DTLS-SRTP over `UDP/TLS/RTP/SAVP`, no other media
+ * protection. The few fields the test endpoint adds are the ones the registrar
+ * also sets on the endpoint that answers a client.
+ */
+const VOLUNTEER_ENDPOINT_MEDIA: Record<string, string> = {
+  ...VOLUNTEER_MEDIA_POLICY,
+  dtls_setup: 'passive',
+  ice_support: 'yes',
+  // E2E_MUTATE_MEDIA_ENCRYPTION=no (or sdes) provisions the endpoint WITHOUT the policy, to
+  // show the refusal tests below can fail: `no` makes the PBX answer the plain RTP/AVP
+  // offer, `sdes` the SDES RTP/SAVP one. E2E_MUTATE_AVPF=yes adds `use_avpf`, the
+  // defect the DTLS-SRTP/SAVP test exists for: the PBX then refuses the SAVP offer every
+  // shipped client makes (and answers SAVPF).
+  ...(process.env.E2E_MUTATE_MEDIA_ENCRYPTION ? { media_encryption: process.env.E2E_MUTATE_MEDIA_ENCRYPTION } : {}),
+}
+if (process.env.E2E_MUTATE_AVPF === 'yes') VOLUNTEER_ENDPOINT_MEDIA.use_avpf = 'yes'
+
+const OFFER_FINGERPRINT = 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89'
+
+function offer(media: string[]): string {
+  return ['v=0', 'o=- 1 1 IN IP4 127.0.0.1', 's=-', 'c=IN IP4 127.0.0.1', 't=0 0', ...media, ''].join('\r\n')
+}
+
+const placeCall = async (sdp: string) => {
+  const id = `edge_media_${randomBytes(6).toString('hex')}`
+  const secret = randomBytes(24).toString('hex')
+  await provisionClient(id, secret, VOLUNTEER_ENDPOINT_MEDIA)
+  const ua = await SipUa.connect({
+    host: SIP_EDGE_HOST,
+    port: SIP_EDGE_TLS_PORT,
+    domain: REGISTRAR_DOMAIN,
+    username: id,
+    password: secret,
+    caPem: sipEdgeTrustAnchor(),
+  })
+  return { id, ua, outcome: await ua.invite('e2eecho', sdp) }
+}
+
+test('a plain RTP/AVP offer is refused 488 and no media flows', async () => {
+  const { id, ua, outcome } = await placeCall(offer(['m=audio 40000 RTP/AVP 0', 'a=rtpmap:0 PCMU/8000', 'a=sendrecv']))
+  try {
+    expect(outcome.status, 'plain RTP is not acceptable media for a volunteer').toBe(488)
+    expect(outcome.answerSdp, 'a refusal carries no media description').toBe('')
+    expect(pbxCli('core show channels concise'), 'no channel was created').not.toContain(`PJSIP/${id}`)
+  } finally {
+    ua.close()
+    await deprovisionClient(id)
+  }
+})
+
+test('an SDES RTP/SAVP offer is refused 488 and no media flows', async () => {
+  const key = `inline:${randomBytes(30).toString('base64')}`
+  const { id, ua, outcome } = await placeCall(
+    offer(['m=audio 40000 RTP/SAVP 0', 'a=rtpmap:0 PCMU/8000', `a=crypto:1 AES_CM_128_HMAC_SHA1_80 ${key}`, 'a=sendrecv']),
+  )
+  try {
+    expect(outcome.status, 'SDES-SRTP puts the media key in the signalling, so it is not acceptable').toBe(488)
+    expect(outcome.answerSdp).toBe('')
+    expect(pbxCli('core show channels concise')).not.toContain(`PJSIP/${id}`)
+  } finally {
+    ua.close()
+    await deprovisionClient(id)
+  }
+})
+
+const dtlsOffer = (profile: string) =>
+  offer([
+    `m=audio 40000 ${profile} 0`,
+    'a=rtpmap:0 PCMU/8000',
+    `a=fingerprint:sha-256 ${OFFER_FINGERPRINT}`,
+    'a=setup:active',
+    'a=mid:0',
+    'a=rtcp-mux',
+    'a=sendrecv',
+  ])
+
+test('the provisioned media policy keeps DTLS-SRTP mandatory and sets no use_avpf', () => {
+  // The same object the registrar provisions both endpoints from: a SAVPF-only
+  // endpoint (use_avpf) refuses the SAVP offer every shipped client makes (#3147).
+  expect(VOLUNTEER_MEDIA_POLICY.media_encryption).toBe('dtls')
+  expect(VOLUNTEER_MEDIA_POLICY.dtls_verify).toBe('fingerprint')
+  expect(VOLUNTEER_MEDIA_POLICY).not.toHaveProperty('use_avpf')
+})
+
+test('a DTLS-SRTP offer in the AVPF profile (UDP/TLS/RTP/SAVPF) is not accepted until every client offers it', async () => {
+  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVPF'))
+  try {
+    expect(outcome.status, 'the endpoint accepts UDP/TLS/RTP/SAVP only, with use_avpf unset').toBe(488)
+    expect(outcome.answerSdp).toBe('')
+    expect(pbxCli('core show channels concise')).not.toContain(`PJSIP/${id}`)
+  } finally {
+    ua.close()
+    await deprovisionClient(id)
+  }
+})
+
+test('only DTLS-SRTP (UDP/TLS/RTP/SAVP with a fingerprint) is answered, and the answer carries no SDES key', async () => {
+  // RFC 5764 §4.1.2: the profile liblinphone offers on Android and desktop when
+  // DTLS is mandatory and no AVPF mode is set, i.e. what is shipped today.
+  const { id, ua, outcome } = await placeCall(dtlsOffer('UDP/TLS/RTP/SAVP'))
+  try {
+    expect(outcome.status, 'the DTLS-SRTP/SAVP offer current clients make is the one the PBX takes').toBe(200)
+    expect(outcome.answerSdp).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVP /m)
+    expect(outcome.answerSdp, 'the answer names the PBX\'s DTLS certificate').toMatch(/a=fingerprint:sha-256 [0-9A-F:]{95}/i)
+    expect(outcome.answerSdp, 'no media key travels in the signalling').not.toContain('a=crypto')
+    expect(pbxCli('core show channels concise')).toContain(`PJSIP/${id}`)
+    expect(await outcome.hangUp?.(), 'the BYE through the edge').toBe(200)
+  } finally {
+    ua.close()
     await deprovisionClient(id)
   }
 })

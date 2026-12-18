@@ -5,10 +5,34 @@ services:
     # NOTE: "kamailio/kamailio" does not exist on Docker Hub and ":5.7" was
     # never a published tag anywhere (see #722). The default
     # (defaults/main.yml) is the official ghcr.io/kamailio/kamailio
-    # 5.7.1-bookworm image, pinned by digest like every image on this path
-    # (#2149). Keep that digest in step with deploy/docker/docker-compose.yml.
+    # 5.8.8-bookworm image (not 5.7.x: its tls module corrupts shared memory under
+    # concurrent TLS handshakes on OpenSSL 3, see deploy/docker/docker-compose.yml),
+    # pinned by digest like every image on this path (#2149). Keep that digest in
+    # step with deploy/docker/docker-compose.yml.
     image: {{ kamailio_image }}
     restart: unless-stopped
+    # The image's own command, with its output filtered (#1173). Kamailio writes
+    # the address of whoever it is talking to from its core and its tls module
+    # (`tcp_do_connect(): <client>:<port>: could not find ...`, `tls_h_read_f():
+    # src addr: <client>:<port>`) at WARNING and ERROR, where it cannot be turned
+    # off without turning off the errors an operator needs, and a log of who was
+    # reachable from where is what the adversaries here seize. So every IPv4
+    # address (0.0.0.0, the wildcard it binds, excepted) and every IPv6 address
+    # (the `[::]` wildcard has none in it and is kept) is replaced with <addr>.
+    # Through a FIFO rather than a pipe so Kamailio stays this process (`exec`),
+    # PID 1, and takes the container's signals itself; the filter ends when the
+    # daemon does. Same expression as deploy/docker/kamailio/kamailio-entrypoint.sh
+    # (sip-edge-state.test.ts compares them). `$$` is compose's escape for `$`.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        [ -p /tmp/kamailio-log.fifo ] || mkfifo /tmp/kamailio-log.fifo
+        sed -u -E -e 's/\b0\.0\.0\.0\b/@wildcard@/g' \
+          -e 's/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/<addr>/g' \
+          -e 's/@wildcard@/0.0.0.0/g' \
+          -e 's/([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]+|(([0-9A-Fa-f]{1,4}:){1,7}|:)(:[0-9A-Fa-f]{1,4}){1,7}[0-9A-Fa-f]*|([0-9A-Fa-f]{1,4}:){1,7}:/<addr>/g' </tmp/kamailio-log.fifo &
+        exec kamailio -DD -E -m "$${SHM_MEMORY:-64}" -M "$${PKG_MEMORY:-8}" >/tmp/kamailio-log.fifo 2>&1
     ports:
       - "5060:5060/udp"
       - "5060:5060/tcp"

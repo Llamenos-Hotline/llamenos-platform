@@ -95,7 +95,7 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: the carrier is authe
         + 'if ($sht(carriers=>list) != $null && is_in_subnet($si, "$(sht(carriers=>list){s.select,1,|})")) { '
         + `if (!has_totag()) { ${STAMP}; } return; } `
         + 'if (has_totag()) { return; } '
-        + 'xlog("L_WARN", "refused $rm from $si:$sp: not the PBX and not a carrier\\n"); '
+        + 'xlog("L_WARN", "refused $rm: not the PBX and not a carrier\\n"); '
         + 'sl_send_reply("403", "Forbidden"); exit;',
     )
   })
@@ -216,7 +216,7 @@ describe.each(Object.entries(CONFIGS))('%s Kamailio config: a request inside a d
 
   it('refuses a request it has no dialog for, unless the PBX sent it, before it routes anything', () => {
     expect(body()).toContain(
-      'if (has_totag()) { if (!ds_is_from_list("1") && !is_known_dlg()) { xlog("L_WARN", "refused in-dialog $rm from $si:$sp: no dialog this edge recorded\\n"); if (!is_method("ACK")) { sl_send_reply("403", "Forbidden"); } exit; } if (loose_route()) {',
+      'if (has_totag()) { if (!ds_is_from_list("1") && !is_known_dlg()) { xlog("L_WARN", "refused in-dialog $rm: no dialog this edge recorded\\n"); if (!is_method("ACK")) { sl_send_reply("403", "Forbidden"); } exit; } if (loose_route()) {',
     )
   })
 
@@ -409,7 +409,7 @@ describe('Asterisk\'s SIP listeners are reachable from the edge alone', () => {
     expect(publishedContainerPorts(prod?.block ?? '')).toContainEqual([10000, 10199])
   })
 
-  it.each(withAsterisk.map((x) => [x.file, x.block] as const))('%s publishes none of 5060, 5061, 8089', (_file, block) => {
+  it.each(withAsterisk.map((x) => [x.file, x.block] as const))('%s publishes none of 5060, 5061', (_file, block) => {
     for (const [low, high] of publishedContainerPorts(block)) {
       for (const sip of SIP_PORTS) {
         expect(sip >= low && sip <= high, `a published container port range ${low}-${high} covers SIP port ${sip}`).toBe(false)
@@ -417,6 +417,28 @@ describe('Asterisk\'s SIP listeners are reachable from the edge alone', () => {
     }
     // Host networking publishes everything.
     expect(block).not.toMatch(/^\s*network_mode:\s*["']?host/m)
+  })
+})
+
+describe.each(Object.entries(CONFIGS))('%s Kamailio config: a client registers on verified TLS and nowhere else (#3147)', (_name, cfg) => {
+  it('refuses a REGISTER that did not arrive on TLS with 403, from any source, before it is stamped or relayed', () => {
+    expect(normalise(routeBody(cfg, 'route[PLAINREGISTER]'))).toBe(
+      'if (is_method("REGISTER") && $pr != "tls") { xlog("L_WARN", "refused a plaintext REGISTER: clients register on TLS only\\n"); sl_send_reply("403", "Forbidden"); exit; }',
+    )
+  })
+
+  it('judges it right after the sanity check and before the carrier gate', () => {
+    const reqinit = routeBody(cfg, 'route[REQINIT]')
+    const refusal = reqinit.indexOf('route(PLAINREGISTER);')
+    expect(refusal, 'REQINIT calls route(PLAINREGISTER)').toBeGreaterThanOrEqual(0)
+    expect(refusal).toBeGreaterThan(reqinit.indexOf('sanity_check('))
+    expect(refusal).toBeLessThan(reqinit.indexOf('route(CARRIER);'))
+  })
+})
+
+describe('the docker config and the Ansible template refuse a plaintext REGISTER the same way', () => {
+  it('route[PLAINREGISTER] is the same policy in both', () => {
+    expect(normalise(routeBody(CONFIGS.docker, 'route[PLAINREGISTER]'))).toBe(normalise(routeBody(CONFIGS.ansible, 'route[PLAINREGISTER]')))
   })
 })
 

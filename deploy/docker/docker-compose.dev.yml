@@ -354,7 +354,7 @@ services:
   # is in the self-hosted deployment. Asterisk has no published SIP ports, so
   # clients and call measurements cannot accidentally bypass this listener.
   kamailio:
-    image: ghcr.io/kamailio/kamailio:5.7.1-bookworm@sha256:a5c0564fe4bf12315ec3aed97303bc63207c0cec0c5b1150ea6500f4747163e9 # pinned 2026-09-19
+    image: ghcr.io/kamailio/kamailio:5.8.8-bookworm@sha256:c34cad7d31b72a715d5cc37c7fd63fde5b555a41bcae4a362b2ce6d902c0395b # pinned 2026-12-17
     profiles: ["telephony"]
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/usr/local/share/llamenos/kamailio-entrypoint.sh"]

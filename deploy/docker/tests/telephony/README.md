@@ -123,7 +123,10 @@ played through µ-law and rejects one that was not.
 ## The per-volunteer SIP registrar
 
 `run-register-e2e.sh` proves the safe half of #1435 against the same stack
-(own compose project `ll-telephony-register-e2e`). It runs two specs.
+(own compose project `ll-telephony-register-e2e`). It runs four specs: the edge
+(`kamailio-edge.e2e.ts`), the registrar (`asterisk-register.e2e.ts`), the logs
+(`kamailio-logs.e2e.ts`) and the restart measurement
+(`kamailio-restart.e2e.ts`, last, because it restarts the PBX).
 
 `kamailio-edge.e2e.ts` (#1688) asserts the SIP edge is **actually up** —
 measured at the socket, never in file text: the Kamailio container is running
@@ -156,6 +159,66 @@ dialog that does not exist, to an address of its choosing, and expects `403`. Th
 test client (`sip-ua.ts`)
 answers with every `Via` it was sent, as a real client must: a response naming
 only the PBX's is dropped by the edge.
+
+### The edge's policy: TLS-only registration, volatile state, DTLS-SRTP-only media (#3147)
+
+`kamailio-edge.e2e.ts` also measures what the voice edge refuses and what it
+keeps — each case was written to fail against the previous config first:
+
+* **A client registers on verified TLS 5061 and nowhere else.** A `REGISTER`
+  over plaintext UDP or TCP 5060 is `403` from every source the listener serves:
+  a stranger (this host), the simulated carrier's address and the PBX's own. Before
+  V-A the last two were stamped/relayed to the registrar, which challenged them. A
+  control proves the same listener still answers OPTIONS from the PBX and the
+  carrier, and `asterisk-call.e2e.ts` (`run-call-e2e.sh`) proves trunk ingress,
+  recorded-dialog routing, CANCEL and teardown. 5060 stays published because the
+  carrier dials it and the PBX dials the edge on it; nothing else uses it.
+* **Registration is volatile.** After a client registers, the PBX holds its
+  contact (`pjsip list contacts`), and the PBX's persistent store (astdb: the
+  endpoint, aor and auth objects, which are what let a client re-register with
+  no re-provisioning) holds no contact, nor the Path that carries the client's
+  address. The edge has no location table (`kamcmd ul.dump` is unknown).
+* **Media is DTLS-SRTP over `UDP/TLS/RTP/SAVP`, or nothing.** Through the edge,
+  against a volunteer endpoint provisioned with the registrar's own
+  `VOLUNTEER_MEDIA_POLICY` (imported from `registrar.ts`, not copied): an INVITE
+  offering plain `RTP/AVP` is `488` with no SDP and no channel; an SDES
+  `RTP/SAVP` offer (`a=crypto`) is `488` likewise; only a DTLS-SRTP offer in
+  `UDP/TLS/RTP/SAVP` with a fingerprint, the profile the shipped Android and
+  desktop clients offer, is answered `200`, with the PBX's own fingerprint, the
+  same profile and no `a=crypto`. The endpoint sets **no** `use_avpf`:
+  `use_avpf: yes` makes Asterisk accept only `UDP/TLS/RTP/SAVPF` and `488` the
+  SAVP offer, which would take every volunteer's calls down while no client
+  offers SAVPF. So a DTLS offer in `UDP/TLS/RTP/SAVPF` is `488` today, and a test
+  says so; the change that makes the last client offer SAVPF flips `use_avpf` and
+  both of those tests together. `E2E_MUTATE_AVPF=yes` provisions the endpoint with
+  `use_avpf: yes`, and the SAVP test fails. `E2E_MUTATE_MEDIA_ENCRYPTION=no|sdes`
+  provisions the test endpoint with a weaker policy, to show the refusals can fail
+  (`no`: the plain offer is answered; `sdes`: the SDES offer is). The target
+  extension is `e2eecho`, mounted by `docker-compose.edge-e2e.yml`.
+
+`kamailio-logs.e2e.ts` reads the edge's and coturn's logs after the traffic
+that used to write a source address (refusals, malformed input, failed and
+aborted TLS handshakes, registrations) and finds none: Kamailio's by the
+addresses clients and strangers are seen from (the networks' gateways and the
+carrier), coturn's — it is on the host network — by a UDP source port the spec
+owns. coturn runs here on its own loopback port (`E2E_TURN_PORT`).
+
+`kamailio-restart.e2e.ts` restarts the PBX under `E2E_RESTART_CLIENTS`
+(default 100) registered clients and measures the worst-case burst back: every
+contact is gone and every endpoint kept, then every client re-registers at once,
+retrying while the PBX is down. The `RESTART-BURST` JSON line it prints (and
+`E2E_MEASUREMENTS_FILE`, when set) is what the spec records.
+
+With `E2E_RESTART_WINDOW_SECONDS=600` (the registrar's cap; any other value fails
+the test) it also lives out the real registration window, which takes about 11
+minutes: the clients register asking for 3600 s, the PBX restarts, and each client
+refreshes once at a uniformly random point of the 600 s window after it (what a
+client's own timer does after a restart at an arbitrary moment), while the PBX's
+contact count is sampled every 30 s. Three control clients register after the
+restart asking for 3600 s and never refresh; they must be gone from the PBX within 90 s after
+the cap (Asterisk removes a contact in a sweep after its expiry, not at it), and the time each goes is recorded. It prints
+`RESTART-WINDOW` (and writes `$E2E_MEASUREMENTS_FILE.window.json`). Unset, the
+test is skipped.
 
 `asterisk-register.e2e.ts`: `/api/telephony/sip-token`
 issues a REAL per-volunteer identity — username `vol_<pubkey16>`, a derived
@@ -193,7 +256,7 @@ produced a client that believed it was configured correctly.
 | Defect | What was wrong | Evidence it is fixed |
 |---|---|---|
 | TLS trust | The client set no root CA, the edge certificate is self-signed → `tlsv1 alert unknown ca`. | A `200 OK` for a `REGISTER` through Kamailio's TLS listener, with `verifyServerCertificates`/`verifyServerCn` still on; Asterisk receives the forwarded request over its internal UDP transport. |
-| SRTP vs DTLS | The client mandated `SRTP`; the endpoint is provisioned `media_encryption: dtls`. Nothing could negotiate. | Asterisk's SDP answer (`UDP/TLS/RTP/SAVPF`, `a=fingerprint`) and `StreamsRunning` with `currentParams.mediaEncryption == DTLS`. |
+| SRTP vs DTLS | The client mandated `SRTP`; the endpoint is provisioned `media_encryption: dtls`. Nothing could negotiate. | Asterisk's SDP answer (`UDP/TLS/RTP/SAVP`, `a=fingerprint`) and `StreamsRunning` with `currentParams.mediaEncryption == DTLS`. |
 | ICE dropped | `iceServers` was deserialised and discarded — no STUN, no TURN, no `natPolicy`. | `a=candidate` lines of types beyond `host` in the offer Asterisk logs. |
 
 It also grants the app the runtime `RECORD_AUDIO` permission it now asks a

@@ -206,6 +206,16 @@ modparam("nathelper", "natping_interval", 0)
 {% if kamailio_tls_enabled | default(true) | bool %}
 # TLS
 modparam("tls", "config", "/etc/kamailio/tls.cfg")
+# OpenSSL 3 keeps per-thread state (its error stack, its random generators) that
+# the workers of a forked process must not share, and Kamailio keeps OpenSSL's
+# memory in shared memory. Left at the default (0) every worker reuses the state
+# the main process made, so concurrent TLS handshakes (every client re-registering
+# after a PBX restart) free the same block twice —
+# `qm_free(): BUG: freeing already freed pointer … tls_init.c: ser_free` — a worker
+# dies on signal 6 or 11, Kamailio stops the rest, and the container stays up
+# serving nothing. 2 clears that state in each worker after fork (the tls module's
+# OpenSSL3-README). kamailio-restart.e2e.ts is the test that crashed without it.
+tls_threads_mode = 2
 # No `force_run_as_root` here: the tls module has no such parameter —
 # "parameter <force_run_as_root> of type <2:int> not found in module <tls>",
 # then "Can't set module parameter" and the daemon refuses to start. It is not
@@ -277,7 +287,7 @@ request_route {
     if (ds_is_from_list("1")) {
         loose_route();
         if ($du == $null) {
-            xlog("L_WARN", "PBX request with no route to a client: $rm $ru\n");
+            xlog("L_WARN", "PBX request with no route to a client: $rm\n");
             sl_send_reply("404", "Not Found");
             exit;
         }
@@ -317,11 +327,11 @@ route[REQINIT] {
     # "Can't get from cache". Both occurrences below were wrong.
     if(src_ip!=myself) {
         if($sht(ipban=>$si)!=$null) {
-            xlog("L_ALERT","Banning IP $si\n");
+            xlog("L_ALERT","dropping a source on the pike ban list\n");
             exit;
         }
         if (!pike_check_req()) {
-            xlog("L_ALERT","ALERT: pike blocking $rm from $fu (IP:$si:$sp)\n");
+            xlog("L_ALERT","ALERT: pike banned a source for flooding ($rm)\n");
             $sht(ipban=>$si) = 1;
             exit;
         }
@@ -330,9 +340,14 @@ route[REQINIT] {
 
     # Sanity checks
     if (!sanity_check("17895", "7")) {
-        xlog("Malformed SIP message from $si:$sp\n");
+        xlog("L_WARN", "malformed SIP message dropped\n");
         exit;
     }
+
+    # A client registers on TLS 5061 and nowhere else — judged before the
+    # carrier gate, so even a request from the PBX's or a carrier's address is
+    # never relayed (or stamped) as a REGISTER.
+    route(PLAINREGISTER);
 
     # Who may speak to the PBX through the carrier-facing listeners — before
     # anything is answered or relayed.
@@ -374,7 +389,7 @@ route[REQINIT] {
     # It is relayed once, straight to its request-URI.
     if (has_totag()) {
         if (!ds_is_from_list("1") && !is_known_dlg()) {
-            xlog("L_WARN", "refused in-dialog $rm from $si:$sp: no dialog this edge recorded\n");
+            xlog("L_WARN", "refused in-dialog $rm: no dialog this edge recorded\n");
             # An ACK is never answered (RFC 3261 §17.1.1.3).
             if (!is_method("ACK")) {
                 sl_send_reply("403", "Forbidden");
@@ -410,6 +425,24 @@ route[REQINIT] {
             route(REGISTERPATH);
             route(DISPATCH);
         }
+    }
+}
+
+# A client REGISTER is accepted on verified TLS 5061 only. UDP/TCP 5060 is for the
+# PBX and the carrier: neither registers here (the PBX's own outbound registration
+# to a registration trunk goes from the PBX straight to the carrier, never through
+# this proxy; a carrier that registers WITH us does not exist — an IP trunk is
+# identified by source, a registration trunk is Asterisk registering outwards).
+# Anything that REGISTERs in plaintext is therefore refused here, with 403, from
+# any source — a stranger, a carrier address, the PBX — and is never relayed, so
+# a digest challenge is never issued over a channel that would carry the client's
+# source address and credential response in the clear. The refusal logs nothing
+# about the sender: not its address, not its port (#1173).
+route[PLAINREGISTER] {
+    if (is_method("REGISTER") && $pr != "tls") {
+        xlog("L_WARN", "refused a plaintext REGISTER: clients register on TLS only\n");
+        sl_send_reply("403", "Forbidden");
+        exit;
     }
 }
 
@@ -457,7 +490,7 @@ route[CARRIER] {
     if (has_totag()) {
         return;
     }
-    xlog("L_WARN", "refused $rm from $si:$sp: not the PBX and not a carrier\n");
+    xlog("L_WARN", "refused $rm: not the PBX and not a carrier\n");
     sl_send_reply("403", "Forbidden");
     exit;
 }
@@ -514,7 +547,7 @@ route[CARRIERPULL] {
 # and SIP on this one is dropped in route[REQINIT].
 event_route[xhttp:request] {
     if ($Rp != 5070) {
-        xlog("L_WARN", "dropped an HTTP request on a SIP listener from $si\n");
+        xlog("L_WARN", "dropped an HTTP request on a SIP listener\n");
         exit;
     }
     # This proxy never compares the token. Kamailio can only compare strings with
@@ -573,7 +606,7 @@ route[DISPATCH] {
         exit;
     }
 
-    xlog("L_INFO", "DISPATCH: $rm $ru -> $du (src: $si:$sp)\n");
+    xlog("L_INFO", "DISPATCH: $rm to a PBX backend\n");
 
     # Record-Route was added in request_route, before the dispatch: doing it
     # again here would stack a second pair of Record-Route headers on the call.
@@ -645,5 +678,5 @@ failure_route[MANAGE_FAILURE] {
 
 # Branch route
 branch_route[MANAGE_BRANCH] {
-    xlog("L_INFO", "BRANCH: $ru to $rd:$rp\n");
+    xlog("L_INFO", "BRANCH: relaying $rm\n");
 }

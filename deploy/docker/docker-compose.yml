@@ -551,11 +551,13 @@ services:
     # NOTE: "kamailio/kamailio" does not exist on Docker Hub (only
     # kamailio-ci/kamailio-store, neither suitable for production) and ":5.7"
     # was never a published tag anywhere (see #722). The project's official
-    # runtime images live at ghcr.io/kamailio/kamailio; pinned to 5.7.1-bookworm,
-    # the earliest published patch in the 5.7.x line. scripts/update-image-digests.sh
-    # is owned by a different lane and still lists the old ref; needs a
-    # follow-up from that lane so refreshes don't revert this pin.
-    image: ghcr.io/kamailio/kamailio:5.7.1-bookworm@sha256:a5c0564fe4bf12315ec3aed97303bc63207c0cec0c5b1150ea6500f4747163e9  # pinned 2026-09-19
+    # runtime images live at ghcr.io/kamailio/kamailio; pinned to 5.8.8-bookworm,
+    # the newest 5.8.x. NOT 5.7.x: its tls module shares OpenSSL 3's thread-local
+    # state between workers, so concurrent TLS handshakes (every client
+    # re-registering after a PBX restart) double-free in shared memory and kill a
+    # worker, after which Kamailio stops serving but the container stays up
+    # (#3147, kamailio-restart.e2e.ts). scripts/update-image-digests.sh tracks this pin.
+    image: ghcr.io/kamailio/kamailio:5.8.8-bookworm@sha256:c34cad7d31b72a715d5cc37c7fd63fde5b555a41bcae4a362b2ce6d902c0395b  # pinned 2026-12-17
     profiles: ["telephony"]
     restart: unless-stopped
     # Generates the self-signed certificate the TLS listener binds when the

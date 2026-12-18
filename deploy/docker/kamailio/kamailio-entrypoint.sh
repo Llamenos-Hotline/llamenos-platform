@@ -135,5 +135,40 @@ case "${SIP_EDGE_APP_URL:-}" in
 esac
 case "$SIP_EDGE_APP_URL" in */|*' '*|*'"'*) echo "llamenos-sip-edge: SIP_EDGE_APP_URL must be a URL with no trailing slash, spaces or quotes" >&2; exit 1 ;; esac
 
-# The image's own command (compose clears CMD when it overrides the entrypoint).
-exec kamailio -DD -E -m "${SHM_MEMORY:-64}" -M "${PKG_MEMORY:-8}" -f /etc/kamailio/kamailio.cfg
+# The image's own command (compose clears CMD when it overrides the entrypoint),
+# its output filtered as below.
+# ── Log hygiene (#1173) ─────────────────────────────────────────────────────
+#
+# A log line that says where a client connected from is a record of who was
+# reachable, from where, and when — what the adversaries here seize or subpoena.
+# kamailio.cfg writes none (no log statement prints a source address), but the
+# daemon itself does, at WARNING and ERROR where it cannot be turned off without
+# turning off the errors an operator needs:
+#
+#   WARNING: <core> tcp_do_connect(): <client address>:<port>: could not find ...
+#   ERROR:   tls tls_h_read_f(): src addr: <client address>:<port>
+#
+# A client reaching the edge over IPv6 is logged the same way. Kamailio's tls module
+# writes it with its port run on, unbracketed (`src addr: fd00:3789:1::3:33808`,
+# measured against the pinned image), which cannot be told from a further address
+# group; other lines may bracket it (`[2001:db8::1]:port`).
+#
+# So the daemon's output goes through a filter that replaces every IPv4 address
+# (0.0.0.0, the wildcard it binds, excepted) and every IPv6 address (full,
+# `::`-compressed, loopback; the `[::]` wildcard holds no address and is kept) with
+# <addr>. IPv4 ports and everything else are kept; the IPv6 expression takes the
+# whole token, so an unbracketed IPv6 client's port goes with its address. It is
+# applied after the IPv4 one, so an IPv4-mapped `::ffff:a.b.c.d` loses both halves.
+# Through a FIFO rather than a pipe, so that Kamailio is still
+# this process (`exec`): it is PID 1 and takes the container's signals itself.
+# The filter ends when the daemon does, because the FIFO closes.
+# sip-edge-state.test.ts runs this exact expression.
+log_fifo=/tmp/kamailio-log.fifo
+rm -f "$log_fifo"
+mkfifo "$log_fifo"
+sed -u -E -e 's/\b0\.0\.0\.0\b/@wildcard@/g' \
+  -e 's/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/<addr>/g' \
+  -e 's/@wildcard@/0.0.0.0/g' \
+  -e 's/([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]+|(([0-9A-Fa-f]{1,4}:){1,7}|:)(:[0-9A-Fa-f]{1,4}){1,7}[0-9A-Fa-f]*|([0-9A-Fa-f]{1,4}:){1,7}:/<addr>/g' <"$log_fifo" &
+
+exec kamailio -DD -E -m "${SHM_MEMORY:-64}" -M "${PKG_MEMORY:-8}" -f /etc/kamailio/kamailio.cfg >"$log_fifo" 2>&1

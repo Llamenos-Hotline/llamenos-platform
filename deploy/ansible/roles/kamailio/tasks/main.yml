@@ -22,13 +22,34 @@
     that:
       - kamailio_dispatcher_targets | length > 0
     fail_msg: |
-      REQUIRED: kamailio_dispatcher_targets must contain at least one PBX backend.
+      REQUIRED: kamailio_dispatcher_targets must contain the PBX.
 
       Example:
         kamailio_dispatcher_targets:
-          - sip:asterisk1.internal:5060
-          - sip:asterisk2.internal:5060
+          - sip:asterisk:5060
     success_msg: "Dispatcher targets: {{ kamailio_dispatcher_targets | length }} backend(s)"
+
+# The registrar IS the PBX: this edge relays every REGISTER to a dispatcher
+# target and keeps nothing of it (no usrloc, no database), and the PBX holds the
+# contact in memory. Where the PBX runs is therefore where a volunteer's
+# registration lives, and that must be this host — the encrypted host — never a
+# remote machine this proxy relays registrations to. The target is the PBX
+# service by its name on the shared internal network, or its pinned address.
+- name: Assert every dispatcher target is the PBX on this host
+  ansible.builtin.assert:
+    that:
+      - >-
+        kamailio_dispatcher_targets
+        | map('regex_replace', '^sips?:([^:;]+)(:[0-9]+)?.*$', '\\1')
+        | reject('in', ['asterisk', asterisk_internal_ip | default('asterisk')])
+        | list | length == 0
+    fail_msg: |
+      Every kamailio_dispatcher_targets entry must be the PBX on THIS host:
+      sip:asterisk:5060 (its service name on the internal network) or its pinned
+      internal address (asterisk_internal_ip). The PBX is the registrar, so a
+      remote target would be a registrar, and every volunteer's registration, on
+      another machine.
+    success_msg: "Every dispatcher target is the PBX on this host"
 
 # Without them the edge would stamp a value anyone can guess, or none the PBX
 # knows, and could never learn who the carrier is.

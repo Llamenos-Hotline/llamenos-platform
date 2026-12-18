@@ -8,7 +8,7 @@
 kamailio_enabled: false
 
 # Docker image
-kamailio_image: ghcr.io/kamailio/kamailio:5.7.1-bookworm@sha256:a5c0564fe4bf12315ec3aed97303bc63207c0cec0c5b1150ea6500f4747163e9
+kamailio_image: ghcr.io/kamailio/kamailio:5.8.8-bookworm@sha256:c34cad7d31b72a715d5cc37c7fd63fde5b555a41bcae4a362b2ce6d902c0395b
 
 # Service configuration
 kamailio_service_name: llamenos-kamailio
@@ -21,14 +21,13 @@ kamailio_jsonrpc_port: 5065
 # /usr/lib/aarch64-linux-gnu/kamailio/modules/).
 kamailio_modules_path: /usr/lib/x86_64-linux-gnu/kamailio/modules/
 
-# Dispatcher configuration (PBX backends)
-# List of SIP URIs for PBX backends to load balance across
+# Dispatcher configuration (the PBX)
+# The PBX is the registrar, so it runs on THIS host (tasks/main.yml asserts it):
+# its service name on the internal network, or its pinned asterisk_internal_ip.
 kamailio_dispatcher_targets: []
 # Example:
 # kamailio_dispatcher_targets:
-#   - sip:asterisk1.internal:5060
-#   - sip:asterisk2.internal:5060
-#   - sip:freeswitch1.internal:5060
+#   - sip:asterisk:5060
 
 # Dispatcher algorithm: 0=none, 4=weight-based, 8=call-load
 kamailio_dispatcher_alg: 4
@@ -134,7 +133,7 @@ kamailio_rate_limit_enabled: true
 kamailio_rate_limit_reqs_per_sec: 100
 
 # Logging
-kamailio_log_level: 2 # 0=alert, 1=crit, 2=err, 3=warn, 4=notice, 5=info, 6=debug
+kamailio_log_level: 2 # Kamailio's own scale: -1=err, 0=warn, 1=notice, 2=info, 3=debug. Keep it at 2 or below: more narrates connections, and with them client source addresses (#1173)
 
 # JSONRPC credentials (for sip-bridge integration)
 kamailio_jsonrpc_user: kamailio
