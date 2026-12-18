@@ -1421,7 +1421,10 @@ describe('rail: QUEUE_ONLY_JOB_FLAGS names exactly the revalidate-gated jobs of 
     const cond = typeof job.if === 'string' ? job.if : ''
     const outputs = [...cond.matchAll(OUTPUT_RE)].map((m) => m[1] ?? '')
     if (!outputs.includes('revalidate')) continue
-    gated[name] = outputs.filter((o) => o !== 'revalidate').sort()
+    // `pr_gate` is the same kind of output as `revalidate`: it names an EVENT, not a platform
+    // (#3788 added it to android-build-test and backend-bdd). The attribution map is about which
+    // PRs' platform flags a queue failure belongs to, and these jobs still run in the queue.
+    gated[name] = outputs.filter((o) => o !== 'revalidate' && o !== 'pr_gate').sort()
   }
 
   it('the parser found the gated jobs — a silent-empty table would pass vacuously', () => {
