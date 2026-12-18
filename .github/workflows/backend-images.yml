@@ -40,9 +40,10 @@
 # LAYER CACHE (#2628). BuildKit's registry cache for each image lives in
 # `ghcr.io/<owner>/llamenos-ci-cache:<service>`, imported with the job's own
 # authenticated login: the previous cache sat in the release package and was
-# imported anonymously, got a 401 and rebuilt from scratch in 58 of 96 jobs. Only the
-# runs that use registry mode (merge group, default branch) read or write it, so an
-# unreviewed PR can neither seed layers a gating run imports nor see them.
+# imported anonymously, got a 401 and rebuilt from scratch in 58 of 96 jobs. Only
+# registry-mode runs (merge group, default branch) read it and only runs on the default
+# branch write it, so neither an unreviewed PR nor a candidate merge group can seed
+# layers a later gating run imports.
 #
 # RETENTION. ci-image-retention.yml deletes CI image versions older than 14 days,
 # keeping any commit a still-running workflow is testing.
@@ -96,10 +97,14 @@ jobs:
           set -euo pipefail
           mode=artifact
           if [ "$EVENT_NAME" = merge_group ] || [ "$REF" = refs/heads/main ]; then mode=registry; fi
+          # The layer cache is written from the default branch ONLY (the scheduled canary and
+          # nightly runs, which call this workflow on main). A merge group imports it and pushes
+          # its own digest-pinned images, but never seeds layers a later gating run would import.
+          cache_write=false
+          if [ "$REF" = refs/heads/main ]; then cache_write=true; fi
           {
             echo "mode=$mode"
-            # Whoever may push images may seed the layer cache later gating runs import.
-            echo "cache_write=$([ "$mode" = registry ] && echo true || echo false)"
+            echo "cache_write=$cache_write"
             echo "owner=${GITHUB_REPOSITORY_OWNER,,}"
           } >> "$GITHUB_OUTPUT"
 

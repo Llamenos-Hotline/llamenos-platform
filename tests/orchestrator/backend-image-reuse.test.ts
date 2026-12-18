@@ -282,8 +282,8 @@ describe('fork behaviour and who may write', () => {
     expect(decide({ EVENT_NAME: 'push', REF: 'refs/heads/desktop' })).toMatchObject({ mode: 'artifact', cache_write: 'false' })
   })
 
-  it('a merge group and the default branch push digest-pinned images and write the layer cache', () => {
-    expect(decide({ EVENT_NAME: 'merge_group', REF: 'refs/heads/gh-readonly-queue/main/pr-1-abc' })).toMatchObject({ mode: 'registry', cache_write: 'true' })
+  it('a merge group pushes digest-pinned images and imports the layer cache, but only the default branch writes it', () => {
+    expect(decide({ EVENT_NAME: 'merge_group', REF: 'refs/heads/gh-readonly-queue/main/pr-1-abc' })).toMatchObject({ mode: 'registry', cache_write: 'false' })
     expect(decide({ EVENT_NAME: 'schedule', REF: 'refs/heads/main' })).toMatchObject({ mode: 'registry', cache_write: 'true' })
     expect(decide({ EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main' })).toMatchObject({ mode: 'registry', cache_write: 'true' })
   })
