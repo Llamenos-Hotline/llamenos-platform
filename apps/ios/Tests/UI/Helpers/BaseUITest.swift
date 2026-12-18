@@ -662,6 +662,14 @@ extension XCTestCase {
     ) {
         let isOn = { (toggle.value as? String) == "1" }
         if isOn() == wanted { return }
+        guard bringIntoContentArea(toggle) else {
+            XCTFail(
+                "\(toggle) should be clear of the navigation and tab bars before it is tapped"
+                    + " (frame \(toggle.frame), content \(contentArea))",
+                file: file, line: line
+            )
+            return
+        }
         let settled = awaitSettled(toggle, timeout: timeout)
         guard settled.settled else {
             XCTFail(
@@ -677,6 +685,53 @@ extension XCTestCase {
             "\(toggle) should be \(wanted ? "on" : "off") after being tapped",
             file: file, line: line
         )
+    }
+
+    /// The part of the screen a scrolled row can be tapped in: below the lowest navigation bar and
+    /// above the tab bar. Both bars are translucent and content scrolls under them.
+    var contentArea: CGRect {
+        // A proxy for the application under test, as `focus` does: this extension is on
+        // `XCTestCase`, which has no `app`.
+        let app = XCUIApplication()
+        let screen = app.frame
+        let top = app.navigationBars.allElementsBoundByIndex.filter { $0.exists }.map { $0.frame.maxY }.max()
+            ?? screen.minY
+        let bottom = app.tabBars.allElementsBoundByIndex.filter { $0.exists }.map { $0.frame.minY }.min()
+            ?? screen.maxY
+        return CGRect(x: screen.minX, y: top, width: screen.width, height: max(0, bottom - top))
+    }
+
+    /// Scroll `element`, already reachable, until the whole of it lies inside `contentArea`.
+    ///
+    /// `isHittable` is true for a row that is mostly under the navigation bar, and a tap at the row's
+    /// centre then lands on the bar. On iOS 26 that tap scrolls the form back to the top, which
+    /// removes the row from a lazy `Form`'s rendered window and fails the next read with "No matches
+    /// found" (merge group 49964299988, `testIvrSaveStoresTheEnabledLanguages`: the second
+    /// `swipeUp` had left the `ru` switch at y~118 under a bar that ends at y=170). Whether a swipe
+    /// lands a row there depends on the host's timing, so nothing about the tap can be left to it.
+    ///
+    /// Each adjustment is one slow drag that ends with a hold, so no inertia carries it past the
+    /// target; the frame is read again afterwards. Returns false if the row never settles inside.
+    @discardableResult
+    func bringIntoContentArea(_ element: XCUIElement, maxAdjustments: Int = 4) -> Bool {
+        for _ in 0..<maxAdjustments {
+            let area = contentArea
+            guard element.exists else { return false }
+            let frame = element.frame
+            if frame.minY >= area.minY && frame.maxY <= area.maxY { return true }
+            // Rows taller than the area can only be centred.
+            let delta = area.midY - frame.midY
+            let app = XCUIApplication()
+            let screen = app.frame
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: screen.width / 2, dy: area.midY))
+            let end = start.withOffset(CGVector(dx: 0, dy: delta))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+        guard element.exists else { return false }
+        let frame = element.frame
+        let area = contentArea
+        return frame.minY >= area.minY && frame.maxY <= area.maxY
     }
 
     /// Wait until `element` is on screen (hittable), enabled (a tap on a disabled
@@ -765,62 +820,36 @@ extension XCTestCase {
     /// Type `text` into `field` — the only way a UI test should type.
     ///
     /// `tap()` returns once the touch is synthesized, not once the field has become first
-    /// responder, and `XCUIElement.typeText` gives up after a few seconds with "Neither element
-    /// nor any descendant has keyboard focus" if focus has not arrived. Every caller that wrote
-    /// `field.tap(); field.typeText(...)` carried that race, and it surfaced field by field:
-    /// the Add Ban identifier (merge group 40426201858, shard 3 — tapped while its sheet was
-    /// still sliding in) and the note editor behind the Call Ended prompt (run 40777327221,
-    /// shard 2 — tapped on a settled sheet while the hosted simulator was saturated, and typed
-    /// into 1.6 s later, before the tap had been turned into focus). So this waits for the
-    /// field to be settled, taps it once, and waits on keyboard focus itself before a single
-    /// keystroke is synthesized. A field that never takes focus fails here, naming the field
-    /// and whatever holds focus instead, rather than inside `typeText` with neither.
+    /// responder, so wait for the field to settle, tap once, then wait for it — or an element
+    /// inside it, as with a SwiftUI container carrying the identifier — to report keyboard focus.
+    ///
+    /// The focus query is only a wait: it must not be the verdict. On iOS 26.5 it can report no
+    /// focus anywhere while the field visibly has an insertion caret (nightly 48613599405, shard
+    /// 2, and the same contradiction in #2362). `typeText` is the behavioral check that settles
+    /// that disagreement: text is synthesized after the wait even when the query stays negative,
+    /// and XCTest still fails a field that genuinely has no keyboard focus.
     func typeText(
         _ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line
     ) {
-        guard focus(field, file: file, line: line) else { return }
-        field.typeText(text)
-    }
-
-    /// Tap `field` once it is settled on screen and return once it — or an element inside it, as
-    /// with a SwiftUI container carrying the identifier — holds keyboard focus.
-    ///
-    /// One tap, then a wait on the condition. A settled, hittable field that a delivered tap
-    /// does not focus is a defect worth seeing, not one to tap past.
-    @discardableResult
-    func focus(
-        _ field: XCUIElement, timeout: TimeInterval = BaseUITest.eventBackstop,
-        file: StaticString = #filePath, line: UInt = #line
-    ) -> Bool {
-        let settled = awaitSettled(field, timeout: timeout)
+        let settled = awaitSettled(field, timeout: BaseUITest.eventBackstop)
         guard settled.settled else {
             XCTFail(
                 "\(field) should be on screen, enabled and still before it is given keyboard focus"
                     + " (last seen: \(settled.lastSeen))",
                 file: file, line: line
             )
-            return false
+            return
         }
         field.tap()
 
         // `hasKeyboardFocus` is not exposed on XCUIElement in Swift; XCTest evaluates it only
         // as a predicate key, which is also how its own typeText checks focus.
         let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
-        let isFocused = {
+        _ = awaitCondition(timeout: BaseUITest.eventBackstop) {
             hasFocus.evaluate(with: field)
                 || field.descendants(matching: .any).matching(hasFocus).firstMatch.exists
         }
-        if awaitCondition(timeout: timeout, isFocused) { return true }
-
-        let holder = XCUIApplication().descendants(matching: .any).matching(hasFocus).firstMatch
-        let elsewhere = holder.exists
-            ? "keyboard focus is on '\(holder.identifier.isEmpty ? holder.label : holder.identifier)' instead"
-            : "nothing in the app holds keyboard focus"
-        XCTFail(
-            "\(field) was tapped but did not take keyboard focus within \(Int(timeout))s; \(elsewhere)",
-            file: file, line: line
-        )
-        return false
+        field.typeText(text)
     }
 }
 

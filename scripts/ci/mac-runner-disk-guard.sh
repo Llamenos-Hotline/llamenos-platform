@@ -252,7 +252,7 @@ WARN_FREE_GIB="${MAC_DISK_WARN_FREE_GIB:-}"
 # Age, never name alone: other PRs' shards run on this host concurrently and
 # their devices are also called `ios-e2e-*`, so deleting by name would kill a
 # live run. A booted device's directory mtime advances continuously while it
-# runs, so an age above the `ui` job's 65-minute cap already proves no job is
+# runs, so an age above the `ui` job's 102-minute cap already proves no job is
 # using it; 120 minutes is ~1.8x that cap. (The teardown step this backs up
 # used 360, which left a leak sitting on the volume for six hours.)
 SIM_MAX_AGE_MIN="${MAC_SIM_MAX_AGE_MIN:-120}"
@@ -687,7 +687,7 @@ prune() {
 # minutes, so a build running right now is never a candidate. The plist-less
 # headless shape needs the longer SIM_MAX_AGE_MIN instead: a live
 # `test-without-building` (the `ui` job) has no plist either, writes its
-# coverage only at the end, and is capped at 65 min, so 60 quiet minutes does
+# coverage only at the end, and is capped at 102 min, so 60 quiet minutes does
 # not prove it is dead.
 #
 # Where this root points: the default stays on the internal disk. CI's data
@@ -756,7 +756,7 @@ dd_classify() {
       DD_VERDICT="reclaim"; DD_REASON="no info.plist, only run output (logs, test results, coverage)"
     else
       # Longer than the plist rule on purpose: a live `test-without-building`
-      # (the `ui` job, capped at 65 min) has no info.plist either and writes
+      # (the `ui` job, capped at 102 min) has no info.plist either and writes
       # its coverage only at the end, so 60 min of quiet does not prove it is
       # dead. SIM_MAX_AGE_MIN is above that cap.
       DD_REASON="modified within the last ${SIM_MAX_AGE_MIN} min; needs ${SIM_MAX_AGE_MIN} min idle (could be a live test run)"
@@ -1847,7 +1847,7 @@ PLIST
   # (8) host root, correct shape, logs only, but written to just now: a live headless build.
   mkdir -p "$host/Llamenos-gggggggggggggggggggggggggggg/Logs"
   # (8b) the same shape idle 90 min: past the 60-min rule the plist cases use but
-  #      inside the `ui` job's 65-min cap plus margin (SIM_MAX_AGE_MIN, 120). A
+  #      inside the `ui` job's 102-min cap plus margin (SIM_MAX_AGE_MIN, 120). A
   #      live test-without-building has no plist and writes coverage only at
   #      the end, so 90 quiet minutes does not prove it is dead.
   mkdir -p "$host/$hash_h/Build/ProfileData/UUID" "$host/$hash_h/Logs"; age_min "$host/$hash_h" 90
