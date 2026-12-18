@@ -131,6 +131,9 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787). A called
+      # workflow can hold no permission its caller (ci.yml's ios-e2e) does not grant.
+      actions: read
     # 45 minutes for the build itself (measured max 10.0 over 71 green Mac
     # builds), PLUS the disk guard's 36-minute step cap below and the serialized
     # install's 40-minute ceiling: 45 + 36 + 40 = 121. Neither wait may come out
@@ -184,6 +187,14 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:ios-e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
 
       # Disk headroom, before anything expensive and before this job creates a
       # simulator or a build product.
@@ -578,6 +589,12 @@ jobs:
           cache-bin: false
           workspaces: packages/crypto
 
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:ios-e2e:before-crypto-build"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
+
       - name: Build crypto XCFramework
         if: steps.xcframework-cache.outputs.cache-hit != 'true'
         run: |
@@ -921,6 +938,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:ios-e2e"
+        id: early_exit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
+
       # The loop this breaks (#1639): a cancelled job can leave its backend
       # running, that backend holds this runner's slot port, and every later
       # job on the runner then dies at "Start native backend". Each death
@@ -1010,6 +1036,13 @@ jobs:
         with:
           name: ios-e2e-server-crypto-${{ matrix.host }}-${{ github.run_id }}
           path: packages/crypto/dist/server/
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:ios-e2e:before-backend"
+        id: early_exit_before_backend
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
 
       # Runs bun twice (the migration script, then the server, which keeps
       # this TMPDIR for its whole life) — so it is pinned like the install.
@@ -1268,6 +1301,13 @@ jobs:
             --predicate 'subsystem == "org.llamenos.hotline" OR messageType == error OR messageType == fault' \
             >"$RUNNER_TEMP/app-shard-${{ matrix.shard }}.log" 2>&1 &
           echo "APP_LOG_PID=$!" >> "$GITHUB_ENV"
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:ios-e2e:before-tests"
+        id: early_exit_before_tests
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
 
       # The job's 105-minute cap includes this 50, the 40-minute serialized
       # install ceiling, and the original 15-minute setup/report/cleanup reserve
@@ -1570,7 +1610,13 @@ jobs:
 
       # always(): a shard that hits its timeout must still report what ran.
       - name: Report (shard ${{ matrix.shard }})
-        if: always()
+        # Not when this shard stopped early, at ANY of its checks: it has no (or a partial)
+        # test log, and a second red step would bury the one that says why (#3787).
+        if: >-
+          always()
+          && steps.early_exit.outcome != 'failure'
+          && steps.early_exit_before_backend.outcome != 'failure'
+          && steps.early_exit_before_tests.outcome != 'failure'
         run: |
           # --host lets the report say when ci-timings.json no longer prices a
           # class the way this host ran it — the packer balances the shards by
