@@ -558,24 +558,30 @@ class BaseUITest: XCTestCase {
     /// element is read from a settled screen and a miss is a miss, not a reason to wait a second
     /// (a fixed second after each swipe was a guess at how long rendering takes).
     ///
+    /// "On screen" means a tap on the element lands on it, and `isHittable` does not say so: the
+    /// navigation bars (the More tab stacks two, y 62–170) and the floating tab bar (iOS 26 and
+    /// later) sit over the content and neither takes the touch out of an element's `isHittable`.
+    /// The IVR screen's last toggle reported hittable with its frame (y 774–840) under the tab
+    /// bar (y 791–874), and a tap at its trailing edge hit the More tab, which popped the
+    /// navigation stack to its root (#3734). So a hittable element must also have its centre
+    /// inside `visibleBand`. A full swipe moves the content about a screen (665 pt on a 874 pt
+    /// phone), more than the band leaves room for, so once the element exists it is brought
+    /// into the band by a drag of exactly the distance it is short, not by swiping past it.
+    ///
     /// `swipeUp()` is a flick, and a flick keeps the content moving after it returns: on a
     /// 22-row `Form` it flung ~3.7 s, straight past the row being looked for (merge group
     /// 49734314832, shard 1, `testIvrSaveStoresTheEnabledLanguages`, twice). `reached` was
     /// true in the middle of that fling, the tap landed on where the row had been, and the
     /// row — by then scrolled far out of the rendered window — no longer existed to be read
     /// back. The app is not idle during a fling and the swipe returns anyway, so neither the
-    /// swipe nor an element snapshot says the content has stopped. A caller that is going to
-    /// ACT on the element passes `precise: true`: each step is then a drag that holds still
-    /// before the finger lifts, so the content stops where it was put, one screen at most
-    /// per step, and `reached` is judged on content that is not moving.
+    /// swipe nor an element snapshot says the content has stopped. Bringing an element that
+    /// already exists into the band is a slow, held drag for that reason; the steps that
+    /// search for an element that does not exist yet are still flicks, so a caller that is
+    /// going to ACT on the element passes `precise: true` and those steps are held drags too
+    /// (`dragUpAndHold`): the content stops where it was put, one screen at most per step,
+    /// and `reached` is judged on content that is not moving.
     func scroll(to element: XCUIElement, maxSwipes: Int, hittable: Bool, precise: Bool = false) -> Bool {
-        let tabBar = app.tabBars.firstMatch
-        let reached: () -> Bool = {
-            guard element.exists, !hittable || element.isHittable else { return false }
-            // A floating tab bar is drawn over the list, so a row under it is "hittable"
-            // to the accessibility hierarchy while a tap there reaches the tab bar.
-            return !precise || !tabBar.exists || element.frame.maxY <= tabBar.frame.minY
-        }
+        let reached = { element.exists && (!hittable || (element.isHittable && self.isInVisibleBand(element))) }
         let containers = app.scrollViews.firstMatch
         let lists = app.tables.firstMatch
         let grids = app.collectionViews.firstMatch
@@ -584,10 +590,62 @@ class BaseUITest: XCTestCase {
         }
         if reached() { return true }
         for _ in 0..<maxSwipes {
-            if precise { dragUpAndHold() } else { app.swipeUp() }
+            if hittable, element.exists {
+                bringIntoBand(element)
+            } else if precise {
+                dragUpAndHold()
+            } else {
+                app.swipeUp()
+            }
             if reached() { return true }
         }
         return false
+    }
+
+    /// Clearance kept between a scrolled-to element's centre and the bar it was scrolled from under.
+    private static let bandMargin: CGFloat = 40
+
+    /// The vertical stretch of the window a tap can reach: below the lowest navigation bar in the
+    /// top third, above the tab bar when it is on screen (a sheet covers it, and then it is not
+    /// hittable) and above the keyboard when one is up.
+    private func visibleBand() -> (top: CGFloat, bottom: CGFloat) {
+        let window = app.windows.firstMatch.frame
+        let top = app.navigationBars.allElementsBoundByIndex
+            .map(\.frame)
+            .filter { $0.maxY < window.height / 3 }
+            .map(\.maxY)
+            .max() ?? window.minY
+        var bottom = window.maxY
+        let tabBar = app.tabBars.firstMatch
+        if tabBar.exists, tabBar.isHittable { bottom = min(bottom, tabBar.frame.minY) }
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
+        return (top, bottom)
+    }
+
+    private func isInVisibleBand(_ element: XCUIElement) -> Bool {
+        let band = visibleBand()
+        return element.frame.midY >= band.top && element.frame.midY <= band.bottom
+    }
+
+    /// Bring `element`, which exists but is outside the band, into it.
+    ///
+    /// A slow drag rather than a swipe, so the list does not fling past where it was aimed, and
+    /// confined to the band itself: a drag that starts on a bar scrolls nothing. A shortfall
+    /// larger than the band is covered over several calls.
+    private func bringIntoBand(_ element: XCUIElement) {
+        let band = visibleBand()
+        let window = app.windows.firstMatch.frame
+        let midY = element.frame.midY
+        let wanted = midY < band.top
+            ? band.top - midY + Self.bandMargin
+            : band.bottom - midY - Self.bandMargin
+        let reach = (band.bottom - band.top) * 0.8
+        let step = max(-reach, min(reach, wanted))
+        let centre = (band.top + band.bottom) / 2
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre - step / 2) / window.height))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre + step / 2) / window.height))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 
     /// Move the content up by about 40% of the screen and stop it there: the finger travels
