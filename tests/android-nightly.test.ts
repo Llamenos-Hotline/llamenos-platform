@@ -128,7 +128,7 @@ describe('the nightly runs what the merge queue runs', () => {
         // (#3797). It holds the only package write, and the shards below it only read.
         if (job.uses !== undefined) {
           expect([wf.name, name, job.uses]).toEqual([NIGHTLY.name, 'backend-images', './.github/workflows/backend-images.yml'])
-          expect(job.permissions).toEqual({ contents: 'read', packages: 'write' })
+          expect(job.permissions).toEqual({ contents: 'read', actions: 'read', packages: 'write' })
           continue
         }
         expect(job['runs-on']).toBe('ubuntu-latest')
