@@ -225,7 +225,7 @@ describe('permissions: write only where the images are pushed', () => {
     const wf = yamlOf<Workflow>('.github/workflows/backend-images.yml')
     expect(wf.permissions).toEqual({})
     expect(Object.keys(wf.jobs)).toEqual(['build'])
-    expect(wf.jobs.build!.permissions).toEqual({ contents: 'read', packages: 'write' })
+    expect(wf.jobs.build!.permissions).toEqual({ contents: 'read', actions: 'read', packages: 'write' })
   })
 
   for (const f of CALLERS) {
@@ -234,7 +234,7 @@ describe('permissions: write only where the images are pushed', () => {
       expect(wf.permissions ?? {}).toEqual({})
       const writers = Object.entries(wf.jobs).filter(([, j]) => hasWrite(j.permissions)).map(([n]) => n)
       expect(writers).toEqual(['backend-images'])
-      expect(wf.jobs['backend-images']!.permissions).toEqual({ contents: 'read', packages: 'write' })
+      expect(wf.jobs['backend-images']!.permissions).toEqual({ contents: 'read', actions: 'read', packages: 'write' })
     })
   }
 
