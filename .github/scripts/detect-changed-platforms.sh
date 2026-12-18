@@ -268,10 +268,12 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # `repo-tests`' CI-tooling tier (`bun scripts/test-repo.ts --tier=ci-tooling`,
 # scripts/ci/*.test.ts). What those tests read from the repo: the workflows,
 # actions and scripts they assert on (.github/), every dependency manifest and
-# lockfile (audit-dependency-trees), the Mac and release helper trees, the
-# Android build files robolectric-offline walks, and a few single files the
-# audit tests name.
-CI_TOOLING_RE="^(scripts/ci/|scripts/release/|deploy/scripts/|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|app/src/test/)|packages/crypto/label-registry\.wire\.snapshot$|apps/worker/app\.ts$|signal-notifier/src/index\.ts$|README\.md$|bun\.lock|vitest\.[a-z]+\.config\.ts$)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
+# lockfile (audit-dependency-trees), the Android build files robolectric-offline
+# walks, and the whole scripts/ and orchestrator/ trees (mac-runner-disk-guard.test.ts
+# walks both for references to the guard). README.md and the worker/sidecar entry
+# points audit-dependency-trees.test.ts names are fixtures for a regex, not reads,
+# so they are NOT here.
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
