@@ -174,6 +174,22 @@ final class WakePayloadDecryptorTests: XCTestCase {
         XCTAssertFalse(mobileHasWakeKey(), "wake key stayed loaded after a failed open")
     }
 
+    func testConstantTimeEqualityComparesEveryByteAndLength() {
+        let key = Data("0123456789abcdef".utf8)
+        XCTAssertTrue(key.isEqualInConstantTime(to: Data("0123456789abcdef".utf8)))
+        XCTAssertTrue(Data().isEqualInConstantTime(to: Data()))
+        // A difference in the first, middle and last byte must each be detected.
+        for index in [0, 7, key.count - 1] {
+            var other = key
+            other[index] ^= 0x01
+            XCTAssertFalse(key.isEqualInConstantTime(to: other), "byte \(index)")
+        }
+        // A strict prefix, an extension, and an empty operand differ by length alone.
+        XCTAssertFalse(key.isEqualInConstantTime(to: key.dropLast()))
+        XCTAssertFalse(key.isEqualInConstantTime(to: key + Data([0])))
+        XCTAssertFalse(key.isEqualInConstantTime(to: Data()))
+    }
+
     func testReadKeyBufferIsZeroizedByTheCaller() {
         var data = Data("deadbeef".utf8)
         data.zeroize()

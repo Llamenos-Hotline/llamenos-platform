@@ -188,7 +188,7 @@ struct WakeKeyStore: Sendable {
             try writeKey(keyHex)
             var written = try readKey()
             defer { written.zeroize() }
-            guard written == legacy else { throw WakeKeyStoreError.storageFailed(errSecDecode) }
+            guard written.isEqualInConstantTime(to: legacy) else { throw WakeKeyStoreError.storageFailed(errSecDecode) }
         }
 
         var deleteQuery = baseQuery(group: legacyGroup)
@@ -208,6 +208,22 @@ struct WakeKeyStore: Sendable {
 }
 
 extension Data {
+    /// Compare two secret byte strings without an early exit: every byte of the longer
+    /// operand is examined and the result depends only on the accumulated difference, so
+    /// the time taken does not reveal where (or whether early) the operands diverge. A
+    /// length mismatch is folded into the same accumulator rather than short-circuiting.
+    func isEqualInConstantTime(to other: Data) -> Bool {
+        let lhs = [UInt8](self)
+        let rhs = [UInt8](other)
+        var difference = UInt32(truncatingIfNeeded: lhs.count ^ rhs.count)
+        for index in 0..<Swift.max(lhs.count, rhs.count) {
+            let a: UInt8 = index < lhs.count ? lhs[index] : 0
+            let b: UInt8 = index < rhs.count ? rhs[index] : 0
+            difference |= UInt32(a ^ b)
+        }
+        return difference == 0
+    }
+
     /// Overwrite the bytes in place. Best effort — Swift gives no stronger guarantee for
     /// a copied buffer — but it clears the buffer this code controls.
     mutating func zeroize() {
