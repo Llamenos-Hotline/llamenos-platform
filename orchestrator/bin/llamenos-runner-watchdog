@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="${WATCHDOG_RUNNER_PATH:-$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin}"
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  DIR="$(cd -P "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  [[ $SELF != /* ]] && SELF="$DIR/$SELF"
+done
+BIN_DIR="$(cd -P "$(dirname "$SELF")" && pwd)"
+REPO="$(cd -P "$BIN_DIR/../.." && pwd)"
+cd "$REPO"
+exec bun orchestrator/src/runner-watchdog-cli.ts
