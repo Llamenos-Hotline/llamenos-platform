@@ -1110,9 +1110,9 @@ jobs:
             elif [[ "$BUILD_RESULT" == "success" && "$BACKEND_IMAGES_RESULT" == "success" && "$E2E_RESULT" == "success" && "$DESKTOP_E2E_RESULT" == "success" ]]; then
               desktop=success
             fi
-            if [[ "$ANDROID_E2E_RESULT" == "failure" ]]; then
+            if [[ "$BACKEND_IMAGES_RESULT" == "failure" || "$ANDROID_E2E_RESULT" == "failure" ]]; then
               android=failure
-            elif [[ "$ANDROID_E2E_RESULT" == "success" ]]; then
+            elif [[ "$BACKEND_IMAGES_RESULT" == "success" && "$ANDROID_E2E_RESULT" == "success" ]]; then
               android=success
             fi
             if [[ "$IOS_E2E_RESULT" == "failure" ]]; then

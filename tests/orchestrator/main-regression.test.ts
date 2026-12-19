@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
@@ -103,6 +105,15 @@ describe('exact-SHA full-regression evidence (#3802 stage 1)', () => {
       expect(() => recordRegression(io, { ...bad, outcomes: outcomes('success', 'success', 'success'), evidence: '' })).toThrow()
       expect(io.posted).toEqual([])
     }
+  })
+
+  it('does not write any state for a non-main dispatch, even before contacting GitHub', () => {
+    const r = spawnSync('bun', [join(ROOT, '.github/scripts/main-regression.ts'), 'record'], {
+      env: { ...process.env, RELEASE_ELIGIBLE: 'false', REPO: '', SHA: 'not-a-sha', RUN_URL: 'not-a-run' },
+      encoding: 'utf8',
+    })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('Not a main-branch run')
   })
 
   it('marks a red run on the exact SHA and names the affected client in its status', () => {
@@ -252,6 +263,35 @@ describe('merge-group forced-FULL routing', () => {
     io.issues = [redIssue(['desktop'])]
     io.failReads = true
     expect(() => routeRegression(io, SHA_B, 'smoke')).toThrow('API unavailable')
+  })
+
+  it('emits forced FULL for every client when the route command cannot read evidence', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'main-regression-route-'))
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "HTTP 503" >&2\nexit 1\n')
+    chmodSync(join(bin, 'gh'), 0o755)
+    const output = join(dir, 'github-output')
+    writeFileSync(output, '')
+    const r = spawnSync('bun', [join(ROOT, '.github/scripts/main-regression.ts'), 'route'], {
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        EVENT_NAME: 'merge_group',
+        CURRENT_SHA: SHA_B,
+        IOS_TIER: 'smoke',
+        REPO: 'example/llamenos',
+        GITHUB_OUTPUT: output,
+      },
+      encoding: 'utf8',
+    })
+    expect(r.status, r.stderr).toBe(0)
+    expect(readFileSync(output, 'utf8').split('\n').filter(Boolean).sort()).toEqual([
+      'android_forced_full=true',
+      'desktop_forced_full=true',
+      'ios_forced_full=true',
+      'ios_tier=full',
+    ])
   })
 
   it('forces an unknown iOS tier to FULL even without a red issue', () => {

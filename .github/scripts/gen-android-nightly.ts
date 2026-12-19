@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Writes .github/workflows/android-nightly.yml from ci.yml's `android-e2e` job (#3594).
+ * Writes .github/workflows/android-nightly.yml from ci.yml's `android-e2e` job (#3594)
+ * and refreshes the marked generated copy in main-canary.yml (#3802).
  *
  *     bun .github/scripts/gen-android-nightly.ts
  *

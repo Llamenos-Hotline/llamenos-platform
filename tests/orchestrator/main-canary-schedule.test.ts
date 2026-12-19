@@ -10,8 +10,8 @@ import { parse as parseYaml } from 'yaml'
  * days, ~54 runner-minutes each, 321 green), on trees the merge queue had just
  * passed with the same shards, holding the hosted-runner slots the queue's own
  * jobs wait for. It now runs on a four-hourly schedule (and on demand), repeats
- * every shard to hunt races, and skips a scheduled run when nothing the queue's
- * desktop scope covers changed since the last green canary.
+ * every shard to hunt races, and skips a scheduled run when nothing in any
+ * client/backend scope changed since the last green canary.
  *
  * These rails pin the shape of that change so it cannot drift back:
  *   - the triggers: a schedule every four hours + workflow_dispatch, and NO
