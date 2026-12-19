@@ -43,14 +43,16 @@ COPY packages/i18n/package.json packages/i18n/package.json
 COPY packages/protocol/package.json packages/protocol/package.json
 COPY packages/test-specs/package.json packages/test-specs/package.json
 COPY apps/worker/package.json apps/worker/package.json
+COPY src/client/package.json src/client/package.json
 COPY site/package.json site/package.json
-# `site/` (the Cloudflare Pages marketing site: astro, satori, resvg) is a
-# workspace of the same lockfile, so its manifest stub above is required for
-# --frozen-lockfile — but it is not part of the server. Without the filter,
-# --production still installs the site's runtime dependencies, and astro hard-
-# depends on esbuild (a Go binary that drags Go-stdlib CVEs into image-scan)
-# plus vite. `--filter` installs only the root (server) workspace's graph.
-RUN bun install --frozen-lockfile --production --ignore-scripts --filter '!llamenos-site'
+COPY scripts/ci/check-server-production-deps.ts scripts/ci/check-server-production-deps.ts
+# The marketing site and bundled client share the lockfile but are not server
+# runtime workspaces. Peer-only packages are omitted so an optional tooling peer
+# cannot re-enter through a retained runtime package. The guard measures and
+# checks the installed tree used by the final image, not just the manifests.
+RUN bun install --frozen-lockfile --production --ignore-scripts --omit=peer \
+    --filter '!llamenos-site' --filter '!@llamenos/client' \
+    && bun scripts/ci/check-server-production-deps.ts /app/node_modules
 
 # Stage 2: Build Rust crypto FFI (.so)
 FROM rust:1-slim@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS rust-builder
@@ -238,6 +240,7 @@ COPY packages/i18n/package.json packages/i18n/package.json
 COPY packages/protocol/package.json packages/protocol/package.json
 COPY packages/test-specs/package.json packages/test-specs/package.json
 COPY apps/worker/package.json apps/worker/package.json
+COPY src/client/package.json src/client/package.json
 COPY site/package.json site/package.json
 RUN bun install --frozen-lockfile --ignore-scripts
 
