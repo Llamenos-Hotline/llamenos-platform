@@ -440,8 +440,9 @@ describe('the narrow group imports only declared source (#3817)', () => {
   // This is the same property read off the source, so a guard that is skipped, swallowed
   // or never executed (a `describe.skipIf`) still cannot leave a whole-tree reader narrow.
   it('no narrow test, or file it imports, calls the whole-tree readers of codeowners.ts', () => {
-    const offenders = narrowTests.flatMap((t) =>
-      importClosureOutside(ROOT, [t], []).filter((f) => f !== 'tests/orchestrator/codeowners.ts' && importsWholeTreeReader(read(f))).map((f) => `${t} -> ${f}`))
+    // One walk over every narrow test: an offender is a narrow test or a helper one imports.
+    const offenders = importClosureOutside(ROOT, narrowTests, [])
+      .filter((f) => f !== 'tests/orchestrator/codeowners.ts' && importsWholeTreeReader(read(f)))
     expect(offenders, 'a test that lists the tracked tree is wide: add it to WIDE_TEST_FILES').toEqual([])
   })
 
