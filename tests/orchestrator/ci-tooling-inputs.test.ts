@@ -340,6 +340,7 @@ describe('boundaries: each step flag is set by exactly its inputs (#3800)', () =
         'apps/android/app/src/main/java/X.kt', 'packages/protocol/schemas/hubs.ts', 'deploy/docker/Caddyfile', 'docs/runbooks/migrations.md']],
     ['ci_tooling',
       ['scripts/ci/mac-rust-toolchain.sh', 'scripts/ci/audit-policy.ts', '.github/workflows/ios-e2e.yml', '.github/actions/bun-install/action.yml',
+        'apps/ios/scripts/ui-tests.py', 'tests/orchestrator/helpers/github-expr.ts',
         '.github/ci/audit-allowlist.txt', 'scripts/release/sbom/package.json', 'apps/android/app/build.gradle.kts', 'apps/android/gradle/libs.versions.toml',
         'apps/android/app/src/test/java/X.kt', 'packages/crypto/label-registry.wire.snapshot', 'signal-notifier/package.json', 'sip-bridge/bun.lock',
         'package.json', 'bun.lock', 'deploy/scripts/deploy-self-hosted.sh', CI, SCRIPT],
@@ -624,6 +625,8 @@ describe('break-it: the guards go red when an input is dropped from the classifi
     ['ci_tooling', 'CI_TOOLING_RE', '|apps/android/(app/build\\.gradle\\.kts|gradle/|gradle\\.properties|app/src/test/)', 'apps/android/app/build.gradle.kts'],
     ['ci_tooling', 'CI_TOOLING_RE', '|apps/android/(app/build\\.gradle\\.kts|gradle/|gradle\\.properties|app/src/test/)', 'apps/android/gradle.properties'],
     ['ci_tooling', 'CI_TOOLING_RE', '|\\.github/', '.github/workflows'],
+    ['ci_tooling', 'CI_TOOLING_RE', '|apps/ios/scripts/ui-tests\\.py$', 'apps/ios/scripts/ui-tests.py'],
+    ['ci_tooling', 'CI_TOOLING_RE', '|tests/orchestrator/helpers/github-expr\\.ts$', 'tests/orchestrator/helpers/github-expr.ts'],
     ['ci_tooling', 'CI_TOOLING_RE', '|packages/crypto/label-registry\\.wire\\.snapshot$', 'packages/crypto/label-registry.wire.snapshot'],
     ['ci_tooling', 'CI_TOOLING_RE', '|deploy/scripts/', 'deploy/scripts'],
     ['ci_tooling', 'CI_TOOLING_RE', 'scripts/|', 'scripts'],
@@ -632,7 +635,9 @@ describe('break-it: the guards go red when an input is dropped from the classifi
     ['crypto_crate', 'CRYPTO_CRATE_RE', '|hub-chain-permissions', 'packages/protocol/hub-chain-permissions.json'],
   ])('%s: dropping %s from %s reports %s', async (flag, varName, needle, mustReport) => {
     const inputs = flag === 'migration_tooling' ? migration : flag === 'ci_tooling' ? tooling : crate
-    const reported = (await uncovered(inputs, flag, classifierWithout(varName, needle))).map((i) => i.path)
+    // Probe the named boundary even when another branch in the merge group introduces
+    // its reader; otherwise this break-it case passes vacuously on main alone.
+    const reported = (await uncovered([...inputs, { path: mustReport, via: 'the break-it boundary' }], flag, classifierWithout(varName, needle))).map((i) => i.path)
     expect(reported, `the derived guard did not notice ${needle} was dropped`).toContain(mustReport)
   })
 
