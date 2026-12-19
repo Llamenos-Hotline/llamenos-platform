@@ -117,8 +117,6 @@ function detect(head: string, { headRef = 'release', headRepo = 'org/repo', even
     'github.event.merge_group.base_sha': event === 'merge_group' ? scratch.base : '',
     'github.event.merge_group.head_sha': event === 'merge_group' ? head : '',
     'github.event.merge_group.base_ref': event === 'merge_group' ? 'refs/heads/main' : '',
-    'github.event.before': '',
-    'github.event.after': '',
     'github.event.repository.default_branch': 'main',
   }
   const script = resolveExpressions(step.run, fixtures, 'ci.yml changes/"Detect changes"')
@@ -187,7 +185,7 @@ describe('ci.yml — release_only feeds only the ungated guards, never ci-status
     expect(status.if).toBe('always()')
   })
 
-  it.each(['no-generated-files-in-git', 'verify-updater-config', 'build', 'lint', 'docs-guard'])(
+  it.each(['build', 'lint', 'docs-guard'])(
     '%s skips on release_only but still runs when `changes` fails',
     (name) => {
       const cond = jobs[name]!.if ?? ''

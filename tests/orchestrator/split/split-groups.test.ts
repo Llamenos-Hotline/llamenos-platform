@@ -121,9 +121,12 @@ const CONFIG_MODULE = join(ROOT, 'tests/orchestrator/split/config.ts')
 const ROOT_CONFIG = join(ROOT, 'vitest.orchestrator.config.ts')
 const mirrorConfig = join(mkdtempSync(join(tmpdir(), 'split-config-')), 'vitest.config.mjs')
 writeFileSync(mirrorConfig, `export { default } from ${JSON.stringify(CONFIG_MODULE)}\n`)
-// Once the trusted root has the split, exercise IT so its inline list cannot drift from
-// the mirror. Only the base of the PR that introduces the split needs the mirror.
-const configUnderTest = read('vitest.orchestrator.config.ts').includes("name: 'fleet-wide'") ? ROOT_CONFIG : mirrorConfig
+// Once the trusted root has the split AND every wide file this tree names, exercise
+// IT so its inline list cannot drift from the mirror. A fleet run replaces the root
+// with the base's copy, which cannot know a wide file first added by this PR.
+const rootConfigSource = read('vitest.orchestrator.config.ts')
+const rootCoversWideFiles = WIDE_TEST_FILES.every((f) => rootConfigSource.includes(`'${f}'`))
+const configUnderTest = rootConfigSource.includes("name: 'fleet-wide'") && rootCoversWideFiles ? ROOT_CONFIG : mirrorConfig
 
 /** A copy of the environment with the parent run's vitest state removed, so a spawned run is its own. */
 function childEnv(dropPrefixes: string[]): NodeJS.ProcessEnv {

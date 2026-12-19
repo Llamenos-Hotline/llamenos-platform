@@ -129,7 +129,6 @@ describe('every consumer loads, never builds', () => {
       'android-nightly.yml#android-e2e',
       'ci.yml#android-e2e',
       'ci.yml#backend-bdd',
-      'ci.yml#backend-bdd-opt-in',
       'ci.yml#desktop-e2e',
       'ci.yml#e2e',
       'ci.yml#production-smoke',
@@ -383,7 +382,7 @@ describe('the image job runs whenever a consumer does', () => {
   }
 
   it('is true for every combination of change flags under which any consumer is true', () => {
-    const consumers = ['e2e', 'desktop-e2e', 'backend-bdd', 'backend-bdd-opt-in', 'android-e2e', 'production-smoke']
+    const consumers = ['e2e', 'desktop-e2e', 'backend-bdd', 'android-e2e', 'production-smoke']
     const imageIf = ci.jobs['backend-images']!.if!
     let checked = 0
     for (let mask = 0; mask < 1 << FLAGS.length; mask++) {
@@ -404,7 +403,7 @@ describe('the image job runs whenever a consumer does', () => {
   })
 
   it('every consumer of ci.yml needs it, and ci-status reports its failure instead of reading the skipped consumers as a pass', () => {
-    for (const c of ['e2e', 'desktop-e2e', 'backend-bdd', 'backend-bdd-opt-in', 'android-e2e', 'production-smoke']) {
+    for (const c of ['e2e', 'desktop-e2e', 'backend-bdd', 'android-e2e', 'production-smoke']) {
       expect(needsOf(ci.jobs[c]!), c).toContain('backend-images')
     }
     expect(needsOf(ci.jobs['ci-status']!)).toContain('backend-images')

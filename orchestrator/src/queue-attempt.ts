@@ -121,7 +121,6 @@ export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly (keyof PlatformFlags)
   'e2e': ['desktop', 'backend'],
   'desktop-e2e': ['desktop', 'backend'],
   'backend-bdd': ['backend'],
-  'backend-bdd-opt-in': ['backend'],
   'android-build-test': ['android'],
   'android-e2e': ['android'],
   'ios-build-test': ['ios'],

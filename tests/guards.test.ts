@@ -439,7 +439,6 @@ describe('the installed Playwright supports the image each Playwright job runs o
         'ci.yml:e2e',
         'ci.yml:desktop-e2e',
         'ci.yml:backend-bdd',
-        'ci.yml:backend-bdd-opt-in',
         'main-canary.yml:e2e',
       ]),
     )
@@ -676,7 +675,6 @@ describe('every long merge-queue job stops early once a real failure has decided
       'android-build-test',
       'android-e2e',
       'backend-bdd',
-      'backend-bdd-opt-in',
       'backend-images',
       'desktop-e2e',
       'e2e',
