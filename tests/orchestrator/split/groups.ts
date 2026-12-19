@@ -20,10 +20,12 @@
  * by default, and the fence either confirms it reads only declared inputs or fails it.
  * The default fails closed. An unknown file is never silently excluded from a run.
  *
- * The one rule for moving a file here: the fence reports a path the group should
- * not have to declare — a broad enumeration, or a tree that changes on routine work
- * (every locale file) — and listing it as an input would make the narrow group run
- * on changes that cannot affect it. Do not move a file here to make the fence pass
+ * The one rule for moving a file here: the fence reports a read the group should
+ * not have to declare — a broad enumeration, a tree that changes on routine work
+ * (every locale file), or a `git` run in the repo (`git ls-files`, which is what
+ * `trackedFiles()` is: it reads the whole tree and no input can stand for it) — and
+ * listing it as an input would make the narrow group run on changes that cannot
+ * affect it, or could not be written at all. Do not move a file here to make the fence pass
  * on a read that belongs in the narrow inputs.
  */
 export const WIDE_TEST_FILES: readonly string[] = [
@@ -52,4 +54,15 @@ export const WIDE_TEST_FILES: readonly string[] = [
   // locale directory: declaring that listing as an input would wake the narrow group
   // on every locale edit.
   'ios-isolation.test.ts',
+  // Each calls `trackedFiles()` (`../codeowners.ts`), which runs `git ls-files` over the
+  // WHOLE tracked tree, and checks CODEOWNERS or the lane map against it. The answer
+  // changes when ANY file is added, renamed or removed anywhere (an unowned new file,
+  // a lane that no longer matches a path), so no list of inputs describes them, and the
+  // read fence cannot name which paths git covered. A backend-only PR that adds a file
+  // must still run them.
+  'crypto-review.test.ts',
+  'grant-exclusion-exceptions.test.ts',
+  'lane-coverage.test.ts',
+  'route.test.ts',
+  'shared-test-harness-scope.test.ts',
 ]

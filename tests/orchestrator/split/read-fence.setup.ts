@@ -88,8 +88,11 @@ function checkSpawn(name: string, args: unknown[]): void {
   const opts = args.find((a, i) => i > 0 && a !== null && typeof a === 'object' && !Array.isArray(a)) as
     { cwd?: unknown; shell?: unknown } | undefined
   const first = typeof args[0] === 'string' ? args[0] : ''
-  const line = name === 'exec' || name === 'execSync' || opts?.shell ? first.split(/\s+/) : [first]
-  fence.checkSpawn(`child_process.${name}`, opts?.cwd, [...line, ...(argv ?? [])].filter((w) => typeof w === 'string'))
+  const shell = name === 'exec' || name === 'execSync' || Boolean(opts?.shell)
+  const line = shell ? first.split(/\s+/) : [first]
+  fence.checkSpawn(`child_process.${name}`, opts?.cwd, [...line, ...(argv ?? [])].filter((w) => typeof w === 'string'), {
+    program: first, argv: (argv ?? []).filter((w) => typeof w === 'string'), shell,
+  })
 }
 const SPAWNERS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'fork', 'exec', 'execSync']
 for (const name of SPAWNERS) {
@@ -130,7 +133,7 @@ afterAll(() => {
     `${describeViolations(fence.violations)}\n` +
     `The narrow group runs only when the CI \`orchestrator\` flag is true, so a path it reads must be in\n` +
     `tests/orchestrator/split/narrow-inputs.ts AND matched by ORCHESTRATOR_RE in .github/scripts/detect-changed-platforms.sh.\n` +
-    `If the read is real and broad (it enumerates a large tree, or it must run on a backend-only change), move the file to\n` +
+    `If the read is real and broad (it enumerates a large tree, runs git in the repo, or must run on a backend-only change), move the file to\n` +
     `WIDE_TEST_FILES in tests/orchestrator/split/groups.ts instead.`,
   )
 })

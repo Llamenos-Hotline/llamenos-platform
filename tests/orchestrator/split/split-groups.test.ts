@@ -8,7 +8,7 @@ import { parse as parseYaml } from 'yaml'
 import { orchestratorConfig } from './config'
 import { WIDE_TEST_FILES } from './groups'
 import { NARROW_INPUTS, NARROW_UNTRACKED_INPUTS } from './narrow-inputs'
-import { covered, ReadFence } from './read-fence'
+import { covered, gitCallsOf, ReadFence } from './read-fence'
 
 /**
  * Rail for #3817: the orchestrator tests run in two groups, and the narrow one is
@@ -263,6 +263,63 @@ describe('the read fence (#3817)', () => {
     f.checkSpawn('child_process.spawn', ROOT, ['bash', 'CODEOWNERS', '-c', 'echo a b', join(ROOT, 'knope.toml'), 'tests/orchestrator/guards.test.ts'])
     expect(bad(f)).toEqual(['content knope.toml'])
   })
+
+  describe('git run in the repo is a tree read no declaration can cover (#3817)', () => {
+    // `trackedFiles()` is `git ls-files` over the whole tracked tree: the fence cannot
+    // see which paths git covered, so the only sound answer is that the test is wide.
+    const spawn = (file: string, argv: string[], opts: { cwd?: string; shell?: boolean } = {}): string[] => {
+      const f = new ReadFence({ root: ROOT, ownTrees: ['orchestrator/', 'tests/orchestrator/'], inputs: ['CODEOWNERS', '.github/'] })
+      const shell = Boolean(opts.shell)
+      const line = shell ? file.split(/\s+/) : [file]
+      f.checkSpawn('child_process.test', opts.cwd ?? ROOT, [...line, ...argv], { program: file, argv, shell })
+      return f.violations.map((v) => `${v.kind} ${v.path}`)
+    }
+    const scratch = mkdtempSync(join(tmpdir(), 'fence-git-'))
+
+    it('fails `git ls-files`, however it is spawned, and even over declared paths', () => {
+      expect(spawn('git', ['ls-files', '-z'])).toEqual(['tree git ls-files (in .)'])
+      expect(spawn('git', ['ls-files', '-z', 'CODEOWNERS'])).toEqual(['tree git ls-files (in .)'])
+      expect(spawn('git', ['ls-files'], { cwd: join(ROOT, 'apps') })).toEqual(['tree git ls-files (in apps)'])
+      expect(spawn('git', ['-C', ROOT, 'diff', '--name-only'], { cwd: scratch })).toEqual(['tree git diff (in .)'])
+      expect(spawn('git', [`--git-dir=${join(ROOT, '.git')}`, 'log'], { cwd: scratch })).toEqual(['tree git log (in .git)'])
+      expect(spawn('git ls-files', [], { shell: true })).toEqual(['tree git ls-files (in .)'])
+      expect(spawn('bash', ['-c', 'set -e\ncd x && git grep -n foo | head'])).toEqual(['tree git grep (in .)'])
+      expect(spawn('sh', ['-c', 'echo $(git ls-files)'])).toEqual(['tree git ls-files (in .)'])
+      expect(spawn('git', ['-c', 'core.quotepath=off', 'ls-files'])).toEqual(['tree git ls-files (in .)'])
+    })
+
+    it('does not fail git run in a scratch directory the test built', () => {
+      expect(spawn('git', ['init', '-q'], { cwd: scratch })).toEqual([])
+      expect(spawn('git', ['-C', scratch, 'commit', '-q', '-m', 'x'])).toEqual([])
+      expect(spawn('git', ['init', '-q', '--bare', '-b', 'main', scratch])).toEqual([])
+      expect(spawn('git', ['clone', '-q', scratch, join(scratch, 'copy')])).toEqual([])
+      expect(spawn('git', ['clone', '-q', 'https://example.invalid/r.git', join(scratch, 'copy')])).toEqual([])
+      expect(spawn('git', [`--git-dir=${scratch}`, 'merge-tree', '--write-tree', 'a', 'b'])).toEqual([])
+      expect(spawn('bash', ['-c', `cd ${scratch} && git status`], { cwd: scratch })).toEqual([])
+    })
+
+    it('still fails what a scratch-looking call can reach in the repo', () => {
+      // Copying FROM the repo reads it; a `--git-dir` that is not an object-store command leaves the work tree at the cwd.
+      expect(spawn('git', ['clone', '-q', ROOT, join(scratch, 'copy')])).toEqual(['tree git clone (in .)'])
+      expect(spawn('git', [`--git-dir=${scratch}`, 'status'])).toEqual(['tree git status (in .)'])
+      expect(spawn('git', [`--git-dir=${scratch}`, '--work-tree', ROOT, 'status'], { cwd: scratch })).toEqual(['tree git status (in .)'])
+    })
+
+    it('does not mistake the word `git` in a script\'s text for a git run', () => {
+      expect(spawn('bash', ['-c', 'echo "Push a git commit"\nprintf \'%s\' git'])).toEqual([])
+      expect(gitCallsOf('bash', ['-c', 'echo git ls-files'], false, ROOT)).toEqual([])
+      expect(gitCallsOf('node', ['git', 'ls-files'], false, ROOT)).toEqual([])
+    })
+
+    it('lets the repository metadata read through (`git remote`: .git/config, never a tracked file)', () => {
+      expect(spawn('git', ['remote', 'get-url', 'origin'])).toEqual([])
+    })
+
+    it('never covers a tree read, whatever is declared', () => {
+      expect(covered('', 'tree', [''])).toBe(false)
+      expect(covered('CODEOWNERS', 'tree', ['CODEOWNERS', '.github/'])).toBe(false)
+    })
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -280,9 +337,24 @@ describe('the read fence fails a narrow test that reads further, end to end (#38
       'undeclared-listing': `readdirSync(${JSON.stringify(join(ROOT, 'scripts'))})`,
       'undeclared-exists': `existsSync(${JSON.stringify(join(ROOT, 'drizzle'))})`,
       'swallowed-by-try': `try { readFileSync(${JSON.stringify(join(ROOT, 'apps/worker/app.ts'))}) } catch {}`,
+      // The whole-tree readers (#3817): git's output is invisible to an fs hook, so the fence
+      // must refuse the spawn itself. `trackedFiles` is the helper five narrow tests used.
+      'tracked-files-helper': `trackedFiles(${JSON.stringify(ROOT)})`,
+      'git-ls-files': `execFileSync('git', ['ls-files', '-z'], { cwd: ${JSON.stringify(ROOT)} })`,
+      'git-ls-files-shell-line': `execSync('git ls-files', { cwd: ${JSON.stringify(ROOT)} })`,
+      'git-ls-files-bash-c': `spawnSync('bash', ['-c', 'cd ${ROOT} && git ls-files | head -1'], { cwd: ${JSON.stringify(ROOT)} })`,
+      'git-in-scratch-repo': `{ const d = mkdtempSync(join(tmpdir(), 'probe-repo-')); execFileSync('git', ['init', '-q', d]); execFileSync('git', ['-C', d, 'status'], { cwd: ${JSON.stringify(ROOT)} }) }`,
     }
     for (const [name, body] of Object.entries(probes)) {
-      writeFileSync(join(dir, `${name}.test.ts`), `import { existsSync, readdirSync, readFileSync } from 'node:fs'\nit('reads', () => { ${body} })\n`)
+      writeFileSync(join(dir, `${name}.test.ts`), [
+        "import { execFileSync, execSync, spawnSync } from 'node:child_process'",
+        "import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'",
+        "import { tmpdir } from 'node:os'",
+        "import { join } from 'node:path'",
+        `import { trackedFiles } from ${JSON.stringify(join(ROOT, 'tests/orchestrator/codeowners.ts'))}`,
+        `void [existsSync, readdirSync, readFileSync, execFileSync, execSync, spawnSync, mkdtempSync, tmpdir, join, trackedFiles]`,
+        `it('reads', () => { ${body} })`,
+      ].join('\n') + '\n')
     }
     writeFileSync(join(dir, 'vitest.config.mjs'), `export default { test: { globals: true, include: ['*.test.ts'], setupFiles: [${JSON.stringify(join(ROOT, 'tests/orchestrator/split/read-fence.setup.ts'))}] } }\n`)
     const env = childEnv(['VITEST', 'FLEET_READ_FENCE'])
@@ -292,7 +364,7 @@ describe('the read fence fails a narrow test that reads further, end to end (#38
     const report = JSON.parse(readFileSync(out, 'utf8')) as { testResults: { name: string; status: string; message: string }[] }
     const byName = Object.fromEntries(report.testResults.map((r) => [r.name.split('/').pop()?.replace('.test.ts', ''), r]))
     expect(Object.keys(byName).sort()).toEqual(Object.keys(probes).sort())
-    for (const ok of ['declared-file', 'declared-listing', 'own-tree']) expect(byName[ok]?.status, ok).toBe('passed')
+    for (const ok of ['declared-file', 'declared-listing', 'own-tree', 'git-in-scratch-repo']) expect(byName[ok]?.status, ok).toBe('passed')
     const expectViolation = (name: string, text: string): void => {
       expect(byName[name]?.status, name).toBe('failed')
       expect(byName[name]?.message, name).toContain(text)
@@ -302,6 +374,10 @@ describe('the read fence fails a narrow test that reads further, end to end (#38
     expectViolation('undeclared-exists', 'exists drizzle')
     // The test caught the read itself: the fence still fails the file.
     expectViolation('swallowed-by-try', 'content apps/worker/app.ts')
+    expectViolation('tracked-files-helper', 'tree git ls-files (in .)')
+    expectViolation('git-ls-files', 'tree git ls-files (in .)')
+    expectViolation('git-ls-files-shell-line', 'tree git ls-files (in .)')
+    expectViolation('git-ls-files-bash-c', 'tree git ls-files (in .)')
   })
 })
 
@@ -336,6 +412,18 @@ export function importClosureOutside(root: string, entries: string[], ownTrees: 
   return [...outside].sort()
 }
 
+/**
+ * Does this source import a `codeowners.ts` helper that runs `git ls-files` over the whole
+ * tracked tree? Read off the syntax tree, so a mention in a comment or a string is not one.
+ */
+function importsWholeTreeReader(source: string): boolean {
+  const file = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true)
+  return file.statements.some((st) =>
+    ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier) && /(^|\/)codeowners(\.js|\.ts)?$/.test(st.moduleSpecifier.text) &&
+    st.importClause?.namedBindings !== undefined && ts.isNamedImports(st.importClause.namedBindings) &&
+    st.importClause.namedBindings.elements.some((e) => ['trackedFiles', 'trackedFilesUnder'].includes((e.propertyName ?? e.name).text)))
+}
+
 describe('the narrow group imports only declared source (#3817)', () => {
   const narrowTests = (readdirSync(join(ROOT, 'tests/orchestrator'), { recursive: true }) as string[])
     .filter((f) => f.endsWith('.test.ts') && !WIDE_TEST_FILES.includes(f)).map((f) => `tests/orchestrator/${f}`)
@@ -346,6 +434,22 @@ describe('the narrow group imports only declared source (#3817)', () => {
     expect(outside, 'the closure found nothing outside — the walk is broken').toContain('packages/protocol/tools/trust-snapshot.ts')
     const undeclared = outside.filter((f) => !covered(f, 'content', [...NARROW_INPUTS, ...NARROW_UNTRACKED_INPUTS]))
     expect(undeclared, 'declare it in narrow-inputs.ts and ORCHESTRATOR_NARROW_INPUTS_RE, or move the importing test to the wide group').toEqual([])
+  })
+
+  // The runtime fence refuses a `git` run in the repo, but only on a run that reaches it.
+  // This is the same property read off the source, so a guard that is skipped, swallowed
+  // or never executed (a `describe.skipIf`) still cannot leave a whole-tree reader narrow.
+  it('no narrow test, or file it imports, calls the whole-tree readers of codeowners.ts', () => {
+    const offenders = narrowTests.flatMap((t) =>
+      importClosureOutside(ROOT, [t], []).filter((f) => f !== 'tests/orchestrator/codeowners.ts' && importsWholeTreeReader(read(f))).map((f) => `${t} -> ${f}`))
+    expect(offenders, 'a test that lists the tracked tree is wide: add it to WIDE_TEST_FILES').toEqual([])
+  })
+
+  it('the tests that list the tracked tree are exactly the wide ones named for it', () => {
+    const callers = (readdirSync(join(ROOT, 'tests/orchestrator')) as string[])
+      .filter((f) => f.endsWith('.test.ts') && importsWholeTreeReader(read(`tests/orchestrator/${f}`)))
+    expect(callers.length, 'the scan found no caller — the pattern is broken').toBeGreaterThanOrEqual(5)
+    expect(callers.filter((f) => !WIDE_TEST_FILES.includes(f))).toEqual([])
   })
 
   describe('the rail can fail', () => {
@@ -359,6 +463,16 @@ describe('the narrow group imports only declared source (#3817)', () => {
       writeFileSync(join(root, 'apps/worker/lib/y.ts'), "import 'node:fs'\nimport { z } from './z'\nexport const y = 1\n")
       writeFileSync(join(root, 'apps/worker/lib/z.ts'), 'export const z = 1\n')
       expect(importClosureOutside(root, ['tests/orchestrator/a.test.ts'], own)).toEqual(['apps/worker/lib/y.ts', 'apps/worker/lib/z.ts'])
+    })
+
+    it('finds a whole-tree reader a test reaches through a helper it imports', () => {
+      const root = mkdtempSync(join(tmpdir(), 'closure-'))
+      mkdirSync(join(root, 'tests/orchestrator'), { recursive: true })
+      writeFileSync(join(root, 'tests/orchestrator/a.test.ts'), "import { all } from './helper.js'\n")
+      writeFileSync(join(root, 'tests/orchestrator/helper.ts'), "import { trackedFiles } from './codeowners.js'\nexport const all = () => trackedFiles()\n")
+      writeFileSync(join(root, 'tests/orchestrator/codeowners.ts'), 'export function trackedFiles() { return [] }\n')
+      const hit = importClosureOutside(root, ['tests/orchestrator/a.test.ts'], []).filter((f) => f !== 'tests/orchestrator/codeowners.ts' && importsWholeTreeReader(readFileSync(join(root, f), 'utf8')))
+      expect(hit).toEqual(['tests/orchestrator/helper.ts'])
     })
   })
 })
