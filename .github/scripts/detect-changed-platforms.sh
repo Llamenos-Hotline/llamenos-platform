@@ -270,10 +270,11 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # actions and scripts they assert on (.github/), every dependency manifest and
 # lockfile (audit-dependency-trees), the Android build files robolectric-offline
 # walks, and the whole scripts/ and orchestrator/ trees (mac-runner-disk-guard.test.ts
-# walks both for references to the guard). README.md and the worker/sidecar entry
-# points audit-dependency-trees.test.ts names are fixtures for a regex, not reads,
-# so they are NOT here.
-CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
+# walks both for references to the guard). The production dependency guard also
+# reads both Docker build definitions and the client workspace. README.md and the
+# worker/sidecar entry points audit-dependency-trees.test.ts names are fixtures for
+# a regex, not reads, so they are NOT here.
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
