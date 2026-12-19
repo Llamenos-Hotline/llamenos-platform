@@ -16,6 +16,8 @@
 #   5. actually BINDS and SERVES: GET /api/health/live and /api/health/ready
 #      over the container network both answer 200 (an image that migrates and
 #      then fails to bind still passed before this probe existed),
+#   6. serves the neutral server-rendered invite page, whose React and QR
+#      dependencies must remain in the production install,
 # and PostgreSQL afterwards holds the migrated schema.
 #
 # Why --cpu exists: Bun >= 1.4 selects simdutf's no-op stub on a VM CPU model
@@ -280,7 +282,7 @@ native_smoke() {
   fi
   echo "$gate" | sed 's/^/[image-smoke]   gate: /'
   echo "$gate" | grep -q '^\[migration-safety\] OK' || { log "FAIL: the migration safety gate did not report OK"; return 1; }
-  log "PASS: SCRAM auth + migrations ($tables tables); /api/health/live + /api/health/ready serve 200; migration safety gate runs in the image"
+  log "PASS: SCRAM auth + migrations ($tables tables); health endpoints and invite page serve; migration safety gate runs in the image"
 }
 
 # ─────────────────────────────────────────────────────────────────────────
