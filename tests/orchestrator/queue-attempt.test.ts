@@ -151,7 +151,7 @@ describe('configured limits — read from the workflow the run executed', () => 
     // Each must resolve to SOME literal limit — if a rename breaks the match,
     // every timeout of that job silently becomes "unknown" (fail closed, but
     // the feature would be dead for it). The exact minutes are not pinned.
-    for (const name of ['Updater pubkey is set', 'desktop-rust', 'backend-unit', 'ios-e2e / ui (2)', 'ios-e2e / build (mac)']) {
+    for (const name of ['docs-guard', 'desktop-rust', 'backend-unit', 'ios-e2e / ui (2)', 'ios-e2e / build (mac)']) {
       const l = limitFor(name, table)
       expect(l.ok, `${name}: ${l.ok ? '' : l.reason}`).toBe(true)
     }
