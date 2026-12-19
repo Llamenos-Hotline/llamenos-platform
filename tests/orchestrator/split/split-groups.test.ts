@@ -125,6 +125,17 @@ describe('the two groups partition the orchestrator suite (#3817)', () => {
     for (const f of WIDE_TEST_FILES) expect(onDisk, `${f} is named wide but does not exist`).toContain(`tests/orchestrator/${f}`)
   })
 
+  it('runs the real-codegen integration test wide when its protocol inputs change', () => {
+    const file = 'tests/orchestrator/review-generated-code.test.ts'
+    expect(wide).toContain(file)
+    expect(narrow).not.toContain(file)
+    for (const input of ['packages/protocol/tools/codegen.ts', 'packages/protocol/schemas/notes.ts']) {
+      const flags = classify([input])
+      expect(flags['backend'], input).toBe('true')
+      expect(flags['orchestrator'], input).toBe('false')
+    }
+  })
+
   it('a test file nobody classified is narrow, so it is fenced rather than dropped', () => {
     const newcomer = 'tests/orchestrator/a-brand-new-file.test.ts'
     expect(WIDE_TEST_FILES).not.toContain('a-brand-new-file.test.ts')
