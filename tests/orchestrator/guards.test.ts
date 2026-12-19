@@ -4002,11 +4002,11 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // pins the exact if: text instead, independent of any scenario.
   it.each([
     ['ios-build-test', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'"],
-    ['ios-e2e', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'"],
+    ['ios-e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.ios_forced_full == 'true')"],
     // #3788: the Android unit tests and lint report on the PR head too, not only
     // in the merge group. Dropping `pr_gate` puts them back in the queue alone.
     ['android-build-test', "(needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.android == 'true'"],
-    ['android-e2e', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.android == 'true'"],
+    ['android-e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.android_forced_full == 'true')"],
     ['desktop-unit', "needs.changes.outputs.desktop == 'true'"],
     // #1641's four newly-wired tiers. Each ran in no workflow at all before
     // it, so the mutation that matters most here is the reverse of the usual
@@ -4024,7 +4024,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     // #3788: as android-build-test above. `backend-bdd-opt-in` stays queue-only.
     ['backend-bdd', "(needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.backend == 'true'"],
     ['backend-bdd-opt-in', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.backend == 'true'"],
-    ['e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')"],
+    ['e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')"],
     ['backend-unit', "needs.changes.outputs.backend == 'true' || needs.changes.outputs.orchestrator == 'true'"],
     // Deliberately NOT revalidate-gated, unlike backend-bdd and e2e: one
     // postgres service container on a hosted runner, contending for nothing
@@ -4696,7 +4696,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // this file, and this pins the gates character-identical in both
   // directions: dropping `revalidate` from either, dropping either path term,
   // or deleting an `if:` outright must fail here.
-  const E2E_GATE = "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')"
+  const E2E_GATE = "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')"
 
   it.each([['e2e'], ['desktop-e2e']])('ci.yml "%s" carries exactly the shared e2e gate — changing either term must fail this test', (job) => {
     expect(jobLevelIf(jobBlock(ciYaml(), job))).toBe(E2E_GATE)

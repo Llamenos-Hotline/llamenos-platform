@@ -164,9 +164,15 @@ describe('latestQueueAttempts — the newest attempt wins, per branch, judged as
 describe('attributeJob / ownDiffFailures — the not-a-retry guard', () => {
   it('maps a called-workflow job name to the platform flags that schedule it', () => {
     expect(attributeJob('ios-build-test')).toEqual({ kind: 'platforms', flags: ['ios'] })
-    expect(attributeJob('ios-e2e / build (mac)')).toEqual({ kind: 'platforms', flags: ['ios'] })
+    expect(attributeJob('ios-e2e / build (mac)')).toEqual({ kind: 'platforms', flags: ['ios', 'ios_forced_full'] })
     expect(attributeJob('backend-bdd')).toEqual({ kind: 'platforms', flags: ['backend'] })
-    expect(attributeJob('backend-images / build')).toEqual({ kind: 'platforms', flags: ['android', 'ansible', 'backend', 'desktop'] })
+    expect(attributeJob('backend-images / build')).toEqual({ kind: 'platforms', flags: ['android', 'android_forced_full', 'ansible', 'backend', 'desktop', 'desktop_forced_full'] })
+  })
+
+  it('a forced-full regression schedules a job without making its failure the candidate\'s own (#3802)', () => {
+    // *_forced_full is main's regression state read at queue time, not a property of the diff.
+    expect(ownDiffFailures(['ios-e2e / build (mac)', 'android-e2e', 'e2e', 'desktop-e2e', 'backend-images / build'], NO_FLAGS)).toEqual([])
+    expect(ownDiffFailures(['android-e2e'], { ...NO_FLAGS, android: true })).toEqual(['android-e2e'])
   })
 
   it('the shared image job failing is the diff\'s fault for a backend or ansible diff, a sibling\'s for an iOS-only one', () => {

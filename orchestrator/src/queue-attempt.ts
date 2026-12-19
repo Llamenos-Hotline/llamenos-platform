@@ -112,23 +112,34 @@ export interface PlatformFlags {
   ansible: boolean
 }
 
+/** The `*_forced_full` outputs of ci.yml's `changes` job (#3802). They record the
+ *  state of main's last full regression, read once per merge-group run — they are
+ *  NOT a property of any candidate's diff, so they schedule a job without ever
+ *  implicating the candidate (see `ownDiffFailures`). */
+export type ForcedFullFlag = 'desktop_forced_full' | 'android_forced_full' | 'ios_forced_full'
+
+/** Every `needs.changes.outputs` flag that can schedule a queue-only job. */
+export type JobScheduleFlag = keyof PlatformFlags | ForcedFullFlag
+
 /** Flags a failed job's name maps to. ci.yml job names are prefixed onto
  *  called-workflow inner jobs (`ios-e2e / build (mac)`), so the key is the
  *  name up to the first ` / `. Bound to ci.yml by a test: every job gated
  *  on `revalidate` in ci.yml must appear here with exactly its other
  *  `needs.changes.outputs` flags. */
-export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly (keyof PlatformFlags)[]> = {
-  'e2e': ['desktop', 'backend'],
-  'desktop-e2e': ['desktop', 'backend'],
+export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly JobScheduleFlag[]> = {
+  'e2e': ['desktop', 'backend', 'desktop_forced_full'],
+  'desktop-e2e': ['desktop', 'backend', 'desktop_forced_full'],
   'backend-bdd': ['backend'],
   'backend-bdd-opt-in': ['backend'],
   'android-build-test': ['android'],
-  'android-e2e': ['android'],
+  'android-e2e': ['android', 'android_forced_full'],
   'ios-build-test': ['ios'],
-  'ios-e2e': ['ios'],
+  'ios-e2e': ['ios', 'ios_forced_full'],
   // The shared image job (#3797): scheduled by the union of its consumers' conditions.
-  'backend-images': ['android', 'ansible', 'backend', 'desktop'],
+  'backend-images': ['android', 'android_forced_full', 'ansible', 'backend', 'desktop', 'desktop_forced_full'],
 }
+
+const isForcedFull = (flag: JobScheduleFlag): flag is ForcedFullFlag => flag.endsWith('_forced_full')
 
 /** Jobs whose failure names no culprit: `ci-status` fails because a member
  *  failed; `changes` classifies, it does not judge. */
@@ -136,7 +147,7 @@ export const AGGREGATE_JOB_NAMES: readonly string[] = ['ci-status', 'changes']
 
 export type JobAttribution =
   | { kind: 'aggregate' }
-  | { kind: 'platforms'; flags: readonly (keyof PlatformFlags)[] }
+  | { kind: 'platforms'; flags: readonly JobScheduleFlag[] }
   | { kind: 'unknown' }
 
 export function attributeJob(jobName: string): JobAttribution {
@@ -157,7 +168,8 @@ export function ownDiffFailures(failedJobs: readonly string[], flags: PlatformFl
     const a = attributeJob(job)
     if (a.kind === 'aggregate') return false
     if (a.kind === 'unknown') return true
-    return a.flags.some((f) => flags[f])
+    // A forced-full flag is queue state, not the candidate's diff: it never makes a failure the candidate's own.
+    return a.flags.some((f) => !isForcedFull(f) && flags[f])
   })
 }
 

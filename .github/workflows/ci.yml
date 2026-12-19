@@ -90,6 +90,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read the singular stop-the-line tracker and exact-SHA recovery status.
+      issues: read
     # Scoped to `push` only (see #812). `head_commit` only exists on a push
     # payload — on `pull_request`/`merge_group` it is null, so the intended
     # guard silently evaluated to "run" there rather than skip. That is only
@@ -212,12 +214,15 @@ jobs:
       ci_tooling: ${{ steps.filter.outputs.ci_tooling }}
       android: ${{ steps.filter.outputs.android }}
       ios: ${{ steps.filter.outputs.ios }}
-      ios_tier: ${{ steps.filter.outputs.ios_tier }}
+      ios_tier: ${{ steps.regression.outputs.ios_tier || 'full' }}
       # The NARROW iOS flag: true only when the diff touches something
       # `ios-compile-check` reads (#3012). `ios` is a blast-radius flag and
       # would hand a Mac slot to every scripts/ or packages/shared/ edit.
       ios_compile: ${{ steps.filter.outputs.ios_compile }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      desktop_forced_full: ${{ steps.regression.outputs.desktop_forced_full }}
+      android_forced_full: ${{ steps.regression.outputs.android_forced_full }}
+      ios_forced_full: ${{ steps.regression.outputs.ios_forced_full }}
       backend: ${{ steps.filter.outputs.backend }}
       crypto: ${{ steps.filter.outputs.crypto }}
       orchestrator: ${{ steps.filter.outputs.orchestrator }}
@@ -229,6 +234,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Detect changes
         id: filter
@@ -423,6 +433,23 @@ jobs:
           fi
 
           printf '%s\n' "$CHANGED" | bash .github/scripts/detect-changed-platforms.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Apply full-regression stop-the-line state
+        id: regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          IOS_TIER: ${{ steps.filter.outputs.ios_tier }}
+        run: |
+          set -uo pipefail
+          # refs/ci/queue-target is fetched by Detect changes from the queue's target
+          # branch. It is the current main SHA, never the synthetic merge-group head.
+          CURRENT_SHA="$(git rev-parse refs/ci/queue-target 2>/dev/null || true)"
+          export CURRENT_SHA
+          # This command always emits a routing decision. Any missing or unreadable
+          # state is handled inside the script as forced FULL, never as a narrowed tier.
+          bun .github/scripts/main-regression.ts route
 
   # ─── Guard: No Generated Files In Git ────────────────────
   no-generated-files-in-git:
@@ -812,7 +839,7 @@ jobs:
   # tests/orchestrator/backend-image-reuse.test.ts fails when one is left out.
   backend-images:
     needs: changes
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ansible == 'true' || (needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.android == 'true'))
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ansible == 'true' || (needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.android == 'true' || needs.changes.outputs.desktop_forced_full == 'true' || needs.changes.outputs.android_forced_full == 'true'))
     # The ONLY job in this workflow with `packages: write`: the called workflow pushes the
     # internal CI package. A fork PR's token is read-only whatever is requested here.
     permissions:
@@ -827,7 +854,7 @@ jobs:
     needs: [changes, build, backend-images]
     # Playwright E2E exercises the desktop web frontend against a live
     # backend — relevant if either side changed (#664).
-    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')
     # Playwright ships a browser build and an apt dependency list per OS
     # release and refuses any release it has no table entry for. When
     # `ubuntu-latest` moved to 26.04, @playwright/test 1.59.1 had none and every
@@ -1038,7 +1065,7 @@ jobs:
     # (`bootstrap-backend` runs `up --build`), so both are relevant if either
     # side changed (#664), and both are heavy enough to belong behind
     # `revalidate` (#1426).
-    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')
     permissions:
       contents: read
       # Read-only; queue-early-exit reads this run's job list (#3787).
@@ -2784,7 +2811,7 @@ jobs:
   # ─── Android Instrumented Tests (Cucumber BDD on emulator) ──
   android-e2e:
     needs: [changes, backend-images]
-    if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.android_forced_full == 'true')
     runs-on: ubuntu-latest  # android emulator needs KVM (hosted x86_64 images provide it)
     permissions:
       contents: read
@@ -3842,7 +3869,7 @@ jobs:
   # this job is the aggregate of every job in the called workflow.
   ios-e2e:
     needs: changes
-    if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.ios_forced_full == 'true')
     permissions:
       contents: read
       # A called workflow can hold no permission its caller does not grant. The
@@ -4711,6 +4738,9 @@ jobs:
           ANDROID: ${{ needs.changes.outputs.android }}
           DESKTOP: ${{ needs.changes.outputs.desktop }}
           BACKEND: ${{ needs.changes.outputs.backend }}
+          DESKTOP_FORCED_FULL: ${{ needs.changes.outputs.desktop_forced_full }}
+          ANDROID_FORCED_FULL: ${{ needs.changes.outputs.android_forced_full }}
+          IOS_FORCED_FULL: ${{ needs.changes.outputs.ios_forced_full }}
           CRYPTO: ${{ needs.changes.outputs.crypto }}
           R_IOS_COMPILE: ${{ needs.ios-compile-check.result }}
           R_ANDROID_COMPILE: ${{ needs.android-compile-check.result }}
@@ -4763,6 +4793,10 @@ jobs:
             if { [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; } && [ "$R_E2E" = "skipped" ]; then gap="$gap e2e"; fi
             if { [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; } && [ "$R_DESKTOP_E2E" = "skipped" ]; then gap="$gap desktop-e2e"; fi
             if [ "$BACKEND" = "true" ] && [ "$R_BACKEND_BDD" = "skipped" ]; then gap="$gap backend-bdd"; fi
+            if [ "$DESKTOP_FORCED_FULL" = "true" ] && [ "$R_E2E" = "skipped" ]; then gap="$gap forced-full:e2e"; fi
+            if [ "$DESKTOP_FORCED_FULL" = "true" ] && [ "$R_DESKTOP_E2E" = "skipped" ]; then gap="$gap forced-full:desktop-e2e"; fi
+            if [ "$ANDROID_FORCED_FULL" = "true" ] && [ "$R_ANDROID_E2E" = "skipped" ]; then gap="$gap forced-full:android-e2e"; fi
+            if [ "$IOS_FORCED_FULL" = "true" ] && [ "$R_IOS_E2E" = "skipped" ]; then gap="$gap forced-full:ios-e2e"; fi
           fi
 
           # crypto-tests has no `revalidate` deferral: its `if:` is exactly

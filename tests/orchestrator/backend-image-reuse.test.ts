@@ -133,6 +133,8 @@ describe('every consumer loads, never builds', () => {
       'ci.yml#desktop-e2e',
       'ci.yml#e2e',
       'ci.yml#production-smoke',
+      'main-canary.yml#android-e2e',
+      'main-canary.yml#desktop-e2e',
       'main-canary.yml#e2e',
     ])
   })
