@@ -1171,7 +1171,7 @@
     {
       "functionName": "request",
       "file": "src/client/lib/api/client.ts",
-      "line": 189,
+      "line": 200,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1185,7 +1185,7 @@
     {
       "functionName": "isHubNotFound",
       "file": "src/client/lib/api/client.ts",
-      "line": 334,
+      "line": 346,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1199,7 +1199,7 @@
     {
       "functionName": "getApiErrorCode",
       "file": "src/client/lib/api/client.ts",
-      "line": 345,
+      "line": 357,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1213,7 +1213,7 @@
     {
       "functionName": "isNetworkError",
       "file": "src/client/lib/api/client.ts",
-      "line": 386,
+      "line": 398,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1227,7 +1227,7 @@
     {
       "functionName": "isDeferredRequest",
       "file": "src/client/lib/api/client.ts",
-      "line": 398,
+      "line": 410,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1241,7 +1241,7 @@
     {
       "functionName": "setActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 417,
+      "line": 429,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1255,7 +1255,7 @@
     {
       "functionName": "getActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 422,
+      "line": 434,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1269,7 +1269,7 @@
     {
       "functionName": "subscribeActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 429,
+      "line": 441,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1283,7 +1283,7 @@
     {
       "functionName": "hp",
       "file": "src/client/lib/api/client.ts",
-      "line": 435,
+      "line": 447,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1297,7 +1297,7 @@
     {
       "functionName": "activeHubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 453,
+      "line": 465,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1311,7 +1311,7 @@
     {
       "functionName": "hubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 463,
+      "line": 475,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1325,7 +1325,7 @@
     {
       "functionName": "getConfig",
       "file": "src/client/lib/api/client.ts",
-      "line": 474,
+      "line": 486,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1826,7 +1826,7 @@
     {
       "functionName": "addAssigneeEnvelopes",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 95,
+      "line": 102,
       "method": "POST",
       "pathPattern": "/conversations/:param/assignee-envelopes",
       "serverPath": "/api/hubs/:hubId/conversations/:id/assignee-envelopes",
