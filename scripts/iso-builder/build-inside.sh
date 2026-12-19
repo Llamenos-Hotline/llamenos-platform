@@ -136,8 +136,9 @@ SSH_PUBKEY_B64="$(printf '%s' "$SSH_PUBKEY" | base64 -w 0)"
 export HOSTNAME USERNAME LOCALE TIMEZONE DISK UNLOCK_MODE
 export SSH_PUBKEY_B64 STATIC_IP GATEWAY DNS
 
-envsubst '${HOSTNAME} ${USERNAME} ${LOCALE} ${TIMEZONE} ${DISK} ${UNLOCK_MODE} ${SSH_PUBKEY_B64} ${STATIC_IP} ${GATEWAY} ${DNS}' \
-  < /usr/local/share/llamenos-iso/preseed.cfg.template \
+# Static mode also renders the installer's own netcfg answers (see
+# render-preseed.sh); validation failures abort the build here.
+/usr/local/share/llamenos-iso/render-preseed.sh \
   > "${WORK_DIR}/preseed.cfg"
 
 # --- 5. Inject preseed into initrd ---
