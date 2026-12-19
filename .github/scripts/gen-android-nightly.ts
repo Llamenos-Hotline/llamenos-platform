@@ -26,10 +26,14 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-export const ROOT = join(import.meta.dir, '..', '..')
+export const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const CI_PATH = '.github/workflows/ci.yml'
 export const NIGHTLY_PATH = '.github/workflows/android-nightly.yml'
+export const CANARY_PATH = '.github/workflows/main-canary.yml'
+export const CANARY_BEGIN = '  # BEGIN GENERATED ANDROID E2E — gen-android-nightly.ts'
+export const CANARY_END = '  # END GENERATED ANDROID E2E'
 
 /** The step the added steps go in front of: still after both emulator attempts, still before teardown. */
 export const ANCHOR_STEP = 'Smoke check sidecar health endpoints'
@@ -149,7 +153,41 @@ export function render(ci: string): string {
   return `${HEADER}${envBlock(ci)}\njobs:\n${BACKEND_IMAGES_JOB}${job}`
 }
 
+export function renderCanaryJob(ci: string): string {
+  let job = jobBlock(ci)
+  job = once(
+    job,
+    /^ {4}needs: .*\n/m,
+    () => '    name: full android-e2e (${{ matrix.shard }})\n    needs: [gate, backend-images]\n',
+    '`needs:` line',
+  )
+  job = once(job, /^ {4}if: .*\n/m, () => "    if: ${{ needs.gate.outputs.run == 'true' }}\n", 'job-level `if:` line')
+  job = once(
+    job,
+    /^ {8}uses: gradle\/actions\/setup-gradle@.*\n(?! {8}with:)/m,
+    (m) => `${m}        with:\n          cache-read-only: true\n`,
+    'Setup Gradle step without a `with:` block',
+  )
+  const upload = job.match(/^ {8}uses: actions\/upload-artifact@.*$/m)?.[0]
+  if (!upload) throw new Error("gen-android-nightly: ci.yml's android-e2e job has no upload-artifact step to take the pin from")
+  job = once(job, new RegExp(`^ {6}- name: ${ANCHOR_STEP}\\n`, 'm'), (m) => `${addedSteps(upload)}${m}`, `"${ANCHOR_STEP}" step`)
+  return job
+}
+
+export function injectCanaryJob(canary: string, ci: string): string {
+  const pattern = new RegExp(`^${CANARY_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n[\\s\\S]*?^${CANARY_END}$`, 'm')
+  if (pattern.exec(canary) === null) throw new Error('gen-android-nightly: main-canary.yml is missing its generated Android markers')
+  return canary.replace(pattern, () => `${CANARY_BEGIN}\n${renderCanaryJob(ci)}${CANARY_END}`)
+}
+
 if (import.meta.main) {
-  writeFileSync(join(ROOT, NIGHTLY_PATH), render(readFileSync(join(ROOT, CI_PATH), 'utf8')))
+  const ci = readFileSync(join(ROOT, CI_PATH), 'utf8')
+  writeFileSync(join(ROOT, NIGHTLY_PATH), render(ci))
   console.log(`wrote ${NIGHTLY_PATH}`)
+  const canaryPath = join(ROOT, CANARY_PATH)
+  const canary = readFileSync(canaryPath, 'utf8')
+  if (canary.includes(CANARY_BEGIN)) {
+    writeFileSync(canaryPath, injectCanaryJob(canary, ci))
+    console.log(`updated ${CANARY_PATH}`)
+  }
 }

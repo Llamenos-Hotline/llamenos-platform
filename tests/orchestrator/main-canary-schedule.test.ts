@@ -258,10 +258,18 @@ describe('main-canary skip decision (#3799)', () => {
     expect(d.run).toBe('false')
   })
 
-  it('skips when everything since the last green canary is outside the desktop/backend scope', () => {
-    const d = decide({ event: 'schedule', green: 'first', changed: ['docs/a.md', 'apps/ios/Sources/A.swift', 'site/src/p.astro'] })
+  it('skips when everything since the last green canary is outside every client/backend scope', () => {
+    const d = decide({ event: 'schedule', green: 'first', changed: ['docs/a.md', 'site/src/p.astro'] })
     expect(d.status, d.out).toBe(0)
     expect(d.run).toBe('false')
+  })
+
+  it('runs when an iOS file changed since the last green canary', () => {
+    expect(decide({ event: 'schedule', green: 'first', changed: ['apps/ios/Sources/A.swift'] }).run).toBe('true')
+  })
+
+  it('runs when an Android file changed since the last green canary', () => {
+    expect(decide({ event: 'schedule', green: 'first', changed: ['apps/android/app/src/main/A.kt'] }).run).toBe('true')
   })
 
   it('skips CI-tooling-only changes the queue desktop scope skips (the old paths-ignore ran these)', () => {
@@ -322,12 +330,10 @@ describe('main-canary failure reporting is preserved (#3799)', () => {
     expect(TEXT).not.toContain('github.event.before')
   })
 
-  it('opens or comments on ONE labelled `[main-canary]` issue, never one that auto-dispatches a worker', () => {
-    expect(reportScript).toContain('[main-canary]')
-    expect(reportScript).toMatch(/gh issue create[^\n]*--label ci/)
-    expect(reportScript).toMatch(/gh issue comment/)
+  it('records the verdict and opens or updates ONE labelled `[main-canary]` issue through the shared state script', () => {
+    expect(reportScript).toContain('.github/scripts/main-regression.ts record')
+    expect(report.permissions).toMatchObject({ issues: 'write', actions: 'read', statuses: 'write' })
     expect(reportScript).not.toContain('agent-dispatchable')
-    expect(report.permissions).toMatchObject({ issues: 'write', actions: 'read' })
   })
 
   it('identifies the run and its trigger in the issue', () => {
@@ -335,15 +341,18 @@ describe('main-canary failure reporting is preserved (#3799)', () => {
     expect(reportScript).toMatch(/EVENT_NAME|github\.event_name/)
   })
 
-  it('closes the open canary issue only on a fully green run', () => {
+  it('records recovery and closes the open canary issue only on a fully green all-client run', () => {
     expect(recover.if).toContain("needs.build.result == 'success'")
     expect(recover.if).toContain("needs.e2e.result == 'success'")
-    expect(JSON.stringify(recover.steps)).toContain('gh issue close')
+    expect(recover.if).toContain("needs.desktop-e2e.result == 'success'")
+    expect(recover.if).toContain("needs.android-e2e.result == 'success'")
+    expect(recover.if).toContain("needs.ios-e2e.result == 'success'")
+    expect(JSON.stringify(recover.steps)).toContain('.github/scripts/main-regression.ts record')
   })
 
   it('is still not a gate: nothing in ci.yml waits for it and no ruleset context names it', () => {
     const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
     expect(ci).not.toMatch(/main-canary/)
-    expect(TEXT).toMatch(/MUST NEVER BE ONE/)
+    expect(TEXT).toContain('not by making the canary a required queue check')
   })
 })

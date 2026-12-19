@@ -1,0 +1,310 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
+import {
+  CLIENTS,
+  RELEASE_READY_CONTEXT,
+  TRACKING_TITLE,
+  clientContext,
+  parseTrackingBody,
+  recordRegression,
+  routeRegression,
+  type Client,
+  type ClientOutcome,
+  type CommitStatus,
+  type RegressionIo,
+  type TrackingIssue,
+} from '../../.github/scripts/main-regression.js'
+import { injectCanaryJob } from '../../.github/scripts/gen-android-nightly.js'
+
+const ROOT = join(__dirname, '..', '..')
+const SHA_A = 'a'.repeat(40)
+const SHA_B = 'b'.repeat(40)
+const RUN_A = 'https://github.com/example/llamenos/actions/runs/101'
+const RUN_B = 'https://github.com/example/llamenos/actions/runs/102'
+const outcomes = (desktop: ClientOutcome, android: ClientOutcome, ios: ClientOutcome): Record<Client, ClientOutcome> => ({ desktop, android, ios })
+
+class FakeIo implements RegressionIo {
+  issues: TrackingIssue[] = []
+  statuses: CommitStatus[] = []
+  posted: Array<{ sha: string; status: CommitStatus }> = []
+  created = 0
+  updated: number[] = []
+  closed: number[] = []
+  comments: number[] = []
+  failReads = false
+
+  listIssues(): TrackingIssue[] {
+    if (this.failReads) throw new Error('API unavailable')
+    return this.issues
+  }
+  getStatuses(): CommitStatus[] {
+    if (this.failReads) throw new Error('API unavailable')
+    return this.statuses
+  }
+  postStatus(sha: string, status: CommitStatus): void {
+    this.posted.push({ sha, status })
+  }
+  createIssue(title: string, body: string): number {
+    this.created += 1
+    const number = 900 + this.created
+    this.issues.push({ number, title, body })
+    return number
+  }
+  updateIssue(number: number, body: string): void {
+    this.updated.push(number)
+    const issue = this.issues.find(i => i.number === number)
+    if (issue) issue.body = body
+  }
+  commentIssue(number: number): void {
+    this.comments.push(number)
+  }
+  closeIssue(number: number): void {
+    this.closed.push(number)
+    this.issues = this.issues.filter(i => i.number !== number)
+  }
+}
+
+function record(io: FakeIo, result: Record<Client, ClientOutcome>, sha = SHA_A, runUrl = RUN_A): void {
+  recordRegression(io, { sha, runUrl, outcomes: result, evidence: 'failed jobs and suspects' })
+}
+
+describe('exact-SHA full-regression evidence (#3802 stage 1)', () => {
+  it('posts green release-ready and per-client statuses to the tested SHA, with the run as evidence', () => {
+    const io = new FakeIo()
+    record(io, outcomes('success', 'success', 'success'))
+
+    expect(io.posted.map(p => p.sha)).toEqual(Array(4).fill(SHA_A))
+    expect(io.posted.map(p => p.status.context).sort()).toEqual([RELEASE_READY_CONTEXT, ...CLIENTS.map(clientContext)].sort())
+    for (const p of io.posted) {
+      expect(p.status.state).toBe('success')
+      expect(p.status.target_url).toBe(RUN_A)
+      expect(p.status.description).toContain(SHA_A)
+    }
+  })
+
+  it('never writes release-ready green for a partial or missing verdict', () => {
+    for (const result of [outcomes('success', 'failure', 'success'), outcomes('success', 'none', 'success')]) {
+      const io = new FakeIo()
+      record(io, result)
+      const ready = io.posted.find(p => p.status.context === RELEASE_READY_CONTEXT)
+      expect(ready?.status.state).not.toBe('success')
+    }
+  })
+
+  it('refuses a branch name, merge ref, short SHA, or evidence URL unrelated to the run', () => {
+    for (const bad of [
+      { sha: 'main', runUrl: RUN_A },
+      { sha: SHA_A.slice(0, 7), runUrl: RUN_A },
+      { sha: SHA_A, runUrl: 'https://example.com/not-the-run' },
+    ]) {
+      const io = new FakeIo()
+      expect(() => recordRegression(io, { ...bad, outcomes: outcomes('success', 'success', 'success'), evidence: '' })).toThrow()
+      expect(io.posted).toEqual([])
+    }
+  })
+
+  it('marks a red run on the exact SHA and names the affected client in its status', () => {
+    const io = new FakeIo()
+    record(io, outcomes('failure', 'success', 'success'))
+    const ready = io.posted.find(p => p.status.context === RELEASE_READY_CONTEXT)
+    const desktop = io.posted.find(p => p.status.context === clientContext('desktop'))
+    expect(ready).toMatchObject({ sha: SHA_A })
+    expect(ready?.status.state).toBe('failure')
+    expect(desktop?.status.state).toBe('failure')
+    expect(desktop?.status.target_url).toBe(RUN_A)
+  })
+})
+
+describe('one tracking issue and red/green transitions', () => {
+  it('opens once, updates that issue on the next red run, and accumulates affected clients', () => {
+    const io = new FakeIo()
+    record(io, outcomes('failure', 'success', 'success'))
+    record(io, outcomes('success', 'failure', 'success'), SHA_B, RUN_B)
+
+    expect(io.created).toBe(1)
+    expect(io.updated).toEqual([901])
+    expect(io.issues).toHaveLength(1)
+    expect(io.issues[0]?.title).toBe(TRACKING_TITLE)
+    expect(io.issues[0]?.body).toContain(SHA_B)
+    expect(io.issues[0]?.body).toContain(RUN_B)
+    expect(parseTrackingBody(io.issues[0]!.body)).toEqual({
+      desktop: { sha: SHA_A, runUrl: RUN_A },
+      android: { sha: SHA_B, runUrl: RUN_B },
+    })
+  })
+
+  it('does not clear a previously red client on a partial green run', () => {
+    const io = new FakeIo()
+    record(io, outcomes('failure', 'success', 'success'))
+    record(io, outcomes('success', 'failure', 'success'), SHA_B, RUN_B)
+    expect(parseTrackingBody(io.issues[0]!.body)).toHaveProperty('desktop')
+    expect(io.closed).toEqual([])
+  })
+
+  it('clears all forced-FULL state and closes only after an all-client green run on a new SHA', () => {
+    const io = new FakeIo()
+    record(io, outcomes('failure', 'failure', 'success'))
+    record(io, outcomes('success', 'success', 'success'), SHA_B, RUN_B)
+    expect(io.created).toBe(1)
+    expect(io.closed).toEqual([901])
+    expect(io.issues).toEqual([])
+    expect(io.posted.filter(p => p.status.context === RELEASE_READY_CONTEXT).at(-1)).toMatchObject({
+      sha: SHA_B,
+      status: { state: 'success', target_url: RUN_B },
+    })
+  })
+
+  it('treats cancelled or unreadable client results as no verdict, never recovery', () => {
+    const io = new FakeIo()
+    record(io, outcomes('failure', 'success', 'success'))
+    record(io, outcomes('none', 'none', 'none'), SHA_B, RUN_B)
+    expect(io.closed).toEqual([])
+    expect(parseTrackingBody(io.issues[0]!.body)).toHaveProperty('desktop')
+  })
+
+  it('upgrades a legacy tracker without duplicating it, and lets a full green run close it', () => {
+    const io = new FakeIo()
+    io.issues = [{ number: 88, title: '[main-canary] main is red at old', body: 'legacy evidence without machine state' }]
+    record(io, outcomes('failure', 'success', 'success'))
+    expect(io.created).toBe(0)
+    expect(io.updated).toEqual([88])
+    expect(parseTrackingBody(io.issues[0]!.body)).toEqual({
+      desktop: { sha: SHA_A, runUrl: RUN_A },
+      android: { sha: SHA_A, runUrl: RUN_A },
+      ios: { sha: SHA_A, runUrl: RUN_A },
+    })
+    record(io, outcomes('success', 'success', 'success'), SHA_B, RUN_B)
+    expect(io.closed).toEqual([88])
+  })
+
+  it('repairs duplicate open trackers by updating the oldest and closing the rest', () => {
+    const io = new FakeIo()
+    record(io, outcomes('failure', 'success', 'success'))
+    const first = io.issues[0]!
+    io.issues.push({ ...first, number: 902 })
+    record(io, outcomes('failure', 'success', 'success'), SHA_B, RUN_B)
+    expect(io.created).toBe(1)
+    expect(io.updated).toContain(901)
+    expect(io.closed).toEqual([902])
+  })
+})
+
+describe('merge-group forced-FULL routing', () => {
+  function redIssue(red: Client[] = ['desktop']): TrackingIssue {
+    const io = new FakeIo()
+    record(io, outcomes(red.includes('desktop') ? 'failure' : 'success', red.includes('android') ? 'failure' : 'success', red.includes('ios') ? 'failure' : 'success'))
+    return io.issues[0]!
+  }
+
+  it('preserves the normal iOS tier when no stop-the-line issue exists', () => {
+    const io = new FakeIo()
+    expect(routeRegression(io, SHA_B, 'smoke')).toMatchObject({
+      forced: { desktop: false, android: false, ios: false },
+      iosTier: 'smoke',
+    })
+  })
+
+  it('forces only the affected client while its recovery SHA has no green verdict', () => {
+    const io = new FakeIo()
+    io.issues = [redIssue(['desktop'])]
+    expect(routeRegression(io, SHA_B, 'smoke')).toMatchObject({
+      forced: { desktop: true, android: false, ios: false },
+      iosTier: 'smoke',
+    })
+  })
+
+  it('clears forced FULL only for valid green release-ready evidence on the current target SHA', () => {
+    const io = new FakeIo()
+    io.issues = [redIssue(['desktop', 'ios'])]
+    io.statuses = [{ context: RELEASE_READY_CONTEXT, state: 'success', target_url: RUN_B, description: `green at ${SHA_B}` }]
+    expect(routeRegression(io, SHA_B, 'smoke')).toMatchObject({
+      forced: { desktop: false, android: false, ios: false },
+      iosTier: 'smoke',
+    })
+  })
+
+  it.each([
+    ['missing', []],
+    ['pending', [{ context: RELEASE_READY_CONTEXT, state: 'pending', target_url: RUN_B, description: `at ${SHA_B}` }]],
+    ['red', [{ context: RELEASE_READY_CONTEXT, state: 'failure', target_url: RUN_B, description: `at ${SHA_B}` }]],
+    ['wrong-SHA evidence', [{ context: RELEASE_READY_CONTEXT, state: 'success', target_url: RUN_B, description: `at ${SHA_A}` }]],
+    ['wrong run evidence', [{ context: RELEASE_READY_CONTEXT, state: 'success', target_url: 'https://example.com', description: `at ${SHA_B}` }]],
+  ])('keeps forced FULL for %s recovery evidence', (_name, statuses) => {
+    const io = new FakeIo()
+    io.issues = [redIssue(['desktop'])]
+    io.statuses = statuses as CommitStatus[]
+    expect(routeRegression(io, SHA_B, 'smoke').forced.desktop).toBe(true)
+  })
+
+  it('fails closed to FULL for every client when the tracking issue is malformed', () => {
+    const io = new FakeIo()
+    io.issues = [{ number: 1, title: TRACKING_TITLE, body: 'old canary issue without machine state' }]
+    expect(routeRegression(io, SHA_B, 'smoke')).toMatchObject({
+      forced: { desktop: true, android: true, ios: true },
+      iosTier: 'full',
+    })
+  })
+
+  it('fails closed to FULL when the API cannot be read', () => {
+    const io = new FakeIo()
+    io.issues = [redIssue(['desktop'])]
+    io.failReads = true
+    expect(() => routeRegression(io, SHA_B, 'smoke')).toThrow('API unavailable')
+  })
+
+  it('forces an unknown iOS tier to FULL even without a red issue', () => {
+    const io = new FakeIo()
+    expect(routeRegression(io, SHA_B, 'unexpected').iosTier).toBe('full')
+  })
+})
+
+describe('workflow wiring for stage 1', () => {
+  const canaryText = readFileSync(join(ROOT, '.github/workflows/main-canary.yml'), 'utf8')
+  const canary = parseYaml(canaryText) as { jobs: Record<string, { needs?: string[]; if?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string>; permissions?: Record<string, string>; steps?: Array<{ run?: string }> }> }
+  const ciText = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
+  const ci = parseYaml(ciText) as { jobs: Record<string, { outputs?: Record<string, string>; if?: string; steps?: Array<{ run?: string }> }> }
+
+  it('runs every full client suite on the same tested SHA', () => {
+    expect(canary.jobs['desktop-e2e']).toBeDefined()
+    expect(canary.jobs['android-e2e']?.steps?.length).toBeGreaterThan(0)
+    expect(canaryText).toContain('BEGIN GENERATED ANDROID E2E')
+    expect(canary.jobs['ios-e2e']).toMatchObject({ uses: './.github/workflows/ios-e2e.yml', with: { tier: 'full' } })
+    expect(canaryText).not.toMatch(/with:\s*\n\s*tier:\s*['"]?smoke/)
+  })
+
+  it('keeps the generated full Android job synchronized with the queue job', () => {
+    expect(injectCanaryJob(canaryText, ciText)).toBe(canaryText)
+  })
+
+  it('records both red and green verdicts with permission to write commit statuses', () => {
+    for (const name of ['report', 'recover']) {
+      const job = canary.jobs[name]!
+      expect(job.permissions?.statuses).toBe('write')
+      expect(job.env?.RELEASE_ELIGIBLE).toBe("${{ github.ref == 'refs/heads/main' }}")
+      expect(JSON.stringify(job.steps)).toContain('.github/scripts/main-regression.ts record')
+      expect(job.if).toContain('desktop-e2e')
+      expect(job.if).toContain('android-e2e')
+      expect(job.if).toContain('ios-e2e')
+    }
+  })
+
+  it('routes merge groups from the verdict and forces the affected full suites to run', () => {
+    expect(ci.jobs.changes?.outputs).toHaveProperty('desktop_forced_full')
+    expect(ci.jobs.changes?.outputs).toHaveProperty('android_forced_full')
+    expect(ci.jobs.changes?.outputs).toHaveProperty('ios_forced_full')
+    expect(JSON.stringify(ci.jobs.changes?.steps)).toContain('.github/scripts/main-regression.ts route')
+    expect(ci.jobs.e2e?.if).toContain('desktop_forced_full')
+    expect(ci.jobs['desktop-e2e']?.if).toContain('desktop_forced_full')
+    expect(ci.jobs['android-e2e']?.if).toContain('android_forced_full')
+    expect(ci.jobs['ios-e2e']?.if).toContain('ios_forced_full')
+  })
+
+  it('does not introduce Android or desktop queue smoke tiering in stage 1', () => {
+    expect(ci.jobs.changes?.outputs).not.toHaveProperty('android_tier')
+    expect(ci.jobs.changes?.outputs).not.toHaveProperty('desktop_tier')
+    expect(ciText).not.toContain('--grep @smoke')
+    expect(ciText).not.toContain('--grep=@smoke')
+  })
+})
