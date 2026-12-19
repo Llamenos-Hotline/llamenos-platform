@@ -1,7 +1,7 @@
 /**
  * Tauri Rust crate / npm package version alignment.
  *
- * `apps/desktop/Cargo.toml`'s `tauri` dependency and `package.json`'s
+ * `apps/desktop/Cargo.toml`'s `tauri` dependency and `src/client/package.json`'s
  * `@tauri-apps/api` dependency used to be declared as independent floating
  * ranges (`tauri = { version = "2", ... }` and `"@tauri-apps/api": "^2.10.1"`).
  * Nothing coupled them, so a routine `cargo update` or `bun update` could
@@ -53,6 +53,7 @@ const __dirname = dirname(__filename)
 const REPO_ROOT = resolve(__dirname, '..')
 const CARGO_TOML_PATH = resolve(REPO_ROOT, 'apps/desktop/Cargo.toml')
 const PACKAGE_JSON_PATH = resolve(REPO_ROOT, 'package.json')
+const CLIENT_PACKAGE_JSON_PATH = resolve(REPO_ROOT, 'src/client/package.json')
 
 interface MajorMinor {
   raw: string
@@ -85,8 +86,10 @@ function parseMajorMinor(raw: string, context: string): MajorMinor {
  */
 function readAllTauriVersions(): Array<{ label: string; version: MajorMinor; raw: string }> {
   const pkg = JSON.parse(readFileSync(PACKAGE_JSON_PATH, 'utf-8')) as {
-    dependencies?: Record<string, string>
     devDependencies?: Record<string, string>
+  }
+  const clientPkg = JSON.parse(readFileSync(CLIENT_PACKAGE_JSON_PATH, 'utf-8')) as {
+    dependencies?: Record<string, string>
   }
   const cargoMatch = readFileSync(CARGO_TOML_PATH, 'utf-8').match(
     /^tauri\s*=\s*(?:"([^"]+)"|\{[^}]*version\s*=\s*"([^"]+)")/m,
@@ -95,14 +98,14 @@ function readAllTauriVersions(): Array<{ label: string; version: MajorMinor; raw
     throw new Error(`Could not find a top-level "tauri" dependency in ${CARGO_TOML_PATH}`)
   }
   const cargoRaw = (cargoMatch[1] ?? cargoMatch[2]) as string
-  const apiRaw = pkg.dependencies?.['@tauri-apps/api']
+  const apiRaw = clientPkg.dependencies?.['@tauri-apps/api']
   const cliRaw = pkg.devDependencies?.['@tauri-apps/cli']
-  if (!apiRaw) throw new Error(`package.json has no "@tauri-apps/api" entry under "dependencies"`)
+  if (!apiRaw) throw new Error(`src/client/package.json has no "@tauri-apps/api" entry under "dependencies"`)
   if (!cliRaw) throw new Error(`package.json has no "@tauri-apps/cli" entry under "devDependencies"`)
 
   return [
     { label: 'apps/desktop/Cargo.toml "tauri" crate', version: parseMajorMinor(cargoRaw, 'Cargo.toml "tauri"'), raw: cargoRaw },
-    { label: 'package.json "@tauri-apps/api"', version: parseMajorMinor(apiRaw, 'package.json "@tauri-apps/api"'), raw: apiRaw },
+    { label: 'src/client/package.json "@tauri-apps/api"', version: parseMajorMinor(apiRaw, 'src/client/package.json "@tauri-apps/api"'), raw: apiRaw },
     { label: 'package.json "@tauri-apps/cli"', version: parseMajorMinor(cliRaw, 'package.json "@tauri-apps/cli"'), raw: cliRaw },
   ]
 }
@@ -118,7 +121,7 @@ test.describe('Tauri version alignment', () => {
       rust.major === api.major && rust.minor === api.minor,
       `Tauri Rust crate (${rust.raw}) and npm @tauri-apps/api (${api.raw}) are on ` +
         `different minors. \`tauri build\` hard-fails on this exact mismatch — bump ` +
-        `both apps/desktop/Cargo.toml's "tauri" dependency and package.json's ` +
+        `both apps/desktop/Cargo.toml's "tauri" dependency and src/client/package.json's ` +
         `"@tauri-apps/api" dependency together to a matching version.`,
     ).toBe(true)
 
