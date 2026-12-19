@@ -1227,7 +1227,7 @@ jobs:
           TIER="${DESKTOP_TIER:-full}"
           if [ "$TIER" = "smoke" ]; then
             echo "desktop non-BDD tier=smoke (tests/smoke.spec.ts)" | tee -a "$GITHUB_STEP_SUMMARY"
-            bunx playwright test --project=bootstrap --project=chromium-smoke
+            bunx playwright test --project=chromium-smoke
           else
             TIER=full
             echo "desktop non-BDD tier=full" | tee -a "$GITHUB_STEP_SUMMARY"

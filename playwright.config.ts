@@ -170,7 +170,6 @@ const playwrightConfig = defineConfig({
       name: "chromium-smoke",
       use: { ...devices["Desktop Chrome"] },
       testMatch: ["**/smoke.spec.ts"],
-      dependencies: ["bootstrap"],
     },
     {
       ...defineBddProject({

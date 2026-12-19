@@ -123,6 +123,17 @@ describe('stage 2 change-based client routing (#3802)', () => {
     expect(classify([file])).toMatchObject({ android_tier: android, desktop_tier: desktop })
   })
 
+  it('marks every feature file shipped into the Android test APK as a direct FULL input', () => {
+    const gradle = readFileSync(join(ROOT, 'apps/android/app/build.gradle.kts'), 'utf8')
+    const sources = [...gradle.matchAll(/from\("\$\{rootProject\.projectDir\}\/\.\.\/\.\.\/(packages\/test-specs\/features\/[^"]+)"\)/g)].map(m => join(ROOT, m[1]!))
+    expect(sources.length).toBeGreaterThan(0)
+    const shipped = sources.flatMap(path => statSync(path).isDirectory() ? featureFiles(path) : [path])
+    expect(shipped.length).toBeGreaterThan(0)
+    for (const path of shipped) {
+      expect(classify([relative(ROOT, path)]).android_tier, relative(ROOT, path)).toBe('full')
+    }
+  })
+
   it('a direct input anywhere in a mixed diff wins over backend smoke eligibility', () => {
     expect(classify(['apps/worker/routes/notes.ts', 'apps/android/app/build.gradle.kts'])).toMatchObject({
       android_tier: 'full', desktop_tier: 'smoke',
@@ -144,7 +155,7 @@ describe('stage 2 workflow execution and wall-time ceiling (#3802)', () => {
     expect(ciText).toContain('check_job "desktop-e2e"')
     for (const [job, step, full, reduced] of [
       ['e2e', 'Run E2E tests', '--project=bootstrap --project=bdd ', '--project=bootstrap --project=bdd-smoke '],
-      ['desktop-e2e', 'Run desktop E2E tests', '--project=bootstrap --project=chromium', '--project=bootstrap --project=chromium-smoke'],
+      ['desktop-e2e', 'Run desktop E2E tests', '--project=bootstrap --project=chromium', 'bunx playwright test --project=chromium-smoke\n'],
     ] as const) {
       const run = ci.jobs[job]?.steps?.find(s => s.name === step)?.run ?? ''
       expect(run).toContain(full)
