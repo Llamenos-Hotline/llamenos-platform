@@ -136,8 +136,15 @@ describe('client and server workspace ownership', () => {
       expect(root.devDependencies?.[name], `${name} is shipped, not tooling`).toBeUndefined()
       expect(client.devDependencies?.[name], `${name} is shipped, not tooling`).toBeUndefined()
     }
-    for (const name of ['react', 'react-dom', '@noble/ciphers', '@noble/curves', '@noble/hashes', 'libphonenumber-js', 'zod']) {
+    for (const name of ['react', 'react-dom', 'libphonenumber-js', 'zod']) {
       expect(client.dependencies?.[name], `${name} is a shared client runtime dependency`).toBe(root.dependencies?.[name])
+    }
+  })
+
+  test('the client keeps the crypto versions bundled before the workspace split', () => {
+    const client = manifest('src/client/package.json')
+    for (const name of ['@noble/ciphers', '@noble/curves', '@noble/hashes']) {
+      expect(client.dependencies?.[name], `${name} must not drift to a newer transitive copy`).toBe('2.2.0')
     }
   })
 
