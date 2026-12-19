@@ -12,6 +12,10 @@ const scratch: string[] = []
 const GH_STUB = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$GH_STUB_LOG"
 if [ "$1" = api ]; then
+  if [[ " $* " == *" --slurp "* && " $* " == *" --jq "* ]]; then
+    echo 'the --slurp option is not supported with --jq or --template' >&2
+    exit 1
+  fi
   if [ "\${GH_STUB_API_FAIL:-0}" = 1 ]; then
     echo 'private API failure' >&2
     exit 1
@@ -79,7 +83,7 @@ function runCli(input: {
   const runners = join(root, 'runners.json')
   const issues = join(root, 'issues.json')
   const ghLog = join(root, 'gh.log')
-  writeFileSync(runners, JSON.stringify(input.runners ?? offline))
+  writeFileSync(runners, JSON.stringify([{ runners: input.runners ?? offline }]))
   writeFileSync(issues, '[]')
   writeFileSync(ghLog, '')
   writeFileSync(join(stateDir, 'runner-availability.json'), JSON.stringify(input.state ?? {

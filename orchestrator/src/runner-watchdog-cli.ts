@@ -146,9 +146,12 @@ async function main(): Promise<void> {
       const repo = await repository()
       const output = await gh([
         'api', '--paginate', '--slurp', `repos/${repo}/actions/runners?per_page=100`,
-        '--jq', '[.[].runners[]]',
       ])
-      return JSON.parse(output)
+      const pages = JSON.parse(output) as Array<{ runners?: unknown }>
+      if (!Array.isArray(pages) || pages.some(page => !Array.isArray(page.runners))) {
+        throw new Error('runner API returned a malformed page')
+      }
+      return pages.flatMap(page => page.runners as unknown[])
     },
     loadState,
     saveState,
