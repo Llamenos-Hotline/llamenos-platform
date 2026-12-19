@@ -21,6 +21,18 @@ inputs:
       Ed25519 signing key, which succeeds and produces notes nobody can decrypt (#1283).
 
     required: true
+  twilio_account_sid:
+    description: 'Fake Twilio account SID for the opt-in signed-webhook project; omit for the default provider'
+    required: false
+    default: ''
+  twilio_auth_token:
+    description: 'Fake Twilio auth token shared by the opt-in server and its request signer'
+    required: false
+    default: ''
+  twilio_phone_number:
+    description: 'Fake Twilio phone number for the opt-in signed-webhook project'
+    required: false
+    default: ''
   with_sidecars:
     description: 'Start signal-notifier and sip-bridge sidecars (true/false)'
     required: false
@@ -61,6 +73,10 @@ runs:
 
     - name: Create .env for Docker Compose
       shell: bash
+      env:
+        TWILIO_ACCOUNT_SID: ${{ inputs.twilio_account_sid }}
+        TWILIO_AUTH_TOKEN: ${{ inputs.twilio_auth_token }}
+        TWILIO_PHONE_NUMBER: ${{ inputs.twilio_phone_number }}
       run: |
         printf '%s\n' \
           "ADMIN_PUBKEY=${{ inputs.admin_pubkey }}" \
@@ -84,6 +100,18 @@ runs:
           "TOKEN_MAX_AGE_MS=3600000" \
           "TURN_SECRET=$(openssl rand -hex 32)" \
           > .env
+        # Omitting all three leaves the default BDD provider selection unchanged.
+        if [[ -n "$TWILIO_ACCOUNT_SID$TWILIO_AUTH_TOKEN$TWILIO_PHONE_NUMBER" ]]; then
+          if [[ -z "$TWILIO_ACCOUNT_SID" || -z "$TWILIO_AUTH_TOKEN" || -z "$TWILIO_PHONE_NUMBER" ]]; then
+            echo "::error::Twilio account SID, auth token and phone number must be supplied together"
+            exit 1
+          fi
+          printf '%s\n' \
+            "TWILIO_ACCOUNT_SID=$TWILIO_ACCOUNT_SID" \
+            "TWILIO_AUTH_TOKEN=$TWILIO_AUTH_TOKEN" \
+            "TWILIO_PHONE_NUMBER=$TWILIO_PHONE_NUMBER" \
+            >> .env
+        fi
         # The ban-list and messaging-thread hash keys are secret FILES the app mounts, never .env entries.
         source scripts/lib/server-hash-keys.sh
         ensure_hash_key_files deploy/docker/secrets 0444
