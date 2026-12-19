@@ -48,9 +48,9 @@ const DENYLIST = [
   'tailwindcss',
   'typescript',
   'vite',
-] as const
+]
 
-const INVITE_DEPS = ['react', 'react-dom', 'qrcode.react'] as const
+const INVITE_DEPS = ['react', 'react-dom', 'qrcode.react']
 
 type Manifest = {
   workspaces?: string[]
