@@ -645,7 +645,7 @@ export function earlyExitProblems(id: string, where: string, job: Job): string[]
   }
   if (job['continue-on-error'] !== undefined) problems.push(`${where}: the job sets continue-on-error, which would turn an early exit into a pass`)
   const before = steps.slice(0, first.i).filter((s) =>
-    !MAY_PRECEDE_FIRST_CHECK.test(s.name ?? '') && !WORKFLOW_DISPATCH_ONLY_RE.test(s.if ?? ''))
+    !MAY_PRECEDE_FIRST_CHECK.test(s.name ?? '') && !WORKFLOW_DISPATCH_ONLY_RE.test(String(s.if ?? '')))
   if (before.length > 0) {
     problems.push(`${where}: real work runs before the first check: ${before.map((s) => s.name ?? s.uses).join(', ')}`)
   }
