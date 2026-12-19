@@ -87,6 +87,7 @@ const READER_PURPOSES: &[(&str, &[&str])] = &[
     ("admin", &["notes:read-all", "settings:manage"]),
     ("call-history", &["calls:read-history"]),
     ("shift-overrides", &["shifts:manage-overrides"]),
+    ("shift-availability", &["shifts:read-availability"]),
 ];
 
 struct Vocabulary {
@@ -2894,6 +2895,7 @@ pub(crate) mod tests {
         "notes:read-all",
         "settings:manage",
         "shifts:manage-overrides",
+        "shifts:read-availability",
     ];
 
     fn verify(

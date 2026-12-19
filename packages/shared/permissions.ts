@@ -94,6 +94,11 @@ export const PERMISSION_CATALOG = {
   'shifts:approve-requests': 'Approve/deny shift join/leave requests',
   'shifts:request-join': 'Submit shift join/leave requests',
   'shifts:set-availability': 'Set own availability blocks',
+  // #2821: both were enforced by routes and services long before they were
+  // catalogued (or, for the read, were spelled `shifts:manage`), so no role
+  // could be granted them by name.
+  'shifts:read-availability': 'View everyone\'s availability blocks and the reasons given for them',
+  'shifts:manage': 'See who is clocked in, change shifts others created, and remove others\' availability blocks',
 
   // Bans
   'bans:report': 'Report/flag a number',
@@ -560,6 +565,7 @@ export const READER_PURPOSE_PERMISSIONS = {
   admin: HUB_ADMIN_PERMISSIONS,
   'call-history': ['calls:read-history'],
   'shift-overrides': ['shifts:manage-overrides'],
+  'shift-availability': ['shifts:read-availability'],
 } as const satisfies Record<ReaderPurpose, readonly Permission[]>
 
 /**

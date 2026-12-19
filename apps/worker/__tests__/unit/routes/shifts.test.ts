@@ -361,6 +361,61 @@ describe('shifts routes', () => {
       expect(res.status).toBe(200)
       expect(deleteSpy).toHaveBeenCalledWith('hub-1', 'blk-1')
     })
+
+    // A role granted `shifts:manage` by name need not also hold the
+    // self-service permission: the manager is not removing a block of their own.
+    it('lets shifts:manage alone delete another user\'s block', async () => {
+      const deleteSpy = vi.fn().mockResolvedValue({ ok: true })
+      const { app } = createTestApp({
+        permissions: ['shifts:manage'],
+        serviceMock: { shiftAvailability: { delete: deleteSpy } },
+      })
+
+      const res = await app.request('/shifts/availability/blk-1', { method: 'DELETE' })
+      expect(res.status).toBe(200)
+      expect(deleteSpy).toHaveBeenCalledWith('hub-1', 'blk-1')
+    })
+
+    it('refuses a caller holding neither', async () => {
+      const deleteSpy = vi.fn()
+      const { app } = createTestApp({
+        permissions: ['shifts:read', 'shifts:read-availability'],
+        serviceMock: { shiftAvailability: { delete: deleteSpy } },
+      })
+
+      const res = await app.request('/shifts/availability/blk-1', { method: 'DELETE' })
+      expect(res.status).toBe(403)
+      expect(deleteSpy).not.toHaveBeenCalled()
+    })
+  })
+
+  // -------------------------------------------------------------------------
+  // GET /shifts/availability — everyone's blocks, reasons included (#2821)
+  // -------------------------------------------------------------------------
+
+  describe('GET /shifts/availability', () => {
+    const list = () => vi.fn().mockResolvedValue({ blocks: [] })
+    const url = '/shifts/availability?from=2026-07-01&to=2026-07-31'
+
+    it.each(['shifts:read-availability', 'shifts:*'])('lists the hub\'s blocks for %s', async (permission) => {
+      const listByDateRange = list()
+      const { app } = createTestApp({ permissions: [permission], serviceMock: { shiftAvailability: { listByDateRange } } })
+      const res = await app.request(url)
+      expect(res.status).toBe(200)
+      expect(listByDateRange).toHaveBeenCalledWith('hub-1', '2026-07-01', '2026-07-31')
+    })
+
+    // The reader set of a sealed reason is `shifts:read-availability`, so no
+    // other permission may list the blocks — not even the one that removes them.
+    it.each(['shifts:read', 'shifts:set-availability', 'shifts:manage', 'shifts:manage-overrides'])(
+      'refuses %s', async (permission) => {
+        const listByDateRange = list()
+        const { app } = createTestApp({ permissions: [permission], serviceMock: { shiftAvailability: { listByDateRange } } })
+        const res = await app.request(url)
+        expect(res.status).toBe(403)
+        expect(listByDateRange).not.toHaveBeenCalled()
+      },
+    )
   })
 
   // -------------------------------------------------------------------------

@@ -98,13 +98,34 @@ Body: { "name", "startTime", "endTime", "days": number[], "volunteerPubkeys": st
 Response: Shift
 
 PATCH /api/shifts/:id
-Permission: shifts:update
+Permission: shifts:update; a shift someone else created also needs shifts:manage
 Body: partial Shift
 Response: Shift
 
 DELETE /api/shifts/:id
-Permission: shifts:delete
+Permission: shifts:delete; a shift someone else created also needs shifts:manage
 Response: { "ok": true }
+
+GET /api/shifts/active
+Permission: shifts:manage
+Response: { "activeShifts": [{ "pubkey", "hubId", "startedAt", "lastHeartbeat" }] }
+
+GET /api/shifts/availability?from=YYYY-MM-DD&to=YYYY-MM-DD
+Permission: shifts:read-availability
+Response: { "blocks": AvailabilityBlock[] }   // everyone's; reasons sealed, §2.19
+
+GET /api/shifts/availability/my
+Permission: shifts:set-availability
+Response: { "blocks": AvailabilityBlock[] }
+
+POST /api/shifts/availability
+Permission: shifts:set-availability
+Body: { "id": uuid, "startDate", "endDate", "encryptedReason"?: SealedShiftField }   // §2.19
+Response: AvailabilityBlock
+
+DELETE /api/shifts/availability/:id
+Permission: shifts:set-availability (own blocks) or shifts:manage (anyone's)
+Response: { "ok": true }   // 404 for another user's block without shifts:manage
 
 GET /api/shifts/fallback
 Permission: shifts:manage-fallback
