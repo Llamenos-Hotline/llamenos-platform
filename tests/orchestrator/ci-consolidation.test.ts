@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
@@ -138,12 +138,31 @@ describe('#3801 verify-ci trace records selected suites and their ci.yml owners'
     expect(names.indexOf('Trace verify-ci suite selection and ci.yml coverage')).toBeLessThan(names.indexOf('Verify'))
   })
 
-  it('executes the real trace against this branch diff', () => {
+  it('executes the real trace against a real orchestrator diff', () => {
     const verify = parseYaml(readFileSync('.github/workflows/fleet-verify.yml', 'utf8')) as { jobs: Record<string, Job> }
     const trace = step(verify.jobs['fleet-verify']!, 'Trace verify-ci suite selection and ci.yml coverage')
-    const result = runShellStep(trace.run ?? '', { BASE_SHA: 'HEAD', HEAD_SHA: 'HEAD' })
-    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
-    expect(result.stdout).toMatch(/verify-ci trace: changed=\d+ selected=/)
+    const dir = mkdtempSync(join(tmpdir(), 'verify-ci-trace-'))
+    try {
+      cpSync('orchestrator', join(dir, 'orchestrator'), { recursive: true })
+      symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'dir')
+      const git = (...args: string[]): void => {
+        execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
+      }
+      git('init', '--quiet', '--initial-branch=main')
+      git('config', 'user.name', 'Trace Test')
+      git('config', 'user.email', 'trace@example.invalid')
+      git('add', 'orchestrator')
+      git('commit', '--quiet', '-m', 'base')
+      writeFileSync(join(dir, 'orchestrator/src/trace-fixture.ts'), 'export {}\n')
+      git('add', 'orchestrator/src/trace-fixture.ts')
+      git('commit', '--quiet', '-m', 'route an orchestrator change')
+      const result = runShellStep(trace.run ?? '', { BASE_SHA: 'HEAD^', HEAD_SHA: 'HEAD' }, dir)
+      expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
+      expect(result.stdout).toContain('verify-ci trace: changed=1 selected=orchestrator')
+      expect(result.stdout).toContain('selected=orchestrator ci=ci.yml:backend-unit')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
