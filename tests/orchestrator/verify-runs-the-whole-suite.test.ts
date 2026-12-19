@@ -148,9 +148,12 @@ describe('rail: a suite the gate runs, it runs whole (#1587)', () => {
 // Property 2: every include glob of a routed config is reachable by a route.
 // ---------------------------------------------------------------------------
 
-/** The `include:` globs of a vitest config, read off the file. */
+/** The `include:` globs of a vitest config, read off the file — or off the module it
+ *  re-exports (`vitest.orchestrator.config.ts` holds only `export { default } from …`). */
 function includeGlobs(config: string): string[] {
-  const src = readFileSync(join(process.cwd(), config), 'utf8')
+  let src = readFileSync(join(process.cwd(), config), 'utf8')
+  const reExport = /export\s*\{\s*default\s*\}\s*from\s*['"]\.\/([^'"]+)['"]/.exec(src)
+  if (reExport) src = readFileSync(join(process.cwd(), reExport[1] as string), 'utf8')
   const m = /include:\s*\[([^\]]*)\]/.exec(src)
   if (!m) throw new Error(`no include: array in ${config} — the reader must not pass vacuously`)
   return [...(m[1] as string).matchAll(/["'`]([^"'`]+)["'`]/g)].map((g) => g[1] as string)

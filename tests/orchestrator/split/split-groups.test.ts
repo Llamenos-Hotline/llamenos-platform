@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
+import { orchestratorConfig } from './config'
 import { WIDE_TEST_FILES } from './groups'
 import { NARROW_INPUTS, NARROW_UNTRACKED_INPUTS } from './narrow-inputs'
 import { covered, ReadFence } from './read-fence'
@@ -69,14 +70,38 @@ function uncoveredInputs(script = join(ROOT, SCRIPT)): string[] {
 // 1. The groups partition the suite
 // ---------------------------------------------------------------------------
 
+/**
+ * The config under test, loaded from its module rather than from the root file:
+ * `fleet/verify` installs the trusted base's `vitest.orchestrator.config.ts` over the
+ * PR's, so for the PR that adds the projects the root file has none (see `config.ts`).
+ * The root file is a one-line re-export of this module, and CI's `--project` steps fail
+ * loudly on a root config that lacks the projects.
+ */
+const CONFIG_MODULE = join(ROOT, 'tests/orchestrator/split/config.ts')
+const configUnderTest = join(mkdtempSync(join(tmpdir(), 'split-config-')), 'vitest.config.mjs')
+writeFileSync(configUnderTest, `export { default } from ${JSON.stringify(CONFIG_MODULE)}\n`)
+
+/** A copy of the environment with the parent run's vitest state removed, so a spawned run is its own. */
+function childEnv(dropPrefixes: string[]): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true' }
+  for (const k of Object.keys(env)) if (dropPrefixes.some((p) => k.startsWith(p))) delete env[k]
+  return env
+}
+
 function listedFiles(project?: string): string[] {
-  const args = [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'list', '--config', 'vitest.orchestrator.config.ts', '--filesOnly', '--json']
+  const args = [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'list', '--root', ROOT, '--config', configUnderTest, '--filesOnly', '--json']
   if (project) args.push('--project', project)
-  const env = { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true' }
-  for (const k of Object.keys(env)) if (k.startsWith('VITEST')) delete env[k]
-  const r = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env })
+  const r = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: childEnv(['VITEST']) })
   expect(r.status, r.stderr).toBe(0)
   return (JSON.parse(r.stdout) as { file: string }[]).map((e) => e.file.slice(ROOT.length + 1)).sort()
+}
+
+interface ProjectConfig { test: { name: string; include?: string[]; exclude?: string[]; setupFiles?: string[] } }
+const projectNamed = (name: string): ProjectConfig['test'] => {
+  const projects = (orchestratorConfig.test?.projects ?? []) as ProjectConfig[]
+  const found = projects.find((p) => p.test.name === name)
+  expect(found, `the config has no project ${name}`).toBeDefined()
+  return (found as ProjectConfig).test
 }
 
 describe('the two groups partition the orchestrator suite (#3817)', () => {
@@ -104,20 +129,15 @@ describe('the two groups partition the orchestrator suite (#3817)', () => {
     const newcomer = 'tests/orchestrator/a-brand-new-file.test.ts'
     expect(WIDE_TEST_FILES).not.toContain('a-brand-new-file.test.ts')
     expect(narrow.length + wide.length).toBe(onDisk.length)
-    // The narrow project is "include everything, exclude the wide list" — read off the config.
-    const config = read('vitest.orchestrator.config.ts')
-    const narrowBlock = config.slice(config.indexOf("name: 'fleet-narrow'"), config.indexOf("name: 'fleet-wide'"))
-    expect(narrowBlock).toContain("include: ['tests/orchestrator/**/*.test.ts']")
-    expect(narrowBlock).toContain('WIDE_TEST_FILES')
+    // The narrow project is "include everything, exclude the wide list".
+    expect(projectNamed('fleet-narrow').include).toEqual(['tests/orchestrator/**/*.test.ts'])
+    for (const f of WIDE_TEST_FILES) expect(projectNamed('fleet-narrow').exclude, f).toContain(`tests/orchestrator/${f}`)
     expect(narrow.includes(newcomer)).toBe(false) // it does not exist; the rule is what matters
   })
 
   it('only the narrow group carries the fence', () => {
-    const config = read('vitest.orchestrator.config.ts')
-    const narrowBlock = config.slice(config.indexOf("name: 'fleet-narrow'"), config.indexOf("name: 'fleet-wide'"))
-    const wideBlock = config.slice(config.indexOf("name: 'fleet-wide'"))
-    expect(narrowBlock).toContain('read-fence.setup.ts')
-    expect(wideBlock).not.toContain('read-fence')
+    expect(projectNamed('fleet-narrow').setupFiles).toEqual(['./tests/orchestrator/split/read-fence.setup.ts'])
+    expect(projectNamed('fleet-wide').setupFiles).toBeUndefined()
   })
 })
 
@@ -265,8 +285,7 @@ describe('the read fence fails a narrow test that reads further, end to end (#38
       writeFileSync(join(dir, `${name}.test.ts`), `import { existsSync, readdirSync, readFileSync } from 'node:fs'\nit('reads', () => { ${body} })\n`)
     }
     writeFileSync(join(dir, 'vitest.config.mjs'), `export default { test: { globals: true, include: ['*.test.ts'], setupFiles: [${JSON.stringify(join(ROOT, 'tests/orchestrator/split/read-fence.setup.ts'))}] } }\n`)
-    const env = { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true' }
-    for (const k of Object.keys(env)) if (k.startsWith('VITEST') || k.startsWith('FLEET_READ_FENCE')) delete env[k]
+    const env = childEnv(['VITEST', 'FLEET_READ_FENCE'])
     const out = join(dir, 'result.json')
     spawnSync(process.execPath, [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'run', '--root', dir, '--config', join(dir, 'vitest.config.mjs'), '--reporter=json', `--outputFile=${out}`], { cwd: dir, encoding: 'utf8', env })
     expect(existsSync(out), 'the probe run produced no report').toBe(true)
