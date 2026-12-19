@@ -226,6 +226,7 @@ describe('an infrastructure or no-verdict outcome never stops it', () => {
     'Install Playwright browsers',
     'Download build artifact',
     'Create simulator',
+    'Check pinned action version comments match upstream',
   ]) {
     infra.push([`a failed set-up/install step: ${step}`, { ...realFailure('ios-build-test'), steps: [{ name: step, conclusion: 'failure' }] }])
   }

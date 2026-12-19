@@ -34,7 +34,8 @@ resolves to "keep going":
       not `failure` -- the buckets `ci-status` calls NO_VERDICT;
     * a failure in a step that says nothing about the code: job setup, checkout, the
       fork-PR and disk-headroom guards, tool and dependency installation, caches,
-      artifact downloads, simulator creation (INFRASTRUCTURE_STEPS);
+      artifact downloads, simulator creation, the network-bound action-pin
+      lookup (INFRASTRUCTURE_STEPS);
     * a job that itself exited early: it is a consequence, never a cause.
     * a job list that cannot be read.
 
@@ -80,6 +81,10 @@ INFRASTRUCTURE_STEPS = re.compile(
     r"|Install xcodegen|Install xcbeautify"
     r"|Install Playwright|Get Playwright version"
     r"|Cache |Download "
+    # Resolves every pin against upstream over the network and exits 2 when it cannot (#3821). A
+    # wrong pin comment (exit 1) fails in this step too; both keep the group running, which is the
+    # safe side of "every doubt resolves to keep going".
+    r"|Check pinned action version comments match upstream"
     r"|Create simulator|Boot simulator)",
     re.IGNORECASE,
 )
