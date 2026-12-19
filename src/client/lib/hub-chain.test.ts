@@ -73,7 +73,7 @@ vi.mock('./api', () => ({
   }),
   createHub: vi.fn(),
   getHubFounding: vi.fn(),
-  getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles })),
+  getHubBundles: vi.fn(async () => ({ bundles: mocks.bundles, catalogVersion: 1 })),
   getPendingHubChainPage: vi.fn(),
   createInvite: vi.fn(async (body: unknown) => { mocks.invitesCreated.push(body); return { invite: { code: (body as { code: string }).code } } }),
   getInviteDefaultRoles: vi.fn(async () => ({ roleIds: mocks.templateRoles })),
@@ -110,7 +110,7 @@ vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initiali
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
 // factory runs resolves to the real package, which has no IPC to talk to.
 await import('@tauri-apps/api/core')
-const { appendIntents, assertHubSealable, HubChainResubmitStalledError, HubChainUncheckedError, HubSealingStoppedError, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendIntents, assertHubSealable, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, wipeVaultFile } = await import('./platform')
 const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage')
@@ -386,19 +386,31 @@ describe('role writes are signed links built from intent (#3133)', () => {
   const chainAt = (hub: string, seq: number, signerPerms: string[], memberBundles: string[], defined: string[]) => {
     const page = { links: [link(hub, 1)], head: null, hasMore: false }
     mocks.pages = [page, page, page, page]
-    // The chain the crate verifies grows by every link appended.
-    mocks.verify.mockImplementation(() => ({
-      ...verified(hub, seq + mocks.appended.length),
-      state: {
-        bootstrap: 0,
-        founder: SIGNER,
-        bundles: defined.map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
-        members: [
-          { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
-          ...(memberBundles.length ? [{ user: MEMBER, bundles: memberBundles, permissions: [] }] : []),
-        ],
-      },
-    }))
+    // The chain the crate verifies grows by every link appended, and its state
+    // is what those links make it: appendIntents re-verifies after writing and
+    // succeeds only once the chain holds what it was asked to write.
+    mocks.verify.mockImplementation(() => {
+      // The signer's own bundle is defined: a founder holding an undefined one has an unfinished founding.
+      const bundles = new Set(['role-hub-admin', ...defined])
+      const held = new Set(memberBundles)
+      for (const { intent } of mocks.appended as { intent: { type: string; bundle: string; user?: string } }[]) {
+        if (intent.type === 'bundlePolicy') bundles.add(intent.bundle)
+        if (intent.type === 'roleGrant' && intent.user === MEMBER) held.add(intent.bundle)
+        if (intent.type === 'roleRevoke' && intent.user === MEMBER) held.delete(intent.bundle)
+      }
+      return {
+        ...verified(hub, seq + mocks.appended.length),
+        state: {
+          bootstrap: 0,
+          founder: SIGNER,
+          bundles: [...bundles].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+          members: [
+            { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
+            ...(held.size ? [{ user: MEMBER, bundles: [...held], permissions: [] }] : []),
+          ],
+        },
+      }
+    })
   }
   const intents = () => (mocks.appended as { intent: unknown }[]).map(l => l.intent)
 
@@ -416,8 +428,8 @@ describe('role writes are signed links built from intent (#3133)', () => {
 
   it('defines an undefined bundle first, with the permissions the client ships for a default role', async () => {
     const hub = newHub()
-    const { DEFAULT_ROLES, expandPermissions } = await import('@shared/permissions')
-    const volunteer = expandPermissions(DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions)
+    const { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } = await import('@shared/permissions')
+    const volunteer = expandPermissions(DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions, CATALOG_VERSION)
     mocks.bundles = [{ bundle: 'role-volunteer', permissions: volunteer }]
     chainAt(hub, 2, ['hubs:manage-members', ...volunteer], [], [])
     await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])
@@ -451,6 +463,38 @@ describe('role writes are signed links built from intent (#3133)', () => {
     expect(intents()).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
   })
 
+  it('a write is reported done only once the verified chain holds it; one that never shows up fails, naming what is left', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], [], ['role-volunteer'])
+    // The crate keeps verifying a chain without the grant, however often it lands.
+    mocks.verify.mockImplementation(() => ({
+      ...verified(hub, 4 + mocks.appended.length),
+      state: { bootstrap: 0, founder: SIGNER, bundles: ['role-hub-admin', 'role-volunteer'].map(bundle => ({ bundle, permissions: [], permsHash: H(1) })), members: [{ user: SIGNER, bundles: ['role-hub-admin'], permissions: ['hubs:manage-members'] }] },
+    }))
+    mocks.pages = Array.from({ length: 8 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
+    const err = await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer']).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(HubChainWriteIncompleteError)
+    expect((err as InstanceType<typeof HubChainWriteIncompleteError>).remaining).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+    // The link it landed is never signed a second time: it stopped and said so.
+    expect(intents()).toHaveLength(1)
+  })
+
+  it('a grant another admin revokes right after it landed is not signed again', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], [], ['role-a', 'role-b'])
+    const crate = mocks.verify.getMockImplementation()!
+    // Once role-a's grant is on the chain, another device's revocation follows it.
+    mocks.verify.mockImplementation(() => {
+      const v = crate()
+      for (const m of v.state.members) if (m.user === MEMBER) m.bundles = m.bundles.filter((b: string) => b !== 'role-a')
+      return v
+    })
+    const err = await setMemberBundles(hub, SIGNER, MEMBER, ['role-a', 'role-b']).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(HubChainWriteIncompleteError)
+    expect((err as InstanceType<typeof HubChainWriteIncompleteError>).remaining).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-a' }])
+    expect(intents().filter(i => (i as { bundle: string }).bundle === 'role-a')).toHaveLength(1)
+  })
+
   it('a chain_last_admin refusal (409) is not retried: re-signing the same intent cannot succeed', async () => {
     const hub = newHub()
     chainAt(hub, 4, ['hubs:manage-members'], [], ['role-volunteer'])
@@ -473,7 +517,7 @@ describe('invites are signed by the inviter (#3142)', () => {
       state: {
         bootstrap: 0,
         founder: SIGNER,
-        bundles: defined.map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+        bundles: ['role-hub-admin', ...defined].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
         members: [{ user: SIGNER, bundles: ['role-hub-admin'], permissions: ['hubs:manage-members', 'invites:create'] }],
       },
     }))
@@ -665,7 +709,8 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     const hub = newHub()
     crateAnswers(hub)
     const chain = await deviceVerified(hub, 2)
-    await appendIntents(hub, SIGNER, () => [{ type: 'roleRevoke', user: SIGNER, bundle: 'b' }])
+    // Decided from the verified state, as every write is: wanted until the link is on the chain.
+    await appendIntents(hub, SIGNER, ({ head }) => (head.seq === 2 ? [{ type: 'roleRevoke', user: SIGNER, bundle: 'b' }] : []))
     const own = mocks.appended[0]
     expect(await getHubChainAnchor(hub)).toEqual({ seq: 3, hash: H(3) })
     expect(await getHubChainHeld(hub)).toEqual({ head: { seq: 3, hash: H(3) }, links: [...chain, own] })

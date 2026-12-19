@@ -4,7 +4,7 @@
 // Types with extra storage-only fields (encryptedSecretKey, callerNumber, etc.)
 // are defined here as server-internal storage types.
 
-import type { MessagingChannelType, RecipientEnvelope } from '@shared/types'
+import type { HubRoleAssignment, MessagingChannelType, RecipientEnvelope } from '@shared/types'
 import type { OverLimitAction } from '@protocol/schemas/settings'
 
 // ---------------------------------------------------------------------------
@@ -235,7 +235,7 @@ export interface User {
   name: string
   phone: string
   roles: string[]            // Global role IDs (e.g., ['role-super-admin', 'role-volunteer'])
-  hubRoles?: { hubId: string; roleIds: string[] }[]  // Per-hub role assignments
+  hubRoles?: HubRoleAssignment[]  // Per-hub role assignments, each role bounded to its catalogue version (#3648)
   active: boolean
   createdAt: string
   encryptedSecretKey: string // Admin-encrypted copy of the volunteer's signing seed

@@ -4912,6 +4912,22 @@
       "approved": "Ni̱ nakachí",
       "rejected": "Ñá ni̱ nakachí",
       "failed": "Ñá ni̱ kúu ndiꞌi ña yóꞌo. Kida tuku."
+    },
+    "catalogUpgrade": {
+      "title": "Nasama ña̱ nákuni permiso",
+      "description": "Aplikasión vitin nákuniña permiso ña̱ ko̱ó firma xa̱ʼa̱ rol ña̱ hub yóʼo. Nasama yóʼo firma tukuña rol yóʼo xíʼin ña̱ ndáa nu̱ lista; ni iin ña̱ va̱ʼa kúnduu nu̱ tá ko̱ó kíʼin ndóʼo.",
+      "adds": "Chíkaʼa: {{permissions}}",
+      "addsNothing": "Ni iin ña̱ chíkaʼa; ñuʼu versión ña̱ lista nasama",
+      "removes": "Táva: {{permissions}}",
+      "left": "Ko̱ó ní nasama: {{roles}}. Rol yóʼo kúmi̱ permiso ña̱ íyo vitin.",
+      "confirm": "Nasama",
+      "done": "Nasama rol",
+      "failed": "Ko̱ó ní kúu ndi̱ʼi nasama. Kotoña tuku ta ndukú tuku."
+    },
+    "foundingReview": {
+      "title": "Ndi̱ʼi kavaʼa hub yóʼo",
+      "description": "Ní kunchaatu ña̱ kavaʼa hub yóʼo, ta rol fundador mi̱íún kúú rol síín. Kotoña permiso ña̱ kumi̱; ni iin ña̱ʼa ko̱ firma ndia̱ ná ndakindoo mi̱íún.",
+      "permissions": "Ña̱ permiso: {{permissions}}"
     }
   },
   "_same_as_en": [

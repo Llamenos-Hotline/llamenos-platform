@@ -261,6 +261,24 @@ pub(crate) fn generate_hub_chain() -> Value {
         "anchor": full.head,
         "expect": {"head": full.head, "stateHash": full.state_hash, "state": full.state, "alerts": full.alerts},
     }));
+    // #3648: a genesis that pins its catalogue version explicitly — the body
+    // the crate's `build` makes. Version 1 adds no key to the state, so it is
+    // the same state a pre-versioning genesis makes (every other positive).
+    let mut pinned = Builder::new(HUB);
+    let mut g = genesis_body(&pk(&alice));
+    g["catalog"] = json!(1);
+    pinned.push(&alice, ca.head(), g).push(
+        &alice,
+        ca.head(),
+        bundle_body("role-hub-admin", ADMIN_PERMS),
+    );
+    let v = verify(&pinned.links, &users, None).unwrap();
+    positives.push(json!({
+        "name": "genesis-pins-catalog-1",
+        "prefix": 0,
+        "append": pinned.links,
+        "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+    }));
 
     let mut negatives: Vec<Value> = Vec::new();
     let mut neg = |name: &str, links: Vec<HubChainLink>, anchor: Option<ChainHead>, code: &str| {
@@ -523,6 +541,51 @@ pub(crate) fn generate_hub_chain() -> Value {
         stale.links.clone(),
         None,
         "chain_stale_head",
+    );
+
+    // #3648: catalogue versions. The chain this file carries was written
+    // before versioning, so it is at version 1 — and every positive above
+    // (its escrow_set at seq 6 and checkpoint at seq 12 among them) must keep
+    // verifying, unchanged, after the catalogue grows. Only a role manager may
+    // advance the version, only upward, and never past what the verifier knows.
+    let catalog = |version: u64| json!({"type": "policy", "kind": "catalog", "version": version});
+    let b = Builder {
+        hub: HUB.into(),
+        links: prefix(5),
+    };
+    let mut u = b.unsigned(&carol2, cc.head(), catalog(2));
+    u.signer_user = pk(&carol);
+    neg(
+        "catalog-upgrade-by-non-admin",
+        with_last(5, sign_hub_link(&carol2, &u).unwrap()),
+        None,
+        "chain_unauthorised_signer",
+    );
+    neg(
+        "catalog-upgrade-to-an-unknown-version",
+        with_last(
+            5,
+            sign_hub_link(&alice, &b.unsigned(&alice, ca.head(), catalog(2))).unwrap(),
+        ),
+        None,
+        "chain_catalog_unknown",
+    );
+    neg(
+        "catalog-upgrade-not-advancing",
+        with_last(
+            5,
+            sign_hub_link(&alice, &b.unsigned(&alice, ca.head(), catalog(1))).unwrap(),
+        ),
+        None,
+        "chain_catalog_not_advancing",
+    );
+    let mut g = genesis_body(&pk(&alice));
+    g["catalog"] = json!(2);
+    neg(
+        "genesis-catalog-unknown",
+        vec![sign_hub_link(&alice, &gb.unsigned(&alice, ca.head(), g)).unwrap()],
+        None,
+        "chain_catalog_unknown",
     );
 
     json!({
@@ -968,7 +1031,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 14);
+    assert_eq!(positives.len(), 15);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(
@@ -997,7 +1060,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 19);
+    assert_eq!(negatives.len(), 23);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());

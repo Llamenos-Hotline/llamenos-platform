@@ -35,6 +35,9 @@ function createTestApp(opts: {
   const mockAuditService = { log: vi.fn().mockResolvedValue(undefined) }
 
   const defaultServices = {
+    // The hub's chain catalogue version: what the role ceiling bounds a
+    // wildcard to (#3648). These tests run a single-version catalogue.
+    hubChain: { catalogVersion: vi.fn().mockResolvedValue(1) },
     callSettings: {
       getTranscriptionSettings: vi.fn().mockResolvedValue({ enabled: true, model: 'whisper' }),
       updateTranscriptionSettings: vi.fn().mockResolvedValue({ enabled: true, model: 'whisper' }),

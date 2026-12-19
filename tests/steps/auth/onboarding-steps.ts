@@ -22,6 +22,7 @@ import { Timeouts, enterPin, TEST_PIN } from '../../helpers'
 import { ADMIN_SEED, apiPost, getUserViaApi, listUsersViaApi, simulatedClientIp, uniqueName, uniquePhone } from '../../api-helpers'
 import { admitPendingMemberViaChain, inviteFieldsViaChain } from '../../hub-chain-helpers'
 import { harnessClientHeaders } from '../../dev-surface-secret'
+import { CATALOG_VERSION, type HubRoleAssignment } from '@shared/permissions'
 
 interface InviteWorld {
   code: string
@@ -41,14 +42,6 @@ interface InviteWorld {
 // Scenario-scoped, keyed by the `page` fixture (fresh per scenario) — the same
 // pattern tests/steps/config/server-address-steps.ts uses, so no new fixture
 // has to be added to the shared tests/steps/fixtures.ts.
-/** One entry of a user's `hubRoles`: the hub, the roles held there, and the permission-catalogue
- *  version each role was granted under (#3651; absent on a server that predates the pin). */
-type HubRoleMembership = {
-  hubId: string
-  roleIds: string[]
-  catalogVersions?: Record<string, number>
-}
-
 const invitesByPage = new WeakMap<Page, InviteWorld>()
 
 // data-testids of the invite entry point and code-entry/onboarding screens
@@ -338,20 +331,15 @@ Then("the invited volunteer should now be a member of the invite's hub", async (
   expect(user, `no user named ${invite.name} after redemption`).toBeTruthy()
   expect(user!.pubkey).toMatch(/^[0-9a-f]{64}$/)
   // Redemption made a PENDING member (#3133): no role in the hub yet...
-  const before = await getUserViaApi(backendRequest, user!.pubkey) as { hubRoles?: HubRoleMembership[] }
+  const before = await getUserViaApi(backendRequest, user!.pubkey) as { hubRoles?: HubRoleAssignment[] }
   expect((before.hubRoles ?? []).map(hr => hr.hubId)).not.toContain(invite.hubId)
   // ...until the admin's device signs the invite's role (the admin-client job).
   await admitPendingMemberViaChain(backendRequest, invite.hubId, ADMIN_SEED, user!.pubkey)
-  const record = await getUserViaApi(backendRequest, user!.pubkey) as { hubRoles?: HubRoleMembership[] }
-  const membership = (record.hubRoles ?? []).find(hr => hr.hubId === invite.hubId)
-  expect(membership, `no hub membership for ${invite.hubId} after admission`).toBeTruthy()
-  expect(membership!.roleIds).toEqual(['role-volunteer'])
-  // The membership also pins the permission-catalogue version each role was granted
-  // under (#3651). Which version is the catalogue's business, not this scenario's: assert
-  // the pin covers exactly the roles held, so a role granted without a pin still fails.
-  if (membership!.catalogVersions !== undefined) {
-    expect(Object.keys(membership!.catalogVersions).sort()).toEqual([...membership!.roleIds].sort())
-  }
+  const record = await getUserViaApi(backendRequest, user!.pubkey) as { hubRoles?: HubRoleAssignment[] }
+  // Exactly this hub and role; the role is bounded to the catalogue version it was granted under (#3648).
+  expect(record.hubRoles ?? []).toContainEqual({
+    hubId: invite.hubId, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION },
+  })
 })
 
 Then('I should see an invite code error on the code entry screen', async ({ page }) => {

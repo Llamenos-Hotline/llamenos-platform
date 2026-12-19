@@ -36,7 +36,7 @@ import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainConflictError, HubChainRejectedError, HubChainService } from '../../services/hub-chain'
 import { bundlePermsHashMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { founding, newFounder, storeUserChain, type Founder } from '../helpers/founder'
 import { expectHubRolesMatchChain } from '../helpers/hub-roles-invariant'
@@ -72,7 +72,7 @@ async function makeUser(): Promise<TestUser> {
   return { ...f, head: await storeUserChain(db, f) }
 }
 
-const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions, CATALOG_VERSION)
 const bundle = (name: string) => {
   const permissions = rolePerms(name)
   return { type: 'policy' as const, kind: 'bundle', bundle: name, permissions, permsHash: bundlePermsHashMock(permissions) }

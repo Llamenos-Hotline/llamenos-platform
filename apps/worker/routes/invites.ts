@@ -12,7 +12,7 @@ import { publicErrors, authErrors } from '../openapi/helpers'
 import { audit } from '../services/audit'
 import { permissionGranted, resolveHubPermissions } from '@shared/permissions'
 import type { Role } from '@shared/permissions'
-import { checkRoleScope, hubsWithPermission } from '../lib/hub-scope'
+import { checkRoleGrantIn, hubsWithPermission } from '../lib/hub-scope'
 import { resolveHubDefaultMemberRoles } from '../lib/hub-default-role'
 import { HubNotFoundError, ServiceError, serviceErrorBody } from '../services/service-error'
 import { hubChainCall } from '@llamenos/crypto/ffi'
@@ -266,24 +266,11 @@ invites.post('/',
       return c.json({ error: 'Choose a role for this invite: name one, or read the hub template\'s from /invites/default-roles' }, 400)
     }
 
-    // A role another hub owns is never grantable here, whoever is asking (#2780).
-    const scopeDenied = checkRoleScope(allRoles, roleIds, hubId)
-    if (scopeDenied) return c.json({ error: scopeDenied.error }, scopeDenied.status)
-
-    // Validate that the creator can grant all requested roles (prevent privilege escalation)
-    if (!permissionGranted(creatorPermissions, '*')) {
-      for (const roleId of roleIds) {
-        const role = allRoles.find(r => r.id === roleId)
-        if (!role) {
-          return c.json({ error: `Unknown role: ${roleId}` }, 400)
-        }
-        for (const perm of role.permissions) {
-          if (!permissionGranted(creatorPermissions, perm)) {
-            return c.json({ error: `Cannot grant role '${role.name ?? role.id}' — you lack permission '${perm}'` }, 403)
-          }
-        }
-      }
-    }
+    // The creator must be able to grant every requested role in this hub: a
+    // role another hub owns is never grantable here (#2780), and no one grants
+    // a permission they do not hold. The same ceiling as every role grant.
+    const denied = await checkRoleGrantIn(c, hubId, creatorPermissions, roleIds)
+    if (denied) return c.json({ error: denied.error }, denied.status)
 
     // The anchor the redeemer verifies the hub chain against (#3133, wire spec
     // §5.7): the inviter's own verified head of THIS hub, which must be a link

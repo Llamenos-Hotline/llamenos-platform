@@ -61,10 +61,22 @@ export type UnsignedHubLink = z.infer<typeof unsignedHubLinkSchema>
 
 // --- Chain-derived state (packages/crypto `hub_chain::HubState`) ---
 
+/**
+ * A catalogue version as the crate serialises it (#3648): ABSENT means version
+ * 1, the catalogue every chain written before versioning was written under —
+ * the crate omits it there so a pre-versioning state hashes as it did. A bare
+ * `.optional()`, not `.optional().default(1)`: hosts read the crate's answer
+ * with a cast, never a parse, so a default would type a field as present that
+ * is not. Read it through `catalogVersionOf` (packages/shared/permissions.ts).
+ */
+const catalogVersionSchema = z.number().int().min(1).optional()
+
 export const hubChainBundleSchema = z.object({
   bundle: z.string(),
   permissions: z.array(z.string()),
   permsHash: hex32Schema,
+  /** The catalogue version in force when this bundle's policy was signed. */
+  catalogVersion: catalogVersionSchema,
 })
 
 export const hubChainMemberSchema = z.object({
@@ -95,6 +107,8 @@ export const hubChainStateSchema = z.object({
   founder: hex32Schema,
   /** `1` until the first bundle policy link: the founder holds every permission. */
   bootstrap: z.number().int().min(0).max(1),
+  /** The catalogue version the chain is evaluated under at its head. */
+  catalogVersion: catalogVersionSchema,
   bundles: z.array(hubChainBundleSchema),
   members: z.array(hubChainMemberSchema),
   userHeads: z.array(z.object({ user: hex32Schema, seq: z.number().int(), hash: hex32Schema })),
@@ -227,6 +241,8 @@ export const linkIntentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('bundlePolicy'), bundle: z.string(), permissions: z.array(z.string()) }),
   z.object({ type: z.literal('roleGrant'), user: hex32Schema, bundle: z.string() }),
   z.object({ type: z.literal('roleRevoke'), user: hex32Schema, bundle: z.string() }),
+  /** `policy {kind: catalog, version}` (#3648): adopt catalogue `version`. */
+  z.object({ type: z.literal('catalogUpgrade'), version: z.number().int().min(2) }),
 ])
 export type LinkIntent = z.infer<typeof linkIntentSchema>
 
@@ -245,6 +261,15 @@ export const signedIntentSchema = z.object({ link: hubChainLinkSchema, head: cha
 export type SignedIntent = z.infer<typeof signedIntentSchema>
 
 // --- Routes: GET/POST /api/hubs/:hubId/chain ---
+
+/**
+ * `GET /hubs/:hubId/bundles` (#3648): the catalogue version to expand the
+ * bundles at. Absent: the hub chain's own version. An admin device adopting a
+ * newer catalogue asks for that version, to re-sign its bundles under it.
+ */
+export const hubBundlesQuerySchema = z.object({
+  catalogVersion: z.coerce.number().int().min(1).optional(),
+})
 
 /** Fetch forward: links with `seq >= from`, at most `limit`, in seq order. */
 export const hubChainQuerySchema = z.object({
@@ -316,6 +341,12 @@ export type HubFoundingBundle = z.infer<typeof hubFoundingBundleSchema>
 
 export const hubFoundingResponseSchema = z.object({
   bundles: z.array(hubFoundingBundleSchema),
+  /**
+   * The catalogue version the permissions were expanded at (#3648): for
+   * founding, the newest (a genesis the crate builds pins it); for an existing
+   * hub, its chain's version unless the request asked for another.
+   */
+  catalogVersion: z.number().int().min(1),
 })
 export type HubFoundingResponse = z.infer<typeof hubFoundingResponseSchema>
 

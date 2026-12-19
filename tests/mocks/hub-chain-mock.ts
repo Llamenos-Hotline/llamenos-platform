@@ -20,6 +20,7 @@ import { ed25519 } from '@noble/curves/ed25519.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
 import { LABEL_HUB_BUNDLE_PERMS, LABEL_HUB_CHAIN_SIG, LABEL_HUB_INVITE_SIG } from '@shared/crypto-labels'
+import { CATALOG_VERSION } from '@shared/permissions'
 import type { ChainHead, HubChainLink, HubInviteIntent, SignedHubInvite, UnsignedHubLink } from '@protocol/schemas/hub-chain'
 
 type Json = null | number | string | Json[] | { [k: string]: Json }
@@ -123,7 +124,10 @@ export function signHubInviteMock(intent: HubInviteIntent, signingSeedHex: strin
   return { ...record, sig: bytesToHex(ed25519.sign(hubInviteSigningMessageMock(intent, inviterDevice), seed)) }
 }
 
-/** A new-hub genesis (§5.6): the founder alone, holding `bundles`, `migration: 0`. */
+/**
+ * A new-hub genesis (§5.6): the founder alone, holding `bundles`, `migration: 0`,
+ * pinned to the newest catalogue — the body the crate's `build` makes (#3648).
+ */
 export function newHubGenesisMock(
   hubId: string,
   founderSeedHex: string,
@@ -141,6 +145,7 @@ export function newHubGenesisMock(
       type: 'genesis',
       founder,
       migration: 0,
+      catalog: CATALOG_VERSION,
       members: [{ user: founder, bundles: [...bundles].sort() }],
     },
   }, founderSeedHex)

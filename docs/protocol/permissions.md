@@ -289,5 +289,129 @@ Claiming a conversation requires both the general `conversations:claim` permissi
 | Web | `conversations:claim-web` |
 | Any (bypass) | `conversations:claim-any` |
 
+### 7.8 Growing the catalogue (#3648)
+
+The catalogue in §7.4 grows: new domains, new permissions under existing ones. A hub's authority
+must not change because it did, and in particular **a hub must never lose its admin because the
+catalogue grew**: every hub always has an admin who can read what its members create (§4.15).
+
+Inside a hub, authority comes from the hub's signed authority chain. Each role there is a bundle of
+**concrete** permission ids, signed into the chain (wire spec §5.6, D12). The server resolves the
+role by its id against its own role definitions, and those use wildcards (`shifts:*`). So two things
+used to break when the catalogue grew:
+
+1. **The admin role stopped resolving.** The server caches a role only if the chain bundle declares
+   every concrete permission the role confers, and it expanded the role against today's catalogue.
+   An old bundle lacks the new ids, so once the cache was re-derived the hub's admins were gone.
+2. **History stopped verifying.** Link requirements were evaluated under today's rules. Adding a
+   reader purpose makes `escrow_set` require its permission, so every older `escrow_set` failed.
+
+**The catalogue is versioned, and a hub's chain pins its version.**
+
+- `packages/protocol/hub-chain-permissions.json` lists the versions in `catalogVersions`, oldest
+  first: the permissions and reader purposes each one introduces. Version 1 is the catalogue as it
+  stood when versioning began. **To grow the catalogue, append a version.** Never edit an existing
+  one. `PERMISSION_CATALOG` must equal the union of every version's permissions. A test enforces it,
+  so a permission added without a version fails CI.
+- A chain starts at its genesis's `catalog` (absent: version 1). A new hub is founded at the newest
+  version, because the crate's `build` writes it. Only a signed `policy {kind: catalog, version}` link
+  advances it, signed by a holder of role management. Every link is judged under the version in force
+  at its position (wire spec §5.6, *amended by #3648*). **History verifies under the rules that were
+  in force when it was written.**
+- Each bundle records the version it was signed under. The server caches a role from a bundle with
+  that version (`users.hub_roles[].catalogVersions`), checks the bundle against the role **expanded
+  at that version**, and **resolves the role bounded to it** (`boundToCatalog`):
+  - an explicit id survives if that version had it;
+  - a wildcard survives unchanged when nothing under it is newer than that version;
+  - otherwise the wildcard is replaced by the ids under it that the version had.
+
+  Under the newest version this is the role itself, so a hub whose bundles are current behaves
+  exactly as before. A role with no recorded version is bounded to version 1, the narrowest reading.
+- **New permissions reach a hub's roles only through a signed act.** An admin device signs the
+  `catalog` link, then re-signs each bundle the growth added to. Until a bundle is re-signed, its
+  role keeps resolving to its old version's permissions: nothing is lost, and nothing is gained
+  without a signature. A bundle may not name a permission from a version the chain has not adopted
+  (`chain_permission_after_catalog`). The version adopted is always the newest **this client
+  ships**, never one a server names.
+- **What a device signs with nobody looking, and what waits for an admin.** No signature may cover
+  permissions nobody saw, so the desktop admin job `adopt-catalog`, which runs unattended every
+  minute, signs an upgrade only when **all** of it is content the client computed itself and would
+  grant unattended anyway:
+  - every re-signed bundle is a **shipped default role**, and its new set is the client's **own**
+    definition of that role at the shipped version (`shippedCatalogPlan`). The server is not asked
+    for it;
+  - every re-sign is **growth and nothing else**: nothing removed, and only ids introduced after the
+    version that bundle was signed under added. A shipped role whose own definition changed is still
+    part of the upgrade, never dropped from it, and makes it an admin's to confirm;
+  - every re-signed bundle passes the same `autoGrantable` rule that signs pending members in. That
+    rule is called directly, not re-implemented. It refuses a bundle that confers role management
+    or any reader-purpose permission, or that grants anything the signing device does not already
+    hold.
+
+  If any part fails these tests, the job signs **nothing**, the `catalog` link included, so the
+  chain never moves ahead of bundles no admin has re-signed. A **custom** role's new set can only
+  come from the server, so it never qualifies. Neither does the hub admin role, which confers role
+  management. Such an upgrade is shown to an admin instead (`CatalogUpgradeReview` on the users
+  page, `reviewCatalogUpgrade`): each role, with exactly the ids re-signing adds and removes, and
+  the custom roles it leaves as they are. Confirming signs
+  that plan and nothing else (`confirmCatalogUpgrade`). If what is left to sign changed since it was
+  shown, the confirmation is refused (`HubCatalogUpgradeChangedError`).
+- **An interrupted upgrade is resumed, and is never reported done before it is.** The `catalog`
+  link and the re-signed bundles are separate appends, so a run can stop between them: a dropped
+  connection, a closed app, or another device's link winning the head race. The chain then shows
+  the half-done state itself: it is at the new version, and some bundle is still signed under an
+  older one. Whether there is work left is decided from the verified chain alone
+  (`catalogUpgradePending`: the chain or any bundle is behind the shipped version), so the next
+  confirmation, or the next run of `adopt-catalog` when only unattended work is left, finishes it
+  on **any** admin device. Each bundle is judged against the version
+  **it** was signed under. A bundle that gained nothing is re-signed too, so a finished upgrade
+  leaves no bundle behind. A **custom** bundle the server names more than growth for is left bounded
+  to its own version, because that is a role edit and not catalogue growth; the admin is told which
+  (`CatalogUpgradePlan.left`). Every chain write
+  (`appendIntents`) succeeds only once the re-verified chain leaves nothing to sign. Otherwise it
+  fails with `HubChainWriteIncompleteError`. A lost head race is re-decided from the new head, never
+  read as success. A link the write already landed is never signed again: if it is wanted once more,
+  another device undid it since, and that too is `HubChainWriteIncompleteError`.
+- **An interrupted founding follows the same rule.** A founding that stopped after its genesis leaves
+  the founder's bundles undefined. The job `complete-founding` defines them unattended only when all
+  of them are shipped default roles. A custom founder role's set can only come from the server, and a
+  bootstrap founder holds everything, so nothing would bound it. The founder is shown it instead
+  (`FoundingReview`, `confirmFounding`), and until they confirm, no other write defines it on the
+  side (`HubFoundingNeedsReviewError`). A set without role management is refused, because defining it
+  would end bootstrap with a founder who cannot manage the hub.
+- The escrow-key route asks what the chain asks: under the hub chain's version, a reader purpose or
+  permission a later version introduced is no requirement yet (`hubEscrowManagePermissions`).
+- **No code tests a resolved hub authority for a literal `domain:*`.** Once a later version adds
+  under a domain, a role bounded to an older version holds that domain's ids, not the wildcard. Every
+  question asked in wildcard form goes through the same function the authority was resolved with.
+  That covers the entity-type bypass (`cases:*`), the hub-owned role ceiling, and the grant ceiling
+  (`checkRoleGrantIn`: role edits, hub membership and creating an invite). Each asks
+  `boundedShortfall`, which applies `boundToCatalog` to the requirement's wildcards at the hub
+  chain's version. An id the requirement names explicitly is never dropped, even if the version
+  predates it. Nor is a wildcard over a domain the version has nothing of: it expands to no ids, and
+  an empty requirement would be met by a caller who holds nothing. The grant ceiling alone waives
+  such an entry, and only when the caller's own role definition names it too (`grantShortfall`): it
+  confers nothing in that hub until the upgrade is signed, and otherwise a new domain would stop a
+  hub's admins granting their own role. A wildcard survives in `boundToCatalog` where nothing later
+  was added under it, because some guards name ids the catalogue does not list.
+- What the server tells a client about the **account** (`/auth/me`, the member directory) is bounded
+  per hub too (`resolveAccountPermissions`), so it never names an id every hub guard would refuse.
+
+**Why this design, and not the alternative.** The other candidate kept wildcard *patterns* in the
+bundles and expanded them at check time against a catalogue version the chain pins. Several things
+rule it out:
+
+- **It breaks the wire format.** Bundles commit concrete ids, and `*` is outside the §5.2 canonical
+  profile. Patterns would change the bundle format and every bundle vector.
+- **The crate would need the whole catalogue.** Today it treats ids as opaque. Under patterns it would
+  need every id of every version just to expand a bundle.
+- **One signature would cover permissions nobody saw.** A single catalogue bump would widen every
+  wildcard role in the hub at once, without naming the ids it grants.
+
+The chosen design keeps bundles concrete. Each new id reaches a role only in a bundle an admin
+re-signs, naming it. The pinned version exists only for what concrete bundles cannot carry: the rules
+a link is judged by. A plain "re-sign the bundles" upgrade, without a pinned version, would not have
+fixed history: `escrow_set` would still be judged under today's purposes.
+
 ---
 

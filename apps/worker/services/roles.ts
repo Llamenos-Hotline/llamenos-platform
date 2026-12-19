@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { roles as rolesTable, platformRoleEnvelopes, users } from '../db/schema'
-import type { Role } from '@shared/permissions'
+import type { HubRoleAssignment, Role } from '@shared/permissions'
 import { isValidPermission } from '@shared/permissions'
 import { assertRoleChangeKeepsAdmins, isInstanceLevel } from '../lib/hub-admin'
 import { ServiceError } from './service-error'
@@ -340,15 +340,15 @@ export class RolesService {
       throw new ServiceError(404, 'User not found')
     }
 
-    const { resolveAllRoleIds, resolveHubPermissions, resolvePermissions } = await import('@shared/permissions')
+    const { resolveAccountPermissions, resolveHubPermissions } = await import('@shared/permissions')
     const allRoles = await this.getRoles()
-    const hubRoles = Array.isArray(user.hubRoles) ? user.hubRoles as Array<{ hubId: string; roleIds: string[] }> : []
+    const hubRoles = Array.isArray(user.hubRoles) ? user.hubRoles as HubRoleAssignment[] : []
 
     const permissions = hubId
       // Resolve for a specific hub (that hub's roles; super-admin globals)
       ? resolveHubPermissions(user.roles ?? [], hubRoles, allRoles.roles, hubId)
       // Union of global permissions and every hub's permissions
-      : resolvePermissions(resolveAllRoleIds(user.roles ?? [], hubRoles), allRoles.roles)
+      : resolveAccountPermissions(user.roles ?? [], hubRoles, allRoles.roles)
     return { userId, permissions }
   }
 }
