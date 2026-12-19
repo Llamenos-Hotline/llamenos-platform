@@ -149,6 +149,7 @@ session=(
   --allowedTools "${ALLOWED_TOOLS[@]}"
   --disallowedTools "${DISALLOWED_TOOLS[@]}"
   "${budget[@]}"
+  --
   "$PROMPT"
 )
 

@@ -74,6 +74,13 @@ describe('launcher grants', () => {
     expect(denied).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']))
   })
 
+  test('the prompt follows an end-of-options marker instead of becoming another tool-list value', () => {
+    const session = /^session=\(\n([\s\S]*?)^\)/m.exec(LAUNCHER)?.[1]
+    const lines = session?.split('\n').map((line) => line.trim()).filter(Boolean)
+    expect(lines?.at(-2)).toBe('--')
+    expect(lines?.at(-1)).toBe('"$PROMPT"')
+  })
+
   test('the session runs in dontAsk mode without forge credentials or fleet secrets', () => {
     expect(LAUNCHER).toContain('--permission-mode dontAsk')
     const lib = readFileSync(SANDBOX_LIB, 'utf8')
