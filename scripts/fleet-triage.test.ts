@@ -12,7 +12,7 @@
  * depth, this file covers the triage composition and its label boundary.
  *
  * The integration tests at the bottom run against the REAL lane table
- * (`.claude/agents/fragments/*-supervisor.md` via `loadLanes`) so the agent
+ * (`.claude/agents/fragments/*-supervisor.md.source` via `loadLanes`) so the agent
  * and the dispatcher can never disagree about which lane owns a path.
  *
  *   bun test scripts/fleet-triage.test.ts
