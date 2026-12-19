@@ -33,6 +33,7 @@ import type { Lane } from '../../orchestrator/src/config.js'
 import { workspaceAliases } from '../../orchestrator/src/verify.js'
 import { knopeVersionedPaths, knopeChangelogPath, releasePrShape } from '../../orchestrator/src/release-shape.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+import './client-smoke-tier.js'
 
 /** The PR's title and body every cache test below is reviewed against — the
  *  claim half of the review cache key (#2336). */

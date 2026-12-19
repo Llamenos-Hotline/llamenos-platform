@@ -202,7 +202,8 @@ describe('stage 2 workflow execution and wall-time ceiling (#3802)', () => {
     expect(write).toContain('connectedDebugAndroidTest')
     const runner = readFileSync(join(ROOT, 'apps/android/app/src/androidTest/java/org/llamenos/hotline/CucumberHiltRunner.kt'), 'utf8')
     expect(runner).toContain('arguments.getString("cucumberTags")')
-    expect(runner).toContain('arguments.putString("cucumber.tags", tags)')
+    expect(runner).toContain('arguments.getString("cucumber.filter.tags")')
+    expect(runner).toContain('arguments.putString("cucumber.filter.tags", tags)')
     expect(readFileSync(join(ROOT, 'apps/android/app/build.gradle.kts'), 'utf8')).toContain('finalizedBy(m1ProbeGate)')
     const probes = readFileSync(join(ROOT, 'apps/android/app/src/androidTest/m1-probe-required.txt'), 'utf8')
     for (const flow of ['auth', 'hubs', 'notesCreate', '+notesAfterRestart', 'calls', 'shifts']) {

@@ -42,9 +42,9 @@ class CucumberHiltRunner : CucumberAndroidJUnitRunner() {
             arguments.putString("cucumber.features", shardFeatures)
         }
         val tags = arguments.getString("cucumberTags")
-            ?: arguments.getString("cucumber.tags")
+            ?: arguments.getString("cucumber.filter.tags")
         if (!tags.isNullOrBlank()) {
-            arguments.putString("cucumber.tags", tags)
+            arguments.putString("cucumber.filter.tags", tags)
         }
         super.onCreate(arguments)
     }
