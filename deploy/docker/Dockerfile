@@ -22,7 +22,7 @@
 ARG TARGETARCH
 
 # Stage 1: Install runtime deps
-FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS deps
+FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS deps
 # This runtime base is pinned independently of .mise.toml's `bun = "1.3.5"`.
 # .mise.toml pins the *developer/CI tool* version (kept in sync with
 # .github/workflows/ci.yml's bun-version input); this image is the
@@ -80,8 +80,14 @@ ADD https://deb.debian.org/debian/dists/trixie/InRelease /trixie.InRelease
 ADD https://deb.debian.org/debian/dists/trixie-updates/InRelease /trixie-updates.InRelease
 ADD https://deb.debian.org/debian-security/dists/trixie-security/InRelease /trixie-security.InRelease
 
+# BuildKit re-fetches these on each build so a rebuild picks up Mozilla removals.
+# The runtime stage verifies the published checksum before selecting this bundle.
+FROM scratch AS mozilla-root-store
+ADD https://curl.se/ca/cacert.pem /cacert.pem
+ADD https://curl.se/ca/cacert.pem.sha256 /cacert.pem.sha256
+
 # Stage 3: Production
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS app-base
+FROM oven/bun:1.5-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS app-base
 # Pinned independently of .mise.toml's dev/CI `bun = "1.3.5"` — see the
 # `deps` stage comment above for why the two are allowed to diverge. Update
 # via Dependabot.
@@ -160,11 +166,17 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # Serve a minimal download page for browsers hitting the root URL
 COPY --chown=llamenos:llamenos deploy/docker/download-page/ public/
 
-# Outbound TLS trusts the roots compiled into Bun and nothing else (#3543). Left to
-# itself Bun also trusts OpenSSL's default paths, here Debian's /etc/ssl/certs, which
-# keeps roots Mozilla has dropped. A private CA goes in NODE_EXTRA_CA_CERTS.
-# scripts/check-image-trust-sources.sh verifies the built image.
-ENV SSL_CERT_FILE=/nonexistent \
+# Bun 1.4.5 and 1.5.0 still bundle roots Mozilla removed in December 2026.
+# --use-openssl-ca excludes those bundled roots; select the verified current
+# Mozilla bundle instead of Debian's deliberately stable one (#3543).
+# A private CA goes in NODE_EXTRA_CA_CERTS. Both trust-store scripts verify this.
+COPY --from=mozilla-root-store /cacert.pem /etc/ssl/llamenos-mozilla-roots.pem
+COPY --from=mozilla-root-store /cacert.pem.sha256 /tmp/cacert.pem.sha256
+RUN expected=$(awk '{print $1}' /tmp/cacert.pem.sha256) \
+    && printf '%s  %s\n' "$expected" /etc/ssl/llamenos-mozilla-roots.pem | sha256sum -c - \
+    && rm /tmp/cacert.pem.sha256
+ENV NODE_OPTIONS=--use-openssl-ca \
+    SSL_CERT_FILE=/etc/ssl/llamenos-mozilla-roots.pem \
     SSL_CERT_DIR=/nonexistent
 
 # Mount point of the outage export (OUTAGE_EXPORT_DIR, #2170). A fresh named volume
@@ -232,7 +244,7 @@ FROM app-${TARGETARCH} AS app
 
 # Stage 4: Install full JS deps (incl. devDependencies) for the SPA build.
 # Separate from the `deps` stage above, which installs --production only.
-FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS frontend-deps
+FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS frontend-deps
 WORKDIR /app
 COPY package.json bun.lockb ./
 COPY packages/crypto/package.json packages/crypto/package.json

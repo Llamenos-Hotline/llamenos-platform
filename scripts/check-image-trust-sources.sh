@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# scripts/check-image-trust-sources.sh — a Bun image must verify TLS against the runtime's
-# compiled-in roots, not also against the distro's certificate directory (#3543).
+# scripts/check-image-trust-sources.sh — a Bun image must verify TLS against its selected
+# root bundle, not also against the distro's certificate directory (#3543).
 #
 # Usage: scripts/check-image-trust-sources.sh <image>
 #
-# scripts/check-image-trust-store.sh judges a Bun service by the roots compiled into Bun.
+# scripts/check-image-trust-store.sh judges a Bun service by its effective default roots.
 # That is only the whole answer if nothing else feeds the store. Bun 1.4 also trusts, by
 # default, whatever OpenSSL's default paths hold ($SSL_CERT_FILE, else /etc/ssl/cert.pem,
-# and the hashed directory $SSL_CERT_DIR, else /etc/ssl/certs). On Debian that adds every
-# root the distro still ships after Mozilla dropped it, which no currency check sees.
+# and the hashed directory $SSL_CERT_DIR, else /etc/ssl/certs). The images select one
+# current bundle explicitly; an accidental fallback to Debian would add every root the
+# distro still ships after Mozilla dropped it.
 #
 # This asks the running runtime rather than reading its configuration: a throwaway CA is
 # planted where the distro keeps roots, a server holding a certificate it signed listens

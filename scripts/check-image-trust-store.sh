@@ -5,10 +5,10 @@
 #
 # The second argument names the store the image's outbound TLS clients ACTUALLY verify
 # against, which is not always the distro bundle:
-#   bun   Bun's compiled-in root store. Bun's fetch/WebSocket/TLS ignore
-#         /etc/ssl/certs, so for a Bun service the Bun release IS the trust store.
-#         Upgrading ca-certificates changes nothing for it.
-#   node  Node's compiled-in root store (same reasoning).
+#   bun   Bun's effective default root store, reported by getCACertificates("default").
+#         This is normally compiled in; --use-openssl-ca selects the configured bundle.
+#         rootCertificates is deliberately not used: it always lists bundled roots.
+#   node  Node's effective default root store (same reasoning).
 #   os    the distro bundle /etc/ssl/certs/ca-certificates.crt (OpenSSL in Asterisk,
 #         Go's crypto/x509 in Caddy).
 #
@@ -22,12 +22,11 @@
 #     time inside the fixtures' validity window.
 #
 #  2. Currency, judged by the kind of store:
-#     - compiled-in store (bun/node, when it is the effective store): every root it
-#       trusts must still be in Mozilla's CURRENT root store, using curl.se's extract of
-#       NSS, fetched now. A runtime release freezes its store. A root Mozilla has removed
-#       since, whether for compromise or attrition, is a trust decision nobody would make
-#       today. This is the check that goes red when the runtime needs a bump, before
-#       anyone has heard of the incident.
+#     - runtime store (bun/node, when it is the effective store): every root it trusts
+#       must still be in Mozilla's CURRENT root store, using curl.se's extract of NSS,
+#       fetched now. A root Mozilla has removed since, whether for compromise or attrition,
+#       is a trust decision nobody would make today. This catches a stale compiled-in or
+#       explicitly selected bundle before anyone has heard of the incident.
 #     - distro bundle (every image that has one): the installed ca-certificates must be
 #       the version the distro archive publishes NOW. Stable distros legitimately lag
 #       Mozilla (Debian trixie keeps ~40 roots Mozilla has dropped), so "current" for a
@@ -86,13 +85,13 @@ if in_image 'test -s /etc/ssl/certs/ca-certificates.crt'; then
 fi
 if in_image 'command -v bun >/dev/null'; then
   echo "   bun $(in_image 'bun --version')"
-  in_image 'bun -e "process.stdout.write(require(\"node:tls\").rootCertificates.join(\"\\n\") + \"\\n\")"' > "$work/bun.pem"
+  in_image 'bun -e "process.stdout.write(require(\"node:tls\").getCACertificates(\"default\").join(\"\\n\") + \"\\n\")"' > "$work/bun.pem"
   stores+=(bun)
 fi
 # Bun images ship a `node` shim that is Bun itself; only a real Node is a separate store.
 if in_image 'command -v node >/dev/null && node -e "process.exit(process.versions.bun ? 1 : 0)"' 2>/dev/null; then
   echo "   node $(in_image 'node --version')"
-  in_image 'node -e "process.stdout.write(require(\"node:tls\").rootCertificates.join(\"\\n\") + \"\\n\")"' > "$work/node.pem"
+  in_image 'node -e "process.stdout.write(require(\"node:tls\").getCACertificates(\"default\").join(\"\\n\") + \"\\n\")"' > "$work/node.pem"
   stores+=(node)
 fi
 
@@ -138,7 +137,7 @@ for event in "$fixtures"/*/; do
 done
 [ "$event_count" -gt 0 ] || fail "no distrust fixtures found under $fixtures"
 
-# ── 2a. Compiled-in store currency: a subset of Mozilla's current store ─────────
+# ── 2a. Runtime store currency: a subset of Mozilla's current store ────────────
 if [ "$effective" = bun ] || [ "$effective" = node ]; then
   curl -fsSL --retry 3 https://curl.se/ca/cacert.pem -o "$work/mozilla.pem"
   want=$(curl -fsSL --retry 3 https://curl.se/ca/cacert.pem.sha256 | awk '{print $1}')
@@ -152,7 +151,7 @@ if [ "$effective" = bun ] || [ "$effective" = node ]; then
     stale=$(awk -F'\t' 'NR == FNR { keep[$1] = 1; next } !($1 in keep) { print "       " $2 }' \
       "$work/mozilla.fp" "$work/effective.fp")
     if [ -n "$stale" ]; then
-      fail "the $effective runtime trusts $(printf '%s\n' "$stale" | wc -l) root(s) Mozilla no longer does — bump the runtime release:"
+      fail "the $effective runtime trusts $(printf '%s\n' "$stale" | wc -l) root(s) Mozilla no longer does — refresh the runtime or selected root bundle:"
       printf '%s\n' "$stale"
     else
       echo "   $effective store: every root is in Mozilla's current store"
