@@ -18,10 +18,9 @@
 # CachePoisoningQuery.qll). That reachability is computed from the
 # WORKFLOW's `on:` block via `JobImpl.getATriggerEvent()`, which returns
 # every event the enclosing workflow responds to — NOT filtered by this
-# job's own `if:`. ci.yml triggers on both `push` (to main/desktop) and
-# `workflow_dispatch` for its other jobs, so as long as `fleet-verify` lived
-# there, CodeQL treated it as reachable from both those cache-write events
-# regardless of its `if:` excluding them.
+# job's own `if:`. ci.yml triggers on `workflow_dispatch` for its other jobs,
+# so as long as `fleet-verify` lived there, CodeQL treated it as reachable from
+# that cache-write event regardless of its `if:` excluding it.
 #
 # This file's `on:` block is deliberately narrower than ci.yml's: only
 # `pull_request` and `merge_group`. Neither appears in CodeQL's
@@ -438,6 +437,33 @@ jobs:
               exit 1
               ;;
           esac
+
+      # Record the actual route-table selection for this diff and the ci.yml job
+      # that covers it. This is derived from the trusted base's TEST_ROUTES, not
+      # copied from a hand-maintained suite list (#3801).
+      - name: Trace verify-ci suite selection and ci.yml coverage
+        env:
+          BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
+        run: |
+          bun -e '
+            import { execFileSync } from "node:child_process";
+            import { testTargetsFor } from "./orchestrator/src/verify.ts";
+            const changed = execFileSync("git", [
+              "diff", "--name-only", `${process.env.BASE_SHA}...${process.env.HEAD_SHA}`,
+            ], { encoding: "utf8" }).split("\n").filter(Boolean);
+            const coverage: Record<string, string> = {
+              orchestrator: "ci.yml:backend-unit (fleet wide + narrow)",
+              "worker-unit": "ci.yml:backend-unit (backend unit tests)",
+            };
+            const selected = testTargetsFor(changed);
+            console.log(`verify-ci trace: changed=${changed.length} selected=${selected.join(",") || "none"}`);
+            for (const suite of selected) {
+              const owner = coverage[suite];
+              if (owner === undefined) throw new Error(`verify-ci selected ${suite}, which has no recorded ci.yml owner`);
+              console.log(`verify-ci trace: selected=${suite} ci=${owner}`);
+            }
+          '
 
       # GH_TOKEN: `verify-ci` reads the PR with `gh`. (It used to read the PR's
       # reviews and comments to find a trust-anchor sign-off, #2556; #3189 moved
