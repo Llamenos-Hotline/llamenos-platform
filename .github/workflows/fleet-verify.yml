@@ -446,6 +446,7 @@ jobs:
           BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
           HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
         run: |
+          # shellcheck disable=SC2016 # JavaScript, not shell, is single-quoted.
           bun -e '
             import { execFileSync } from "node:child_process";
             import { testTargetsFor } from "./orchestrator/src/verify.ts";
