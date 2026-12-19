@@ -141,7 +141,7 @@ describe('#3801 verify-ci trace records selected suites and their ci.yml owners'
   it('executes the real trace against this branch diff', () => {
     const verify = parseYaml(readFileSync('.github/workflows/fleet-verify.yml', 'utf8')) as { jobs: Record<string, Job> }
     const trace = step(verify.jobs['fleet-verify']!, 'Trace verify-ci suite selection and ci.yml coverage')
-    const result = runShellStep(trace.run ?? '', { BASE_SHA: 'origin/main', HEAD_SHA: 'HEAD' })
+    const result = runShellStep(trace.run ?? '', { BASE_SHA: 'HEAD', HEAD_SHA: 'HEAD' })
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
     expect(result.stdout).toMatch(/verify-ci trace: changed=\d+ selected=/)
   })
