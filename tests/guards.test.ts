@@ -580,9 +580,13 @@ const asList = (v: string | string[] | undefined): string[] => (v === undefined 
 
 /**
  * Steps allowed ahead of the first early-exit check: the checkout it needs, the fork-PR guard
- * that must stay first, and the port allocation that only sets two env vars.
+ * that must stay first, the port allocation that only sets two env vars, and guards whose
+ * condition proves they are dispatch-only and therefore do no merge-queue work.
  */
 const MAY_PRECEDE_FIRST_CHECK = /^(Checkout|Refuse to run on a fork PR|Allocate this runner's backend ports)/
+// A dispatch-only step is false for the whole merge queue, so it cannot delay the
+// early exit there. Requiring the event check first also excludes `||` and negation.
+const WORKFLOW_DISPATCH_ONLY_RE = /^\s*github\.event_name\s*==\s*'workflow_dispatch'\s*(?:&&|$)/
 
 export interface EarlyExitTarget {
   /** The ci.yml job id: the name every marker step carries. */
@@ -635,7 +639,8 @@ export function earlyExitProblems(id: string, where: string, job: Job): string[]
     if (s['continue-on-error'] !== undefined) problems.push(`${label} sets continue-on-error: an early exit must FAIL the job, never be swallowed`)
   }
   if (job['continue-on-error'] !== undefined) problems.push(`${where}: the job sets continue-on-error, which would turn an early exit into a pass`)
-  const before = steps.slice(0, first.i).filter((s) => !MAY_PRECEDE_FIRST_CHECK.test(s.name ?? ''))
+  const before = steps.slice(0, first.i).filter((s) =>
+    !MAY_PRECEDE_FIRST_CHECK.test(s.name ?? '') && !WORKFLOW_DISPATCH_ONLY_RE.test(s.if ?? ''))
   if (before.length > 0) {
     problems.push(`${where}: real work runs before the first check: ${before.map((s) => s.name ?? s.uses).join(', ')}`)
   }
@@ -733,6 +738,33 @@ describe('every long merge-queue job stops early once a real failure has decided
   test('a long queue-gated job that forgot the helper is reported', () => {
     const forgetful: Job = { steps: [{ name: 'Checkout' }, { name: 'Run tests' }], permissions: { contents: 'read' } }
     expect(earlyExitProblems('e2e', 'ci.yml:e2e', forgetful)).toEqual([expect.stringContaining('nowhere')])
+  })
+
+  test('a workflow_dispatch-only ref guard is not merge-queue work, while other conditional work is', () => {
+    const good: Step = { name: 'queue-early-exit:ios-e2e', run: `python3 ${EARLY_EXIT_HELPER} check --watch any`, env: { GITHUB_TOKEN: 'x' } }
+    const mid: Step = { ...good, name: 'queue-early-exit:ios-e2e:mid' }
+    const job = (condition?: string): Job => ({
+      steps: [
+        { name: 'Checkout' },
+        { name: 'Refuse a manual run of this workflow from any ref but main', if: condition, run: 'exit 1' },
+        good,
+        mid,
+      ],
+      permissions: { actions: 'read' },
+    })
+    for (const condition of [
+      "github.event_name == 'workflow_dispatch'",
+      "github.event_name == 'workflow_dispatch' && contains(github.workflow_ref, '/.github/workflows/ios-e2e.yml@') && github.ref != 'refs/heads/main'",
+    ]) {
+      expect(earlyExitProblems('ios-e2e', 'ios-e2e.yml:build', job(condition))).toEqual([])
+    }
+    for (const condition of [
+      undefined,
+      "github.event_name == 'workflow_dispatch' || github.ref != 'refs/heads/main'",
+      "github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main'",
+    ]) {
+      expect(earlyExitProblems('ios-e2e', 'ios-e2e.yml:build', job(condition))).toEqual([expect.stringContaining('real work runs before')])
+    }
   })
 
   test('a check that is conditional, swallowed or late is reported', () => {
