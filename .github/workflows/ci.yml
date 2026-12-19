@@ -89,22 +89,6 @@ jobs:
       contents: read
       # Read the singular stop-the-line tracker and exact-SHA recovery status.
       issues: read
-    # Scoped to `push` only (see #812). `head_commit` only exists on a push
-    # payload — on `pull_request`/`merge_group` it is null, so the intended
-    # guard silently evaluated to "run" there rather than skip. That is only
-    # a happy accident: it means an ordinary PR runs full CI regardless of
-    # title, but it ALSO means a release PR (title `chore(release): v...`,
-    # opened by knope) exercised the guard's `push`-only intent by luck, not
-    # by construction — the day this expression's null-coercion behavior
-    # changes, or the job gains a second `push`-shaped trigger, the same
-    # bug reappears from the other direction. Original intent (see
-    # `git log -S`, commit 60b1e6c69): skip the (at the time synchronous,
-    # since-removed) `audit`/`version` work on the automated release commit
-    # landing on main via `push` — never meant to touch `pull_request` at
-    # all, since knope's release PR did not exist yet when this guard was
-    # written. Pinning `github.event_name != 'push'` makes that scope
-    # explicit instead of relying on an absent field coercing to falsy.
-    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):')"
 
     outputs:
       # Whether the heavy integration suites run at all, independent of WHICH
