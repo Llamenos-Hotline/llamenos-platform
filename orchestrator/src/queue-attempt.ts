@@ -132,7 +132,7 @@ export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly JobScheduleFlag[]> = 
   'backend-bdd': ['backend'],
   'backend-bdd-opt-in': ['backend'],
   'android-build-test': ['android'],
-  'android-e2e': ['android', 'android_forced_full'],
+  'android-e2e': ['android', 'backend', 'android_forced_full'],
   'ios-build-test': ['ios'],
   'ios-e2e': ['ios', 'ios_forced_full'],
   // The shared image job (#3797): scheduled by the union of its consumers' conditions.
