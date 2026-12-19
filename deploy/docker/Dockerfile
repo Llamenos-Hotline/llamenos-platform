@@ -83,7 +83,7 @@ ADD https://deb.debian.org/debian-security/dists/trixie-security/InRelease /trix
 # BuildKit re-fetches these on each build so a rebuild picks up Mozilla removals.
 # The runtime stage verifies the published checksum before selecting this bundle.
 FROM scratch AS mozilla-root-store
-ADD https://curl.se/ca/cacert.pem /cacert.pem
+ADD --chmod=0644 https://curl.se/ca/cacert.pem /cacert.pem
 ADD https://curl.se/ca/cacert.pem.sha256 /cacert.pem.sha256
 
 # Stage 3: Production

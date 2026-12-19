@@ -15,14 +15,18 @@
 #
 # Every check below fails the run:
 #
-#  1. Known distrust events. EVERY trust store present in the image (the distro bundle if
+#  1. Runtime usability. A Bun service's shipping user must be able to read its selected
+#     SSL_CERT_FILE and authenticate a public TLS peer with it. The root-only collection
+#     below cannot establish that, and a refusal-only probe also passes with an empty store.
+#
+#  2. Known distrust events. EVERY trust store present in the image (the distro bundle if
 #     there is one, plus Bun's/Node's compiled-in store if that binary is there) must
 #     reject every chain under deploy/docker/distrusted-tls-chains/*/chains. A positive
 #     control re-verifies each chain against only its own distrusted root, so a rejection
 #     cannot come from a fixture that has expired or broken. Verification runs at a fixed
 #     time inside the fixtures' validity window.
 #
-#  2. Currency, judged by the kind of store:
+#  3. Currency, judged by the kind of store:
 #     - runtime store (bun/node, when it is the effective store): every root it trusts
 #       must still be in Mozilla's CURRENT root store, using curl.se's extract of NSS,
 #       fetched now. A root Mozilla has removed since, whether for compromise or attrition,
@@ -56,6 +60,7 @@ failures=0
 fail() { echo "  FAIL: $*"; failures=$((failures + 1)); }
 
 in_image() { docker run --rm --user 0 --entrypoint sh "$image" -c "$1"; }
+runtime_image() { docker run --rm --entrypoint sh "$image" -c "$1"; }
 
 # One "SHA256-fingerprint<TAB>subject" line per certificate in a PEM bundle.
 fingerprints() {
@@ -106,7 +111,23 @@ if ! printf '%s\n' "${stores[@]}" | grep -qx "$effective"; then
   fail "declared effective store '$effective' is not present in the image (found: ${stores[*]:-none})"
 fi
 
-# ── 1. Known distrust events ───────────────────────────────────────────────────
+# Root can read a remote-URL ADD's default 0600 file even when the service cannot.
+# Prove the shipping user can both read the selected bundle and authenticate a public
+# TLS peer with it; the trust-source guard separately excludes a distro-store fallback.
+if [ "$effective" = bun ]; then
+  echo "   runtime user: $(runtime_image 'id')"
+  if ! runtime_image 'test -n "${SSL_CERT_FILE:-}" && test -r "$SSL_CERT_FILE" && test -s "$SSL_CERT_FILE"'; then
+    fail "the runtime user cannot read the non-empty bundle selected by SSL_CERT_FILE"
+  fi
+  if ! tls_out=$(runtime_image 'bun -e "const r = await fetch(\"https://curl.se/ca/cacert.pem.sha256\"); if (!r.ok) throw new Error(\"HTTP \" + r.status)"' 2>&1); then
+    fail "the runtime user could not authenticate curl.se through the selected Mozilla bundle"
+    printf '%s\n' "$tls_out" | sed 's/^/       /'
+  else
+    echo "   runtime user: read SSL_CERT_FILE and authenticated curl.se"
+  fi
+fi
+
+# ── 2. Known distrust events ───────────────────────────────────────────────────
 event_count=0
 for event in "$fixtures"/*/; do
   # An event documented without its chains would otherwise be skipped once any other
@@ -138,7 +159,7 @@ for event in "$fixtures"/*/; do
 done
 [ "$event_count" -gt 0 ] || fail "no distrust fixtures found under $fixtures"
 
-# ── 2a. Runtime store currency: a subset of Mozilla's current store ────────────
+# ── 3a. Runtime store currency: a subset of Mozilla's current store ────────────
 if [ "$effective" = bun ] || [ "$effective" = node ]; then
   curl -fsSL --retry 3 https://curl.se/ca/cacert.pem -o "$work/mozilla.pem"
   want=$(curl -fsSL --retry 3 https://curl.se/ca/cacert.pem.sha256 | awk '{print $1}')
@@ -160,7 +181,7 @@ if [ "$effective" = bun ] || [ "$effective" = node ]; then
   fi
 fi
 
-# ── 2b. Distro bundle currency: installed ca-certificates = archive's current ───
+# ── 3b. Distro bundle currency: installed ca-certificates = archive's current ───
 if printf '%s\n' "${stores[@]}" | grep -qx os; then
   if in_image 'command -v apt-get >/dev/null'; then
     policy=$(in_image 'apt-get update -qq >/dev/null 2>&1 && apt-cache policy ca-certificates') \
