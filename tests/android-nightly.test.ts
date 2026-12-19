@@ -31,6 +31,7 @@ interface Job {
   'runs-on'?: string
   uses?: string
   permissions?: Record<string, string>
+  env?: Record<string, string>
   steps: Step[]
   [key: string]: unknown
 }
