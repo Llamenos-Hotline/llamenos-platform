@@ -3875,8 +3875,13 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       ['.github/workflows/fleet-verify.yml'],
       // `audit` runs on every non-docs-only change (#3796): shipped-code advisories and
       // an expired tooling-only deadline block every merge, so any code change wakes it.
-      ['audit'],
-      ALL_GATED_JOBS.filter((j) => j !== 'audit'),
+      //
+      // `backend-unit` RUNS here too (#3817): its fleet-orchestrator tests read the
+      // workflow files (carrier-refresh, fleet-review-*, release-*), so a diff confined to
+      // `.github/workflows/` must run them. Before the narrow group's inputs were part of
+      // the `orchestrator` flag it skipped, and those tests judged nothing on such a diff.
+      ['audit', 'backend-unit'],
+      ALL_GATED_JOBS.filter((j) => j !== 'audit' && j !== 'backend-unit'),
     ],
     [
       // `crypto-tests` RUNS here: packages/crypto/tests/envelope_aad_cross_platform.rs
