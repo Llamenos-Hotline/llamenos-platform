@@ -186,7 +186,19 @@ function checkVersionHeaders(res: Response): void {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit & { retries?: number } = {}): Promise<T> {
+/**
+ * Options of `request` beyond `RequestInit`.
+ *
+ * `queueOffline: false` says this write is background work that re-derives
+ * itself from a fresh read once the network is back, so a copy replayed later
+ * would only be stale: when the network is down it fails with a
+ * `NetworkError` instead of joining the offline queue. A write the user made
+ * and expects to arrive (a note, a message) keeps the default.
+ */
+export type RequestOptions = RequestInit & { retries?: number; queueOffline?: boolean }
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { queueOffline = true, ...init } = options
   const method = ((options.method as string) || 'GET').toUpperCase()
   const isIdempotent = method === 'GET' || method === 'HEAD'
   const maxRetries = options.retries ?? (isIdempotent ? MAX_RETRIES : 0)
@@ -226,7 +238,7 @@ export async function request<T>(path: string, options: RequestInit & { retries?
         ...options.headers,
       }
       const res = await netFetch(getApiUrl(path), {
-        ...options,
+        ...init,
         headers,
         signal: controller.signal,
       })
@@ -298,7 +310,7 @@ export async function request<T>(path: string, options: RequestInit & { retries?
       lastError = err instanceof Error ? err : new Error(String(err))
       if (attempt < maxRetries) continue
       // If this is a network error and the operation is queueable, add to offline queue
-      if (isOfflineNetworkError(lastError) && isQueueableMethod(method) && isQueueablePath(path)) {
+      if (queueOffline && isOfflineNetworkError(lastError) && isQueueableMethod(method) && isQueueablePath(path)) {
         const body = options.body ? (typeof options.body === 'string' ? options.body : null) : null
         // Rejects (and the operation is not queued) if it cannot be persisted —
         // that error reaches the caller instead of a false "queued".

@@ -91,10 +91,17 @@ export async function getAssigneeEnvelopeGaps(hubId: string, conversationId: str
   )
 }
 
-/** Append client-sealed envelopes for the current assignee. All-or-nothing. */
+/**
+ * Append client-sealed envelopes for the current assignee. All-or-nothing.
+ *
+ * Never queued for offline replay: the envelopes are derived from a read of the
+ * conversation's gaps, and the re-wrap sweep reads them afresh on the next
+ * reconnect (`assignee-rewrap.ts`). A copy replayed later would be stale, and
+ * would sit in the queue as a pending write the user never made.
+ */
 export async function addAssigneeEnvelopes(hubId: string, conversationId: string, body: AddAssigneeEnvelopesBody) {
   return request<AddAssigneeEnvelopesResponse>(
     hubPath(hubId, `/conversations/${conversationId}/assignee-envelopes`),
-    { method: 'POST', body: JSON.stringify(body) },
+    { method: 'POST', body: JSON.stringify(body), queueOffline: false },
   )
 }
