@@ -149,7 +149,7 @@ session=(
   --allowedTools "${ALLOWED_TOOLS[@]}"
   --disallowedTools "${DISALLOWED_TOOLS[@]}"
   "${budget[@]}"
-  "$PROMPT"
+  -- "$PROMPT"
 )
 
 # The sandbox binds the state file, so it must exist before the session starts.
