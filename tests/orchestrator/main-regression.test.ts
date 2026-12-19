@@ -209,10 +209,12 @@ describe('merge-group forced-FULL routing', () => {
     return io.issues[0]!
   }
 
-  it('preserves the normal iOS tier when no stop-the-line issue exists', () => {
+  it('preserves every requested client tier when no stop-the-line issue exists', () => {
     const io = new FakeIo()
-    expect(routeRegression(io, SHA_B, 'smoke')).toMatchObject({
+    expect(routeRegression(io, SHA_B, 'smoke', 'smoke', 'smoke')).toMatchObject({
       forced: { desktop: false, android: false, ios: false },
+      desktopTier: 'smoke',
+      androidTier: 'smoke',
       iosTier: 'smoke',
     })
   })
@@ -220,8 +222,10 @@ describe('merge-group forced-FULL routing', () => {
   it('forces only the affected client while its recovery SHA has no green verdict', () => {
     const io = new FakeIo()
     io.issues = [redIssue(['desktop'])]
-    expect(routeRegression(io, SHA_B, 'smoke')).toMatchObject({
+    expect(routeRegression(io, SHA_B, 'smoke', 'smoke', 'smoke')).toMatchObject({
       forced: { desktop: true, android: false, ios: false },
+      desktopTier: 'full',
+      androidTier: 'smoke',
       iosTier: 'smoke',
     })
   })
@@ -288,19 +292,25 @@ describe('merge-group forced-FULL routing', () => {
     expect(r.status, r.stderr).toBe(0)
     expect(readFileSync(output, 'utf8').split('\n').filter(Boolean).sort()).toEqual([
       'android_forced_full=true',
+      'android_tier=full',
       'desktop_forced_full=true',
+      'desktop_tier=full',
       'ios_forced_full=true',
       'ios_tier=full',
     ])
   })
 
-  it('forces an unknown iOS tier to FULL even without a red issue', () => {
+  it('forces an unknown tier to FULL for every client even without a red issue', () => {
     const io = new FakeIo()
-    expect(routeRegression(io, SHA_B, 'unexpected').iosTier).toBe('full')
+    expect(routeRegression(io, SHA_B, 'unexpected', 'unexpected', 'unexpected')).toMatchObject({
+      desktopTier: 'full',
+      androidTier: 'full',
+      iosTier: 'full',
+    })
   })
 })
 
-describe('workflow wiring for stage 1', () => {
+describe('workflow wiring for stages 1 and 2', () => {
   const canaryText = readFileSync(join(ROOT, '.github/workflows/main-canary.yml'), 'utf8')
   const canary = parseYaml(canaryText) as { jobs: Record<string, { needs?: string[]; if?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string>; permissions?: Record<string, string>; steps?: Array<{ run?: string }> }> }
   const ciText = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
@@ -341,10 +351,11 @@ describe('workflow wiring for stage 1', () => {
     expect(ci.jobs['ios-e2e']?.if).toContain('ios_forced_full')
   })
 
-  it('does not introduce Android or desktop queue smoke tiering in stage 1', () => {
-    expect(ci.jobs.changes?.outputs).not.toHaveProperty('android_tier')
-    expect(ci.jobs.changes?.outputs).not.toHaveProperty('desktop_tier')
-    expect(ciText).not.toContain('--grep @smoke')
-    expect(ciText).not.toContain('--grep=@smoke')
+  it('publishes effective Android and desktop tiers from the stop-the-line router in stage 2', () => {
+    expect(ci.jobs.changes?.outputs).toHaveProperty('android_tier')
+    expect(ci.jobs.changes?.outputs).toHaveProperty('desktop_tier')
+    expect(ciText).toContain('--project=bdd-smoke')
+    expect(ciText).toContain('--project=chromium-smoke')
+    expect(ciText).toContain('cucumberTags')
   })
 })

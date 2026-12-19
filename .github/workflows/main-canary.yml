@@ -462,6 +462,7 @@ jobs:
     # See android-build-test: without this the result paths below never exist.
     env:
       ANDROID_BUILD_DIR: ${{ github.workspace }}/apps/android/app/build
+      ANDROID_TIER: full
 
     strategy:
       fail-fast: false
@@ -712,8 +713,22 @@ jobs:
           SHIPPED=$(sed -n '/^val copyFeatureFiles/,/^}/p' apps/android/app/build.gradle.kts | grep -o 'packages/test-specs/features/[^"]*')
           [ -n "$SHIPPED" ] || { echo "::error::no copyFeatureFiles sources found in apps/android/app/build.gradle.kts"; exit 1; }
           FEATURES=$(for p in $SHIPPED; do find "$p" -name "*.feature" -exec grep -l "@android" {} \; ; done | sort -u)
+          TAGS=""
+          TIER="${ANDROID_TIER:-full}"
+          if [ "$TIER" = "smoke" ]; then
+            FEATURES=$(while IFS= read -r file; do
+              if [ -n "$file" ] && grep -q "@smoke" "$file"; then echo "$file"; fi
+            done <<< "$FEATURES")
+            TAGS='@android and @smoke and not @backend and not @wip and not @fixme and not @requires-camera and not @requires-live-calls'
+          else
+            TIER=full
+          fi
+          if [ -z "$FEATURES" ]; then
+            echo "::error::Android $TIER tier selected no feature files"
+            exit 1
+          fi
           TOTAL=$(echo "$FEATURES" | wc -l)
-          echo "Total @android features: $TOTAL"
+          echo "Android E2E tier=$TIER features=$TOTAL tags=${TAGS:-<runner default>}" | tee -a "$GITHUB_STEP_SUMMARY"
 
           SHARD_FEATURES=""
           SHARD_ID=${{ matrix.shard }}
@@ -733,8 +748,13 @@ jobs:
             IDX=$((IDX + 1))
           done <<< "$FEATURES"
 
+          if [ -z "$SHARD_FEATURES" ]; then
+            echo "::error::Android $TIER tier selected no features for shard ${{ matrix.shard }}"
+            exit 1
+          fi
           echo "Shard ${{ matrix.shard }} features: $SHARD_FEATURES"
           echo "features=$SHARD_FEATURES" >> "$GITHUB_OUTPUT"
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
       - name: Write emulator test script
         run: |
@@ -773,6 +793,7 @@ jobs:
           LOGCAT_PID=$!
 
           SHARD_FEATURES="$1"
+          CUCUMBER_TAGS="$2"
           # Gradle's output is teed to a file so the classifier can read it after
           # the emulator action returns; `sh` has no pipefail, so its exit code
           # travels through a file rather than through the pipe.
@@ -789,8 +810,14 @@ jobs:
           # It still goes through gradle-retry.sh (#2969) for its guarantee that a failing test or
           # probe flow is never mistaken for a transport error.
           rm -f /tmp/gradle-e2e.exit
+          if [ -n "$CUCUMBER_TAGS" ]; then
+            set -- "-Pandroid.testInstrumentationRunnerArguments.cucumberTags=$CUCUMBER_TAGS"
+          else
+            set --
+          fi
           (
             cd apps/android && GRADLE_RETRY_ATTEMPTS=1 bash ../../scripts/ci/gradle-retry.sh connectedDebugAndroidTest --offline --console=plain \
+              "$@" \
               -Pandroid.testInstrumentationRunnerArguments.cucumberFeatures="$SHARD_FEATURES" \
               -Pandroid.testInstrumentationRunnerArguments.testHubUrl="http://10.0.2.2:3000" \
               -Pandroid.testInstrumentationRunnerArguments.testSecret="test-reset-secret"
@@ -824,7 +851,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           emulator-boot-timeout: 600
-          script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}"
+          script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}" "${{ steps.shard-features.outputs.tags }}"
 
       # Decide whether attempt 1 failed because of the runner. The job fails here
       # unless it did: a genuine failure is never retried and never softened.
@@ -894,7 +921,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           emulator-boot-timeout: 600
-          script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}"
+          script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}" "${{ steps.shard-features.outputs.tags }}"
 
       - name: Say how the infrastructure retry ended
         if: always() && steps.e2e-classify.outputs.retry == 'true'

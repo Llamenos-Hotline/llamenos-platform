@@ -51,6 +51,7 @@ const WIDE_TEST_FILES: readonly string[] = [
   'tmux-isolation.test.ts',
   'write-gate-properties.test.ts',
   'ci-tooling-inputs.test.ts',
+  'client-smoke-tier.test.ts',
   'ios-isolation.test.ts',
   'crypto-review.test.ts',
   'grant-exclusion-exceptions.test.ts',

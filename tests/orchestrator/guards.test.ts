@@ -3923,19 +3923,17 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // a feature file (or added one with no matching step) merged with those
       // suites silently skipped and ci-status green.
       //
-      // Android is NOT in this row. `android-e2e` collects only
-      // `features/platform/mobile/**`, so a security/ feature cannot reach the
-      // Android build — see the next row, and the dedicated describe block
-      // above, for the pair that pins both directions.
+      // Android does not run its unit/build job for this file, but the backend
+      // half of the shared corpus earns its bounded server-contract smoke tier.
       'a packages/test-specs/-only change, outside the mobile corpus',
       ['packages/test-specs/features/security/foo.feature'],
-      ['desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit'],
+      ['desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit', 'android-e2e'],
       // `ios-build-test` and `crypto-tests` correctly skip — iOS doesn't
       // consume packages/test-specs/ yet (ios-e2e.yml stays dispatch-only
       // pending #661) and this touches no Rust. `audit` RUNS: it wakes on any
-      // non-docs-only change (#3796). The android jobs skip because this
-      // feature is not one Android reads.
-      ['ios-build-test', 'crypto-tests', 'android-build-test', 'android-e2e'],
+      // non-docs-only change (#3796). Android's unit/build job skips because
+      // this feature is not one Android ships; its backend smoke tier runs.
+      ['ios-build-test', 'crypto-tests', 'android-build-test'],
     ],
     [
       // The mobile half of the same corpus DOES reach Android: ci.yml's
@@ -4006,7 +4004,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     // #3788: the Android unit tests and lint report on the PR head too, not only
     // in the merge group. Dropping `pr_gate` puts them back in the queue alone.
     ['android-build-test', "(needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.android == 'true'"],
-    ['android-e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.android_forced_full == 'true')"],
+    ['android-e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.android_forced_full == 'true')"],
     ['desktop-unit', "needs.changes.outputs.desktop == 'true'"],
     // #1641's four newly-wired tiers. Each ran in no workflow at all before
     // it, so the mutation that matters most here is the reverse of the usual
@@ -4060,17 +4058,10 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
    */
   describe('the BDD corpus only wakes the platforms that can read it', () => {
     /**
-     * `android-e2e` collects exactly one directory —
-     * `packages/test-specs/features/platform/mobile/**` (ci.yml's
-     * `find packages/test-specs/features/platform/mobile ...` step, and
-     * apps/android/app/build.gradle.kts's copy task). A feature outside that
-     * directory cannot reach the Android build, so setting `android` for the
-     * whole `packages/test-specs/` prefix buys nothing and costs a lot: #1072
-     * changed `features/core/call-routing.feature` and nothing else
-     * Android-shaped, and paid `android-build-test` plus four `android-e2e`
-     * shards (~50 job-minutes) inside the strictly-serial merge queue.
-     *
-     * Reverting the split makes the first row fail.
+     * Android's direct flag follows copyFeatureFiles' actual sources, rather
+     * than the whole shared corpus. Other feature changes still earn the
+     * backend smoke route, but do not run Android's unit/build job. Reverting
+     * the direct-input split makes these rows fail.
      */
     it.each([
       ['packages/test-specs/features/core/call-routing.feature', false],
@@ -4594,7 +4585,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // passes to `--config`, and whatever that config lists in `setupFiles`, must
   // run that job when changed alone — and must not run a platform that never
   // loads a vitest file.
-  it('every vitest config a ci.yml job runs, and each of its setupFiles, runs that job when changed alone — and no iOS/Android/crypto job', () => {
+  it('every vitest config a ci.yml job runs, and each of its setupFiles, runs that job when changed alone — and no iOS/Android-build/crypto job', () => {
     const yaml = ciYaml()
     const pkgScripts: Record<string, string> =
       JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')).scripts ?? {}
@@ -4656,10 +4647,13 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
         const outputs = classify([file])
         expect(evalJobIf(jobLevelIf(jobBlock(yaml, job)), outputs),
           `"${job}" loads ${file} but does not run when it changes alone; outputs=${JSON.stringify(outputs)}`).toBe(true)
-        for (const other of ['ios-build-test', 'android-build-test', 'android-e2e', 'crypto-tests']) {
+        for (const other of ['ios-build-test', 'android-build-test', 'crypto-tests']) {
           expect(evalJobIf(jobLevelIf(jobBlock(yaml, other)), outputs),
             `"${other}" never loads ${file} but runs when it changes alone; outputs=${JSON.stringify(outputs)}`).toBe(false)
         }
+        const androidSmoke = evalJobIf(jobLevelIf(jobBlock(yaml, 'android-e2e')), outputs)
+        expect(androidSmoke).toBe(outputs['android_tier'] === 'smoke')
+        if (androidSmoke) expect(outputs['android_tier']).toBe('smoke')
       }
     }
   })
@@ -4734,7 +4728,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     const labels = [...chromium.matchAll(/^ {12}os_label: (.+)$/gm)].map((m) => (m[1] as string).trim())
     expect(labels, 'an os_label disappeared from the desktop-e2e matrix — that is lost coverage, not a simplification').toEqual(['Linux'])
     expect(chromium, 'the check must keep reporting as `E2E (<os_label>)`').toContain('name: E2E (${{ matrix.os_label }})')
-    expect(chromium.match(/\n {4}timeout-minutes: (\d+)/)?.[1], '`desktop-e2e` timeout changed').toBe('45')
+    expect(chromium.match(/\n {4}timeout-minutes: (.+)/)?.[1], '`desktop-e2e` timeout changed')
+      .toBe("${{ needs.changes.outputs.desktop_tier == 'smoke' && 18 || 45 }}")
 
     // It consumes `build`'s artifact rather than building its own — the
     // second `build` job desktop-e2e.yml carried is gone, and the artifact

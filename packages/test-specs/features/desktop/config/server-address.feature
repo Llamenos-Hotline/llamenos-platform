@@ -27,6 +27,7 @@ Feature: Desktop server address configuration (#738, #739)
     Then the server address error says https is required
     And I should still see the server address screen
 
+  @smoke
   Scenario: A good address reaches the login screen and requests actually land on it
     Given the desktop app is simulating a packaged build with no server configured
     And a real test backend server is running
@@ -60,6 +61,7 @@ Feature: Desktop server address configuration (#738, #739)
     Then the probe is refused because a server is already configured
     And the second test backend server should have received no requests
 
+  @smoke
   Scenario: Changing the address from settings ends the session and reconnects to the new server
     Given a real test backend server is running
     And I am logged in as an admin

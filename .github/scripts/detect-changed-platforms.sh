@@ -324,23 +324,13 @@ ORCHESTRATOR_RE="^(orchestrator/|tests/orchestrator/|vitest\\.orchestrator\\.(co
 # path on its own, so a change here sets `desktop` and `backend` directly
 # rather than relying on one of them to coincidentally already be true.
 E2E_INFRA_RE='^(packages/test-specs/|\.github/actions/)'
-# Android's slice of the same corpus is NARROWER, and the difference is
-# expensive. `android-e2e` collects only
-# `packages/test-specs/features/platform/mobile/**` — ci.yml's
-# "FEATURES=$(find packages/test-specs/features/platform/mobile ...)" step and
-# apps/android/app/build.gradle.kts's copy task (`from(.../features/platform/
-# mobile)`) are both scoped to that one directory. A change under
-# `features/core/`, `features/admin/`, `features/security/` or
-# `features/platform/desktop/` therefore cannot reach the Android build at
-# all.
-#
-# Keying Android off the whole `packages/test-specs/` prefix cost real queue
-# time: #1072 edited `features/core/call-routing.feature` and nothing else
-# Android-shaped, and its merge_group run spent ~50 job-minutes on
-# `android-build-test` plus four `android-e2e` shards — inside the merge
-# queue, which is strictly serial and the scarcest resource we have.
-# `.github/actions/` stays in, because android-e2e does bootstrap through it.
-E2E_INFRA_ANDROID_RE='^(packages/test-specs/features/platform/mobile/|\.github/actions/)'
+# Android's direct corpus is exactly the copyFeatureFiles `from(...)` sources:
+# platform/mobile plus the individually shipped admin/core files. Other feature
+# files cannot change its test APK. They still set backend=true and therefore
+# earn the bounded Android smoke tier, without the unit/build job; direct inputs
+# here earn FULL. `.github/actions/` stays direct because android-e2e bootstraps
+# through it.
+E2E_INFRA_ANDROID_RE='^(packages/test-specs/features/(platform/mobile/|admin/(blast-campaign|custom-fields|shift-management)\.feature$|core/(contacts|dashboard|note-encryption|role-deletion)\.feature$)|\.github/actions/)'
 # playwright.config.ts is read directly by ci.yml's `e2e` and `desktop-e2e`
 # jobs (both invoke `bunx playwright test` against it) — not by android/ios,
 # which don't use Playwright at all.
@@ -722,6 +712,18 @@ elif [ "$ios" = "true" ]; then ios_tier=smoke
 else ios_tier=none
 fi
 
+# Android and desktop keep their direct blast-radius flags for build/unit jobs.
+# A backend-only diff earns the bounded UI smoke tier instead; direct inputs
+# always win over that indirect server-contract route.
+if [ "$android" = "true" ]; then android_tier=full
+elif [ "$backend" = "true" ]; then android_tier=smoke
+else android_tier=none
+fi
+if [ "$desktop" = "true" ]; then desktop_tier=full
+elif [ "$backend" = "true" ]; then desktop_tier=smoke
+else desktop_tier=none
+fi
+
 cat <<EOF
 docs_only=$docs_only
 app=$app
@@ -729,7 +731,9 @@ ios=$ios
 ios_tier=$ios_tier
 ios_compile=$ios_compile
 android=$android
+android_tier=$android_tier
 desktop=$desktop
+desktop_tier=$desktop_tier
 backend=$backend
 crypto=$crypto
 ansible=$ansible

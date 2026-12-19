@@ -24,6 +24,7 @@ Feature: Invite a volunteer and redeem the invite on a fresh desktop install
     And I copy the new invite link
     Then the clipboard should hold the invite link on the configured server's address
 
+  @smoke
   Scenario: Volunteer pastes an invite code and finishes onboarding
     Given an admin has created an invite for a new volunteer
     And the desktop app is simulating a packaged build with no server configured

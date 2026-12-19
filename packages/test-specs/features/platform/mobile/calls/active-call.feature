@@ -10,6 +10,7 @@ Feature: Active Call Actions (Mobile)
   Scenario: Active call card is visible on the dashboard
     Then I should see the active call card
 
+  @smoke
   Scenario: Hangup button ends the call
     When I tap the hangup button
     Then the active call card should disappear

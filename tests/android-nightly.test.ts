@@ -66,12 +66,15 @@ describe('the nightly runs what the merge queue runs', () => {
   })
 
   // Independent of the generator: a transformation bug cannot hide behind byte equality.
-  test('job for job, the only differences are the gate, the name, a read-only cache and two added steps', () => {
-    const { needs, if: gate, steps: ciSteps, ...ciJob } = CI.jobs['android-e2e']
-    const { name, needs: nightlyNeeds, steps: nightlySteps, ...nightlyJob } = NIGHTLY.jobs['android-e2e']
+  test('job for job, the only differences are the full-tier overrides, gate, name, read-only cache and two added steps', () => {
+    const { needs, if: gate, steps: ciSteps, env: ciEnv, 'timeout-minutes': ciTimeout, ...ciJob } = CI.jobs['android-e2e']
+    const { name, needs: nightlyNeeds, steps: nightlySteps, env: nightlyEnv, 'timeout-minutes': nightlyTimeout, ...nightlyJob } = NIGHTLY.jobs['android-e2e']
     // The queue's job waits on `changes` and `backend-images`; the nightly has no classifier, only the image job.
     expect(nightlyNeeds).toBe('backend-images')
     expect(nightlyJob).toEqual(ciJob)
+    expect(nightlyEnv).toEqual({ ...ciEnv, ANDROID_TIER: 'full' })
+    expect(ciTimeout).toContain('android_tier')
+    expect(nightlyTimeout).toBe(45)
     expect(gate).toBeDefined()
     expect(needs).toBeDefined()
     expect(name).toStartWith('nightly ')
