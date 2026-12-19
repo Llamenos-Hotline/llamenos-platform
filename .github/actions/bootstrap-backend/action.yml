@@ -88,6 +88,27 @@ runs:
         source scripts/lib/server-hash-keys.sh
         ensure_hash_key_files deploy/docker/secrets 0444
 
+    - name: Pull backing-service images (retry/backoff)
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          if $TIMEOUT_CMD 180 docker compose --env-file .env \
+              -f deploy/docker/docker-compose.yml \
+              -f deploy/docker/docker-compose.test.yml \
+              -f deploy/docker/docker-compose.ci-images.yml \
+              pull postgres rustfs; then
+            exit 0
+          else
+            pull_status=$?
+          fi
+          if [ "$attempt" -eq 3 ]; then
+            echo "::error title=Infrastructure image pull failure::Could not pull the digest-pinned postgres/rustfs backing images after 3 attempts (last exit ${pull_status}); the registry error above is the cause." >&2
+            exit 2
+          fi
+          echo "::warning::Backing-service image pull failed (attempt ${attempt}/3); retrying after backoff" >&2
+          sleep $((attempt * 10))
+        done
+
     - name: Start Docker Compose (core services, prebuilt images)
       shell: bash
       run: |
