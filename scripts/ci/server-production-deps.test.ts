@@ -159,6 +159,9 @@ describe('production image wiring', () => {
     for (const path of ['deploy/docker/Dockerfile', 'Dockerfile.build']) {
       expect(read(path), path).toContain('COPY src/client/package.json src/client/package.json')
     }
+    expect(read('deploy/docker/Dockerfile.ci-base')).toContain(
+      'COPY --chown=ci:ci src/client/package.json src/client/package.json',
+    )
   })
 
   test('the server install excludes both non-server workspaces and peer-only packages', () => {

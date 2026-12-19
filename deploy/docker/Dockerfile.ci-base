@@ -89,6 +89,7 @@ COPY --chown=ci:ci packages/i18n/package.json packages/i18n/package.json
 COPY --chown=ci:ci packages/protocol/package.json packages/protocol/package.json
 COPY --chown=ci:ci packages/test-specs/package.json packages/test-specs/package.json
 COPY --chown=ci:ci apps/worker/package.json apps/worker/package.json
+COPY --chown=ci:ci src/client/package.json src/client/package.json
 COPY --chown=ci:ci site/package.json site/package.json
 
 # Warm the Bun download cache against this repo's CURRENT lockfile, then
