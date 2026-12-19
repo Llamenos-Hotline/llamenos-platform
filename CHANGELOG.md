@@ -210,6 +210,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
 - Epic 54 Phase 2 — Signal-style device linking via QR provisioning
 
+## 0.23.2 (2026-12-19)
+
+### Features
+
+- wizard progress is per admin, and the step is derived from settings (#3522) (#3691)
+- notification service extension decrypts the wake tier into generic localized content (#747) (#3807)
+- V-A — TLS-only registration, no WSS, volatile state, no addresses in logs, Kamailio 5.8.8 (#3147) (#3789)
+
+### Fixes
+
+- load bundled mediastreamer2 plugins (#3572) (#3755)
+- one signing path — CI signs, fastlane only uploads; drop match (#744) (#3786)
+- build the backend Docker images once per run and share them by digest or artifact (#3815)
+- preseed the installer's own network when --static-ip is set (#3819)
+- never queue the assignee re-wrap for offline replay (#3823) (#3824)
+
+### Security
+
+- secret trunk header, SIP ACL, and one writer for the carrier allowlist (#3579, #3240) (#3814)
+
 ## 0.23.1 (2026-12-18)
 
 ### Features
