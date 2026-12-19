@@ -5,12 +5,12 @@ import { configDefaults, defineConfig } from 'vitest/config'
 import { WIDE_TEST_FILES } from './groups'
 
 /**
- * The orchestrator suite's vitest config (#3817). `vitest.orchestrator.config.ts` at the
- * repo root re-exports it and holds nothing else. It lives here because `fleet/verify`
+ * Test-only mirror of the orchestrator suite's vitest config (#3817). `fleet/verify`
  * REPLACES every routed root config with the trusted base's bytes before it runs the
  * suite, so a test that needs the config under review (`split-groups.test.ts` lists the
  * files of each project) cannot read it from the root file: for the PR that introduces
- * the projects, the root file is the base's, which has none.
+ * the projects, the root file is the base's, which has none. The executable root config
+ * is self-contained; this module is never imported by it.
  *
  * This box runs both this test suite and a real fleet. `orchestrator/src/
  * paths.ts` resolves every fleet state path (the halt file included) through

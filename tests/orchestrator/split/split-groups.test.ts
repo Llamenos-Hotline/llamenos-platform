@@ -70,16 +70,60 @@ function uncoveredInputs(script = join(ROOT, SCRIPT)): string[] {
 // 1. The groups partition the suite
 // ---------------------------------------------------------------------------
 
+/** Repo-relative modules a config would execute in vitest's main process. */
+function relativeExecutionSpecifiers(source: string): string[] {
+  const file = ts.createSourceFile('vitest.config.ts', source, ts.ScriptTarget.Latest, true)
+  const specifiers: string[] = []
+  const visit = (node: ts.Node): void => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifiers.push(node.moduleSpecifier.text)
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && ts.isStringLiteral(node.moduleReference.expression)) {
+      specifiers.push(node.moduleReference.expression.text)
+    } else if (ts.isCallExpression(node) && node.arguments[0] && ts.isStringLiteral(node.arguments[0]) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword || ts.isIdentifier(node.expression) && node.expression.text === 'require')) {
+      specifiers.push(node.arguments[0].text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return specifiers.filter((s) => s.startsWith('.'))
+}
+
+describe('the trusted orchestrator config is self-contained (#3820)', () => {
+  it('executes no repo-relative module outside the trusted root bytes', () => {
+    expect(relativeExecutionSpecifiers(read('vitest.orchestrator.config.ts'))).toEqual([])
+  })
+
+  it('rejects static, re-exported and dynamic delegation to PR-controlled code', () => {
+    const delegated = [
+      "import './exit-hook.ts'",
+      "export { default } from './tests/orchestrator/split/config.ts'",
+      "await import('./tests/orchestrator/split/groups.ts')",
+      "require('./forge.cjs')",
+    ].join('\n')
+    expect(relativeExecutionSpecifiers(delegated)).toEqual([
+      './exit-hook.ts',
+      './tests/orchestrator/split/config.ts',
+      './tests/orchestrator/split/groups.ts',
+      './forge.cjs',
+    ])
+  })
+})
+
 /**
  * The config under test, loaded from its module rather than from the root file:
  * `fleet/verify` installs the trusted base's `vitest.orchestrator.config.ts` over the
  * PR's, so for the PR that adds the projects the root file has none (see `config.ts`).
- * The root file is a one-line re-export of this module, and CI's `--project` steps fail
+ * The root carries a self-contained copy for execution; CI's `--project` steps fail
  * loudly on a root config that lacks the projects.
  */
 const CONFIG_MODULE = join(ROOT, 'tests/orchestrator/split/config.ts')
-const configUnderTest = join(mkdtempSync(join(tmpdir(), 'split-config-')), 'vitest.config.mjs')
-writeFileSync(configUnderTest, `export { default } from ${JSON.stringify(CONFIG_MODULE)}\n`)
+const ROOT_CONFIG = join(ROOT, 'vitest.orchestrator.config.ts')
+const mirrorConfig = join(mkdtempSync(join(tmpdir(), 'split-config-')), 'vitest.config.mjs')
+writeFileSync(mirrorConfig, `export { default } from ${JSON.stringify(CONFIG_MODULE)}\n`)
+// Once the trusted root has the split, exercise IT so its inline list cannot drift from
+// the mirror. Only the base of the PR that introduces the split needs the mirror.
+const configUnderTest = read('vitest.orchestrator.config.ts').includes("name: 'fleet-wide'") ? ROOT_CONFIG : mirrorConfig
 
 /** A copy of the environment with the parent run's vitest state removed, so a spawned run is its own. */
 function childEnv(dropPrefixes: string[]): NodeJS.ProcessEnv {
