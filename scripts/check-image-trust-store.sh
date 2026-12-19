@@ -5,8 +5,9 @@
 #
 # The second argument names the store the image's outbound TLS clients ACTUALLY verify
 # against, which is not always the distro bundle:
-#   bun   Bun's effective default root store, reported by getCACertificates("default").
-#         This is normally compiled in; --use-openssl-ca selects the configured bundle.
+#   bun   Bun's effective root store: the union of getCACertificates("default") and
+#         ("system"). OpenSSL mode puts the selected file in "system" and extra CAs in
+#         "default"; bundled mode needs no system roots, which fingerprints deduplicate.
 #         rootCertificates is deliberately not used: it always lists bundled roots.
 #   node  Node's effective default root store (same reasoning).
 #   os    the distro bundle /etc/ssl/certs/ca-certificates.crt (OpenSSL in Asterisk,
@@ -85,13 +86,13 @@ if in_image 'test -s /etc/ssl/certs/ca-certificates.crt'; then
 fi
 if in_image 'command -v bun >/dev/null'; then
   echo "   bun $(in_image 'bun --version')"
-  in_image 'bun -e "process.stdout.write(require(\"node:tls\").getCACertificates(\"default\").join(\"\\n\") + \"\\n\")"' > "$work/bun.pem"
+  in_image 'bun -e "const tls=require(\"node:tls\"); process.stdout.write([...tls.getCACertificates(\"default\"), ...tls.getCACertificates(\"system\")].join(\"\\n\") + \"\\n\")"' > "$work/bun.pem"
   stores+=(bun)
 fi
 # Bun images ship a `node` shim that is Bun itself; only a real Node is a separate store.
 if in_image 'command -v node >/dev/null && node -e "process.exit(process.versions.bun ? 1 : 0)"' 2>/dev/null; then
   echo "   node $(in_image 'node --version')"
-  in_image 'node -e "process.stdout.write(require(\"node:tls\").getCACertificates(\"default\").join(\"\\n\") + \"\\n\")"' > "$work/node.pem"
+  in_image 'node -e "const tls=require(\"node:tls\"); process.stdout.write([...tls.getCACertificates(\"default\"), ...tls.getCACertificates(\"system\")].join(\"\\n\") + \"\\n\")"' > "$work/node.pem"
   stores+=(node)
 fi
 

@@ -41,9 +41,11 @@ its path. A CA installed only into the container's `/etc/ssl` is not trusted.
 
 ### How each kind of store stays current, and how staleness is caught
 
-- **Runtime stores (Bun, Node).** The check reads `getCACertificates("default")`, the
-  roots the process actually uses, and fails when any is absent from Mozilla's *current*
-  store (curl.se's NSS extract, fetched at check time). The Bun images' BuildKit remote
+- **Runtime stores (Bun, Node).** The check reads the union of
+  `getCACertificates("default")` and `getCACertificates("system")`, covering both
+  bundled mode and an OpenSSL-selected file plus operator-added CAs. It fails when any
+  effective root is absent from Mozilla's *current* store (curl.se's NSS extract, fetched
+  at check time). The Bun images' BuildKit remote
   `ADD` re-fetches that bundle and its checksum on each build, so a rebuild picks up
   removals. Dependabot continues to watch every shipped Dockerfile directory for runtime
   updates.

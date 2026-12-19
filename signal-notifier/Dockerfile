@@ -48,7 +48,7 @@ COPY --from=mozilla-root-store /cacert.pem.sha256 /tmp/cacert.pem.sha256
 RUN expected=$(awk '{print $1}' /tmp/cacert.pem.sha256) \
     && printf '%s  %s\n' "$expected" /etc/ssl/llamenos-mozilla-roots.pem | sha256sum -c - \
     && rm /tmp/cacert.pem.sha256
-ENV NODE_OPTIONS=--use-openssl-ca \
+ENV BUN_OPTIONS=--use-openssl-ca \
     SSL_CERT_FILE=/etc/ssl/llamenos-mozilla-roots.pem \
     SSL_CERT_DIR=/nonexistent
 # Drop root (#2152). This process holds the bearer token, the at-rest key and
