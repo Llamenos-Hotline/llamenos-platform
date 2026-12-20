@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.llamenos.hotline.helpers.RoleApi
 import org.llamenos.hotline.helpers.RoleApi.Deletion
 import org.llamenos.hotline.steps.BaseSteps
+import org.llamenos.hotline.steps.ScenarioHooks
 import org.llamenos.hotline.ui.admin.permissionGranted
 import java.util.UUID
 
@@ -30,7 +31,7 @@ import java.util.UUID
  */
 class RoleSteps : BaseSteps() {
 
-    private val roles by lazy { RoleApi.ofTheApp() }
+    private val roles by lazy { RoleApi.ofTheApp(ScenarioHooks.currentHubId) }
 
     /** The role the scenario is about: the custom one it made, the one it names, or one that is not there. */
     private var subject: RoleSubject? = null

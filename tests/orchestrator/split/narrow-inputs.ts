@@ -53,6 +53,7 @@ export const NARROW_INPUTS: readonly string[] = [
   'packages/protocol/tools/trust-snapshot.ts',
   // Script helpers the tests read, source, or assert on.
   'scripts/dev-bun.sh',
+  'scripts/lib/dev-server-secret.sh',
   'scripts/verify-build.sh',
   'scripts/ci/mac-ci-work-volume.sh',
   'scripts/ci/mac-runner-disk-guard.sh',

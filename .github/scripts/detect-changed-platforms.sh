@@ -214,7 +214,7 @@ BACKEND_RE='^(apps/worker/|sip-bridge/|signal-notifier/|deploy/docker/|src/serve
 # walks the import closure of the project's steps glob and globalSetup, read from
 # playwright.config.ts, and fails when a tests/ file in it is not matched here —
 # a new helper turns that red instead of silently skipping the suite.
-BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|integrity-helpers|identity-helpers|conversation-seeding|global-setup|helpers|test-ids)\.ts$)'
+BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|integrity-helpers|identity-helpers|conversation-seeding|global-setup|helpers|test-ids|v2-keyring-helpers)\.ts$)'
 # `crypto-tests` is not only the crate's own unit tests: packages/crypto/tests/
 # envelope_aad_cross_platform.rs reads Android's CryptoService.kt and generated
 # binding, every hand-written Kotlin/Swift file under apps/android/app/src/main
@@ -313,7 +313,7 @@ SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'
 # tests/orchestrator/split/split-groups.test.ts runs THIS script on a probe under every
 # entry of that list. Keep the two lists in step; the second half is the part that
 # fails when they are not.
-ORCHESTRATOR_NARROW_INPUTS_RE='\.github/(workflows|scripts)/|\.gitignore$|CODEOWNERS$|knope\.toml$|package\.json$|vitest\.unit\.config\.ts$|deploy/docker/docker-compose(\.(dev|test))?\.yml$|apps/desktop/(build\.rs|linphone-sdk-checksums\.txt|tauri\.conf\.json|tauri\.voice\.(linux|windows)-x86_64\.conf\.json)$|docs/(REPRODUCIBLE_BUILDS\.md|deployment/(first-deploy|ios-distribution)\.md|runbooks/(android-release|desktop-update-release|mac-ci-runner-disk|mac-ci-runner-rust|trust-signoff)\.md)$|packages/protocol/(package\.json|tools/(package\.json|trust-snapshot(-cli)?\.ts))$|scripts/(dev-bun\.sh|verify-build\.sh|ci/(mac-ci-work-volume|mac-runner-disk-guard|mac-rust-toolchain)\.sh|lib/(ios-build-data|server-hash-keys|worktree-db)\.sh|release/(promote-release|release-assets|sign-artifacts)\.sh)$|site/src/config\.ts$'
+ORCHESTRATOR_NARROW_INPUTS_RE='\.github/(workflows|scripts)/|\.gitignore$|CODEOWNERS$|knope\.toml$|package\.json$|vitest\.unit\.config\.ts$|deploy/docker/docker-compose(\.(dev|test))?\.yml$|apps/desktop/(build\.rs|linphone-sdk-checksums\.txt|tauri\.conf\.json|tauri\.voice\.(linux|windows)-x86_64\.conf\.json)$|docs/(REPRODUCIBLE_BUILDS\.md|deployment/(first-deploy|ios-distribution)\.md|runbooks/(android-release|desktop-update-release|mac-ci-runner-disk|mac-ci-runner-rust|trust-signoff)\.md)$|packages/protocol/(package\.json|tools/(package\.json|trust-snapshot(-cli)?\.ts))$|scripts/(dev-bun\.sh|verify-build\.sh|ci/(mac-ci-work-volume|mac-runner-disk-guard|mac-rust-toolchain)\.sh|lib/(dev-server-secret|ios-build-data|server-hash-keys|worktree-db)\.sh|release/(promote-release|release-assets|sign-artifacts)\.sh)$|site/src/config\.ts$'
 ORCHESTRATOR_RE="^(orchestrator/|tests/orchestrator/|vitest\\.orchestrator\\.(config|setup)\\.ts\$|\\.claude/agents/|$ORCHESTRATOR_NARROW_INPUTS_RE)"
 # The cross-platform BDD feature corpus (packages/test-specs/features/**)
 # and the one composite action every backend-bootstrapping job shares

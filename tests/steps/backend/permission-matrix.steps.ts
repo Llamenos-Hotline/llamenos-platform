@@ -484,7 +484,7 @@ When('the {string} user sends {string} to {string} with report type body', async
   }, user.deviceKey)
 })
 
-When('the {string} user sends {string} to {string} with valid role body', async ({ request, world }, role: string, _method: string, _path: string) => {
+When('the {string} user sends {string} to {string} with valid role body', async ({ request, world }, role: string, _method: string, path: string) => {
   const user = await roleUser(request, world, role)
 
   // A valid body (#2961): a client-minted id and the role's {name, description}

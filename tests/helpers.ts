@@ -7,7 +7,6 @@ import { newHubGenesisMock } from './mocks/hub-chain-mock'
 import type {
   AppendHubChainLinkResponse,
   ChainHead,
-  HubChainLink,
   HubChainResponse,
   HubFoundingResponse,
   HubErasedMembersResponse,

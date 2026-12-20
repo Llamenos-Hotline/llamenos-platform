@@ -96,7 +96,7 @@ async function decideAndSign(decide: (v: { state: HubChainState }) => LinkIntent
   return signed
 }
 
-const { ADMIN_JOBS, approvePendingMember, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
+const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, signPendingMembers } = await import('./admin-jobs')
 /** The signPendingMembers tests run that job alone; the stage-2 jobs have their own below. */
 const runAdminJobs = (hubs: string[], signer: string) => runAll(hubs, signer, [signPendingMembers])
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
@@ -338,9 +338,9 @@ describe('the stage-2 jobs (#2961)', () => {
     } as unknown as HubChainState
   }
 
-  it('run in dependency order: removals and members, then groups, then grants, then the re-wrap', () => {
+  it('run in production order: founding and catalog, removals and members, groups, grants, then re-wrap', () => {
     expect(ADMIN_JOBS.map(j => j.id)).toEqual([
-      revokeErasedMembers.id, signPendingMembers.id, maintainGroups.id, maintainOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
+      completeFounding.id, adoptCatalog.id, revokeErasedMembers.id, signPendingMembers.id, maintainGroups.id, maintainOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
     ])
   })
 

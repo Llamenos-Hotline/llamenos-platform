@@ -24,6 +24,7 @@ import org.llamenos.core.mobileCreateAuthTokenFromSigningKey
 import org.llamenos.core.mobileHubChain
 import org.llamenos.core.mobileImportedIdentityInit
 import org.llamenos.core.SigchainLink
+import org.llamenos.protocol.HubTier
 
 /**
  * HTTP client for the test simulation endpoints defined in
@@ -145,6 +146,25 @@ object SimulationClient {
     }
 
     // ─── Message Simulation ─────────────────────────────────────────
+
+    @Serializable
+    private data class HubValueSealResponse(val sealed: HubTier)
+
+    /** Seal [value] to [hubId]'s members group through the dev fixture's real crate keyring. */
+    fun sealHubValue(hubId: String, typeRef: String, docId: String, value: JsonObject): HubTier {
+        val responseText = post(
+            "/api/test-simulate/hub-value",
+            buildJsonObject {
+                put("hubId", hubId)
+                put("adminSeed", ADMIN_SEED_HEX)
+                put("op", "seal")
+                put("typeRef", typeRef)
+                put("docId", docId)
+                put("value", value)
+            }.toString(),
+        )
+        return json.decodeFromString<HubValueSealResponse>(responseText).sealed
+    }
 
     /**
      * Give [hubId] the reader groups a conversation thread is sealed to (#2961, wire §2.7),
