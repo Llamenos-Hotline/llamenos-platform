@@ -807,8 +807,8 @@ jobs:
     needs: [build, early_exit_route]
     # Routing is an optimization, not a prerequisite for testing. If its job
     # fails, its outputs are empty and every shard takes the Mac fallback below.
-    # A failed build still skips the shards.
-    if: ${{ always() && needs.build.result == 'success' }}
+    # A failed build or a cancelled run still skips the shards.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     # Normally the same self-hosted macOS runners as `build`. An already-decided
     # merge-group shard instead starts on hosted Linux, runs queue-early-exit as
     # its first post-checkout check, and fails there before any Mac-only setup.

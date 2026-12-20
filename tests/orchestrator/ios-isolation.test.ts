@@ -11,6 +11,7 @@ import {
 import {
   asksForSelfHostedMac, loadWorkflows as loadRunnerWorkflows, MAC_RUNNER_LABELS, resolveJob,
 } from './workflow-runners.js'
+import { evalExpression, evalTemplate, type ExprValue } from './helpers/github-expr'
 
 const ROOT = join(__dirname, '..', '..')
 const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
@@ -176,17 +177,38 @@ describe('iOS merge-queue early-exit routing (#3787)', () => {
     ])
   })
 
-  it('does not reuse a prior attempt\'s successful hosted route on a retry', () => {
-    expect(route).toMatchObject({ outputs: { run_attempt: '${{ github.run_attempt }}' } })
-    const runsOn = String(ui?.['runs-on'])
-    expect(runsOn).toContain('needs.early_exit_route.outputs.run_attempt == github.run_attempt')
-    expect(runsOn).toContain("needs.early_exit_route.outputs.early_exit == 'true'")
+  it('ignores a prior attempt’s hosted verdict when failed jobs are re-run', () => {
+    const priorAttemptOutputs = { early_exit: 'true', run_attempt: '1' }
+    const placement = (runAttempt: string): ExprValue | undefined => evalTemplate(String(ui?.['runs-on']), {
+      github: { run_attempt: runAttempt },
+      needs: { early_exit_route: { result: 'success', outputs: priorAttemptOutputs } },
+    })
+    expect(placement('1')).toBe('ubuntu-24.04')
+    expect(placement('2')).toEqual([...MAC_RUNNER_LABELS])
+
+    const allocate = ui?.steps?.find((s) => s.name === "Allocate this runner's backend ports") as { if?: string } | undefined
+    const allocatesPorts = (runAttempt: string): ExprValue | undefined => evalExpression(String(allocate?.if), {
+      github: { run_attempt: runAttempt },
+      needs: { early_exit_route: { result: 'success', outputs: priorAttemptOutputs } },
+    })
+    expect(allocatesPorts('1')).toBe(false)
+    expect(allocatesPorts('2')).toBe(true)
   })
 
-  it('runs shards with the Mac fallback when routing fails after a successful build', () => {
-    expect(ui?.if).toBe("${{ always() && needs.build.result == 'success' }}")
-    expect(String(ui?.['runs-on'])).toContain("needs.early_exit_route.result == 'success'")
-    expect(String(ui?.['runs-on'])).toContain('fromJSON(\'["self-hosted", "macOS", "ARM64", "ios-e2e"]\')')
+  it('runs on Mac when routing fails, while preserving cancellation and build gating', () => {
+    const shouldRun = (cancelled: boolean, buildResult: string, routeResult: string): ExprValue | undefined =>
+      evalTemplate(String(ui?.if).replaceAll('cancelled()', String(cancelled)).replaceAll('always()', 'true'), {
+        needs: { build: { result: buildResult }, early_exit_route: { result: routeResult } },
+      })
+    expect(shouldRun(false, 'success', 'failure')).toBe(true)
+    expect(shouldRun(false, 'success', 'skipped')).toBe(true)
+    expect(shouldRun(false, 'failure', 'failure')).toBe(false)
+    expect(shouldRun(true, 'success', 'failure')).toBe(false)
+
+    expect(evalTemplate(String(ui?.['runs-on']), {
+      github: { run_attempt: '1' },
+      needs: { early_exit_route: { result: 'failure', outputs: {} } },
+    })).toEqual([...MAC_RUNNER_LABELS])
   })
 
   it('keeps the shard check name and its unconditional failed-step early exit', () => {
