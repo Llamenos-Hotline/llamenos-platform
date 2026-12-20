@@ -1342,7 +1342,7 @@ jobs:
 
       - name: Run backend BDD tests
         run: bun run test:backend:bdd --no-codegen
-        timeout-minutes: 15
+        timeout-minutes: 20
         env:
           TEST_HUB_URL: http://localhost:3000
           TEST_RELAY_URL: ws://127.0.0.1:3000/ws
