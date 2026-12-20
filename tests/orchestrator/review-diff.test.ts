@@ -10,7 +10,7 @@ import {
 import { buildReviewPrompt, invokeVerifierEngine, toSecondOpinion } from '../../orchestrator/src/review.js'
 import { readableLineCount } from '../../orchestrator/src/brief-coverage.js'
 import { composeReviewSet } from '../../orchestrator/src/ci.js'
-import { checkRunConclusion } from '../../orchestrator/src/review-and-merge.js'
+import { buildReviewPayload } from '../../orchestrator/src/review-findings.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
 
 /**
@@ -234,7 +234,8 @@ describe('invokeVerifierEngine — coverage is measured on the parts, and incomp
     expect(composed.ok).toBe(false)
     expect(composed.verdict).toBe('UNREADABLE')
     expect(composed.summary).toMatch(/did not read the whole diff/)
-    expect(checkRunConclusion(composed.verdict)).toBe('failure')
+    // …and an unreadable review posts nothing: a re-request retries it.
+    expect(buildReviewPayload([{ reviewer: 'general', verdict: composed.verdict, text: composed.summary }], '')).toBeUndefined()
   })
 })
 

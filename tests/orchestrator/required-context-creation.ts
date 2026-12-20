@@ -38,7 +38,7 @@ import { evalTemplate, type ExprValue } from './helpers/github-expr'
  * A job-level `if:` on a GitHub Actions carrier does NOT make it absent: a
  * job skipped by `if:` still creates its check run, concluded `skipped`, and
  * GitHub accepts that like a pass. That is a fail-OPEN hazard, guarded by
- * other rails (fleet-review.yml invariant 1), not a creation one. A skipped
+ * other rails, not a creation one. A skipped
  * UPLOAD is different: no upload, no code-scanning carrier, no context.
  */
 
@@ -49,7 +49,7 @@ import { evalTemplate, type ExprValue } from './helpers/github-expr'
  *  a context is added there, add it here, and this suite then tells you
  *  whether anything creates it. `llamenos-fleet missing-checks` is the live
  *  counterpart, per head. */
-export const RULESET_REQUIRED_CONTEXTS = ['ci-status', 'gitleaks', 'CodeQL', 'fleet/verify', 'fleet/review'] as const
+export const RULESET_REQUIRED_CONTEXTS = ['ci-status', 'gitleaks', 'CodeQL', 'fleet/verify'] as const
 
 /** The branch the ruleset protects (`~DEFAULT_BRANCH`). */
 export const PROTECTED_BRANCH = 'main'
@@ -66,13 +66,6 @@ export const HEAD_EVENTS: readonly HeadEvent[] = [
   { event: 'pull_request', action: 'synchronize' },
   { event: 'merge_group', action: 'checks_requested' },
 ]
-
-/** Contexts the model still holds to the head-carrier rules on PR heads, but
- *  that do NOT report on the merge queue's synthetic commit. `fleet/review`
- *  stopped being a required check (#3868) and its merge-queue arm — which only
- *  reported, and gated nothing — is deleted (round 3, F5), so it is never
- *  created on `merge_group`. Adding a context here is deleting its queue arm. */
-const NOT_ON_THE_QUEUE: ReadonlySet<string> = new Set(['fleet/review'])
 
 /** GitHub's default `types` when a trigger names none. */
 const DEFAULT_TYPES: Record<HeadEvent['event'], readonly string[]> = {
@@ -231,7 +224,6 @@ export function analyseRequiredContextCreation(
       continue
     }
     for (const e of HEAD_EVENTS) {
-      if (e.event === 'merge_group' && NOT_ON_THE_QUEUE.has(context)) continue
       const gaps: string[] = []
       const ok: string[] = []
       const named = namedOn(e)
@@ -666,35 +658,15 @@ const HAND_POSTED_CHECK = new RegExp([
 /**
  * #2816. The ruleset requires each context with `integration_id: any`, so a
  * check run named after one is a carrier whichever app posted it — and every
- * rail above reads workflow YAML, which cannot see an app that is not Actions.
- * Two sources of such a carrier exist in this repo, and both are checked:
- *
- *  - code that posts a check run through the Checks API as a GitHub App
- *    (`review-and-merge`'s `llamenos-fleet-review` App). `postedNames` is
- *    what that code ACTUALLY posts, observed by running it against a recording
- *    HTTP double, never a list of strings that claims to be that;
- *  - a workflow step that creates a check run or commit status by hand.
- *
- * The second is flagged whatever its name: a hand-posted check cannot be
- * named by static analysis, and nothing in this repo has a reason to post one.
+ * rail above reads workflow YAML, which sees only the job names. A workflow
+ * step that creates a check run or commit status by hand is flagged whatever
+ * its name: a hand-posted check cannot be named by static analysis, and
+ * nothing in this repo has a reason to post one. (The GitHub App verdict
+ * recorder this also used to observe is gone, #3868: the fleet review is a PR
+ * review now, never a check.)
  */
-export function analyseForeignCarriers(
-  workflows: readonly Workflow[],
-  postedNames: readonly string[],
-  required: readonly string[] = RULESET_REQUIRED_CONTEXTS,
-): string[] {
+export function analyseForeignCarriers(workflows: readonly Workflow[]): string[] {
   const violations: string[] = []
-  if (postedNames.length === 0) {
-    violations.push('no check-run name was observed from the GitHub App verdict recorder — refusing a vacuous pass')
-  }
-  for (const name of postedNames) {
-    if (required.includes(name)) {
-      violations.push(
-        `\`${name}\`: the GitHub App verdict recorder posts a check run under the required name — a second carrier of ` +
-          'the context from a second app, which the ruleset accepts (`integration_id: any`) and admission weighs against the Actions carrier (#2816)',
-      )
-    }
-  }
   for (const { file, text } of workflows) {
     const doc = parseYaml(text) as Record<string, unknown> | null
     for (const [key, job] of Object.entries(jobsOf(doc))) {

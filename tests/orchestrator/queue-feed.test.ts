@@ -5,25 +5,16 @@ import { parse as parseYaml } from 'yaml'
 import {
   queueRunPr, latestQueueAttempts,
   mergeQueueConfigFromRules, mergeQueueConfigFindings, isEjectedOrNeverArmed, iosQueueBlock,
-  reviewCoverageFor, runQueueFeedWith, renderQueueFeed,
-  FLEET_REVIEW_BOT_LOGIN,
+  runQueueFeedWith, renderQueueFeed,
   type QueueFeedDeps, type QueueFeedPr, type MergeGroupRun,
 } from '../../orchestrator/src/queue-feed.js'
-import {
-  decideReviewGateAction, outstandingBlockingReviews, GATE_APPROVER_LOGIN, gateChangesBody,
-} from '../../orchestrator/src/review-gate.js'
 import {
   attributeJob, ownDiffFailures, QUEUE_ONLY_JOB_FLAGS, AGGREGATE_JOB_NAMES,
   type PlatformFlags, type RunJob,
 } from '../../orchestrator/src/queue-attempt.js'
-import { cacheArtifactName, reviewSetTag } from '../../orchestrator/src/review-cache.js'
-import { claimDigest, SUPPLY_CHAIN_REVIEWER_AGENT } from '../../orchestrator/src/review.js'
-import { KNOPE_RELEASE_BRANCH } from '../../orchestrator/src/roles/release.js'
 import { gitThreeWayMerge } from '../../orchestrator/src/merge-sim.js'
 import { MERGE_HOLD_LABEL, MERGE_QUEUE_BOT_LOGIN, HOLD_COMMENT_MARKER, HOLD_UNEXPLAINED_MARKER, type QueueHistory } from '../../orchestrator/src/merge-hold.js'
 
-const TREE = 'a'.repeat(40)
-const OTHER_TREE = 'c'.repeat(40)
 const HEAD = 'b'.repeat(40)
 
 const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false, ansible: false }
@@ -38,9 +29,7 @@ function mkPr(overrides: Partial<QueueFeedPr> = {}): QueueFeedPr {
     autoMergeRequest: null,
     isDraft: false,
     labels: [],
-    claim: { title: 'a PR', body: 'does a thing' },
-    description: 'a PR\n\ndoes a thing',
-    author: 'octocat',
+    reviewDecision: 'APPROVED',
     ...overrides,
   }
 }
@@ -53,11 +42,6 @@ function mkDeps(overrides: Partial<QueueFeedDeps> = {}): QueueFeedDeps {
     listOpenPrNumbers: async () => [],
     readPr: async () => undefined,
     readPrFiles: async () => ['apps/worker/routes/x.ts'],
-    readPrDiff: async () => undefined,
-    readHeadTree: async () => TREE,
-    readPrCommits: async () => undefined,
-    readPrReviews: async () => [],
-    readAppRecordedVerdict: async () => ({ kind: 'none', reason: 'no recorded verdict' }),
     listQueueEntries: async () => ({ queue: true, prs: [] }),
     fetchBranchRules: async () => [{
       type: 'merge_queue',
@@ -66,15 +50,12 @@ function mkDeps(overrides: Partial<QueueFeedDeps> = {}): QueueFeedDeps {
         grouping_strategy: 'ALLGREEN', check_response_timeout_minutes: 240,
       },
     }],
-    verdictArtifactState: async () => 'absent',
-    resolveReviewer: async (name) => ({ ok: true, profile: { name } as never }),
     platformFlags: async () => ({ ...NO_FLAGS, backend: true }),
     readMergeBase: async () => undefined,
     readFileAt: async () => undefined,
     readBranchHead: async () => undefined,
     readBlobAt: async () => undefined,
     mergeContents: gitThreeWayMerge,
-    readKnopeToml: async () => undefined,
     listMergeGroupRuns: async () => [],
     readRunJobs: async () => [],
     readWorkflowFile: async () => undefined,
@@ -310,166 +291,6 @@ describe('iosQueueBlock — an iOS-gate-risk PR forms its own group', () => {
   })
 })
 
-describe('reviewCoverageFor — requirement 2, verified not inferred', () => {
-  const passArtifact = (pr: QueueFeedPr, profiles: string[] = []) =>
-    cacheArtifactName(String(pr.number), TREE, claimDigest(pr.claim), reviewSetTag(profiles), 'PASS')
-  const failArtifact = (pr: QueueFeedPr, profiles: string[] = []) =>
-    cacheArtifactName(String(pr.number), TREE, claimDigest(pr.claim), reviewSetTag(profiles), 'FAIL')
-
-  it('a PASS artifact for this exact tree and claim covers the head', async () => {
-    const pr = mkPr()
-    const deps = mkDeps({
-      verdictArtifactState: async (name) => (name === passArtifact(pr) ? 'present' : 'absent'),
-    })
-    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, deps)
-    expect(coverage.covered).toBe(true)
-  })
-
-  it('a recorded FAIL for this exact tree and claim forbids every green', async () => {
-    const pr = mkPr()
-    const deps = mkDeps({
-      verdictArtifactState: async (name) => (name === failArtifact(pr) ? 'present' : 'absent'),
-    })
-    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, deps)
-    expect(coverage.covered).toBe(false)
-    expect((coverage as { reason: string }).reason).toMatch(/FAIL is recorded/)
-  })
-
-  it('a FAIL recorded against ANOTHER tree does not block this one', async () => {
-    const pr = mkPr()
-    const deps = mkDeps({ verdictArtifactState: async () => 'absent' })
-    // Other tree's FAIL: the name differs by tree, so 'absent' for both lookups
-    // here; the coverage then falls through to the tier green (worker routes
-    // are Tier 2 — force a low-tier diff to conclude covered).
-    const coverage = await reviewCoverageFor(pr, ['docs/notes.md'], TREE, deps)
-    expect(coverage.covered).toBe(true)
-    expect((coverage as { via: string }).via).toMatch(/low-tier/)
-  })
-
-  it('an unreadable verdict cache is not a PASS and not an absence', async () => {
-    const pr = mkPr()
-    const deps = mkDeps({ verdictArtifactState: async () => 'unreadable' })
-    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, deps)
-    expect(coverage.covered).toBe(false)
-    expect((coverage as { reason: string }).reason).toMatch(/could not be read/)
-  })
-
-  it('a PASS for a DIFFERENT tree covers nothing — the tree is in the name', async () => {
-    const pr = mkPr()
-    const stalePass = cacheArtifactName(String(pr.number), OTHER_TREE, claimDigest(pr.claim), undefined, 'PASS')
-    const deps = mkDeps({
-      verdictArtifactState: async (name) => (name === stalePass ? 'present' : 'absent'),
-    })
-    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, deps)
-    expect(coverage.covered).toBe(false)
-  })
-
-  it('with no artifact, a low-tier diff needs no review — the gate\'s own rule', async () => {
-    const pr = mkPr()
-    const coverage = await reviewCoverageFor(pr, ['docs/notes.md'], TREE, mkDeps())
-    expect(coverage.covered).toBe(true)
-    expect((coverage as { via: string }).via).toMatch(/low-tier/)
-  })
-
-  it('a named reviewer outranks the tier: a low-tier diff WITH a profile still needs its verdict', async () => {
-    const pr = mkPr({ labels: ['crypto-security-reviewer'] })
-    const coverage = await reviewCoverageFor(pr, ['docs/notes.md'], TREE, mkDeps())
-    expect(coverage.covered).toBe(false)
-    expect((coverage as { reason: string }).reason).toMatch(/no PASS covers this head/)
-  })
-
-  it('a content-derived profile (crypto paths) outranks the tier too', async () => {
-    const pr = mkPr()
-    const coverage = await reviewCoverageFor(pr, ['packages/crypto/src/hpke.rs'], TREE, mkDeps())
-    expect(coverage.covered).toBe(false)
-  })
-
-  const botCommits = async () => [
-    { sha: HEAD, authorLogin: 'dependabot[bot]', committerLogin: 'dependabot[bot]', verified: true },
-  ]
-
-  it('a dependabot PR whose commits are all the bot\'s, signed, ending at the head, needs no review when the diff earns none', async () => {
-    const pr = mkPr({ author: 'dependabot[bot]' })
-    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, mkDeps({ readPrCommits: botCommits }))
-    expect(coverage.covered).toBe(true)
-    expect((coverage as { via: string }).via).toMatch(/bot-authored/)
-  })
-
-  it('#3868 F3: a signed Dependabot bump of a SUPPLY-CHAIN file is NOT covered without a supply-chain-reviewer PASS', async () => {
-    const pr = mkPr({ author: 'dependabot[bot]' })
-    for (const file of ['bun.lockb', 'package.json', '.github/workflows/ci.yml']) {
-      const coverage = await reviewCoverageFor(pr, [file], TREE, mkDeps({ readPrCommits: botCommits }))
-      expect(coverage.covered, file).toBe(false)
-      expect((coverage as { reason: string }).reason, file).toMatch(/no PASS covers this head/)
-    }
-  })
-
-  it('#3868 F3: the same bump IS covered once a PASS for the supply-chain review set exists', async () => {
-    const pr = mkPr({ author: 'dependabot[bot]' })
-    const scoped = cacheArtifactName(String(pr.number), TREE, claimDigest(pr.claim), reviewSetTag([SUPPLY_CHAIN_REVIEWER_AGENT]), 'PASS')
-    const deps = mkDeps({
-      readPrCommits: botCommits,
-      verdictArtifactState: async (name) => (name === scoped ? 'present' : 'absent'),
-    })
-    const coverage = await reviewCoverageFor(pr, ['bun.lockb'], TREE, deps)
-    expect(coverage.covered).toBe(true)
-    // …and a PASS for the GENERAL-only set does not stand in for it.
-    const general = cacheArtifactName(String(pr.number), TREE, claimDigest(pr.claim), reviewSetTag([]), 'PASS')
-    const generalOnly = mkDeps({
-      readPrCommits: botCommits,
-      verdictArtifactState: async (name) => (name === general ? 'present' : 'absent'),
-    })
-    expect((await reviewCoverageFor(pr, ['bun.lockb'], TREE, generalOnly)).covered).toBe(false)
-  })
-
-  it('a dependabot-AUTHORED PR carrying a human\'s commit is not the bot green', async () => {
-    const pr = mkPr({ author: 'dependabot[bot]' })
-    const deps = mkDeps({
-      readPrCommits: async () => [
-        { sha: HEAD, authorLogin: 'dependabot[bot]', committerLogin: 'dependabot[bot]', verified: true },
-        { sha: 'e'.repeat(40), authorLogin: 'a-human', committerLogin: 'a-human', verified: true },
-      ],
-    })
-    // apps/worker files are Tier 2, so the tier green cannot save it either.
-    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, deps)
-    expect(coverage.covered).toBe(false)
-  })
-
-  it('an undecidable review set is a refusal, never an empty worklist', async () => {
-    const pr = mkPr({ labels: ['not-a-real-reviewer'] })
-    const deps = mkDeps({ resolveReviewer: async () => ({ ok: false, reason: 'no such agent' }) })
-    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, deps)
-    expect(coverage.covered).toBe(false)
-    expect((coverage as { reason: string }).reason).toMatch(/review set could not be decided/)
-  })
-
-  it('an unreadable head tree falls through to the no-review-needed rules, never to a cached green', async () => {
-    const pr = mkPr()
-    const coverage = await reviewCoverageFor(pr, ['docs/notes.md'], undefined, mkDeps())
-    expect(coverage.covered).toBe(true) // via low-tier, NOT via any artifact
-    expect((coverage as { via: string }).via).toMatch(/low-tier/)
-  })
-
-  it('the knope release PR is covered by its shape, re-derived from a fresh diff', async () => {
-    const pr = mkPr({ headRefName: KNOPE_RELEASE_BRANCH })
-    const diff = [
-      'diff --git a/package.json b/package.json',
-      '--- a/package.json',
-      '+++ b/package.json',
-      '@@ -1 +1 @@',
-      '-  "version": "1.0.0",',
-      '+  "version": "1.0.1",',
-    ].join('\n')
-    const deps = mkDeps({
-      readPrDiff: async () => diff,
-      readKnopeToml: async () => '[package]\nversioned_files = [\n  "package.json",\n]\n',
-    })
-    const coverage = await reviewCoverageFor(pr, ['package.json'], TREE, deps)
-    expect(coverage.covered).toBe(true)
-    expect((coverage as { via: string }).via).toMatch(/release-pr/)
-  })
-})
-
 describe('runQueueFeedWith — the pass', () => {
   it('a halted fleet feeds nothing — the halt switches stop everything the fleet does', async () => {
     const listOpenPrNumbers = vi.fn()
@@ -537,7 +358,6 @@ describe('runQueueFeedWith — the pass', () => {
       listOpenPrNumbers: async () => prs.map((n) => ({ number: n, baseRefName: 'main' })),
       readPr: async (n) => prs.includes(n) ? pr(n) : undefined,
       readPrFiles: async (n) => [`apps/worker/routes/file-${n}.ts`],
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async (p) => { armed.push(p) },
     })
     const result = await runQueueFeedWith(deps)
@@ -572,7 +392,6 @@ describe('runQueueFeedWith — the pass', () => {
       listQueueEntries: async () => ({ queue: true, prs: queue }),
       readPr: async () => mkPr({ headRefName: 'fleet/backend/100', autoMergeRequest: null }),
       readPrFiles: async (n) => [`apps/worker/routes/file-${n}.ts`],
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async (p) => { armed.push(p) },
     })
 
@@ -617,7 +436,6 @@ describe('runQueueFeedWith — the pass', () => {
       platformFlags: async () => ({ ...NO_FLAGS, backend: true }),
       listMergeGroupRuns: async () => [mkRun(42, 'failure', { headBranch: `gh-readonly-queue/main/pr-100-${sha}` })],
       readRunJobs: async () => [mkJob('backend-bdd', 'failure', 300), mkJob('ci-status', 'failure', 7)],
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge,
     })
     const result = await runQueueFeedWith(deps)
@@ -637,7 +455,6 @@ describe('runQueueFeedWith — the pass', () => {
       readRunJobs: async () => [ // the live #2425 shape
         mkJob('ios-build-test', 'failure', 600), mkJob('ios-e2e / build (mac)', 'failure', 900), mkJob('ci-status', 'failure', 7),
       ],
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async (p) => { armed.push(p) },
     })
     const result = await runQueueFeedWith(deps)
@@ -723,7 +540,6 @@ describe('runQueueFeedWith — the pass', () => {
         const n = heads.get(sha)
         return n === undefined ? undefined : edits[n]?.(base)
       },
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
     }
   }
 
@@ -854,7 +670,6 @@ describe('runQueueFeedWith — the pass', () => {
       readPr: async (n) => mkPr({ number: n, headRefName: `fleet/ios/${n}` }),
       readPrFiles: async (n) => (n === 200 ? ['apps/worker/routes/queued.ts'] : ['apps/ios/Sources/App/X.swift']),
       platformFlags: async () => ({ ...NO_FLAGS, ios: true }),
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge,
     })
     const result = await runQueueFeedWith(deps)
@@ -872,7 +687,6 @@ describe('runQueueFeedWith — the pass', () => {
       platformFlags: async (files) => files.some((f) => f.startsWith('apps/ios/'))
         ? { ...NO_FLAGS, ios: true }
         : { ...NO_FLAGS, backend: true },
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async (p) => { armed.push(p) },
     })
     const result = await runQueueFeedWith(deps)
@@ -894,7 +708,6 @@ describe('runQueueFeedWith — the pass', () => {
       readFileAt: async (path, sha) => (path === 'apps/ios/Sources/App/Info.plist'
         ? (sha === base ? plist : plist.replace('0.21.7', '0.21.8'))
         : undefined),
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async (p) => { armed.push(p) },
     })
     const result = await runQueueFeedWith(deps)
@@ -913,7 +726,6 @@ describe('runQueueFeedWith — the pass', () => {
       platformFlags: async () => ({ ...NO_FLAGS, ios: true }),
       readMergeBase: async () => 'f'.repeat(40),
       readFileAt: async (_path, sha) => (sha === 'f'.repeat(40) ? plist : plist.replace('</dict>', '\t<key>NSAppTransportSecurity</key>\n\t<dict/>\n</dict>')),
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async (p) => { armed.push(p) },
     })
     const result = await runQueueFeedWith(deps)
@@ -925,7 +737,6 @@ describe('runQueueFeedWith — the pass', () => {
     const deps = mkDeps({
       listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
       readPr: async () => mkPr(),
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async () => { throw new Error('graphQL: refused') },
     })
     const result = await runQueueFeedWith(deps)
@@ -977,7 +788,6 @@ describe('a deep queue still restores EJECTED entries — add and re-arm are dif
       listQueueEntries: async () => ({ queue: true, prs: QUEUED }),
       readPr: async () => mkPr(sc.pr),
       readPrFiles,
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       readQueueHistory,
       addQueueClearedLabel: async (n) => { labelled.push(n); order.push('label') },
       removeQueueClearedLabel: async (n) => { unlabelled.push(n) },
@@ -1124,11 +934,11 @@ describe('a deep queue still restores EJECTED entries — add and re-arm are dif
     expect(inQueue.armed).toEqual([])
   })
 
-  it('still demands the review PASS, and still refuses an ejected PR that cannot merge onto the group', async () => {
-    const noReview = deepQueue({ overrides: { verdictArtifactState: async () => 'absent', platformFlags: async () => ({ ...NO_FLAGS, backend: true }) } })
+  it('still demands an approving review, and still refuses an ejected PR that cannot merge onto the group', async () => {
+    const noReview = deepQueue({ pr: { reviewDecision: 'REVIEW_REQUIRED' }, overrides: { platformFlags: async () => ({ ...NO_FLAGS, backend: true }) } })
     const r1 = await runQueueFeedWith(noReview.deps)
     expect(noReview.armed).toEqual([])
-    expect(r1.branches[0]?.skipped[0]?.reason).toMatch(/fleet\/review gate/)
+    expect(r1.branches[0]?.skipped[0]?.reason).toMatch(/review: REVIEW_REQUIRED, not APPROVED/)
 
     const conflicts = deepQueue({ overrides: { readPrFiles: async () => ['apps/worker/routes/shared.ts'], readBranchHead: async () => undefined } })
     const r2 = await runQueueFeedWith(conflicts.deps)
@@ -1215,7 +1025,6 @@ describe('a deep queue still restores EJECTED entries — add and re-arm are dif
       const deps = mkDeps({
         listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
         readPr: async () => mkPr({ headRefName: 'fleet/backend/100' }),
-        verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
         addQueueClearedLabel: async (n) => { labelled.push(n) },
       })
       const result = await runQueueFeedWith(deps)
@@ -1292,7 +1101,6 @@ describe('a break shared across independent PRs is not each PR\'s own defect (#2
       listMergeGroupRuns: async () => runs,
       readRunJobs: async (id) => jobs[id],
       readHeadFirstSeen: async () => '2026-11-05T15:00:00Z',
-      verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
       enableAutoMerge: async (p) => { armed.push(p) },
       log: (m) => { logs.push(m) },
       ...overrides,
@@ -1504,108 +1312,36 @@ describe('rail: QUEUE_ONLY_JOB_FLAGS names exactly the revalidate-gated jobs of 
 })
 
 // ---------------------------------------------------------------------------
-// #3868: the gate is the shared review predicate — a PASS on this exact head
-// covering the review set, and no outstanding blocking findings. The bot's
-// changes-requested review is informational (it blocks nothing on GitHub); a
-// human objection blocks, and the code owner's own CR is cleared by its
-// predicate-gated approval.
+// #3868: the review gate is GitHub's own `reviewDecision` — APPROVED, or a skip.
+// GitHub derives it from the ruleset and CODEOWNERS, so a human objection and
+// an unreviewed head block here exactly as they block the merge.
 // ---------------------------------------------------------------------------
 
-describe('queue-feed gates on the shared review predicate (#3868)', () => {
-  const HEAD = 'a'.repeat(40)
-  const armable = (over: Partial<QueueFeedDeps> = {}) => mkDeps({
+describe('queue-feed arms only what GitHub reads as APPROVED (#3868)', () => {
+  const armable = (pr: Partial<QueueFeedPr>, over: Partial<QueueFeedDeps> = {}) => mkDeps({
     listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
-    readPr: async () => mkPr(),
+    readPr: async () => mkPr(pr),
     readPrFiles: async () => ['apps/worker/routes/x.ts'],
-    verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
-    enableAutoMerge: async () => {},
     ...over,
   })
-  const covered = { covered: true as const, via: 'review cache PASS' }
-  const notCovered = { covered: false as const, reason: 'no PASS covers this head' }
 
-  it('outstandingBlockingReviews exempts the bot and the gate\'s OWN review, but not a human nor the approver\'s manual objection', () => {
-    expect(outstandingBlockingReviews([])).toEqual([])
-    expect(outstandingBlockingReviews([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED' }])).toEqual([])
-    expect(outstandingBlockingReviews([{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', body: gateChangesBody('x', HEAD) }])).toEqual([])
-    expect(outstandingBlockingReviews([{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', body: 'my own concern' }])).toHaveLength(1)
-    expect(outstandingBlockingReviews([{ login: 'a-person', state: 'CHANGES_REQUESTED' }])).toHaveLength(1)
-  })
-
-  it('a reviewer\'s LATEST review decides — an APPROVE after a CR clears it', () => {
-    const reviews = [
-      { login: 'a-person', state: 'CHANGES_REQUESTED', submittedAt: '2026-01-01T00:00:00Z' },
-      { login: 'a-person', state: 'APPROVED', submittedAt: '2026-01-02T00:00:00Z' },
-    ]
-    expect(outstandingBlockingReviews(reviews)).toEqual([])
-  })
-
-  it('the predicate approves only when a PASS covers the head and no human objection stands', () => {
-    expect(decideReviewGateAction({ coverage: covered, reviews: [], headSha: HEAD }).kind).toBe('approve')
-    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: 'a-person', state: 'CHANGES_REQUESTED' }], headSha: HEAD }).kind).toBe('refuse')
-    // The bot's CR is informational: a PASS covering the head supersedes it.
-    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD }], headSha: HEAD }).kind).toBe('approve')
-    // The approver's own CR is cleared BY the approval — never a stuck state.
-    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: gateChangesBody('x', HEAD) }], headSha: HEAD }).kind).toBe('approve')
-  })
-
-  it('no PASS + the bot\'s CR on THIS head → request-changes carrying the findings', () => {
-    const a = decideReviewGateAction({
-      coverage: notCovered, headSha: HEAD,
-      reviews: [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: 'F1 issue (blocking): x' }],
-    })
-    expect(a.kind).toBe('request-changes')
-    if (a.kind === 'request-changes') expect(a.findings).toContain('F1 issue (blocking)')
-  })
-
-  it('no PASS and no CR on this head → refuse; unreadable reviews → refuse', () => {
-    expect(decideReviewGateAction({ coverage: notCovered, reviews: [], headSha: HEAD }).kind).toBe('refuse')
-    expect(decideReviewGateAction({ coverage: covered, reviews: undefined, headSha: HEAD }).kind).toBe('refuse')
-    // A bot CR on an OLDER head is not a finding about this one.
-    expect(decideReviewGateAction({
-      coverage: notCovered, headSha: HEAD,
-      reviews: [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: 'b'.repeat(40) }],
-    }).kind).toBe('refuse')
-  })
-
-  it('a human\'s outstanding changes-requested review is a skip — never armed', async () => {
-    const enableAutoMerge = vi.fn(async () => {})
-    const deps = armable({
-      enableAutoMerge,
-      readPrReviews: async () => [{ login: 'a-person', state: 'CHANGES_REQUESTED' }],
-    })
-    const result = await runQueueFeedWith(deps)
-    expect(enableAutoMerge).not.toHaveBeenCalled()
-    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /human objection/.test(s.reason))).toBe(true)
-  })
-
-  it('the bot\'s informational CR does not block a head a PASS covers — the PR arms', async () => {
+  it('APPROVED arms', async () => {
     const armed: string[] = []
-    const deps = armable({
-      enableAutoMerge: async (p) => { armed.push(p) },
-      readPrReviews: async () => [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: 'a'.repeat(40) }],
-    })
-    await runQueueFeedWith(deps)
+    await runQueueFeedWith(armable({}, { enableAutoMerge: async (p) => { armed.push(p) } }))
     expect(armed).toEqual(['100'])
   })
 
-  it('no PASS covering the head is a skip — never armed', async () => {
+  it.each([['CHANGES_REQUESTED'], ['REVIEW_REQUIRED'], ['']])('%j is a skip that names the decision — never armed', async (decision) => {
     const enableAutoMerge = vi.fn(async () => {})
-    const deps = armable({
-      enableAutoMerge,
-      verdictArtifactState: async () => 'absent',
-      readPrReviews: async () => [],
-    })
-    const result = await runQueueFeedWith(deps)
+    const result = await runQueueFeedWith(armable({ reviewDecision: decision }, { enableAutoMerge }))
     expect(enableAutoMerge).not.toHaveBeenCalled()
-    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /fleet\/review gate/.test(s.reason))).toBe(true)
+    const reason = result.branches[0]?.skipped.find((x) => x.pr === 100)?.reason ?? ''
+    expect(reason).toMatch(/not APPROVED/)
+    expect(reason).toContain(decision === '' ? 'no review yet' : decision)
   })
 
-  it('an unreadable review list is a skip — never "none outstanding"', async () => {
-    const enableAutoMerge = vi.fn(async () => {})
-    const deps = armable({ enableAutoMerge, readPrReviews: async () => undefined })
-    const result = await runQueueFeedWith(deps)
-    expect(enableAutoMerge).not.toHaveBeenCalled()
-    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /reviews could not be read/.test(s.reason))).toBe(true)
+  it('reads reviewDecision in the one PR read it already makes', () => {
+    const src = readFileSync(join(process.cwd(), 'orchestrator', 'src', 'queue-feed.ts'), 'utf8')
+    expect(src).toMatch(/SWEEP_PR_FIELDS = '[^']*\breviewDecision\b/)
   })
 })

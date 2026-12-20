@@ -33,9 +33,8 @@ on:
   # (#2816). A reopen is covered by carriers-on-reopen.yml.
   pull_request:
     types: [opened, synchronize]
-  # The merge queue's own ref. Neither `fleet/verify` (fleet-verify.yml) nor
-  # `fleet/review` (fleet-review.yml) is defined in THIS file any more — see
-  # the "Fleet gates" comment below — but `ci-status`, this file's own
+  # The merge queue's own ref. `fleet/verify` (fleet-verify.yml) is not
+  # defined in THIS file any more, but `ci-status`, this file's own
   # required aggregate, still must report on `merge_group` too (a required
   # context that never reports on the queue's own ref blocks the queue
   # forever), so this trigger stays even though it now gates nothing fleet
@@ -46,10 +45,7 @@ on:
   # `merge_group || workflow_dispatch` before arming a PR. `changes` and `lint`
   # judge the branch against its merge-base with the default branch, not
   # `HEAD^` (#3052), so a multi-commit branch is not narrowed to its last
-  # commit; dispatched on the default branch itself, `changes` runs everything. No inputs: the one input this
-  # trigger used to carry (`pr_number`, for a manual `fleet/review` re-run)
-  # moved with that job to `fleet-review.yml`, which has its own
-  # `workflow_dispatch` trigger now.
+  # commit; dispatched on the default branch itself, `changes` runs everything. No inputs.
   workflow_dispatch:
 
 concurrency:
@@ -2941,7 +2937,7 @@ jobs:
 
     steps:
       # MANDATORY, and must stay the literal first step — same guard, same
-      # reasoning, as `ios-e2e` and `fleet/review`: a fork PR's code must never
+      # reasoning, as `ios-e2e`: a fork PR's code must never
       # execute on a machine the operator owns. See the long note in
       # ios-e2e.yml for why this is NOT dead code despite the workflow having
       # no `pull_request` trigger of its own.
@@ -4340,15 +4336,9 @@ jobs:
         if: always()
         run: docker compose -p smoke --env-file .env -f deploy/docker/docker-compose.yml --profile signal down -v --remove-orphans || true
 
-  # ─── Fleet gates: the ONLY place the fleet's verdicts become enforceable ──
+  # ─── Fleet gates ─────────────────────────────────────────────
   #
-  # Both jobs compute the fleet's gates on GitHub's runners against the PR's
-  # exact commit. Nothing about them runs on the operator's laptop, and they
-  # fail closed: a job that does not run leaves its required check missing,
-  # and the merge is blocked.
-  #
-  # Neither `fleet/verify` nor `fleet/review` is defined in THIS file any
-  # more — both live in their own workflow files now:
+  # Neither fleet gate is defined in THIS file any more:
   #
   # - `fleet/verify` (mechanical: scope, never-write, impact, diff-targeted
   #   tests) moved to `fleet-verify.yml` in round 3 of #844. It deliberately
@@ -4357,22 +4347,17 @@ jobs:
   #   triggers on an event with default-branch cache-write access (`push`,
   #   `workflow_dispatch`, among others). `fleet-verify.yml`'s `on:` block is
   #   narrower — `pull_request` and `merge_group` only — to clear the alert.
+  #   It is a required check, computed on GitHub's runners against the PR's
+  #   exact commit, and fails closed: a job that does not run leaves the
+  #   check missing and the merge blocked.
   #
-  # - `fleet/review` (the non-author MODEL call) moved to `fleet-review.yml`
-  #   in this PR. Reason: it used to live here gated by a job-level `if:`
-  #   restricting it to `merge_group`/`workflow_dispatch` — but this
-  #   workflow ALSO triggers on `pull_request`, so on every ordinary PR push
-  #   the job was still instantiated and merely skipped, and GitHub treats a
-  #   *skipped* required check as satisfying it, exactly like a green one
-  #   (this is how #844 itself merged with zero model review). Moving the
-  #   job to a workflow file whose `on:` block never mentions `pull_request`
-  #   at all makes the check MISSING on an ordinary PR instead of skipped —
-  #   and a missing required check blocks a merge, same as a failing one.
-  #   See that file's own header comment for the full explanation.
+  # - The fleet review (`fleet-review.yml`, #3868) is not a check at all. A
+  #   review request runs it and it posts ONE pull-request review; the
+  #   ruleset's required code-owner approval is what gates the merge.
   #
-  # Neither job is in `ci-status`'s `needs` list: that aggregate is the
-  # repo's own CI verdict, these are the fleet's, so a reader can tell which
-  # one refused.
+  # `fleet/verify` is not in `ci-status`'s `needs` list: that aggregate is
+  # the repo's own CI verdict, this is the fleet's, so a reader can tell
+  # which one refused.
 
   # ─── Platform-suite coverage audit (#1762) ───────────────────
   # `ci-status` treats `skipped` as success — it has to, or every push to

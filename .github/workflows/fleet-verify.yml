@@ -1,10 +1,10 @@
 # Fleet Verify
 #
 # The mechanical half of the fleet's merge gate (scope, never-write, impact,
-# diff-targeted tests against the judged commit) — see the "Fleet gates"
-# comment above `fleet-review` in ci.yml for the split rationale between the
-# two gate jobs. This job lives in its OWN workflow file, split out of
-# ci.yml in round 3 of #844.
+# diff-targeted tests against the judged commit). The review half is a PR
+# review (fleet-review.yml, #3868), gated by the ruleset's code-owner
+# approval, not by a check. This job lives in its OWN workflow file, split
+# out of ci.yml in round 3 of #844.
 #
 # Why a separate file, not just a step-level tweak: this job deliberately
 # executes the PR HEAD's own code — its "Verify" step runs the judged
@@ -50,10 +50,10 @@ on:
   # not a gate. A trust-anchor change is no longer held per PR either, #3189.)
   #
   # `review_requested`, not `labeled`, for two reasons. First, requesting a
-  # review is ONE "re-evaluate this PR" event that serves both gates —
-  # fleet/review already keys off the review-request flow (#1158/#1164), so
-  # the operator signs off, requests a review, and verify re-runs with the
-  # sign-off live while review runs on the fresh verdict. Second,
+  # review is ONE "re-evaluate this PR" event that serves both halves —
+  # the fleet review runs on the same request (fleet-review.yml), so one
+  # request re-runs verify on the PR's live state and asks for a fresh
+  # review. Second,
   # `labeled` fires on EVERY label change, because `on:` cannot filter by
   # label name; the only way to narrow it is a job-level `if:`, and per #848
   # a job instantiated on an event and then skipped by `if:` satisfies
@@ -67,7 +67,7 @@ on:
   # head; a `review_requested` run of this file was a newer suite than the
   # head's `fleet/verify` carrier, held only `fleet/verify/re-evaluate`, and
   # admission reported `fleet/verify` as `expected` with every check green
-  # (see fleet-review-re-evaluate.yml's header for the measurement). A
+  # (see fleet-verify-re-evaluate.yml's header for the measurement). A
   # called workflow's `github` context is the caller's, so every expression
   # below still sees `pull_request` + `review_requested` on that arm.
   #
@@ -115,8 +115,7 @@ env:
 
 jobs:
   fleet-verify:
-    # ONE carrier per head (#2813) — the same model as fleet-review.yml's
-    # `fleet-review` job, whose comment explains it. `opened`/
+    # ONE carrier per head (#2813). `opened`/
     # `synchronize` (and `merge_group`) carry `fleet/verify`; a
     # `review_requested` run lands on a head that already carries it, so it
     # is named `fleet/verify/re-evaluate` and `fleet-verify/refresh-carrier`
@@ -127,8 +126,7 @@ jobs:
     # at PR-open time for fast feedback AND again on the queue ref right
     # before the commit lands, satisfying it as a required check there too
     # (a required check that never reports on `merge_group` blocks the queue
-    # forever). `fleet/review` does NOT get this treatment — see that job in
-    # ci.yml. Kept even though this workflow's own `on:` block now only
+    # forever). Kept even though this workflow's own `on:` block now only
     # carries these two events — redundant with the trigger list, but cheap
     # and it keeps the job self-documenting if another event is ever added
     # above.
@@ -147,9 +145,8 @@ jobs:
     steps:
       # #2483 — the bounded-retry policy for the two merge_group reads below
       # (the PR-context resolver and the #1894 queue guard) lives in ONE
-      # file, `.github/scripts/gh-read.sh`, shared with fleet/review's queue
-      # arm (#2482) rather than copied into a second implementation that
-      # would drift. Both reads run BEFORE the trusted base checkout, so that
+      # file, `.github/scripts/gh-read.sh`, rather than copied into a second
+      # implementation that would drift. Both reads run BEFORE the trusted base checkout, so that
       # one file is fetched here on its own: a sparse, depth-1 checkout into
       # a scratch directory, consumed before "Checkout the PR BASE (trusted)"
       # replaces the workspace.
@@ -252,8 +249,8 @@ jobs:
       #      requested by the tick after the fleet's own verify+review
       #      pass, or by queue-feed once queue depth allows). GitHub then enqueues it itself once every
       #      required check is green; `auto_merge` on the PR is non-null.
-      #   2. `review-and-merge` applied the supervisor's `queue-cleared`
-      #      label immediately before its own explicit merge.
+      #   2. The supervisor applied the `queue-cleared` label before
+      #      enqueueing it by hand.
       # A fleet PR in the queue with NEITHER is a worker that ran
       # `gh pr merge` itself — or the supervisor arming without the label,
       # which this guard cannot tell apart from it (#2651: the message names
@@ -295,10 +292,8 @@ jobs:
           # formed still counts.
           #
           # The read goes through the shared bounded retry (#2483,
-          # `.github/scripts/gh-read.sh` — the policy fleet/review's queue arm
-          # adopted in #2482, sourced, not copied). Before it, one transient
-          # API failure here ejected the merge group exactly as #2481 did on
-          # fleet/review. The two refusals below stay DISJOINT tokens, and
+          # `.github/scripts/gh-read.sh`, sourced, not copied). Before it, one
+          # transient API failure here ejected the merge group (#2481). The two refusals below stay DISJOINT tokens, and
           # both fail CLOSED:
           #   queue-pr-lookup         — "I could not ask": the read failed
           #                             non-retryably or exhausted its retries.
@@ -474,9 +469,9 @@ jobs:
       # silently fail for want of one.
       #
       # This job has no review stage — its trace's `review=not-run` is printed
-      # on every run — and the review is the separate required `fleet/review`,
-      # which reads the PR itself and fails closed on an unreadable read. The
-      # same rail file pins both jobs' behaviour when the read fails.
+      # on every run. The review is a PR review (fleet-review.yml), which
+      # decides no review set from an unreadable read. The same rail file pins
+      # both halves' behaviour when the read fails.
       - name: Verify
         env:
           GH_TOKEN: ${{ github.token }}
@@ -487,7 +482,7 @@ jobs:
           FLEET_CI_BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
         run: bun orchestrator/src/cli.ts verify-ci
 
-  # #2813: see the matching job in fleet-review.yml. A `review_requested`
+  # #2813: a `review_requested`
   # run re-evaluates the PR (live state read since the head was judged,
   # #1124) under `fleet/verify/re-evaluate`; this job then
   # re-runs the head's one `fleet/verify` carrier in place, which re-reads

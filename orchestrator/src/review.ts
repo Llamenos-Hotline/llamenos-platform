@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { Writable } from 'node:stream'
 import { promisify } from 'node:util'
 import { chmod, copyFile, cp, link, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import type { EngineId, Lane } from './config.js'
 import type { VerifyInput, VerifyReport } from './verify.js'
 import { gh } from './gh.js'
-import { IN_VERIFICATION_ENV } from './review-and-merge-guards.js'
+import { IN_VERIFICATION_ENV } from './verification-guards.js'
 import { fleetRuntimeRoot } from './provenance.js'
 import { HIGH_IMPACT_PATHS } from './impact.js'
 import { briefReadCoverage, describeIncompleteRead } from './brief-coverage.js'
@@ -842,7 +842,7 @@ export const REVIEWER_AGENT_FILE = fileURLToPath(
  *     (the optional `FLEET_REVIEW_KIMI_MODEL` override): unset means kimi
  *     resolves its own configured default — the posture that lets a
  *     model-id rejection on one engine say nothing about the other.
- *     `FLEET_REVIEW_MODEL` (and `review-and-merge`'s tier override) name
+ *     `FLEET_REVIEW_MODEL` (and a caller's `model` override) name
  *     CLAUDE model ids and are never passed here.
  *   - `--agent-file` installs the read-only tool profile (see
  *     `REVIEWER_AGENT_FILE`) — kimi's structural answer to claude's
@@ -1483,9 +1483,6 @@ function singleLine(text: string): string {
  * input (a marker becomes a longer notice), so clamping first would let a
  * body of exactly the cap grow past it.
  *
- * ONE function for both consumers — `prClaimSection`, which renders it, and
- * `claimDigest`, which keys the review cache on it (#2336) — so the cache can
- * never be keyed on a different text than the one the reviewer judged.
  */
 function renderClaim(claim: PrClaim | undefined): { title: string; body: string; neutralised: number } {
   if (claim === undefined) return { title: '', body: '', neutralised: 0 }
@@ -1496,40 +1493,6 @@ function renderClaim(claim: PrClaim | undefined): { title: string; body: string;
     body: clampClaimText(safeBody.text, PR_CLAIM_BODY_MAX_CHARS, 'description'),
     neutralised: safeTitle.count + safeBody.count,
   }
-}
-
-/**
- * `sha256` (hex) of the PR's title and body AS THE REVIEWER READS THEM — the
- * half of the review cache key that is not the tree (`ReviewCacheKey.
- * claimDigest`, review-cache.ts; #2336).
- *
- * WHY THE CLAIM IS KEYED AT ALL. The reviewer is told to test the
- * description against the diff and to FAIL a mismatch (`prClaimSection`). A
- * verdict is therefore a judgement of (tree, claim), and a cache keyed on
- * the tree alone replays it after the claim changes. #2332 is the measured
- * cost: FAILed because its body claimed 36 keys where the diff delivered 35,
- * its body was corrected with the tree deliberately untouched, and the
- * re-request finished in 23 seconds with no new verdict — the cached FAIL,
- * replayed, with no legitimate way to clear it.
- *
- * WHY THE RENDERED TEXT, NOT THE RAW FIELDS. What a reviewer cannot see
- * cannot have changed its verdict: leading or trailing whitespace, a title's
- * line breaks. Keying on `renderClaim`'s output re-judges exactly when the
- * judged input moved and not otherwise. (Past `PR_CLAIM_BODY_MAX_CHARS` the
- * truncation notice states the body's full length, so a longer or shorter
- * body is a visible change and is re-judged.)
- *
- * WHY NOT THE LABELS. No label text reaches any reviewer's prompt; a label's
- * only effect on a review is which PROFILES run, and that is already in the
- * key as the review-set namespace (`reviewSetTag`). Keying on them again
- * would only throw away hits for a label nobody reviews.
- *
- * Fixed framing is part of the hash input: a JSON pair cannot be confused
- * across the title/body boundary the way a plain concatenation could.
- */
-export function claimDigest(claim: PrClaim): string {
-  const { title, body } = renderClaim(claim)
-  return createHash('sha256').update(JSON.stringify([title, body])).digest('hex')
 }
 
 /**
@@ -2137,7 +2100,7 @@ function verifierEnv(home: string): NodeJS.ProcessEnv {
   }
   env['HOME'] = home
   // #2742: a reviewer session is part of a verification; whatever it starts
-  // is refused by `review-and-merge`'s nesting guard.
+  // is refused by the nesting guard (verification-guards.ts).
   env[IN_VERIFICATION_ENV] = '1'
   return env
 }
@@ -2776,8 +2739,8 @@ export async function invokeVerifierEngine(input: {
   /** The BASE tree's export, when one exists: a SECOND read grant, never a
    *  second thing under judgement. See `reviewFilesSection` for why the
    *  reviewer needs it and `verifierArgs`/`kimiArgs` for how it is granted.
-   *  Optional, so a caller with only a head export (review-and-merge.ts)
-   *  behaves exactly as before. */
+   *  Optional, so a caller with only a head export behaves exactly as
+   *  before. */
   baseDir?: string
   /** For the SALVAGE brief only (`buildSalvagePrompt`), which needs the
    *  changed-file list to ask "which of these did you not reach". Optional:
@@ -2790,17 +2753,14 @@ export async function invokeVerifierEngine(input: {
   // inlined here, and never a value borrowed from the OTHER engine's
   // resolution (#1767: kimi's empty-by-default model handed to claude's
   // `--model`) — is what ties this call to the exact same resolution the
-  // smoke test proves works. `input.model`, when given, overrides the
-  // resolved claude default — see the doc comment above this function for
-  // why `review-and-merge.ts` needs that. The primary/fallback positions
+  // engine resolution `verifierFor` uses. `input.model`, when given,
+  // overrides the resolved claude default. The primary/fallback positions
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
-  // resolves), so this function and the smoke step cannot disagree about
-  // the order — except for a reviewer that names its own (`requiredEngine`).
+  // resolves) — except for a reviewer that names its own (`requiredEngine`).
   const claudeModel = input.modelPin ?? input.model ?? reviewerInvocationForEngine('claude').model
   const primary = input.requiredEngine ?? reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
-  // head, a profile review, review-and-merge, the operator-box worktree
-  // path), so no caller can hand a reviewer a tree without its generated
+  // head, a profile review, the operator-box worktree path), so no caller can hand a reviewer a tree without its generated
   // types. See `provisionGeneratedCode` for why this runs in the trusted
   // checkout and never in the export.
   const generatedNote = generatedCodeNote(await provisionGeneratedCode(input.exportDir))
@@ -3854,9 +3814,8 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
  * before the PR is final. An approving review from the fleet would now be a
  * review GitHub COUNTS — today harmlessly (`required_approving_review_count`
  * is 0), but it is one ruleset edit away from being an approval this advisory
- * loop grants itself. (The one approval the fleet tooling does post is the
- * local approver's, as the code owner, behind the shared predicate —
- * review-gate.ts.) A comment records the same text in the same thread and can
+ * loop grants itself. (The one review the fleet does post is fleet-review.yml's,
+ * on a review request.) A comment records the same text in the same thread and can
  * never be that. The flags are deliberately not written anywhere under
  * `orchestrator/` — see the rail in tests/orchestrator/guards.test.ts.
  */

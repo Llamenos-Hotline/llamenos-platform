@@ -3,9 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { ciChangedFiles, decideReviewGate, decideReviewSet, type CiContext } from '../../orchestrator/src/ci.js'
+import { ciChangedFiles, decideReviewSet, type CiContext } from '../../orchestrator/src/ci.js'
 import { supplyChainFiles } from '../../orchestrator/src/config.js'
-import { defaultReviewAndMergeDeps, localChangedFileStats } from '../../orchestrator/src/review-and-merge.js'
 import { defaultQueueFeedDeps } from '../../orchestrator/src/queue-feed.js'
 import { ghJson } from '../../orchestrator/src/gh.js'
 import type { ReviewerResolution } from '../../orchestrator/src/specialist.js'
@@ -15,17 +14,15 @@ import type { ReviewerResolution } from '../../orchestrator/src/specialist.js'
  * must not hide the old path from the review gate. Git's rename detection
  * lists only the destination, so a file list read without `--no-renames`
  * (or a REST/GraphQL listing read without `previous_filename`) shows a
- * Tier 0 docs diff: `decideReviewSet` never adds crypto-security-reviewer,
- * `decideReviewGate` concludes `low-tier` — green with no model review —
+ * Tier 0 docs diff: `decideReviewSet` never adds the supply-chain reviewer,
  * while `fleet/verify` (which pins `--no-renames`) sees the deletion and
  * passes too.
  *
- * The gate rails below run a REAL `git mv` in a scratch repo — the changed
- * file list is read by the production `ciChangedFiles` / `localChangedFileStats`,
- * never stubbed. The REST-shaped readers (queue-feed's `readPrFiles`,
- * review-and-merge's `readPr`) are driven through a mocked `ghJson` serving
- * the exact page shape GitHub serves for a rename, because their source is
- * the API, not a local diff.
+ * The rails below run a REAL `git mv` in a scratch repo — the changed file
+ * list is read by the production `ciChangedFiles`, never stubbed. The
+ * REST-shaped reader (queue-feed's `readPrFiles`) is driven through a mocked
+ * `ghJson` serving the exact page shape GitHub serves for a rename, because
+ * its source is the API, not a local diff.
  */
 
 vi.mock('../../orchestrator/src/gh.js', async (importOriginal) => ({
@@ -80,17 +77,10 @@ const ctx = (headSha: string): CiContext => ({
   baseSha: base, headSha, pr: '9',
 })
 
-/** The gate with its file list and review set wired to the REAL readers —
- *  only the cache, the diff text (cache-key input) and the profile resolver
- *  are stood in. */
-const gate = (headSha: string) => decideReviewGate({
-  ctx: ctx(headSha),
-  prDiff: async () => '',
-  changedFiles: () => ciChangedFiles(ctx(headSha)),
-  cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
-  requested: true, republishOnly: false,
-  reviewSet: (files) => decideReviewSet({ labels: [], changedFiles: files, description: '', resolve: resolveOk }),
-  log: () => {},
+/** The review set, decided over the REAL file list — only the profile
+ *  resolver is stood in. */
+const reviewSetAt = async (headSha: string) => decideReviewSet({
+  labels: [], changedFiles: await ciChangedFiles(ctx(headSha)), description: '', resolve: resolveOk,
 })
 
 describe('a real git mv out of .github/workflows/ (#3868)', () => {
@@ -101,29 +91,18 @@ describe('a real git mv out of .github/workflows/ (#3868)', () => {
     expect(supplyChainFiles(files)).toContain(OLD_PATH)
   })
 
-  it('the gate requires the security review — never low-tier green', async () => {
-    const o = await gate(head)
-    expect(o.kind, 'a renamed workflow must not read as a Tier 0 docs diff').toBe('run-engine')
-    expect(o.kind === 'run-engine' && o.profiles).toEqual(['supply-chain-reviewer'])
+  it('the review set includes the supply-chain reviewer — a renamed workflow is not a docs diff', async () => {
+    const set = await reviewSetAt(head)
+    expect(set.ok && set.profiles).toEqual(['supply-chain-reviewer'])
   })
 
-  it('localChangedFileStats (review-and-merge) lists BOTH paths too', async () => {
-    const stats = await localChangedFileStats(repo, base, head)
-    expect(stats.map((s) => s.path)).toContain(OLD_PATH)
-    expect(stats.map((s) => s.path)).toContain(NEW_PATH)
-  })
-
-  it('an ordinary docs-only diff still concludes low-tier — the heuristic is not disabled', async () => {
-    const o = await gate(docsHead)
-    expect(o.kind).toBe('low-tier')
+  it('an ordinary docs-only diff asks for no specialist — the heuristic is not disabled', async () => {
+    const set = await reviewSetAt(docsHead)
+    expect(set.ok && set.profiles).toEqual([])
   })
 })
 
 describe('the REST-shaped readers name the previous path of a rename (#3868)', () => {
-  const view = {
-    headRefOid: 'head111', baseRefOid: 'base000', headRefName: 'fleet/infra/9',
-    author: { login: 'a-person', is_bot: false }, title: 't', body: 'b',
-  }
   const renamePage = [[{ filename: NEW_PATH, previous_filename: OLD_PATH, additions: 0, deletions: 0, status: 'renamed' }]]
 
   it('queue-feed readPrFiles includes previous_filename', async () => {
@@ -132,15 +111,5 @@ describe('the REST-shaped readers name the previous path of a rename (#3868)', (
     const files = await deps.readPrFiles(9)
     expect(files).toContain(NEW_PATH)
     expect(files).toContain(OLD_PATH)
-  })
-
-  it('review-and-merge readPr builds its facts from both paths', async () => {
-    vi.mocked(ghJson).mockImplementation(async (args: string[]) =>
-      (args[0] === 'api' ? renamePage : view) as never)
-    const deps = defaultReviewAndMergeDeps(repo, () => {})
-    const facts = await deps.readPr('9')
-    expect(facts?.changedFiles).toContain(NEW_PATH)
-    expect(facts?.changedFiles).toContain(OLD_PATH)
-    expect(facts && supplyChainFiles(facts.changedFiles)).toContain(OLD_PATH)
   })
 })

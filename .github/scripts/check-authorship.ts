@@ -2,10 +2,10 @@
 /**
  * Assert WHO authored a pull request and every commit on it (#2916).
  *
- * Authorship is an input to the merge gates — `fleet-review.yml` branches on it
- * (`REVIEW_SKIP_AUTHORS`, `bot-authored`, the PR `llamenos-auto` authored
- * itself) and a code-owner approval is vacuous when the author is the sole
- * owner — while being an OUTPUT of ambient state: the credential that opened the
+ * Authorship is an input to the merge gates — the fleet review branches on it
+ * (who may request it on a PR `llamenos-auto` authored itself, and the release
+ * PR's bot-only commits) and a code-owner approval is vacuous when the author
+ * is the sole owner — while being an OUTPUT of ambient state: the credential that opened the
  * PR, and `user.email` in whichever checkout committed. Nothing asserted either,
  * so a PR under an unexpected identity silently took a different path through
  * the gates than its reviewers thought. This is the assertion.

@@ -286,7 +286,7 @@ export const CONFIG: SweepConfig = {
     {
       id: 'orchestrator',
       code: ['orchestrator/src/**', 'orchestrator/bin/**', 'orchestrator/systemd/**'],
-      docs: ['orchestrator/**/*.md', '.claude/skills/fleet-review-and-merge/**'],
+      docs: ['orchestrator/**/*.md'],
     },
     {
       id: 'release-ci',

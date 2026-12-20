@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { runVerifyCi, decideReviewGate, decideReviewSet, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
+import { runVerifyCi, decideReviewSet, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
 import { NEVER_WRITE_PATHS, supplyChainFiles, type Lane } from '../../orchestrator/src/config.js'
 import { classifyImpact, tierFor } from '../../orchestrator/src/impact.js'
 import { requiredAdditionalReviewers } from '../../orchestrator/src/review.js'
@@ -241,9 +241,9 @@ describe('rail: every fleet-verify step that reaches gh has the workflow token',
  *     high-impact, and this PR's own run 36359884331, whose label read
  *     SUCCEEDED. The label read fed `scope:<lane>` grants and nothing else
  *     (the grants, and so the read, were removed in #3056).
- *   - The review half of the merge gate is `fleet/review`, a separate
- *     required check that reads the PR itself and refuses on an unreadable
- *     read before anything else (`decideReviewGate`'s first branch).
+ *   - The review half is the fleet review, which reads the PR itself and
+ *     refuses to decide a review set from an unreadable read
+ *     (`decideReviewSet`), so no review is posted at all.
  *
  * The misleading part was the log line: `readPrFacts` printed the REVIEW
  * path's consequence from inside `verify-ci`. It now states each caller's
@@ -273,38 +273,21 @@ describe('behaviour: an unreadable PR read never turns either fleet gate green',
     expect(requiredAdditionalReviewers([HIGH_IMPACT, NEEDS_GRANT], '')).toEqual([])
   })
 
-  describe('fleet/review — the review half of the gate', () => {
-    // Every other input says green: a cached PASS for this exact diff, and
-    // this event IS the review request. Only the failed read stands between
-    // the diff and a green check.
-    const gateWith = (labels: string[] | undefined) => decideReviewGate({
-      ctx: { branch: 'fleet/orch/1', repoDir: '/base', headDir: '/tmp/head', baseSha: 'b', headSha: 'h', pr: '42' },
-      prDiff: async () => `diff --git a/${HIGH_IMPACT} b/${HIGH_IMPACT}\n+x\n`,
-      changedFiles: async () => [HIGH_IMPACT],
-      // The head tree the cached PASS was recorded under (#2014).
-      headTree: async () => 'f3655875dd861eb24ebf01708a07f4caa0995b43',
-      // …and the PR description it was judged against (#2336).
-      prClaim: async () => ({ title: 'fix(orch): a change', body: '' }),
-      cacheFor: () => ({ async lookup() { return { verdict: 'PASS', text: 'VERDICT: PASS (cached)' } }, async record() {} }),
-      requested: true, republishOnly: false,
-      // Wired exactly as `runReviewGate` (cli.ts) wires it: `facts?.labels`
-      // and `facts?.description ?? ''`, where `facts` is `readPrFacts`'s
-      // result — `undefined` when the read failed.
-      reviewSet: (changedFiles) => decideReviewSet({
-        labels, changedFiles, description: '',
-        resolve: async (name) => ({ ok: false, reason: `no profile "${name}" in this test` }),
-      }),
-      log: () => {},
+  describe('the fleet review — no review set from an unreadable read', () => {
+    // Wired exactly as `reviewCiDeps` (cli.ts) wires it: `facts?.labels`,
+    // where `facts` is `readPrFacts`'s result — `undefined` when the read
+    // failed.
+    const setWith = (labels: string[] | undefined) => decideReviewSet({
+      labels, changedFiles: [HIGH_IMPACT], description: '',
+      resolve: async (name) => ({ ok: false, reason: `no profile "${name}" in this test` }),
     })
 
-    it('unreadable labels on a high-impact diff FAIL the check — ahead of a cached PASS and a live request', async () => {
-      const o = await gateWith(undefined)
-      // `review-set-unresolved` is `runReviewGate`'s exit 1: a red fleet/review.
-      expect(o.kind).toBe('review-set-unresolved')
+    it('unreadable labels on a high-impact diff decide no review set, so nothing is reviewed or posted', async () => {
+      expect((await setWith(undefined)).ok).toBe(false)
     })
 
-    it('the same diff with its labels READ reaches the cached PASS — the failed read alone decides the rail above', async () => {
-      expect((await gateWith([])).kind).toBe('cache-hit')
+    it('the same diff with its labels READ decides a set — the failed read alone decides the rail above', async () => {
+      expect((await setWith([])).ok).toBe(true)
     })
   })
 

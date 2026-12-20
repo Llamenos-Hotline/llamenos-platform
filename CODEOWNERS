@@ -42,7 +42,7 @@
 # dependency bumps (Dependabot PRs touching .github/workflows/) require
 # review, because a compromised or malicious action is a supply-chain vector.
 # Under the catch-all every Dependabot PR needs a code-owner approval:
-# dependabot-auto-approve.yml approves as `llamenos-auto`, which owns nothing.
+# dependabot-review-request.yml asks the fleet reviewer, whose review counts.
 
 # ─── Every path ────────────────────────────────────────────────────────
 # MUST stay the first rule (last match wins — anywhere else it would override

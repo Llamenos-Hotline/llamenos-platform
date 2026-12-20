@@ -1,0 +1,86 @@
+# Dependabot review request (#3868)
+#
+# A Dependabot PR gets the same review as any other PR: once CI is green on
+# its head, this asks the fleet reviewer for a review, and fleet-review.yml
+# posts it (APPROVE, COMMENT or REQUEST_CHANGES) under the code-owner reviewer
+# identity. That approval is what the ruleset's code-owner rule and
+# `require_extra_approval_for_unattributed_changes` both need. This workflow
+# approves nothing itself.
+#
+# WHY `workflow_run`. It runs the default branch's copy of this file with
+# Actions secrets (a Dependabot-actor `pull_request` run sees only Dependabot
+# secrets), so a bump that edits `.github/workflows/` cannot rewrite it.
+#
+# WHY RELEASE_BOT_TOKEN, NOT GITHUB_TOKEN. An event caused by GITHUB_TOKEN
+# starts no workflow run, so a review request made with it would never reach
+# fleet-review.yml. `llamenos-auto` (that token's identity) is also the login
+# the review is requested from; GitHub accepts it because Dependabot, not
+# `llamenos-auto`, authored the PR.
+#
+# ONE REQUEST PER HEAD. A head that already carries a review from anyone, or
+# already has the request pending, is left alone; a new Dependabot push (a new
+# head) is asked for again once its CI is green.
+
+name: Dependabot review request
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-review-request-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  request-review:
+    name: request-review
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Request the fleet review on a green Dependabot head
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REVIEWER: llamenos-auto
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::RELEASE_BOT_TOKEN is not set — cannot request the review"
+            exit 1
+          fi
+          pr="$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq '[.[] | select(.state == "open")][0].number // empty')"
+          if [ -z "$pr" ]; then
+            echo "no open PR for $HEAD_SHA — nothing to request"
+            exit 0
+          fi
+          read -r author head < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.user.login) \(.head.sha)"')
+          if [ "$author" != "dependabot[bot]" ]; then
+            echo "PR #$pr is authored by $author, not Dependabot — out of scope"
+            exit 0
+          fi
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "PR #$pr has moved on to $head — the run for that head decides"
+            exit 0
+          fi
+          reviewed="$(gh api --paginate "repos/$REPO/pulls/$pr/reviews?per_page=100" \
+            --jq "[.[] | select(.commit_id == \"$HEAD_SHA\")] | length" | awk '{s+=$1} END {print s+0}')"
+          if [ "$reviewed" != "0" ]; then
+            echo "PR #$pr already has a review on $HEAD_SHA — not requesting another"
+            exit 0
+          fi
+          pending="$(gh api "repos/$REPO/pulls/$pr/requested_reviewers" --jq "[.users[].login] | index(\"$REVIEWER\") != null")"
+          if [ "$pending" = "true" ]; then
+            echo "a review from $REVIEWER is already requested on PR #$pr"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/pulls/$pr/requested_reviewers" -f "reviewers[]=$REVIEWER" --silent
+          echo "requested a review from $REVIEWER on PR #$pr at $HEAD_SHA"

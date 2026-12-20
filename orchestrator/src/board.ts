@@ -2,8 +2,6 @@ import ignore, { type Ignore } from 'ignore'
 import { checkHalt } from './killswitch.js'
 import { isQuotaHaltReason } from './circuit.js'
 import { REPO, gh, ghJson, describeGhFailure } from './gh.js'
-import { isReviewerLabel } from './specialist.js'
-import { REVIEW_JOB, REVIEW_RE_EVALUATE_CHECK, reviewOutcomeToken, reviewOutcomeFromAnnotations, type CheckRunAnnotation, type ReviewOutcomeRead } from './ci.js'
 
 /**
  * `llamenos-fleet board` — the deterministic gate decision table.
@@ -29,8 +27,6 @@ import { REVIEW_JOB, REVIEW_RE_EVALUATE_CHECK, reviewOutcomeToken, reviewOutcome
 // ---------------------------------------------------------------------------
 
 export type CheckState = 'PASS' | 'FAIL' | 'PENDING'
-
-export type ReviewFailureKind = 'infrastructure' | 'substantive'
 
 /**
  * One GraphQL `CheckRun` or `StatusContext` off a PR's `commits(last:1)`
@@ -62,33 +58,6 @@ export interface PrCheckContext {
   kind: 'CheckRun' | 'StatusContext'
   sha: string
   state: CheckState
-  /** CheckRun only. The workflow run's own `run_attempt` — used to tell "an
-   *  infra-failed fleet/review that has not been retried yet" from "already
-   *   retried once and still infra-failing" without any state file (see
-   *  `classifyReviewFailure`'s own comment). `undefined` for a
-   *  `StatusContext`, or when the run could not be resolved. */
-  runAttempt?: number
-  /** Populated ONLY for a FAILed `fleet/review` CheckRun — what the run
-   *  recorded as its outcome, read from its `fleet/review outcome`
-   *  annotation through ci.ts's `reviewOutcomeFromAnnotations` (the token
-   *  is `PASS:reviewed`, `NO-VERDICT:unreviewed`, … — `REVIEW_OUTCOME_TOKENS`).
-   *  `classifyPr` reads it to tell a red check whose remedy is "request a
-   *  review" (`NO-VERDICT:unreviewed` / `NO-VERDICT:not-requested` — a push
-   *  never starts one, #1760) from one whose remedy is a rerun or a fix.
-   *
-   *  #2473: this used to be the check run's `title`, which `fleet/review`
-   *  never writes (the job holds no `checks: write`), so it was null on every
-   *  run and the request branch could never fire. A read that FAILED is its
-   *  own state (`read: false`) — never folded into "no token", which is the
-   *  exact absent-read-as-fine shape that hid this. */
-  reviewOutcome?: ReviewOutcomeRead
-  /** Populated ONLY for a FAILed `fleet/review` CheckRun — the job's own
-   *  step list, already classified by `classifyReviewFailure`. Every other
-   *  context (passing, pending, or not `fleet/review`) leaves this
-   *  `undefined`; `buildBoard` never reads it for anything but a failed
-   *  `fleet/review` context, so an unrelated context populating it would be
-   *  inert, not misleading. */
-  reviewFailureKind?: ReviewFailureKind
   /** CheckRun only: the run's own `startedAt` (ISO-8601). The staleness
    *  signal #1842 ages evidence with — a PASS whose run STARTED before the
    *  base branch's current head commit existed is a verdict about an older
@@ -222,15 +191,15 @@ export interface BoardFacts {
  * approval (including the case where the author is the only owner, and
  * self-approval is impossible), too few approvals, or changes requested.
  *
- * `REQUEST_REVIEW` (#1760): the PR is in the born-dead state — `fleet/review`
- * is ABSENT or red with `NO-VERDICT:unreviewed`/`NO-VERDICT:not-requested`
- * AND `requested_reviewers` is empty. No review has ever been requested, a
- * push never starts one, and re-running the job only republishes the same
- * no-verdict — so the one remedy is requesting a review. NOT capped the way
- * `LABEL_FOR_REVIEW` is: every dead PR is named, because the whole point is
- * that these used to sit unnoticed (seven of them on 2026-10-09, four for
- * over 24 hours, one of which then merged with no changes once a review was
- * requested by hand).
+ * `REQUEST_REVIEW` (#1760, #3868): every required check is green, the
+ * review the ruleset needs has not been given, and `requested_reviewers` is
+ * empty. A review runs only when one is requested and a push never requests
+ * one, so the one remedy is requesting a review. Every such PR is named,
+ * because the whole point is that these used to sit unnoticed (seven of them
+ * on 2026-10-09).
+ *
+ * `NEEDS_FIX` covers a red required check and a CHANGES_REQUESTED review
+ * alike: fix, push, and (for a review) re-request it.
  *
  * `CANNOT_DECIDE`: the facts the decision needs (the ruleset, or CODEOWNERS
  * when the ruleset requires code-owner review) could not be read. Never
@@ -251,8 +220,8 @@ export interface BoardFacts {
  * them would report a diff from days ago as ready.
  */
 export type BoardAction =
-  | 'MERGE' | 'APPROVE_THEN_MERGE' | 'LABEL_FOR_REVIEW' | 'RERUN_REVIEW' | 'REQUEST_REVIEW' | 'REBASE'
-  | 'NEEDS_FIX' | 'REVIEW_BLOCKED' | 'WAITING' | 'STALE_LABEL' | 'OPERATOR' | 'CANNOT_DECIDE'
+  | 'MERGE' | 'REQUEST_REVIEW' | 'REBASE'
+  | 'NEEDS_FIX' | 'REVIEW_BLOCKED' | 'WAITING' | 'OPERATOR' | 'CANNOT_DECIDE'
 
 export interface BoardRow {
   number: number
@@ -430,68 +399,8 @@ function requiredContextState(onHead: PrCheckContext[], name: string): CheckStat
   return 'PASS'
 }
 
-/**
- * Which `fleet-review.yml` step failed decides whether an auto-retry could
- * possibly help. Two steps mean "do not retry", for different reasons:
- *
- *  - **"Review"** — the model's OWN verdict. A retry of a real FAIL is not
- *    what "an engine that could not run" needs, and treating it as
- *    infrastructure would let a genuine finding get silently re-rolled
- *    instead of surfaced to a human.
- *  - **"Decide whether to run the review engine"** — the gate step, which
- *    fails on exactly three DECIDED outcomes (`runReviewGate`, cli.ts): a
- *    cached substantive FAIL for this diff, a review nobody requested of
- *    `llamenos-auto`, and a review set that could not be resolved. Not one
- *    of them changes on a retry: the diff is the same, the reviewer request
- *    is the same, the labels are the same. Classifying these as
- *    infrastructure produced exactly the churn #1158 exists to stop —
- *    `RERUN_REVIEW` firing again and again on a PR whose state nothing was
- *    going to change.
- *
- * Every other step failing — checkout, dependency install, either
- * "base provides..." bootstrap guard, the engine smoke test — is this
- * fleet's OWN infrastructure breaking before the model ever ran, and is
- * exactly what `RERUN_REVIEW` exists to recover from automatically. A step
- * list with none of the named steps present at all (the job failed before
- * reaching them) falls into that branch for the same reason.
- */
-export interface WorkflowStep { name: string; conclusion: string | null }
-
-/**
- * The `fleet/review` outcomes that say "the gate holds no verdict for THIS
- * head" — an absence to be filled by a review request, never a finding about
- * the code (#2816). Each is written by the gate's decision step, which is why
- * `classifyReviewFailure` calls the failure `substantive`; the distinction the
- * board needs is the token, not the step.
- */
-const ABSENT_VERDICT_TOKENS: readonly string[] = [
-  'NO-VERDICT:unreviewed', 'NO-VERDICT:not-requested', 'NO-VERDICT:tree-changed', 'NO-VERDICT:carry-unreadable',
-]
-
-/** Steps whose failure is a DECISION, never a flake — see above. */
-const DECIDED_REVIEW_STEPS: readonly string[] = ['Review', 'Decide whether to run the review engine']
-
-export function classifyReviewFailure(steps: WorkflowStep[]): ReviewFailureKind {
-  const decided = steps.some((s) => DECIDED_REVIEW_STEPS.includes(s.name) && s.conclusion === 'failure')
-  return decided ? 'substantive' : 'infrastructure'
-}
-
-/**
- * `classifyPr`'s own action space is one wider than the public `BoardAction`:
- * `LABEL_FOR_REVIEW_CANDIDATE` marks a PR that passed every cheap check and
- * is ready for its non-author review. The action's NAME is historical: since
- * #1158 a review is started by REQUESTING one from `llamenos-auto`, not by
- * applying a label — renaming it is the auto-merge monitor's own change
- * (that is what consumes this action), deliberately left out of #1158.
- * has no `fleet/review` verdict on its head and no `review` label yet — a
- * CANDIDATE for `LABEL_FOR_REVIEW`, not yet the verdict. `buildBoard` caps
- * how many candidates actually become `LABEL_FOR_REVIEW` to one per
- * invocation (see its own comment), demoting every other candidate to
- * `WAITING`. This internal action never reaches a `BoardRow` — `buildBoard`
- * resolves every one of them before rows are built.
- */
 export interface PrClassification {
-  action: BoardAction | 'LABEL_FOR_REVIEW_CANDIDATE'
+  action: BoardAction
   reason: string
   failingContexts: string[]
 }
@@ -503,9 +412,9 @@ export interface PrClassification {
  * (GitHub never lets a PR author approve their own PR).
  *
  * `needsApprovalOnly` is `true` when every blocker is a missing approval
- * that some OTHER person could give — the distinction between
- * `APPROVE_THEN_MERGE` (a bot PR the operator can approve) and a PR that is
- * stuck regardless (changes requested).
+ * that some OTHER person could give — the distinction between a PR a
+ * requested review can clear and one that is stuck regardless (changes
+ * requested, or the author is the only owner).
  *
  * Code-owner review is checked per changed path against the base branch's
  * CODEOWNERS: each owned path needs an approval from one of its owners. A
@@ -535,6 +444,8 @@ export function reviewBlockers(
   if (rules.requireCodeOwnerReview && codeOwners !== undefined) {
     if (pr.changedFiles > pr.files.length) {
       blockers.push(`only ${pr.files.length} of ${pr.changedFiles} changed files were read — cannot prove no code-owned path is touched`)
+      // Nothing a review does makes the unread paths readable here.
+      needsApprovalOnly = false
     }
     const unapproved = pr.files.filter((path) => {
       const owners = codeOwnersOf(codeOwners, path)
@@ -543,11 +454,14 @@ export function reviewBlockers(
     if (unapproved.length > 0) {
       const shown = unapproved.slice(0, 3).join(', ') + (unapproved.length > 3 ? ` (+${unapproved.length - 3} more)` : '')
       blockers.push(`code-owner review required (require_code_owner_review) for ${shown}`)
-      const onlyOwnerIsAuthor = unapproved.some((path) => {
+      // A path whose only owner is the author can never be approved; a path
+      // owned only by teams cannot be shown approved from here, since a team
+      // is never resolved to its members.
+      const unclearable = unapproved.some((path) => {
         const owners = codeOwnersOf(codeOwners, path)
-        return owners.every((o) => o === pr.authorLogin)
+        return owners.every((o) => o === pr.authorLogin) || owners.every((o) => o.includes('/'))
       })
-      if (onlyOwnerIsAuthor) needsApprovalOnly = false
+      if (unclearable) needsApprovalOnly = false
     }
   }
 
@@ -621,13 +535,8 @@ export function classifyPr(pr: PrFact, gate: BranchGate): PrClassification {
     codeOwners = gate.codeOwners.rules
   }
 
-  // Every required context except `fleet/review`, which gets its own richer
-  // tree below. `fleet/review` is required by the fleet's own policy even if
-  // the ruleset stopped requiring it — the board only ever gets stricter
-  // than the ruleset, never looser.
   const onHead = checksOnHead(pr)
   const cheap = rules.requiredContexts
-    .filter((name) => name !== REVIEW_JOB)
     .map((name) => ({ name, state: requiredContextState(onHead, name) }))
   const cheapFailing = cheap.filter((c) => c.state === 'FAIL')
   const cheapPendingOrMissing = cheap.filter((c) => c.state === undefined || c.state === 'PENDING')
@@ -668,177 +577,62 @@ export function classifyPr(pr: PrFact, gate: BranchGate): PrClassification {
     }
   }
 
-  // Every cheap context is pass-or-skip on the current head. `fleet/review`
-  // gets its own tree from here — ABSENT / PENDING / PASS / FAIL, FAIL split
-  // into infrastructure vs substantive. There is no separate
-  // `fleet/review/<agent>` tree to read any more (#1158): every reviewer a
-  // PR needs runs inside the one `fleet/review` job and lands in the one
-  // verdict below, so a profile's FAIL is already this check's FAIL.
-  const review = onHead.find((c) => c.name === REVIEW_JOB)
-
-  if (review === undefined) {
-    // #1760: no verdict AND nobody to fire one — the born-dead state. Named
-    // BEFORE the stale-label branch: a `-reviewer` label with an empty
-    // `requested_reviewers` list was never asked for either, and the remedy
-    // is the same request. This is what LABEL_FOR_REVIEW's reason used to
-    // wave at as "no review requested yet" — except a dead PR reads as a
-    // routine one there, and the one-per-invocation cap hid six of every
-    // seven dead PRs behind the oldest.
-    if (pr.reviewRequests.length === 0) {
+  // Every required context is pass-or-skip on the current head. What is left
+  // is review (#3868): GitHub's own — each writer's latest opinionated review
+  // against the ruleset and CODEOWNERS — started only by requesting one.
+  const { blockers, needsApprovalOnly } = reviewBlockers(pr, rules, codeOwners)
+  if (blockers.length > 0) {
+    const changesRequested = pr.reviews.some((r) => r.state === 'CHANGES_REQUESTED')
+    if (changesRequested) {
       return {
-        action: 'REQUEST_REVIEW',
-        reason: 'no review has ever been requested and fleet/review has never run — a push never starts ' +
-          'one, so this PR stays BLOCKED until a review is requested (#1760)',
+        action: 'NEEDS_FIX',
+        reason: `every required check is green, but ${blockers.join('; ')} — fix the findings, push, and re-request the review`,
         failingContexts: [],
       }
     }
-    // A PR whose reviewer labels are still on it has an outstanding review:
-    // the job clears each label only once that review has PASSED (#1158), so
-    // a surviving `-reviewer` label with no verdict on this head means the
-    // review has not run here.
-    const outstanding = pr.labels.filter(isReviewerLabel)
-    if (outstanding.length > 0) {
-      return {
-        action: 'STALE_LABEL',
-        reason: `asks for ${outstanding.join(', ')} but has no ${REVIEW_JOB} verdict on the current head — ` +
-          're-request a review to run it',
-        failingContexts: [],
-      }
-    }
-    return { action: 'LABEL_FOR_REVIEW_CANDIDATE', reason: 'cheap checks pass; no review requested yet', failingContexts: [] }
-  }
-
-  if (review.state === 'PENDING') {
-    return { action: 'WAITING', reason: 'fleet/review is in flight on the current head', failingContexts: [] }
-  }
-
-  if (review.state === 'PASS') {
-    const { blockers, needsApprovalOnly } = reviewBlockers(pr, rules, codeOwners)
-    if (blockers.length > 0) {
-      if (isBotAuthor(pr.authorLogin) && needsApprovalOnly) {
-        return {
-          action: 'APPROVE_THEN_MERGE',
-          reason: `every required check is green; bot-authored PR needs an approval before GitHub will merge: ${blockers.join('; ')}`,
-          failingContexts: [],
-        }
-      }
+    if (!needsApprovalOnly) {
       return {
         action: 'REVIEW_BLOCKED',
-        reason: `every required check is green, but the ${pr.baseRefName} ruleset's review requirements are not met: ${blockers.join('; ')}`,
+        reason: `every required check is green, but the ${pr.baseRefName} ruleset's review requirements cannot be met by another review: ${blockers.join('; ')}`,
         failingContexts: [],
       }
     }
-    // Everything the board derives from the ruleset is satisfied. GitHub's
-    // own mergeStateStatus is still the last word — it is what `gh pr merge`
-    // obeys, and it sees requirements the board does not model. (DIRTY is
-    // not handled here: it is the REBASE branch at the top of classifyPr,
-    // because a conflicted PR's checks — including the green ones this far
-    // down implies — are stale by construction, #1842.)
-    if (pr.mergeStateStatus === 'UNKNOWN') {
-      return { action: 'WAITING', reason: 'GitHub has not computed mergeability yet (mergeStateStatus=UNKNOWN)', failingContexts: [] }
-    }
-    if (!MERGEABLE_STATES.has(pr.mergeStateStatus)) {
+    if (pr.reviewRequests.length > 0) {
       return {
-        action: 'OPERATOR',
-        reason: `every ruleset requirement the board models is met, yet GitHub reports mergeStateStatus=${pr.mergeStateStatus} — a requirement the board does not model; investigate before merging`,
-        failingContexts: [],
-      }
-    }
-    return { action: 'MERGE', reason: 'every ruleset-required context is pass-or-skip on the current head and its review requirements are met', failingContexts: [] }
-  }
-
-  // review.state === 'FAIL'
-  //
-  // #1760's dead state on a red check: the gate already TOLD us nothing has
-  // ever reviewed this PR (`NO-VERDICT:unreviewed`) or that the event that
-  // fired it was not a review request (`NO-VERDICT:not-requested`), and
-  // nobody is currently asked. Re-running the job reaches the same gate over
-  // the same event and republishes the same no-verdict, so the
-  // RERUN_REVIEW/NEEDS_FIX tree below is a dead end for exactly these two
-  // tokens — the one remedy is the request. A NON-empty `requested_reviewers`
-  // means somebody HAS asked (the request may simply be younger than this
-  // run), so only the empty list routes here.
-  //
-  // When the outcome could not be READ and nobody is asked, the board cannot
-  // tell this dead end from a rerun-able infra failure, so it says so rather
-  // than guessing the rerun tree (#2473 — an unreadable outcome folded into
-  // "no token" is how this branch went dead unnoticed). With a reviewer
-  // pending the token cannot route anywhere new, so the tree below stands.
-  if (review.reviewOutcome?.read === false && pr.reviewRequests.length === 0) {
-    return cannotDecide(
-      `fleet/review is red and no review has been requested, but its outcome annotation is unreadable ` +
-      `(${review.reviewOutcome.detail}) — cannot tell a request-a-review dead end from a rerun`,
-    )
-  }
-  const reviewToken = review.reviewOutcome?.read === true ? reviewOutcomeToken(review.reviewOutcome.message) : undefined
-  if (reviewToken !== undefined && ABSENT_VERDICT_TOKENS.includes(reviewToken) && pr.reviewRequests.length === 0) {
-    return {
-      action: 'REQUEST_REVIEW',
-      reason: `fleet/review is ${reviewToken} and no review has ever been requested (requested_reviewers ` +
-        'is empty) — re-running the job only republishes the same no-verdict; request a review to start ' +
-        'one (#1760)',
-      failingContexts: [REVIEW_JOB],
-    }
-  }
-
-  // #2816: the carrier holds NO VERDICT for this head, and a reviewer IS asked.
-  // The step that wrote the token is the gate's DECISION step, which
-  // `classifyReviewFailure` files under `substantive` — and "the code needs
-  // fixing" is exactly what an absent verdict is not. Since #2813 a request is
-  // evaluated on its OWN check (`REVIEW_RE_EVALUATE_CHECK`) while the carrier
-  // keeps its earlier conclusion, so when a host problem fails that
-  // evaluation the carrier still reads `unreviewed` and the PR used to be
-  // reported as a rejected diff. Derived from what is on the head, never
-  // guessed: the evaluation's own state says which of the four this is.
-  if (reviewToken !== undefined && ABSENT_VERDICT_TOKENS.includes(reviewToken)) {
-    const reEvaluation = onHead.find((c) => c.name === REVIEW_RE_EVALUATE_CHECK)
-    const absent = `fleet/review is ${reviewToken}: the gate holds no verdict for this head, which is not a finding about the code`
-    if (reEvaluation?.state === 'PENDING') {
-      return { action: 'WAITING', reason: `${absent}; the request is being evaluated (${REVIEW_RE_EVALUATE_CHECK} is in flight)`, failingContexts: [] }
-    }
-    if (reEvaluation?.state === 'PASS') {
-      return {
-        action: 'RERUN_REVIEW',
-        reason: `${absent}; ${REVIEW_RE_EVALUATE_CHECK} succeeded, so the carrier was not refreshed — re-run the head's ` +
-          'fleet/review carrier so it reads the verdict the re-evaluation recorded',
+        action: 'WAITING',
+        reason: `review requested from ${pr.reviewRequests.join(', ')}; still owed: ${blockers.join('; ')}`,
         failingContexts: [],
       }
     }
     return {
       action: 'REQUEST_REVIEW',
-      reason: reEvaluation === undefined
-        ? `${absent}; a reviewer is requested but nothing re-evaluated this head (a request that fired before the head moved is not re-sent on a push) — cycle the request (remove, then re-add the reviewer)`
-        : `${absent}; ${REVIEW_RE_EVALUATE_CHECK} failed, so the gate could not ask — an infrastructure failure, not a rejection — cycle the request (remove, then re-add the reviewer) once the host is healthy`,
-      failingContexts: [REVIEW_JOB],
-    }
-  }
-
-  if (review.reviewFailureKind === 'substantive') {
-    return {
-      action: 'NEEDS_FIX',
-      reason: 'fleet/review found a real problem on the current head — never auto-retried',
-      failingContexts: [REVIEW_JOB],
-    }
-  }
-  if ((review.runAttempt ?? 1) <= 1) {
-    return {
-      action: 'RERUN_REVIEW',
-      reason: 'fleet/review failed for an infrastructure reason (not the "Review" step itself) and has not been retried yet',
+      reason: `every required check is green and no review is requested, so nothing will review it — request one (${blockers.join('; ')})`,
       failingContexts: [],
     }
   }
-  return {
-    action: 'NEEDS_FIX',
-    reason: 'fleet/review failed for an infrastructure reason and was already retried once — needs a human, not another auto-retry',
-    failingContexts: [REVIEW_JOB],
+  // Everything the board derives from the ruleset is satisfied. GitHub's
+  // own mergeStateStatus is still the last word — it is what `gh pr merge`
+  // obeys, and it sees requirements the board does not model. (DIRTY is
+  // not handled here: it is the REBASE branch at the top of classifyPr,
+  // because a conflicted PR's checks are stale by construction, #1842.)
+  if (pr.mergeStateStatus === 'UNKNOWN') {
+    return { action: 'WAITING', reason: 'GitHub has not computed mergeability yet (mergeStateStatus=UNKNOWN)', failingContexts: [] }
   }
+  if (!MERGEABLE_STATES.has(pr.mergeStateStatus)) {
+    return {
+      action: 'OPERATOR',
+      reason: `every ruleset requirement the board models is met, yet GitHub reports mergeStateStatus=${pr.mergeStateStatus} — a requirement the board does not model; investigate before merging`,
+      failingContexts: [],
+    }
+  }
+  return { action: 'MERGE', reason: 'every ruleset-required context is pass-or-skip on the current head and its review requirements are met', failingContexts: [] }
 }
 
 /** Most-actionable first — see `renderBoard`'s own comment for why this
  *  ordering, not alphabetical or PR-number order, is the default grouping. */
 const ACTION_ORDER: readonly BoardAction[] = [
-  'CANNOT_DECIDE', 'MERGE', 'APPROVE_THEN_MERGE', 'RERUN_REVIEW', 'REQUEST_REVIEW', 'REBASE', 'NEEDS_FIX',
-  'REVIEW_BLOCKED', 'LABEL_FOR_REVIEW', 'STALE_LABEL', 'WAITING', 'OPERATOR',
+  'CANNOT_DECIDE', 'MERGE', 'REQUEST_REVIEW', 'REBASE', 'NEEDS_FIX',
+  'REVIEW_BLOCKED', 'WAITING', 'OPERATOR',
 ]
 
 /**
@@ -881,11 +675,7 @@ export function staleGreenNote(pr: PrFact, rules: BranchRuleset, baseHeadDate: s
 /**
  * Pure: every fact `buildBoard` needs is already in `facts` — no `gh` call,
  * no filesystem read, no label read. `classifyPr` decides every PR
- * independently; this function's only extra job is the cross-PR
- * `LABEL_FOR_REVIEW` cap (batching review requests correlates with engine
- * smoke failures — see the brief — so at most one PR per invocation ever
- * carries it, chosen as the OLDEST eligible by PR number, never by
- * `createdAt` or list order).
+ * independently, and this only ages the evidence and orders the rows.
  */
 export function buildBoard(facts: BoardFacts): BoardView {
   const classified = facts.prs.map((pr) => {
@@ -894,11 +684,6 @@ export function buildBoard(facts: BoardFacts): BoardView {
     return { pr, gate, result: classifyPr(pr, gate) }
   })
 
-  const candidates = classified
-    .filter((c) => c.result.action === 'LABEL_FOR_REVIEW_CANDIDATE')
-    .sort((a, b) => a.pr.number - b.pr.number)
-  const chosenNumber = candidates[0]?.pr.number
-
   const rows: BoardRow[] = classified.map(({ pr, gate, result }) => {
     // #1842: age the evidence on every row, whatever its action — the note
     // is what keeps a green earned against a days-older base from reading
@@ -906,19 +691,6 @@ export function buildBoard(facts: BoardFacts): BoardView {
     // per staleGreenNote's own report-never-block comment.
     const stale = gate.ruleset.ok ? staleGreenNote(pr, gate.ruleset.rules, facts.baseHeads[pr.baseRefName]) : undefined
     const agedReason = stale === undefined ? result.reason : `${result.reason} — ${stale}`
-    if (result.action === 'LABEL_FOR_REVIEW_CANDIDATE') {
-      const chosen = pr.number === chosenNumber
-      return {
-        number: pr.number,
-        author: pr.authorLogin,
-        headRefOid: pr.headRefOid,
-        failingContexts: [],
-        action: chosen ? 'LABEL_FOR_REVIEW' : 'WAITING',
-        reason: chosen
-          ? agedReason
-          : `${agedReason} — deferred: only one PR gets a review requested per invocation (#${chosenNumber} is older)`,
-      }
-    }
     return {
       number: pr.number,
       author: pr.authorLogin,
@@ -1128,20 +900,6 @@ const BOARD_PAGE_ATTEMPTS = 3
 export interface BoardFetchDeps {
   /** `gh api graphql` for one page of the query above. */
   queryOpenPrs(after?: string): Promise<GqlResponse | string | undefined>
-  /** `gh api repos/{REPO}/actions/runs/{runId}/jobs` — only ever called for
-   *  a `fleet/review` CheckRun whose conclusion is FAILURE, to classify why.
-   *  `undefined` on any failure, which `fetchBoardFacts` treats as
-   *  infrastructure (fail toward "worth a retry", never toward silently
-   *  blessing a substantive failure as something else — see the module
-   *  comment on `classifyReviewFailure`). */
-  fetchRunJobs(runId: number): Promise<{ steps: WorkflowStep[]; runAttempt: number } | undefined>
-  /** `CHECK_RUN_ANNOTATIONS_QUERY` for one CheckRun node id, every page —
-   *  only ever called for a `fleet/review` CheckRun whose conclusion is FAILURE,
-   *  to read the outcome token `fleet-review.yml` publishes there (#2473;
-   *  the check run's `title` is never written). THROWS on failure, with the
-   *  `gh` detail as the message, so a failed read can never be mistaken for
-   *  a run that named no outcome. */
-  fetchCheckRunAnnotations(checkRunNodeId: string): Promise<CheckRunAnnotation[]>
   checkFleetHalt(): Promise<{ halted: boolean; reason?: string }>
   /** `gh api repos/{REPO}/rules/branches/{branch}` — the raw rule list,
    *  every page. THROWS on failure (with the `gh` detail as the message) so
@@ -1191,73 +949,16 @@ export async function resolveMergeable(
   return value
 }
 
-function toCheckState(node: GqlContextNode): { name: string; kind: 'CheckRun' | 'StatusContext'; state: CheckState; checkRunNodeId?: string; workflowRunId?: number; startedAt?: string } {
+function toCheckState(node: GqlContextNode): { name: string; kind: 'CheckRun' | 'StatusContext'; state: CheckState; startedAt?: string } {
   if (node.__typename === 'CheckRun') {
     return {
       name: node.name,
       kind: 'CheckRun',
       state: normalizeCheckRunState(node.status, node.conclusion),
-      checkRunNodeId: node.id ?? undefined,
-      workflowRunId: node.checkSuite?.workflowRun?.databaseId ?? undefined,
       startedAt: node.startedAt ?? undefined,
     }
   }
   return { name: node.context, kind: 'StatusContext', state: normalizeStatusContextState(node.state) }
-}
-
-/** A FAILed `fleet/review` check run's recorded outcome, through ci.ts's
- *  one reader. A missing id or a failed read is `read: false` with the
- *  detail — never an empty annotation list, which would read as "no token". */
-async function readReviewOutcome(
-  deps: Pick<BoardFetchDeps, 'fetchCheckRunAnnotations'>,
-  checkRunNodeId: string | undefined,
-): Promise<ReviewOutcomeRead> {
-  if (checkRunNodeId === undefined) return { read: false, detail: 'the GraphQL CheckRun carried no node id' }
-  try {
-    // `fetchCheckRunAnnotations` follows every cursor, so the list is whole.
-    return reviewOutcomeFromAnnotations(await deps.fetchCheckRunAnnotations(checkRunNodeId), { complete: true })
-  } catch (error) {
-    return { read: false, detail: `check run ${checkRunNodeId}'s annotations: ${error instanceof Error ? error.message : String(error)}` }
-  }
-}
-
-/** Reads ONE CheckRun's annotations by node id, a page at a time. GraphQL,
- *  not the REST annotations path: that path shares its prefix with the
- *  endpoint that CREATES a check run, and the forgery rail
- *  (`checkRunsViolations`, forgery-rails.ts) confines that endpoint's name to
- *  one pinned read. */
-export const CHECK_RUN_ANNOTATIONS_QUERY = `
-query($id: ID!, $after: String) {
-  node(id: $id) {
-    ... on CheckRun {
-      annotations(first: 100, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { title message }
-      }
-    }
-  }
-}
-`.trim()
-
-interface CheckRunAnnotationsResponse {
-  data?: { node?: { annotations?: {
-    pageInfo: { hasNextPage: boolean; endCursor: string | null }
-    nodes: CheckRunAnnotation[]
-  } } | null } | null
-  errors?: unknown
-}
-
-/** Pure. One page of a `CHECK_RUN_ANNOTATIONS_QUERY` response. THROWS on
- *  GraphQL errors, a missing node, or a node with no annotations connection
- *  — an unreadable answer is never an empty annotation list. */
-export function checkRunAnnotationsPageFrom(raw: unknown): { annotations: CheckRunAnnotation[]; nextCursor: string | undefined } {
-  const body = raw as CheckRunAnnotationsResponse
-  if (Array.isArray(body.errors) && body.errors.length > 0) throw new Error(`GraphQL errors: ${JSON.stringify(body.errors).slice(0, 300)}`)
-  const connection = body.data?.node?.annotations
-  if (connection === undefined) throw new Error('the response carried no CheckRun annotations connection')
-  const { hasNextPage, endCursor } = connection.pageInfo
-  if (hasNextPage && (endCursor === null || endCursor.length === 0)) throw new Error('annotations page claims a next page but gave no cursor')
-  return { annotations: connection.nodes, nextCursor: hasNextPage ? endCursor ?? undefined : undefined }
 }
 
 /**
@@ -1367,35 +1068,10 @@ export async function fetchBoardFactsWith(deps: BoardFetchDeps): Promise<BoardFa
     // merge commit yet — resolve it before anyone classifies off it (#1842).
     const mergeable = await resolveMergeable(deps, node.number, node.mergeable)
 
-    const checks = await Promise.all(contextNodes.map(async (n): Promise<PrCheckContext> => {
+    const checks = contextNodes.map((n): PrCheckContext => {
       const base = toCheckState(n)
-      const check: PrCheckContext = { name: base.name, kind: base.kind, sha, state: base.state, startedAt: base.startedAt }
-
-      // Only a FAILed fleet/review CheckRun's outcome is ever consulted
-      // (`classifyPr`'s REQUEST_REVIEW branch) — read it from the annotation,
-      // the one place `fleet/review` records it (#2473).
-      if (base.kind === 'CheckRun' && base.name === REVIEW_JOB && base.state === 'FAIL') {
-        check.reviewOutcome = await readReviewOutcome(deps, base.checkRunNodeId)
-      }
-
-      // Only a FAILed fleet/review CheckRun ever needs the infra-vs-
-      // substantive split — every other context is inert past this point.
-      if (base.kind === 'CheckRun' && base.name === REVIEW_JOB && base.state === 'FAIL' && base.workflowRunId !== undefined) {
-        const jobInfo = await deps.fetchRunJobs(base.workflowRunId)
-        if (jobInfo === undefined) {
-          // Fail-safe toward "worth a retry": an unreadable run is treated
-          // the same as an infra failure, never as a substantive one — the
-          // same fail-safe direction `review-cache.ts`'s lookup already
-          // uses for the identical reason (a read failure must never look
-          // like a stronger verdict than it is).
-          check.reviewFailureKind = 'infrastructure'
-        } else {
-          check.reviewFailureKind = classifyReviewFailure(jobInfo.steps)
-          check.runAttempt = jobInfo.runAttempt
-        }
-      }
-      return check
-    }))
+      return { name: base.name, kind: base.kind, sha, state: base.state, startedAt: base.startedAt }
+    })
 
     return {
       number: node.number,
@@ -1440,9 +1116,6 @@ export async function fetchBoardFactsWith(deps: BoardFetchDeps): Promise<BoardFa
   return { fleet, prs, gates, baseHeads }
 }
 
-interface ActionsRunJob { name: string; run_attempt: number; steps: { name: string; conclusion: string | null }[] }
-interface ActionsJobsResponse { jobs: ActionsRunJob[] }
-
 function defaultBoardFetchDeps(): BoardFetchDeps {
   return {
     queryOpenPrs: async (after) => {
@@ -1469,33 +1142,6 @@ function defaultBoardFetchDeps(): BoardFetchDeps {
       }
       pullRequestsFromResponse(response)
       return response
-    },
-    fetchRunJobs: async (runId) => {
-      const data = await ghJson<ActionsJobsResponse>(['api', `repos/${REPO}/actions/runs/${runId}/jobs`])
-      const job = data?.jobs[0]
-      if (job === undefined) return undefined
-      return { steps: job.steps.map((s) => ({ name: s.name, conclusion: s.conclusion })), runAttempt: job.run_attempt }
-    },
-    fetchCheckRunAnnotations: async (checkRunNodeId) => {
-      const all: CheckRunAnnotation[] = []
-      const seen = new Set<string>()
-      let after: string | undefined
-      for (;;) {
-        const args = ['api', 'graphql', '-f', `query=${CHECK_RUN_ANNOTATIONS_QUERY}`, '-f', `id=${checkRunNodeId}`]
-        if (after !== undefined) args.push('-f', `after=${after}`)
-        let raw: string
-        try {
-          raw = await gh(args)
-        } catch (error) {
-          throw new Error(describeGhFailure(error), { cause: error })
-        }
-        const page = checkRunAnnotationsPageFrom(JSON.parse(raw) as unknown)
-        all.push(...page.annotations)
-        if (page.nextCursor === undefined) return all
-        if (seen.has(page.nextCursor)) throw new Error(`annotations pagination repeated cursor ${page.nextCursor}`)
-        seen.add(page.nextCursor)
-        after = page.nextCursor
-      }
     },
     checkFleetHalt: checkHalt,
     fetchBranchRules: async (branch) => {

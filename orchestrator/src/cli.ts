@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -31,21 +31,16 @@ import {
   type PrClaim,
 } from './review.js'
 import { resolveReviewerLabel, buildProfileReviewPrompt, profileEngineInputs, AGENT_REGISTRY_DIR } from './specialist.js'
-import { artifactReviewCache, diffHash, lastEarnedVerdict, liveLastVerdictDeps } from './review-cache.js'
-import { buildReviewPayload, type ReviewPayload } from './review-findings.js'
-import { readAppRecordedVerdict, REVIEW_RECORDER_APP_SLUG } from './review-app-verdict.js'
-import { runReviewAndMerge, defaultReviewAndMergeDeps, describeOutcome, verdictRecorderPorts } from './review-and-merge.js'
-import { IN_VERIFICATION_ENV } from './review-and-merge-guards.js'
+import { type ReviewPayload } from './review-findings.js'
+import { IN_VERIFICATION_ENV } from './verification-guards.js'
 import {
-  runVerifyCi, runReviewCi, decideReviewGate, decideReviewSet,
-  reviewRequestEventFromEnv, reviewRequestFor, reviewTriggerLogins, isRepublishOnlyEvent,
-  reviewNotRequestedAdvice, reviewRerequestAdvice, reviewGateFailsClosed,
-  ciContextFromEnv, ciDiff, ciChangedFiles, ciHeadTree,
-  REVIEW_JOB, REVIEW_KEY_ENV, REVIEW_REQUEST_LOGIN, VERIFY_JOB, QUEUE_CLEARED_LABEL,
+  runVerifyCi, runReviewCi, decideReviewSet,
+  reviewRequestEventFromEnv, reviewRequestFor,
+  ciContextFromEnv, ciDiff,
+  REVIEW_LOG, REVIEW_KEY_ENV, VERIFY_JOB, QUEUE_CLEARED_LABEL,
   itemIdFromBranch, fleetBranchFor, legacyFleetBranchFor,
-  type CiContext, type CiVerdict, type ReviewReportEntry,
+  type CiContext, type CiVerdict, type ReviewCiDeps,
 } from './ci.js'
-import { KNOPE_RELEASE_BRANCH } from './roles/release.js'
 import {
   settle as settleWorktree,
   destroyWorktree,
@@ -69,17 +64,14 @@ import { renderDigest, resumeCommand, waitingOnHuman, type DigestInput, type Lan
 import { salvageLine, summarizeSalvage } from './salvage-report.js'
 import { sweepLeftovers } from './leftovers.js'
 import { deriveItemStatus, renderItemStatus, type PrFacts, type PrState } from './status.js'
-import { runBoard, fetchBoardFacts } from './board.js'
+import { runBoard } from './board.js'
 import { runMissingChecks } from './missing-checks.js'
 import { runPrWhy } from './pr-why.js'
 import { defaultQueueSweepDeps, renderSweepInline, runQueueSweep, sweepQueueRuns } from './queue-sweep.js'
-import { unstickStalledReviews, defaultUnstickDeps, tickMayCommentAsReviewer } from './review-unstick.js'
 import { runQueueFeedWith, renderQueueFeed, defaultQueueFeedDeps } from './queue-feed.js'
-import { runRecordedSweep, renderRecordedSweep, readCoverage } from './review-recorded-sweep.js'
-import { defaultRecordedSweepDeps } from './review-recorded-deps.js'
 import { notify } from './notify.js'
 import { FLEET_DIR, LOG_FILE, HALT_REASON_FILE, DISPATCH_SCRIPT, FLEET_ENV_FILE } from './paths.js'
-import { REPO, gh, ghJson, readPrCommits } from './gh.js'
+import { REPO, gh, ghJson } from './gh.js'
 import { GitHubSink } from './sink.js'
 import {
   ensureDigestIssue, postDigestComment, digestRunId,
@@ -1153,19 +1145,6 @@ async function runTick(): Promise<number> {
     log(`queue-sweep failed: ${errMsg(e)}`)
   }
 
-  // #3113: a fleet PR whose review request was consumed without a verdict has
-  // no event left that could start the engine again, so it waits for a human
-  // forever. Re-request it (comment-review recovery included) and confirm a run
-  // started — the comment-review recovery (a COMMENT as the codeowner) only
-  // when the operator has opted the tick into it. Like the sweep above: before the pass, even when halted — it asks
-  // GitHub for a review the fleet already owes and starts no worker — and
-  // best-effort, so a failure here is logged and never costs the dispatch.
-  try {
-    await unstickStalledReviews(defaultUnstickDeps(log, fetchBoardFacts, { commentReview: tickMayCommentAsReviewer() }))
-  } catch (e) {
-    log(`review-unstick failed: ${errMsg(e)}`)
-  }
-
   const lanes = await loadLanes(REPO_ROOT, LANE_MODES_FILE, rejectLogger)
 
   const deps: TickDeps = {
@@ -1909,389 +1888,114 @@ async function runCiGate(job: string, run: (ctx: CiContext) => Promise<CiVerdict
   }
   const verdict = await run(ctx)
   process.stdout.write(`${job}: ${verdict.ok ? 'PASS' : 'FAIL'} — ${verdict.summary}\n`)
-  // #3861: fleet reviews always exit 0. The review job's check is no longer
-  // a required gate; the gate is the REQUEST_CHANGES review the publish job
-  // posts, and an infrastructure failure comments and re-runs rather than
-  // going red. `fleet/verify` keeps the exit-code contract — it is still a
-  // required check.
-  if (job === REVIEW_JOB) return 0
   return verdict.ok ? 0 : 1
 }
 
 /**
- * The remedy lines for a head with no verdict of its own (#3058). One place,
- * so `unreviewed`, `tree-changed` and `carried` cannot drift apart again: all
- * three used to print "request a review" with no check that the request could
- * emit an event, and none said where the review it starts shows up.
+ * `review-ci` — fleet-review.yml's `review` job (#3868). Exit 0 with no
+ * payload when this event is not a review request for the fleet (somebody
+ * else's review: nothing to post). Otherwise runs the review set; exit 0
+ * when it wrote the ONE review payload (PASS or FAIL alike — the verdict is
+ * the review's event, not this exit code), and 1 when no verdict was reached,
+ * so the run is visibly red and nothing is posted. Re-requesting retries.
  */
-function writeRerequestAdvice(
-  ctx: CiContext,
-  event: ReturnType<typeof reviewRequestEventFromEnv>,
-  requestedReviewers: readonly string[] | undefined,
-): void {
-  const [ask] = reviewTriggerLogins(event)
-  for (const line of reviewRerequestAdvice({
-    pr: ctx.pr,
-    branch: ctx.branch,
-    ask,
-    isAuthorStandIn: ask !== REVIEW_REQUEST_LOGIN,
-    alreadyRequested: requestedReviewers,
-  })) process.stderr.write(`${REVIEW_JOB}: ${line}\n`)
-}
-
-/**
- * `review-gate` — the step `fleet-review.yml` runs BEFORE the review
- * engine. Since #3861 the review job ALWAYS concludes success: the gate is
- * the REQUEST_CHANGES review the publish job posts, never the check's
- * colour. This function therefore exits 0 for every named outcome — the
- * `outcome` step output is what the workflow's own `if:` on each later step
- * reads (`run-engine` is the only one that spends a review), and
- * `clear_labels` is what it carries into the label-clearing job. A
- * no-verdict outcome is named by the naming step and answered by the publish
- * job with an infrastructure comment and one re-run — not a red check.
- *
- * The outcome taxonomy (`REVIEW_GATE_STANDING`, ci.ts) is unchanged: it
- * still classifies every outcome, and the naming step still derives the
- * title from it. What changed is what the classification COSTS: a missing
- * verdict no longer fails the job, because the check is no longer a gate.
- * Exit 2 remains for a setup error (no env to judge at all).
- */
-async function runReviewGate(): Promise<number> {
+async function runReviewCommand(): Promise<number> {
   const ctx = ciContextFromEnv(process.env, REPO_ROOT)
   if (ctx === undefined) {
     process.stderr.write(
-      'review-gate: FLEET_CI_BRANCH, FLEET_CI_HEAD_DIR, FLEET_CI_HEAD_SHA and FLEET_CI_BASE_SHA ' +
+      `${REVIEW_LOG}: FLEET_CI_BRANCH, FLEET_CI_HEAD_DIR, FLEET_CI_HEAD_SHA and FLEET_CI_BASE_SHA ` +
       'must all be set — refusing to judge an unknown tree\n',
     )
     return 2
   }
-  // Read the PR ONCE, live — never from the event payload: a label added
-  // after this event fired still counts, and `workflow_dispatch` has no
-  // payload at all. Unreadable is `undefined`, which fails closed inside
-  // `decideReviewSet`.
-  const facts = await readPrFacts(ctx.pr)
-  // The live author is the THIRD argument, never a replacement for the
-  // event's own: `reviewRequestEventFromEnv` prefers the payload where there
-  // is one, so the `review_requested` path is unchanged and only a dispatch
-  // (no payload) leans on this read (#1471).
-  const event = reviewRequestEventFromEnv(process.env, ctx.branch, facts?.author)
-  const request = reviewRequestFor(event)
-  const outcome = await decideReviewGate({
+  const request = reviewRequestFor(reviewRequestEventFromEnv(process.env, ctx.branch))
+  if (!request.requested) {
+    process.stdout.write(`${REVIEW_LOG}: not a review for the fleet — ${request.reason}; nothing to post\n`)
+    return 0
+  }
+  let wrote = false
+  const verdict = await runReviewCi(reviewCiDeps(ctx, async (payload) => {
+    await writeReviewPayload(payload)
+    wrote = true
+  }))
+  process.stdout.write(`${REVIEW_LOG}: ${verdict.result} — ${verdict.summary}\n`)
+  if (wrote) return 0
+  process.stderr.write(`${REVIEW_LOG}: no verdict was reached (${verdict.result}), so no review is posted — re-request the review to retry\n`)
+  return 1
+}
+
+/** The live wiring of `runReviewCi` for `review-ci`. */
+function reviewCiDeps(ctx: CiContext, publishPayload: (payload: ReviewPayload) => Promise<void>): ReviewCiDeps {
+  return {
     ctx,
-    prDiff: () => ciDiff(ctx),
-    changedFiles: () => ciChangedFiles(ctx),
-    cacheFor: (scope) => artifactReviewCache(process.env['FLEET_REVIEW_CACHE_DIR'], ciLog, scope),
-    // The cache KEY (#2014) — the tree a verdict judged, never the diff.
-    headTree: () => ciHeadTree(ctx),
-    // …and the claim half of it (#2336): the title and body the reviewer
-    // judges, from the SAME live read the review set uses below. An
-    // unreadable PR is `undefined`, which means no key and no cache hit.
-    prClaim: async () => facts?.claim,
-    requested: request.requested,
-    // A push may republish a verdict but never start one (#1284). Passed as
-    // its own fact, not inferred from `requested` being false, so the gate
-    // enforces it structurally — see `ReviewGateDeps.republishOnly`.
-    republishOnly: isRepublishOnlyEvent(event),
-    // Asked only on a push whose diff changed — see `ReviewGateDeps.lastVerdict`.
-    lastVerdict: () => lastEarnedVerdict(liveLastVerdictDeps(ctx.pr, ctx.branch, process.env['GITHUB_RUN_ID'], ciLog)),
-    // The PASS `review-and-merge` recorded as a check run by the review App
-    // on this head (#2884) — asked on the same republish-only path, after
-    // the cache, before this gate would fail closed `unreviewed`.
-    appRecordedVerdict: (binding) => readAppRecordedVerdict(ctx.headSha, binding, ciLog),
-    // Same field `reviewRequestFor` consumed above — the gate uses it to
-    // recognise an automated dependency PR by identity, not by branch name.
-    prAuthor: event.prAuthor,
-    // Every commit's author/committer, so that skip also needs the BRANCH to
-    // be all bot — not just the PR's author (`commitsAllBotAuthored`).
-    prCommits: () => readPrCommits(ctx.pr, (detail) => ciLog(
-      `reading the commits of PR #${ctx.pr} failed — the bot-authored skip does not apply, fails closed: ${detail}`)),
-    // The BASE checkout's knope.toml (REPO_ROOT is the trusted base, never
-    // the head export): the list of files knope versions, which is what a
-    // release PR's diff is checked against (release-shape.ts).
-    knopeConfig: async () => readFileSync(join(REPO_ROOT, 'knope.toml'), 'utf8'),
-    reviewSet: (changedFiles) => decideReviewSet({
-      labels: facts?.labels,
-      changedFiles,
-      description: facts?.description ?? '',
-      resolve: (name) => resolveReviewerLabel(name, join(REPO_ROOT, AGENT_REGISTRY_DIR)),
-    }),
+    apiKey: process.env[REVIEW_KEY_ENV],
+    lanes: () => loadGrantableLanes(REPO_ROOT, LANE_MODES_FILE, rejectLogger),
+    verify: verifyMechanical,
+    pathExists: existsSync,
     log: ciLog,
-  })
-  // Every later step in the workflow is gated on `outcome == 'run-engine'`,
-  // so an outcome that never reaches `$GITHUB_OUTPUT` makes all of them
-  // skip and the job conclude GREEN with no review — invariant 5's exact
-  // shape, moved from the job level to the step level. Fail instead.
-  const ghOutput = process.env['GITHUB_OUTPUT']
-  if (ghOutput === undefined) {
-    if (outcome.kind === 'run-engine') {
-      process.stderr.write(
-        `${REVIEW_JOB}: FAILED — GITHUB_OUTPUT is not set, so this gate cannot tell the workflow to run the ` +
-        'review; refusing to let the job conclude green with every reviewing step skipped\n',
-      )
-      return 1
-    }
-  } else {
-    const clear = outcome.kind === 'run-engine' ? outcome.clearLabels.join(',') : ''
-    // The head a carried or superseded verdict was EARNED on, for the
-    // outcome title's summary — this run's own head is not the one the
-    // reviewers read.
-    const earnedOn = outcome.kind === 'carried' || outcome.kind === 'tree-changed' ? outcome.earned.headSha : ''
-    // A cache-hit's verdict travels as its own output: since #3861 the gate
-    // exits 0 on a cached FAIL too, so the naming step cannot read the
-    // verdict from the exit code.
-    const cacheVerdict = outcome.kind === 'cache-hit' ? outcome.verdict.verdict : ''
-    appendFileSync(ghOutput, `outcome=${outcome.kind}\nclear_labels=${clear}\nearned_sha=${earnedOn}\ncache_verdict=${cacheVerdict}\n`)
-  }
-  if (outcome.kind === 'review-set-unresolved') {
-    process.stderr.write(
-      `${REVIEW_JOB}: NO VERDICT — could not work out which reviews this PR needs, so none were run:\n` +
-      `  - ${outcome.reason}\n`,
-    )
-    return 0
-  }
-  if (outcome.kind === 'not-requested') {
-    // Why THIS event did not count, then whom to ask instead — both derived
-    // from the event, because the answer depends on who wrote the PR. The
-    // fixed "request `llamenos-auto`" this used to print sent #1183's author
-    // to request itself, which GitHub refuses (#1232).
-    if (!request.requested) process.stderr.write(`${REVIEW_JOB}: ${request.reason}\n`)
-    // On a push the gate got this far only because there was no cached
-    // verdict for the diff the push produced — say that, rather than leaving
-    // "request a review" to imply the previous one was somehow lost.
-    if (isRepublishOnlyEvent(event)) {
-      process.stderr.write(
-        `${REVIEW_JOB}: no verdict this PR has already earned covers this head's tree — it was opened ` +
-          'or pushed without a review being requested for it\n',
-      )
-    }
-    // What to DO about it, from `reviewNotRequestedAdvice` — which refuses to
-    // print "request a review from X" when X is ALREADY a requested reviewer,
-    // because that is the loop #1471 measured as unable to terminate: GitHub
-    // emits no event for a login it already has, and re-adds a CODEOWNER's
-    // request the instant it is removed. The live list comes from the same PR
-    // read above; `undefined` (unreadable) is not "empty" and says nothing
-    // about the re-request rather than promising it works.
-    const [ask] = reviewTriggerLogins(event)
-    for (const line of reviewNotRequestedAdvice({
-      pr: ctx.pr,
-      branch: ctx.branch,
-      ask,
-      isAuthorStandIn: ask !== REVIEW_REQUEST_LOGIN,
-      alreadyRequested: facts?.requestedReviewers,
-    })) process.stderr.write(`${REVIEW_JOB}: ${line}\n`)
-    return 0
-  }
-  // A push (#1284) onto a tree no cached verdict covers. No model call on
-  // either of these, and no review report — the earned verdict's comment is
-  // already on the PR from the run that earned it. Neither is a verdict about
-  // THIS head: a carried FAIL was earned on another tree, and a PASS for
-  // another tree is no verdict about this one (#2014 — #1975 sat CLEAN on
-  // exactly that PASS). The publish job says so on the PR and re-runs once.
-  if (outcome.kind === 'carried') {
-    process.stderr.write(`${REVIEW_JOB}: NO VERDICT — ${outcome.earned.text}\n`)
-    // The earned FAIL still gates this head (#3861): re-publish it as the
-    // REQUEST_CHANGES review, naming the head it was earned on.
-    await writeReviewReport(ctx, [{ reviewer: 'general', verdict: 'FAIL', body: outcome.earned.text }])
-    const carriedPayload = buildReviewPayload(
-      [{ reviewer: 'general', verdict: 'FAIL', text: outcome.earned.text }],
-      await ciDiff(ctx),
-    )
-    if (carriedPayload !== undefined) writeReviewPayload(carriedPayload)
-    writeRerequestAdvice(ctx, event, facts?.requestedReviewers)
-    return 0
-  }
-  if (outcome.kind === 'tree-changed') {
-    process.stderr.write(
-      `${REVIEW_JOB}: NO VERDICT — this head's tree (${outcome.cacheKey.headTree ?? 'unreadable'}) has no verdict: ` +
-      `the last PASS was earned on ${outcome.earned.headSha}, a different tree, so it does not cover this head\n` +
-      `${REVIEW_JOB}: ${outcome.earned.text}\n` +
-      `${REVIEW_JOB}: this is not a rejection of the code\n`,
-    )
-    writeRerequestAdvice(ctx, event, facts?.requestedReviewers)
-    return 0
-  }
-  // #1564: nothing has EVER reviewed this PR, so this run has no verdict to
-  // report. The check is no longer a gate (#3861), so this is not a red —
-  // the publish job comments that no review has judged this head and the
-  // remedy (request a review) is stated here.
-  if (outcome.kind === 'unreviewed') {
-    process.stderr.write(
-      `${REVIEW_JOB}: NO VERDICT — no review has ever been earned on this PR, and a push never starts one, so ` +
-      `NOTHING has judged this diff\n` +
-      `${REVIEW_JOB}: this is not a rejection of the code\n`,
-    )
-    writeRerequestAdvice(ctx, event, facts?.requestedReviewers)
-    return 0
-  }
-  if (outcome.kind === 'carry-unreadable') {
-    process.stderr.write(
-      `${REVIEW_JOB}: NO VERDICT — could not read the verdict this PR last earned, so none was carried forward ` +
-      `(${outcome.reason}); re-run this job, or request a review\n`,
-    )
-    return 0
-  }
-  // A cached SUBSTANTIVE verdict (#1158) — no model call either way. The
-  // verdict is re-published as the GitHub review (#3861): a cached FAIL
-  // re-requests changes, a cached PASS comments and dismisses the reviewer's
-  // own earlier changes-requested review. Neither the tree nor the PR's title
-  // and description has changed since that verdict (the cache is keyed on
-  // both — #2014, #2336), so reviewing it again could only reach the same
-  // conclusion; pushing a fix, or correcting a description the verdict
-  // faulted and re-requesting, changes the key and reviews afresh.
-  if (outcome.kind === 'cache-hit') {
-    // A re-published verdict still reaches the PR as a review, not as a
-    // bare status — see `writeReviewReport`. The GitHub review (#3861) is
-    // re-composed from the cached text the same way.
-    await writeReviewReport(ctx, [{ reviewer: 'general', verdict: outcome.verdict.verdict, body: outcome.verdict.text }])
-    const payload = buildReviewPayload(
-      [{ reviewer: 'general', verdict: outcome.verdict.verdict, text: outcome.verdict.text }],
-      await ciDiff(ctx),
-    )
-    if (payload !== undefined) writeReviewPayload(payload)
-    if (outcome.verdict.verdict === 'FAIL') {
-      process.stderr.write(`${REVIEW_JOB}: REJECTED — ${outcome.verdict.text}\n`)
-      return 0
-    }
-    // A green required check must always state its reason — see the
-    // low-tier branch below, and #848 before it. The cached text names the
-    // artifact the verdict came from.
-    process.stdout.write(`${REVIEW_JOB}: ${outcome.verdict.text}\n`)
-  }
-  // Tier 0/1 (no reviewable content): a real, explicit success — never a
-  // skip — with the tier and the contributing files printed to stdout, which
-  // IS this check's own output. Never silent: a required check that goes
-  // green with no stated reason is the exact fail-open shape this file's own
-  // header (and #848 before it) exists to prevent.
-  // A PASS the review App recorded on this exact head (#2884): `review-and-merge`
-  // ran the real review set from the operator's machine and posted the verdict
-  // as a check run, which this carrier cannot see as an artifact. Said plainly,
-  // with whose verdict it is and what it does not cover — a green required
-  // check must always state its reason (#848).
-  if (outcome.kind === 'app-recorded') {
-    process.stdout.write(
-      `${REVIEW_JOB}: PASS recorded by the ${REVIEW_RECORDER_APP_SLUG} App on this exact head — ${outcome.url}\n` +
-      `  - written by \`review-and-merge\`, which runs the same review set locally; republished here, not re-run.\n` +
-      `  - bound to this head's commit, review set and PR description: a change to any of them is not covered.\n`,
-    )
-  }
-  if (outcome.kind === 'low-tier') {
-    process.stdout.write(
-      `${REVIEW_JOB}: no reviewable content (tier ${outcome.tier}) — skipping the non-author review\n` +
-      (outcome.reasons.length > 0 ? `${outcome.reasons.map((r) => `  - ${r}`).join('\n')}\n` : '  (no changed files)\n'),
-    )
-  }
-  // Automated dependency PR: an explicit green with its reason printed, for
-  // the same rule the low-tier branch states — a required check that passes
-  // silently is the fail-open shape this file exists to prevent. The reason
-  // names the author, so "why did nothing review this?" is answerable from
-  // the check's own output.
-  if (outcome.kind === 'bot-authored') {
-    process.stdout.write(
-      `${REVIEW_JOB}: ${outcome.reason}\n` +
-      `  - a diff-level review of a lockfile or action pin cannot see the code the registry publishes,\n` +
-      `    so the model adds little here; the human who presses Merge is the checkpoint.\n` +
-      `  - label the PR for a named reviewer to force a real review anyway.\n`,
-    )
-  }
-  // knope's release PR: the same rule as the two branches above. The check
-  // says that NO review ran, and why, and what it was keyed on — so
-  // "why did nothing review this?" is answerable from the check itself.
-  if (outcome.kind === 'release-pr') {
-    process.stdout.write(
-      `${REVIEW_JOB}: knope's release PR (${outcome.from} → ${outcome.to}) — no review was run\n` +
-      `  - the head branch is "${KNOPE_RELEASE_BRANCH}" AND the diff is nothing but a version swap in ` +
-      `${outcome.files.length} file(s) knope.toml lists (plus changelog additions):\n` +
-      `${outcome.files.map((f) => `      ${f}`).join('\n')}\n` +
-      `  - the operator's ruling is that release PRs need no review; a human still merges it.\n` +
-      `  - label the PR for a named reviewer to force a real review anyway.\n`,
-    )
-  }
-  ciLog(`${REVIEW_JOB}: gate outcome = ${outcome.kind}`)
-  // The structural net under every branch: an outcome under which nothing
-  // judged the diff is NAMED as such (`REVIEW_GATE_STANDING`, ci.ts) whatever
-  // the branches above printed. Since #3861 it no longer fails the job — the
-  // check is not a gate; the publish job comments and re-runs — but a NEW
-  // no-verdict outcome added to the gate and nowhere else still cannot reach
-  // a `PASS:` title, because the naming step derives the title from this
-  // classification.
-  if (reviewGateFailsClosed(outcome.kind)) {
-    process.stderr.write(
-      `${REVIEW_JOB}: NO VERDICT — "${outcome.kind}" means nothing judged this diff; the publish job will ` +
-      'say so on the PR and re-run once\n',
-    )
-  }
-  return 0
-}
-
-/**
- * Writes every reviewer's FULL text to `FLEET_REVIEW_REPORT_DIR`, one JSON
- * file each, for the `fleet-review/publish` job to post on the PR.
- *
- * This process cannot post anything itself and must not be able to: it runs
- * a model next to the operator's logged-in `claude` session, so it holds
- * `pull-requests: read` and nothing more. Writing a file the next job picks
- * up (via the run's own artifact) keeps that boundary while still getting
- * the findings onto the PR.
- *
- * Why this exists at all: two real reviews ran on #1117 and
- * `pulls/1117/reviews` and `issues/1117/comments` were both EMPTY. The gate
- * wrote a check run and a job log, so both substantive findings had to be
- * dug out with `gh run view --log`, and anyone opening the PR saw a red
- * check with no reason on it.
- *
- * Never fatal: a report that could not be written costs the PR its comments,
- * and must not also cost it its verdict.
- */
-async function writeReviewReport(ctx: CiContext, entries: readonly ReviewReportEntry[]): Promise<void> {
-  const dir = process.env['FLEET_REVIEW_REPORT_DIR']
-  if (dir === undefined || dir.length === 0 || entries.length === 0) return
-  try {
-    mkdirSync(dir, { recursive: true })
-    const hash = diffHash(await ciDiff(ctx)).slice(0, 12)
-    // The judged TREE is in the marker (#2014). Keyed on the diff alone, a
-    // fresh review of a NEW tree carrying the same diff — #1975 after its
-    // rebase — produced a marker already on the PR, so its verdict was never
-    // posted and the thread kept naming the old tree. Unreadable falls back
-    // to the head sha: one extra comment at worst, never a suppressed one.
-    let judged: string
-    try {
-      judged = `tree-${await ciHeadTree(ctx)}`
-    } catch {
-      judged = `head-${ctx.headSha}`
-    }
-    entries.forEach((e, i) => {
-      // `marker` is what makes re-posting idempotent: the publish job skips
-      // a comment whose marker is already on the PR, so a re-request on an
-      // unchanged tree does not pile up duplicates — the churn this whole
-      // issue is about.
-      writeFileSync(join(dir, `${String(i).padStart(2, '0')}-${e.reviewer}.json`), JSON.stringify({
-        reviewer: e.reviewer,
-        verdict: e.verdict,
-        marker: `<!-- fleet/review:${e.reviewer}:${hash}:${judged} -->`,
-        body: e.body,
-      }))
-    })
-  } catch (e) {
-    ciLog(`could not write the review report (the verdict itself is unaffected): ${e instanceof Error ? e.message : String(e)}`)
+    prDiff: () => ciDiff(ctx),
+    secondOpinion,
+    // The PR's own stated intent, for the `## Pull request` section of every
+    // reviewer's prompt (#1696). The SAME live read the review set already
+    // makes — `readPrFacts` fetches `title,body` and `decideReviewSet` used
+    // the concatenation to pick the crypto reviewer and then discarded it,
+    // so the reviewer was asked whether the diff does what the PR claims and
+    // shown only the PR NUMBER. An unreadable PR yields `undefined`, which
+    // the prompt states as "no claim" rather than inventing one.
+    prClaim: async () => (await readPrFacts(
+      ctx.pr,
+      'no reviewer can be shown what this PR claims to do, so each is told plainly that no claim was stated',
+    ))?.claim,
+    // Decided HERE, from a live read of the PR — never handed in by the
+    // workflow step that started this process, which on a `pull_request`
+    // event is the PR's own copy of the workflow file.
+    reviewSet: async (changedFiles) => {
+      const facts = await readPrFacts(ctx.pr)
+      return decideReviewSet({
+        labels: facts?.labels,
+        changedFiles,
+        description: facts?.description ?? '',
+        resolve: (name) => resolveReviewerLabel(name, join(REPO_ROOT, AGENT_REGISTRY_DIR)),
+      })
+    },
+    resolveProfile: (name) => resolveReviewerLabel(name, join(REPO_ROOT, AGENT_REGISTRY_DIR)),
+    publishPayload,
+    stripExport: async (dir) => { await stripReviewerControlFiles(dir) },
+    // The BASE tree, from the trusted base checkout — `git archive | tar -x`,
+    // the same export machinery the operator-box path uses for the head. See
+    // `ReviewCiDeps.exportBase` for why a failure here only costs context.
+    exportBase: (repoDir, sha) => exportReviewSnapshot(repoDir, sha),
+    // A profile always gets the high-impact budget: something asked for it
+    // by name, either a human's label or the PR's own crypto content.
+    // `baseDir` is GRANTED as well as named: the profile's brief tells it the
+    // base tree exists, so it must be readable, and the diff parts are
+    // compacted against the same two trees the general reviewer gets.
+    profileReview: async (profile, diff, changedFiles, claim, baseDir) => toSecondOpinion(await invokeVerifierEngine({
+      authorEngine: 'claude',
+      exportDir: ctx.headDir,
+      baseDir,
+      diff,
+      brief: (parts) => buildProfileReviewPrompt(profile, ctx.pr, parts, changedFiles, ctx.headDir, claim, baseDir),
+      // The profile's pinned model, and the engine it requires if any.
+      ...profileEngineInputs(profile),
+      maxTurns: HIGH_IMPACT_MAX_TURNS,
+      timeoutMs: HIGH_IMPACT_TIMEOUT_MS,
+    })),
   }
 }
 
 /**
- * The composed GitHub review (#3861) — event, body, inline comments — as ONE
- * JSON file in the same report directory, for the publish job to post via
- * `gh api repos/<R>/pulls/<n>/reviews`. Same boundary as `writeReviewReport`:
- * this process only writes; the publish job is the only thing that posts.
- * Never fatal, for the same reason.
+ * The composed GitHub review (#3868) — event, body, inline comments — as ONE
+ * JSON file at `FLEET_REVIEW_PAYLOAD_FILE`, for fleet-review.yml's `post` job
+ * to post. This process only writes; the post job, the only holder of the
+ * reviewer token, is the only thing that posts. A write that fails throws:
+ * a verdict with no review to show for it is a failed run.
  */
 async function writeReviewPayload(payload: ReviewPayload): Promise<void> {
-  const dir = process.env['FLEET_REVIEW_REPORT_DIR']
-  if (dir === undefined || dir.length === 0) return
-  try {
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'review-payload.json'), JSON.stringify(payload))
-  } catch (e) {
-    ciLog(`could not write the review payload (the verdict itself is unaffected): ${e instanceof Error ? e.message : String(e)}`)
-  }
+  const file = process.env['FLEET_REVIEW_PAYLOAD_FILE'] ?? ''
+  if (file.length === 0) throw new Error('FLEET_REVIEW_PAYLOAD_FILE is not set — nowhere to write the review')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify(payload))
 }
 
 interface ReviewPrFacts {
@@ -2302,17 +2006,6 @@ interface ReviewPrFacts {
    *  concatenation, which exists for the review set's keyword scan and would
    *  reach a prompt as one unlabelled blob (#1696). One read serves both. */
   claim: PrClaim
-  /** The PR's author login. The gate needs it on every event, and only a
-   *  `pull_request` payload carries one — `workflow_dispatch` has no payload
-   *  at all, so this read is where a dispatch learns who wrote the PR
-   *  (#1471). Without it `reviewTriggerLogins` defaults to
-   *  `REVIEW_REQUEST_LOGIN`, which on a PR that login authored is the PR's
-   *  own author: advice GitHub answers 422. */
-  author: string | undefined
-  /** The PR's LIVE `requested_reviewers` logins — what makes the dead end
-   *  loud (`reviewNotRequestedAdvice`): "request a review from X" is a
-   *  guaranteed no-op when X is already on this list. */
-  requestedReviewers: string[]
 }
 
 /** The live PR facts the review gate needs — labels, title+body, author and
@@ -2340,8 +2033,6 @@ async function readPrFacts(
     labels: { name: string }[]
     title?: string
     body?: string | null
-    user?: { login?: string | null } | null
-    requested_reviewers?: { login?: string | null }[] | null
   }>(
     ['api', `repos/${REPO}/pulls/${pr}`],
     30_000,
@@ -2352,67 +2043,12 @@ async function readPrFacts(
     labels: data.labels.map((l) => l.name),
     description: `${data.title ?? ''}\n\n${data.body ?? ''}`,
     claim: { title: data.title ?? '', body: data.body ?? '' },
-    author: data.user?.login ?? undefined,
-    requestedReviewers: (data.requested_reviewers ?? []).flatMap((r) => (r.login == null ? [] : [r.login])),
   }
-}
-
-/**
- * `review-and-merge <pr> [--merge] [--fresh]` argv. The PR must be a bare
- * number: the in-flight guard keys on it, and `9`, `#9` and a URL naming PR 9
- * must not be three different locks. `merge` is the ONE opt-in (#2742) and is
- * `true` only when `--merge` is spelled exactly. `fresh` (#2726/#2725) only
- * ever makes a run do MORE — review again instead of reusing a green — and
- * so, unlike `merge`, cannot widen what the run is allowed to do. Anything
- * else unrecognised is a usage error, never silently ignored — a mistyped
- * `--mrege` that was dropped would read as a view-only run the operator did
- * not mean.
- */
-export function parseReviewAndMergeArgs(rest: readonly string[]):
-  { ok: true; pr: string; merge: boolean; fresh: boolean } | { ok: false } {
-  let pr: string | undefined
-  let merge = false
-  let fresh = false
-  for (const a of rest) {
-    if (a === '--merge') merge = true
-    else if (a === '--fresh') fresh = true
-    else if (/^\d+$/.test(a) && pr === undefined) pr = a
-    else return { ok: false }
-  }
-  return pr === undefined ? { ok: false } : { ok: true, pr, merge, fresh }
-}
-
-/**
- * `llamenos-fleet review-and-merge <pr> [--merge] [--fresh]` — see review-and-merge.ts's
- * own module comment for the full design. This wrapper is deliberately thin:
- * argv parsing and the exit code only, everything else lives in
- * `runReviewAndMerge` over injected deps so it is unit-tested without a real
- * `gh`/`git`/`claude` in sight.
- *
- * VIEW-ONLY BY DEFAULT (#2742): without `--merge` this reviews, records the
- * verdict and stops. This is the ONLY place `merge` is derived from argv, and
- * it is never hard-coded `true` — the call site of the opt-in is the flag the
- * operator typed.
- *
- * Exit 0 for `merged`, `already-merged` and `view-only` (the run did what it
- * was asked to). Every refusal — `not-mergeable`,
- * `guard-refused` and the rest — is non-zero, stated on stdout via
- * `describeOutcome`.
- */
-async function runReviewAndMergeCommand(rest: readonly string[]): Promise<number> {
-  const args = parseReviewAndMergeArgs(rest)
-  if (!args.ok) {
-    process.stderr.write('usage: llamenos-fleet review-and-merge <pr-number> [--merge] [--fresh]\n')
-    return 2
-  }
-  const outcome = await runReviewAndMerge(args.pr, defaultReviewAndMergeDeps(REPO_ROOT, log), { merge: args.merge, fresh: args.fresh })
-  process.stdout.write(`${describeOutcome(outcome)}\n`)
-  return outcome.kind === 'merged' || outcome.kind === 'already-merged' || outcome.kind === 'view-only' ? 0 : 1
 }
 
 /**
  * A command that IS a verification (#2742): everything it spawns inherits the
- * marker `review-and-merge` refuses to run under. Set on `process.env` rather
+ * marker the nesting guard (verification-guards.ts) refuses to run under. Set on `process.env` rather
  * than threaded through each spawn because the children that matter — test
  * runs, reviewer sessions, anything a test shells out to — are started in
  * many places and only environment inheritance reaches all of them.
@@ -2465,72 +2101,7 @@ const HANDLERS: Record<string, CommandHandler> = {
     pathExists: existsSync,
     log: ciLog,
   }))),
-  'review-ci': asVerification(() => runCiGate(REVIEW_JOB, (ctx) => runReviewCi({
-    ctx,
-    apiKey: process.env[REVIEW_KEY_ENV],
-    lanes: () => loadGrantableLanes(REPO_ROOT, LANE_MODES_FILE, rejectLogger),
-    verify: verifyMechanical,
-    pathExists: existsSync,
-    log: ciLog,
-    prDiff: () => ciDiff(ctx),
-    // The cache KEY (#2014) — the same tree the gate step keyed its lookup
-    // on; its claim half is `prClaim` below (#2336).
-    headTree: () => ciHeadTree(ctx),
-    secondOpinion,
-    // The PR's own stated intent, for the `## Pull request` section of every
-    // reviewer's prompt (#1696). The SAME live read the review set already
-    // makes — `readPrFacts` fetches `title,body` and `decideReviewSet` used
-    // the concatenation to pick the crypto reviewer and then discarded it,
-    // so the reviewer was asked whether the diff does what the PR claims and
-    // shown only the PR NUMBER. An unreadable PR yields `undefined`, which
-    // the prompt states as "no claim" rather than inventing one.
-    prClaim: async () => (await readPrFacts(
-      ctx.pr,
-      'no reviewer can be shown what this PR claims to do, so each is told plainly that no claim was stated',
-    ))?.claim,
-    // Decided HERE, from a live read of the PR — never handed in by the
-    // workflow step that started this process, which on a `pull_request`
-    // event is the PR's own copy of the workflow file.
-    reviewSet: async (changedFiles) => {
-      const facts = await readPrFacts(ctx.pr)
-      return decideReviewSet({
-        labels: facts?.labels,
-        changedFiles,
-        description: facts?.description ?? '',
-        resolve: (name) => resolveReviewerLabel(name, join(REPO_ROOT, AGENT_REGISTRY_DIR)),
-      })
-    },
-    resolveProfile: (name) => resolveReviewerLabel(name, join(REPO_ROOT, AGENT_REGISTRY_DIR)),
-    publishReport: (entries) => writeReviewReport(ctx, entries),
-    publishPayload: (payload) => writeReviewPayload(payload),
-    stripExport: async (dir) => { await stripReviewerControlFiles(dir) },
-    // The BASE tree, from the trusted base checkout — `git archive | tar -x`,
-    // the same export machinery the operator-box path uses for the head. See
-    // `ReviewCiDeps.exportBase` for why a failure here only costs context.
-    exportBase: (repoDir, sha) => exportReviewSnapshot(repoDir, sha),
-    // A profile always gets the high-impact budget: something asked for it
-    // by name, either a human's label or the PR's own crypto content.
-    // `baseDir` is GRANTED as well as named: the profile's brief tells it the
-    // base tree exists, so it must be readable, and the diff parts are
-    // compacted against the same two trees the general reviewer gets.
-    profileReview: async (profile, diff, changedFiles, claim, baseDir) => toSecondOpinion(await invokeVerifierEngine({
-      authorEngine: 'claude',
-      exportDir: ctx.headDir,
-      baseDir,
-      diff,
-      brief: (parts) => buildProfileReviewPrompt(profile, ctx.pr, parts, changedFiles, ctx.headDir, claim, baseDir),
-      // The profile's pinned model, and the engine it requires if any.
-      ...profileEngineInputs(profile),
-      maxTurns: HIGH_IMPACT_MAX_TURNS,
-      timeoutMs: HIGH_IMPACT_TIMEOUT_MS,
-    })),
-    // `FLEET_REVIEW_CACHE_DIR` unset (e.g. a local run) disables recording
-    // without disabling lookup — a lookup that finds nothing behaves
-    // identically either way, and this command still runs the engine.
-    cacheFor: (scope) => artifactReviewCache(process.env['FLEET_REVIEW_CACHE_DIR'], ciLog, scope),
-  }))),
-  'review-gate': asVerification(() => runReviewGate()),
-  'review-and-merge': (rest) => runReviewAndMergeCommand(rest),
+  'review-ci': asVerification(() => runReviewCommand()),
   // #2966: "will `gh pr create` from HERE be authored by the fleet bot?" Run by
   // a worker from its worktree before it opens a pull request: the answer comes
   // from the same environment, working directory and `gh` wrapper the PR
@@ -2577,17 +2148,6 @@ const HANDLERS: Record<string, CommandHandler> = {
   // a PASS verdict for the head tree, changes git merges onto the group,
   // iOS-only-when-alone), using the same enableAutoMerge the tick uses. Exit
   // 2 when a prerequisite read was undecidable.
-  // #3113: the tick's review-unstick pass, on demand. Re-requests the review
-  // on every fleet PR whose gate holds no verdict and has nothing evaluating
-  // it, and CONFIRMS a run started (falling back to a comment review as the
-  // reviewer when the request emits no event). Exit 1 when any PR could not be
-  // re-fired or has spent its evaluations.
-  'review-unstick': async () => {
-    // Operator-invoked: the operator is the one acting, so the comment review is on.
-    const outcomes = await unstickStalledReviews(defaultUnstickDeps(log, fetchBoardFacts, { commentReview: true }))
-    process.stdout.write(`review-unstick: ${outcomes.length} stalled PR(s) considered\n`)
-    return outcomes.some((o) => o.kind === 'failed' || o.kind === 'exhausted') ? 1 : 0
-  },
   // #3256: reap what killed workers left running — orphaned dev servers and
   // watchers, and compose stacks whose worktree is gone or empty. Provenance
   // only (cwd + session leader + compose working-dir label), fleet worktrees
@@ -2601,28 +2161,6 @@ const HANDLERS: Record<string, CommandHandler> = {
     const result = await runQueueFeedWith(defaultQueueFeedDeps(REPO_ROOT, enableAutoMerge, log))
     process.stdout.write(`${renderQueueFeed(result)}\n`)
     return result.undecidable.length > 0 ? 2 : 0
-  },
-  // #3351: the producer of `fleet/review/recorded` the merge queue judges —
-  // the unforgeable run that is to become the required context. `--queue`
-  // records on merge-group commits (every minute), `--heads` on review-skipped
-  // PR heads and on heads whose verdict went stale (every few minutes), no
-  // flag does both, and `--coverage` is the READ-ONLY measurement the ruleset
-  // edit waits on. Exit 2 = a prerequisite could not be read; 1 = a verdict was
-  // judged and could not be written.
-  'record-verdicts': async (rest) => {
-    const branch = 'main'
-    const deps = defaultRecordedSweepDeps(REPO_ROOT, { recorderReady: verdictRecorderPorts.ready, post: verdictRecorderPorts.post }, log)
-    if (rest.includes('--coverage')) {
-      const c = await readCoverage(deps, branch)
-      process.stdout.write(`${[...c.lines, ...c.undecidable.map((u) => `undecidable: ${u}`)].join('\n')}\n`)
-      return c.undecidable.length > 0 ? 2 : c.met ? 0 : 1
-    }
-    const scope = rest.includes('--queue') && !rest.includes('--heads') ? 'queue'
-      : rest.includes('--heads') && !rest.includes('--queue') ? 'heads' : 'all'
-    const result = await runRecordedSweep(deps, branch, scope)
-    process.stdout.write(`${renderRecordedSweep(result)}\n`)
-    if (result.undecidable.length > 0) return 2
-    return result.outcomes.some((o) => o.act === 'error') ? 1 : 0
   },
 }
 

@@ -14,7 +14,7 @@
 #      runs, so any re-run of that job judges the text as it is now.
 #   2. This workflow triggers on `edited`, and when the BODY changed it
 #      re-runs the head's one `gitleaks` carrier IN PLACE (a new attempt in
-#      the same check suite), exactly as fleet-review's `refresh-carrier`
+#      the same check suite), exactly as fleet-verify's `refresh-carrier`
 #      does for a review request (#2813).
 #
 # It lives in a workflow of its own, never as an `edited` trigger on

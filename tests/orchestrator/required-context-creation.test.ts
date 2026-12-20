@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isRepublishOnlyEvent, REVIEW_RE_EVALUATE_CHECK, REVIEW_GATE_STANDING, REVIEW_REPUBLISH_ACTIONS, reviewGateFailsClosed } from '../../orchestrator/src/ci'
 import { parse as parseYaml } from 'yaml'
-import { postReviewCheckRun } from '../../orchestrator/src/review-and-merge'
 import {
   analyseCarrierUniqueness, analyseForeignCarriers, analyseRequiredContextCreation, concurrencyGroupOn, HEAD_EVENTS, jobNameOn,
   repoWorkflows, RULESET_REQUIRED_CONTEXTS, SAMPLE_HEAD, type Workflow,
@@ -47,8 +45,7 @@ describe('every required context is created on every head event, for every path 
     // creator on every head event, not merely "no violation reported".
     expect([...creators.keys()]).toEqual([...RULESET_REQUIRED_CONTEXTS])
     for (const [context, byEvent] of creators) {
-      // `fleet/review` has no merge-queue arm any more (#3868 round 3, F5).
-      expect(byEvent.size, context).toBe(context === 'fleet/review' ? HEAD_EVENTS.length - 1 : HEAD_EVENTS.length)
+      expect(byEvent.size, context).toBe(HEAD_EVENTS.length)
       for (const [event, who] of byEvent) expect(who.length, `${context} on ${event}`).toBeGreaterThan(0)
     }
   })
@@ -61,22 +58,21 @@ describe('every required context is created on every head event, for every path 
       gitleaks: ['secret-scan.yml#gitleaks'],
       CodeQL: ['codeql.yml#codeql'],
       'fleet/verify': ['fleet-verify.yml#fleet-verify'],
-      'fleet/review': ['fleet-review.yml#fleet-review'],
     })
   })
 
-  // ─── #2805: fleet/review created only on a review request ──────────────
-  it('FAILS when fleet/review is created only on review_requested + synchronize — the #2805 shape', () => {
-    const broken = mutate('fleet-review.yml', 'types: [opened, synchronize]', 'types: [review_requested, synchronize]')
+  // ─── #2805: a required context created only on a review request ───────
+  it('FAILS when fleet/verify is created only on review_requested + synchronize — the #2805 shape', () => {
+    const broken = mutate('fleet-verify.yml', 'types: [opened, synchronize]', 'types: [review_requested, synchronize]')
     const { violations } = analyseRequiredContextCreation(broken)
-    expect(violations.join('\n')).toMatch(/`fleet\/review` on pull_request\.opened: nothing creates it/)
+    expect(violations.join('\n')).toMatch(/`fleet\/verify` on pull_request\.opened: nothing creates it/)
   })
 
   it('does not count review_requested as a creator — it exists only where CODEOWNERS owns a touched path', () => {
     expect(HEAD_EVENTS.map((e) => e.action)).not.toContain('review_requested')
-    const broken = mutate('fleet-review.yml', 'types: [opened, synchronize]', 'types: [review_requested]')
+    const broken = mutate('fleet-verify.yml', 'types: [opened, synchronize]', 'types: [review_requested]')
     const { violations } = analyseRequiredContextCreation(broken)
-    expect(violations.filter((v) => v.startsWith('`fleet/review` on pull_request.')).length).toBe(2)
+    expect(violations.filter((v) => v.startsWith('`fleet/verify` on pull_request.')).length).toBe(2)
   })
 
   // ─── #2799: the release-PR skip on the uploading CodeQL legs ───────────
@@ -143,44 +139,27 @@ describe('every required context is created on every head event, for every path 
   })
 })
 
-describe('fleet/review on open and reopen can only republish (#2806)', () => {
-  it('the gate treats every head event fleet-review.yml triggers on as republish-only', () => {
-    for (const e of HEAD_EVENTS) {
-      if (e.event !== 'pull_request') continue
-      expect(REVIEW_REPUBLISH_ACTIONS, e.action).toContain(e.action)
-      expect(isRepublishOnlyEvent({ eventName: 'pull_request', action: e.action }), e.action).toBe(true)
-    }
-  })
-
-  it('a review request is still the only pull_request action that can start a review', () => {
-    expect(isRepublishOnlyEvent({ eventName: 'pull_request', action: 'review_requested' })).toBe(false)
-    expect(isRepublishOnlyEvent({ eventName: 'merge_group', action: 'opened' })).toBe(false)
-    expect(isRepublishOnlyEvent({ eventName: 'pull_request', action: 'labeled' })).toBe(false)
-  })
-})
-
 describe('one carrier per (head, required context) — #2813', () => {
   it('holds for the workflows as committed', () => {
     const { violations, reevaluators, reevaluates } = analyseCarrierUniqueness(real)
     expect(violations, `second carriers:\n${violations.join('\n')}`).toEqual([])
-    // Non-vacuous: both gates really do re-evaluate on a review request —
-    // from a workflow of their own that calls them (#2815) — so rules 1, 3,
-    // 4 and 5 were applied to them rather than skipped.
-    expect(reevaluators.get('fleet-review-re-evaluate.yml')).toEqual(['review_requested'])
+    // Non-vacuous: fleet/verify really does re-evaluate on a review request —
+    // from a workflow of its own that calls it (#2815) — so rules 1, 3, 4 and
+    // 5 were applied to it rather than skipped.
     expect(reevaluators.get('fleet-verify-re-evaluate.yml')).toEqual(['review_requested'])
-    expect(reevaluates.get('fleet-review-re-evaluate.yml')).toEqual(['fleet-review.yml'])
     expect(reevaluates.get('fleet-verify-re-evaluate.yml')).toEqual(['fleet-verify.yml'])
-    // …and the carrier workflows themselves no longer re-evaluate at all.
-    expect(reevaluators.has('fleet-review.yml')).toBe(false)
+    // …and the carrier workflow itself no longer re-evaluates at all.
     expect(reevaluators.has('fleet-verify.yml')).toBe(false)
+    // The fleet review carries no required context and re-evaluates nothing
+    // (#3868): a review request runs it, and its output is a PR review.
+    expect(reevaluates.has('fleet-review.yml')).toBe(false)
     // #2816: …and no carrier workflow runs on a reopen; the guard is the only one that does.
     for (const file of ['ci.yml', 'secret-scan.yml', 'codeql.yml']) expect(reevaluators.has(file), file).toBe(false)
     expect(reevaluators.get('carriers-on-reopen.yml')).toEqual(['reopened'])
   })
 
-  it('a review request names its run apart from the carrier, for both gates', () => {
+  it('a review request names its run apart from the carrier', () => {
     for (const [file, job, carrier] of [
-      ['fleet-review.yml', 'fleet-review', 'fleet/review'],
       ['fleet-verify.yml', 'fleet-verify', 'fleet/verify'],
     ] as const) {
       const doc = parseYaml(real.find((w) => w.file === file)?.text ?? '') as { jobs: Record<string, { name?: unknown }> }
@@ -199,31 +178,8 @@ describe('one carrier per (head, required context) — #2813', () => {
     }
   })
 
-  it('a fleet/review carrier is exactly a republish-only run — re-running one can never call the model', () => {
-    const doc = parseYaml(real.find((w) => w.file === 'fleet-review.yml')?.text ?? '') as { jobs: Record<string, { name?: unknown }> }
-    const j = doc.jobs['fleet-review']
-    if (j === undefined) throw new Error('no fleet-review job')
-    for (const action of ['opened', 'reopened', 'synchronize', 'review_requested', 'labeled', 'edited']) {
-      const carrier = jobNameOn('fleet-review.yml', 'fleet-review', j, { event: 'pull_request', action }) === 'fleet/review'
-      expect(carrier, action).toBe(isRepublishOnlyEvent({ eventName: 'pull_request', action }))
-    }
-  })
-
-  it('fail-closed is preserved: re-running a carrier for a PR that never earned a review is still red', () => {
-    // A carrier is republish-only (above), so its re-run reaches
-    // `decideReviewGate`'s republish branch, never `run-engine`. With nothing
-    // cached for the tree and no verdict ever earned that branch is
-    // `unreviewed` — and every republish outcome that is not a verdict for
-    // THIS tree fails the job. Refreshing a carrier therefore cannot turn a
-    // refusal green; only a cached verdict for this exact tree can.
-    for (const kind of ['unreviewed', 'tree-changed', 'carry-unreadable', 'not-requested'] as const) {
-      expect(REVIEW_GATE_STANDING[kind], kind).toBe('no-verdict')
-      expect(reviewGateFailsClosed(kind), kind).toBe(true)
-    }
-  })
-
   it('every carrier sits in a concurrency group of its own head', () => {
-    for (const file of ['fleet-review.yml', 'fleet-verify.yml']) {
+    for (const file of ['fleet-verify.yml']) {
       const doc = parseYaml(real.find((w) => w.file === file)?.text ?? '') as Record<string, unknown>
       const carrier = concurrencyGroupOn(file, doc, { event: 'pull_request', action: 'synchronize', headSha: SAMPLE_HEAD })
       expect(carrier, file).toContain(SAMPLE_HEAD)
@@ -232,16 +188,6 @@ describe('one carrier per (head, required context) — #2813', () => {
   })
 
   // ─── the shapes that actually shipped ─────────────────────────────────
-  it('FAILS on the #2811 shape: fleet-review.yml triggered by a review request, its run named `fleet/review`', () => {
-    const broken = mutateAll(
-      'fleet-review.yml',
-      [/\n {4}name: \$\{\{[^\n]*'fleet\/review'[^\n]*\}\}\n/, '\n    name: fleet/review\n'],
-      [/types: \[opened, synchronize\]/, 'types: [review_requested, opened, synchronize]'],
-    )
-    const { violations } = analyseCarrierUniqueness(broken)
-    expect(violations.join('\n')).toMatch(/`fleet\/review` on pull_request\.review_requested: fleet-review\.yml#fleet-review carries the required name/)
-  })
-
   it('FAILS on the #2616 shape: fleet-verify.yml triggered by a review request, its run named `fleet/verify`', () => {
     const broken = mutateAll(
       'fleet-verify.yml',
@@ -253,11 +199,10 @@ describe('one carrier per (head, required context) — #2813', () => {
   })
 
   // #2815 — the shape this rail first shipped GREEN on: the re-evaluation
-  // named apart (`fleet/review/re-evaluate`) but still a run of the
+  // named apart (`fleet/verify/re-evaluate`) but still a run of the
   // carrier's own workflow. Every check read green and `enqueuePullRequest`
   // refused `2 of 5 required status checks are expected`.
   it.each([
-    ['fleet-review.yml', /types: \[opened, synchronize\]/, 'types: [review_requested, opened, synchronize]', 'fleet/review'],
     ['fleet-verify.yml', /types: \[opened, synchronize\]/, 'types: [opened, synchronize, review_requested]', 'fleet/verify'],
   ] as const)('FAILS on the #2815 shape: %s re-evaluating in its own suites, even named apart', (file, from, to, context) => {
     const { violations } = analyseCarrierUniqueness(mutateAll(file, [from, to]))
@@ -269,14 +214,13 @@ describe('one carrier per (head, required context) — #2813', () => {
   })
 
   it('FAILS when a re-evaluating caller does not grant the refresh its `actions: write`', () => {
-    const broken = mutateAll('fleet-review-re-evaluate.yml', [/\n {6}actions: write\n/, '\n      actions: read\n'])
+    const broken = mutateAll('fleet-verify-re-evaluate.yml', [/\n {6}actions: write\n/, '\n      actions: read\n'])
     const { violations } = analyseCarrierUniqueness(broken)
-    expect(violations.join('\n')).toMatch(/fleet-review-re-evaluate\.yml#re-evaluate: calls fleet-review\.yml without granting `actions: write`/)
+    expect(violations.join('\n')).toMatch(/fleet-verify-re-evaluate\.yml#re-evaluate: calls fleet-verify\.yml without granting `actions: write`/)
   })
 
   it('a re-evaluation is named `<caller job> / <job>`, which can never be a required context', () => {
     for (const [file, job, expected] of [
-      ['fleet-review.yml', 'fleet-review', 're-evaluate / fleet/review/re-evaluate'],
       ['fleet-verify.yml', 'fleet-verify', 're-evaluate / fleet/verify/re-evaluate'],
     ] as const) {
       const doc = parseYaml(real.find((w) => w.file === file)?.text ?? '') as { jobs: Record<string, { name?: unknown }> }
@@ -284,7 +228,6 @@ describe('one carrier per (head, required context) — #2813', () => {
       if (j === undefined) throw new Error(`no ${job} in ${file}`)
       const full = `re-evaluate / ${jobNameOn(file, job, j, { event: 'pull_request', action: 'review_requested' })}`
       expect(full).toBe(expected)
-      if (file === 'fleet-review.yml') expect(full).toBe(REVIEW_RE_EVALUATE_CHECK)
       expect(RULESET_REQUIRED_CONTEXTS as readonly string[]).not.toContain(full)
     }
   })
@@ -296,9 +239,9 @@ describe('one carrier per (head, required context) — #2813', () => {
   })
 
   it('FAILS when a re-evaluating gate groups its carriers by PR rather than by head', () => {
-    const broken = mutate('fleet-review.yml', "format('fleet-review-pr-{0}-head-{1}', github.event.pull_request.number, github.event.pull_request.head.sha)", "format('fleet-review-carrier-pr-{0}', github.event.pull_request.number)")
+    const broken = mutate('fleet-verify.yml', "format('fleet-verify-pr-{0}-head-{1}', github.ref, github.event.pull_request.head.sha)", "format('fleet-verify-carrier-pr-{0}', github.ref)")
     const { violations } = analyseCarrierUniqueness(broken)
-    expect(violations.join('\n')).toMatch(/fleet-review\.yml's carrier shares concurrency group `fleet-review-carrier-pr-4242` with a carrier for another head/)
+    expect(violations.join('\n')).toMatch(/fleet-verify\.yml's carrier shares concurrency group `fleet-verify-carrier-pr-refs\/pull\/4242\/merge` with a carrier for another head/)
   })
 
   it('FAILS when a gate re-evaluates but nothing re-runs its carrier', () => {
@@ -324,12 +267,11 @@ describe('one carrier per (head, required context) — #2813', () => {
 describe('a reopen creates no carrier, and says so when the head has none (#2816)', () => {
   // The shape that shipped: every carrier workflow's bare `pull_request:`
   // meant [opened, synchronize, reopened], so reopening a PR over its
-  // unchanged head put a second carrier of all five required contexts on it.
+  // unchanged head put a second carrier of every required context on it.
   it.each([
     ['ci.yml', /types: \[opened, synchronize\]/, 'ci-status'],
     ['secret-scan.yml', /types: \[opened, synchronize\]/, 'gitleaks'],
     ['fleet-verify.yml', /types: \[opened, synchronize\]/, 'fleet/verify'],
-    ['fleet-review.yml', /types: \[opened, synchronize\]/, 'fleet/review'],
   ] as const)('FAILS when %s triggers on reopened again — a second `%s` carrier on an unchanged head', (file, from, context) => {
     const { violations } = analyseCarrierUniqueness(mutateAll(file, [from, 'types: [opened, synchronize, reopened]']))
     const text = violations.join('\n')
@@ -369,35 +311,9 @@ describe('a reopen creates no carrier, and says so when the head has none (#2816
 })
 
 // ─── #2816: a second APP posting a required name ──────────────────────────
-describe('no other app carries a required context (#2816)', () => {
-  /** What `review-and-merge` really posts, observed — never a restated list. */
-  async function postedNames(): Promise<string[]> {
-    const names: string[] = []
-    await postReviewCheckRun('a'.repeat(40), 'PASS', 'VERDICT: PASS', 'binding', { producer: 'recorder' }, {
-      mintToken: async () => 'ghs_test',
-      http: async (req) => {
-        names.push(String((JSON.parse(req.body ?? '{}') as { name?: unknown }).name))
-        return { status: 201, body: '{"id":1}' }
-      },
-    })
-    return names
-  }
-
-  it('holds as committed: the verdict recorder posts under a name the ruleset does not require', async () => {
-    expect(analyseForeignCarriers(real, await postedNames())).toEqual([])
-  })
-
-  it('FAILS on the shape that shipped: the App posting `fleet/review` itself', async () => {
-    const v = analyseForeignCarriers(real, ['fleet/review'])
-    expect(v.join('\n')).toMatch(/`fleet\/review`: the GitHub App verdict recorder posts a check run under the required name/)
-  })
-
-  it('FAILS on every required name, not only the one that shipped', () => {
-    for (const name of RULESET_REQUIRED_CONTEXTS) expect(analyseForeignCarriers(real, [name]), name).toHaveLength(1)
-  })
-
-  it('refuses a vacuous pass when the recorder was observed posting nothing', () => {
-    expect(analyseForeignCarriers(real, []).join('\n')).toMatch(/refusing a vacuous pass/)
+describe('no workflow posts a required context by hand (#2816)', () => {
+  it('holds as committed', () => {
+    expect(analyseForeignCarriers(real)).toEqual([])
   })
 
   it.each([
@@ -410,14 +326,14 @@ describe('no other app carries a required context (#2816)', () => {
       ...w, text: w.text.replace(/\n {4}steps:\n/, `\n    steps:\n      - name: post\n        run: |\n          ${run.replaceAll('\n', '\n          ')}\n`),
     })
     expect(broken.find((w) => w.file === 'secret-scan.yml')?.text).toContain('name: post')
-    expect(analyseForeignCarriers(broken, ['fleet/review/recorded']).join('\n')).toMatch(/secret-scan\.yml#gitleaks: creates a check run or commit status by hand/)
+    expect(analyseForeignCarriers(broken).join('\n')).toMatch(/secret-scan\.yml#gitleaks: creates a check run or commit status by hand/)
   })
 
   it('FAILS when a workflow uses a third-party checks action', () => {
     const broken = real.map((w) => w.file !== 'secret-scan.yml' ? w : {
       ...w, text: w.text.replace(/\n {4}steps:\n/, '\n    steps:\n      - uses: LouisBrunner/checks-action@v2\n'),
     })
-    expect(analyseForeignCarriers(broken, ['fleet/review/recorded']).join('\n')).toMatch(/creates a check run or commit status by hand/)
+    expect(analyseForeignCarriers(broken).join('\n')).toMatch(/creates a check run or commit status by hand/)
   })
 })
 

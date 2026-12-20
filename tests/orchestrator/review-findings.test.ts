@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  FLEET_REVIEW_MARKER,
   FINDINGS_HEADING, parseFindings, findingsVerdict, normalizeFindingsVerdict,
   diffAnchors, buildReviewPayload,
 } from '../../orchestrator/src/review-findings.js'
@@ -143,7 +144,7 @@ describe('diffAnchors — where an inline comment may land', () => {
   })
 })
 
-describe('buildReviewPayload — the GitHub review the publish job posts', () => {
+describe('buildReviewPayload — the ONE GitHub review fleet-review.yml posts', () => {
   const DIFF = 'diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1,2 +1,2 @@\n const a = 1\n-const b = 2\n+const b = 3\n'
   const blocking = { reviewer: 'general', verdict: 'FAIL' as const, text: review(finding(1, 'blocking', { path: 'x.ts:2' })) }
   const unanchorable = { reviewer: 'general', verdict: 'FAIL' as const, text: review(finding(1, 'blocking', { path: 'elsewhere.ts:99' })) }
@@ -168,18 +169,43 @@ describe('buildReviewPayload — the GitHub review the publish job posts', () =>
     expect(p?.body).toContain('not a line this diff changes')
   })
 
-  it('a PASS → COMMENT, no inline comments, non-blocking findings listed in the body', () => {
+  it('a PASS → APPROVE, no inline comments, non-blocking findings listed in the body', () => {
     const p = buildReviewPayload([nit], DIFF)
-    expect(p?.event).toBe('COMMENT')
+    expect(p?.event).toBe('APPROVE')
     expect(p?.comments).toEqual([])
     expect(p?.body).toContain('F1 issue (non-blocking)')
-    expect(p?.body).toContain('Pass')
+    expect(p?.body).toContain('Approved')
   })
 
-  it('never APPROVE — this CI composer never approves; the code owner approves locally', () => {
-    for (const inputs of [[pass], [blocking], [nit]]) {
-      expect(buildReviewPayload(inputs, DIFF)?.event).not.toBe('APPROVE')
-    }
+  it('a PASS with no readable findings section → COMMENT, never APPROVE', () => {
+    const p = buildReviewPayload([{ reviewer: 'general', verdict: 'PASS', text: 'looked fine\nVERDICT: PASS' }], DIFF)
+    expect(p?.event).toBe('COMMENT')
+    expect(p?.body).toContain('No approval')
+  })
+
+  it('every review body opens with the fleet marker the post job reads', () => {
+    expect(buildReviewPayload([nit], DIFF)?.body.startsWith(FLEET_REVIEW_MARKER)).toBe(true)
+  })
+
+  it('a non-blocking question with no blocking finding → COMMENT: the reviewer does not sign off yet', () => {
+    const question = { reviewer: 'general', verdict: 'PASS' as const, text: [
+      'Read the diff.', '', '## Findings', '',
+      'F1 question (non-blocking): why is the retry count three?',
+      '- path: src/a.ts:2', '- problem: the constant is unexplained', '- fix: say where it comes from',
+    ].join('\n') }
+    const p = buildReviewPayload([question], DIFF)
+    expect(p?.event).toBe('COMMENT')
+    expect(p?.comments).toEqual([])
+  })
+
+  it('carries each reviewer\'s full text in the one review body — nothing is posted elsewhere', () => {
+    const p = buildReviewPayload([blocking, { ...pass, reviewer: 'supply-chain-reviewer' }], DIFF)
+    expect(p?.body).toContain('<details><summary>general — full review (FAIL)</summary>')
+    expect(p?.body).toContain('<details><summary>supply-chain-reviewer — full review (PASS)</summary>')
+  })
+
+  it('a set with ANY unreadable member composes no review at all', () => {
+    expect(buildReviewPayload([pass, { reviewer: 'x', verdict: 'UNREADABLE', text: 'timed out' }], DIFF)).toBeUndefined()
   })
 
   it('multiple reviewers compose one numbered list, each finding naming its reviewer', () => {

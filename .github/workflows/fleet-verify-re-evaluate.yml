@@ -1,13 +1,25 @@
 # Fleet Verify — re-evaluation (#2815)
 #
-# The `review_requested` arm of fleet-verify.yml, in a workflow of its own —
-# the same reasoning as fleet-review-re-evaluate.yml, whose header explains
-# it. In short: admission reads only the NEWEST check suite per workflow on
-# a head, so a `review_requested` run of fleet-verify.yml itself shadowed
-# the head's `fleet/verify` carrier and admission reported the context as
-# `expected` with every check green. This file only CALLS fleet-verify.yml;
-# its `fleet-verify/refresh-carrier` job then re-runs the head's one carrier
-# in place, which re-reads the PR's live state (#1124) and concludes on it.
+# The `review_requested` arm of fleet-verify.yml, in a workflow of its own.
+# This file only CALLS fleet-verify.yml (a called workflow's `github` context
+# is the caller's — `event_name` is `pull_request`, `action` is
+# `review_requested`); its `fleet-verify/refresh-carrier` job then re-runs
+# the head's one carrier in place, which re-reads the PR's live state
+# (#1124) and concludes on it.
+#
+# WHY A SEPARATE FILE. GitHub's merge-queue admission reads, per workflow,
+# only the NEWEST check suite on a head. A `review_requested` run of
+# fleet-verify.yml itself was a newer suite than the head's `fleet/verify`
+# carrier and held only `fleet/verify/re-evaluate`, so `enqueuePullRequest`
+# reported the required context as `expected` while every check read green.
+# Measured on #2815's own heads: CLEAN before a review request, refused after
+# it, and CLEAN again when the carrier was re-run in place with no review
+# request at all. Runs of THIS file are suites of THIS workflow, so
+# fleet-verify.yml keeps exactly one `pull_request` suite per head.
+#
+# Nothing here is named `fleet/verify`: check runs from a called workflow are
+# named `<caller job> / <called job>`. The rail in
+# tests/orchestrator/required-context-creation.test.ts evaluates that.
 name: Fleet Verify Re-evaluate
 
 on:

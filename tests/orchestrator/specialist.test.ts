@@ -7,11 +7,8 @@ import {
   resolveReviewerLabel, isReviewerLabel, buildProfileReviewPrompt, AGENT_REGISTRY_DIR,
   type ReviewerResolution,
 } from '../../orchestrator/src/specialist.js'
-import {
-  decideReviewSet, reviewIsRequested, REVIEW_REQUEST_LOGIN, RELEASE_REVIEW_REQUEST_LOGIN,
-} from '../../orchestrator/src/ci.js'
-import { claimDigest, VERDICT_CONTRACT, READ_ONLY_CONTRACT } from '../../orchestrator/src/review.js'
-import { cacheArtifactName, reviewSetTag } from '../../orchestrator/src/review-cache.js'
+import { decideReviewSet } from '../../orchestrator/src/ci.js'
+import { VERDICT_CONTRACT, READ_ONLY_CONTRACT } from '../../orchestrator/src/review.js'
 import { COMMANDS } from '../../orchestrator/src/cli.js'
 import { parse as parseYaml } from 'yaml'
 
@@ -343,78 +340,6 @@ describe('decideReviewSet', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Who asked. The trigger gate — never a job-level `if:` (#848).
-// ---------------------------------------------------------------------------
-
-describe('reviewIsRequested', () => {
-  const ev = (over: Partial<Parameters<typeof reviewIsRequested>[0]> = {}) => reviewIsRequested({
-    eventName: 'pull_request', requestedReviewer: REVIEW_REQUEST_LOGIN, branch: 'fleet/infra/1', ...over,
-  })
-
-  it('accepts a review requested from llamenos-auto', () => {
-    expect(ev()).toBe(true)
-  })
-  it('accepts it case-insensitively, as GitHub logins are', () => {
-    expect(ev({ requestedReviewer: 'Llamenos-Auto' })).toBe(true)
-  })
-  it('accepts rhonda-rodododo ONLY on the release PR', () => {
-    expect(ev({ requestedReviewer: RELEASE_REVIEW_REQUEST_LOGIN, branch: 'release' })).toBe(true)
-    expect(ev({ requestedReviewer: RELEASE_REVIEW_REQUEST_LOGIN, branch: 'fleet/infra/1' })).toBe(false)
-  })
-  it('refuses a review requested from anybody else', () => {
-    expect(ev({ requestedReviewer: 'some-colleague' })).toBe(false)
-  })
-  it('refuses a TEAM request, which carries no requested_reviewer at all', () => {
-    expect(ev({ requestedReviewer: undefined })).toBe(false)
-    expect(ev({ requestedReviewer: '' })).toBe(false)
-  })
-  it('accepts a manual workflow_dispatch, which has no reviewer of its own', () => {
-    expect(ev({ eventName: 'workflow_dispatch', requestedReviewer: undefined })).toBe(true)
-  })
-  it('refuses every other event name — a push can never be a review request', () => {
-    for (const name of ['push', 'merge_group', 'schedule', '']) {
-      expect(ev({ eventName: name }), name).toBe(false)
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Cache namespacing — a general-reviewer PASS must never stand in for a set
-// that also included a profile that never ran.
-// ---------------------------------------------------------------------------
-
-describe('reviewSetTag / cacheArtifactName namespacing', () => {
-  // A head tree — the cache key since #2014.
-  const h = 'f3655875dd861eb24ebf01708a07f4caa0995b43'
-  // …and the claim it was judged against, part of the key since #2336.
-  const c = claimDigest({ title: 'fix: a change', body: 'Changes one thing.' })
-  it('gives the general reviewer\'s own name no set prefix at all', () => {
-    expect(reviewSetTag([])).toBeUndefined()
-    expect(cacheArtifactName('42', h, c, reviewSetTag([]))).toBe(`fleet-review-pass-pr42-tree-${h}-claim-${c.slice(0, 32)}`)
-  })
-  it('gives a set with a profile a different name from the general reviewer\'s', () => {
-    expect(cacheArtifactName('42', h, c, reviewSetTag([CRYPTO]))).not.toBe(cacheArtifactName('42', h, c))
-  })
-  it('gives different sets different names, and the same set one name regardless of order', () => {
-    expect(reviewSetTag([CRYPTO, 'a-reviewer'])).toBe(reviewSetTag(['a-reviewer', CRYPTO]))
-    expect(reviewSetTag([CRYPTO])).not.toBe(reviewSetTag([CRYPTO, 'a-reviewer']))
-  })
-  it('produces a name inside the safe subset (no separators, no escaping needed)', () => {
-    const name = cacheArtifactName('42', h, c, reviewSetTag([CRYPTO, 'a-reviewer']))
-    expect(name).toMatch(/^[A-Za-z0-9-]+$/)
-  })
-
-  // #1158: the VERDICT is in the name too, so a PASS lookup can never find a
-  // FAIL record or the reverse.
-  it('encodes the verdict', () => {
-    expect(cacheArtifactName('42', h, c)).toBe(`fleet-review-pass-pr42-tree-${h}-claim-${c.slice(0, 32)}`)
-    expect(cacheArtifactName('42', h, c, undefined, 'PASS')).toBe(cacheArtifactName('42', h, c))
-    expect(cacheArtifactName('42', h, c, undefined, 'FAIL')).toBe(`fleet-review-fail-pr42-tree-${h}-claim-${c.slice(0, 32)}`)
-    expect(cacheArtifactName('42', h, c, undefined, 'FAIL')).not.toBe(cacheArtifactName('42', h, c, undefined, 'PASS'))
-  })
-})
-
-// ---------------------------------------------------------------------------
 // Rails: the per-specialist design is GONE, and cannot come back by accident.
 // ---------------------------------------------------------------------------
 
@@ -438,107 +363,5 @@ describe('rail: #1092\'s per-specialist checks are deleted (#1158)', () => {
   it('the specialist-review-ci command is gone from the CLI', () => {
     expect(COMMANDS).not.toContain('specialist-review-ci')
     expect(COMMANDS).toContain('review-ci')
-    expect(COMMANDS).toContain('review-gate')
-  })
-
-  it('fleet-review.yml never triggers on a label; its pull_request types are exactly the republish-only actions', () => {
-    const on = (parseYaml(reviewYml) as { on: Record<string, unknown> }).on
-    // What this rail is for: #1158 retired `labeled` as the trigger, and
-    // `labeled` must never come back (see feedback: labels are nouns, not
-    // verbs). Asserting the WHOLE types list, rather than just the absence
-    // of `labeled`, is what makes that stick — a new type cannot be added
-    // here without a deliberate edit to this line.
-    //
-    // #1284 added exactly one: `synchronize`, so the required `fleet/review`
-    // context REAPPEARS on a head that moved. It can only republish what the
-    // PR already earned for this exact diff, or go red; it can never start a
-    // review, structurally (`republishOnly`, ci.ts). The rails that pin that
-    // half live in tests/orchestrator/guards.test.ts — this one only pins
-    // the trigger list itself.
-    //
-    // #2806 added `opened` and `reopened`, republish-only on the same terms
-    // (`REVIEW_REPUBLISH_ACTIONS`), so a PR no CODEOWNERS entry requests a
-    // review on still gets a `fleet/review` check run.
-    //
-    // #2815 moved `review_requested` out of this file's own types into
-    // fleet-review-re-evaluate.yml, which calls it: a run of THIS workflow on
-    // a review request was a newer suite that shadowed the head's carrier.
-    expect(on['pull_request']).toEqual({ types: ['opened', 'synchronize'] })
-    const caller = parseYaml(readFileSync(join(workflowDir, 'fleet-review-re-evaluate.yml'), 'utf8')) as { on: Record<string, unknown> }
-    expect(caller.on).toEqual({ pull_request: { types: ['review_requested'] } })
-    for (const forbiddenType of ['labeled', 'unlabeled', 'edited', 'ready_for_review']) {
-      expect((on['pull_request'] as { types: string[] }).types, forbiddenType).not.toContain(forbiddenType)
-    }
-    for (const forbidden of ['push', 'pull_request_target', 'schedule']) {
-      expect(on[forbidden], forbidden).toBeUndefined()
-    }
-    // No merge-queue arm (#3868 round 3, F5); see fleet-review-job-shape.test.ts.
-    expect(on['merge_group']).toBeUndefined()
-  })
-
-  it('the publishing job is separate, GitHub-hosted, and with the carrier refresh the ONLY writers', () => {
-    const jobs = (parseYaml(reviewYml) as { jobs: Record<string, { 'runs-on': unknown; permissions?: Record<string, string>; needs?: unknown }> }).jobs
-    expect(Object.keys(jobs)).toEqual(['fleet-review', 'publish-reviews', 'refresh-carrier'])
-    // #2813: the carrier refresh re-runs the head's one `fleet/review`
-    // carrier after a review request. GitHub-hosted, after the review, and
-    // its only write is `actions` — it runs no repository code.
-    const refresh = jobs['refresh-carrier']
-    expect(refresh?.['runs-on']).toBe('ubuntu-latest')
-    expect(refresh?.needs).toEqual(['fleet-review'])
-    expect(refresh?.permissions).toEqual({ actions: 'write', checks: 'read' })
-    // #3868 F4: the infrastructure re-run is its own workflow
-    // (fleet-review-infra-rerun.yml), fired on the run's completion; the
-    // publish job stays actions:read.
-    // The job that runs a model next to the review key stays read-only.
-    // `checks: read` lets the gate read the App-recorded PASS (#2884). Still no
-    // `: write` anywhere — pinned separately in guards.test.ts.
-    expect(jobs['fleet-review']?.permissions).toEqual({ contents: 'read', 'pull-requests': 'read', actions: 'read', checks: 'read' })
-    const publish = jobs['publish-reviews']
-    expect(publish?.['runs-on']).toBe('ubuntu-latest')
-    expect(publish?.needs).toEqual(['fleet-review'])
-    expect(publish?.permissions).toEqual({ 'pull-requests': 'write', actions: 'read' })
-  })
-
-  // A FAIL is the case whose reasoning the PR most needs, so publishing
-  // must not be conditioned on the review having passed.
-  it('publishes on a FAIL as well as a PASS — a red check whose reason is only in a log is not reviewable', () => {
-    const jobs = (parseYaml(reviewYml) as { jobs: Record<string, { if?: string }> }).jobs
-    const cond = jobs['publish-reviews']?.if ?? ''
-    expect(cond).toContain("needs.fleet-review.result == 'success'")
-    expect(cond).toContain("needs.fleet-review.result == 'failure'")
-  })
-
-  it('posts the findings as PR COMMENTS, never as a GitHub review the fleet could have counted', () => {
-    expect(reviewYml).toContain('gh pr comment')
-    expect(reviewYml).not.toContain('gh pr review')
-  })
-
-  it('clears labels only AFTER posting, and only on a PASS that judged the diff (#3861)', () => {
-    const publish = reviewYml.slice(reviewYml.indexOf('  publish-reviews:'))
-    const postIdx = publish.indexOf('gh pr comment')
-    const clearIdx = publish.indexOf('issues/$PR/labels/$label')
-    expect(postIdx, 'no comment step').toBeGreaterThan(-1)
-    expect(clearIdx, 'no label-clearing step').toBeGreaterThan(-1)
-    expect(postIdx, 'labels must not be cleared before the reviews are posted').toBeLessThan(clearIdx)
-    // #3861: the job result is always success, so the OUTCOME TOKEN is what
-    // says whether the reviews passed — only a judged PASS clears labels.
-    expect(publish).toContain('PASS:reviewed|PASS:cached) ;;')
-    expect(publish).toContain('no labels to clear (outcome=${OUTCOME_TOKEN:-none})')
-  })
-
-  it('the label-clearing job re-checks the label grammar before acting on it', () => {
-    expect(reviewYml).toContain('^[a-z0-9]+(-[a-z0-9]+)*-reviewer$')
-  })
-
-  it('no label value is ever interpolated into a shell script — env only', () => {
-    const body = reviewYml.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n')
-    for (const m of body.matchAll(/\$\{\{[^}]*\}\}/g)) {
-      const expr = m[0]
-      if (!expr.includes('label') && !expr.includes('requested_reviewer')) continue
-      // Every such expression must appear on an `env:`/`outputs:` assignment
-      // line, never inside a `run:` body.
-      const line = body.slice(0, m.index).split('\n').pop() ?? ''
-      expect(line, expr).toMatch(/^\s+[A-Za-z_][A-Za-z0-9_]*:\s*$|^\s+[A-Za-z_][A-Za-z0-9_-]*:\s/)
-    }
   })
 })

@@ -412,8 +412,6 @@ function ciDeps(secondOpinionImpl: ReviewCiDeps['secondOpinion']): ReviewCiDeps 
     reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
     resolveProfile: async (n: string) => ({ ok: true as const, profile: { agent: n, instructions: `be a ${n}` } }),
     stripExport: async () => {},
-    publishReport: async () => {},
     profileReview: async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS' }),
-    recordResult: async () => {},
   }
 }

@@ -12,9 +12,9 @@ import {
   type WriteFinding,
 } from './write-gate.js'
 import type { TrustSnapshotChange } from '../../packages/protocol/tools/trust-snapshot.js'
-import { scrubSecrets } from './github-app.js'
+import { scrubSecrets } from './scrub-secrets.js'
 import { judgeFragmentChange, type FragmentValidation, type LaneScopeDelta } from './fragment-route.js'
-import { withVerificationMarker } from './review-and-merge-guards.js'
+import { withVerificationMarker } from './verification-guards.js'
 import { resolveVitestNode, withNodeOnPath, type NodeResolutionDeps } from './node-runtime.js'
 import type { Lane } from './config.js'
 
@@ -635,7 +635,7 @@ async function runVitestTarget(
     const { stdout, stderr } = await execFileAsync(trustedVitestBin(worktree), vitestArgv(config, testRoot, outputFile), {
       cwd: testRoot, timeout: 10 * 60_000, maxBuffer: 32 * 1024 * 1024,
       // #2742: a test run is a verification, and a test that shells out to
-      // `review-and-merge` (the 2026-11-11 recursion) must be refused by it.
+      // another verification (the 2026-11-11 recursion) must be refused by it.
       // #2738: the env is the caller's scrubbed one when it ran a commit it did
       // not dispatch itself; the marker is added to either.
       env: withVerificationMarker(env),

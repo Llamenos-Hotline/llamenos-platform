@@ -26,6 +26,7 @@ import {
   DIFF_SCOPE_CONTRACT, OUT_OF_SCOPE_HEADING, VERIFIER_BRIEF, outOfScopeFindings,
 } from '../../orchestrator/src/review.js'
 import { buildProfileReviewPrompt } from '../../orchestrator/src/specialist.js'
+import type { ReviewPayload } from '../../orchestrator/src/review-findings.js'
 import { runReviewCi, composeReviewSet, outOfScopeSummary, GENERAL_REVIEWER, type CiContext, type ReviewCiDeps } from '../../orchestrator/src/ci.js'
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
@@ -59,7 +60,7 @@ const deps = (over: Partial<ReviewCiDeps> = {}): ReviewCiDeps => ({
   reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
   resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
   stripExport: vi.fn(async () => {}),
-  publishReport: vi.fn(async () => {}),
+  publishPayload: vi.fn(async () => {}),
   profileReview: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'nothing in my scope\nVERDICT: PASS' })),
   ...over,
 })
@@ -185,12 +186,14 @@ describe('fleet/review with out-of-scope findings', () => {
   // The full text still reaches the PR comment too. The two channels fail
   // independently: `writeReviewReport` is non-fatal by design, so the check
   // summary is what makes the finding undroppable.
-  it('still publishes the reviewer text in full', async () => {
-    const d = deps({ secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: PASS_WITH_FINDING })) })
-    await runReviewCi(d)
-    expect(d.publishReport).toHaveBeenCalledWith([
-      { reviewer: 'general', verdict: 'PASS', body: PASS_WITH_FINDING },
-    ])
+  it('still publishes the reviewer text in full, inside the one review', async () => {
+    const payloads: ReviewPayload[] = []
+    await runReviewCi(deps({
+      secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: PASS_WITH_FINDING })),
+      publishPayload: async (p) => { payloads.push(p) },
+    }))
+    expect(payloads).toHaveLength(1)
+    expect(payloads[0]?.body).toContain('readerPubkeys: []')
   })
 
   it('adds nothing to the summary when no findings were reported', async () => {

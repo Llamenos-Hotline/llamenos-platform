@@ -6,8 +6,8 @@
  * findings — `F1 issue (blocking): …` — and the verdict derives mechanically
  * from the labels: any `(blocking)` finding means changes requested, none
  * means pass. This module owns the grammar (the contract text the reviewer
- * reads), the parser, the derivation, and the GitHub review payload the
- * publish job posts.
+ * reads), the parser, the derivation, and the ONE GitHub review fleet-review.yml
+ * posts (#3868): APPROVE, COMMENT or REQUEST_CHANGES.
  *
  * The derivation is appended to the reviewer's text as the internal
  * `VERDICT:` line the rest of the pipeline already reads (`parseVerdict`,
@@ -40,9 +40,10 @@ Rules:
   domain tags (e.g. \`(blocking, security)\`, \`(non-blocking, test)\`).
 - \`issue\` and \`todo\` are normally \`(blocking)\`; \`suggestion\` and \`nitpick\` are \`(non-blocking)\`.
   A blocking finding is a defect this diff introduced that must be fixed before merge.
-- Only \`(blocking)\` findings gate the pull request. The verdict is derived from these labels:
-  any blocking finding means changes requested; none means pass. Do NOT write a separate verdict
-  line — the gate reads the labels.
+- Only \`(blocking)\` findings gate the pull request. The review is derived from these labels:
+  any blocking finding requests changes; otherwise a \`question\` you need answered before you can
+  sign off makes it a comment; otherwise it approves. Do NOT write a separate verdict line — the
+  labels decide.
 - A finding you cannot anchor to a changed line still names its best \`path:line\` and says in the
   problem where it belongs; the gate keeps it in the review body.
 - If you found nothing, write exactly one line under the heading:
@@ -237,8 +238,22 @@ export interface ReviewInlineComment {
   body: string
 }
 
+/** The review events fleet-review.yml may post — GitHub's three. */
+export const REVIEW_EVENTS = ['APPROVE', 'COMMENT', 'REQUEST_CHANGES'] as const
+export type ReviewEvent = (typeof REVIEW_EVENTS)[number]
+
+/** The hidden first line of every fleet review body. fleet-review.yml's post
+ *  job reads it to tell the fleet's own earlier REQUEST_CHANGES (which a later
+ *  APPROVE from the same identity is meant to clear) from one a person wrote
+ *  by hand under that identity (which it must never clear). */
+export const FLEET_REVIEW_MARKER = '<!-- fleet-review -->'
+
+/** GitHub caps a review body at 65,536 characters; stay under it with room
+ *  for the truncation note. */
+const REVIEW_BODY_LIMIT = 60_000
+
 export interface ReviewPayload {
-  event: 'REQUEST_CHANGES' | 'COMMENT'
+  event: ReviewEvent
   body: string
   comments: ReviewInlineComment[]
 }
@@ -325,49 +340,50 @@ function renderFinding(f: ReviewFinding, id: number, reviewer: string | undefine
 }
 
 /**
- * Compose the GitHub review the publish job posts (#3861):
- *  - any blocking finding → `REQUEST_CHANGES`, with an inline comment for
- *    every blocking finding whose `path:line` the diff can anchor (each
- *    prefixed with its ID); a finding that cannot be anchored stays in the
- *    body, saying where it belongs;
- *  - no blocking finding → `COMMENT` (this CI composer never APPROVEs;
- *    the code-owner approval is the local approver's act, review-gate.ts), findings listed in the body, NO inline
- *    comments.
+ * Compose the ONE GitHub review fleet-review.yml posts (#3868). The event is
+ * the reviewers' call, read from their labels:
+ *  - any blocking finding (or any reviewer's FAIL) → `REQUEST_CHANGES`, with
+ *    an inline comment for every blocking finding whose `path:line` the diff
+ *    can anchor (each prefixed with its ID); a finding that cannot be
+ *    anchored stays in the body, saying where it belongs;
+ *  - otherwise any `question`, or any PASS whose findings could not be read,
+ *    → `COMMENT`: the review does not sign off on what it cannot show;
+ *  - otherwise → `APPROVE`.
+ * The body carries every finding and, folded, each reviewer's full text —
+ * nothing is posted anywhere else.
  *
- * Only substantive verdicts compose a payload; UNREADABLE inputs are the
- * infrastructure path (comment + re-run), never a review.
+ * Only substantive verdicts compose a payload; an UNREADABLE input means no
+ * review at all (`undefined`).
  */
 export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: string): ReviewPayload | undefined {
-  const substantive = inputs.filter((i) => i.verdict === 'PASS' || i.verdict === 'FAIL')
-  if (substantive.length === 0) return undefined
+  if (inputs.length === 0 || inputs.some((i) => i.verdict === 'UNREADABLE')) return undefined
   const anchors = diffAnchors(diff)
-  const multi = substantive.length > 1
+  const multi = inputs.length > 1
   const blocks: string[] = []
   const comments: ReviewInlineComment[] = []
   let anyBlocking = false
+  let anyQuestion = false
+  let anyUnparsed = false
   let id = 0
-  for (const input of substantive) {
-    // The verdict is authoritative over the parsed labels: a substantive FAIL
-    // is a rejection even when its text's LAST findings section happens to
-    // parse as a pass (cached multi-reviewer text is composed from several
-    // sections, and only the last is parsed). Without this, a cached FAIL
-    // whose last reviewer passed would post COMMENT and dismiss the block
-    // (#3868 F2).
+  for (const input of inputs) {
+    // The verdict is authoritative over the parsed labels: a FAIL is a
+    // rejection even when its text's LAST findings section happens to parse
+    // as a pass (#3868 F2).
     const failByVerdict = input.verdict === 'FAIL'
     anyBlocking ||= failByVerdict
     const findings = parseFindings(input.text)
     if (findings === undefined) {
-      // A substantive verdict whose text carries no readable findings
-      // section (a carried/cached verdict composed before this format, or
-      // a chunk-composed text). Its verdict still gates; the body carries
-      // the text as-is under a note.
+      // A verdict whose text carries no readable findings section (a
+      // chunk-composed text). A FAIL still rejects; a PASS cannot approve,
+      // because nothing shows what was checked. Its full text is folded below.
+      anyUnparsed = true
       id += 1
       blocks.push(
         `F${id} ${failByVerdict ? 'issue (blocking)' : 'note (non-blocking)'}:${multi ? ` [${input.reviewer}]` : ''} ` +
         `${failByVerdict ? 'this reviewer rejected the diff' : 'this reviewer passed the diff'} (findings not in the numbered format)`,
-        `- path: (see the reviewer's full text in the PR comments)`,
-        `- problem: ${failByVerdict ? 'the reviewer found a blocking defect; its full text is posted as a comment on this PR' : 'no blocking defect found'}`,
-        '- fix: see the reviewer\'s full text on this PR',
+        `- path: (see this reviewer's full text below)`,
+        `- problem: ${failByVerdict ? 'the reviewer found a blocking defect; its full text is below' : 'no blocking defect found'}`,
+        '- fix: see this reviewer\'s full text below',
       )
       continue
     }
@@ -376,6 +392,7 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
       id += 1
       const anchored = f.path !== undefined && f.line !== undefined && anchors.has(`${f.path}:${f.line}`)
       blocks.push(renderFinding(f, id, multi ? input.reviewer : undefined, anchored))
+      if (f.label === 'question') anyQuestion = true
       if (f.blocking) {
         anyBlocking = true
         emittedBlocking = true
@@ -395,24 +412,38 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
       blocks.push(
         `F${id} issue (blocking):${multi ? ` [${input.reviewer}]` : ''} this reviewer rejected the diff ` +
         '(its verdict is FAIL; the findings section names no blocking label)',
-        `- path: (see the reviewer's full text in the PR comments)`,
-        `- problem: the reviewer's verdict is a rejection; its full text is posted as a comment on this PR`,
-        '- fix: see the reviewer\'s full text on this PR',
+        `- path: (see this reviewer's full text below)`,
+        `- problem: the reviewer's verdict is a rejection; its full text is below`,
+        '- fix: see this reviewer\'s full text below',
       )
     }
   }
-  const event = anyBlocking ? 'REQUEST_CHANGES' as const : 'COMMENT' as const
-  const verdictLine = anyBlocking
-    ? `**Changes requested** — ${id} finding${id === 1 ? '' : 's'}, at least one blocking. Fix the blocking findings and push a new head; a PASS on the new head dismisses this review.`
-    : `**Pass** — no blocking findings${id > 0 ? ` (${id} non-blocking finding${id === 1 ? '' : 's'} below, for follow-up)` : ''}.`
-  const body = [
+  const event: ReviewEvent = anyBlocking ? 'REQUEST_CHANGES' : anyQuestion || anyUnparsed ? 'COMMENT' : 'APPROVE'
+  const count = `${id} finding${id === 1 ? '' : 's'}`
+  const verdictLine = event === 'REQUEST_CHANGES'
+    ? `**Changes requested** — ${count}, at least one blocking. Fix the blocking findings, push, and re-request this review.`
+    : event === 'COMMENT'
+      ? anyQuestion
+        ? `**Questions** — no blocking findings, but ${count} include a question to answer before this review can approve. Answer it, then re-request this review.`
+        : '**No approval** — no blocking findings, but a reviewer\'s findings were not in the numbered format, so this review cannot show what it checked. Re-request this review.'
+      : `**Approved** — no blocking findings${id > 0 ? ` (${count} below, non-blocking, for follow-up)` : ''}.`
+  const fullTexts = inputs.map((i) =>
+    `<details><summary>${i.reviewer} — full review (${i.verdict})</summary>\n\n${i.text.trim()}\n\n</details>`)
+  const body = truncateBody([
+    FLEET_REVIEW_MARKER,
     verdictLine,
     '',
-    'Conventional Comments — the verdict derives from the labels: any `(blocking)` finding means changes requested.',
+    'Conventional Comments — the review event derives from the labels: any `(blocking)` finding requests changes.',
     '',
     FINDINGS_HEADING,
     '',
     ...(blocks.length === 0 ? ['None.'] : blocks.flatMap((b) => [b, ''])),
-  ].join('\n').trimEnd()
+    ...fullTexts.flatMap((t) => [t, '']),
+  ].join('\n').trimEnd())
   return { event, body, comments: event === 'REQUEST_CHANGES' ? comments : [] }
+}
+
+function truncateBody(body: string): string {
+  if (body.length <= REVIEW_BODY_LIMIT) return body
+  return `${body.slice(0, REVIEW_BODY_LIMIT)}\n\n… (truncated: GitHub caps a review body at 65,536 characters; the findings above are complete only up to this point)`
 }

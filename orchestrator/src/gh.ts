@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { PR_COMMITS_PAGE_SIZE, type PrCommitIdentity } from './ci.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -37,8 +36,8 @@ export const REPO = 'Llamenos-Hotline/llamenos-platform'
  * check-run READ with `..` as its ref lands on the endpoint that CREATES a
  * check run (#1673). Forty lowercase hex characters cannot contain a dot, a
  * percent sign or a slash, so a path built from one stays on the commit it
- * names. The check-run rail in `guards.test.ts` admits a reader outside
- * `review-and-merge.ts` only when its path is built through this function.
+ * names. The check-run rail in `guards.test.ts` admits a reader only when its
+ * path is built through this function.
  */
 export function commitSha(ref: string): string {
   if (!/^[0-9a-f]{40}$/.test(ref)) throw new Error(`not a 40-hex commit SHA: ${JSON.stringify(ref)}`)
@@ -79,8 +78,7 @@ export function normalizePrReference(raw: string): string {
  * than `api` DOES accept it (`gh issue list -R owner/repo`, etc.) — `api` is
  * the one raw HTTP passthrough where the repo has to be embedded in the
  * endpoint path itself, which every caller in this codebase already does
- * (`repos/${REPO}/...` — see `review-cache.ts`'s `lookup`, and this PR's own
- * `GitHubSink.editComment`, which hit the identical failure while adding
+ * (`repos/${REPO}/...` — see `GitHubSink.editComment`, which hit the identical failure while adding
  * digest/halt-resume reporting). Appending `-R` onto an `api` call used to
  * make `gh` itself reject the whole invocation before it ever reached
  * GitHub, which `ghJson`'s catch-all then silently turned into an
@@ -148,24 +146,3 @@ export async function ghJson<T>(
   }
 }
 
-/**
- * The PR's commits by identity — ONE page, `PR_COMMITS_PAGE_SIZE` — or
- * `undefined` when unreadable (`commitsAllBotAuthored` reads that as "not all
- * bot": fail closed). Needs only `pull-requests: read`.
- */
-export async function readPrCommits(
-  pr: string,
-  onFailure?: (detail: string) => void,
-): Promise<PrCommitIdentity[] | undefined> {
-  if (!/^[0-9]+$/.test(pr)) return undefined
-  const data = await ghJson<{
-    sha: string
-    author?: { login?: string | null } | null
-    committer?: { login?: string | null } | null
-    commit?: { verification?: { verified?: boolean | null } | null } | null
-  }[]>(['api', `repos/${REPO}/pulls/${pr}/commits?per_page=${PR_COMMITS_PAGE_SIZE}`], 30_000, onFailure)
-  if (!Array.isArray(data)) return undefined
-  return data.map((c) => ({ sha: c.sha, authorLogin: c.author?.login, committerLogin: c.committer?.login,
-    verified: c.commit?.verification?.verified,
-  }))
-}

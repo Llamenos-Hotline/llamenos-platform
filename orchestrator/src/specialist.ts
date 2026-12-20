@@ -203,8 +203,7 @@ export function buildProfileReviewPrompt(
 
 /**
  * What a profile decides about the engine that runs it — spread into
- * `invokeVerifierEngine` by both profile paths (the CI gate and
- * `review-and-merge`), so the two cannot disagree.
+ * `invokeVerifierEngine` by every profile review, so no two can disagree.
  *
  * Decided here, where the profile is known: `crypto-security-reviewer` and
  * `supply-chain-reviewer` require the claude engine whatever
