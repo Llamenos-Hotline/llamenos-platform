@@ -70,7 +70,7 @@ describe('the predicate — no stuck state, no fail-open', () => {
   const notCovered = { covered: false as const, reason: 'no PASS' }
 
   it('the approver\'s own outstanding CR does not refuse the approval that clears it (F6)', () => {
-    const reviews: PrReviewSummary[] = [{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD }]
+    const reviews: PrReviewSummary[] = [{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: gateChangesBody('F1 issue (blocking): x', HEAD) }]
     expect(decideReviewGateAction({ coverage: covered, reviews, headSha: HEAD }).kind).toBe('approve')
   })
 
@@ -97,5 +97,59 @@ describe('the predicate — no stuck state, no fail-open', () => {
 
   it('the bot login and the approver login are distinct identities', () => {
     expect(FLEET_REVIEW_BOT_LOGIN).not.toBe(GATE_APPROVER_LOGIN)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #3868 round 3
+// ---------------------------------------------------------------------------
+
+describe('F2: only the gate\'s OWN reviews are exempt — the operator\'s manual objection blocks', () => {
+  const covered = { covered: true as const, via: 'PASS' }
+
+  it('a manual CHANGES_REQUESTED by the code owner (no gate prefix) refuses the approval', () => {
+    const reviews: PrReviewSummary[] = [
+      { login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: 'I do not like this design' },
+    ]
+    const action = decideReviewGateAction({ coverage: covered, reviews, headSha: HEAD })
+    expect(action.kind).toBe('refuse')
+  })
+
+  it('the gate\'s own REQUEST_CHANGES (body prefix `fleet/review gate:`) does not refuse the approval that clears it', () => {
+    const reviews: PrReviewSummary[] = [
+      { login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: gateChangesBody('F1 issue (blocking): x', HEAD) },
+    ]
+    expect(decideReviewGateAction({ coverage: covered, reviews, headSha: HEAD }).kind).toBe('approve')
+  })
+
+  it('a manual objection AFTER the gate\'s own request-changes still blocks (the latest review decides)', () => {
+    const reviews: PrReviewSummary[] = [
+      { login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', body: gateChangesBody('x', HEAD), submittedAt: '2026-12-20T10:00:00Z' },
+      { login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', body: 'my own concern', submittedAt: '2026-12-20T11:00:00Z' },
+    ]
+    expect(decideReviewGateAction({ coverage: covered, reviews, headSha: HEAD }).kind).toBe('refuse')
+  })
+})
+
+describe('F6: a COMMENTED or PENDING review never replaces a reviewer\'s changes-requested', () => {
+  it('CR then COMMENTED: the CR still stands', () => {
+    const reviews: PrReviewSummary[] = [
+      { login: 'alice', state: 'CHANGES_REQUESTED', submittedAt: '2026-12-20T10:00:00Z' },
+      { login: 'alice', state: 'COMMENTED', submittedAt: '2026-12-20T11:00:00Z' },
+    ]
+    expect(latestReviewPerLogin(reviews).get('alice')?.state).toBe('CHANGES_REQUESTED')
+    expect(outstandingBlockingReviews(reviews).map((r) => r.login)).toEqual(['alice'])
+    expect(decideReviewGateAction({ coverage: { covered: true, via: 'PASS' }, reviews, headSha: HEAD }).kind).toBe('refuse')
+  })
+
+  it('CR then PENDING: the CR still stands; CR then APPROVED/DISMISSED clears it', () => {
+    const crThen = (state: string): PrReviewSummary[] => [
+      { login: 'alice', state: 'CHANGES_REQUESTED', submittedAt: '2026-12-20T10:00:00Z' },
+      { login: 'alice', state: 'PENDING', submittedAt: '2026-12-20T11:00:00Z' },
+      ...(state === 'PENDING' ? [] : [{ login: 'alice', state, submittedAt: '2026-12-20T12:00:00Z' }]),
+    ]
+    expect(outstandingBlockingReviews(crThen('PENDING'))).toHaveLength(1)
+    expect(outstandingBlockingReviews(crThen('APPROVED'))).toHaveLength(0)
+    expect(outstandingBlockingReviews(crThen('DISMISSED'))).toHaveLength(0)
   })
 })

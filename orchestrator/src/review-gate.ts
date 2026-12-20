@@ -86,12 +86,21 @@ export async function readPrReviews(
   }))
 }
 
-/** Each reviewer's LATEST review, by `submittedAt` (array order as the
- *  tiebreak — the REST list is chronological). A reviewer's state is their
- *  newest review, so an APPROVE after a CHANGES_REQUESTED clears it. */
+/** The prefix every review the gate itself posts carries (its APPROVE and its
+ *  REQUEST_CHANGES). It is how the gate recognises ITS OWN earlier review —
+ *  never a login, which the operator's manual review shares. */
+export const GATE_REVIEW_PREFIX = 'fleet/review gate:'
+
+/** Each reviewer's LATEST decisive review, by `submittedAt` (array order as
+ *  the tiebreak — the REST list is chronological). A reviewer's state is
+ *  their newest APPROVED / CHANGES_REQUESTED / DISMISSED review, so an APPROVE
+ *  after a CHANGES_REQUESTED clears it. A COMMENTED or PENDING review is
+ *  not a decision and clears nothing: GitHub does not lift a changes-requested
+ *  with a comment (F6). */
 export function latestReviewPerLogin(reviews: readonly PrReviewSummary[]): Map<string, PrReviewSummary> {
   const latest = new Map<string, PrReviewSummary>()
   for (const r of reviews) {
+    if (r.state === 'COMMENTED' || r.state === 'PENDING') continue
     const prev = latest.get(r.login)
     if (prev === undefined || (r.submittedAt ?? '') >= (prev.submittedAt ?? '')) latest.set(r.login, r)
   }
@@ -100,13 +109,15 @@ export function latestReviewPerLogin(reviews: readonly PrReviewSummary[]): Map<s
 
 /**
  * The outstanding BLOCKING findings: a latest CHANGES_REQUESTED review from
- * anyone whose objection the fleet must respect. Two identities are exempt:
- *  - the bot (`FLEET_REVIEW_BOT_LOGIN`): its review is informational and
- *    blocks nothing on GitHub; a PASS on the head supersedes it;
- *  - the approver (`GATE_APPROVER_LOGIN`): its own REQUEST_CHANGES is cleared
- *    BY the predicate-gated APPROVE — counting it here would be the stuck
- *    state F6 names (the approval could never fire because the objection it
- *    exists to clear would refuse it).
+ * anyone whose objection the fleet must respect. Two reviews are exempt:
+ *  - the bot's (`FLEET_REVIEW_BOT_LOGIN`): informational, blocks nothing on
+ *    GitHub; a PASS on the head supersedes it;
+ *  - the gate's OWN REQUEST_CHANGES (a review by the approver whose body
+ *    starts `GATE_REVIEW_PREFIX`): cleared BY the predicate-gated APPROVE —
+ *    counting it would be the stuck state, the approval could never fire
+ *    because the objection it exists to clear would refuse it. The approver's
+ *    MANUAL objection (any other body) is the human code owner speaking and
+ *    blocks like anyone's: the gate never approves over it (F2).
  * Everyone else — a human, another reviewer — blocks: the fleet never
  * approves over an outstanding human objection.
  */
@@ -114,7 +125,8 @@ export function outstandingBlockingReviews(reviews: readonly PrReviewSummary[]):
   const blocking: PrReviewSummary[] = []
   for (const r of latestReviewPerLogin(reviews).values()) {
     if (r.state !== 'CHANGES_REQUESTED') continue
-    if (r.login === FLEET_REVIEW_BOT_LOGIN || r.login === GATE_APPROVER_LOGIN) continue
+    if (r.login === FLEET_REVIEW_BOT_LOGIN) continue
+    if (r.login === GATE_APPROVER_LOGIN && (r.body ?? '').startsWith(GATE_REVIEW_PREFIX)) continue
     blocking.push(r)
   }
   return blocking
@@ -238,13 +250,13 @@ export function defaultGateReviewIo(): GateReviewIo {
 /** The APPROVE body: names the PASS evidence, so an approval is never a bare
  *  rubber stamp — it says which verdict covers this head. */
 export function gateApproveBody(via: string, headSha: string): string {
-  return `fleet/review gate: a PASS covers this head (\`${headSha}\`) and its review set — ${via}. ` +
+  return `${GATE_REVIEW_PREFIX} a PASS covers this head (\`${headSha}\`) and its review set — ${via}. ` +
     'No outstanding blocking findings. Approved as code owner by the mechanical gate predicate (#3868).'
 }
 
 /** The REQUEST_CHANGES body: carries the fleet reviewer's findings verbatim,
  *  framed as the code owner's objection so GitHub blocks the merge. */
 export function gateChangesBody(findings: string, headSha: string): string {
-  return `fleet/review gate: the review of this head (\`${headSha}\`) found blocking defects — requesting changes as code owner ` +
+  return `${GATE_REVIEW_PREFIX} the review of this head (\`${headSha}\`) found blocking defects — requesting changes as code owner ` +
     `so the merge is blocked until they are addressed (#3868).\n\n${findings}`
 }

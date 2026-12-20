@@ -35,6 +35,14 @@ const facts = (over: Partial<PrSnapshotFacts> = {}): PrSnapshotFacts => ({
   ...over,
 })
 
+/** The review App's recorded PASS, bound to the review set and description
+ *  `facts()` is judged under — the only check run a head's review is reused on (#3868 F1). */
+const recordedPassBinding = () => reviewBinding(reviewSetTag([]), claimDigest(facts().claim))
+const recordedPass = (over: Partial<CheckRunInfo> = {}): CheckRunInfo => ({
+  id: 1, name: REVIEW_RECORDED_JOB, status: 'completed', conclusion: 'success',
+  app: { slug: 'llamenos-fleet-review' }, external_id: recordedPassBinding(), ...over,
+})
+
 const requiredChecks = (over: Partial<RequiredCheck>[] = []): RequiredCheck[] => [
   { name: 'ci-status', state: 'SUCCESS', bucket: 'pass' },
   { name: REVIEW_JOB, state: 'SUCCESS', bucket: 'pass' },
@@ -45,24 +53,22 @@ const requiredChecks = (over: Partial<RequiredCheck>[] = []): RequiredCheck[] =>
  *  state of every PR that never asked for a specialist (#1092). */
 
 describe('hasSuccessfulReview', () => {
-  it('is true only when a check-run explicitly concluded success', () => {
-    expect(hasSuccessfulReview([{ id: 1, status: 'completed', conclusion: 'success' }])).toBe(true)
+  it('is true only when the App-recorded, bound check-run explicitly concluded success', () => {
+    expect(hasSuccessfulReview([recordedPass()], recordedPassBinding())).toBe(true)
   })
   it('is false for a failure, a neutral, or an in-progress run — never reused as fresh', () => {
-    expect(hasSuccessfulReview([{ id: 1, status: 'completed', conclusion: 'failure' }])).toBe(false)
-    expect(hasSuccessfulReview([{ id: 1, status: 'completed', conclusion: 'neutral' }])).toBe(false)
-    expect(hasSuccessfulReview([{ id: 1, status: 'in_progress', conclusion: null }])).toBe(false)
+    const b = recordedPassBinding()
+    expect(hasSuccessfulReview([recordedPass({ conclusion: 'failure' })], b)).toBe(false)
+    expect(hasSuccessfulReview([recordedPass({ conclusion: 'neutral' })], b)).toBe(false)
+    expect(hasSuccessfulReview([recordedPass({ status: 'in_progress', conclusion: null })], b)).toBe(false)
   })
   it('is false for no check-runs at all, and for an unreadable (undefined) lookup', () => {
-    expect(hasSuccessfulReview([])).toBe(false)
-    expect(hasSuccessfulReview(undefined)).toBe(false)
+    expect(hasSuccessfulReview([], 'b')).toBe(false)
+    expect(hasSuccessfulReview(undefined, 'b')).toBe(false)
   })
   it('is true if ANY recorded run for the sha succeeded, even alongside an earlier failure', () => {
-    const runs: CheckRunInfo[] = [
-      { id: 1, status: 'completed', conclusion: 'failure' },
-      { id: 2, status: 'completed', conclusion: 'success' },
-    ]
-    expect(hasSuccessfulReview(runs)).toBe(true)
+    const runs: CheckRunInfo[] = [recordedPass({ id: 1, conclusion: 'failure' }), recordedPass({ id: 2 })]
+    expect(hasSuccessfulReview(runs, recordedPassBinding())).toBe(true)
   })
 })
 
@@ -235,7 +241,7 @@ describe('runReviewAndMerge', () => {
 
   it('freshness hit: a prior successful check-run for this exact head skips the engine entirely', async () => {
     const deps = baseDeps({
-      fetchReviewCheckRuns: vi.fn(async () => [{ id: 1, status: 'completed', conclusion: 'success' }]),
+      fetchReviewCheckRuns: vi.fn(async () => [recordedPass()]),
     })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
     expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
@@ -320,7 +326,7 @@ describe('runReviewAndMerge', () => {
   // a fresh run without `merge` records and stops.
   it('--fresh --merge reviews afresh past an existing green and then merges on the fresh verdict', async () => {
     const deps = baseDeps({
-      fetchReviewCheckRuns: vi.fn(async () => [{ id: 1, status: 'completed', conclusion: 'success' }]),
+      fetchReviewCheckRuns: vi.fn(async () => [recordedPass()]),
     })
     const outcome = await runReviewAndMerge('9', deps, { fresh: true, merge: true })
     expect(deps.fetchReviewCheckRuns).not.toHaveBeenCalled()
@@ -330,7 +336,7 @@ describe('runReviewAndMerge', () => {
 
   it('--fresh reviews afresh past an existing green, posts, and (view-only by default) never merges', async () => {
     const deps = baseDeps({
-      fetchReviewCheckRuns: vi.fn(async () => [{ id: 1, status: 'completed', conclusion: 'success' }]),
+      fetchReviewCheckRuns: vi.fn(async () => [recordedPass()]),
     })
     const outcome = await runReviewAndMerge('9', deps, { fresh: true })
     expect(deps.fetchReviewCheckRuns).not.toHaveBeenCalled()
@@ -369,7 +375,7 @@ describe('runReviewAndMerge', () => {
 
   it('#2884: a PASS already on the head (reused) still heals a red carrier', async () => {
     const deps = baseDeps({
-      fetchReviewCheckRuns: vi.fn(async () => [{ id: 1, status: 'completed', conclusion: 'success' }]),
+      fetchReviewCheckRuns: vi.fn(async () => [recordedPass()]),
     })
     await runReviewAndMerge('9', deps, {})
     expect(deps.postCheckRun).not.toHaveBeenCalled()
@@ -584,7 +590,7 @@ describe('mutation: reusing a FAIL as fresh must fail', () => {
     // If this ever regressed to `.some((c) => c.conclusion != null)` or
     // similar, this assertion — not just the orchestration test above —
     // catches it directly against the pure predicate.
-    expect(hasSuccessfulReview([{ id: 1, status: 'completed', conclusion: 'failure' }])).toBe(false)
+    expect(hasSuccessfulReview([recordedPass({ conclusion: 'failure' })], recordedPassBinding())).toBe(false)
   })
 })
 
@@ -980,7 +986,7 @@ describe('runReviewAndMerge fails CLOSED when a verdict cannot be recorded (#148
 
   it('the freshness-hit path needs no App credentials at all — it posts nothing', async () => {
     const deps = baseDeps({
-      fetchReviewCheckRuns: vi.fn(async () => [{ id: 1, status: 'completed', conclusion: 'success' }]),
+      fetchReviewCheckRuns: vi.fn(async () => [recordedPass()]),
       recorderReady: vi.fn(async () => ({ ok: false as const, reason: 'FLEET_REVIEW_APP_ID is not set' })),
     })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
@@ -1122,7 +1128,7 @@ describe('runReviewAndMerge is VIEW-ONLY by default (#2742)', () => {
   })
 
   it('a reused passing review is also view-only, and says it was reused', async () => {
-    const deps = baseDeps({ fetchReviewCheckRuns: vi.fn(async () => [{ id: 1, status: 'completed', conclusion: 'success' }]) })
+    const deps = baseDeps({ fetchReviewCheckRuns: vi.fn(async () => [recordedPass()]) })
     const outcome = await runReviewAndMerge('9', deps)
     expect(outcome).toMatchObject({ kind: 'view-only', reused: true })
     expect(deps.invokeReviewer).not.toHaveBeenCalled()
@@ -1300,5 +1306,48 @@ describe('runReviewAndMerge refuses a second concurrent run on one PR (#2742)', 
     })
     expect((await runReviewAndMerge('9', deps)).kind).toBe('not-mergeable')
     expect(release).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #3868 round 3, F1: a carrier's colour is never evidence of a PASS.
+// ---------------------------------------------------------------------------
+
+describe('#3868 F1: review-and-merge never reuses the Actions carrier\'s colour', () => {
+  const botCr = { login: 'github-actions[bot]', state: 'CHANGES_REQUESTED', commitId: 'head111', submittedAt: '2026-12-20T10:00:00Z' }
+  // Since #3861 the Actions carrier concludes `success` on EVERY outcome —
+  // REJECTED and NO-VERDICT included — so its colour says nothing.
+  const carrier = { id: 1, name: REVIEW_JOB, status: 'completed', conclusion: 'success', app: { slug: 'github-actions' }, external_id: null }
+
+  it('hasSuccessfulReview: an Actions carrier is not a PASS, whatever its colour', () => {
+    expect(hasSuccessfulReview([carrier], 'fleet-review:v1;set=general;claim=00')).toBe(false)
+  })
+
+  it('hasSuccessfulReview: reuse needs a bound App-recorded PASS — the binding is mandatory', () => {
+    const recorded = { id: 2, name: REVIEW_RECORDED_JOB, status: 'completed', conclusion: 'success', app: { slug: 'llamenos-fleet-review' }, external_id: 'b' }
+    expect(hasSuccessfulReview([recorded], 'b')).toBe(true)
+    expect(hasSuccessfulReview([recorded], undefined)).toBe(false)
+    expect(hasSuccessfulReview([recorded], 'other')).toBe(false)
+  })
+
+  it('a green carrier + the bot\'s CR on the head: the review RUNS, and a FAIL is never approved as the code owner', async () => {
+    const approveAsGate = vi.fn(async () => {})
+    const deps = baseDeps({
+      fetchReviewCheckRuns: vi.fn(async () => [carrier]),
+      readPrReviews: vi.fn(async () => [botCr]),
+      invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'F1 issue (blocking): x' })),
+      approveAsGate,
+    })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(deps.invokeReviewer).toHaveBeenCalledTimes(1)
+    expect(approveAsGate).not.toHaveBeenCalled()
+    expect(deps.merge).not.toHaveBeenCalled()
+    expect(outcome.kind).toBe('not-mergeable')
+  })
+
+  it('a green carrier with no review at all is not merged on its colour', async () => {
+    const deps = baseDeps({ fetchReviewCheckRuns: vi.fn(async () => [carrier]) })
+    await runReviewAndMerge('9', deps, { merge: true })
+    expect(deps.invokeReviewer).toHaveBeenCalledTimes(1)
   })
 })

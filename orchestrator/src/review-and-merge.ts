@@ -123,12 +123,16 @@ const checkRunsPath = (sha: string, name: string) =>
   `repos/${REPO}/commits/${sha}/check-runs?check_name=${encodeURIComponent(name)}`
 
 /**
- * Reads every `fleet/review`-named check-run, and every `fleet/review/recorded`
- * one (the review App's, #2816), recorded against this exact commit — never a time window, never the PR number, exactly as
+ * Reads the review App's recorded verdicts (`fleet/review/recorded`) on this
+ * exact commit — never a time window, never the PR number, exactly as
  * `review-cache.ts`'s own module comment argues for its artifact cache: a
  * rebase changes the head SHA, so a stale review can never be mistaken for a
  * fresh one, and a re-run of this command on an UNCHANGED head always finds
- * what an earlier run of it (or of the Actions workflow) already posted.
+ * what an earlier run of it already posted.
+ *
+ * Never the Actions `fleet/review` carrier (#3868 F1): since #3861 it
+ * concludes `success` on EVERY outcome — rejected and no-verdict included —
+ * so its colour is not evidence of a PASS and is not read here.
  *
  * `undefined` on any read failure (auth, network, rate limit) — `ghJson`'s
  * own contract — and `hasSuccessfulReview` below treats that identically to
@@ -136,34 +140,22 @@ const checkRunsPath = (sha: string, name: string) =>
  * direction every other cache in this fleet takes.
  */
 export async function fetchReviewCheckRuns(sha: string): Promise<CheckRunInfo[] | undefined> {
-  const [carriers, recorded] = await Promise.all([REVIEW_JOB, REVIEW_RECORDED_JOB].map((name) =>
-    ghJson<CheckRunsResponse>(['api', checkRunsPath(sha, name)])))
-  // Either read failing is "could not look", which must read the same as no
-  // check run at all — never as a PASS found on the other name alone.
-  if (carriers === undefined || recorded === undefined) return undefined
-  return [...carriers.check_runs, ...recorded.check_runs]
+  return (await ghJson<CheckRunsResponse>(['api', checkRunsPath(sha, REVIEW_RECORDED_JOB)]))?.check_runs
 }
 
 /**
- * A prior `failure` (or `neutral`, or a run still `in_progress`) is NEVER
- * treated as fresh — only an explicit `success` skips the engine. This is
- * what makes "reuse a FAIL as fresh" the one shape this function must never
- * produce: a diff that failed review keeps failing review, on every head SHA
- * it was ever posted against, until a genuinely new head earns a genuinely
- * new PASS.
+ * Whether this head already carries a PASS this command may reuse: ONLY a
+ * `success` the review App recorded under `fleet/review/recorded`, BOUND to
+ * the review set and description this run would judge now (#2884 — the gate
+ * refuses an unbound one, `appRecordedVerdictFrom`). The binding is
+ * mandatory: there is no unbound reuse, and no other author's green is a PASS
+ * — the Actions carrier concludes success on a rejection too (#3868 F1). A
+ * prior `failure`, `neutral` or in-progress run is never fresh, so "reuse a
+ * FAIL as fresh" stays the one shape this function cannot produce.
  */
-export function hasSuccessfulReview(checkRuns: CheckRunInfo[] | undefined, binding?: string): boolean {
-  // A PASS the review App recorded is reusable only when it is BOUND to the
-  // review set and description this run would judge now (#2884): the gate
-  // refuses an unbound one (`appRecordedVerdictFrom`), so reusing it here
-  // would skip the review and leave a head the carrier still cannot clear.
-  // Any other author's green (the Actions job's own) is the gate's verdict
-  // already, and counts as it always did. The App's own is believed only under
-  // the name the gate reads (#2816): one posted as `fleet/review` before that
-  // was a second carrier, and the carrier never reads it.
-  return checkRuns?.some((c) => c.conclusion === 'success' &&
-    (c.app?.slug !== REVIEW_RECORDER_APP_SLUG ||
-      (c.name === REVIEW_RECORDED_JOB && (binding === undefined || c.external_id === binding)))) ?? false
+export function hasSuccessfulReview(checkRuns: CheckRunInfo[] | undefined, binding: string | undefined): boolean {
+  return binding !== undefined && (checkRuns?.some((c) => c.conclusion === 'success' &&
+    c.app?.slug === REVIEW_RECORDER_APP_SLUG && c.name === REVIEW_RECORDED_JOB && c.external_id === binding) ?? false)
 }
 
 // ---------------------------------------------------------------------------
@@ -1033,7 +1025,7 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
   let reused = false
   if (hasSuccessfulReview(cachedCheckRuns, binding)) {
     deps.log(
-      `review-and-merge: PR ${pr} head ${facts.headSha} already carries a successful ${REVIEW_JOB} ` +
+      `review-and-merge: PR ${pr} head ${facts.headSha} already carries an App-recorded PASS bound to this review set ` +
       'check-run — reusing it, no new review',
     )
     reused = true
