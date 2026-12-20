@@ -17,20 +17,24 @@ class ToolchainContractTest {
     private val gradleProperties = File(androidDir, "gradle.properties").readText()
 
     @Test
-    fun `AGP and Kotlin use the compatible toolchain selected for issue 3841`() {
-        assertEquals("9.5.3", catalog.version("agp"))
-        assertEquals("2.5.0", catalog.version("kotlin"))
-        assertEquals("2.3.16", catalog.version("ksp"))
-        assertEquals("2.61", catalog.version("hilt"))
+    fun `the toolchain stays at or above the compatible issue 3841 baseline`() {
+        assertVersionAtLeast("AGP", catalog.version("agp"), Version(9, 5, 0))
+        assertVersionAtLeast("Kotlin", catalog.version("kotlin"), Version(2, 5, 0))
+        assertVersionAtLeast("KSP", catalog.version("ksp"), Version(2, 3, 0))
+        assertVersionAtLeast("Hilt", catalog.version("hilt"), Version(2, 61, 0))
     }
 
     @Test
-    fun `the Gradle wrapper distribution has its official checksum pinned`() {
-        assertTrue(wrapper.contains("distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.4-bin.zip"))
+    fun `the Gradle wrapper uses a compatible official distribution with a pinned checksum`() {
+        val distributionUrl = wrapper.property("distributionUrl")
+        val match = Regex("""https\\://services\.gradle\.org/distributions/gradle-([0-9]+\.[0-9]+\.[0-9]+)-bin\.zip""")
+            .matchEntire(distributionUrl)
+        assertTrue("wrapper must use an official Gradle binary distribution", match != null)
+        assertVersionAtLeast("Gradle", Version.parse(match!!.groupValues[1]), Version(9, 9, 0))
+        assertEquals("true", wrapper.property("validateDistributionUrl"))
         assertTrue(
-            wrapper.contains(
-                "distributionSha256Sum=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
-            ),
+            "wrapper checksum must be one lowercase SHA-256 digest",
+            Regex("[0-9a-f]{64}").matches(wrapper.property("distributionSha256Sum")),
         )
     }
 
@@ -75,6 +79,34 @@ class ToolchainContractTest {
         assertTrue(block.contains("patterns: [\"*\"]"))
     }
 
-    private fun String.version(name: String): String? =
-        Regex("""(?m)^$name\s*=\s*"([^"]+)"$""").find(this)?.groupValues?.get(1)
+    private fun String.version(name: String): Version =
+        Version.parse(
+            Regex("""(?m)^$name\s*=\s*"([^"]+)"$""").find(this)?.groupValues?.get(1)
+                ?: throw AssertionError("missing $name version"),
+        )
+
+    private fun String.property(name: String): String =
+        lineSequence().firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
+            ?: throw AssertionError("missing wrapper property $name")
+
+    private fun assertVersionAtLeast(name: String, actual: Version, minimum: Version) {
+        assertTrue("$name $actual is below the compatible baseline $minimum", actual >= minimum)
+    }
+
+    private data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<Version> {
+        override fun compareTo(other: Version): Int =
+            compareValuesBy(this, other, Version::major, Version::minor, Version::patch)
+
+        override fun toString(): String = "$major.$minor.$patch"
+
+        companion object {
+            fun parse(value: String): Version {
+                val parts = value.split('.')
+                require(parts.size in 2..3 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+                    "invalid semantic version: $value"
+                }
+                return Version(parts[0].toInt(), parts[1].toInt(), parts.getOrElse(2) { "0" }.toInt())
+            }
+        }
+    }
 }

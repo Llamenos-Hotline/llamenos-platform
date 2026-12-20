@@ -855,6 +855,15 @@ describe('fail closed: the type must fit what changed', () => {
     expect(refused('chore: bump versions', ['deploy/helm/llamenos/Chart.yaml'])).toEqual(['drops-shipped-change'])
   })
 
+  test('an Android version-catalog dependency fix ships alongside its tests', () => {
+    const paths = [
+      'apps/android/gradle/libs.versions.toml',
+      'apps/android/app/src/test/java/org/llamenos/hotline/ToolchainContractTest.kt',
+    ]
+    expect(shipsSomething(paths)).toBe(true)
+    expect(refused('fix(android): patch a shipped library', paths)).toEqual([])
+  })
+
   test('manifests and documents riding along with tooling do not make it ship; a lockfile or product file does', () => {
     expect(shipsSomething(['orchestrator/src/x.ts', 'package.json', 'docs/operations/monitoring.md'])).toBe(false)
     expect(shipsSomething(['tests/x.ts', 'apps/worker/package.json'])).toBe(false)
