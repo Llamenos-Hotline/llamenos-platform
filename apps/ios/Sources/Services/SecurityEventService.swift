@@ -28,9 +28,13 @@ struct SecurityEventRecord: Codable, Identifiable, Sendable, Equatable {
     /// a malformed/unsendable record is retried before being dropped.
     var attempts: Int
     var lastError: String?
-    /// ISO 8601 timestamp before which this record should not be retried.
-    /// Set to "now" on creation so the first flush attempt is immediate.
-    var nextAttemptAt: String
+    /// The instant before which a failed record is not retried. `nil` until an
+    /// upload has failed: a record that has never been tried is due unconditionally.
+    ///
+    /// A `Date`, not an ISO 8601 string (#3850): `ISO8601DateFormatter` rounds to
+    /// the millisecond and then drops the fraction, so "now" written at the end of
+    /// a second read back as the next one and the first flush skipped the event.
+    var nextAttemptAt: Date?
 }
 
 // MARK: - SecurityEventService
@@ -103,6 +107,7 @@ final class SecurityEventService: @unchecked Sendable {
     private var queue: [SecurityEventRecord] = []
     private var baseURL: URL?
     private let uploadSession: URLSession
+    private let now: @Sendable () -> Date
     private let queueLock = NSLock()
     private var pathMonitor: NWPathMonitor?
     private var connectivityTask: Task<Void, Never>?
@@ -114,8 +119,14 @@ final class SecurityEventService: @unchecked Sendable {
     /// - Parameter uploadSession: Injectable for tests. Production callers should
     ///   use `.shared`, which uses `makeDefaultUploadSession()` — a session with NO
     ///   certificate-pinning delegate. See the type doc comment for why.
-    init(uploadSession: URLSession = SecurityEventService.makeDefaultUploadSession()) {
+    /// - Parameter now: The clock that timestamps events and schedules retries.
+    ///   Injectable for tests.
+    init(
+        uploadSession: URLSession = SecurityEventService.makeDefaultUploadSession(),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.uploadSession = uploadSession
+        self.now = now
         loadFromDisk()
         pendingCount = queue.count
     }
@@ -199,17 +210,16 @@ final class SecurityEventService: @unchecked Sendable {
                 identifiers.append(pin)
             }
 
-            let now = Date()
             let record = SecurityEventRecord(
                 id: UUID().uuidString,
                 eventType: "cert_pin_mismatch",
-                occurredAt: Self.isoFormatter.string(from: now),
+                occurredAt: Self.isoFormatter.string(from: now()),
                 appVersion: Self.appVersion(),
                 osVersion: Self.osVersion(),
                 pinIdentifiers: identifiers,
                 attempts: 0,
                 lastError: nil,
-                nextAttemptAt: Self.isoFormatter.string(from: now)
+                nextAttemptAt: nil
             )
             enqueue(record)
         }
@@ -263,7 +273,7 @@ final class SecurityEventService: @unchecked Sendable {
         var uploadedTotal = 0
 
         while true {
-            let now = Date()
+            let now = now()
             let batch: [SecurityEventRecord] = {
                 queueLock.lock()
                 defer { queueLock.unlock() }
@@ -346,7 +356,7 @@ final class SecurityEventService: @unchecked Sendable {
     }
 
     private func isDue(_ record: SecurityEventRecord, at date: Date) -> Bool {
-        guard let next = Self.isoFormatter.date(from: record.nextAttemptAt) else { return true }
+        guard let next = record.nextAttemptAt else { return true }
         return next <= date
     }
 
@@ -364,7 +374,7 @@ final class SecurityEventService: @unchecked Sendable {
             queue[i].attempts += 1
             queue[i].lastError = error
             let delay = Self.backoffDelay(forAttempt: queue[i].attempts)
-            queue[i].nextAttemptAt = Self.isoFormatter.string(from: Date().addingTimeInterval(delay))
+            queue[i].nextAttemptAt = now().addingTimeInterval(delay)
         }
         // Extremely persistent failures (e.g. an endpoint that will never exist)
         // are eventually dropped too, so the queue can't grow forever.
