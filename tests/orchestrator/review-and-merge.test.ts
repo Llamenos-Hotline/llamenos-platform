@@ -93,13 +93,12 @@ describe('evaluateMergeReadiness', () => {
     expect(!r.ready && r.reason).toMatch(/could not read/)
   })
 
-  it('refuses when fleet/review is not itself in the required-checks list', () => {
+  it('is ready when fleet/review is absent from the required list — it is no longer a required check (#3868)', () => {
     const r = evaluateMergeReadiness({
       currentHeadSha: 'h', reviewedHeadSha: 'h',
       requiredChecks: [{ name: 'ci-status', state: 'SUCCESS', bucket: 'pass' }],
     })
-    expect(r.ready).toBe(false)
-    expect(!r.ready && r.reason).toContain(REVIEW_JOB)
+    expect(r.ready).toBe(true)
   })
 
   it('refuses when fleet/review itself is not passing', () => {
@@ -259,18 +258,27 @@ describe('runReviewAndMerge', () => {
     expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
   })
 
-  // #3861: the gate is the review, not the check colour. The operator's
-  // explicit --merge does not outrank the fleet's own outstanding objection.
-  it('an outstanding fleet changes-requested review blocks the merge (#3861)', async () => {
+  // #3868: the gate is the code-owner approval predicate. The bot's
+  // changes-requested review is informational and blocks nothing on GitHub,
+  // so it does not block this merge; a human objection does.
+  it('the bot\'s informational changes-requested review does NOT block the merge (#3868)', async () => {
     const deps = baseDeps({
       readPrReviews: vi.fn(async () => [{ login: 'github-actions[bot]', state: 'CHANGES_REQUESTED' }]),
+    })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
+  })
+
+  it('an outstanding HUMAN changes-requested review blocks the approval (#3868)', async () => {
+    const deps = baseDeps({
+      readPrReviews: vi.fn(async () => [{ login: 'a-person', state: 'CHANGES_REQUESTED' }]),
     })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
     expect(outcome.kind).toBe('not-mergeable')
     expect(deps.merge).not.toHaveBeenCalled()
   })
 
-  it('an unreadable review list blocks the merge — never "none outstanding" (#3861)', async () => {
+  it('an unreadable review list blocks the merge — never "none outstanding" (#3868)', async () => {
     const deps = baseDeps({ readPrReviews: vi.fn(async () => undefined) })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
     expect(outcome.kind).toBe('not-mergeable')
@@ -283,6 +291,28 @@ describe('runReviewAndMerge', () => {
     })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
     expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
+  })
+
+  it('with a code-owner credential wired, a PASS approves as rhonda before merging (#3868)', async () => {
+    const approveAsGate = vi.fn(async () => {})
+    const deps = baseDeps({ approveAsGate })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
+    expect(approveAsGate).toHaveBeenCalledTimes(1)
+    expect(approveAsGate.mock.calls[0]?.[1]).toBe('head111')
+  })
+
+  it('a FAIL requests changes as the code owner carrying the findings (#3868)', async () => {
+    const requestChangesAsGate = vi.fn(async () => {})
+    const deps = baseDeps({
+      requestChangesAsGate,
+      invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'VERDICT: FAIL — F1 issue (blocking): x' })),
+    })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome.kind).toBe('not-mergeable')
+    expect(requestChangesAsGate).toHaveBeenCalledTimes(1)
+    expect(String(requestChangesAsGate.mock.calls[0]?.[2])).toContain('F1 issue (blocking)')
+    expect(deps.merge).not.toHaveBeenCalled()
   })
 
   // --fresh (#2726/#2725): the head's existing green is exactly what is in
@@ -558,11 +588,18 @@ describe('mutation: reusing a FAIL as fresh must fail', () => {
   })
 })
 
-describe('mutation: merging without the review check present must fail', () => {
-  it('evaluateMergeReadiness refuses when fleet/review is simply absent from the required list', () => {
+describe('mutation: the review gate is the approval predicate, not the check presence (#3868)', () => {
+  it('evaluateMergeReadiness is ready when fleet/review is absent — the gate moved to the code-owner approval', () => {
     const r = evaluateMergeReadiness({
       currentHeadSha: 'h', reviewedHeadSha: 'h',
       requiredChecks: [{ name: 'ci-status', state: 'SUCCESS', bucket: 'pass' }],
+    })
+    expect(r.ready).toBe(true)
+  })
+  it('a PRESENT fleet/review that is not green is still refused (an anomalous carrier)', () => {
+    const r = evaluateMergeReadiness({
+      currentHeadSha: 'h', reviewedHeadSha: 'h',
+      requiredChecks: [{ name: REVIEW_JOB, state: 'FAILURE', bucket: 'fail' }],
     })
     expect(r.ready).toBe(false)
   })
