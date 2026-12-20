@@ -185,9 +185,9 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
     const founder = await makePerson('rs-sav-founder')
     const hubId = await makeHub('rs-sav', founder)
     const readerRole = await makeRole([...READER_PURPOSE_PERMISSIONS['shift-availability']])
-    const reader = await makePerson('rs-sav-reader', { hubRoles: [{ hubId, roleIds: [readerRole] }] })
+    const reader = await makePerson('rs-sav-reader', { hubRoles: [{ hubId, roleIds: [readerRole], catalogVersions: { [readerRole]: CATALOG_VERSION } }] })
     const managerRole = await makeRole(['shifts:manage', 'shifts:manage-overrides', 'shifts:read'])
-    const manager = await makePerson('rs-sav-manager', { hubRoles: [{ hubId, roleIds: [managerRole] }] })
+    const manager = await makePerson('rs-sav-manager', { hubRoles: [{ hubId, roleIds: [managerRole], catalogVersions: { [managerRole]: CATALOG_VERSION } }] })
     const volunteer = await makePerson('rs-sav-vol', { hubRoles: [{ hubId, roleIds: ['role-volunteer'] }] })
 
     const readers = await readersOf(hubId, 'shift-availability')
@@ -309,7 +309,7 @@ describe('the hub escrow key (D1, A7)', () => {
     it('a hub admin of THAT hub may', async () => {
       const founder = await makePerson('esc-who')
       const hubId = await makeHub('esc-who', founder)
-      assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] }, hubId, await catalog(), CATALOG_VERSION)
+      assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } }] }, hubId, await catalog(), CATALOG_VERSION)
     })
 
     it('a global super-admin with no role in the hub may NOT (D1)', async () => {
@@ -347,7 +347,7 @@ describe('the hub escrow key (D1, A7)', () => {
 describe('the routes, end to end', () => {
   const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({ ...r, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }))
 
-  function appAs(pubkey: string, user: { roles: string[]; hubRoles: { hubId: string; roleIds: string[] }[] }) {
+  function appAs(pubkey: string, user: { roles: string[]; hubRoles: { hubId: string; roleIds: string[]; catalogVersions?: Record<string, number> }[] }) {
     const app = new Hono<AppEnv>()
     app.use('*', async (c, next) => {
       c.set('pubkey', pubkey)
@@ -397,7 +397,7 @@ describe('the routes, end to end', () => {
     expect(saRes.status).toBe(403)
     expect(await identity.getHubEscrowKey(hubId)).toBeUndefined()
 
-    const adminApp = appAs(founder.pubkey, { roles: [], hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] })
+    const adminApp = appAs(founder.pubkey, { roles: [], hubRoles: [{ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } }] })
     expect((await put(adminApp, INSTANCE_KEY)).status).toBe(409)
     expect((await put(adminApp, escrow)).status).toBe(200)
 
