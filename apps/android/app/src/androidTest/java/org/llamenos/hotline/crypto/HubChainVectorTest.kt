@@ -61,7 +61,7 @@ class HubChainVectorTest {
     @Test
     fun hubChainPositivesYieldTheCratesHeadAndState() = runBlocking {
         val positives = hubChain.getValue("positives").jsonArray
-        assertEquals(15, positives.size)
+        assertEquals(16, positives.size)
         for (p in positives.map { it.jsonObject }) {
             val answer = Json.parseToJsonElement(CryptoService().hubChainCall(verifyRequest(p))).jsonObject
             val expect = p.getValue("expect").jsonObject
