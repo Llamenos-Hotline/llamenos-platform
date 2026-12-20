@@ -15,7 +15,9 @@
 # Docker Compose: not mise-managed. Install via Docker Desktop or your distro package manager.
 
 [tools]
-bun  = "1.3.5"          # Keep in sync with .github/workflows/ci.yml bun-version
+bun  = "1.5.0"          # One Bun version everywhere (#3865): kept in sync with every
+                        # workflow's BUN_VERSION and every oven/bun image pin —
+                        # scripts/ci/bun-version-pins.test.ts fails on any divergence.
 java = "temurin-17.0"   # Required for Android builds (AGP 9.1 + Kotlin 2.3)
 ruby = "3.3"            # Required for Fastlane (apps/ios/fastlane + apps/android/fastlane)
                         # After `mise install`, run: cd apps/ios && bundle install

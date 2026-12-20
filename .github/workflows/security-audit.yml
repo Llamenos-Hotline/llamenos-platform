@@ -21,7 +21,7 @@ on:
     branches: [main]
     paths:
       - 'package.json'
-      - 'bun.lockb'
+      - 'bun.lock'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       # The files that can mute an advisory: editing one must re-run the expiry
@@ -34,7 +34,7 @@ on:
   pull_request:
     paths:
       - 'package.json'
-      - 'bun.lockb'
+      - 'bun.lock'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - 'deny.toml'
@@ -51,7 +51,7 @@ concurrency:
 permissions: {}  # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   # ─── JavaScript/TypeScript Dependency Audit ─────────────────

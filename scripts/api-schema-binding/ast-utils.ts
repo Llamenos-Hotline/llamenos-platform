@@ -4,7 +4,7 @@
  *
  * Deliberately uses the `typescript` package directly (already a devDependency)
  * rather than adding ts-morph: this tool's owned-path list does not include
- * package.json/bun.lockb, and the compiler API is sufficient for the AST shapes
+ * package.json/bun.lock, and the compiler API is sufficient for the AST shapes
  * this codebase actually uses (call expressions, object literals, type nodes).
  */
 import ts from 'typescript'

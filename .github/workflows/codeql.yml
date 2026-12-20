@@ -190,7 +190,7 @@ concurrency:
 permissions: {}  # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   # ─── Required legs: exact parity with default setup ───────────────────

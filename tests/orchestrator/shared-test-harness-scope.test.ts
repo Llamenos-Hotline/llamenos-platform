@@ -115,7 +115,7 @@ describe('shared test harness is writable by the backend lane (#2642)', () => {
 
     it('GRANT_EXCLUDED_PATHS is unchanged in what it protects: it does not (and need not) name tests/', () => {
       expect(GRANT_EXCLUDED_PATHS.some((p) => 'tests/db-helpers.ts'.startsWith(p))).toBe(false)
-      for (const p of ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lockb']) {
+      for (const p of ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lock']) {
         expect(GRANT_EXCLUDED_PATHS).toContain(p)
       }
     })

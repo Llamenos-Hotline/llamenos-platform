@@ -18,14 +18,15 @@ ADD --chmod=0644 https://curl.se/ca/cacert.pem /cacert.pem
 ADD https://curl.se/ca/cacert.pem.sha256 /cacert.pem.sha256
 
 # The production runtime, pinned to the SAME image and digest as
-# deploy/docker/Dockerfile's `app-base` and independently of .mise.toml's
-# dev/CI tool pin (see that file's `deps` stage for why the two may diverge).
+# deploy/docker/Dockerfile's `app-base`, and to the SAME Bun version as
+# .mise.toml and every workflow's bun-version pin (#3865) — see that file's
+# `deps` stage; scripts/ci/bun-version-pins.test.ts fails on any divergence.
 #
 # The runtime selects a current Mozilla bundle below. Bun 1.3.5 still trusted
 # emSign ECC Root CA - G3 and accepted chains through the eMudhra intermediates
 # whose private keys were disclosed on 2026-10-20 (#2582); 1.4.5 drops that root.
 # Dependabot watches this directory; both trust-store scripts verify the result.
-FROM oven/bun:1.5-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS runtime-base
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS runtime-base
 # Outstanding Debian security updates on top of the pinned base, as in
 # deploy/docker/Dockerfile's app-base.
 RUN --mount=type=bind,from=debian-archive-state,target=/run/debian-archive-state \

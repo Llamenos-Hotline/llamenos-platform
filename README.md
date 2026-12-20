@@ -115,7 +115,7 @@ The app auto-updates when new versions are available.
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) 1.3.5+ — runtime and package manager
+- [Bun](https://bun.sh/) 1.5.0 — runtime and package manager (the exact version `.mise.toml` and CI pin)
 - [Docker](https://docs.docker.com/get-docker/) — local backing services (PostgreSQL, object storage)
 - [Rust](https://rustup.rs/) — only needed for Tauri desktop or crypto builds
 - A telephony provider account for voice/SMS (see [Telephony Providers](#telephony-providers))

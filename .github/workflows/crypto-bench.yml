@@ -133,7 +133,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
-          bun-version: "1.3.5"  # .mise.toml / ci.yml BUN_VERSION
+          bun-version: "1.5.0"  # .mise.toml / ci.yml BUN_VERSION
 
       # The bench-gate wrapper's own exit-code classification, offline and fast.
       - name: Wrapper tests

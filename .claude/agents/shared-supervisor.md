@@ -28,7 +28,7 @@ cites the contract and two or more consumer lanes, and grants you the consumers'
 - `packages/test-specs/` — Cross-platform BDD Gherkin specs (feature files + coverage tooling). The features/ subdirectory is shared-write: each platform lane's own fragment grants it directly, so backend/desktop/ios/android may each add or edit their own tagged (@backend/@desktop/@ios/@android) scenarios without coordinating through this lane first. tools/ (the coverage checker) and everything else in the directory — including the directory structure itself — stays exclusively yours.
 - `tests/steps/crypto/` — Playwright step definitions for the crypto BDD scenarios (keypair generation, PIN encryption, auth tokens, crypto interop). Narrow shared-write with desktop-supervisor, which keeps this directory under its existing tests/ grant and may still change the browser-driving parts. You already own both ends of a crypto scenario — the Rust crate and the feature file — and a scenario cannot execute without its step definitions, so without this grant the lane that writes the scenario cannot implement it and the worker ships a partial fix instead: the scope-forced compromise #1181 exists to prevent, seen on #1235. Scoped to this one directory and nothing wider — every other directory under tests/steps is desktop's Playwright UI step code or backend's API-level steps, the shared helper files at the root of tests/steps and of tests are not granted here, and a blanket tests grant would hand this lane every platform's step code. The scope parser reads EVERY path-shaped backtick span on a bullet as an owned path, so the paths named in this description are deliberately left unquoted.
 
-- `package.json`, `bun.lockb` — add or update a dependency your platform needs. Narrow shared-write across all platform lanes. CODEOWNERS puts these under the operator, so every dependency change is reviewed by a human before it can merge — that is the supply-chain control, not the lane boundary. Without this grant a worker cannot even propose adding a dependency, which has already produced the wrong outcome once: #1171 removed desktop in-app audio rather than install the SDK #1147 needs, because the manifests were out of scope.
+- `package.json`, `bun.lock` — add or update a dependency your platform needs. Narrow shared-write across all platform lanes. CODEOWNERS puts these under the operator, so every dependency change is reviewed by a human before it can merge — that is the supply-chain control, not the lane boundary. Without this grant a worker cannot even propose adding a dependency, which has already produced the wrong outcome once: #1171 removed desktop in-app audio rather than install the SDK #1147 needs, because the manifests were out of scope.
 
 **Tech stack:**
 - Rust (native + WASM via wasm-pack + UniFFI for iOS/Android)
@@ -170,7 +170,7 @@ before anything else.
     `/.codeqlignore`, `/deny.toml`, `/.mise.toml`, `/.mcp.json`, `/CODEOWNERS`,
     `.github/CODEOWNERS`, `docs/CODEOWNERS`, `.claude/`, `scripts/ci/mac-runner-disk-guard.sh`,
     `scripts/mac-run.sh`, `tests/runner-boundary.spec.ts`, `deploy/`, `Dockerfile*`,
-    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`.
+    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lock`.
 - **Everything else is writable, and it is yours to take** — including public certificates and
   annotated chains used as test input. A file outside your lane that is in none of the three
   classes is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports

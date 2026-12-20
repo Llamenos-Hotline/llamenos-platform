@@ -124,7 +124,7 @@ CODEOWNERS                          @rhonda-rodododo
 # `bunfig.toml` does not exist yet; it is owned pre-emptively because it
 # configures the same install.
 package.json                        @rhonda-rodododo
-bun.lockb                           @rhonda-rodododo
+bun.lock                            @rhonda-rodododo
 bunfig.toml                         @rhonda-rodododo
 lefthook.yml                        @rhonda-rodododo
 # vitest's MAIN process executes its config — and the config's globalSetup

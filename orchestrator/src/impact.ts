@@ -98,7 +98,7 @@ export const HIGH_IMPACT_PATHS: readonly string[] = [
   // actually enforces — the impact classifier disagreeing with CODEOWNERS
   // about which workflow files are high-impact is worse than a broad match.
   'package.json',
-  'bun.lockb',
+  'bun.lock',
   'lefthook.yml',
   '.github/workflows/',
   // Sourced by fleet-verify.yml's merge_group reads, including the #1894

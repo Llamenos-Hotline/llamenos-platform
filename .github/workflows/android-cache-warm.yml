@@ -90,7 +90,7 @@ concurrency:
 permissions: {} # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   # The id is load-bearing — see "WHY THE JOB ID IS `android-build-test`" above.

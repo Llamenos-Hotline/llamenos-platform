@@ -48,7 +48,7 @@ const FLEET_REVIEW_YML = join(process.cwd(), '.github', 'workflows', 'fleet-revi
 const JOB = 'fleet-review'
 const PROBE_NAME = "Use the runner's own Bun when it is the pinned version"
 const SETUP_NAME = 'Setup Bun'
-const PINNED_BUN = '1.3.5' // BUN_VERSION at the top of fleet-review.yml
+const PINNED_BUN = '1.5.0' // BUN_VERSION at the top of fleet-review.yml
 const FAILED_MARKER = 'fleet/review FAILED:'
 const REASON_TOKEN = 'bun-version-mismatch'
 
