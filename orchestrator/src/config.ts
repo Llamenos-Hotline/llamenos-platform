@@ -577,7 +577,7 @@ export const TRUST_ANCHOR_APPROVERS: readonly string[] = ['rhonda-rodododo']
 /**
  * The supply chain: what decides how the app is built, tested, signed and
  * shipped, and what the scanners and reviewers see. Any PR may write these;
- * one that does needs a crypto-security-reviewer PASS on its current head
+ * one that does needs a supply-chain-reviewer PASS (Opus) on its current head
  * (`decideReviewSet`), and `fleet/verify` names them (#3860). The two standing
  * no-review rulings still hold: knope's version-only release PR (#1944) and a
  * bot-only dependency PR. The name is historical: lanes and grants no longer

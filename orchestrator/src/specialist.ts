@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  CRYPTO_SECURITY_REVIEWER_AGENT, DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT,
+  CRYPTO_SECURITY_REVIEWER_AGENT, SUPPLY_CHAIN_REVIEWER_AGENT, DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT,
   prClaimSection, reviewFilesSection,
   type PrClaim, type invokeVerifierEngine,
 } from './review.js'
@@ -191,10 +191,10 @@ export function buildProfileReviewPrompt(
   return `${profile.instructions}\n\n` +
     '## How this review runs\n\n' +
     `You are the \`${profile.agent}\` reviewer for this pull request. You run CONCURRENTLY WITH, and ` +
-    'never instead of, the general non-author review: judge only what your expertise covers, and FAIL ' +
-    'on any defect in that scope THAT THIS DIFF IS RESPONSIBLE FOR — a FAIL from you fails ' +
-    '`fleet/review` even when every other reviewer passed, so the scope rule below is as binding on ' +
-    'you as your checklist is.\n\n' +
+    'never instead of, the general non-author review: judge only what your expertise covers, and report ' +
+    'a `(blocking)` finding for any defect in that scope THAT THIS DIFF IS RESPONSIBLE FOR — a blocking ' +
+    'finding from you requests changes on the PR even when every other reviewer passed, so the scope rule ' +
+    'below is as binding on you as your checklist is.\n\n' +
     `${READ_ONLY_CONTRACT}\n\n${DIFF_SCOPE_CONTRACT}\n\n${VERDICT_CONTRACT}\n\n` +
     `${lessonText === '' ? '' : `${lessonText}\n`}` +
     `${prClaimSection(pr, claim)}\n\n${reviewFilesSection(changedFiles, exportDir, baseDir)}\n\n` +
@@ -206,10 +206,12 @@ export function buildProfileReviewPrompt(
  * `invokeVerifierEngine` by both profile paths (the CI gate and
  * `review-and-merge`), so the two cannot disagree.
  *
- * Decided here, where the profile is known: `crypto-security-reviewer`
- * requires the claude engine whatever `FLEET_REVIEW_PRIMARY` says. The engine
- * is chosen per reviewer session, so every other reviewer in the same run
- * (the general one included) still follows the dial.
+ * Decided here, where the profile is known: `crypto-security-reviewer` and
+ * `supply-chain-reviewer` require the claude engine whatever
+ * `FLEET_REVIEW_PRIMARY` says — both pin a claude model (Fable and Opus
+ * respectively), which kimi cannot honour. The engine is chosen per reviewer
+ * session, so every other reviewer in the same run (the general one included)
+ * still follows the dial.
  *
  * The pinned model travels as a PIN, so a run on an engine that cannot honour
  * it says so (`EngineRun.modelPinNotice`).
@@ -219,6 +221,7 @@ export function profileEngineInputs(
 ): Pick<Parameters<typeof invokeVerifierEngine>[0], 'modelPin' | 'requiredEngine'> {
   return {
     ...(profile.model === undefined ? {} : { modelPin: profile.model }),
-    ...(profile.agent === CRYPTO_SECURITY_REVIEWER_AGENT ? { requiredEngine: 'claude' } : {}),
+    ...(profile.agent === CRYPTO_SECURITY_REVIEWER_AGENT || profile.agent === SUPPLY_CHAIN_REVIEWER_AGENT
+      ? { requiredEngine: 'claude' } : {}),
   }
 }

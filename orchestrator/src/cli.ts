@@ -32,6 +32,7 @@ import {
 } from './review.js'
 import { resolveReviewerLabel, buildProfileReviewPrompt, profileEngineInputs, AGENT_REGISTRY_DIR } from './specialist.js'
 import { artifactReviewCache, diffHash, lastEarnedVerdict, liveLastVerdictDeps } from './review-cache.js'
+import { buildReviewPayload, type ReviewPayload } from './review-findings.js'
 import { readAppRecordedVerdict, REVIEW_RECORDER_APP_SLUG } from './review-app-verdict.js'
 import { runReviewAndMerge, defaultReviewAndMergeDeps, describeOutcome, verdictRecorderPorts } from './review-and-merge.js'
 import { IN_VERIFICATION_ENV } from './review-and-merge-guards.js'
@@ -1908,6 +1909,12 @@ async function runCiGate(job: string, run: (ctx: CiContext) => Promise<CiVerdict
   }
   const verdict = await run(ctx)
   process.stdout.write(`${job}: ${verdict.ok ? 'PASS' : 'FAIL'} — ${verdict.summary}\n`)
+  // #3861: fleet reviews always exit 0. The review job's check is no longer
+  // a required gate; the gate is the REQUEST_CHANGES review the publish job
+  // posts, and an infrastructure failure comments and re-runs rather than
+  // going red. `fleet/verify` keeps the exit-code contract — it is still a
+  // required check.
+  if (job === REVIEW_JOB) return 0
   return verdict.ok ? 0 : 1
 }
 
@@ -1934,27 +1941,20 @@ function writeRerequestAdvice(
 
 /**
  * `review-gate` — the step `fleet-review.yml` runs BEFORE the review
- * engine, now that the job carries no job-level `if:` at all (#848's
- * fail-open bug — a job instantiated on an event and then skipped by `if:`
- * satisfies branch protection exactly like a green check). Its exit code is
- * what enforces the fail-closed branches of `decideReviewGate`. Every
- * outcome `REVIEW_GATE_STANDING` (ci.ts) classifies `no-verdict` —
- * `review-set-unresolved`, `not-requested`, `unreviewed` (#1564),
- * `tree-changed` (#2014), `carry-unreadable` — exits 1, as does a cached or
- * carried FAIL, which
- * stops every subsequent step (the smoke test, the real review) from ever
- * running: GitHub Actions does not run later steps after one fails unless
- * they opt in with `if: always()`/`if: failure()`, and none of the review
- * steps do. `cache-hit` PASS, `low-tier`, `bot-authored` and
- * `run-engine` exit 0; the `outcome` step output is what the workflow's own
- * `if:` on each later step reads, and `profiles`/`clear_labels` are what it
- * carries into `review-ci` and into the label-clearing job.
+ * engine. Since #3861 the review job ALWAYS concludes success: the gate is
+ * the REQUEST_CHANGES review the publish job posts, never the check's
+ * colour. This function therefore exits 0 for every named outcome — the
+ * `outcome` step output is what the workflow's own `if:` on each later step
+ * reads (`run-engine` is the only one that spends a review), and
+ * `clear_labels` is what it carries into the label-clearing job. A
+ * no-verdict outcome is named by the naming step and answered by the publish
+ * job with an infrastructure comment and one re-run — not a red check.
  *
- * The non-zero exits for a missing verdict are DERIVED, in one place at the
- * bottom of this function, from `reviewGateFailsClosed`. A branch that
- * explains the outcome but forgets to return 1 is therefore still red: that
- * is precisely how `unreviewed` concluded a `PASS:` on a required context
- * for as long as it did (#1564).
+ * The outcome taxonomy (`REVIEW_GATE_STANDING`, ci.ts) is unchanged: it
+ * still classifies every outcome, and the naming step still derives the
+ * title from it. What changed is what the classification COSTS: a missing
+ * verdict no longer fails the job, because the check is no longer a gate.
+ * Exit 2 remains for a setup error (no env to judge at all).
  */
 async function runReviewGate(): Promise<number> {
   const ctx = ciContextFromEnv(process.env, REPO_ROOT)
@@ -2040,10 +2040,10 @@ async function runReviewGate(): Promise<number> {
   }
   if (outcome.kind === 'review-set-unresolved') {
     process.stderr.write(
-      `${REVIEW_JOB}: FAILED — could not work out which reviews this PR needs, so none were run:\n` +
+      `${REVIEW_JOB}: NO VERDICT — could not work out which reviews this PR needs, so none were run:\n` +
       `  - ${outcome.reason}\n`,
     )
-    return 1
+    return 0
   }
   if (outcome.kind === 'not-requested') {
     // Why THIS event did not count, then whom to ask instead — both derived
@@ -2075,65 +2075,70 @@ async function runReviewGate(): Promise<number> {
       isAuthorStandIn: ask !== REVIEW_REQUEST_LOGIN,
       alreadyRequested: facts?.requestedReviewers,
     })) process.stderr.write(`${REVIEW_JOB}: ${line}\n`)
-    return 1
+    return 0
   }
   // A push (#1284) onto a tree no cached verdict covers. No model call on
   // either of these, and no review report — the earned verdict's comment is
-  // already on the PR from the run that earned it. Both are red: a carried
-  // FAIL is still a FAIL, and a PASS for another tree is no verdict about
-  // this one (#2014 — #1975 sat CLEAN on exactly that PASS).
+  // already on the PR from the run that earned it. Neither is a verdict about
+  // THIS head: a carried FAIL was earned on another tree, and a PASS for
+  // another tree is no verdict about this one (#2014 — #1975 sat CLEAN on
+  // exactly that PASS). The publish job says so on the PR and re-runs once.
   if (outcome.kind === 'carried') {
-    process.stderr.write(`${REVIEW_JOB}: FAILED — ${outcome.earned.text}\n`)
+    process.stderr.write(`${REVIEW_JOB}: NO VERDICT — ${outcome.earned.text}\n`)
     writeRerequestAdvice(ctx, event, facts?.requestedReviewers)
-    return 1
+    return 0
   }
   if (outcome.kind === 'tree-changed') {
     process.stderr.write(
-      `${REVIEW_JOB}: FAILED — this head's tree (${outcome.cacheKey.headTree ?? 'unreadable'}) has no verdict: ` +
+      `${REVIEW_JOB}: NO VERDICT — this head's tree (${outcome.cacheKey.headTree ?? 'unreadable'}) has no verdict: ` +
       `the last PASS was earned on ${outcome.earned.headSha}, a different tree, so it does not cover this head\n` +
       `${REVIEW_JOB}: ${outcome.earned.text}\n` +
       `${REVIEW_JOB}: this is not a rejection of the code\n`,
     )
     writeRerequestAdvice(ctx, event, facts?.requestedReviewers)
-    return 1
+    return 0
   }
-  // #1564: nothing has EVER reviewed this PR, so this check has nothing to
-  // report — and a required context with nothing to report must be red, not
-  // green. It was green, and on #1549 that green was what the PR's
-  // `statusCheckRollup` resolved `fleet/review` to while the dispatched run
-  // that really read the diff rejected it. The remedy is stated here,
-  // because this red is not a finding about the code.
+  // #1564: nothing has EVER reviewed this PR, so this run has no verdict to
+  // report. The check is no longer a gate (#3861), so this is not a red —
+  // the publish job comments that no review has judged this head and the
+  // remedy (request a review) is stated here.
   if (outcome.kind === 'unreviewed') {
     process.stderr.write(
-      `${REVIEW_JOB}: FAILED — no review has ever been earned on this PR, and a push never starts one, so ` +
+      `${REVIEW_JOB}: NO VERDICT — no review has ever been earned on this PR, and a push never starts one, so ` +
       `NOTHING has judged this diff\n` +
       `${REVIEW_JOB}: this is not a rejection of the code\n`,
     )
     writeRerequestAdvice(ctx, event, facts?.requestedReviewers)
-    return 1
+    return 0
   }
   if (outcome.kind === 'carry-unreadable') {
     process.stderr.write(
-      `${REVIEW_JOB}: FAILED — could not read the verdict this PR last earned, so none was carried forward ` +
+      `${REVIEW_JOB}: NO VERDICT — could not read the verdict this PR last earned, so none was carried forward ` +
       `(${outcome.reason}); re-run this job, or request a review\n`,
     )
-    return 1
+    return 0
   }
-  // A cached SUBSTANTIVE verdict (#1158) — no model call either way. A
-  // cached PASS concludes green below; a cached FAIL fails HERE, restating
-  // the original verdict so the check says WHY rather than going red with
-  // no explanation. Neither the tree nor the PR's title and description has
-  // changed since that verdict (the cache is keyed on both — #2014, #2336),
-  // so reviewing it again could only reach the same conclusion; pushing a
-  // fix, or correcting a description the verdict faulted and re-requesting,
-  // changes the key and reviews afresh.
+  // A cached SUBSTANTIVE verdict (#1158) — no model call either way. The
+  // verdict is re-published as the GitHub review (#3861): a cached FAIL
+  // re-requests changes, a cached PASS comments and dismisses the reviewer's
+  // own earlier changes-requested review. Neither the tree nor the PR's title
+  // and description has changed since that verdict (the cache is keyed on
+  // both — #2014, #2336), so reviewing it again could only reach the same
+  // conclusion; pushing a fix, or correcting a description the verdict
+  // faulted and re-requesting, changes the key and reviews afresh.
   if (outcome.kind === 'cache-hit') {
     // A re-published verdict still reaches the PR as a review, not as a
-    // bare status — see `writeReviewReport`.
+    // bare status — see `writeReviewReport`. The GitHub review (#3861) is
+    // re-composed from the cached text the same way.
     await writeReviewReport(ctx, [{ reviewer: 'general', verdict: outcome.verdict.verdict, body: outcome.verdict.text }])
+    const payload = buildReviewPayload(
+      [{ reviewer: 'general', verdict: outcome.verdict.verdict, text: outcome.verdict.text }],
+      await ciDiff(ctx),
+    )
+    if (payload !== undefined) writeReviewPayload(payload)
     if (outcome.verdict.verdict === 'FAIL') {
-      process.stderr.write(`${REVIEW_JOB}: FAILED — ${outcome.verdict.text}\n`)
-      return 1
+      process.stderr.write(`${REVIEW_JOB}: REJECTED — ${outcome.verdict.text}\n`)
+      return 0
     }
     // A green required check must always state its reason — see the
     // low-tier branch below, and #848 before it. The cached text names the
@@ -2190,18 +2195,18 @@ async function runReviewGate(): Promise<number> {
     )
   }
   ciLog(`${REVIEW_JOB}: gate outcome = ${outcome.kind}`)
-  // The structural half of the guarantee, and the last word: an outcome
-  // under which nothing judged the diff is red whatever the branches above
-  // printed or returned (`REVIEW_GATE_STANDING`, ci.ts). Each no-verdict
-  // branch above still returns 1 itself, with the detail only it knows; this
-  // is the net under them, so a NEW no-verdict outcome cannot reach a green
-  // by being added to the gate and nowhere else.
+  // The structural net under every branch: an outcome under which nothing
+  // judged the diff is NAMED as such (`REVIEW_GATE_STANDING`, ci.ts) whatever
+  // the branches above printed. Since #3861 it no longer fails the job — the
+  // check is not a gate; the publish job comments and re-runs — but a NEW
+  // no-verdict outcome added to the gate and nowhere else still cannot reach
+  // a `PASS:` title, because the naming step derives the title from this
+  // classification.
   if (reviewGateFailsClosed(outcome.kind)) {
     process.stderr.write(
-      `${REVIEW_JOB}: FAILED — "${outcome.kind}" means nothing judged this diff; a required check with no ` +
-      'verdict to report fails closed\n',
+      `${REVIEW_JOB}: NO VERDICT — "${outcome.kind}" means nothing judged this diff; the publish job will ` +
+      'say so on the PR and re-run once\n',
     )
-    return 1
   }
   return 0
 }
@@ -2256,6 +2261,24 @@ async function writeReviewReport(ctx: CiContext, entries: readonly ReviewReportE
     })
   } catch (e) {
     ciLog(`could not write the review report (the verdict itself is unaffected): ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/**
+ * The composed GitHub review (#3861) — event, body, inline comments — as ONE
+ * JSON file in the same report directory, for the publish job to post via
+ * `gh api repos/<R>/pulls/<n>/reviews`. Same boundary as `writeReviewReport`:
+ * this process only writes; the publish job is the only thing that posts.
+ * Never fatal, for the same reason.
+ */
+async function writeReviewPayload(payload: ReviewPayload): Promise<void> {
+  const dir = process.env['FLEET_REVIEW_REPORT_DIR']
+  if (dir === undefined || dir.length === 0) return
+  try {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'review-payload.json'), JSON.stringify(payload))
+  } catch (e) {
+    ciLog(`could not write the review payload (the verdict itself is unaffected): ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 
@@ -2467,6 +2490,7 @@ const HANDLERS: Record<string, CommandHandler> = {
     },
     resolveProfile: (name) => resolveReviewerLabel(name, join(REPO_ROOT, AGENT_REGISTRY_DIR)),
     publishReport: (entries) => writeReviewReport(ctx, entries),
+    publishPayload: (payload) => writeReviewPayload(payload),
     stripExport: async (dir) => { await stripReviewerControlFiles(dir) },
     // The BASE tree, from the trusted base checkout — `git archive | tar -x`,
     // the same export machinery the operator-box path uses for the head. See

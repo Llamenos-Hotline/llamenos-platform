@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { supplyChainFiles, UNSCOPED_LANE_ID, type Lane } from './config.js'
 import type { VerifyInput, VerifyReport } from './verify.js'
 import { changedFilesFrom } from './verify.js'
-import { claimDigest, CRYPTO_SECURITY_REVIEWER_AGENT, finalLine, outOfScopeFindings, requiredAdditionalReviewers, type PrClaim, type SecondOpinionInput, type SecondOpinionResult, type EngineFailureKind, type PartialReview } from './review.js'
+import { claimDigest, CRYPTO_SECURITY_REVIEWER_AGENT, SUPPLY_CHAIN_REVIEWER_AGENT, finalLine, isCryptoDiff, outOfScopeFindings, requiredAdditionalReviewers, type PrClaim, type SecondOpinionInput, type SecondOpinionResult, type EngineFailureKind, type PartialReview } from './review.js'
 import {
   diffHash, hasCacheKey, isClaimDigest, isTreeSha, reviewBinding, reviewSetTag, type CachedVerdict, type EarnedVerdict, type LastVerdictLookup, type ReviewCache, type ReviewCacheKey,
 } from './review-cache.js'
@@ -14,6 +14,7 @@ import {
 } from './trace.js'
 import { tierFor, type ImpactTier } from './impact.js'
 import { isReviewerLabel, type ReviewerProfile, type ReviewerResolution } from './specialist.js'
+import { buildReviewPayload, type ReviewPayload, type ReviewPayloadInput } from './review-findings.js'
 import { KNOPE_RELEASE_BRANCH } from './roles/release.js'
 import { releasePrShape } from './release-shape.js'
 import type { AppRecordedVerdict } from './review-app-verdict.js'
@@ -1152,6 +1153,14 @@ export interface ReviewCiDeps extends CiDeps {
    */
   publishReport(entries: readonly ReviewReportEntry[]): Promise<void>
   /**
+   * Writes the composed GitHub review payload (#3861) — event, body and
+   * inline comments — for the publish job to post via `gh api`. Optional:
+   * a caller without it (the pre-PR loop, tests) simply posts no review.
+   * The publish job is the only thing with the write permission, same
+   * boundary as `publishReport`.
+   */
+  publishPayload?(payload: ReviewPayload): Promise<void>
+  /**
    * The cache for a given review-set namespace (`reviewSetTag`). Omitted
    * disables caching outright — every call reviews fresh, exactly like
    * before this existed, so every pre-existing test and call site that
@@ -1232,11 +1241,18 @@ export async function decideReviewSet(deps: ReviewSetDeps): Promise<ReviewSetDec
   const supplyChain = supplyChainFiles(deps.changedFiles)
   const fromLabels = deps.labels.filter(isReviewerLabel)
   const fromContent = requiredAdditionalReviewers([...deps.changedFiles], deps.description)
+  // #3860 (corrected): a supply-chain diff earns the supply-chain-reviewer
+  // profile (pinned to Opus in its definition) — NEVER the crypto specialist,
+  // which is reserved for crypto/keys/identity/protocol paths (#3866). A
+  // tooling/CI PR — supply-chain files and no crypto path in the diff — never
+  // triggers the crypto reviewer, whether by label, path or prose: the scarce
+  // encryption-critical model does not spend itself on workflow YAML.
+  const toolingOnly = supplyChain.length > 0 && !isCryptoDiff([...deps.changedFiles])
   const wanted = [...new Set([
     ...fromLabels,
     ...fromContent,
-    ...(supplyChain.length > 0 ? [CRYPTO_SECURITY_REVIEWER_AGENT] : []),
-  ])].sort()
+    ...(supplyChain.length > 0 ? [SUPPLY_CHAIN_REVIEWER_AGENT] : []),
+  ])].filter((name) => !(toolingOnly && name === CRYPTO_SECURITY_REVIEWER_AGENT)).sort()
 
   const reasons: string[] = []
   for (const name of wanted) {
@@ -1252,7 +1268,7 @@ export async function decideReviewSet(deps: ReviewSetDeps): Promise<ReviewSetDec
     const why: string[] = []
     if (fromLabels.includes(name)) why.push('requested by label')
     if (fromContent.includes(name)) why.push('required by the PR\'s own content')
-    if (supplyChain.length > 0 && name === CRYPTO_SECURITY_REVIEWER_AGENT) why.push('required by the supply-chain diff')
+    if (supplyChain.length > 0 && name === SUPPLY_CHAIN_REVIEWER_AGENT) why.push('required by the supply-chain diff')
     reasons.push(`${name} (${why.join('; ')})`)
   }
   const askedFor = wanted.filter((name) => fromLabels.includes(name) || fromContent.includes(name))
@@ -1651,8 +1667,10 @@ async function reviewCiVerdict(deps: ReviewCiDeps): Promise<ReviewCiVerdict> {
         `(tree ${cacheKey.headTree}, claim ${cacheKey.claimDigest?.slice(0, 12)}) — re-publishing instead of invoking the engine`,
       )
       // Re-published verdicts still reach the PR: a cached result must read
-      // as a review, not as a bare status (see `publishReport`).
+      // as a review, not as a bare status (see `publishReport`). The GitHub
+      // review (#3861) is re-composed from the cached text the same way.
       await deps.publishReport([{ reviewer: GENERAL_REVIEWER, verdict: cached.verdict, body: cached.text }])
+      await publishPayload(deps, [{ reviewer: GENERAL_REVIEWER, verdict: cached.verdict, text: cached.text }], diff)
       return {
         ok: cached.verdict === 'PASS',
         summary: cached.text,
@@ -1774,8 +1792,34 @@ async function reviewCiVerdict(deps: ReviewCiDeps): Promise<ReviewCiVerdict> {
   }
 
   await deps.publishReport(results.map((r) => ({ reviewer: r.name, verdict: r.verdict, body: r.text })))
+  // The GitHub review the publish job posts (#3861): REQUEST_CHANGES with
+  // inline comments on blocking findings, or a COMMENT on a pass. Only a
+  // substantive set composes one — an UNREADABLE member is the infrastructure
+  // path (comment + re-run), never a review.
+  if (substantive) {
+    await publishPayload(deps, results.map((r) => ({ reviewer: r.name, verdict: r.verdict, text: r.text })), diff)
+  }
 
   return verdict
+}
+
+/** Non-fatal, like `publishReport`: a payload that could not be written costs
+ *  the PR its review, and must not also cost it its verdict. The publish job
+ *  treats a missing payload on a substantive outcome as an infrastructure
+ *  failure and says so. */
+async function publishPayload(
+  deps: Pick<ReviewCiDeps, 'publishPayload' | 'log'>,
+  inputs: readonly ReviewPayloadInput[],
+  diff: string,
+): Promise<void> {
+  if (deps.publishPayload === undefined) return
+  const payload = buildReviewPayload(inputs, diff)
+  if (payload === undefined) return
+  try {
+    await deps.publishPayload(payload)
+  } catch (e) {
+    deps.log(`could not write the review payload (non-fatal — this run's own verdict still stands): ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
 
 /**

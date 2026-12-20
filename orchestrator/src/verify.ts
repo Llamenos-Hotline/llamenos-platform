@@ -1325,7 +1325,7 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
     ...(supplyChain.length === 0 ? {} : { supplyChainReview: {
       files: supplyChain,
       reason: 'CI, deploy, scanner and dependency files decide what builds and ships the app, so fleet/review needs a ' +
-        'crypto-security-reviewer PASS on the current head (knope\'s release PR and bot-only dependency PRs keep their ' +
+        'supply-chain-reviewer PASS (Opus) on the current head (knope\'s release PR and bot-only dependency PRs keep their ' +
         'no-review rulings)',
     } }),
     ...(fragmentRules.laneScopeDelta === undefined ? {} : { laneScopeDelta: fragmentRules.laneScopeDelta }),
