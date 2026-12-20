@@ -1850,14 +1850,15 @@ describe('rail: fleet/review runs once per review request, not on every push', (
 
   // The gate step is what used to be the job-level `if:` (see the rail
   // above) — it must never itself be conditioned on its OWN output, or it
-  // could never run at all. Since #1187 it carries exactly ONE condition,
-  // pinned literally here: the merge-queue arm, which produces this job's
-  // verdict on a `merge_group` ref without the gate. Anything else appearing
-  // on this line — and in particular anything naming `steps.gate` — is the
-  // regression this assertion exists to catch.
-  it('the "Decide whether to run the review engine" step (the gate) is gated by nothing but the merge-queue arm', () => {
+  // could never run at all. Since #1187 it carries the merge-queue arm;
+  // since #3861 it also stands down when the base-gate guard failed (every
+  // fallible step carries continue-on-error now, so a failed guard no longer
+  // stops the job by itself — the `if:` is what keeps the gate from running
+  // against a base that cannot run it). Anything naming `steps.gate` here is
+  // the regression this assertion exists to catch.
+  it('the "Decide whether to run the review engine" step (the gate) is gated by nothing but the merge-queue arm and the base guard', () => {
     const block = jobBlock(fleetReviewYaml(), 'fleet-review')
-    expect(stepIf(block, 'Decide whether to run the review engine')).toBe("github.event_name != 'merge_group'")
+    expect(stepIf(block, 'Decide whether to run the review engine')).toBe("github.event_name != 'merge_group' && steps.base_gate.outcome == 'success'")
     expect(block).toMatch(/- name: Decide whether to run the review engine\n\s+id: gate\n/)
     expect(block).toContain('bun orchestrator/src/cli.ts review-gate')
   })
@@ -1868,18 +1869,18 @@ describe('rail: fleet/review runs once per review request, not on every push', (
   // `steps.gate.outputs.outcome == 'run-engine'`. Dropping this `if:` from
   // either is branch (a)/(c) calling the engine anyway — exactly the "cheap
   // and non-destructive" property the cache-hit/not-requested branches
-  // exist to guarantee. #812 removed the separate "Install the non-author
-  // review engine" and "Authenticate the review engine" steps entirely —
-  // `claude` is pre-installed and pre-authenticated on the self-hosted
-  // runner, so there is nothing left to install or authenticate here.
+  // exist to guarantee. Since #3861 the engine-spending steps ALSO stand
+  // down when a guard before them failed: with continue-on-error everywhere,
+  // the `if:` chain is the only thing keeping a failed guard from being
+  // followed by a model call against a base that cannot run it.
   it.each([
-    'Smoke-test the review engine',
-    'Check the base provides reviewerInvocationFor',
-    'Check the base provides the gate',
-    'Review',
-  ])('the "%s" step only runs when the gate said run-engine', (stepName) => {
+    ['Smoke-test the review engine', "steps.gate.outputs.outcome == 'run-engine' && steps.base_riv.outcome == 'success'"],
+    ['Check the base provides reviewerInvocationFor', "steps.gate.outputs.outcome == 'run-engine'"],
+    ['Check the base provides the gate', "steps.gate.outputs.outcome == 'run-engine'"],
+    ['Review', "steps.gate.outputs.outcome == 'run-engine' && steps.smoke.outcome == 'success' && steps.base_ci.outcome == 'success'"],
+  ])('the "%s" step only runs when the gate said run-engine and its guards passed', (stepName, expected) => {
     const block = jobBlock(fleetReviewYaml(), 'fleet-review')
-    expect(stepIf(block, stepName)).toBe("steps.gate.outputs.outcome == 'run-engine'")
+    expect(stepIf(block, stepName)).toBe(expected)
   })
 
   // #866's own bootstrap: `reviewerInvocationFor` (review.ts) is this PR's

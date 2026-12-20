@@ -52,6 +52,7 @@ function mkDeps(overrides: Partial<QueueFeedDeps> = {}): QueueFeedDeps {
     readPrDiff: async () => undefined,
     readHeadTree: async () => TREE,
     readPrCommits: async () => undefined,
+    readPrReviews: async () => [],
     listQueueEntries: async () => ({ queue: true, prs: [] }),
     fetchBranchRules: async () => [{
       type: 'merge_queue',

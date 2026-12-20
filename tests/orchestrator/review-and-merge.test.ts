@@ -168,6 +168,7 @@ function baseDeps(over: Partial<ReviewAndMergeDeps> = {}): ReviewAndMergeDeps {
     refreshCarrier: vi.fn(async () => 'no carrier re-run needed: test'),
     currentHeadSha: vi.fn(async () => 'head111'),
     requiredChecks: vi.fn(async () => requiredChecks()),
+    readPrReviews: vi.fn(async () => []),
     reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [], fromLabels: [], askedFor: [], reasons: [] })),
     resolveProfile: vi.fn(async (name: string) => ({
       ok: true as const, profile: { agent: name, instructions: `you are ${name}` },

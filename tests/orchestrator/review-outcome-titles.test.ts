@@ -105,7 +105,13 @@ interface Facts {
   JOB_STATUS: string
   BASE_GATE_OUTCOME?: string
   GATE_CONCLUSION?: string
+  /** The gate STEP's outcome (success/failure/skipped) — since #3861 every
+   *  fallible step carries continue-on-error, so the outcome, not the
+   *  conclusion, says what happened. */
+  GATE_OUTCOME?: string
   OUTCOME?: string
+  /** The gate's `cache_verdict` output — PASS or FAIL on a cache-hit. */
+  CACHE_VERDICT?: string
   SMOKE_OUTCOME?: string
   REVIEW_OUTCOME?: string
   /** What `runReviewCi` recorded, if anything. */
@@ -143,7 +149,9 @@ function name(facts: Facts, script = step('fleet-review', NAMING_STEP).run): Nam
     JOB_STATUS: facts.JOB_STATUS,
     BASE_GATE_OUTCOME: facts.BASE_GATE_OUTCOME ?? 'success',
     GATE_CONCLUSION: facts.GATE_CONCLUSION ?? '',
+    GATE_OUTCOME: facts.GATE_OUTCOME ?? 'success',
     OUTCOME: facts.OUTCOME ?? '',
+    CACHE_VERDICT: facts.CACHE_VERDICT ?? '',
     SMOKE_OUTCOME: facts.SMOKE_OUTCOME ?? '',
     REVIEW_OUTCOME: facts.REVIEW_OUTCOME ?? '',
     EARNED_SHA: facts.EARNED_SHA ?? '',
@@ -177,22 +185,15 @@ const smokeFailed = (engineFailure: string): Facts => ({
 })
 
 /**
- * Every outcome, as the facts the job really leaves behind, the ONE token it
- * must be named with, and the exit code the naming step itself must take.
- * The numbered entries are #1230's own list; the rest are the gate's other
- * outcomes and every other way a run ends.
- *
- * The step's own exit code is DERIVED from those two facts rather than given
- * a column of its own, because it is an invariant and not a per-case choice:
- * the step exits non-zero exactly when the job arrived GREEN and the token
- * is not a `PASS:` one — a green run by a path nothing here can name, which
- * #1588 made fail closed. Every other outcome exits 0, the conclusion having
- * already been decided by the steps above it. The rail for that whole class,
- * and the proof it can fail, is
- * tests/orchestrator/review-unnamed-outcome-fails-closed.test.ts.
+ * Every outcome, as the facts the job really leaves behind, and the ONE
+ * token it must be named with. Since #3861 the naming step NEVER exits
+ * non-zero: the review check always concludes success, the gate is the
+ * review the publish job posts, and an infrastructure outcome comments and
+ * re-runs. The step's job is to name — every outcome, including one nobody
+ * classified (`NO-VERDICT:unclassified`), gets exactly one token, and the
+ * publish job reads it from the `token` output.
  */
-const expectedExit = (facts: Facts, token: ReviewOutcomeToken): number =>
-  facts.JOB_STATUS === 'success' && !token.startsWith('PASS:') ? 1 : 0
+const expectedExit = (_facts: Facts, _token: ReviewOutcomeToken): number => 0
 
 const OUTCOMES: readonly (readonly [string, Facts, ReviewOutcomeToken])[] = [
   // #1230 (1) and (2): a reviewer rejected the diff. (2) is the same state
@@ -232,30 +233,27 @@ const OUTCOMES: readonly (readonly [string, Facts, ReviewOutcomeToken])[] = [
     reviewed('incomplete', 'failure'), 'NO-VERDICT:review-incomplete'],
   ['(6f) a reviewer read the whole diff and wrote no verdict line',
     reviewed('verdict-missing', 'failure'), 'NO-VERDICT:verdict-missing'],
-  ['(6c) a partial review that REJECTED what it managed to read',
-    reviewed('partial-fail', 'failure'), 'REJECTED:partial'],
+  ['(6c) a partial review that REJECTED what it managed to read — infrastructure, never a review (#3861)',
+    reviewed('partial-fail', 'failure'), 'NO-VERDICT:partial-fail'],
   ['(6d) a partial review that found nothing wrong in the part it read',
     reviewed('partial-pass', 'failure'), 'NO-VERDICT:partial-pass'],
   ['(7) scope — touched files outside the lane\'s scope (#1235)', reviewed('scope', 'failure'), 'NO-VERDICT:scope'],
   ['review-set-unresolved, decided by the gate',
     { JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure', OUTCOME: 'review-set-unresolved' }, 'NO-VERDICT:review-set-unresolved'],
   ['review-set-unresolved, decided again by review-ci', reviewed('review-set-unresolved', 'failure'), 'NO-VERDICT:review-set-unresolved'],
-  ['a cached PASS, found by the gate', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'cache-hit' }, 'PASS:cached'],
+  ['a cached PASS, found by the gate', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'cache-hit', CACHE_VERDICT: 'PASS' }, 'PASS:cached'],
   ['a cached PASS, found by review-ci', reviewed('cache-pass', 'success'), 'PASS:cached'],
-  ['a cached FAIL, restated by the gate', { JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure', OUTCOME: 'cache-hit' }, 'REJECTED:cached'],
+  ['a cached FAIL, restated by the gate', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'cache-hit', CACHE_VERDICT: 'FAIL' }, 'REJECTED:cached'],
   ['a cached FAIL, restated by review-ci', reviewed('cache-fail', 'failure'), 'REJECTED:cached'],
   // #1394 / #2014: a push whose tree changed. It never starts a review, and
   // nothing has judged the tree it now carries, so it is never green: a FAIL
   // it last earned is carried as the red it was, and a PASS for another tree
   // is named as exactly that — no verdict for this one.
-  ['a push carries the FAIL the PR last earned', { JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure', OUTCOME: 'carried', EARNED_SHA: EARNED }, 'REJECTED:carried'],
-  ['a push onto a tree the last PASS did not judge', { JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure', OUTCOME: 'tree-changed', EARNED_SHA: EARNED }, 'NO-VERDICT:tree-changed'],
-  // A base predating #2014 still carries a PASS green. There is no passing
-  // name for that any more, so it fails closed as an unnamed green.
-  ['a push carried a PASS green — a base predating #2014', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'carried', EARNED_SHA: EARNED }, 'NO-VERDICT:unclassified'],
+  ['a push carries the FAIL the PR last earned', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'carried', EARNED_SHA: EARNED }, 'REJECTED:carried'],
+  ['a push onto a tree the last PASS did not judge', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'tree-changed', EARNED_SHA: EARNED }, 'NO-VERDICT:tree-changed'],
   // …and its diff-keyed cache hit is refused by the transition guard.
   ['a cached PASS from a base whose cache is keyed on the diff, refused',
-    { JOB_STATUS: 'failure', GATE_CONCLUSION: 'success', OUTCOME: 'cache-hit', diffKeyedBase: true }, 'NO-VERDICT:base-predates-gate'],
+    { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'cache-hit', CACHE_VERDICT: 'PASS', diffKeyedBase: true }, 'NO-VERDICT:base-predates-gate'],
   // #1564: a push to a PR nothing has ever reviewed is RED. It used to
   // conclude `PASS:unreviewed` — a required context satisfied by a run that
   // made no model call and formed no verdict. The enumeration rail that keeps
@@ -284,10 +282,10 @@ const OUTCOMES: readonly (readonly [string, Facts, ReviewOutcomeToken])[] = [
     'NO-VERDICT:base-stale'],
   ['the review key is not configured', reviewed('review-disabled', 'failure'), 'NO-VERDICT:review-disabled'],
   ['the head export could not be made safe to read', reviewed('export-unsafe', 'failure'), 'NO-VERDICT:export-unsafe'],
-  ['the gate crashed before writing an outcome', { JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure' }, 'NO-VERDICT:gate-error'],
-  ['the gate succeeded but wrote no outcome (gate-outcome-missing)', { JOB_STATUS: 'failure', GATE_CONCLUSION: 'success' }, 'NO-VERDICT:gate-error'],
-  ['the base predates the review gate', { JOB_STATUS: 'failure', BASE_GATE_OUTCOME: 'failure', GATE_CONCLUSION: 'skipped' }, 'NO-VERDICT:base-predates-gate'],
-  ['the job failed before the gate ran (e.g. the PR lookup)', { JOB_STATUS: 'failure', BASE_GATE_OUTCOME: '', GATE_CONCLUSION: '' }, 'NO-VERDICT:setup-failed'],
+  ['the gate crashed before writing an outcome', { JOB_STATUS: 'success', GATE_OUTCOME: 'failure' }, 'NO-VERDICT:gate-error'],
+  ['the gate succeeded but wrote no outcome (gate-outcome-missing)', { JOB_STATUS: 'success', GATE_OUTCOME: 'success' }, 'NO-VERDICT:setup-failed'],
+  ['the base predates the review gate', { JOB_STATUS: 'success', BASE_GATE_OUTCOME: 'failure', GATE_OUTCOME: 'skipped' }, 'NO-VERDICT:base-predates-gate'],
+  ['the job failed before the gate ran (e.g. the PR lookup)', { JOB_STATUS: 'success', BASE_GATE_OUTCOME: '', GATE_OUTCOME: '' }, 'NO-VERDICT:setup-failed'],
   // #1588: a green job on an outcome this step has no name for. It used to
   // be named `PASS:unclassified` and stay green; now the step fails it.
   ['a green run by a path with no name', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'some-new-outcome' }, 'NO-VERDICT:unclassified'],
@@ -297,12 +295,12 @@ const OUTCOMES: readonly (readonly [string, Facts, ReviewOutcomeToken])[] = [
   // The knope release PR (#1944): a version-only diff on `release`, concluded
   // green with no review and its own honest name — never `PASS:reviewed`.
   ['release-pr — knope\'s version-only release PR', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'release-pr' }, 'PASS:release-pr'],
-  ['a verdict of PASS, then a later step failed the job', reviewed('pass', 'failure'), 'NO-VERDICT:unclassified'],
+  ['a verdict of PASS — a later step failing cannot withdraw it (#3861: the job always concludes success)', reviewed('pass', 'failure'), 'PASS:reviewed'],
   // #2082: the review (or the cache) reached a PASS and no report exists for
-  // the publish job to post. The assert step fails the job and leaves the
-  // marker; the check says so instead of the generic catch-all.
+  // the publish job to post. The assert step leaves the marker; the check
+  // says so instead of the generic catch-all.
   ['a PASS from the engine with no report to publish (#2082)', { ...reviewed('pass', 'failure'), REVIEW_OUTCOME: 'success', reportMissing: true }, 'NO-VERDICT:report-missing'],
-  ['a cached PASS from the gate with no report to publish (#2082)', { JOB_STATUS: 'failure', GATE_CONCLUSION: 'success', OUTCOME: 'cache-hit', reportMissing: true }, 'NO-VERDICT:report-missing'],
+  ['a cached PASS from the gate with no report to publish (#2082)', { JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'cache-hit', CACHE_VERDICT: 'PASS', reportMissing: true }, 'NO-VERDICT:report-missing'],
 ]
 
 describe('rail: every fleet/review outcome is named on its own check (#1230)', () => {
@@ -397,40 +395,27 @@ describe('rail: every fleet/review outcome is named on its own check (#1230)', (
     expect(step('fleet-review', ASSERT_STEP).env?.['RESULT_FILE']).toBe(where)
   })
 
-  it('writes nothing a verdict depends on — the review job stays read-only', () => {
+  it('writes nothing to GitHub — the review job stays read-only', () => {
     const script = step('fleet-review', NAMING_STEP).run
-    for (const forbidden of [/\bgh\s/, /\bcurl\b/, /GITHUB_OUTPUT/]) expect(script).not.toMatch(forbidden)
+    for (const forbidden of [/\bgh\s/, /\bcurl\b/]) expect(script).not.toMatch(forbidden)
+    // The token output is a step output, not a GitHub write — it is how the
+    // publish job learns which outcome this run reached (#3861).
+    expect(script).toMatch(/printf 'token=%s\\n' "\$token" >> "\$GITHUB_OUTPUT"/)
   })
 
   /**
-   * #1588 CHANGED THIS STEP'S ONE POWER, deliberately. It used to be banned
-   * from exiting non-zero at all, on the reasoning that a step which only
-   * prints must not touch the verdict. The hole that reasoning left: the
-   * success branch's `*) token="PASS:unclassified"` default handed a GREEN
-   * required context to every outcome nobody had named — `bot-authored`
-   * among them, which is how four Dependabot PRs were green with no model
-   * call ever made.
-   *
-   * So the ban is now directional rather than absolute: the step may only
-   * ADD red, and only for an outcome it cannot name. Exactly one `exit`, it
-   * is `exit 1`, it is guarded by `$unnamed`, and `$unnamed` is set in no
-   * branch that produced a token — every named outcome in OUTCOMES above
-   * asserts `status === 0`, which is what proves the guard cannot misfire.
+   * #3861 INVERTED this step's one power again. #1588 let it ADD red for an
+   * outcome it could not name, because the check was a required gate. The
+   * check is no longer a gate — the review the publish job posts is — so the
+   * naming step never exits non-zero at all: every outcome is named, an
+   * unclassified one is `NO-VERDICT:unclassified` (loud, commented, re-run
+   * once), and the job always concludes success.
    */
-  it('can only ADD red, and only for an outcome it cannot name (#1588)', () => {
+  it('never exits non-zero — naming is not gating (#3861)', () => {
     const script = step('fleet-review', NAMING_STEP).run
     const exits = [...script.matchAll(/^\s*exit\s+(\d+)\s*$/gm)].map((m) => m[1])
-    expect(exits, 'the naming step must have exactly one exit, and it must be a failure').toEqual(['1'])
-    expect(script, 'the exit must be guarded by the unnamed-outcome flag').toMatch(
-      /if \[ -n "\$unnamed" \]; then\n(?:.*\n)*?\s*exit 1\n\s*fi/,
-    )
-    // And it is the LAST thing the step does, so the annotation and the
-    // summary are written before the step fails.
-    const annotation = script.lastIndexOf(`title=${ANNOTATION_TITLE}::`)
-    const summary = script.lastIndexOf('GITHUB_STEP_SUMMARY')
-    const exit = script.lastIndexOf('exit 1')
-    expect(exit).toBeGreaterThan(annotation)
-    expect(exit).toBeGreaterThan(summary)
+    expect(exits, 'the naming step must never fail the job').toEqual([])
+    expect(script, 'an unclassified outcome is named, not failed').toContain('NO-VERDICT:unclassified')
   })
 })
 
@@ -840,7 +825,7 @@ esac
     const run = runScript(step('publish-reviews', PUBLISH_STEP).run, {
       RUNNER_TEMP: temp, FAKE_REPORT_DIR: report, CAPTURE_DIR: capture,
       GH_TOKEN: 'x', FLEET_REVIEW_COMMENT_TOKEN: '', REPO: 'o/r', RUN_ID: '1', ARTIFACT: 'a',
-      PR: '1217', REVIEW_RESULT: 'failure', CLEAR_LABELS: '', HEAD_SHA: headSha, HEAD_TREE: headTree,
+      PR: '1217', OUTCOME_TOKEN: 'REJECTED:reviewed', CLEAR_LABELS: '', HEAD_SHA: headSha, HEAD_TREE: headTree,
     }, { path: `${bin}${delimiter}${process.env['PATH'] ?? ''}` })
     const comments = readdirSync(capture).sort().map((f) => readFileSync(join(capture, f), 'utf8'))
     return { run, comments }

@@ -103,8 +103,10 @@ function run(job: Job): { assertStep: Ran; naming: Ran & { token: string | undef
   const named = exec(stepScript(NAMING_STEP), {
     JOB_STATUS: assertStep.status === 0 ? 'success' : 'failure',
     BASE_GATE_OUTCOME: 'success',
+    GATE_OUTCOME: gate,
     GATE_CONCLUSION: gate,
     OUTCOME: job.outcome,
+    CACHE_VERDICT: 'PASS',
     SMOKE_OUTCOME: 'success',
     REVIEW_OUTCOME: job.review ?? 'skipped',
     RESULT_FILE: resultFile,
@@ -132,7 +134,7 @@ describe('#2082: outcomes that claim no verdict legitimately publish no report',
   )
 })
 
-describe('#2082: an outcome that claims a verdict with no report to publish is red', () => {
+describe('#2082: an outcome that claims a verdict with no report to publish is NO-VERDICT:report-missing (#3861: named, commented, re-run — never a pass)', () => {
   const claims: [string, Job][] = [
     ['run-engine, Review succeeded, result pass', { outcome: 'run-engine', review: 'success', result: 'pass' }],
     ['run-engine, Review succeeded, result cache-pass', { outcome: 'run-engine', review: 'success', result: 'cache-pass' }],

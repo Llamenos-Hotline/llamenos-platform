@@ -10,27 +10,23 @@ import {
 } from '../../orchestrator/src/ci.js'
 
 /**
- * Rail for #1564: a `fleet/review` outcome under which NOTHING judged the
- * diff must conclude RED. It may never be named with a `PASS:` token, and
- * the gate may never exit 0 on it.
+ * Rail for #1564, as amended by #3861: a `fleet/review` outcome under which
+ * NOTHING judged the diff may never be named with a `PASS:` token.
  *
- * This is the canonical instance of #1495 ("a success signal must be
- * distinguishable from an absent one"), and it was live: on #1549 the
- * `pull_request`-event run concluded `PASS:unreviewed` — SUCCESS with no
- * model call — while the dispatched run that actually reviewed the diff
- * REJECTED it. The PR's `statusCheckRollup` resolves the required
- * `fleet/review` context to the PR-associated run, so the unreviewed SUCCESS
- * was the gate and the real rejection was never consulted:
- * `mergeStateStatus` read CLEAN on a PR carrying two HIGH crypto findings.
+ * #1564's live incident: on #1549 the `pull_request`-event run concluded
+ * `PASS:unreviewed` — SUCCESS with no model call — while the dispatched run
+ * that actually reviewed the diff REJECTED it, and the PR's
+ * `statusCheckRollup` read CLEAN on a PR carrying two HIGH crypto findings.
  *
- * Why the rail is an ENUMERATION rather than one case. `unreviewed` was not
- * the only way to reach a green with nothing judged — it is the one that got
- * caught. So `REVIEW_GATE_STANDING` (ci.ts) classifies EVERY gate outcome by
- * whether a verdict about a diff exists, the gate's exit code is DERIVED
- * from it, and this file drives the real naming script for each
- * `no-verdict` member. A new gate branch that forgets to fail closed is red
- * by construction, and a new one that gives itself a `PASS:` name here fails
- * this suite.
+ * #3861 changed what a no-verdict outcome COSTS, not what it may be called.
+ * The check always concludes success now — the gate is the REQUEST_CHANGES
+ * review the publish job posts, and an infrastructure outcome comments and
+ * re-runs — so the naming step never exits non-zero and the gate CLI exits
+ * 0 on every named outcome. What this rail still pins is the NAME: a
+ * no-verdict outcome is `NO-VERDICT:<kind>`, never a `PASS:` and never a
+ * `REJECTED:` (nothing was found), and the publish job reads that token to
+ * comment and re-run rather than post a review. A new gate branch that gives
+ * itself a `PASS:` name fails this suite.
  *
  * Everything below runs the REAL artefacts: `fleet-review.yml`'s own naming
  * script, parsed out with a YAML parser and executed with `bash -e` exactly
@@ -80,8 +76,10 @@ function name(env: Record<string, string>): Named {
       GITHUB_STEP_SUMMARY: summaryFile,
       HEAD_SHA: HEAD,
       BASE_GATE_OUTCOME: 'success',
-      GATE_CONCLUSION: '',
+      GATE_OUTCOME: 'success',
+      GATE_CONCLUSION: 'success',
       OUTCOME: '',
+      CACHE_VERDICT: '',
       SMOKE_OUTCOME: '',
       REVIEW_OUTCOME: '',
       EARNED_SHA: '',
@@ -114,7 +112,7 @@ const standings = (s: ReviewGateStanding): ReviewGateOutcome['kind'][] =>
   (Object.keys(REVIEW_GATE_STANDING) as ReviewGateOutcome['kind'][])
     .filter((k) => REVIEW_GATE_STANDING[k] === s)
 
-describe('rail: an outcome with no verdict is never green (#1564, #1495)', () => {
+describe('rail: an outcome with no verdict is never named a pass (#1564, #1495, #3861)', () => {
   it('classifies every gate outcome the union declares, and nothing it does not', () => {
     expect([...Object.keys(REVIEW_GATE_STANDING)].sort()).toEqual([...new Set(gateKindsInSource())].sort())
   })
@@ -134,31 +132,17 @@ describe('rail: an outcome with no verdict is never green (#1564, #1495)', () =>
     expect(standings('no-review-needed').length).toBeGreaterThan(0)
   })
 
-  // The two halves of the hole. A no-verdict outcome must be unable to earn a
-  // green name (this test), and unable to exit 0 (the gate-exit tests in
-  // push-carries-verdict.test.ts, which drive the real CLI by injection).
-  it.each(standings('no-verdict'))('%s is named NO-VERDICT and annotated as an error', (kind) => {
-    const named = name({ JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure', OUTCOME: kind })
+  // The invariant #3861 keeps: the gate exits 0 on every named outcome now,
+  // so the NAME is the only thing standing between a no-verdict run and a
+  // reader taking it for a pass. Each no-verdict kind must be named
+  // NO-VERDICT:<kind> — never PASS:, never REJECTED: (nothing was found),
+  // never the unclassified catch-all — and the naming step exits 0.
+  it.each(standings('no-verdict'))('%s is named NO-VERDICT and annotated as an error, with the job green', (kind) => {
+    const named = name({ JOB_STATUS: 'success', GATE_OUTCOME: 'success', OUTCOME: kind })
     expect(named.status, named.stdout).toBe(0)
     const token = reviewOutcomeToken(named.title)
-    expect(token, `"${kind}" produced no known token: ${named.title}`).toBeDefined()
-    expect(token, `"${kind}" must not be named as a PASS`).not.toMatch(/^PASS:/)
-    expect(token, `"${kind}" is not a rejection of the code`).not.toMatch(/^REJECTED:/)
-    expect(token, `"${kind}" fell through to the catch-all — give it a name`).not.toBe('NO-VERDICT:unclassified')
+    expect(token, `"${kind}" produced no known token: ${named.title}`).toBe(`NO-VERDICT:${kind}`)
     expect(named.level).toBe('error')
-  })
-
-  // The shape of the #1564 regression precisely: `unreviewed` sitting in the
-  // naming script's `JOB_STATUS = success` case statement, so a gate that
-  // exited 0 got a `PASS:` name of its own. If the gate ever exits 0 on a
-  // no-verdict outcome again, the naming step must have no green name to give
-  // it — and since #1588 it does better than that: it has no name at all, so
-  // it refuses, and the run is RED rather than a plausible pass.
-  it.each(standings('no-verdict'))('%s cannot be green even if the gate exits 0', (kind) => {
-    const named = name({ JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: kind })
-    expect(reviewOutcomeToken(named.title)).toBe('NO-VERDICT:unclassified')
-    expect(named.level, named.stdout).toBe('error')
-    expect(named.status, `${kind} on a green job must fail the naming step:\n${named.stdout}`).not.toBe(0)
   })
 
   it('declares no PASS token for any no-verdict outcome anywhere in the vocabulary', () => {
@@ -176,26 +160,24 @@ describe('rail: an outcome with no verdict is never green (#1564, #1495)', () =>
   it('names every no-verdict outcome with a token the YAML and ci.ts both declare', () => {
     const script = namingScript()
     for (const kind of standings('no-verdict')) {
-      const token = reviewOutcomeToken(name({ JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure', OUTCOME: kind }).title)
+      const token = reviewOutcomeToken(name({ JOB_STATUS: 'success', GATE_OUTCOME: 'success', OUTCOME: kind }).title)
       expect(REVIEW_OUTCOME_TOKENS as readonly string[], `${token} is not in REVIEW_OUTCOME_TOKENS`).toContain(token)
       expect(script, `${token} has no detail line in the naming script`).toContain(`${token}) detail=`)
     }
   })
 
   describe('the rail can fail', () => {
-    // Revert the fix in the shipped script — `unreviewed` back in the
-    // JOB_STATUS=success case statement, with the green detail line it had —
-    // and watch the false green come back. This is the #1564 shape exactly:
-    // a notice-level `PASS:` on a run that made no model call.
+    // Give `unreviewed` a green name in the shipped script — the #1564
+    // regression exactly — and watch the false pass come back.
     it('catches a no-verdict outcome given a green name, the #1564 regression exactly', () => {
       const reverted = namingScript()
         .replace(
-          /^([ \t]*)cache-hit\) token="PASS:cached" ;;$/m,
-          '$1cache-hit) token="PASS:cached" ;;\n$1unreviewed) token="PASS:unreviewed" ;;',
+          /^([ \t]*)unreviewed\) token="NO-VERDICT:unreviewed" ;;$/m,
+          '$1unreviewed) token="PASS:unreviewed" ;;',
         )
         .replace(
-          /^([ \t]*)PASS:cached\) detail=.*$/m,
-          '$&\n$1PASS:unreviewed) detail="a push, and no review has been requested on this PR" ;;',
+          /^([ \t]*)NO-VERDICT:unreviewed\) detail=.*$/m,
+          '$1PASS:unreviewed) detail="a push, and no review has been requested on this PR" ;;\n$&',
         )
       expect(reverted, 'the revert patch did not apply — this test is vacuous')
         .toContain('unreviewed) token="PASS:unreviewed"')
@@ -210,8 +192,9 @@ describe('rail: an outcome with no verdict is never green (#1564, #1495)', () =>
           PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '',
           RUNNER_TEMP: temp, RESULT_FILE: join(temp, 'fleet-review-result'),
           GITHUB_STEP_SUMMARY: join(temp, 'summary.md'), HEAD_SHA: HEAD,
-          JOB_STATUS: 'success', BASE_GATE_OUTCOME: 'success', GATE_CONCLUSION: 'success',
-          OUTCOME: 'unreviewed', SMOKE_OUTCOME: '', REVIEW_OUTCOME: '', EARNED_SHA: '',
+          JOB_STATUS: 'success', BASE_GATE_OUTCOME: 'success', GATE_OUTCOME: 'success',
+          GATE_CONCLUSION: 'success', OUTCOME: 'unreviewed', CACHE_VERDICT: '',
+          SMOKE_OUTCOME: '', REVIEW_OUTCOME: '', EARNED_SHA: '',
         },
       })
       const m = /^::(notice|error) title=fleet\/review outcome::(.*)$/m.exec(r.stdout)
@@ -221,11 +204,10 @@ describe('rail: an outcome with no verdict is never green (#1564, #1495)', () =>
       // partial revert of the YAML alone leaves tooling unable to read it as
       // a pass — `reviewOutcomeToken` returns UNKNOWN, never a verdict.
       expect(reviewOutcomeToken(m?.[2])).toBeUndefined()
-      // The shipped script, over the same facts, has no green name to give it
-      // and refuses outright (#1588).
-      const shipped = name({ JOB_STATUS: 'success', GATE_CONCLUSION: 'success', OUTCOME: 'unreviewed' })
-      expect(reviewOutcomeToken(shipped.title)).toBe('NO-VERDICT:unclassified')
-      expect(shipped.status, shipped.stdout).not.toBe(0)
+      // The shipped script, over the same facts, names it NO-VERDICT.
+      const shipped = name({ JOB_STATUS: 'success', GATE_OUTCOME: 'success', OUTCOME: 'unreviewed' })
+      expect(reviewOutcomeToken(shipped.title)).toBe('NO-VERDICT:unreviewed')
+      expect(shipped.status, shipped.stdout).toBe(0)
     })
   })
 })

@@ -1006,6 +1006,14 @@ jobs:
           fi
           completed="$(printf '%s' "$completed" | jq -c 'sort_by([.completed_at, (.started_at // ""), .id])')"
           run_url="$(printf '%s' "$completed" | jq -r 'last | .html_url')"
+          # Since #3861 the carrier always concludes success, so a latest
+          # completed run that is NOT success is an anomaly (an old-format
+          # carrier, a fork refusal) — never a verdict to report. Fail closed.
+          latest_conclusion="$(printf '%s' "$completed" | jq -r 'last | .conclusion')"
+          if [ "$latest_conclusion" != "success" ]; then
+            echo "::error::fleet/review FAILED: queue-pr-review-ambiguous — PR #$pr's latest completed fleet/review concluded '$latest_conclusion' on its head $pr_head ($run_url); since #3861 the carrier always concludes success, so this is not a verdict to report. Request a review cycle so one carrier is refreshed, then re-queue."
+            refuse queue-pr-review-ambiguous
+          fi
           # #3861: the gate is the REVIEW, not the check colour — fleet/review
           # always concludes success now. What blocks a queue entry is an
           # outstanding changes-requested review from the fleet reviewer

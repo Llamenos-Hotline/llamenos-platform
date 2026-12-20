@@ -104,7 +104,7 @@ describe('a real git mv out of .github/workflows/ (#3868)', () => {
   it('the gate requires the security review — never low-tier green', async () => {
     const o = await gate(head)
     expect(o.kind, 'a renamed workflow must not read as a Tier 0 docs diff').toBe('run-engine')
-    expect(o.kind === 'run-engine' && o.profiles).toEqual(['crypto-security-reviewer'])
+    expect(o.kind === 'run-engine' && o.profiles).toEqual(['supply-chain-reviewer'])
   })
 
   it('localChangedFileStats (review-and-merge) lists BOTH paths too', async () => {

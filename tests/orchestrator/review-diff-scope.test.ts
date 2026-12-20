@@ -97,9 +97,9 @@ describe('the diff-scope contract reaches every reviewer', () => {
   // still says what the fix depends on: a defect the diff CAUSES is in scope
   // even on an unchanged line, and a defect the diff merely REVEALS is not.
   it('names the attribution rule in both directions', () => {
-    expect(DIFF_SCOPE_CONTRACT).toContain('FAIL for a defect this diff is responsible for')
+    expect(DIFF_SCOPE_CONTRACT).toContain('Report a `(blocking)` finding for a defect this diff is responsible for')
     expect(DIFF_SCOPE_CONTRACT).toContain('rename that leaves a call site stale')
-    expect(DIFF_SCOPE_CONTRACT).toContain('Do NOT fail for a defect that is equally present without this diff')
+    expect(DIFF_SCOPE_CONTRACT).toContain('Do NOT report a blocking finding for a defect that is equally present without this diff')
     expect(DIFF_SCOPE_CONTRACT).toContain(OUT_OF_SCOPE_HEADING)
   })
 })

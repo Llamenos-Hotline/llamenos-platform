@@ -96,7 +96,7 @@ describe('supply-chain verification is lane independent (#3860)', () => {
     const verdict = await run('fleet/desktop/3860', fixture(PROTECTED))
     expect(verdict.ok, verdict.summary).toBe(true)
     expect(verdict.summary).toContain('supply-chain review required:')
-    expect(verdict.summary).toContain('crypto-security-reviewer PASS on the current head')
+    expect(verdict.summary).toContain('supply-chain-reviewer PASS (Opus) on the current head')
     expect(verdict.summary).not.toContain('needs-human')
     for (const f of PROTECTED_FILES) expect(verdict.summary, f).toContain(f)
   })

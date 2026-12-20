@@ -39,12 +39,19 @@ describe('resolveReviewerLabel against the real agent registry', () => {
     expect(r.ok && r.profile.model).toBe('claude-fable-5-2')
   })
 
-  it('pins no other agent: only the crypto reviewer declares a model', () => {
+  it('pins exactly the two scarce-model reviewers: crypto to Fable, supply-chain to Opus (#3860)', () => {
     const pinned = readdirSync(REAL_REGISTRY, { withFileTypes: true })
       .filter((e) => e.isFile() && e.name.endsWith('.md'))
       .filter((e) => /^model:/m.test(readFileSync(join(REAL_REGISTRY, e.name), 'utf8').split(/\n---\n/)[0] ?? ''))
       .map((e) => e.name)
-    expect(pinned).toEqual([`${CRYPTO}.md`])
+      .sort()
+    expect(pinned).toEqual([`${CRYPTO}.md`, 'supply-chain-reviewer.md'])
+  })
+
+  it('pins supply-chain-reviewer to Opus through its definition\'s model: line (#3860)', async () => {
+    const r = await resolveReviewerLabel('supply-chain-reviewer', REAL_REGISTRY)
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profile.model).toBe('opus')
   })
 
   it('FAILS an unknown -reviewer name instead of skipping it', async () => {
@@ -293,17 +300,37 @@ describe('decideReviewSet', () => {
     expect(!r.ok && r.reason).toMatch(/this PR's own content asks for the "crypto-security-reviewer" review/)
   })
 
-  it('requires the security reviewer on a supply-chain diff, with no label and no human hand-off (#3860)', async () => {
+  it('requires the SUPPLY-CHAIN reviewer on a supply-chain diff, with no label and no human hand-off (#3860)', async () => {
     const r = await set({ changedFiles: ['.github/workflows/ci.yml'] })
     expect(r.ok).toBe(true)
-    expect(r.ok && r.profiles).toEqual([CRYPTO])
+    expect(r.ok && r.profiles).toEqual(['supply-chain-reviewer'])
     expect(r.ok && r.askedFor).toEqual([])
     expect(r.ok && r.reasons.join()).toContain('required by the supply-chain diff')
   })
 
+  it('never routes a tooling/CI PR to the crypto reviewer — by label, path or prose (#3860)', async () => {
+    // The label asks for crypto explicitly…
+    const byLabel = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: [CRYPTO] })
+    expect(byLabel.ok).toBe(true)
+    expect(byLabel.ok && byLabel.profiles).toEqual(['supply-chain-reviewer'])
+    // …and crypto prose in the description does not pull it in either.
+    const byProse = await set({
+      changedFiles: ['.github/workflows/ci.yml'],
+      description: 'fix: rotate the HPKE key wrap in the release workflow',
+    })
+    expect(byProse.ok).toBe(true)
+    expect(byProse.ok && byProse.profiles).toEqual(['supply-chain-reviewer'])
+  })
+
+  it('a diff touching BOTH crypto and supply-chain paths earns both reviewers', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml', 'packages/crypto/src/x.rs'] })
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profiles).toEqual([CRYPTO, 'supply-chain-reviewer'])
+  })
+
   it('counts a supply-chain reviewer a label also named as asked for', async () => {
-    const r = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: [CRYPTO] })
-    expect(r.ok && r.askedFor).toEqual([CRYPTO])
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: ['supply-chain-reviewer'] })
+    expect(r.ok && r.askedFor).toEqual(['supply-chain-reviewer'])
   })
 
   it('does not impose the supply-chain controls on an ordinary diff', async () => {
@@ -485,14 +512,17 @@ describe('rail: #1092\'s per-specialist checks are deleted (#1158)', () => {
     expect(reviewYml).not.toContain('gh pr review')
   })
 
-  it('clears labels only AFTER posting, and only on a PASS', () => {
+  it('clears labels only AFTER posting, and only on a PASS that judged the diff (#3861)', () => {
     const publish = reviewYml.slice(reviewYml.indexOf('  publish-reviews:'))
     const postIdx = publish.indexOf('gh pr comment')
     const clearIdx = publish.indexOf('issues/$PR/labels/$label')
     expect(postIdx, 'no comment step').toBeGreaterThan(-1)
     expect(clearIdx, 'no label-clearing step').toBeGreaterThan(-1)
     expect(postIdx, 'labels must not be cleared before the reviews are posted').toBeLessThan(clearIdx)
-    expect(publish).toContain('if [ "$REVIEW_RESULT" != "success" ] || [ -z "$CLEAR_LABELS" ]; then')
+    // #3861: the job result is always success, so the OUTCOME TOKEN is what
+    // says whether the reviews passed — only a judged PASS clears labels.
+    expect(publish).toContain('PASS:reviewed|PASS:cached) ;;')
+    expect(publish).toContain('no labels to clear (outcome=${OUTCOME_TOKEN:-none})')
   })
 
   it('the label-clearing job re-checks the label grammar before acting on it', () => {

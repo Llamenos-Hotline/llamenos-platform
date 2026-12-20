@@ -227,7 +227,7 @@ describe('rail: the merge-queue arm is a step that always runs, never a skip', (
       ['Setup Bun', "github.event_name != 'merge_group' && steps.host_bun.outputs.usable == 'false'"],
       ['Install dependencies (base lockfile, no install scripts)', "github.event_name != 'merge_group'"],
       ['Check the base provides the review gate itself', "github.event_name != 'merge_group'"],
-      ['Decide whether to run the review engine', "github.event_name != 'merge_group'"],
+      ['Decide whether to run the review engine', "github.event_name != 'merge_group' && steps.base_gate.outcome == 'success'"],
     ]
     const byName = new Map(reviewSteps().map((s) => [s.name, s]))
     for (const [name, expectedIf] of standDown) {
@@ -326,7 +326,7 @@ afterEach(() => {
  *  it prints — the arm classifies a failure as retryable or not from exactly
  *  that text, the way it reads real `gh`'s `gh: Not Found (HTTP 404)`. */
 interface GhFailure {
-  kind: 'pulls' | 'checks'
+  kind: 'pulls' | 'checks' | 'reviews'
   times?: number
   stderr?: string
 }
@@ -344,11 +344,12 @@ interface GhFailure {
  * `sleep` command, and the stub records each requested delay instead of
  * waiting, so the backoff schedule is asserted rather than slept through.
  */
-function installGhStub(opts: { checkRuns?: CheckRun[]; prHead?: string; fail?: GhFailure }): string {
+function installGhStub(opts: { checkRuns?: CheckRun[]; prHead?: string; reviews?: unknown[]; fail?: GhFailure }): string {
   const bin = join(scratch, 'bin')
   mkdirSync(bin, { recursive: true })
   writeFileSync(join(scratch, 'pull.json'), JSON.stringify({ head: { sha: opts.prHead ?? PR_HEAD } }))
   writeFileSync(join(scratch, 'checks.json'), JSON.stringify({ check_runs: opts.checkRuns ?? [] }))
+  writeFileSync(join(scratch, 'reviews.json'), JSON.stringify(opts.reviews ?? []))
   writeFileSync(join(scratch, 'fail-stderr'), opts.fail?.stderr ?? `gh: simulated API failure for ${opts.fail?.kind ?? ''}`)
   const stub = `#!/usr/bin/env bash
 set -u
@@ -358,6 +359,7 @@ prev=""
 for a in "$@"; do
   if [ "$prev" = "--jq" ]; then filter="$a"; fi
   case "$a" in
+    */reviews*) kind="reviews" ;;
     */pulls/*) kind="pulls" ;;
     */check-runs*) kind="checks" ;;
   esac
@@ -375,6 +377,7 @@ fi
 case "$kind" in
   pulls) fixture="${join(scratch, 'pull.json')}" ;;
   checks) fixture="${join(scratch, 'checks.json')}" ;;
+  reviews) fixture="${join(scratch, 'reviews.json')}" ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 9 ;;
 esac
 if [ -n "$filter" ]; then jq -c "$filter" "$fixture"; else cat "$fixture"; fi
@@ -412,6 +415,7 @@ function runArm(opts: {
   checkRuns?: CheckRun[]
   prHead?: string
   headRef?: string
+  reviews?: unknown[]
   fail?: GhFailure
 } = {}): ArmResult {
   const bin = installGhStub(opts)
@@ -521,20 +525,46 @@ describe('rail: the merge-queue arm publishes the constituent PR\'s real verdict
     expect(output).toContain(PR_HEAD)
   })
 
-  it('FAILS, naming the PR and the reason, when the PR\'s own review failed', () => {
+  // #3861: the gate is the REVIEW, not the check colour. An outstanding
+  // changes-requested review from the fleet reviewer blocks the entry.
+  it('FAILS, naming the PR and the reason, when the fleet reviewer has an outstanding changes-requested review (#3861)', () => {
     const { status, output } = runArm({
-      checkRuns: [checkRun({ conclusion: 'failure', html_url: 'https://github.com/o/r/runs/7' })],
+      checkRuns: [checkRun()],
+      reviews: [{ user: { login: 'github-actions[bot]' }, state: 'CHANGES_REQUESTED' }],
     })
     expect(status).toBe(1)
     expect(output).toContain(FAILED_MARKER)
-    expect(output).toContain('queue-pr-review-not-passing')
+    expect(output).toContain('queue-changes-requested')
     expect(output).toContain('PR #1185')
-    expect(output).toContain("'failure'")
   })
 
-  // The bug a naive "did any run pass?" would ship: a re-requested review
-  // that FOUND something, after an earlier pass, must block the queue.
-  it('judges on the LATEST completed run, so a later failure is never outvoted by an earlier pass', () => {
+  it('a human\'s changes-requested review is their own — the queue gate reads only the fleet\'s (#3861)', () => {
+    const { status } = runArm({
+      checkRuns: [checkRun()],
+      reviews: [{ user: { login: 'a-person' }, state: 'CHANGES_REQUESTED' }],
+    })
+    expect(status).toBe(0)
+  })
+
+  it('a DISMISSED fleet review no longer blocks — a PASS on the new head dismissed it (#3861)', () => {
+    const { status } = runArm({
+      checkRuns: [checkRun()],
+      reviews: [{ user: { login: 'github-actions[bot]' }, state: 'DISMISSED' }],
+    })
+    expect(status).toBe(0)
+  })
+
+  it('FAILS with a named reason when the reviews lookup fails — never "none outstanding" (#3861)', () => {
+    const { status, output } = runArm({ checkRuns: [checkRun()], fail: { kind: 'reviews' } })
+    expect(status).toBe(1)
+    expect(output).toContain('queue-reviews-lookup')
+  })
+
+  // The check colour no longer decides (fleet/review always concludes
+  // success since #3861); a latest completed run that is NOT success is an
+  // anomaly — an old-format carrier or a fork refusal — and is refused as
+  // ambiguous rather than read as a verdict.
+  it('judges on the LATEST completed run, so a later anomaly is never outvoted by an earlier pass', () => {
     const { status, output } = runArm({
       checkRuns: [
         checkRun({ completed_at: '2026-09-20T09:00:00Z', conclusion: 'success' }),
@@ -542,7 +572,7 @@ describe('rail: the merge-queue arm publishes the constituent PR\'s real verdict
       ],
     })
     expect(status).toBe(1)
-    expect(output).toContain('queue-pr-review-not-passing')
+    expect(output).toContain('queue-pr-review-ambiguous')
   })
 
   it('and the same ordering the other way round — an earlier failure does not block a later pass', () => {
@@ -678,15 +708,17 @@ describe('rail: the queued-PR lookup retries transient failures, never the verdi
   })
 
   // ...and the retried read still feeds a REAL judgement: a transient lookup
-  // failure followed by a failing review must still block.
-  it('a lookup that recovers still reports a FAILING review as failing — the retry wraps the read, not the judgement', () => {
+  // failure followed by an outstanding fleet changes-requested review must
+  // still block (#3861).
+  it('a lookup that recovers still reports an outstanding changes-requested review — the retry wraps the read, not the judgement', () => {
     const { arm, job } = runJob({
-      checkRuns: [checkRun({ conclusion: 'failure' })],
+      checkRuns: [checkRun()],
+      reviews: [{ user: { login: 'github-actions[bot]' }, state: 'CHANGES_REQUESTED' }],
       fail: { kind: 'pulls', times: 2, stderr: HTTP_502 },
     })
     expect(arm.pullsCalls).toBe(3)
     expect(job.status).toBe(1)
-    expect(failedTokens(job.output)).toEqual(['queue-pr-review-not-passing', 'queue-verdict-missing'])
+    expect(failedTokens(job.output)).toEqual(['queue-changes-requested', 'queue-verdict-missing'])
   })
 
   // Case 2.
@@ -799,7 +831,7 @@ describe('rail: the queued-PR lookup retries transient failures, never the verdi
 describe('rail: the final assertion fails closed on every non-success queue outcome (#2481)', () => {
   // The recorded reason only ever selects the MESSAGE. Whatever it says —
   // including nothing, or a lookup token — a non-success queue step is red.
-  for (const reason of ['', 'queue-pr-lookup', 'queue-check-lookup', 'queue-pr-unreviewed', 'queue-pr-review-not-passing', 'something-new']) {
+  for (const reason of ['', 'queue-pr-lookup', 'queue-check-lookup', 'queue-reviews-lookup', 'queue-pr-unreviewed', 'queue-changes-requested', 'something-new']) {
     for (const outcome of ['failure', 'cancelled', 'skipped', '']) {
       it(`queue outcome '${outcome}' with reason '${reason}' is red`, () => {
         const { status, output } = runAssert(outcome, reason)

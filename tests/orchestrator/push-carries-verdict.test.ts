@@ -14,10 +14,17 @@ import { claimDigest } from '../../orchestrator/src/review.js'
 import { reviewBinding } from '../../orchestrator/src/review-cache.js'
 
 /**
- * #1394: a push must never start a review. #2014: nor may it conclude green
- * on a verdict for a different tree — a PASS earned on another tree is
- * reported as exactly that (`tree-changed`) and fails closed, a FAIL is
- * carried as the red it was, and only a cache hit for THIS tree is green.
+ * #1394: a push must never start a review. #2014: nor may it claim a verdict
+ * for a different tree — a PASS earned on another tree is reported as exactly
+ * that (`tree-changed`), a FAIL is carried (`carried`), and only a cache hit
+ * for THIS tree is a `PASS:`.
+ *
+ * #3861: the gate CLI exits 0 on EVERY named outcome — the review check
+ * always concludes success, and the gate is the review the publish job posts
+ * (a carried FAIL re-requests changes; a no-verdict outcome comments and
+ * re-runs). What these scenarios pin is therefore the OUTCOME and its text,
+ * never a red exit: a push still never writes `outcome=run-engine`, and a
+ * no-verdict outcome still never earns a `PASS:` name.
  *
  * Two layers, both driving real code:
  *
@@ -360,7 +367,7 @@ function onlyReads(calls: string[][]): void {
 }
 
 describe('review-gate by injection — a push never starts a review, and never goes green on another tree\'s verdict', () => {
-  it('a push with a review still requested of llamenos-auto, after a PASS on another tree: RED, no engine (#2014)', () => {
+  it('a push with a review still requested of llamenos-auto, after a PASS on another tree: NO-VERDICT:tree-changed, no engine (#2014)', () => {
     // A synchronize payload never carries `requested_reviewer`; it is set
     // here anyway, the worst case, to show a push naming a trigger login is
     // still not a request.
@@ -368,7 +375,7 @@ describe('review-gate by injection — a push never starts a review, and never g
       action: 'synchronize', requestedReviewer: 'llamenos-auto',
       routes: [...runsRoute([run(8, 'earnedpass8')]), artifactsRoute(8, [record(81, 'PASS')])],
     })
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('tree-changed')
     expect(g.outputs['earned_sha']).toBe('earnedpass8')
     expect(g.out).toContain('does not cover this head')
@@ -376,15 +383,17 @@ describe('review-gate by injection — a push never starts a review, and never g
     onlyReads(g.ghCalls)
   })
 
-  // #1564. This used to exit 0 — a green `fleet/review` on a PR nothing had
-  // ever reviewed. On #1549 that SUCCESS was what the PR's statusCheckRollup
-  // resolved the required context to, while the dispatched run that did read
-  // the diff REJECTED it, so the PR read CLEAN carrying two HIGH findings.
-  // A push still never starts a review; it just no longer publishes a pass
-  // for a verdict that does not exist.
-  it('a push with no review requested and none ever earned: RED, because nothing judged the diff', () => {
+  // #1564. This used to conclude `PASS:unreviewed` — a green `fleet/review`
+  // on a PR nothing had ever reviewed. On #1549 that SUCCESS was what the
+  // PR's statusCheckRollup resolved the required context to, while the
+  // dispatched run that did read the diff REJECTED it, so the PR read CLEAN
+  // carrying two HIGH findings. A push still never starts a review; it just
+  // no longer publishes a pass for a verdict that does not exist. Since
+  // #3861 the job is green but the outcome is NO-VERDICT:unreviewed, and the
+  // publish job comments and asks for a review — never a pass review.
+  it('a push with no review requested and none ever earned: NO-VERDICT:unreviewed, because nothing judged the diff', () => {
     const g = reviewGate({ action: 'synchronize', routes: [...runsRoute([run(8), run(7)]), artifactsRoute(8, []), artifactsRoute(7, [])] })
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('unreviewed')
     expect(g.outputs['earned_sha']).toBe('')
     expect(g.out).toContain('NOTHING has judged this diff')
@@ -442,7 +451,7 @@ describe('review-gate by injection — a push never starts a review, and never g
     const none = [...runsRoute([run(8), run(7)]), artifactsRoute(8, []), artifactsRoute(7, [])]
     const failing: Route = { match: `^api --paginate --slurp repos/${REPO}/commits/[0-9a-f]+/check-runs`, status: 1 }
     const g = reviewGate({ action: 'synchronize', routes: [failing, ...none] })
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('unreviewed')
   })
 
@@ -454,7 +463,7 @@ describe('review-gate by injection — a push never starts a review, and never g
         { match: '^run download 8 ', download: { verdict: 'FAIL', text: 'VERDICT: FAIL — shift window off by one' } },
       ],
     })
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('carried')
     expect(g.outputs['earned_sha']).toBe('earnedfail8')
     expect(g.out).toContain('VERDICT: FAIL — shift window off by one')
@@ -463,7 +472,7 @@ describe('review-gate by injection — a push never starts a review, and never g
 
   it('a push whose history cannot be read fails closed — it never carries a FAIL into a green', () => {
     const g = reviewGate({ action: 'synchronize', routes: [...runsRoute('fail')] })
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('carry-unreadable')
     onlyReads(g.ghCalls)
   })
@@ -476,12 +485,12 @@ describe('review-gate by injection — a push never starts a review, and never g
   })
 
   describe('a PR authored by llamenos-auto (the release PR, fleet PRs)', () => {
-    it('a push onto another tree is red exactly as for any other author', () => {
+    it('a push onto another tree is NO-VERDICT:tree-changed exactly as for any other author', () => {
       const g = reviewGate({
         action: 'synchronize', author: 'llamenos-auto',
         routes: [...runsRoute([run(8, 'earnedpass8')]), artifactsRoute(8, [record(81, 'PASS')])],
       })
-      expect(g.status, g.out).toBe(1)
+      expect(g.status, g.out).toBe(0)
       expect(g.outputs['outcome']).toBe('tree-changed')
       // Whom to ask for another review is a login GitHub will accept (#1232).
       expect(g.out).toContain('`rhonda-rodododo`')
@@ -495,7 +504,7 @@ describe('review-gate by injection — a push never starts a review, and never g
 
     it('a review request naming llamenos-auto is refused, naming rhonda-rodododo instead', () => {
       const g = reviewGate({ action: 'review_requested', requestedReviewer: 'llamenos-auto', author: 'llamenos-auto', routes: [] })
-      expect(g.status, g.out).toBe(1)
+      expect(g.status, g.out).toBe(0)
       expect(g.outputs['outcome']).toBe('not-requested')
       expect(g.out).toContain('`rhonda-rodododo`')
     })
@@ -556,12 +565,12 @@ describe('#2014: review-gate reuses a verdict only for the identical tree', () =
     expect(noopRebase).not.toBe(headSha)
   })
 
-  it('a push onto a CHANGED tree after a PASS: RED (tree-changed), naming both, no engine', () => {
+  it('a push onto a CHANGED tree after a PASS: NO-VERDICT:tree-changed, naming both, no engine', () => {
     const g = reviewGate({
       action: 'synchronize', head: rebased, base: base2,
       routes: [...passRecordedFor(tree1), ...earnedOn(tree1)],
     })
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('tree-changed')
     expect(g.outputs['earned_sha']).toBe(headSha)
     expect(g.out).toContain(tree2)
@@ -589,7 +598,7 @@ describe('#2014: review-gate reuses a verdict only for the identical tree', () =
         ...passRecordedFor(tree1), ...earnedOn(tree1),
       ],
     })
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('tree-changed')
     expect(g.ghCalls.some((c) => c.join(' ').includes(oldName))).toBe(false)
   })
@@ -652,7 +661,7 @@ describe('#2336: review-gate reuses a verdict only for the identical tree AND de
 
   it('re-requesting with nothing changed replays the cached FAIL — the cache still serves (check 3)', () => {
     const g = request([describedAs(MISDESCRIBED), ...failedFor(MISDESCRIBED)])
-    expect(g.status, g.out).toBe(1)
+    expect(g.status, g.out).toBe(0)
     expect(g.outputs['outcome']).toBe('cache-hit')
     expect(g.out).toContain('delivers 35')
     // The replay names BOTH ways out, so a description finding is never read

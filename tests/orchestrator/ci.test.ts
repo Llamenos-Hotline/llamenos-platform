@@ -465,7 +465,7 @@ describe('fleet/review in CI', () => {
     expect(v.ok, v.summary).toBe(true)
     expect(d.profileReview).toHaveBeenCalledTimes(1)
     expect(d.publishReport).toHaveBeenCalledWith(expect.arrayContaining([
-      expect.objectContaining({ reviewer: 'crypto-security-reviewer', verdict: 'PASS' }),
+      expect.objectContaining({ reviewer: 'supply-chain-reviewer', verdict: 'PASS' }),
     ]))
   })
 })
@@ -1017,7 +1017,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
   it('requires the security review once anyone but the bot has committed to that PR (#3860)', async () => {
     const o = await supplyChainBotGate([dependabotCommit(), { ...dependabotCommit(), authorLogin: 'a-person' }])
     expect(o.kind).toBe('run-engine')
-    expect(o.kind === 'run-engine' && o.profiles).toEqual(['crypto-security-reviewer'])
+    expect(o.kind === 'run-engine' && o.profiles).toEqual(['supply-chain-reviewer'])
   })
 
   const releaseShaped = (branch: string, after: string) => decideReviewGate({
@@ -1041,7 +1041,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
   it('requires the security review on a release branch carrying more than a version bump (#3860)', async () => {
     const o = await releaseShaped('release', '  "scripts": { "postinstall": "true" }')
     expect(o.kind).toBe('run-engine')
-    expect(o.kind === 'run-engine' && o.profiles).toEqual(['crypto-security-reviewer'])
+    expect(o.kind === 'run-engine' && o.profiles).toEqual(['supply-chain-reviewer'])
   })
 
   it('a named reviewer on a Dependabot PR outranks the skip', async () => {
@@ -1182,7 +1182,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
         log: () => {},
       })
       expect(o.kind).toBe('run-engine')
-      expect(o.kind === 'run-engine' && o.profiles).toEqual([CRYPTO])
+      expect(o.kind === 'run-engine' && o.profiles).toEqual(['supply-chain-reviewer'])
     })
   })
 

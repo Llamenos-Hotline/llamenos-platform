@@ -1739,7 +1739,10 @@ describe('secondOpinion: kimi-primary with claude fallback, end to end (mocked e
     expect(briefContent).toMatch(/llamenos-review-diff-[^/]+\/part-001\.diff/)
     expect(partContent).toContain('diff --git a/x b/x')
     expect(briefContent).toContain('non-author reviewer')
-    expect(briefContent).toContain('VERDICT: PASS')
+    // #3861: the contract is the Conventional Comments findings list; the
+    // verdict derives from its labels, never a line asked of the model.
+    expect(briefContent).toContain('## Findings')
+    expect(briefContent).toContain('(blocking)')
     expect(argv.join(' ')).not.toContain('diff --git')
     expect(argv[argv.indexOf('--agent-file') + 1]).toBe(REVIEWER_AGENT_FILE)
     expect(argv[argv.indexOf('--add-dir') + 1]).toBe(snapshotDir)
