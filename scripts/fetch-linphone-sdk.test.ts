@@ -72,9 +72,10 @@ function windowsSevenZipPath(withSevenZip: boolean): string {
     if (executable) symlinkSync(executable, join(bin, command))
   }
   if (withSevenZip) {
-    const executable = Bun.which('7z')
-    if (!executable) throw new Error("the test needs '7z' on PATH")
-    symlinkSync(executable, join(bin, '7z'))
+    writeFileSync(join(bin, 'cygpath'), `#!/usr/bin/env bash\nset -euo pipefail\n[ "$1" = "-m" ]\nprintf '%s\\n' "$2" >> ${JSON.stringify(join(bin, 'cygpath-inputs'))}\nprintf 'C:/fake%s\\n' "$2"\n`)
+    writeFileSync(join(bin, '7z'), `#!/usr/bin/env bash\nset -euo pipefail\nprintf '%s\\n' "$@" > ${JSON.stringify(join(bin, '7z-args'))}\noutput=""\narchive=""\nfor arg in "$@"; do\n  case "$arg" in\n    -oC:/fake/*) output="\${arg#-oC:/fake}" ;;\n    C:/fake/*) archive="\${arg#C:/fake}" ;;\n  esac\ndone\n[ -n "$output" ]\n[ -f "$archive" ]\nexec ${Bun.which('unzip')} -q "$archive" -d "$output"\n`)
+    chmodSync(join(bin, 'cygpath'), 0o755)
+    chmodSync(join(bin, '7z'), 0o755)
   }
   writeFileSync(join(bin, 'tar'), '#!/usr/bin/env bash\nexit 1\n')
   chmodSync(join(bin, 'tar'), 0o755)
@@ -138,19 +139,29 @@ describe('fetch-linphone-sdk.sh gate', () => {
     expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
   })
 
-  test('a host with no unzip extracts the zip with 7-Zip instead of dying with exit 127', () => {
+  test('a host with no unzip extracts with fake 7-Zip after converting both paths with cygpath', () => {
     const vendor = join(tmp, 'v-no-unzip')
+    const bin = windowsSevenZipPath(true)
     const r = run(
       'windows-x86_64',
       `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
       vendor,
       [],
-      windowsSevenZipPath(true),
+      bin,
     )
     expect(r.stderr).toBe('')
     expect(r.code).toBe(0)
     expect(existsSync(join(vendor, 'windows-x86_64', 'bin', 'liblinphone.dll'))).toBe(true)
     expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+
+    const convertedInputs = readFileSync(join(bin, 'cygpath-inputs'), 'utf8').trim().split('\n')
+    expect(convertedInputs).toHaveLength(2)
+    expect(convertedInputs[0]).toEndWith('/x')
+    expect(convertedInputs[1]).toEndWith('/sdk.zip')
+    const sevenZipArgs = readFileSync(join(bin, '7z-args'), 'utf8').trim().split('\n')
+    expect(sevenZipArgs.slice(0, -2)).toEqual(['x', '-y', '-bd', '-bso0', '-bsp0'])
+    expect(sevenZipArgs.at(-2)).toBe(`-oC:/fake${convertedInputs[0]}`)
+    expect(sevenZipArgs.at(-1)).toBe(`C:/fake${convertedInputs[1]}`)
   })
 
   test('a host with neither unzip nor 7-Zip names the missing extractor and installs nothing', () => {
