@@ -2395,7 +2395,7 @@ export function parseReviewAndMergeArgs(rest: readonly string[]):
  * operator typed.
  *
  * Exit 0 for `merged`, `already-merged` and `view-only` (the run did what it
- * was asked to). Every refusal — `needs-codeowner`, `not-mergeable`,
+ * was asked to). Every refusal — `not-mergeable`,
  * `guard-refused` and the rest — is non-zero, stated on stdout via
  * `describeOutcome`.
  */

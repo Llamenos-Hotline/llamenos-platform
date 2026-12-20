@@ -34,7 +34,7 @@ import { reviewBinding, reviewSetTag } from './review-cache.js'
 import { provenanceText, type ReviewerProvenance, type VerdictProvenance } from './review-provenance.js'
 import { describeCarrierRefresh, liveCarrierRefreshDeps, refreshFailedCarriers } from './review-carrier-refresh.js'
 import {
-  decideReviewGateAction, gateApproveBody, gateChangesBody, submitGateReviewAs, defaultGateReviewIo,
+  decideReviewGateAction, gateAlreadyRequestedChanges, gateApproveBody, gateChangesBody, submitGateReviewAs, defaultGateReviewIo,
   readPrReviews, GATE_APPROVER_LOGIN, type PrReviewSummary,
 } from './review-gate.js'
 
@@ -698,10 +698,8 @@ export type MergeReadiness = { ready: true } | { ready: false; reason: string }
  * #3868: `fleet/review` is NO LONGER a required status check (ruleset 15885614
  * requires `ci-status`, `gitleaks`, `CodeQL`, `fleet/verify`); the review gate
  * is the code-owner approval predicate (review-gate.ts), not the check's
- * presence in this list. So an absent `fleet/review` is not a refusal. A
- * PRESENT one that is not green is still refused — since #3861 the carrier
- * always concludes success, so a red one is an anomaly, never a verdict to
- * merge on.
+ * presence in this list. So an absent `fleet/review` is not a refusal, and a
+ * present one is judged like any other required check: not green, not ready.
  */
 export function evaluateMergeReadiness(input: {
   currentHeadSha: string
@@ -717,10 +715,6 @@ export function evaluateMergeReadiness(input: {
   }
   if (input.requiredChecks === undefined) {
     return { ready: false, reason: 'could not read this PR\'s required checks — refusing to merge on an unknown state' }
-  }
-  const review = input.requiredChecks.find((c) => c.name === REVIEW_JOB)
-  if (review !== undefined && review.bucket !== 'pass') {
-    return { ready: false, reason: `${REVIEW_JOB} is present but not passing (state=${review.state}) — refusing to merge on an anomalous carrier` }
   }
   const notGreen = input.requiredChecks.filter((c) => c.bucket !== 'pass')
   if (notGreen.length > 0) {
@@ -743,7 +737,6 @@ export function evaluateMergeReadiness(input: {
 export type ReviewAndMergeOutcome =
   | { kind: 'already-merged'; pr: string }
   | { kind: 'merged'; pr: string; headSha: string }
-  | { kind: 'needs-codeowner'; pr: string; headSha: string; authorLogin: string }
   | { kind: 'not-mergeable'; pr: string; reason: string }
   /** #1483 — the App credentials that record a verdict are absent or
    *  unusable. Caught BEFORE the reviewer runs, so nothing was spent and
@@ -774,10 +767,6 @@ export function describeOutcome(o: ReviewAndMergeOutcome): string {
   switch (o.kind) {
     case 'already-merged': return `review-and-merge: PR ${o.pr} is already merged — nothing to do`
     case 'merged': return `review-and-merge: merged PR ${o.pr} at ${o.headSha}`
-    case 'needs-codeowner':
-      return `review-and-merge: PR ${o.pr} (head ${o.headSha}) is ready to merge but was opened by ` +
-        `${o.authorLogin} — the fleet, not a human making a decision. A human code-owner must approve it ` +
-        'first; not merging on the operator\'s behalf'
     case 'not-mergeable': return `review-and-merge: PR ${o.pr} not merged — ${o.reason}`
     case 'cannot-record':
       return `review-and-merge: PR ${o.pr} NOT reviewed and NOT merged — this command cannot record a ` +
@@ -847,13 +836,12 @@ export interface ReviewAndMergeDeps {
    *  `undefined` on any failure — never "none outstanding". */
   readPrReviews(pr: string): Promise<readonly PrReviewSummary[] | undefined>
   /** #3868 — approve as the code owner (identity-checked) when the shared
-   *  predicate holds. Optional: absent = the command records the verdict and
-   *  stops short of approving (the operator approves by hand or via
-   *  scripts/fleet-approve.ts). Throws on failure. */
-  approveAsGate?(pr: string, headSha: string, body: string): Promise<void>
+   *  predicate holds, for a PR whose author is the fleet or a bot. Throws on
+   *  failure — a PR that cannot be approved is never merged. */
+  approveAsGate(pr: string, headSha: string, body: string): Promise<void>
   /** #3868 — post REQUEST_CHANGES as the code owner carrying the findings on a
-   *  FAIL, so GitHub really blocks. Optional, best-effort. Throws on failure. */
-  requestChangesAsGate?(pr: string, headSha: string, body: string): Promise<void>
+   *  FAIL, so GitHub really blocks. Best-effort at the call site. Throws on failure. */
+  requestChangesAsGate(pr: string, headSha: string, body: string): Promise<void>
   /** #1158 — the reviews this PR needs, so the command can refuse rather
    *  than post a `fleet/review` for a set it does not actually run. */
   reviewSet(pr: string, changedFiles: readonly string[]): Promise<ReviewSetDecision>
@@ -1100,13 +1088,16 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
       // Best-effort: the FAIL check run is already recorded, and the predicate
       // stays false regardless (a FAIL records no PASS). Only that identity's
       // later predicate-gated APPROVE clears this objection.
-      if (deps.requestChangesAsGate !== undefined) {
-        try {
+      try {
+        const standing = await deps.readPrReviews(pr)
+        if (standing !== undefined && gateAlreadyRequestedChanges(standing, facts.headSha)) {
+          deps.log(`review-and-merge: the gate already requested changes on PR ${pr} head ${facts.headSha} — not posting a second`)
+        } else {
           await deps.requestChangesAsGate(pr, facts.headSha, gateChangesBody(composed.summary, facts.headSha))
           deps.log(`review-and-merge: requested changes on PR ${pr} head ${facts.headSha} as code owner (${GATE_APPROVER_LOGIN})`)
-        } catch (e) {
-          deps.log(`review-and-merge: could not request changes as code owner on PR ${pr}: ${describeGhFailure(e)}`)
         }
+      } catch (e) {
+        deps.log(`review-and-merge: could not request changes as code owner on PR ${pr}: ${describeGhFailure(e)}`)
       }
       return {
         kind: 'not-mergeable', pr,
@@ -1159,18 +1150,17 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
   if (action.kind !== 'approve') {
     return { kind: 'not-mergeable', pr, reason: `review gate refused the approval: ${action.reason}` }
   }
-  if (deps.approveAsGate !== undefined) {
+  // A PR the fleet or a bot opened needs the code owner's approval, and this
+  // command gives it — through the predicate above, never around it. A human
+  // author's PR is theirs to approve: CODEOWNERS forbids self-approval, so
+  // there is nothing for the gate to post.
+  if (authorNeedsHumanApproval(facts)) {
     try {
       await deps.approveAsGate(pr, facts.headSha, gateApproveBody(action.via, facts.headSha))
       deps.log(`review-and-merge: approved PR ${pr} head ${facts.headSha} as code owner (${GATE_APPROVER_LOGIN}) — the predicate held`)
     } catch (e) {
       return { kind: 'not-mergeable', pr, reason: `could not approve PR ${pr} as code owner: ${describeGhFailure(e)}` }
     }
-  } else if (authorNeedsHumanApproval(facts)) {
-    // No code-owner credential wired: record the verdict and stop short of
-    // approving, as before — the operator approves by hand (or via
-    // scripts/fleet-approve.ts). CODEOWNERS forbids self-approval.
-    return { kind: 'needs-codeowner', pr, headSha: facts.headSha, authorLogin: facts.authorLogin }
   }
 
   // #1894: this command's merge enqueues a fleet-dispatched PR WITHOUT an

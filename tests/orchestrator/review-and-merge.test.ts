@@ -146,8 +146,6 @@ describe('describeOutcome', () => {
   it('renders one line per outcome kind, naming the PR', () => {
     expect(describeOutcome({ kind: 'already-merged', pr: '9' })).toContain('9')
     expect(describeOutcome({ kind: 'merged', pr: '9', headSha: 'abc' })).toContain('abc')
-    expect(describeOutcome({ kind: 'needs-codeowner', pr: '9', headSha: 'abc', authorLogin: 'llamenos-bot' }))
-      .toContain('llamenos-bot')
     expect(describeOutcome({ kind: 'not-mergeable', pr: '9', reason: 'because' })).toContain('because')
   })
 })
@@ -174,6 +172,8 @@ function baseDeps(over: Partial<ReviewAndMergeDeps> = {}): ReviewAndMergeDeps {
     currentHeadSha: vi.fn(async () => 'head111'),
     requiredChecks: vi.fn(async () => requiredChecks()),
     readPrReviews: vi.fn(async () => []),
+    approveAsGate: vi.fn(async () => {}),
+    requestChangesAsGate: vi.fn(async () => {}),
     reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [], fromLabels: [], askedFor: [], reasons: [] })),
     resolveProfile: vi.fn(async (name: string) => ({
       ok: true as const, profile: { agent: name, instructions: `you are ${name}` },
@@ -301,11 +301,24 @@ describe('runReviewAndMerge', () => {
 
   it('with a code-owner credential wired, a PASS approves as rhonda before merging (#3868)', async () => {
     const approveAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
-    const deps = baseDeps({ approveAsGate })
+    const deps = baseDeps({ approveAsGate, readPr: vi.fn(async () => facts({ authorLogin: 'llamenos-auto' })) })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
     expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
     expect(approveAsGate).toHaveBeenCalledTimes(1)
     expect(approveAsGate.mock.calls[0]?.[1]).toBe('head111')
+  })
+
+  it('a FAIL does not stack a second request-changes when the gate\'s own already stands on this head (#3868 F8)', async () => {
+    const requestChangesAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
+    const deps = baseDeps({
+      requestChangesAsGate,
+      readPrReviews: vi.fn(async () => [{
+        login: 'rhonda-rodododo', state: 'CHANGES_REQUESTED', commitId: 'head111', body: 'fleet/review gate: the review of this head found blocking defects',
+      }]),
+      invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'F1 issue (blocking): x' })),
+    })
+    await runReviewAndMerge('9', deps, { merge: true })
+    expect(requestChangesAsGate).not.toHaveBeenCalled()
   })
 
   it('a FAIL requests changes as the code owner carrying the findings (#3868)', async () => {
@@ -506,25 +519,40 @@ describe('runReviewAndMerge', () => {
   // never fired for ANY PR the fleet opens — and the fleet opens no
   // App-authored PRs at all, so the guard covered nothing it was written
   // for. `merge` was reached on a bot-authored PR.
-  it('a PR the fleet opened as llamenos-auto stops short of merging, even though is_bot is false', async () => {
+  it('a PR the fleet opened as llamenos-auto is approved as the code owner through the predicate before it merges, even though is_bot is false', async () => {
     const deps = baseDeps({
       readPr: vi.fn(async () => facts({ authorLogin: 'llamenos-auto', authorIsBot: false })),
     })
     const outcome = await runReviewAndMerge('1546', deps, { merge: true })
-    expect(outcome).toEqual({ kind: 'needs-codeowner', pr: '1546', headSha: 'head111', authorLogin: 'llamenos-auto' })
-    expect(deps.merge, 'the fleet must never merge its own PR without a human code-owner').not.toHaveBeenCalled()
+    expect(outcome.kind).toBe('merged')
+    expect(deps.approveAsGate).toHaveBeenCalledTimes(1)
   })
 
-  it('and a human-authored PR still merges — the stop is not "never merge anything"', async () => {
+  it('a fleet PR whose approval cannot be posted is never merged', async () => {
+    const deps = baseDeps({
+      readPr: vi.fn(async () => facts({ authorLogin: 'llamenos-auto', authorIsBot: false })),
+      approveAsGate: vi.fn(async () => { throw new Error('no stored credential') }),
+    })
+    const outcome = await runReviewAndMerge('1546', deps, { merge: true })
+    expect(outcome.kind).toBe('not-mergeable')
+    expect(deps.merge).not.toHaveBeenCalled()
+  })
+
+  it('and a human-authored PR still merges — with no gate approval (CODEOWNERS forbids self-approval)', async () => {
     const deps = baseDeps({ readPr: vi.fn(async () => facts({ authorLogin: 'rhonda-rodododo', authorIsBot: false })) })
     expect((await runReviewAndMerge('9', deps, { merge: true })).kind).toBe('merged')
     expect(deps.merge).toHaveBeenCalledTimes(1)
+    expect(deps.approveAsGate).not.toHaveBeenCalled()
   })
 
-  it('bot-authored PR: stops short of merging and asks for a human code-owner, never approving itself', async () => {
-    const deps = baseDeps({ readPr: vi.fn(async () => facts({ authorIsBot: true, authorLogin: 'llamenos-bot' })) })
+  it('bot-authored PR: approved as the code owner only through the predicate — an outstanding human objection refuses it', async () => {
+    const deps = baseDeps({
+      readPr: vi.fn(async () => facts({ authorIsBot: true, authorLogin: 'llamenos-bot' })),
+      readPrReviews: vi.fn(async () => [{ login: 'a-person', state: 'CHANGES_REQUESTED' }]),
+    })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
-    expect(outcome).toEqual({ kind: 'needs-codeowner', pr: '9', headSha: 'head111', authorLogin: 'llamenos-bot' })
+    expect(outcome.kind).toBe('not-mergeable')
+    expect(deps.approveAsGate).not.toHaveBeenCalled()
     expect(deps.merge).not.toHaveBeenCalled()
   })
 
@@ -1333,6 +1361,7 @@ describe('#3868 F1: review-and-merge never reuses the Actions carrier\'s colour'
   it('a green carrier + the bot\'s CR on the head: the review RUNS, and a FAIL is never approved as the code owner', async () => {
     const approveAsGate = vi.fn(async () => {})
     const deps = baseDeps({
+      readPr: vi.fn(async () => facts({ authorLogin: 'llamenos-auto' })), // a fleet PR: the code owner's approval is the gate
       fetchReviewCheckRuns: vi.fn(async () => [carrier]),
       readPrReviews: vi.fn(async () => [botCr]),
       invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'F1 issue (blocking): x' })),

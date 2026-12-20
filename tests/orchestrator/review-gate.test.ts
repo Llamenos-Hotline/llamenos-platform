@@ -153,3 +153,30 @@ describe('F6: a COMMENTED or PENDING review never replaces a reviewer\'s changes
     expect(outstandingBlockingReviews(crThen('DISMISSED'))).toHaveLength(0)
   })
 })
+
+describe('F8: request-changes is not re-posted on every run', () => {
+  const notCovered = { covered: false as const, reason: 'no PASS' }
+  const botCr: PrReviewSummary = { login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: 'F1 issue (blocking): x', submittedAt: '2026-12-20T10:00:00Z' }
+
+  it('posts it the first time', () => {
+    expect(decideReviewGateAction({ coverage: notCovered, reviews: [botCr], headSha: HEAD }).kind).toBe('request-changes')
+  })
+
+  it('refuses (nothing to post) once the gate\'s own request-changes already stands on THIS head', () => {
+    const own: PrReviewSummary = {
+      login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD,
+      body: gateChangesBody('F1 issue (blocking): x', HEAD), submittedAt: '2026-12-20T11:00:00Z',
+    }
+    const action = decideReviewGateAction({ coverage: notCovered, reviews: [botCr, own], headSha: HEAD })
+    expect(action.kind).toBe('refuse')
+    expect(action.kind === 'refuse' && action.reason).toMatch(/already requested changes on this head/)
+  })
+
+  it('an earlier head\'s request-changes does not count — the new head gets its own', () => {
+    const own: PrReviewSummary = {
+      login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: 'b'.repeat(40),
+      body: gateChangesBody('x', 'b'.repeat(40)), submittedAt: '2026-12-20T11:00:00Z',
+    }
+    expect(decideReviewGateAction({ coverage: notCovered, reviews: [botCr, own], headSha: HEAD }).kind).toBe('request-changes')
+  })
+})

@@ -37,9 +37,11 @@ agent triggers a real merge, rather than trusting them to be remembered:
    verdict named and stops. It does not retry the engine and does not merge around it.
 5. **Never `--admin`, `--force`, `--approve`, or `--no-verify`.** `runReviewAndMerge`'s one
    merge call is a plain `gh pr merge <pr> --squash --delete-branch` — no bypass flag
-   exists in this file. A bot-authored PR additionally requires a human code-owner's
-   approval before this command will merge it (`needs-codeowner`); it never approves on the
-   operator's behalf.
+   exists in this file. For a PR the fleet or a bot opened, the command approves as the code
+   owner (`rhonda-rodododo`, identity-checked, from the operator's own keyring) — and ONLY
+   when the shared predicate (`orchestrator/src/review-gate.ts`) holds: a PASS on this exact
+   head covering its review set, and no outstanding blocking review. It never approves on a
+   check's colour, and never over a human's objection.
 
 And two that are specific to this command rather than to merging in general:
 
@@ -95,10 +97,10 @@ run is already processing that PR. The PR must be a bare number.
   Nothing was spent and nothing was posted.
 - Exit **1** for `not-mergeable` (with the reason — unreviewed head, red check, missing
   `fleet/review`, a review set that could not be worked out, or a real `FAIL`/`UNREADABLE`
-  verdict) or `needs-codeowner` (bot-authored PR awaiting human approval) — both are
-  refusals, not errors to retry past.
-- Idempotent on an unchanged head: a PR whose head already carries a successful
-  `fleet/review` check-run skips straight to the readiness check, so running it twice costs
+  verdict, or the gate predicate refusing the approval) — a refusal, not an error to retry
+  past.
+- Idempotent on an unchanged head: a PR whose head already carries an App-recorded
+  PASS (`fleet/review/recorded`) bound to its review set skips straight to the readiness check, so running it twice costs
   one extra `gh` read, never a second review or a second merge attempt.
 
 ## What it does NOT do

@@ -132,6 +132,15 @@ export function outstandingBlockingReviews(reviews: readonly PrReviewSummary[]):
   return blocking
 }
 
+/** Whether the gate's own REQUEST_CHANGES already stands on THIS head — the
+ *  approver's latest decisive review is the gate's and names this head. Posting
+ *  it again would stack an identical review on every run. */
+export function gateAlreadyRequestedChanges(reviews: readonly PrReviewSummary[], headSha: string): boolean {
+  const own = latestReviewPerLogin(reviews).get(GATE_APPROVER_LOGIN)
+  return own !== undefined && own.state === 'CHANGES_REQUESTED' && own.commitId === headSha &&
+    (own.body ?? '').startsWith(GATE_REVIEW_PREFIX)
+}
+
 /** Whether a PASS covers this exact head and review set. Produced by
  *  `reviewCoverageFor` (queue-feed.ts): an artifact PASS, the App-recorded
  *  PASS, or one of the gate's no-review-needed greens — and never when a FAIL
@@ -174,7 +183,11 @@ export function decideReviewGateAction(input: {
   // No PASS covers this head. If the fleet reviewer's own latest review on
   // THIS head requests changes, carry its findings as the code owner so the
   // block is real (the bot's review alone blocks nothing).
-  const bot = latestReviewPerLogin(input.reviews).get(FLEET_REVIEW_BOT_LOGIN)
+  const latest = latestReviewPerLogin(input.reviews)
+  if (gateAlreadyRequestedChanges(input.reviews, input.headSha)) {
+    return { kind: 'refuse', reason: `the gate already requested changes on this head — ${input.coverage.reason}` }
+  }
+  const bot = latest.get(FLEET_REVIEW_BOT_LOGIN)
   if (bot !== undefined && bot.state === 'CHANGES_REQUESTED' && bot.commitId === input.headSha) {
     return {
       kind: 'request-changes',
