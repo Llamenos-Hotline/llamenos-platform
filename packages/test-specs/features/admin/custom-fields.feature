@@ -12,6 +12,7 @@ Feature: Custom Fields Administration
   Scenario: Custom fields section visible in admin settings
     Then I should see the "Custom Note Fields" heading
 
+  @smoke
   Scenario: Admin can add a text custom field
     When I click "Add Field"
     And I fill in the field label with "Severity"

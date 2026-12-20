@@ -6,7 +6,7 @@ Feature: Invite Management (Mobile)
   lands in the hub audit chain — a card disappearing from the list alone
   proves nothing.
 
-  @android @regression
+  @android @regression @smoke
   Scenario: Admin can see pending invites and revoke them
     Given I am logged in as an admin
     And I navigate to the "Volunteers" page

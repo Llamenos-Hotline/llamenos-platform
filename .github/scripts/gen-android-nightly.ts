@@ -21,7 +21,8 @@
  *   2. Setup Gradle is read-only. The nightly runs ON the default branch, where the action would
  *      otherwise write one Gradle home per shard into a cache quota whose eviction already costs
  *      merge groups (#3222). A merge group is read-only for the same step already.
- *   3. Two steps are added before the stack is torn down: record each shard's verdict, and
+ *   3. The queue's conditional smoke timeout and tier environment become fixed FULL values.
+ *   4. Two steps are added before the stack is torn down: record each shard's verdict, and
  *      upload it for android-nightly-report.yml.
  * A missing anchor is an error, never a silently skipped change.
  */
@@ -133,8 +134,14 @@ function jobBlock(ci: string): string {
   return `${lines.slice(start, end).join('\n')}\n`
 }
 
+function forceFullTier(job: string): string {
+  job = once(job, /^ {6}ANDROID_TIER: .*\n/m, () => '      ANDROID_TIER: full\n', 'Android tier environment')
+  job = once(job, /^ {4}timeout-minutes: .*android_tier.*\n/m, () => '    timeout-minutes: 45\n', 'Android tier timeout')
+  return job
+}
+
 export function render(ci: string): string {
-  let job = jobBlock(ci)
+  let job = forceFullTier(jobBlock(ci))
   job = once(
     job,
     /^ {4}needs: .*\n/m,
@@ -155,7 +162,7 @@ export function render(ci: string): string {
 }
 
 export function renderCanaryJob(ci: string): string {
-  let job = jobBlock(ci)
+  let job = forceFullTier(jobBlock(ci))
   job = once(
     job,
     /^ {4}needs: .*\n/m,

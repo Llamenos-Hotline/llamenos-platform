@@ -70,7 +70,7 @@ interface Job {
   if?: unknown
   needs?: string | string[]
   uses?: string
-  'timeout-minutes'?: number
+  'timeout-minutes'?: number | string
   'continue-on-error'?: unknown
   permissions?: Record<string, string>
 }
@@ -591,6 +591,11 @@ export interface EarlyExitTarget {
   runners: Array<{ where: string; job: Job; workflow: Workflow }>
 }
 
+function canExceedEarlyExitThreshold(timeout: Job['timeout-minutes']): boolean {
+  // FULL/SMOKE timeouts are expressions; include them so the FULL execution stays guarded.
+  return typeof timeout === 'string' || (timeout ?? 0) > EARLY_EXIT_MIN_MINUTES
+}
+
 /** Every ci.yml job gated on the merge queue whose longest job exceeds the threshold. */
 export function longQueueGatedJobs(workflows: Map<string, Workflow>): EarlyExitTarget[] {
   const ci = workflows.get('ci.yml')
@@ -600,14 +605,14 @@ export function longQueueGatedJobs(workflows: Map<string, Workflow>): EarlyExitT
     if (!/needs\.changes\.outputs\.revalidate\s*==\s*'true'/.test(String(job.if ?? ''))) continue
     if (job.uses) {
       const called = workflows.get(job.uses.replace('./.github/workflows/', ''))
-      const long = Object.entries(called?.jobs ?? {}).filter(([, j]) => (j['timeout-minutes'] ?? 0) > EARLY_EXIT_MIN_MINUTES)
+      const long = Object.entries(called?.jobs ?? {}).filter(([, j]) => canExceedEarlyExitThreshold(j['timeout-minutes']))
       if (long.length > 0) {
         out.push({
           id,
           runners: long.map(([jid, j]) => ({ where: `${job.uses!.replace('./.github/workflows/', '')}:${jid}`, job: j, workflow: called! })),
         })
       }
-    } else if ((job['timeout-minutes'] ?? 0) > EARLY_EXIT_MIN_MINUTES) {
+    } else if (canExceedEarlyExitThreshold(job['timeout-minutes'])) {
       out.push({ id, runners: [{ where: `ci.yml:${id}`, job, workflow: ci }] })
     }
   }

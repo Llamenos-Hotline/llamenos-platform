@@ -41,6 +41,7 @@ Feature: Hub Self-Service Communications
     Then the channel checklist should be visible
     And all communication channel switches should be displayed
 
+  @smoke
   Scenario: Channel toggle round-trip
     When I navigate to hub communications settings
     And I toggle the "sms" channel

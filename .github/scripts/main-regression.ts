@@ -41,8 +41,11 @@ export interface RecordInput {
   outcomes: Record<Client, ClientOutcome>
   evidence: string
 }
+export type QueueTier = 'full' | 'smoke' | 'none'
 export interface RouteDecision {
   forced: Record<Client, boolean>
+  desktopTier: QueueTier
+  androidTier: QueueTier
   iosTier: 'full' | 'smoke'
   reason: string
 }
@@ -50,6 +53,8 @@ export interface RouteDecision {
 const STATE_MARKER = /<!-- main-full-regression-state\n([\s\S]*?)\n-->/
 const validSha = (sha: string): boolean => /^[0-9a-f]{40}$/.test(sha)
 const validRunUrl = (url: string): boolean => /^https:\/\/[^/]+\/[^/]+\/[^/]+\/actions\/runs\/[0-9]+$/.test(url)
+const queueTier = (requested: string): QueueTier =>
+  requested === 'none' || requested === 'smoke' || requested === 'full' ? requested : 'full'
 
 export function parseTrackingBody(body: string): RegressionState | null {
   const match = STATE_MARKER.exec(body)
@@ -169,30 +174,40 @@ export function recordRegression(io: RegressionIo, input: RecordInput): Regressi
   return next
 }
 
-export function routeRegression(io: RegressionIo, currentSha: string, requestedIosTier: string): RouteDecision {
+export function routeRegression(
+  io: RegressionIo,
+  currentSha: string,
+  requestedIosTier: string,
+  requestedDesktopTier = 'full',
+  requestedAndroidTier = 'full',
+): RouteDecision {
   if (!validSha(currentSha)) throw new Error('the merge queue target SHA is missing or invalid')
   const forced: Record<Client, boolean> = { desktop: false, android: false, ios: false }
+  let desktopTier = queueTier(requestedDesktopTier)
+  let androidTier = queueTier(requestedAndroidTier)
   let iosTier: 'full' | 'smoke' = requestedIosTier === 'smoke' ? 'smoke' : 'full'
   const issues = io.listIssues().filter(issue => issue.title.startsWith('[main-canary]'))
-  if (issues.length === 0) return { forced, iosTier, reason: 'no red full-regression tracker' }
+  if (issues.length === 0) return { forced, desktopTier, androidTier, iosTier, reason: 'no red full-regression tracker' }
 
   let state: RegressionState
   try {
     state = readState(issues)
   } catch {
     for (const client of CLIENTS) forced[client] = true
-    return { forced, iosTier: 'full', reason: 'the red full-regression tracker is malformed' }
+    return { forced, desktopTier: 'full', androidTier: 'full', iosTier: 'full', reason: 'the red full-regression tracker is malformed' }
   }
   const ready = io.getStatuses(currentSha).find(status => status.context === RELEASE_READY_CONTEXT)
   const recovered = ready?.state === 'success'
     && ready.target_url !== undefined
     && validRunUrl(ready.target_url)
     && ready.description?.includes(currentSha) === true
-  if (recovered) return { forced, iosTier, reason: `green full regression on current target ${currentSha}` }
+  if (recovered) return { forced, desktopTier, androidTier, iosTier, reason: `green full regression on current target ${currentSha}` }
 
   for (const client of CLIENTS) forced[client] = state[client] !== undefined
+  if (forced.desktop) desktopTier = 'full'
+  if (forced.android) androidTier = 'full'
   if (forced.ios) iosTier = 'full'
-  return { forced, iosTier, reason: 'current target has no readable all-client green release-ready verdict' }
+  return { forced, desktopTier, androidTier, iosTier, reason: 'current target has no readable all-client green release-ready verdict' }
 }
 
 class GhCli implements RegressionIo {
@@ -266,27 +281,33 @@ function output(values: Record<string, string>): void {
 
 function routeCli(): void {
   const requestedIosTier = process.env.IOS_TIER ?? 'full'
+  const requestedDesktopTier = process.env.DESKTOP_TIER ?? 'full'
+  const requestedAndroidTier = process.env.ANDROID_TIER ?? 'full'
   if (process.env.EVENT_NAME !== 'merge_group') {
     output({
       desktop_forced_full: 'false',
       android_forced_full: 'false',
       ios_forced_full: 'false',
+      desktop_tier: queueTier(requestedDesktopTier),
+      android_tier: queueTier(requestedAndroidTier),
       ios_tier: requestedIosTier === 'smoke' ? 'smoke' : 'full',
     })
     return
   }
   try {
-    const decision = routeRegression(new GhCli(process.env.REPO ?? ''), process.env.CURRENT_SHA ?? '', requestedIosTier)
+    const decision = routeRegression(new GhCli(process.env.REPO ?? ''), process.env.CURRENT_SHA ?? '', requestedIosTier, requestedDesktopTier, requestedAndroidTier)
     output({
       desktop_forced_full: String(decision.forced.desktop),
       android_forced_full: String(decision.forced.android),
       ios_forced_full: String(decision.forced.ios),
+      desktop_tier: decision.desktopTier,
+      android_tier: decision.androidTier,
       ios_tier: decision.iosTier,
     })
     console.log(decision.reason)
   } catch (error) {
     console.log(`::warning::Full-regression state could not be read; every client stays FULL: ${error instanceof Error ? error.message : String(error)}`)
-    output({ desktop_forced_full: 'true', android_forced_full: 'true', ios_forced_full: 'true', ios_tier: 'full' })
+    output({ desktop_forced_full: 'true', android_forced_full: 'true', ios_forced_full: 'true', desktop_tier: 'full', android_tier: 'full', ios_tier: 'full' })
   }
 }
 

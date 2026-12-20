@@ -19,6 +19,7 @@ Feature: Multi-Hub Management
     When I select a different hub
     Then the app should switch to the selected hub context
 
+  @smoke
   Scenario: Hub settings display
     When I navigate to the hub settings
     Then I should see the hub-specific configuration
