@@ -95,6 +95,9 @@
 -dontwarn androidx.datastore.**
 
 # Kotlin coroutines — keep debug metadata and continuation classes
+# R8 can nondeterministically refine emitAbort's Continuation parameter while merging this facade.
+# Disabling optimization for it keeps release DEX and baseline profiles reproducible (#3841).
+-keep,allowobfuscation class kotlinx.coroutines.flow.FlowKt__LimitKt { *; }
 -keepclassmembernames class kotlinx.** {
     volatile <fields>;
 }
