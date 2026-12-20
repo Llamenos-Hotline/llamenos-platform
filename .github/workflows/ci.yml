@@ -2886,13 +2886,14 @@ jobs:
       # read; an agent that crashes produces nothing.
       #
       # The same step reclaims, and that half has to live HERE rather than in
-      # a teardown step: a crashed or cancelled job runs no `if: always()`, so
-      # its simulator (2.4-2.6 GiB of device data, measured) leaks permanently
-      # and the volume ratchets down ~5 GiB per incident. Job start is the only
-      # point guaranteed to run however the previous job died — the same
-      # reasoning #1639 applies to the backend port it leaks for the same
-      # reason. It deletes only what it can prove CI created; read the script
-      # header for what it refuses to touch and why.
+      # a teardown step: a cancelled job DOES run its `if: always()` steps, but a
+      # crashed/lost runner runs none of them, so its simulator (2.4-2.6 GiB of
+      # device data, measured) leaks permanently and the volume ratchets down
+      # ~5 GiB per incident. Job start is the only point guaranteed to run
+      # however the previous job died — the same reasoning #1639 applies to the
+      # backend port it leaks for the same reason. It deletes only what it can
+      # prove CI created; read the script header for what it refuses to touch
+      # and why.
       #
       # A no-op on a GitHub-hosted runner: that VM is thrown away after the
       # job and shares nothing with anybody.
@@ -4407,47 +4408,57 @@ jobs:
   # — yet the e2e suites used to keep running for an hour after a cheap suite had
   # already decided the run (#3760: repo-tests failed at 6 min and all three
   # ios-e2e shards ran to completion). This one small job watches the run's job
-  # list and cancels what the failure has already decided:
+  # list and, on the first real failure, cancels the RUN:
   #
-  #   merge_group   every other unfinished job, Mac jobs first;
-  #   pull_request  only the expensive tier (ios-e2e, android-e2e, desktop-e2e,
-  #                 e2e) — the cheap suites finish so the author sees every result.
+  #   merge_group   `POST /actions/runs/{id}/cancel`. GitHub's REST API has NO
+  #                 per-job cancel — only run-level cancel — so the whole run is
+  #                 the one thing this can stop. Every unfinished job without
+  #                 `if: always()` concludes cancelled; the verdict jobs
+  #                 (ci-status, platform-suite-coverage) and this watcher carry
+  #                 `if: always()`, which GitHub keeps running through a
+  #                 cancellation, so they still report.
+  #   pull_request  intends to cancel only the expensive tier, but there is no
+  #                 per-job cancel API to do it with; the path is inert pending
+  #                 the #3869 design ruling and leaves the run to finish.
   #
   # It replaces #3787's per-job `queue-early-exit` failed steps: cancellation is
   # what makes the checks list honest (only the job that really failed shows red;
   # siblings show cancelled), and it stops long single steps — xcodebuild mid-shard
   # — which a step-boundary check never could. Cleanup still runs: a cancelled job
-  # executes its `if: always()` steps, and the Mac's pre-job reclaim, backend
-  # watchdog and simulator age-sweep cover a runner killed before them (#1639).
+  # executes its `if: always()` steps (a LOST RUNNER does not — that is what the
+  # Mac's pre-job reclaim, backend watchdog and simulator age-sweep cover, #1639).
   #
-  # NEVER cancelled: `ci-status`, `platform-suite-coverage` and this job itself —
-  # the verdict must report. A cancelled required job reads as NO VERDICT in
-  # ci-status, which exits 1: cancellation can never turn a run green.
+  # A cancelled required job reads as NO VERDICT in ci-status, which exits 1:
+  # cancellation can never turn a run green. The watcher exits only when ci-status
+  # is present and completed, or the run is completed — never because the visible
+  # job list is momentarily empty (needs-gated jobs appear late, #3869 F2).
   #
-  # No `needs:` and no `if:` — it starts with everything else and adds no serial
+  # `if: always()` so the watcher survives the run cancel it issues and can write
+  # its summary. No `needs:` — it starts with everything else and adds no serial
   # edge; on events it does not watch it exits at once without an API call. The
-  # classification (what is a real failure) lives in scripts/ci/queue-early-exit.py
-  # and is tested against a fake Actions API in scripts/ci/queue-early-exit.test.ts.
+  # classification (what is a real failure) lives in scripts/ci/fail-fast.py
+  # and is tested against a fake Actions API in scripts/ci/fail-fast.test.ts.
   fail-fast:
     runs-on: ubuntu-latest
+    if: always()
     permissions:
       contents: read
       # The cancel API needs write; this is the only job in this workflow that
       # holds it. A fork PR's token is read-only whatever is requested here, and
       # the helper treats that 403 as "leave the run to finish".
       actions: write
-    # The merge queue's own check budget: the watcher exits as soon as nothing it
-    # could cancel is unfinished, so this cap only bounds a pathological run.
+    # The merge queue's own check budget: the watcher exits as soon as the verdict
+    # is in, so this cap only bounds a pathological run.
     timeout-minutes: 240
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Cancel the jobs the first real failure has decided
+      - name: Cancel the run the first real failure has decided
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py watch
+        run: python3 scripts/ci/fail-fast.py watch
 
   ci-status:
     needs: [build, backend-images, audit, lint, crypto-tests, backend-bdd, backend-unit, backend-integration, sidecar-tests, repo-tests, site-tests, desktop-unit, desktop-rust, android-build-test, android-e2e, e2e, desktop-e2e, ios-build-test, ios-compile-check, ios-e2e, crypto-guardrails, migration-drift, ansible-validate, backup-restore-roundtrip, docs-guard, authorship, production-smoke, platform-suite-coverage]
@@ -4529,8 +4540,9 @@ jobs:
           check_job "platform-suite-coverage" "${{ needs.platform-suite-coverage.result }}"
 
           # FAIL-FAST CANCELLATIONS (#3869). The `fail-fast` watcher cancels the
-          # rest of a merge-group run (on a PR head, only the expensive tier) once
-          # a real failure has decided it. Cancelled jobs land in NO_VERDICT above:
+          # whole merge-group RUN once a real failure has decided it (GitHub has no
+          # per-job cancel; the PR-head path is inert pending the #3869 ruling).
+          # Cancelled jobs land in NO_VERDICT above:
           # red, never a pass, and consequences of the cause, not independent
           # failures. An iOS caller whose failed jobs all have exactly
           # `Boot simulator` as their first failed step never reached the

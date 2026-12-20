@@ -625,19 +625,21 @@ describe('every simulator boot/launch step has its own bounded timeout (#3857)',
 // ── A real failure cancels what it has already decided (#3869) ──────────────
 //
 // Mac runner time is the scarcest CI resource. One watcher job (ci.yml's
-// `fail-fast`) runs scripts/ci/queue-early-exit.py `watch`: on merge_group the
-// first real failure cancels every other unfinished job, Mac jobs first; on a
-// PR head it cancels only the expensive tier so the author keeps every cheap
-// result. This REPLACED #3787's per-job `queue-early-exit:` failed steps —
-// cancellation is what makes siblings show cancelled instead of a second red,
-// and it stops long single steps (xcodebuild mid-shard) a step-boundary check
-// never could. The helper's behaviour is tested against a fake Actions API in
-// scripts/ci/queue-early-exit.test.ts; ci-status's never-green property in
-// scripts/ci/ci-status-fail-fast.test.ts. What the rules below defend:
-//   * the watcher exists, starts in parallel (no `needs:`), never on a Mac, and
-//     holds the `actions: write` the cancel API needs;
-//   * the verdict jobs and the watcher are never cancel targets, and the
-//     expensive tier the helper cancels on PR heads is exactly ci.yml's UI /
+// `fail-fast`) runs scripts/ci/fail-fast.py `watch`: on merge_group the first
+// real failure cancels the RUN (`POST /actions/runs/{id}/cancel` — GitHub has no
+// per-job cancel), and the `if: always()` verdict jobs still report; on a PR
+// head the expensive-tier path is inert pending the #3869 design ruling. This
+// REPLACED #3787's per-job `queue-early-exit:` failed steps — cancellation is
+// what makes siblings show cancelled instead of a second red, and it stops long
+// single steps (xcodebuild mid-shard) a step-boundary check never could. The
+// helper's behaviour is tested against a fake Actions API (real endpoints, late
+// needs-gated jobs) in scripts/ci/fail-fast.test.ts; ci-status's never-green
+// property in scripts/ci/ci-status-fail-fast.test.ts. What the rules below defend:
+//   * the watcher exists, starts in parallel (no `needs:`), never on a Mac,
+//     survives its own run cancel (`if: always()`), and holds the `actions: write`
+//     the cancel API needs;
+//   * the verdict jobs, `changes` and the watcher are never cancel targets, and
+//     the expensive tier the helper targets on PR heads is exactly ci.yml's UI /
 //     emulator suites — a renamed or new suite fails here, not silently escapes;
 //   * no job keeps a #3787 check step: one mechanism, not two;
 //   * e2e keeps starting in parallel with the cheap tier (no new `needs:`);
@@ -645,11 +647,11 @@ describe('every simulator boot/launch step has its own bounded timeout (#3857)',
 //   * ci-status's pass bucket is exactly success|skipped — a cancelled required
 //     job can never read as passing.
 
-export const WATCH_HELPER = 'scripts/ci/queue-early-exit.py'
+export const WATCH_HELPER = 'scripts/ci/fail-fast.py'
 /** The ci.yml job ids of the expensive tier: the UI and emulator suites. */
 export const EXPENSIVE_JOB_IDS = ['ios-e2e', 'android-e2e', 'desktop-e2e', 'e2e']
 /** Jobs that must always reach their own conclusion (mirrors the helper). */
-export const NEVER_CANCEL_IDS = ['fail-fast', 'ci-status', 'platform-suite-coverage']
+export const NEVER_CANCEL_IDS = ['fail-fast', 'ci-status', 'platform-suite-coverage', 'changes']
 
 const asList = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
 
@@ -694,6 +696,7 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
     const watcher = ci.jobs!['fail-fast']
     expect(watcher, 'ci.yml has no fail-fast job').toBeDefined()
     expect(watcher.needs, 'the watcher must start with everything else, not behind a needs chain').toBeUndefined()
+    expect(watcher.if, 'the watcher must survive the run cancel it issues and write its summary').toBe('always()')
     expect(canRunOnSelfHostedMac(watcher), 'the watcher must never spend a Mac slot').toBe(false)
     expect(watcher.permissions).toEqual({ contents: 'read', actions: 'write' })
     expect(watcher['timeout-minutes']).toBeGreaterThan(0)
@@ -703,6 +706,17 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
     // The only job in ci.yml holding actions: write.
     for (const [id, job] of Object.entries(ci.jobs!)) {
       if (id !== 'fail-fast') expect(job.permissions?.actions, `${id} holds actions: write`).not.toBe('write')
+    }
+  })
+
+  test('the merge-group cancel is run-level: GitHub has no per-job cancel API (F1)', () => {
+    expect(helper).toContain('/actions/runs/{run}/cancel')
+    expect(helper).toContain('def cancel_run(')
+  })
+
+  test('the verdict jobs carry if: always() so a run cancel still lets them report red (F1)', () => {
+    for (const id of ['ci-status', 'platform-suite-coverage']) {
+      expect(String(ci.jobs![id].if ?? ''), `${id} must survive a run cancel`).toContain('always()')
     }
   })
 

@@ -223,13 +223,14 @@ jobs:
       # read; an agent that crashes produces nothing.
       #
       # The same step reclaims, and that half has to live HERE rather than in
-      # a teardown step: a crashed or cancelled job runs no `if: always()`, so
-      # its simulator (2.4-2.6 GiB of device data, measured) leaks permanently
-      # and the volume ratchets down ~5 GiB per incident. Job start is the only
-      # point guaranteed to run however the previous job died — the same
-      # reasoning #1639 applies to the backend port it leaks for the same
-      # reason. It deletes only what it can prove CI created; read the script
-      # header for what it refuses to touch and why.
+      # a teardown step: a cancelled job DOES run its `if: always()` steps, but a
+      # crashed/lost runner runs none of them, so its simulator (2.4-2.6 GiB of
+      # device data, measured) leaks permanently and the volume ratchets down
+      # ~5 GiB per incident. Job start is the only point guaranteed to run
+      # however the previous job died — the same reasoning #1639 applies to the
+      # backend port it leaks for the same reason. It deletes only what it can
+      # prove CI created; read the script header for what it refuses to touch
+      # and why.
       #
       # A no-op on a GitHub-hosted runner: that VM is thrown away after the
       # job and shares nothing with anybody.
