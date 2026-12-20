@@ -127,7 +127,7 @@ describe('a recorded verdict says what produced it', () => {
       prDiff: async () => opts.diff ?? diffOf('export const a = 1'),
       fetchReviewCheckRuns: async () => undefined,
       exportHead: async () => ({ dir: exportDir, cleanup: async () => {} }),
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       resolveProfile: async (name) => ({ ok: true, profile: { agent: name, instructions: 'YOU-ARE-THE-PROFILE' } }),
       recorderReady: async () => ({ ok: true }),
       postCheckRun: (sha, verdict, text, binding, provenance) => postReviewCheckRun(sha, verdict, text, binding, provenance, {

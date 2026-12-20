@@ -466,19 +466,17 @@ jobs:
             }
           '
 
-      # GH_TOKEN: `verify-ci` reads the PR with `gh`. (It used to read the PR's
-      # reviews and comments to find a trust-anchor sign-off, #2556; #3189 moved
-      # that review to the release, so no per-PR sign-off is read any more.) The
-      # workflow token, never a secret: this step runs the judged commit's own
-      # tests, and the job's `pull-requests: read` is all a read needs. A rail
-      # (tests/orchestrator/fleet-verify-token.test.ts) fails any step here
-      # that reaches `gh` without one.
+      # GH_TOKEN: the workflow token, never a secret. This step runs the judged
+      # commit's own tests, and the job's `pull-requests: read` is all a read
+      # needs. `verify-ci` itself decides nothing from the PR (#3860), but the
+      # rail (tests/orchestrator/fleet-verify-token.test.ts) holds every step
+      # that runs the CLI to having the token, so a read added later cannot
+      # silently fail for want of one.
       #
-      # That read is NOT a review lookup. This job has no review stage — its
-      # trace's `review=not-run` is printed on every run — and the review is
-      # the separate required `fleet/review`, which reads the PR itself and
-      # fails closed on an unreadable read. The same rail file pins both
-      # jobs' behaviour when the read fails.
+      # This job has no review stage — its trace's `review=not-run` is printed
+      # on every run — and the review is the separate required `fleet/review`,
+      # which reads the PR itself and fails closed on an unreadable read. The
+      # same rail file pins both jobs' behaviour when the read fails.
       - name: Verify
         env:
           GH_TOKEN: ${{ github.token }}

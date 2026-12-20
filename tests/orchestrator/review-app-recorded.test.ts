@@ -113,7 +113,7 @@ function gate(over: Partial<ReviewGateDeps> & { app?: AppRecordedVerdict | 'thro
     republishOnly: true,
     // The Actions history: no verdict was ever earned — #2871's `unreviewed`.
     lastVerdict: async () => ({ kind: 'none', runsSearched: 3 }),
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
     ...(app === undefined ? {} : {
       appRecordedVerdict: app === 'throw'
         ? async () => { throw new Error('boom') }
@@ -169,7 +169,7 @@ describe('the carrier reads the App\'s recorded PASS (#2884)', () => {
     await gate({ appRecordedVerdict: rec })
     await gate({
       appRecordedVerdict: rec,
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
     })
     expect(asked).toEqual([BINDING, reviewBinding(reviewSetTag(['crypto-security-reviewer']), CLAIM_HEX)])
   })

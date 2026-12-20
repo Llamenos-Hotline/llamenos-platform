@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { GRANT_EXCLUDED_PATHS } from '../../orchestrator/src/config.js'
-import { checkScopeRouting } from '../../orchestrator/src/scope.js'
+import { GRANT_EXCLUDED_PATHS, supplyChainFiles } from '../../orchestrator/src/config.js'
+import { checkScope } from '../../orchestrator/src/scope.js'
 
 /**
  * #3214 — `_worker-rules.md` is folded into every worker prompt, and its
@@ -74,15 +74,14 @@ describe('#3214 — the worker rules name every class the write gate refuses', (
     expect(sorted(listed ?? [])).toEqual(sorted(GRANT_EXCLUDED_PATHS))
   })
 
-  it('says a file outside the lane and outside the three classes is routed for review, not refused', () => {
+  it('says a file outside the lane is routed for review, not refused', () => {
     // What the fragment claims, checked against what the gate does: a file
-    // the own lane does not own and that is not supply chain is `outside`
-    // (routed to `reviewLanes`) and not `supplyChain` (refused).
+    // the own lane does not own is `strayed` (routed to `reviewLanes`), and
+    // the supply chain is named separately.
     const own = { owned: ['apps/worker/'], notOwned: [] }
-    const routed = checkScopeRouting(['apps/android/app/build.gradle.kts'], own, [], GRANT_EXCLUDED_PATHS)
-    expect(routed).toEqual({ forbidden: [], supplyChain: [], outside: ['apps/android/app/build.gradle.kts'] })
-    const refused = checkScopeRouting(['deploy/ansible/site.yml'], own, [], GRANT_EXCLUDED_PATHS)
-    expect(refused.supplyChain).toEqual(['deploy/ansible/site.yml'])
+    expect(checkScope(['apps/android/app/build.gradle.kts'], own, []))
+      .toEqual({ forbidden: [], strayed: ['apps/android/app/build.gradle.kts'] })
+    expect(supplyChainFiles(['apps/android/app/build.gradle.kts', 'deploy/ansible/site.yml'])).toEqual(['deploy/ansible/site.yml'])
 
     expect(section).toContain('`reviewLanes`')
     expect(section).toMatch(/Everything else is writable, and it is yours to take/)

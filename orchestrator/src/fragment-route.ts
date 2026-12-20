@@ -6,33 +6,20 @@ import { dirname, join } from 'node:path'
 import {
   FRAGMENTS_DIR, isFragmentPath, laneScopesFrom, laneScopeViolations, type FragmentSource, type LaneScope,
 } from './fragments.js'
-import { NEVER_WRITE_PATHS, UNSCOPED_LANE_ID, type Lane } from './config.js'
+import { NEVER_WRITE_PATHS } from './config.js'
 
 const execFileAsync = promisify(execFile)
 
 /**
- * The route by which the lane-scope fragments change (#3537).
+ * Any PR may change lane-scope fragments (#3860). Their integrity rules apply
+ * on every branch: the head passes the loader limits, no fragment is deleted,
+ * and rendered definitions are byte-identical to what the BASE commit's
+ * `build-agents.sh` renders from the head's sources.
  *
- * The fragments are grant-excluded (`.claude/` in `GRANT_EXCLUDED_PATHS`) and
- * owned by no lane, so a lane PR is refused them and, since #3308, so is a
- * lane-less PR — which left the rules bounding every lane amendable by no
- * reviewed PR at all. The route reopens exactly one door, and only for a
- * lane-less PR (`verifyMechanical`):
- *
- * - its ONLY grant-excluded files are fragments and the agent definitions
- *   `build-agents.sh` renders from them;
- * - every rendered definition at the head is byte-identical to what the BASE
- *   commit's `build-agents.sh` renders from the head's sources, in either the
- *   legacy or migrated source layout;
- * - the head's fragments pass the loader's limits (`laneScopeViolations`).
- *
- * Why it is safe: `fleet-verify.yml` judges from a trusted checkout of the PR
- * base, so the lanes that judge a PR come from `main`'s fragments, never the
- * branch's. Editing a fragment cannot widen the scope that judges the same PR.
- * What is left is the change's effect after merge, and that is shown —
- * `laneScopeDelta`, in the check's summary — to the human whose approval is
- * already required: CODEOWNERS on `.claude/agents/`, with last-push approval.
- * No new sign-off exists, and none is needed.
+ * `fleet-verify.yml` judges from a trusted checkout of the PR base, so editing
+ * a fragment cannot widen the scope that judges the same PR. The resulting
+ * `laneScopeDelta` is display only. `.claude/` is a supply-chain path, so the
+ * security review and the CODEOWNERS approval on `.claude/agents/` still apply.
  */
 
 /** The rendered agent definitions sit directly in this directory. */
@@ -41,7 +28,7 @@ export const AGENTS_DIR = '.claude/agents/'
 export const BUILD_AGENTS_SCRIPT = `${AGENTS_DIR}build-agents.sh`
 
 /** A `.md` file directly inside `AGENTS_DIR` — where `build-agents.sh` writes.
- *  Hand-written definitions live here too; `renderedAgentsCheck` tells them apart. */
+ *  Hand-written definitions live here too; `renderedAgentsCheck` ignores them. */
 export function isAgentDefinitionPath(file: string): boolean {
   if (!file.startsWith(AGENTS_DIR)) return false
   const name = file.slice(AGENTS_DIR.length)
@@ -202,14 +189,12 @@ function renderEnv(home: string): NodeJS.ProcessEnv {
  * script read or write outside the scratch directory, so any is refused. The
  * script reads, concatenates and leak-checks text; nothing from the head runs.
  *
- * Refused when the script fails (a leak, a missing source), when any rendered
- * definition at the head differs from its render or is absent, and when a
- * definition the PR changed (`changedDefinitions`) is not one the script
- * renders — a hand-written definition is not on this route.
+ * Refused when the script fails (a leak, a missing source) and when any
+ * rendered definition at the head differs from its render or is absent.
  */
 export async function renderedAgentsCheck(
-  worktree: string, head: string, changedDefinitions: readonly string[],
-): Promise<{ ok: true; rendered: string[] } | { ok: false; reason: string }> {
+  worktree: string, head: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
   const fail = (reason: string) => ({ ok: false as const, reason })
   const script = await readFile(join(worktree, BUILD_AGENTS_SCRIPT)).catch(() => undefined)
   if (script === undefined) return fail(`the base commit has no ${BUILD_AGENTS_SCRIPT} to render with`)
@@ -258,32 +243,32 @@ export async function renderedAgentsCheck(
       if (have === undefined) drift.push(`${path} is absent at the head`)
       else if (!have.equals(want)) drift.push(`${path} differs from its render`)
     }
-    const notRendered = changedDefinitions.filter((p) => !rendered.includes(p))
-    if (notRendered.length > 0) drift.push(`${notRendered.join(', ')} is not rendered by ${BUILD_AGENTS_SCRIPT}`)
     if (drift.length > 0) {
       return fail(`the rendered agent definitions are not byte-identical to ${BUILD_AGENTS_SCRIPT}'s output from the head's sources: ${drift.join('; ')} — run \`bun run agents:build\` and commit the result`)
     }
-    return { ok: true, rendered }
+    return { ok: true }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
 }
 
+/** Every refusal `judgeFragmentChange` adds starts with this, so the gate
+ *  trace reads it as a scope failure (trace.ts). */
+export const FRAGMENT_REASON_PREFIX = 'agent fragment check: '
+
 /** What the fragment rules make of one diff. */
 export interface FragmentJudgement {
-  /** The supply-chain files still refused once the fragment rules ran. */
-  supplyChain: string[]
   /** Refusals the fragment rules add. */
   reasons: string[]
   /** The per-lane scope change — present whenever the diff touches a fragment
    *  and the change could be computed, whatever the verdict. */
   laneScopeDelta?: LaneScopeDelta[]
-  /** Present only when the route lifted the supply-chain refusal. */
-  route?: FragmentRoute
+  /** Present only when there was something to check and it all passed. */
+  validation?: FragmentValidation
 }
 
-/** The files the fragment route admitted, shown on the report. */
-export interface FragmentRoute {
+/** The files the fragment rules checked, shown on the report. */
+export interface FragmentValidation {
   fragments: string[]
   definitions: string[]
 }
@@ -292,101 +277,67 @@ export interface FragmentJudgementInput {
   worktree: string
   baseRef: string
   head: string
-  lane: Lane
   changedFiles: readonly string[]
   /** The changed files the head still has (everything but deletions). */
   present: readonly string[]
-  /** What `checkScopeRouting` refused as supply chain. */
-  supplyChain: readonly string[]
 }
 
 /**
- * The fragment rules (#3537), applied after `checkScopeRouting`. A diff that
- * touches no fragment is returned unchanged. Otherwise:
+ * The fragment rules (#3537), the same on every branch (#3860). A diff that
+ * touches no fragment and no agent definition has nothing to check. Otherwise:
  *
- * 1. The scope change is computed and the head's fragments are held to the
- *    loader's limits, for EVERY PR: a violation refuses, and a change that
- *    cannot be computed refuses (fail closed).
- * 2. A LANE PR is refused every fragment it touches — its own lane's
- *    included, and even one its scope claims to own. A lane does not edit the
- *    scope it is judged by.
- * 3. A LANE-LESS PR has its supply-chain refusal lifted only when every file
- *    in it is a fragment or an agent definition, at least one is a fragment,
- *    none is deleted (a legacy source deleted together with a newly added,
- *    byte-identical `.md.source` counterpart is a rename, not a deletion), and
- *    `renderedAgentsCheck` passes. Any other grant-excluded file keeps the
- *    whole refusal.
+ * 1. For a fragment change, the scope delta is computed and the head's
+ *    fragments are held to the loader's limits: a violation refuses, and a
+ *    change that cannot be computed refuses (fail closed).
+ * 2. No fragment is deleted — a legacy source deleted together with a newly
+ *    added, byte-identical `.md.source` counterpart is a rename.
+ * 3. Every rendered definition matches its render (`renderedAgentsCheck`), so
+ *    neither a stale nor a hand-edited one gets through.
  */
 export async function judgeFragmentChange(input: FragmentJudgementInput): Promise<FragmentJudgement> {
   const fragments = input.changedFiles.filter(isFragmentPath)
-  if (fragments.length === 0) return { supplyChain: [...input.supplyChain], reasons: [] }
+  const definitions = input.changedFiles.filter(isAgentDefinitionPath)
+  if (fragments.length === 0 && definitions.length === 0) return { reasons: [] }
 
   const reasons: string[] = []
-  const supplyChain = [...input.supplyChain]
-  let laneScopeDelta: LaneScopeDelta[] | undefined
-  const change = await fragmentScopeChange(input.worktree, input.baseRef, input.head, NEVER_WRITE_PATHS)
-  if (typeof change === 'string') {
-    reasons.push(`the lane-scope change in this diff could not be computed, so it can be neither shown nor checked (fail closed): ${change}`)
-  } else {
-    laneScopeDelta = change.delta
-    if (change.violations.length > 0) {
-      reasons.push(`the head's fragments fail the lane-scope loader — no fragment may grant a never-write path or a fragment (#3537): ${change.violations.join('; ')}`)
-    }
-  }
-  const judged = (extra: Partial<FragmentJudgement> = {}): FragmentJudgement => ({
-    supplyChain, reasons, ...(laneScopeDelta === undefined ? {} : { laneScopeDelta }), ...extra,
+  const refuse = (why: string): void => { reasons.push(`${FRAGMENT_REASON_PREFIX}${why}`) }
+  let delta: LaneScopeDelta[] | undefined
+  const judged = (): FragmentJudgement => ({
+    reasons,
+    ...(delta === undefined ? {} : { laneScopeDelta: delta }),
+    ...(reasons.length > 0 ? {} : { validation: { fragments, definitions } }),
   })
 
-  if (input.lane.id !== UNSCOPED_LANE_ID) {
-    for (const f of fragments) if (!supplyChain.includes(f)) supplyChain.push(f)
-    return judged()
+  if (fragments.length > 0) {
+    const change = await fragmentScopeChange(input.worktree, input.baseRef, input.head, NEVER_WRITE_PATHS)
+    if (typeof change === 'string') {
+      refuse(`the lane-scope change in this diff could not be computed, so it can be neither shown nor checked (fail closed): ${change}`)
+    } else {
+      delta = change.delta
+      if (change.violations.length > 0) {
+        refuse(`the head's fragments fail the lane-scope loader — no fragment may grant a never-write path or a fragment (#3537): ${change.violations.join('; ')}`)
+      }
+    }
+
+    const renameCandidates = fragments.filter((f) =>
+      f.endsWith('-supervisor.md') &&
+      !input.present.includes(f) &&
+      input.changedFiles.includes(`${f}.source`) &&
+      input.present.includes(`${f}.source`),
+    )
+    const renamed = await verifiedLegacySourceRenames(input.worktree, input.baseRef, input.head, renameCandidates)
+    if (renamed === undefined) refuse('the paired legacy-source renames could not be verified against the merge base (fail closed)')
+    const deleted = fragments.filter((f) => !input.present.includes(f) && !(renamed ?? []).includes(f))
+    if (deleted.length > 0) {
+      refuse(
+        `refuses a deletion (${deleted.join(', ')}): ${BUILD_AGENTS_SCRIPT} skips a missing fragment and never ` +
+        'removes a definition, so a deletion cannot be shown byte-identical to its output',
+      )
+      return judged()
+    }
   }
 
-  const renameCandidates = fragments.filter((f) =>
-    f.endsWith('-supervisor.md') &&
-    !input.present.includes(f) &&
-    input.changedFiles.includes(`${f}.source`) &&
-    input.present.includes(`${f}.source`),
-  )
-  const verifiedRenames = await verifiedLegacySourceRenames(
-    input.worktree, input.baseRef, input.head, renameCandidates,
-  )
-  const renamedLegacySources = verifiedRenames ?? []
-  if (verifiedRenames === undefined) {
-    reasons.push('the paired legacy-source renames could not be verified against the merge base (fail closed)')
-  }
-  const onRoute = (f: string) => isFragmentPath(f) || isAgentDefinitionPath(f)
-  const others = supplyChain.filter((f) => !onRoute(f))
-  if (others.length > 0) {
-    reasons.push(
-      'the fragment route (#3537) admits a lane-less PR only when its sole grant-excluded files are fragments ' +
-      `and the definitions ${BUILD_AGENTS_SCRIPT} renders from them; this PR also writes ${others.join(', ')}`,
-    )
-    return judged()
-  }
-  const routeFiles = supplyChain.filter(onRoute)
-  // An automated PR's supply-chain refusal is already lifted; it never reaches
-  // this route, and the route never widens what automation may do.
-  if (routeFiles.length === 0) return judged()
-  const deleted = routeFiles.filter((f) => !input.present.includes(f) && !renamedLegacySources.includes(f))
-  if (deleted.length > 0) {
-    reasons.push(
-      `the fragment route (#3537) refuses a deletion (${deleted.join(', ')}): ${BUILD_AGENTS_SCRIPT} skips a missing ` +
-      'fragment and never removes a definition, so a deletion cannot be shown byte-identical to its output',
-    )
-    return judged()
-  }
-  const definitions = routeFiles.filter(isAgentDefinitionPath)
-  const render = await renderedAgentsCheck(input.worktree, input.head, definitions)
-  if (!render.ok) {
-    reasons.push(`the fragment route (#3537) is closed to this PR: ${render.reason}`)
-    return judged()
-  }
-  if (reasons.length > 0) return judged()
-  return {
-    supplyChain: [],
-    reasons,
-    ...(laneScopeDelta === undefined ? {} : { laneScopeDelta }),
-    route: { fragments: routeFiles.filter(isFragmentPath), definitions },
-  }
+  const render = await renderedAgentsCheck(input.worktree, input.head)
+  if (!render.ok) refuse(render.reason)
+  return judged()
 }

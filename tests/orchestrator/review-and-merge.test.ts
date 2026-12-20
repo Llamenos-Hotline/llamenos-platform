@@ -168,7 +168,7 @@ function baseDeps(over: Partial<ReviewAndMergeDeps> = {}): ReviewAndMergeDeps {
     refreshCarrier: vi.fn(async () => 'no carrier re-run needed: test'),
     currentHeadSha: vi.fn(async () => 'head111'),
     requiredChecks: vi.fn(async () => requiredChecks()),
-    reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [], fromLabels: [], reasons: [] })),
+    reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [], fromLabels: [], askedFor: [], reasons: [] })),
     resolveProfile: vi.fn(async (name: string) => ({
       ok: true as const, profile: { agent: name, instructions: `you are ${name}` },
     })),
@@ -565,7 +565,7 @@ describe('evaluateMergeReadiness: no second specialist tree (#1158)', () => {
 // could produce.
 describe('runReviewAndMerge runs the FULL review set (#1637)', () => {
   const cryptoSet = () => vi.fn(async () => ({
-    ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [],
+    ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [],
   }))
 
   it('runs the general review AND the profile, then posts one verdict for the set', async () => {
@@ -653,7 +653,7 @@ describe('runReviewAndMerge still refuses a review set it cannot fully earn (#16
   it('refuses, posts nothing and merges nothing when a required profile cannot be resolved', async () => {
     const deps = baseDeps({
       reviewSet: vi.fn(async () => ({
-        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [],
+        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [],
       })),
       resolveProfile: vi.fn(async () => ({
         ok: false as const,
@@ -674,7 +674,7 @@ describe('runReviewAndMerge still refuses a review set it cannot fully earn (#16
     // A length check would pass this; `uncoveredProfiles` compares by name.
     const deps = baseDeps({
       reviewSet: vi.fn(async () => ({
-        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [],
+        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [],
       })),
       resolveProfile: vi.fn(async () => ({
         ok: true as const, profile: { agent: 'docs-reviewer', instructions: 'you are docs-reviewer' },
@@ -693,7 +693,7 @@ describe('runReviewAndMerge still refuses a review set it cannot fully earn (#16
     const deps = baseDeps({
       readPr: vi.fn(async () => facts({ authorLogin: 'llamenos-auto', headBranch: 'fleet/desktop/1130' })),
       reviewSet: vi.fn(async () => ({
-        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [],
+        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [],
       })),
       resolveProfile: vi.fn(async () => ({
         ok: true as const, profile: { agent: 'not-the-one-asked-for', instructions: 'x' },
@@ -931,7 +931,7 @@ describe('runReviewAndMerge fails CLOSED when a verdict cannot be recorded (#148
   it('a specialist-needing PR consults the recorder and posts, because it runs the specialist', async () => {
     const deps = baseDeps({
       reviewSet: vi.fn(async () => ({
-        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [],
+        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [],
       })),
     })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
@@ -943,7 +943,7 @@ describe('runReviewAndMerge fails CLOSED when a verdict cannot be recorded (#148
   it('refuses an UNRUNNABLE review set without even consulting the recorder', async () => {
     const deps = baseDeps({
       reviewSet: vi.fn(async () => ({
-        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [],
+        ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [],
       })),
       resolveProfile: vi.fn(async () => ({ ok: false as const, reason: 'no agent definition' })),
     })

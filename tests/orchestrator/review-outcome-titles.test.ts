@@ -282,7 +282,6 @@ const OUTCOMES: readonly (readonly [string, Facts, ReviewOutcomeToken])[] = [
   ['the base is too old — the base-gate guard after the smoke test failed and left base-stale',
     { JOB_STATUS: 'failure', GATE_CONCLUSION: 'success', OUTCOME: 'run-engine', SMOKE_OUTCOME: 'success', REVIEW_OUTCOME: 'skipped', engineFailure: 'base-stale' },
     'NO-VERDICT:base-stale'],
-  ['the branch names a lane that does not exist', reviewed('unknown-lane', 'failure'), 'NO-VERDICT:unknown-lane'],
   ['the review key is not configured', reviewed('review-disabled', 'failure'), 'NO-VERDICT:review-disabled'],
   ['the head export could not be made safe to read', reviewed('export-unsafe', 'failure'), 'NO-VERDICT:export-unsafe'],
   ['the gate crashed before writing an outcome', { JOB_STATUS: 'failure', GATE_CONCLUSION: 'failure' }, 'NO-VERDICT:gate-error'],
@@ -698,7 +697,7 @@ describe('rail: runReviewCi names the result of every return path', () => {
     log: () => {},
     prDiff: async () => 'diff --git a/x b/x',
     secondOpinion: verdict('PASS'),
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
     resolveProfile: async (n: string) => ({ ok: true as const, profile: { agent: n, instructions: `be a ${n}` } }),
     stripExport: async () => {},
     publishReport: async () => {},
@@ -710,7 +709,7 @@ describe('rail: runReviewCi names the result of every return path', () => {
     ...over,
   })
 
-  const withProfile = { reviewSet: async () => ({ ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }) }
+  const withProfile = { reviewSet: async () => ({ ok: true as const, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }) }
 
   const PATHS: readonly (readonly [string, Partial<ReviewCiDeps>, ReviewCiResult, boolean])[] = [
     ['every reviewer passed', {}, 'pass', true],
@@ -768,7 +767,6 @@ describe('rail: runReviewCi names the result of every return path', () => {
     ['the scope pre-check refused the diff', { verify: vi.fn(async () => ({ ...passing, passed: false, reasons: ['touched files outside lane "ios"\'s scope: x'] })) }, 'scope', false],
     ['the review set could not be resolved', { reviewSet: async () => ({ ok: false as const, reason: 'labels unreadable' }) }, 'review-set-unresolved', false],
     ['a profile in the set did not resolve', { ...withProfile, resolveProfile: async () => ({ ok: false as const, reason: 'no such agent' }) }, 'review-set-unresolved', false],
-    ['the branch names no real lane', { ctx: ctx({ branch: 'fleet/nosuchlane/1' }) }, 'unknown-lane', false],
     ['the review key is not configured', { apiKey: '' }, 'review-disabled', false],
     ['the head export carries a .git', { pathExists: () => true }, 'export-unsafe', false],
     ['agent configuration could not be stripped', { stripExport: async () => { throw new Error('EACCES') } }, 'export-unsafe', false],

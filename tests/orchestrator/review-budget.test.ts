@@ -357,7 +357,7 @@ describe('every real Fable invocation consumes the shared budget', () => {
       headTree: async () => 'a'.repeat(40), prClaim: async () => ({ title: 'title', body: 'body' }),
       cacheFor: () => ({ lookup: async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS (cached)' }), record: async () => {} }),
       requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }), log: () => {},
+      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }), log: () => {},
     })
     expect(outcome.kind).toBe('cache-hit')
     expect(existsSync(join(fleetDir, 'fable-review-budget'))).toBe(false)

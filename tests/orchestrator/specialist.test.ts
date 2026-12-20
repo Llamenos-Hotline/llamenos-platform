@@ -292,6 +292,25 @@ describe('decideReviewSet', () => {
     expect(r.ok).toBe(false)
     expect(!r.ok && r.reason).toMatch(/this PR's own content asks for the "crypto-security-reviewer" review/)
   })
+
+  it('requires the security reviewer on a supply-chain diff, with no label and no human hand-off (#3860)', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml'] })
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profiles).toEqual([CRYPTO])
+    expect(r.ok && r.askedFor).toEqual([])
+    expect(r.ok && r.reasons.join()).toContain('required by the supply-chain diff')
+  })
+
+  it('counts a supply-chain reviewer a label also named as asked for', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: [CRYPTO] })
+    expect(r.ok && r.askedFor).toEqual([CRYPTO])
+  })
+
+  it('does not impose the supply-chain controls on an ordinary diff', async () => {
+    const r = await set({ changedFiles: ['apps/worker/routes/notes.ts'] })
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profiles).toEqual([])
+  })
 })
 
 // ---------------------------------------------------------------------------

@@ -3,19 +3,19 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { runVerifyCi, decideReviewGate, decideReviewSet, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
-import { GRANT_EXCLUDED_PATHS, NEVER_WRITE_PATHS, type Lane } from '../../orchestrator/src/config.js'
+import { NEVER_WRITE_PATHS, supplyChainFiles, type Lane } from '../../orchestrator/src/config.js'
 import { classifyImpact, tierFor } from '../../orchestrator/src/impact.js'
 import { requiredAdditionalReviewers } from '../../orchestrator/src/review.js'
-import { checkScopeRouting } from '../../orchestrator/src/scope.js'
+import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
 import type { VerifyInput, VerifyReport } from '../../orchestrator/src/verify.js'
 
 /**
  * Rail for fleet-verify.yml running `gh` without a token.
  *
- * The `Verify` step runs `bun orchestrator/src/cli.ts verify-ci`, which reads
- * the PR with `gh api` (until #3189 its trust-anchor approvals, and until #3056
- * the PR's labels for its `scope:<lane>` grants, #1115). That step once had no
+ * The `Verify` step runs `bun orchestrator/src/cli.ts verify-ci`, which read
+ * the PR with `gh api` until #3860 (trust-anchor approvals until #3189, the
+ * PR's labels for its `scope:<lane>` grants until #3056, #1115). That step once had no
  * `GH_TOKEN`, so on every run the read died with "gh: To use GitHub CLI in a
  * GitHub Actions workflow, set the GH_TOKEN environment variable" (e.g. run
  * 36359003050, and every passing run beside it). The gate treated an
@@ -316,17 +316,16 @@ describe('behaviour: an unreadable PR read never turns either fleet gate green',
      * fixed.
      */
     const scopeVerify = (changed: string[]) => vi.fn(async (input: VerifyInput): Promise<VerifyReport> => {
-      const { forbidden, supplyChain, outside } = checkScopeRouting(
-        changed, input.lane.scope, [...NEVER_WRITE_PATHS], [...GRANT_EXCLUDED_PATHS],
-      )
+      const { forbidden, strayed: outside } = checkScope(changed, input.lane.scope, [...NEVER_WRITE_PATHS])
+      const supplyChain = supplyChainFiles(changed)
       const reasons = [
         ...(forbidden.length > 0 ? [`touched never-write paths: ${forbidden.join(', ')}`] : []),
-        ...(supplyChain.length > 0 ? [`touched files outside lane "${input.lane.id}"'s scope that only their owning lane's own PR may write: ${supplyChain.join(', ')}`] : []),
       ]
       const { impact, reasons: impactReasons } = classifyImpact(changed, 1)
       return {
         passed: reasons.length === 0, reasons, changedFiles: changed, addedLines: 1, impact, impactReasons,
         reviewLanes: reviewLanesFor(outside, input.lane.id, input.allLanes ?? []),
+        ...(supplyChain.length === 0 ? {} : { supplyChainReview: { files: supplyChain, reason: 'security review' } }),
         ...(input.skipTests === true ? {} : { testsRun: ['orchestrator'], testsPassed: true }),
         verifiedCommit: 'c0ffee',
       }
@@ -354,9 +353,10 @@ describe('behaviour: an unreadable PR read never turns either fleet gate green',
       expect((await runVerifyCi(verifyWith([HIGH_IMPACT, NEEDS_GRANT]))).ok).toBe(true)
     })
 
-    it('still refuses a supply-chain file the PR\'s own lane does not own — routing never excuses it', async () => {
+    it('allows a supply-chain file from any lane and reports its required reviews (#3860)', async () => {
       const v = await runVerifyCi(verifyWith([HIGH_IMPACT, '.github/workflows/ci.yml']))
-      expect(v.ok).toBe(false)
+      expect(v.ok).toBe(true)
+      expect(v.summary).toContain('supply-chain review required:')
       expect(v.summary).toContain('.github/workflows/ci.yml')
     })
   })

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, type Mock } from 'vitest'
 import {
-  runVerifyCi, runReviewCi, decideReviewGate, laneIdFromBranch, itemIdFromBranch, fleetBranchFor,
+  runVerifyCi, runReviewCi, decideReviewGate, decideReviewSet, laneIdFromBranch, itemIdFromBranch, fleetBranchFor,
   verdictSummary, ciContextFromEnv,
   REVIEW_KEY_ENV, GENERAL_REVIEWER, UNSCOPED_LANE, PR_COMMITS_PAGE_SIZE,
   type CiContext, type VerifyCiDeps, type ReviewCiDeps, type ReviewSetDecision, type ReviewGateDeps, type PrCommitIdentity,
@@ -261,15 +261,15 @@ describe('fleet/verify in CI', () => {
     for (const input of calls) expect(Object.keys(input)).not.toContain('trustAnchorApprovals')
   })
 
-  // A branch that PARSES as a fleet branch but names no real lane is a
-  // misconfiguration and must fail — never be quietly downgraded to the
-  // unscoped check a human branch gets.
-  it('fails for a fleet branch naming a lane that does not exist', async () => {
+  // No refusal depends on a lane (#3860), so a branch naming a lane that does
+  // not exist is verified like any branch that names none.
+  it('judges a fleet branch naming a lane that does not exist as lane-less', async () => {
     const d = deps({ ctx: ctx({ branch: 'fleet/nosuchlane/1' }) })
     const v = await runVerifyCi(d)
-    expect(v.ok).toBe(false)
-    expect(v.summary).toContain('unknown lane')
-    expect(d.verify).not.toHaveBeenCalled()
+    expect(v.ok, v.summary).toBe(true)
+    const calls = (d.verify as Mock).mock.calls.map((c) => c[0] as VerifyInput)
+    expect(calls.length).toBeGreaterThan(0)
+    for (const input of calls) expect(input.lane).toEqual(UNSCOPED_LANE)
   })
 })
 
@@ -285,7 +285,7 @@ describe('fleet/review in CI', () => {
     secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'looks fine\nVERDICT: PASS' })),
     // #1158: the review SET. Empty is the ordinary case — the general
     // non-author review alone, which is mandatory and never listed here.
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
     resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
     stripExport: vi.fn(async () => {}),
     publishReport: vi.fn(async () => {}),
@@ -293,7 +293,6 @@ describe('fleet/review in CI', () => {
     ...over,
   })
 
-  const STRAY_REFUSAL = 'touched files outside lane "ios"\'s scope that only their owning lane\'s own PR may write (CI, deploy, supply chain): deploy/x.yml'
   const SECRET_REFUSAL = 'touched never-write paths — secret material, never agent-writable and not clearable by any approval: .env'
   const shown = { files: ['packages/protocol/tools/trust-snapshot.ts'], digest: 'd'.repeat(64) }
 
@@ -307,10 +306,8 @@ describe('fleet/review in CI', () => {
     expect(Object.keys((d.verify as Mock).mock.calls[0]?.[0] as VerifyInput)).not.toContain('trustAnchorApprovals')
   })
 
-  it.each([
-    ['touching supply-chain files outside the lane', [STRAY_REFUSAL]],
-    ['carrying secret material', [SECRET_REFUSAL]],
-  ] as const)('a trust-anchor diff %s is scope, and reviews nothing', async (_label, reasons) => {
+  it('a trust-anchor diff carrying secret material is scope, and reviews nothing', async () => {
+    const reasons = [SECRET_REFUSAL]
     const refused: VerifyReport = { ...passing, passed: false, reasons: [...reasons], trustAnchors: shown }
     const d = deps({ verify: vi.fn(async () => refused) })
     const v = await runReviewCi(d)
@@ -415,7 +412,7 @@ describe('fleet/review in CI', () => {
   it('requests no review at all for a diff that failed scope', async () => {
     const failed: VerifyReport = {
       ...passing, passed: false,
-      reasons: ['touched files outside lane "ios"\'s scope that only their owning lane\'s own PR may write (CI, deploy, supply chain): deploy/x.yml'],
+      reasons: [SECRET_REFUSAL],
     }
     const d = deps({ verify: vi.fn(async () => failed) })
     const v = await runReviewCi(d)
@@ -449,6 +446,28 @@ describe('fleet/review in CI', () => {
     expect(d.secondOpinion).toHaveBeenCalledWith(
       expect.objectContaining({ authorEngine: 'claude', pr: '42', snapshotDir: '/tmp/head' }))
   })
+
+  it('does not refuse a lane PR changing a CI workflow, and requires a security PASS for it (#3860)', async () => {
+    const changedFiles = ['.github/workflows/ci.yml']
+    const supplyChainReport: VerifyReport = {
+      ...passing,
+      changedFiles,
+      supplyChainReview: { files: changedFiles, reason: 'security review and code-owner approval are required' },
+    }
+    const d = deps({
+      verify: vi.fn(async () => supplyChainReport),
+      reviewSet: (files) => decideReviewSet({
+        labels: [], changedFiles: files, description: '',
+        resolve: async (name) => ({ ok: true, profile: { agent: name, instructions: 'review supply-chain security' } }),
+      }),
+    })
+    const v = await runReviewCi(d)
+    expect(v.ok, v.summary).toBe(true)
+    expect(d.profileReview).toHaveBeenCalledTimes(1)
+    expect(d.publishReport).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ reviewer: 'crypto-security-reviewer', verdict: 'PASS' }),
+    ]))
+  })
 })
 
 // The load-bearing invariant of the round that fixed the gate: a `.git` in
@@ -475,7 +494,7 @@ describe('the commit under judgement is data, never a checkout', () => {
       ctx: ctx(), apiKey: 'a-key', lanes: async () => [lane()], verify: vi.fn(async () => passing),
       pathExists: hasGitInHead, log: () => {},
       prDiff: vi.fn(async () => ''), secondOpinion,
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
       resolveProfile: async (n) => ({ ok: true, profile: { agent: n, instructions: 'x' } }),
       stripExport: async () => {},
       publishReport: async () => {},
@@ -554,7 +573,7 @@ describe('fleet/review runs the whole review set in one job', () => {
     log: () => {},
     prDiff: vi.fn(async () => 'diff --git a/x b/x'),
     secondOpinion: vi.fn(async () => PASS('general')),
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
     resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
     stripExport: vi.fn(async () => {}),
     publishReport: vi.fn(async () => {}),
@@ -565,7 +584,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   })
 
   it('runs the general review and every profile, in one call, and passes when all pass', async () => {
-    const d = deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], fromLabels: [], reasons: [] }) })
+    const d = deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], fromLabels: [], askedFor: [CRYPTO, 'a-reviewer'], reasons: [] }) })
     const v = await runReviewCi(d)
     expect(v.ok).toBe(true)
     expect(d.secondOpinion).toHaveBeenCalledTimes(1)
@@ -584,7 +603,7 @@ describe('fleet/review runs the whole review set in one job', () => {
       live -= 1
       return PASS('x')
     }
-    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], fromLabels: [], reasons: [] }), secondOpinion: hold, profileReview: hold }))
+    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], fromLabels: [], askedFor: [CRYPTO, 'a-reviewer'], reasons: [] }), secondOpinion: hold, profileReview: hold }))
     expect(peak).toBe(3)
   })
 
@@ -595,7 +614,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   it('strips the export exactly once, before any reviewer starts reading it', async () => {
     const order: string[] = []
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       stripExport: vi.fn(async () => { order.push('strip') }),
       secondOpinion: async () => { order.push('general'); return PASS('general') },
       profileReview: async () => { order.push('profile'); return PASS(CRYPTO) },
@@ -608,7 +627,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('fails the check, reviewing nothing, when the export cannot be stripped', async () => {
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       stripExport: async () => { throw new Error('EACCES') },
     })
     const v = await runReviewCi(d)
@@ -620,7 +639,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('ANY FAIL FAILS — a profile FAIL fails the check even when the general review passed', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       profileReview: async () => ({ verdict: 'FAIL', text: 'raw string label\nVERDICT: FAIL — raw crypto context' }),
     }))
     expect(v.ok).toBe(false)
@@ -630,7 +649,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('a profile that could not be RUN fails, named as unavailable rather than as a finding', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       profileReview: async () => ({ verdict: 'UNREADABLE', text: 'engine died', failureKind: 'engine-unavailable' }),
     }))
     expect(v.ok).toBe(false)
@@ -639,7 +658,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('a profile that THROWS fails only itself — the other verdicts survive', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       profileReview: async () => { throw new Error('spawn ENOENT') },
     }))
     expect(v.ok).toBe(false)
@@ -654,7 +673,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   // run, leaving a reusable general-only PASS for a set nobody approved.
   it('decides the review set ITSELF, from the changed files, never from what invoked it', async () => {
     const d = deps({
-      reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [CRYPTO], fromLabels: [], reasons: [] })),
+      reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] })),
     })
     await runReviewCi(d)
     expect(d.reviewSet).toHaveBeenCalledWith(passing.changedFiles)
@@ -671,7 +690,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('fails CLOSED, before any review runs, when a profile does not resolve in the BASE registry', async () => {
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: ['bogus-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['bogus-reviewer'], fromLabels: [], askedFor: ['bogus-reviewer'], reasons: [] }),
       resolveProfile: async () => ({ ok: false, reason: 'no agent definition "bogus-reviewer.md"' }),
     })
     const v = await runReviewCi(d)
@@ -686,7 +705,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   // stated reason, their findings readable only via `gh run view --log`.
   it('reports every reviewer\'s full text for publishing, on a FAIL as well as a PASS', async () => {
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       secondOpinion: async () => ({ verdict: 'PASS', text: 'nothing to report\nVERDICT: PASS' }),
       profileReview: async () => ({ verdict: 'FAIL', text: 'the HKDF info is a raw string\nVERDICT: FAIL — raw label' }),
     })
@@ -714,7 +733,7 @@ describe('fleet/review runs the whole review set in one job', () => {
     const claim = { title: 'fix(x): rename a type', body: 'a pure rename, nothing else' }
     const cleanupBase = vi.fn(async () => {})
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       prClaim: async () => claim,
       exportBase: async () => ({ dir: '/tmp/base', cleanup: cleanupBase }),
     })
@@ -736,7 +755,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('an unreadable PR read hands every reviewer no claim at all — never an invented one', async () => {
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
       prClaim: async () => undefined,
     })
     const v = await runReviewCi(d)
@@ -769,10 +788,10 @@ describe('fleet/review runs the whole review set in one job', () => {
     const seen: (string | undefined)[] = []
     const cache = memCache()
     const spy = (scope: string | undefined): ReviewCache => { seen.push(scope); return cache }
-    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }), cacheFor: spy }))
+    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }), cacheFor: spy }))
     expect(seen[0]).toBeUndefined()
     seen.length = 0
-    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }), cacheFor: spy }))
+    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }), cacheFor: spy }))
     expect(seen[0]).toBe(reviewSetTag([CRYPTO]))
     expect(cacheArtifactName('42', TREE, claimDigest(CLAIM), undefined))
       .not.toBe(cacheArtifactName('42', TREE, claimDigest(CLAIM), reviewSetTag([CRYPTO])))
@@ -796,13 +815,13 @@ describe('fleet/review runs the whole review set in one job', () => {
       }
       return caches.get(key) as ReviewCache
     }
-    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [CRYPTO], reasons: [] }), cacheFor }))
+    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [CRYPTO], askedFor: [CRYPTO], reasons: [] }), cacheFor }))
     expect(recorded).toEqual([reviewSetTag([CRYPTO]), undefined])
 
     // Now the label is gone, so the set is general-only — and it hits.
     const secondOpinion = vi.fn(async () => PASS('general'))
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }), cacheFor, secondOpinion,
+      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }), cacheFor, secondOpinion,
     }))
     expect(v.ok).toBe(true)
     expect(secondOpinion, 'the smaller set must reuse the full set\'s PASS').not.toHaveBeenCalled()
@@ -825,7 +844,7 @@ describe('fleet/review runs the whole review set in one job', () => {
       return caches.get(key) as ReviewCache
     }
     await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [CRYPTO], askedFor: [CRYPTO], reasons: [] }),
       cacheFor,
       profileReview: async () => ({ verdict: 'FAIL', text: 'VERDICT: FAIL — raw crypto context' }),
     }))
@@ -833,7 +852,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
     const secondOpinion = vi.fn(async () => PASS('general'))
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }), cacheFor, secondOpinion,
+      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }), cacheFor, secondOpinion,
     }))
     expect(v.ok, 'removing the label must not turn a failed diff green').toBe(false)
     expect(secondOpinion).not.toHaveBeenCalled()
@@ -843,7 +862,7 @@ describe('fleet/review runs the whole review set in one job', () => {
     const recorded: CachedVerdict[] = []
     const cache: ReviewCache = { async lookup() { return undefined }, async record(_k, v) { recorded.push(v) } }
     await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] }), cacheFor: () => cache,
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }), cacheFor: () => cache,
       profileReview: async () => ({ verdict: 'FAIL', text: 'VERDICT: FAIL — no' }),
     }))
     expect(new Set(recorded.map((r) => r.verdict))).toEqual(new Set(['FAIL']))
@@ -876,7 +895,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       ctx: ctx({ branch }), headTree, prClaim, prDiff: async () => diff, changedFiles: async () => ['bun.lock'],
       cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
       requested: false, republishOnly: false, prAuthor: author, prCommits,
-      reviewSet: async () => ({ ok: true, profiles, fromLabels: profiles, reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles, fromLabels: profiles, askedFor: profiles, reasons: [] }),
       log: () => {},
     })
 
@@ -964,7 +983,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
         ctx: ctx({ branch: 'dependabot/x' }), headTree, prDiff: async () => diff, changedFiles: async () => ['bun.lock'],
         cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
         requested: false, republishOnly: false, prAuthor: 'dependabot[bot]',
-        reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+        reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
         log: () => {},
       })
       expect(o.kind).not.toBe('bot-authored')
@@ -975,6 +994,54 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       await botGate('rhonda-rodododo', [], 'dependabot/x', async () => { asked++; return [dependabotCommit()] })
       expect(asked).toBe(0)
     })
+  })
+
+  // The two standing no-review rulings (release PRs, #1944; dependency PRs)
+  // never went through a lane refusal, so #3860 leaves both alone.
+  const supplyChainBotGate = (commits: PrCommitIdentity[]) => decideReviewGate({
+    ctx: ctx({ branch: 'dependabot/github_actions/setup-bun-2' }), headTree, prClaim,
+    prDiff: async () => diff, changedFiles: async () => ['.github/workflows/ci.yml'],
+    cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
+    requested: true, republishOnly: false, prAuthor: 'dependabot[bot]', prCommits: async () => commits,
+    reviewSet: (changedFiles) => decideReviewSet({
+      labels: [], changedFiles, description: '',
+      resolve: async (name) => ({ ok: true, profile: { agent: name, instructions: 'review' } }),
+    }),
+    log: () => {},
+  })
+
+  it('keeps the bot skip for a Dependabot PR whose supply-chain diff nobody asked a reviewer for', async () => {
+    expect((await supplyChainBotGate([dependabotCommit()])).kind).toBe('bot-authored')
+  })
+
+  it('requires the security review once anyone but the bot has committed to that PR (#3860)', async () => {
+    const o = await supplyChainBotGate([dependabotCommit(), { ...dependabotCommit(), authorLogin: 'a-person' }])
+    expect(o.kind).toBe('run-engine')
+    expect(o.kind === 'run-engine' && o.profiles).toEqual(['crypto-security-reviewer'])
+  })
+
+  const releaseShaped = (branch: string, after: string) => decideReviewGate({
+    ctx: ctx({ branch }), headTree, prClaim,
+    prDiff: async () => `diff --git a/package.json b/package.json\n@@ -1 +1 @@\n-  "version": "1.0.0"\n+${after}`,
+    changedFiles: async () => ['package.json'],
+    knopeConfig: async () => '[package]\nversioned_files = [\n"package.json",\n]\nchangelog = "CHANGELOG.md"\n',
+    cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
+    requested: true, republishOnly: false,
+    reviewSet: (changedFiles) => decideReviewSet({
+      labels: [], changedFiles, description: '',
+      resolve: async (name) => ({ ok: true, profile: { agent: name, instructions: 'review' } }),
+    }),
+    log: () => {},
+  })
+
+  it('keeps the no-review ruling for a version-only release PR', async () => {
+    expect((await releaseShaped('release', '  "version": "1.0.1"')).kind).toBe('release-pr')
+  })
+
+  it('requires the security review on a release branch carrying more than a version bump (#3860)', async () => {
+    const o = await releaseShaped('release', '  "scripts": { "postinstall": "true" }')
+    expect(o.kind).toBe('run-engine')
+    expect(o.kind === 'run-engine' && o.profiles).toEqual(['crypto-security-reviewer'])
   })
 
   it('a named reviewer on a Dependabot PR outranks the skip', async () => {
@@ -1001,7 +1068,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       ctx: ctx(), headTree, prClaim, prDiff: async () => diff, changedFiles: async () => ['README.md'],
       cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
       requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: ['crypto-security-reviewer'], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: ['crypto-security-reviewer'], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       log: () => {},
     })
     expect(o.kind).toBe('run-engine')
@@ -1012,7 +1079,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       ctx: ctx(), headTree, prClaim, prDiff: async () => diff, changedFiles: async () => ['README.md'],
       cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
       requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       log: () => {},
     })
     expect(o.kind).toBe('run-engine')
@@ -1023,7 +1090,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       ctx: ctx(), headTree, prClaim, prDiff: async () => diff, changedFiles: async () => ['README.md'],
       cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
       requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
       log: () => {},
     })
     expect(o.kind).toBe('low-tier')
@@ -1034,7 +1101,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       ctx: ctx(), headTree, prClaim, prDiff: async () => diff, changedFiles: async () => ['x'],
       cacheFor: () => ({ async lookup() { return undefined }, async record() {} }),
       requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: ['crypto-security-reviewer'], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: ['crypto-security-reviewer'], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       log: () => {},
     })
     expect(o.kind).toBe('run-engine')
@@ -1053,7 +1120,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
         async record() {},
       }),
       requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
       log: () => {},
     })
     expect(o.kind).toBe('cache-hit')
@@ -1070,7 +1137,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
     const CRYPTO = 'crypto-security-reviewer'
     const TREE_B = '4eeb09ad75c143b8a9e7b23df601af79f0379647'
     const cryptoTag = reviewSetTag([CRYPTO])
-    const cryptoSet = async (): Promise<ReviewSetDecision> => ({ ok: true, profiles: [CRYPTO], fromLabels: [], reasons: [] })
+    const cryptoSet = async (): Promise<ReviewSetDecision> => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] })
     // A PASS recorded under the crypto set's namespace for TREE, and under
     // the general namespace for TREE too — exactly what `runReviewCi` writes.
     const cacheFor = (scope: string | undefined): ReviewCache => ({
@@ -1102,6 +1169,21 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       const o = await crypto(TREE_B, { republishOnly: true })
       expect(o.kind).toBe('tree-changed')
     })
+
+    it('a cached supply-chain PASS cannot satisfy a different tree (#3860)', async () => {
+      const o = await decideReviewGate({
+        ctx: ctx(), headTree: async () => TREE_B, prClaim, prDiff: async () => diff,
+        changedFiles: async () => ['.github/workflows/ci.yml'], cacheFor,
+        requested: true, republishOnly: false,
+        reviewSet: (changedFiles) => decideReviewSet({
+          labels: [], changedFiles, description: '',
+          resolve: async (name) => ({ ok: true, profile: { agent: name, instructions: 'review' } }),
+        }),
+        log: () => {},
+      })
+      expect(o.kind).toBe('run-engine')
+      expect(o.kind === 'run-engine' && o.profiles).toEqual([CRYPTO])
+    })
   })
 
   it('looks the cache up in the review set\'s own namespace, never the general reviewer\'s', async () => {
@@ -1110,7 +1192,7 @@ describe('decideReviewGate: the review set is decided first, and fails closed', 
       ctx: ctx(), headTree, prClaim, prDiff: async () => diff, changedFiles: async () => ['x'],
       cacheFor: (scope) => { seen.push(scope); return { async lookup() { return undefined }, async record() {} } },
       requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       log: () => {},
     })
     expect(seen).toEqual([reviewSetTag(['crypto-security-reviewer'])])

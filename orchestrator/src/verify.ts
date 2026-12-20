@@ -3,39 +3,22 @@ import { promisify } from 'node:util'
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve as resolvePath, sep } from 'node:path'
-import { checkScopeRouting } from './scope.js'
+import { checkScope } from './scope.js'
 import { reviewLanesFor } from './route.js'
 import { classifyImpact, isGeneratedArtifactPath } from './impact.js'
-import { NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS } from './config.js'
+import { NEVER_WRITE_PATHS, supplyChainFiles } from './config.js'
 import {
   secretFinding, secretRefusal, trustAnchorDigest, trustAnchorFinding, type TrustAnchorContent,
   type WriteFinding,
 } from './write-gate.js'
 import type { TrustSnapshotChange } from '../../packages/protocol/tools/trust-snapshot.js'
 import { scrubSecrets } from './github-app.js'
-import { judgeFragmentChange, type FragmentRoute, type LaneScopeDelta } from './fragment-route.js'
+import { judgeFragmentChange, type FragmentValidation, type LaneScopeDelta } from './fragment-route.js'
 import { withVerificationMarker } from './review-and-merge-guards.js'
 import { resolveVitestNode, withNodeOnPath, type NodeResolutionDeps } from './node-runtime.js'
 import type { Lane } from './config.js'
 
 const execFileAsync = promisify(execFile)
-
-/**
- * Why a PR whose branch names no lane may still write the supply chain (#3308).
- *
- * A branch that is not `fleet/<lane>/<item>` has no lane, so it owns no
- * supply-chain path and is refused every one (`checkScopeRouting`). Two kinds
- * of PR are automation, not authors, and cannot be given a lane: knope's
- * release PR and Dependabot's bumps. Each is recognised by something its
- * sender cannot pick freely — the SHAPE of the diff, or the verified identity
- * of the PR author and every commit — and NEVER by the branch name
- * (`ci.ts` `automatedProvenance`). Only `runVerifyCi` constructs one.
- */
-export interface AutomatedProvenance {
-  kind: 'release-pr' | 'bot-authored'
-  /** What was established, for the job log and the report. */
-  reason: string
-}
 
 export interface VerifyInput {
   /**
@@ -91,13 +74,6 @@ export interface VerifyInput {
    * under test never inherits the fleet's credentials.
    */
   testEnv?: NodeJS.ProcessEnv
-  /**
-   * Set only for a PR that is provably automation (`AutomatedProvenance`). It
-   * lifts the supply-chain refusal and nothing else: never-write still binds
-   * it absolutely. Absent is the strict case, and it is the default for every
-   * caller — a lane-less PR with no provenance is refused the supply chain.
-   */
-  automated?: AutomatedProvenance
   /** Seam for the Node lookup (`resolveVitestNode`); production never sets it. */
   nodeResolution?: NodeResolutionDeps
 }
@@ -158,20 +134,16 @@ export interface VerifyReport {
    * caller supplied `allLanes`; absent is "not asked", not "no other lane".
    */
   reviewLanes?: { lane: string; files: string[] }[]
-  /**
-   * Present when the supply-chain refusal was LIFTED for this PR because it is
-   * automation (`AutomatedProvenance`) — shown, so a green `scope=pass` over a
-   * CI or manifest diff always says why it was not refused (#3308).
-   */
-  supplyChainWaivedFor?: AutomatedProvenance
+  /** The supply-chain files this PR touches: allowed on every branch, and why they earn a security review (#3860). */
+  supplyChainReview?: { files: string[]; reason: string }
   /**
    * The per-lane owned / not-owned path change a fragment edit makes, merge
    * base to head (#3537) — present whenever the diff touches a fragment, so a
    * reviewer sees the change in authority rather than diffing prose for it.
    */
   laneScopeDelta?: LaneScopeDelta[]
-  /** Present when the fragment route lifted the supply-chain refusal (#3537). */
-  fragmentRoute?: FragmentRoute
+  /** Present when a change to fragments or rendered definitions passed its checks (#3860). */
+  fragmentValidation?: FragmentValidation
 }
 
 /** Parses `git diff --name-only` output. Blank lines (a trailing newline, or
@@ -1217,10 +1189,10 @@ async function trustAnchorChangeDigest(
 /**
  * Order is the design, not a style choice:
  *
- * 1. Scope — a never-write file, or a supply-chain file outside the PR's own
- *    lane, is an immediate fail naming the offenders. Any other file outside
- *    the lane is NOT a failure: it is attributed to the lane that owns it and
- *    reported as `reviewLanes` (#3056).
+ * 1. Scope — a never-write file or invalid fragment is an immediate fail naming
+ *    the offenders. Supply-chain files are reported for security review
+ *    (#3860). Any other file outside the lane is attributed to the lane
+ *    that owns it and reported as `reviewLanes` (#3056).
  * 2. Impact — recorded on the report, never itself a fail, and no longer a
  *    gate anywhere in this process: a diff touching a sensitive path is held
  *    by GitHub's own "require review from Code Owners" rule against
@@ -1296,16 +1268,13 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   // refused below. Never "no files present, nothing to inspect".
   const present = presentRaw === undefined ? changedFiles : changedFilesFrom(presentRaw)
   const headBytes = await readHeadBlobs(worktree, branch, present)
-  const { forbidden, supplyChain, outside } = checkScopeRouting(
-    changedFiles,
-    lane.scope,
-    NEVER_WRITE_PATHS,
-    input.automated === undefined ? GRANT_EXCLUDED_PATHS : [],
-    (f) => headBytes.get(f),
-    GRANT_EXCLUSION_EXCEPTIONS,
-  )
+  const { forbidden, strayed } = checkScope(changedFiles, lane.scope, NEVER_WRITE_PATHS, (f) => headBytes.get(f))
+  // Who should review: what the own lane does not own. A lane that owns
+  // nothing (a branch naming no lane) owns none of it.
+  const outside = lane.scope.owned.length === 0 ? changedFiles.filter((f) => !forbidden.includes(f)) : strayed
+  const supplyChain = supplyChainFiles(changedFiles)
 
-  // CLASS 1 — secrets. What `checkScopeRouting` forbade, each with the fact
+  // CLASS 1 — secrets. What `checkScope` forbade, each with the fact
   // that decided it, plus every present file whose bytes could not be read
   // and so could not be shown to hold no key.
   const secrets: WriteFinding[] = forbidden.map((f) => ({
@@ -1345,32 +1314,22 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   // base and at the head, so the head is data and no code from it runs. Only
   // computed when the diff touches something the extractor reads.
   const trustSnapshot = await trustSnapshotChange(worktree, baseRef, branch, changedFiles)
-  // CLASS 3 — supply chain. CI, deploy and the files that decide what the
-  // scanners accept, written by a PR whose own lane does not own them. The one
-  // outside-the-lane class that stays a refusal (see `checkScopeRouting`): only
-  // the owning lane's own PR may write them.
-  //
-  // The lane-scope fragments are judged here too (#3537): a lane PR is refused
-  // every one, a lane-less PR may change them through the fragment route, and
-  // any PR whose head fragments break the loader's limits is refused.
-  const fragmentRules = await judgeFragmentChange({
-    worktree, baseRef, head: branch, lane, changedFiles, present, supplyChain,
-  })
-  const refusedSupplyChain = fragmentRules.supplyChain
-  if (refusedSupplyChain.length > 0) {
-    reasons.push(
-      `touched files outside lane "${lane.id}"'s scope that only their owning lane's own PR may write ` +
-      `(CI, deploy, supply chain): ${refusedSupplyChain.join(', ')}`,
-    )
-  }
+  // Agent fragments and rendered definitions, on every branch: loader limits,
+  // no fragment deletion, definitions byte-identical to their render.
+  const fragmentRules = await judgeFragmentChange({ worktree, baseRef, head: branch, changedFiles, present })
   reasons.push(...fragmentRules.reasons)
   // Everything else outside the lane is routing: name the lanes to ask.
   const reviewLanes = input.allLanes === undefined ? undefined : reviewLanesFor(outside, lane.id, input.allLanes)
-  const scopeFailed = secrets.length > 0 || refusedSupplyChain.length > 0 || fragmentRules.reasons.length > 0
+  const scopeFailed = secrets.length > 0 || fragmentRules.reasons.length > 0
   const annotations = {
-    ...(input.automated === undefined ? {} : { supplyChainWaivedFor: input.automated }),
+    ...(supplyChain.length === 0 ? {} : { supplyChainReview: {
+      files: supplyChain,
+      reason: 'CI, deploy, scanner and dependency files decide what builds and ships the app, so fleet/review needs a ' +
+        'crypto-security-reviewer PASS on the current head (knope\'s release PR and bot-only dependency PRs keep their ' +
+        'no-review rulings)',
+    } }),
     ...(fragmentRules.laneScopeDelta === undefined ? {} : { laneScopeDelta: fragmentRules.laneScopeDelta }),
-    ...(fragmentRules.route === undefined ? {} : { fragmentRoute: fragmentRules.route }),
+    ...(fragmentRules.validation === undefined ? {} : { fragmentValidation: fragmentRules.validation }),
   }
 
   const { impact, reasons: impactReasons } = classifyImpact(changedFiles, addedLines)

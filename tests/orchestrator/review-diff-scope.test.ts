@@ -56,7 +56,7 @@ const deps = (over: Partial<ReviewCiDeps> = {}): ReviewCiDeps => ({
   log: () => {},
   prDiff: vi.fn(async () => 'diff --git a/x b/x'),
   secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'the rename is consistent\nVERDICT: PASS' })),
-  reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+  reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
   resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
   stripExport: vi.fn(async () => {}),
   publishReport: vi.fn(async () => {}),
@@ -216,7 +216,7 @@ describe('fleet/review with out-of-scope findings', () => {
   // really did introduce.
   it('still FAILS on a profile FAIL beside a passing generalist', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       profileReview: vi.fn(async () => ({
         verdict: 'FAIL' as const,
         text: 'the renamed envelope drops the admin copy\nVERDICT: FAIL — admin envelope missing',

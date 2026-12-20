@@ -2392,7 +2392,7 @@ describe('rail: fleet/review reviews exactly once per tree, never twice on an id
     log: () => {},
     prDiff: vi.fn(async () => 'diff --git a/x b/x\n+hello\n'),
     secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'looks fine\nVERDICT: PASS' })),
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
     resolveProfile: async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } }),
     stripExport: async () => {},
     publishReport: async () => {},
@@ -2628,7 +2628,7 @@ describe('rail: fleet/review reviews exactly once per tree, never twice on an id
     const cache = fakeCache()
     const v = await runReviewCi(deps({
       cacheFor: () => cache,
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       secondOpinion: async () => ({ verdict: 'FAIL', text: 'VERDICT: FAIL — real finding' }),
       profileReview: async () => ({ verdict: 'UNREADABLE', text: 'engine died', failureKind: 'engine-unavailable' }),
     }))
@@ -2717,7 +2717,7 @@ describe('rail: decideReviewGate enforces the four fleet/review branches (cache-
   // the ordinary review set (the general reviewer alone), so the review-set
   // branch ahead of them never fires. `decideReviewSet`'s own fail-closed
   // behaviour is tested directly in specialist.test.ts.
-  const generalOnly = async (): Promise<ReviewSetDecision> => ({ ok: true, profiles: [], fromLabels: [], reasons: [] })
+  const generalOnly = async (): Promise<ReviewSetDecision> => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] })
   // A Tier 2 (default — not docs, not an instructions/tooling path) file, so
   // every pre-existing test below reaches the SAME cache-hit/not-requested/
   // run-engine branch it always has — the tier check must never change their
@@ -3043,7 +3043,7 @@ describe('rail: decideReviewGate enforces the four fleet/review branches (cache-
   it('a push never reaches run-engine even with a reviewer profile in the set', async () => {
     const cache = fakeCache()
     const withProfile = async (): Promise<ReviewSetDecision> => ({
-      ok: true, profiles: ['crypto-security-reviewer'], fromLabels: ['crypto-security-reviewer'], reasons: ['label'],
+      ok: true, profiles: ['crypto-security-reviewer'], fromLabels: ['crypto-security-reviewer'], askedFor: ['crypto-security-reviewer'], reasons: ['label'],
     })
     const outcome = await decideReviewGate({
       ctx: ctx(), headTree: gateTree, prClaim: gateClaim, prDiff: async () => diff, changedFiles: tier2Files,
@@ -3239,7 +3239,7 @@ describe('rail: the knope release PR concludes green without a review, and nothi
     lastVerdict: async () => earnedPass,
     ...(o.prAuthor === undefined ? {} : { prAuthor: o.prAuthor }),
     ...(o.knopeConfig === null ? {} : { knopeConfig: o.knopeConfig ?? (async () => KNOPE_TOML) }),
-    reviewSet: async () => ({ ok: true, profiles: o.profiles ?? [], fromLabels: o.fromLabels ?? [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: o.profiles ?? [], fromLabels: o.fromLabels ?? [], askedFor: o.profiles ?? [], reasons: [] }),
     log: () => {},
   })
 

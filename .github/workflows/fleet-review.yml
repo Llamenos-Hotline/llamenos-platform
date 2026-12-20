@@ -2882,7 +2882,6 @@ jobs:
                   partial-pass) token="NO-VERDICT:partial-pass" ;;
                   scope) token="NO-VERDICT:scope" ;;
                   review-set-unresolved) token="NO-VERDICT:review-set-unresolved" ;;
-                  unknown-lane) token="NO-VERDICT:unknown-lane" ;;
                   review-disabled) token="NO-VERDICT:review-disabled" ;;
                   export-unsafe) token="NO-VERDICT:export-unsafe" ;;
                   '')
@@ -2946,7 +2945,6 @@ jobs:
             NO-VERDICT:engine-unavailable) detail="the review engine could not be run" ;;
             NO-VERDICT:engine-unreadable) detail="the review engine ran and answered the health check, twice, but parseVerdict could not read a verdict from its answer; the engine is up — the log has an excerpt of what it said (#1508)" ;;
             NO-VERDICT:base-stale) detail="the PR's base is too old to run the review engine steps (the engine and its model id are fine); rebase onto main and re-request the review" ;;
-            NO-VERDICT:unknown-lane) detail="the branch names a fleet lane that does not exist" ;;
             NO-VERDICT:review-disabled) detail="FLEET_REVIEW_API_KEY is not configured on this repository" ;;
             NO-VERDICT:export-unsafe) detail="the PR head export could not be made safe for a reviewer to read" ;;
             NO-VERDICT:gate-error) detail="the review gate itself failed before deciding anything" ;;

@@ -68,8 +68,7 @@ import { LEDGER_FILE } from './paths.js'
  *
  * MISROUTED (#1764, #2979) names an item sent to a lane that cannot author it:
  * the lane owns none of the paths the issue cites (checked BEFORE a worker is
- * launched — `routeForDispatch`, route.ts), or a worker reported BLOCKED on
- * paths only another lane's own PR may write (`routeBlocked`). Its `note`
+ * launched — `routeForDispatch`, route.ts). Its `note`
  * names the lane, the paths and where the item was re-routed. It is a routing
  * fact, not evidence the item is hard: absent from `TERMINAL_FAILURES` below
  * and from `circuit.ts`'s streak, and it attaches no `needs-human` — the item
@@ -174,10 +173,9 @@ export function since(windowMs: number, now = Date.now()): RunRecord[] {
 // per-item bound must still close over it.
 //
 // BLOCKED is excluded too (#1841, #1764). A worker reports BLOCKED when it
-// cannot proceed — typically a lane-scope grant it does not hold, or a
-// decision only a person can make. That is "not yet permitted", not a
+// cannot proceed — typically a decision only a person can make. That is "not yet permitted", not a
 // failed attempt: counting it parked an item for good after three
-// scope-gated passes, so the grant, once made, found the item already
+// blocked passes, so the decision, once made, found the item already
 // exhausted. What stops the item being re-claimed meanwhile is the
 // `needs-human` label tick.ts attaches to a BLOCKED outcome, not this budget.
 //

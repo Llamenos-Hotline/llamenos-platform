@@ -592,13 +592,14 @@ export async function releasePrSkip(
 /**
  * The gate's other two no-review-needed greens: a bot-authored PR (every
  * commit a bot's, signed, the judged head present) and a Tier 0/1 diff (no
- * reviewable content). Both are disabled by any profile in the set, exactly
- * as in `decideReviewGate`. `undefined` when neither holds.
+ * reviewable content), disabled by profiles exactly as in `decideReviewGate`:
+ * the first by a reviewer a label or the content asked for, the second by any
+ * profile at all. `undefined` when neither holds.
  */
 export async function botOrLowTierSkip(
   pr: QueueFeedPr, files: readonly string[], set: DecidedReviewSet, deps: Pick<NoReviewNeededDeps, 'readPrCommits' | 'log'>,
 ): Promise<{ covered: true; via: string } | undefined> {
-  if (set.profiles.length !== 0) return undefined
+  if (set.askedFor.length !== 0) return undefined
   const author = (pr.author ?? '').trim().toLowerCase()
   if (author.length > 0 && REVIEW_SKIP_AUTHORS.some((a) => a.toLowerCase() === author)) {
     const commits = await deps.readPrCommits(pr.number)
@@ -607,7 +608,7 @@ export async function botOrLowTierSkip(
     deps.log(`queue-feed: pr ${pr.number} is bot-authored but not bot-only: ${allBot.reason}`)
   }
   const tier = tierFor([...files])
-  if (tier.tier < 2) {
+  if (tier.tier < 2 && set.profiles.length === 0) {
     return { covered: true, via: `low-tier (tier ${tier.tier}: ${tier.reasons[0] ?? 'no reviewable content'})` }
   }
   return undefined
@@ -619,7 +620,7 @@ export async function botOrLowTierSkip(
  * tree and claim by this exact review set); only when no verdict artifact
  * exists at all are the gate's three no-review-needed greens re-derived
  * from first principles. Mirrors `decideReviewGate`'s order and its rules:
- * a profile in the review set disables the bot/tier greens, and a recorded
+ * the review set disables the bot/tier greens as in the gate, and a recorded
  * FAIL forbids every green.
  */
 export async function reviewCoverageFor(
@@ -664,8 +665,7 @@ export async function reviewCoverageFor(
     deps.log(`queue-feed: pr ${pr.number}: head tree unreadable — artifact coverage cannot be checked, falling through to the no-review-needed rules`)
   }
 
-  // No artifact — the gate's no-review-needed greens, re-derived. Both are
-  // disabled by any profile in the set, exactly as in `decideReviewGate`.
+  // No artifact — the gate's no-review-needed greens, re-derived.
   const skip = await botOrLowTierSkip(pr, files, set, deps)
   if (skip !== undefined) return skip
 
