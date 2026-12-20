@@ -134,11 +134,12 @@ resolvePermissions(role_ids[], all_role_definitions[]):
 | `shifts:read-availability` | View everyone's availability blocks and the reasons given for them |
 
 **Upgrading an existing hub.** A hub's authority chain records each role's permissions as the
-concrete ids that existed when the bundle was signed. When the catalog gains a permission that a
-role's wildcard covers (`shifts:*` here), the server stops resolving that role from the older,
-narrower bundle for any member whose roles it re-derives. No client re-signs an existing bundle yet, so
-for a hub founded before the upgrade the remedy today is to create the hub again. Accepted while the
-project is pre-production.
+concrete ids covered by its signed catalogue version. Existing bundles remain valid and bounded to
+that version. Adopting a newer catalogue follows the signed catalogue policy and then re-signs the
+affected bundles; new permissions reach a role only after its bundle is re-signed. Eligible
+pure-growth shipped work may run unattended, while custom bundles and authority or reader-purpose
+changes require admin review. An interrupted upgrade resumes on a later client run. Old `escrow_set`
+links remain valid; the added `shifts:read-availability` requirement applies to new v2 links.
 
 #### Bans
 
