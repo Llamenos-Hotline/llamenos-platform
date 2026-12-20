@@ -4901,6 +4901,19 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       .not.toMatch(/select\(\.name == "fleet\/review"\)/)
   })
 
+  it('the Dependabot approval is bound to the head the predicate checked (#3868 F7)', () => {
+    // `gh pr review --approve` carries no commit_id, so a push between the
+    // `--check` and the approve got an UNCHECKED approval. The approval is
+    // posted through the API with commit_id = the checked head, and the check
+    // refuses when the live head is not that head.
+    const yaml = autoApproveYaml()
+    const code = yaml.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n')
+    expect(code, 'must not approve without a commit_id').not.toMatch(/gh pr review/)
+    expect(code).toMatch(/pulls\/\$PR\/reviews/)
+    expect(code).toMatch(/commit_id="\$HEAD_SHA"/)
+    expect(code, 'the check must be told which head it is judging').toMatch(/fleet-approve\.ts --check --head "\$head" "\$pr"/)
+  })
+
   it('the Dependabot approver checks out the trusted base branch, never the PR head', () => {
     const yaml = autoApproveYaml()
     expect(yaml, 'must check out the default branch for the predicate code')

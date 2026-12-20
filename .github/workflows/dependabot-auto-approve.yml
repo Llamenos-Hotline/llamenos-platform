@@ -112,9 +112,15 @@ jobs:
           fi
           # The ONE shared predicate, evaluated from the trusted base code.
           # Exit 0 iff a PASS covers this head and no blocking finding stands.
-          if bun scripts/fleet-approve.ts --check "$pr"; then
+          # The head the predicate is told to judge — and the one the approval
+          # below is bound to. `--head` makes the check refuse if the PR's
+          # live head is anything else, so a push in between cannot turn the
+          # approval into one nobody checked (#3868 F7).
+          head="$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq '.headRefOid')"
+          if bun scripts/fleet-approve.ts --check --head "$head" "$pr"; then
             echo "approve=true" >> "$GITHUB_OUTPUT"
             echo "pr=$pr" >> "$GITHUB_OUTPUT"
+            echo "head=$head" >> "$GITHUB_OUTPUT"
           else
             echo "approve=false" >> "$GITHUB_OUTPUT"
             echo "the review gate does not approve PR #$pr — not approving"
@@ -128,12 +134,18 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ steps.gate.outputs.pr }}
+          HEAD_SHA: ${{ steps.gate.outputs.head }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
             echo "::error::RELEASE_BOT_TOKEN is not set — cannot approve unattributed changes"
             exit 1
           fi
-          gh pr review "$PR" -R "$REPO" --approve \
-            --body "Auto-approve: the fleet review gate predicate holds on this head (a PASS covering its review set, no outstanding blocking findings), and Dependabot commits are unattributed by GitHub's heuristic, which no human approval can clear (#1431, #3868)."
-          echo "approved PR #$PR"
+          # Through the API, never `gh pr review --approve`: that carries no
+          # commit_id, so a push after the check would receive an approval of a
+          # head the predicate never judged. commit_id pins it to the checked head.
+          gh api -X POST "repos/$REPO/pulls/$PR/reviews" \
+            -f event=APPROVE -f commit_id="$HEAD_SHA" \
+            -f body="Auto-approve: the fleet review gate predicate holds on this head (a PASS covering its review set, no outstanding blocking findings), and Dependabot commits are unattributed by GitHub's heuristic, which no human approval can clear (#1431, #3868)." \
+            --silent
+          echo "approved PR #$PR at $HEAD_SHA"

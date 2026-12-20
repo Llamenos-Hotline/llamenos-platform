@@ -5,6 +5,7 @@
  *
  *   bun run scripts/fleet-approve.ts <pr>            # approve / request-changes / refuse
  *   bun run scripts/fleet-approve.ts --check <pr>    # evaluate only; exit 0 iff the predicate approves
+ *   bun run scripts/fleet-approve.ts --check --head <sha> <pr>   # …and refuse unless <sha> is the live head
  *
  * The gate is the code-owner approval the ruleset requires on the last push
  * (`require_code_owner_review` + `require_last_push_approval`, owner
@@ -36,10 +37,12 @@ import { describeGhFailure } from '../orchestrator/src/gh.js'
 
 const args = process.argv.slice(2)
 const check = args.includes('--check')
-const prArg = args.find((a) => /^\d+$/.test(a))
+const headIdx = args.indexOf('--head')
+const expectedHead = headIdx === -1 ? undefined : args[headIdx + 1]
+const prArg = args.find((a, i) => /^\d+$/.test(a) && i !== headIdx + 1)
 const prNumber = Number(prArg)
 if (prArg === undefined || !Number.isInteger(prNumber) || prNumber < 1) {
-  console.error('usage: bun run scripts/fleet-approve.ts [--check] <pr>')
+  console.error('usage: bun run scripts/fleet-approve.ts [--check [--head <sha>]] <pr>')
   process.exit(2)
 }
 
@@ -52,6 +55,13 @@ try {
   if (pr === undefined) {
     console.error(`#${prNumber}: could not read the PR`)
     process.exit(2)
+  }
+  // The caller is about to act on a specific head (Dependabot auto-approve
+  // binds its approval's commit_id to it): evaluating a different one would
+  // approve a head nobody checked.
+  if (expectedHead !== undefined && pr.headRefOid !== expectedHead) {
+    console.error(`#${prNumber}: the live head is ${pr.headRefOid}, not the expected ${expectedHead} — refusing`)
+    process.exit(1)
   }
   const files = await deps.readPrFiles(pr.number)
   if (files === undefined) {
