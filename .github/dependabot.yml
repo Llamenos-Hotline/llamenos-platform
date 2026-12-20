@@ -1,6 +1,22 @@
 version: 2
 # github-actions and docker updates merge unattended, so the `cooldown` delay before a new release is proposed is the control (#3616).
 updates:
+  # One group keeps the Gradle wrapper, AGP, Kotlin, KSP and their libraries on a
+  # compatible graph instead of proposing individually unbuildable upgrades.
+  - package-ecosystem: "gradle"
+    directory: "/apps/android"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "fix"
+    labels:
+      - "dependencies"
+      - "platform:android"
+    groups:
+      android-gradle:
+        patterns: ["*"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

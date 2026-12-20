@@ -589,12 +589,12 @@ describe('no noise — diffs that change no trust decision leave the snapshot al
     const GRADLE = 'apps/android/app/build.gradle.kts'
     /** Add `body` inside the `getByName("<set>") {` block that already exists in the real build script. */
     const inSet = (set: string, body: string) => swap(`getByName("${set}") {`, `getByName("${set}") {\n            ${body}`)
-    const SEED = 'kotlin.srcDir("src/androidTest/java/org/llamenos/hotline/helpers/seed")'
+    const SEED = 'kotlin.directories.add("src/androidTest/java/org/llamenos/hotline/helpers/seed")'
 
     test('#3097: the unit-test source set also compiles a directory under androidTest', () => {
       expectUnchanged(edited({ [GRADLE]: inSet('test', SEED) }))
     })
-    test('a srcDir added to a test-only source set declared by a bare name, in the nested form, and on one line', () => {
+    test('a directory added to a test-only source set declared by a bare name, in the nested form, and on one line', () => {
       expectUnchanged(
         edited({
           [GRADLE]: swap('sourceSets {', `sourceSets {\n        androidTest { ${SEED} }\n        val testFixtures by getting { java.srcDir("src/fixtures/java") }\n        named("debug") { resources.srcDirs("src/debug/more") }`),
@@ -603,11 +603,11 @@ describe('no noise — diffs that change no trust decision leave the snapshot al
     })
     test('a selector chain on a single line that names a test-only source set', () => {
       expectUnchanged(
-        edited({ [GRADLE]: swap('sourceSets {', 'sourceSets {\n        sourceSets.getByName("androidTest").java.srcDir("src/androidTest/more")') }),
+        edited({ [GRADLE]: swap('sourceSets {', 'sourceSets {\n        sourceSets.getByName("androidTest").java.directories.add("src/androidTest/more")') }),
       )
     })
-    test('a srcDir whose path mentions a test directory, in a test-only block that a later main block follows', () => {
-      expectUnchanged(edited({ [GRADLE]: inSet('test', 'kotlin {\n                srcDir("src/androidTest/java")\n            }') }))
+    test('a directory whose path mentions a test directory, in a test-only block that a later main block follows', () => {
+      expectUnchanged(edited({ [GRADLE]: inSet('test', 'kotlin {\n                directories.add("src/androidTest/java")\n            }') }))
     })
   })
 

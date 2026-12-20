@@ -63,10 +63,8 @@ android {
         // CI shard filtering (cucumberFeatures), backend URL (testHubUrl), and reset
         // secret (testSecret) reach CucumberHiltRunner.onCreate().
         val prefix = "android.testInstrumentationRunnerArguments."
-        project.properties.forEach { (key, value) ->
-            if (key.startsWith(prefix) && value is String) {
-                testInstrumentationRunnerArguments[key.removePrefix(prefix)] = value
-            }
+        providers.gradlePropertiesPrefixedBy(prefix).get().forEach { (key, value) ->
+            testInstrumentationRunnerArguments[key.removePrefix(prefix)] = value
         }
     }
 
@@ -131,7 +129,7 @@ android {
     sourceSets {
         getByName("main") {
             // Include generated protocol types from codegen
-            kotlin.srcDir("${rootProject.projectDir}/../../packages/protocol/generated/kotlin")
+            kotlin.directories.add("${rootProject.projectDir}/../../packages/protocol/generated/kotlin")
         }
         // JNI .so files are in build-type source sets:
         //   src/debug/jniLibs/   — test-kdf params (x86_64 emulator)
@@ -141,12 +139,12 @@ android {
         getByName("test") {
             // The pure-Kotlin seed response model that the androidTest TestApiClient decodes
             // (#3088): compiled here too so SeedResultTest can decode the server's wire JSON.
-            kotlin.srcDir("src/androidTest/java/org/llamenos/hotline/helpers/seed")
+            kotlin.directories.add("src/androidTest/java/org/llamenos/hotline/helpers/seed")
             // See copyProductionNetworkSecurityConfig below: the debug build variant
             // (which `testDebugUnitTest` runs against) overrides network_security_config.xml
             // with a pin-less debug/LAN config, so CertificatePinDerivationTest reads the real
             // production file from this generated copy instead of the merged resources.
-            resources.srcDir("${layout.buildDirectory.get().asFile}/generated/testFixtures")
+            resources.directories.add("${layout.buildDirectory.get().asFile}/generated/testFixtures")
         }
     }
 
@@ -184,7 +182,7 @@ kotlin {
 }
 
 // Copy shared test vectors from packages/crypto for E2E crypto interop tests
-val copyTestVectors by tasks.registering(Copy::class) {
+val copyTestVectors = tasks.register<Copy>("copyTestVectors") {
     from("${rootProject.projectDir}/../../packages/crypto/tests/fixtures/test-vectors.json")
     into("src/androidTest/assets")
 }
@@ -213,7 +211,7 @@ abstract class CopyCryptoVectors : DefaultTask() {
     }
 }
 
-val copyCryptoVectors by tasks.registering(CopyCryptoVectors::class) {
+val copyCryptoVectors = tasks.register<CopyCryptoVectors>("copyCryptoVectors") {
     val fixtures = "${rootProject.projectDir}/../../packages/crypto/tests/fixtures"
     vectors.from(
         file("$fixtures/stored-record-vectors.json"),
@@ -258,7 +256,7 @@ androidComponents {
 // they pass for real: a feature-level @android tag also lands on their @backend scenarios, which
 // have no Android steps, and most of the rest end in assertions that accept the dashboard.
 // The per-file findings are on #2389.
-val copyFeatureFiles by tasks.registering(Copy::class) {
+val copyFeatureFiles = tasks.register<Copy>("copyFeatureFiles") {
     from("${rootProject.projectDir}/../../packages/test-specs/features/platform/mobile") { into("platform/mobile") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/admin/blast-campaign.feature") { into("admin") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/admin/custom-fields.feature") { into("admin") }
@@ -299,7 +297,7 @@ abstract class RefuseMainJniLibs : DefaultTask() {
     }
 }
 
-val refuseMainJniLibs by tasks.registering(RefuseMainJniLibs::class) {
+val refuseMainJniLibs = tasks.register<RefuseMainJniLibs>("refuseMainJniLibs") {
     group = "verification"
     description = "Fails if src/main/jniLibs holds a native library (it would be packaged into every variant)."
     staleLibs.from(fileTree("src/main/jniLibs") { include("**/*.so") })
@@ -317,7 +315,7 @@ tasks.named("preBuild") {
 // pin-less config for local/LAN development, so `testDebugUnitTest`'s merged Android resources
 // never contain the production <pin-set> — this task sidesteps that by reading the file
 // directly off disk, independent of which variant's resources would otherwise be merged.
-val copyProductionNetworkSecurityConfig by tasks.registering(Copy::class) {
+val copyProductionNetworkSecurityConfig = tasks.register<Copy>("copyProductionNetworkSecurityConfig") {
     from("src/main/res/xml/network_security_config.xml")
     into(layout.buildDirectory.dir("generated/testFixtures/fixtures"))
 }
@@ -380,7 +378,7 @@ val robolectricSdkJars: Map<Int, String> = robolectricAndroidAll.mapValues { (_,
 
 val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdks")
 
-val prepareRobolectricSdks by tasks.registering(Sync::class) {
+val prepareRobolectricSdks = tasks.register<Sync>("prepareRobolectricSdks") {
     group = "verification"
     description = "Resolves the Robolectric framework jars the unit tests need into one directory (#3101)."
     robolectricAndroidAll.values.forEach { from(it) }
@@ -603,6 +601,9 @@ dependencies {
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    // Hilt 2.61's processor reads at most Kotlin 2.4 metadata; 2.5.0 keeps it on
+    // the same metadata reader as the compiler (google/dagger#5415).
+    ksp(libs.kotlin.metadata.jvm)
     implementation(libs.hilt.navigation)
 
     implementation(libs.okhttp)
@@ -648,6 +649,8 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.turbine)
     testImplementation(libs.mockk)
+    // Objenesis 3.3's JAR index breaks Robolectric on AGP's transformed test classpath.
+    testImplementation(libs.objenesis)
     testImplementation(kotlin("test"))
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
