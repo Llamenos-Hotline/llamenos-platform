@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const SCRIPT = join(import.meta.dir, 'queue-early-exit.py')
+const ROUTE_SCRIPT = join(import.meta.dir, 'queue-early-exit.ts')
 
 interface FakeStep {
   name: string
@@ -111,10 +112,20 @@ async function check(
   return run(['check', ...watch.flatMap((w) => ['--watch', w])], env)
 }
 
-async function run(args: string[], env: Record<string, string> = {}): Promise<Result> {
+async function route(
+  watch: string[],
+  jobs: FakeJob[],
+  env: Record<string, string> = {},
+): Promise<Result> {
+  attempts[env.GITHUB_RUN_ATTEMPT ?? '1'] = jobs
+  return run(['route', ...watch.flatMap((w) => ['--watch', w])], env, ROUTE_SCRIPT)
+}
+
+async function run(args: string[], env: Record<string, string> = {}, script = SCRIPT): Promise<Result> {
   const outputFile = join(dir, `out-${Math.random().toString(36).slice(2)}`)
   writeFileSync(outputFile, '')
-  const proc = Bun.spawn(['python3', SCRIPT, ...args], {
+  const command = script === ROUTE_SCRIPT ? ['bun', script] : ['python3', script]
+  const proc = Bun.spawn([...command, ...args], {
     env: {
       PATH: process.env.PATH ?? '',
       GITHUB_EVENT_NAME: 'merge_group',
@@ -325,6 +336,65 @@ describe('the first real failure is the cause', () => {
       steps: [{ name: MARKER, conclusion: 'failure' }],
     }
     expect((await check(['any'], [stopped])).code).toBe(0)
+  })
+})
+
+describe('the routing adapter selects hosted Linux only for a real merge-queue failure', () => {
+  test('a real ios-build-test failure produces the hosted-routing verdict without failing the pre-job', async () => {
+    const r = await route(['^ios-build-test$'], [realFailure('ios-build-test')])
+    expect(r.code).toBe(0)
+    expect(r.outputs.early_exit).toBe('true')
+    expect(r.outputs.cause).toBe('ios-build-test')
+    expect(r.out).toContain('not run: ios-build-test failed')
+  })
+
+  test('normal, infrastructure and no-verdict outcomes produce no hosted-routing verdict', async () => {
+    const jobs: FakeJob[] = [
+      passed('ios-build-test'),
+      { ...realFailure('ios-build-test'), runner_name: null, steps: [] },
+      { ...realFailure('ios-build-test'), conclusion: 'cancelled' },
+      { ...realFailure('ios-build-test'), conclusion: 'timed_out' },
+      { ...realFailure('ios-build-test'), steps: [{ name: 'Checkout', conclusion: 'failure' }] },
+    ]
+    for (const job of jobs) {
+      const r = await route(['^ios-build-test$'], [job])
+      expect(r.code).toBe(0)
+      expect(r.outputs.early_exit).toBeUndefined()
+      expect(r.outputs.cause).toBeUndefined()
+    }
+  })
+
+  test('an unreadable job list keeps the Mac route', async () => {
+    failWith = 500
+    const r = await route(['^ios-build-test$'], [realFailure('ios-build-test')])
+    expect(r.code).toBe(0)
+    expect(r.outputs.early_exit).toBeUndefined()
+  })
+
+  test('a retry disregards the prior attempt verdict and reads only the current attempt', async () => {
+    attempts['1'] = [realFailure('ios-build-test')]
+    attempts['2'] = [running('ios-build-test')]
+    const r = await run(['route', '--watch', '^ios-build-test$'], { GITHUB_RUN_ATTEMPT: '2' }, ROUTE_SCRIPT)
+    expect(r.code).toBe(0)
+    expect(r.outputs.early_exit).toBeUndefined()
+    expect(r.outputs.cause).toBeUndefined()
+    expect(requests.length).toBeGreaterThan(0)
+    expect(requests.every((p) => p.includes('/attempts/2/'))).toBe(true)
+  })
+
+  for (const event of ['workflow_dispatch', 'pull_request', 'push', 'schedule', '']) {
+    test(`${event || '(no event)'} keeps the Mac route and makes no API call`, async () => {
+      const r = await route(['^ios-build-test$'], [realFailure('ios-build-test')], { GITHUB_EVENT_NAME: event })
+      expect(r.code).toBe(0)
+      expect(r.outputs.early_exit).toBeUndefined()
+      expect(requests).toEqual([])
+    })
+  }
+
+  test('a checker usage error still fails the routing pre-job', async () => {
+    const r = await run(['route'], {}, ROUTE_SCRIPT)
+    expect(r.code).toBe(2)
+    expect(r.outputs.early_exit).toBeUndefined()
   })
 })
 
