@@ -5776,6 +5776,12 @@ ${cause}
       expect(warm).toContain('actions/cache/usage')
     })
 
+    it('#3843: the pre-resolve selects AGP 9 Unified Test Platform configurations, not the retired internal prefix', () => {
+      const init = readFileSync(join(process.cwd(), 'scripts', 'ci', 'gradle-resolve-connected-test.init.gradle.kts'), 'utf8')
+      expect(init).toContain('it.name.startsWith("unified-test-platform") && it.isCanBeResolved')
+      expect(init).not.toContain('it.name.startsWith("_internal-unified-test-platform")')
+    })
+
     it('#2969: the pre-emulator resolve (and the retry\'s) also resolves the Unified Test Platform classpaths, and the init script exists', () => {
       const ci = readFileSync(join(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8')
       const job = ci.slice(ci.indexOf('\n  android-e2e:'), ci.indexOf('\n  e2e:', ci.indexOf('\n  android-e2e:')))

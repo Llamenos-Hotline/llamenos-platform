@@ -833,6 +833,13 @@ describe('fail closed: the type must fit what changed', () => {
     const changes: Record<string, readonly string[]> = {
       'github-actions': ['.github/workflows/ci.yml'],
       docker: ['deploy/docker/Dockerfile', 'sip-bridge/Dockerfile'],
+      gradle: [
+        'apps/android/gradle/libs.versions.toml',
+        'apps/android/gradle/wrapper/gradle-wrapper.properties',
+        'apps/android/gradle/wrapper/gradle-wrapper.jar',
+        'apps/android/gradlew',
+        'apps/android/gradlew.bat',
+      ],
     }
     expect(config.updates.map((u) => u['package-ecosystem']).sort()).toEqual(Object.keys(changes).sort())
     for (const u of config.updates) {
@@ -846,6 +853,15 @@ describe('fail closed: the type must fit what changed', () => {
     expect(refused('chore: prepare release 0.22.1 (#3539)', files, 'merged')).toEqual([])
     expect(refused('chore: prepare release 0.22.1', [...files, 'apps/worker/x.ts'])).toEqual(['drops-shipped-change'])
     expect(refused('chore: bump versions', ['deploy/helm/llamenos/Chart.yaml'])).toEqual(['drops-shipped-change'])
+  })
+
+  test('an Android version-catalog dependency fix ships alongside its tests', () => {
+    const paths = [
+      'apps/android/gradle/libs.versions.toml',
+      'apps/android/app/src/test/java/org/llamenos/hotline/ToolchainContractTest.kt',
+    ]
+    expect(shipsSomething(paths)).toBe(true)
+    expect(refused('fix(android): patch a shipped library', paths)).toEqual([])
   })
 
   test('manifests and documents riding along with tooling do not make it ship; a lockfile or product file does', () => {
