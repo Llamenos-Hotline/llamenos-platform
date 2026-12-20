@@ -23,7 +23,7 @@ on:
       - 'scripts/lib/migration-graph.ts'
       - 'scripts/check-migration-safety.ts'
       - 'drizzle/migrations/**'
-      - 'bun.lock'
+      - 'bun.lockb'
       - '.github/workflows/image-smoke.yml'
   workflow_dispatch:
 

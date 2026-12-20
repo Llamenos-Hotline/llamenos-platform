@@ -24,9 +24,10 @@
  *     is exempt; comment lines are prose, not pins);
  *   * Dockerfile.ci-base's `ARG BUN_VERSION` (the bun.sh installer pin), the
  *     telephony wire scripts' BUN_IMAGE and scripts/update-image-digests.sh's
- *     oven/bun tags must agree too;
- *   * the root lockfile is the text bun.lock — no binary bun.lockb may come
- *     back (newer Bun defaults to text; a stray lockb is the drift vector).
+ *     oven/bun tags must agree too.
+ *
+ * The text-lockfile migration (bun.lockb → bun.lock) and its lockfile-shape
+ * rail ship separately in #3883; this guard judges version pins only.
  *
  * A version bump is ONE PR moving every pin together; this test fails on any
  * pin left behind. Dependabot is told to ignore oven/bun (.github/dependabot.yml)
@@ -223,10 +224,5 @@ describe('one Bun version everywhere (#3865)', () => {
     const m = /^ARG\s+BUN_VERSION=(\S+)/m.exec(read('deploy/docker/Dockerfile.ci-base'))
     expect(m, 'Dockerfile.ci-base must carry ARG BUN_VERSION').not.toBeNull()
     expect((m as RegExpExecArray)[1]).toBe(expected)
-  })
-
-  it('the root lockfile is the text bun.lock, with no binary bun.lockb beside it', () => {
-    expect(existsSync(join(ROOT, 'bun.lock')), 'root bun.lock must exist').toBe(true)
-    expect(existsSync(join(ROOT, 'bun.lockb')), 'bun.lockb is retired (#3865) — the text bun.lock is the only root lockfile').toBe(false)
   })
 })

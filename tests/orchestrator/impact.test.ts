@@ -383,7 +383,7 @@ describe('tierFor', () => {
     'tests/orchestrator/impact.test.ts',
     '.github/workflows/ci.yml',
     'package.json',
-    'bun.lock',
+    'bun.lockb',
     'knope.toml',
     'sip-bridge/src/ari-adapter.ts',
     'signal-notifier/src/contact-resolver.ts',

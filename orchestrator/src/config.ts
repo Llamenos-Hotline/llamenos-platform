@@ -666,7 +666,7 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   // on any PR touching these either way — this keeps the automated gate from
   // being the weaker of the two. Caught by the fleet review on #1172.
   'package.json',
-  'bun.lock',
+  'bun.lockb',
 ]
 
 /**

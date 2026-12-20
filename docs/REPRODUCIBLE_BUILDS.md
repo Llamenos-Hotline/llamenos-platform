@@ -31,7 +31,7 @@ The build process eliminates all sources of non-determinism:
 |--------------------------|------------|
 | Timestamps in output files | `SOURCE_DATE_EPOCH` set to git commit timestamp |
 | Random filenames | Vite content-hashed filenames (hash of file content, not random) |
-| Dependency versions | `bun.lock` lockfile with frozen installs (`--frozen-lockfile`) |
+| Dependency versions | `bun.lockb` lockfile with frozen installs (`--frozen-lockfile`) |
 | Build tool versions | Pinned in `Dockerfile.build` (specific Bun version) |
 | OS-level differences | Docker-based build environment (deterministic base image) |
 
@@ -160,7 +160,7 @@ The release workflow automatically:
 
 - **Source**: Which Git commit was built
 - **Builder**: Which GitHub Actions workflow ran the build
-- **Materials**: Which dependencies were used (from `bun.lock`)
+- **Materials**: Which dependencies were used (from `bun.lockb`)
 - **Reproducibility**: Whether the build is deterministic
 
 The attestation is signed by GitHub's Sigstore integration and can be verified using `slsa-verifier`.

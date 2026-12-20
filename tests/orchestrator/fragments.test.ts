@@ -596,7 +596,7 @@ describe('loadLaneScopes against the real fragments', () => {
         'packages/i18n/locales/',
         'packages/i18n/deferred.json',
         'package.json',
-        'bun.lock',
+        'bun.lockb',
       ],
       notOwned: [
         'tests/steps/backend/',
@@ -636,7 +636,7 @@ describe('loadLaneScopes against the real fragments', () => {
         'drizzle/',
         'drizzle.config.ts',
         'package.json',
-        'bun.lock',
+        'bun.lockb',
       ],
       notOwned: [
         'tests/',

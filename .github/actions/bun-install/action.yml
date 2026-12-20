@@ -18,7 +18,7 @@ description: >-
 #     an integrity check, and the cache must not be writable by what it feeds.
 #   * So the trust root is a COLD install, not the cache: only bun-cache-warm.yml
 #     writes it, only on the default branch, after an install into an EMPTY cache
-#     directory (every byte downloaded and verified against bun.lock by bun itself),
+#     directory (every byte downloaded and verified against bun.lockb by bun itself),
 #     and under a key that contains the lockfile's hash. Every other job here only
 #     RESTORES (`actions/cache/restore`: no post-job save, so no job that runs PR code
 #     can write it). A merge group or a PR can read the default branch's entries; the
@@ -85,7 +85,7 @@ runs:
       if: inputs.cache == 'restore'
       shell: bash
       run: |
-        echo "key=bun-install-v1-${RUNNER_OS}-${RUNNER_ARCH}-bun$(bun --version)-$(sha256sum bun.lock | cut -c1-32)" >> "$GITHUB_OUTPUT"
+        echo "key=bun-install-v1-${RUNNER_OS}-${RUNNER_ARCH}-bun$(bun --version)-$(sha256sum bun.lockb | cut -c1-32)" >> "$GITHUB_OUTPUT"
 
     - name: Restore dependency cache (read-only)
       id: cache

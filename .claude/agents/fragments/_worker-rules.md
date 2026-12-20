@@ -107,7 +107,7 @@ before anything else.
     `/.codeqlignore`, `/deny.toml`, `/.mise.toml`, `/.mcp.json`, `/CODEOWNERS`,
     `.github/CODEOWNERS`, `docs/CODEOWNERS`, `.claude/`, `scripts/ci/mac-runner-disk-guard.sh`,
     `scripts/mac-run.sh`, `tests/runner-boundary.spec.ts`, `deploy/`, `Dockerfile*`,
-    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lock`.
+    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`.
 - **Everything else is writable, and it is yours to take** — including public certificates and
   annotated chains used as test input. A file outside your lane that is in none of the three
   classes is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports

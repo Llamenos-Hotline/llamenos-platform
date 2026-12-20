@@ -8,7 +8,7 @@
 #
 # WHAT IT DOES. Restores the entry for the current lockfile. On a miss it installs into
 # an EMPTY cache directory — so every package is downloaded and checked against
-# bun.lock by bun itself, which a warm cache never does (measured: bun does not
+# bun.lockb by bun itself, which a warm cache never does (measured: bun does not
 # re-verify a cached package, so a wrong hash installs from cache without complaint) —
 # and saves the result. Every other job only restores (.github/actions/bun-install), so
 # this is the one place the cache is produced and the one place its content is verified.
@@ -32,7 +32,7 @@ on:
     # Only what can change the locked tree, or how the entry is built and keyed. A skipped
     # push produces no run at all.
     paths:
-      - "bun.lock"
+      - "bun.lockb"
       - "package.json"
       - ".github/actions/bun-install/**"
       - ".github/workflows/bun-cache-warm.yml"

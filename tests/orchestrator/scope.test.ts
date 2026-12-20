@@ -99,7 +99,7 @@ describe('checkScope', () => {
         'drizzle/',
         'drizzle.config.ts',
         'package.json',
-        'bun.lock',
+        'bun.lockb',
       ])
       expect(backend.notOwned).toEqual([
         'tests/',
@@ -139,7 +139,7 @@ describe('checkScope', () => {
         'packages/i18n/locales/',
         'packages/i18n/deferred.json',
         'package.json',
-        'bun.lock',
+        'bun.lockb',
       ])
       expect(desktop.notOwned).toEqual([
         'tests/steps/backend/',
@@ -1127,7 +1127,7 @@ describe('checkScopeRouting — stray-scope is routing, never-write is the gate 
   const infra: LaneScope = { owned: ['deploy/', '.github/workflows/', 'scripts/'], notOwned: [] }
   const emptyLane: LaneScope = { owned: [], notOwned: [] }
   const never = ['deploy/secrets/']
-  const excluded = ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lock']
+  const excluded = ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lockb']
 
   it('a file outside the own lane is reported as outside, and is not refused', () => {
     const r = checkScopeRouting(['apps/worker/a.ts', 'src/client/b.ts', 'apps/ios/X.swift'], backend, never, excluded)
@@ -1203,12 +1203,12 @@ describe('checkScopeRouting — stray-scope is routing, never-write is the gate 
     })
 
     it('refuses the dependency manifest and lockfile to a lane that does not own them', () => {
-      expect(checkScopeRouting(['package.json', 'bun.lock'], backend, never, excluded).supplyChain)
-        .toEqual(['package.json', 'bun.lock'])
+      expect(checkScopeRouting(['package.json', 'bun.lockb'], backend, never, excluded).supplyChain)
+        .toEqual(['package.json', 'bun.lockb'])
     })
 
     it('never refuses the owning lane its own supply-chain paths', () => {
-      const deps: LaneScope = { owned: ['package.json', 'bun.lock'], notOwned: [] }
+      const deps: LaneScope = { owned: ['package.json', 'bun.lockb'], notOwned: [] }
       expect(checkScopeRouting(['package.json'], deps, never, excluded)).toEqual({ forbidden: [], supplyChain: [], outside: [] })
       expect(checkScopeRouting(['.github/workflows/ci.yml', 'deploy/x.yml'], infra, never, excluded).supplyChain).toEqual([])
     })

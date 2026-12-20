@@ -100,7 +100,7 @@ export function buildBrief(item: WorkItem, lane: Lane, branch: string): Brief {
         `\`fleet/verify\` does not fail a PR for touching another lane's files; it names the lanes ` +
         `involved so they review, and there is no label to apply, so do not label the PR. It DOES still ` +
         `refuse a diff that writes CI/deploy/supply-chain paths (\`.github/workflows/\`, \`deploy/\`, ` +
-        `\`Dockerfile*\`, \`Caddyfile*\`, \`knope.toml\`, \`package.json\`, \`bun.lock\`) that your lane does ` +
+        `\`Dockerfile*\`, \`Caddyfile*\`, \`knope.toml\`, \`package.json\`, \`bun.lockb\`) that your lane does ` +
         `not own, and a diff holding a secret, at \`NO-VERDICT:scope\`.\n\n` +
         `If the fix genuinely requires one of THOSE (a path only another lane's own PR may write), ` +
         `do NOT touch it. You then have TWO options, and choosing between them is your ` +
