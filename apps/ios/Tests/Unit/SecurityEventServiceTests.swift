@@ -192,6 +192,25 @@ final class SecurityEventServiceTests: XCTestCase {
         restarted.clear()
     }
 
+    func testQueueFileWrittenByThePreviousBuildStillLoadsAndIsDue() async throws {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let file = support.appendingPathComponent("llamenos/security-events-queue.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let old = #"[{"id":"A","eventType":"cert_pin_mismatch","occurredAt":"2026-12-19T23:17:58Z","appVersion":"1 (1)","osVersion":"iOS 26","pinIdentifiers":["p"],"attempts":3,"lastError":"HTTP 500","nextAttemptAt":"2026-12-19T23:18:00Z"}]"#
+        try Data(old.utf8).write(to: file)
+
+        let restarted = SecurityEventService(uploadSession: makeMockSession())
+        XCTAssertEqual(restarted.pendingCount, 1)
+        XCTAssertNil(restarted.getQueue().first?.retryNotBefore)
+        XCTAssertEqual(restarted.getQueue().first?.attempts, 3)
+
+        restarted.configure(baseURL: testBaseURL)
+        MockURLProtocol.requestHandler = { _ in (200, Data("{}".utf8)) }
+        let uploaded = await restarted.flush()
+        XCTAssertEqual(uploaded, 1)
+        XCTAssertEqual(restarted.pendingCount, 0)
+    }
+
     // MARK: - Upload failure retry with backoff
 
     func testUploadFailureRetriesWithBackoffAndDoesNotDropTheEvent() async {
