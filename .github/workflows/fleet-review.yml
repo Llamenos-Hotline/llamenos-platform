@@ -677,11 +677,6 @@ jobs:
       # "does this verdict cover the PR's head?" is one comparison against
       # the head's `.commit.tree.sha`, not an inference from commit ancestry.
       head_tree: ${{ steps.head_export.outputs.head_tree }}
-      # Written by the smoke step's fail() (#1767): WHICH engine class turned
-      # the run red, so `fleet-review/publish` can say on the PR itself that
-      # an engine outage is the fleet's own problem, not a rejection of the
-      # diff. Empty on every successful path.
-      engine_failure: ${{ steps.smoke.outputs.engine_failure || steps.base_riv.outputs.engine_failure || steps.base_ci.outputs.engine_failure }}
     permissions:
       # contents: read — the reviewer runs inside this job, so the
       # containment that matters is that NOTHING from the commit under
@@ -2773,10 +2768,8 @@ jobs:
         id: naming
         if: always() && github.event_name != 'merge_group'
         env:
-          JOB_STATUS: ${{ job.status }}
           BASE_GATE_OUTCOME: ${{ steps.base_gate.outcome }}
           GATE_OUTCOME: ${{ steps.gate.outcome }}
-          GATE_CONCLUSION: ${{ steps.gate.conclusion }}
           OUTCOME: ${{ steps.gate.outputs.outcome }}
           # PASS or FAIL on a cache-hit — the gate exits 0 on both since
           # #3861, so the verdict travels as its own output.
