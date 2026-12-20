@@ -20,9 +20,7 @@ const execFileAsync = promisify(execFile)
  * lane-less PR (`verifyMechanical`):
  *
  * - its ONLY grant-excluded files are fragments and the agent definitions
- *   `build-agents.sh` renders from them, except that a paired legacy
- *   `.md` → `.md.source` rename may include the exact migration support files
- *   in `SOURCE_MIGRATION_SUPPORT_FILES` (#3772);
+ *   `build-agents.sh` renders from them;
  * - every rendered definition at the head is byte-identical to what the BASE
  *   commit's `build-agents.sh` renders from the head's sources, in either the
  *   legacy or migrated source layout;
@@ -41,16 +39,6 @@ const execFileAsync = promisify(execFile)
 export const AGENTS_DIR = '.claude/agents/'
 /** The renderer. Always run from the BASE checkout, never the head. */
 export const BUILD_AGENTS_SCRIPT = `${AGENTS_DIR}build-agents.sh`
-
-/** The exact non-fragment paths in the .md → .md.source migration (#3772).
- *  They are admitted only alongside a paired legacy-source rename, never by an
- *  ordinary fragment edit. */
-const SOURCE_MIGRATION_SUPPORT_FILES: readonly string[] = [
-  BUILD_AGENTS_SCRIPT,
-  `${AGENTS_DIR}shared/README.md`,
-  '.github/scripts/detect-changed-platforms.sh',
-  'CODEOWNERS',
-]
 
 /** A `.md` file directly inside `AGENTS_DIR` — where `build-agents.sh` writes.
  *  Hand-written definitions live here too; `renderedAgentsCheck` tells them apart. */
@@ -113,6 +101,32 @@ export async function readFragmentsAt(worktree: string, rev: string): Promise<Fr
     out.push({ file: e.path, markdown: bytes.toString('utf8') })
   }
   return out
+}
+
+/** Rename candidates whose destination is new at the merge base and whose blob
+ *  exactly matches the legacy source there. Undefined means the trees could not
+ *  be read; the caller fails closed. */
+async function verifiedLegacySourceRenames(
+  worktree: string, baseRef: string, head: string, candidates: readonly string[],
+): Promise<string[] | undefined> {
+  if (candidates.length === 0) return []
+  const mergeBase = (await git(worktree, ['merge-base', baseRef, head]))?.trim()
+  if (mergeBase === undefined || mergeBase.length === 0) return undefined
+  const [baseEntries, headEntries] = await Promise.all([
+    lsTree(worktree, mergeBase, FRAGMENTS_DIR),
+    lsTree(worktree, head, FRAGMENTS_DIR),
+  ])
+  if (baseEntries === undefined || headEntries === undefined) return undefined
+  const baseByPath = new Map(baseEntries.map((e) => [e.path, e]))
+  const headByPath = new Map(headEntries.map((e) => [e.path, e]))
+  const regularBlob = (e: TreeEntry | undefined): e is TreeEntry =>
+    e !== undefined && e.type === 'blob' && REGULAR_MODES.has(e.mode)
+  return candidates.filter((f) => {
+    const source = `${f}.source`
+    const legacy = baseByPath.get(f)
+    const migrated = headByPath.get(source)
+    return !baseByPath.has(source) && regularBlob(legacy) && regularBlob(migrated) && legacy.sha === migrated.sha
+  })
 }
 
 /** One lane's change in authority: owned and not-owned paths added and removed. */
@@ -298,8 +312,8 @@ export interface FragmentJudgementInput {
  *    scope it is judged by.
  * 3. A LANE-LESS PR has its supply-chain refusal lifted only when every file
  *    in it is a fragment or an agent definition, at least one is a fragment,
- *    none is deleted (a legacy source deleted together with its added
- *    `.md.source` counterpart is a rename, not a deletion), and
+ *    none is deleted (a legacy source deleted together with a newly added,
+ *    byte-identical `.md.source` counterpart is a rename, not a deletion), and
  *    `renderedAgentsCheck` passes. Any other grant-excluded file keeps the
  *    whole refusal.
  */
@@ -328,22 +342,25 @@ export async function judgeFragmentChange(input: FragmentJudgementInput): Promis
     return judged()
   }
 
-  const renamedLegacySources = fragments.filter((f) =>
+  const renameCandidates = fragments.filter((f) =>
     f.endsWith('-supervisor.md') &&
     !input.present.includes(f) &&
     input.changedFiles.includes(`${f}.source`) &&
     input.present.includes(`${f}.source`),
   )
-  const sourceMigration = renamedLegacySources.length > 0
-  const onRoute = (f: string) =>
-    isFragmentPath(f) || isAgentDefinitionPath(f) ||
-    (sourceMigration && SOURCE_MIGRATION_SUPPORT_FILES.includes(f))
+  const verifiedRenames = await verifiedLegacySourceRenames(
+    input.worktree, input.baseRef, input.head, renameCandidates,
+  )
+  const renamedLegacySources = verifiedRenames ?? []
+  if (verifiedRenames === undefined) {
+    reasons.push('the paired legacy-source renames could not be verified against the merge base (fail closed)')
+  }
+  const onRoute = (f: string) => isFragmentPath(f) || isAgentDefinitionPath(f)
   const others = supplyChain.filter((f) => !onRoute(f))
   if (others.length > 0) {
     reasons.push(
       'the fragment route (#3537) admits a lane-less PR only when its sole grant-excluded files are fragments ' +
-      `and the definitions ${BUILD_AGENTS_SCRIPT} renders from them, plus the precise support files during a ` +
-      `legacy-to-.md.source rename (#3772); this PR also writes ${others.join(', ')}`,
+      `and the definitions ${BUILD_AGENTS_SCRIPT} renders from them; this PR also writes ${others.join(', ')}`,
     )
     return judged()
   }

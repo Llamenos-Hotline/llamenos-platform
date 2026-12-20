@@ -113,11 +113,6 @@ function sourceMigration(base: Files): { base: Files; head: Files; remove: strin
     head[`${legacy}.source`] = migrationBase[legacy] as string
     remove.push(legacy)
   }
-  head['.claude/agents/build-agents.sh'] = (migrationBase['.claude/agents/build-agents.sh'] as string)
-    .replace('fragment="$FRAGMENTS_DIR/$name.md"', 'fragment="$FRAGMENTS_DIR/$name.md.source"')
-  head['.claude/agents/shared/README.md'] = `${migrationBase['.claude/agents/shared/README.md'] as string}\nLane sources use .md.source.\n`
-  head['.github/scripts/detect-changed-platforms.sh'] = 'migrated fragment matching\n'
-  head['CODEOWNERS'] = `${migrationBase['CODEOWNERS']}\n.claude/agents/fragments/*.source @llamenos-auto\n`
   return { base: migrationBase, head, remove }
 }
 
@@ -161,7 +156,7 @@ describe('the fragment route (#3537)', () => {
       expect(verdict.summary).toContain(INFRA_RENDERED)
     })
 
-    it('a lane-less PR renaming every legacy source and changing only the precise migration support files', async () => {
+    it('a lane-less PR renaming every legacy source without changing support files', async () => {
       const migration = sourceMigration(base)
       const verdict = await run('unit9-3772', judged(migration.base, migration.head, migration.remove))
       expect(verdict.ok, verdict.summary).toBe(true)
@@ -186,13 +181,14 @@ describe('the fragment route (#3537)', () => {
       expect(verdict.summary).not.toContain('refusal lifted')
     })
 
-    it('the precise migration support files without a legacy-source rename', async () => {
+    it.each(MIGRATION_SUPPORT_FILES)('a valid source rename plus arbitrary content in %s', async (support) => {
       const migration = sourceMigration(base)
-      const support = Object.fromEntries(MIGRATION_SUPPORT_FILES.map((p) => [p, migration.head[p] as string]))
-      const verdict = await run('unit9-3772', judged(migration.base, { ...changed(base, edited), ...support }))
+      const verdict = await run('unit9-3772', judged(migration.base, {
+        ...migration.head, [support]: `arbitrary replacement of ${support}\n`,
+      }, migration.remove))
       expect(verdict.ok, verdict.summary).toBe(false)
       expect(verdict.summary).toContain('this PR also writes')
-      expect(verdict.summary).toContain('CODEOWNERS')
+      expect(verdict.summary).toContain(support)
       expect(verdict.summary).not.toContain('refusal lifted')
     })
 
@@ -204,6 +200,27 @@ describe('the fragment route (#3537)', () => {
       expect(verdict.ok, verdict.summary).toBe(false)
       expect(verdict.summary).toContain('this PR also writes')
       expect(verdict.summary).toContain('.claude/settings.json')
+      expect(verdict.summary).not.toContain('refusal lifted')
+    })
+
+    it('a rename whose .source counterpart already existed at the base', async () => {
+      const migration = sourceMigration(base)
+      migration.base[`${INFRA}.source`] = 'pre-existing source content\n'
+      migration.head[`${INFRA}.source`] = migration.base[INFRA] as string
+      const verdict = await run('unit9-3772', judged(migration.base, migration.head, migration.remove))
+      expect(verdict.ok, verdict.summary).toBe(false)
+      expect(verdict.summary).toContain(`refuses a deletion (${INFRA}`)
+      expect(verdict.summary).not.toContain('refusal lifted')
+    })
+
+    it('a rename whose .source content differs from the legacy source', async () => {
+      const migration = sourceMigration(base)
+      migration.head[`${INFRA}.source`] = `${migration.base[INFRA] as string}\nA prose-only change smuggled into a rename.\n`
+      const rendered = render({ ...migration.base, ...migration.head })
+      migration.head[INFRA_RENDERED] = rendered[INFRA_RENDERED] as string
+      const verdict = await run('unit9-3772', judged(migration.base, migration.head, migration.remove))
+      expect(verdict.ok, verdict.summary).toBe(false)
+      expect(verdict.summary).toContain(`refuses a deletion (${INFRA}`)
       expect(verdict.summary).not.toContain('refusal lifted')
     })
 
