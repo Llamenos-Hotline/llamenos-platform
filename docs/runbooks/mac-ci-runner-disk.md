@@ -181,6 +181,38 @@ For attach or reclaim failures, retain the exact observation and underlying
 command error. Do not infer a cause from a mount name or a successful SSH
 command alone. Reclaim only CI-owned paths under the guard's existing rules.
 
+### Simulator boot migration stalls
+
+A shard whose create step succeeds but whose boot step remains at `Waiting on
+Data Migration` in `00LaunchServicesMigrator` is an infrastructure stall, not a
+test verdict. Record the job's runner and simulator UDID, then inspect the
+runner processes and `xcrun simctl list devices` before changing anything.
+
+If that runner has a `Runner.Worker`, let its active job drain. Do not restart
+its service or shut down and delete a booted device: the device may belong to
+the active shard. If the cancelled job's orderly teardown already deleted the
+stale device, no further cleanup is needed. A later shard on the same runner
+reaching its XCUITest step proves that simulator creation and boot are healthy
+again.
+
+Once the runner is idle, remove only a stale job-owned UDID that still remains,
+then restore and verify missing runner processes with the existing commands:
+
+```sh
+bash scripts/ci/mac-runner-disk-guard.sh delete-sim <job-owned-udid>
+xcrun simctl delete unavailable
+bash scripts/ci/mac-ci-work-volume.sh runner-health
+bash scripts/ci/mac-ci-work-volume.sh runner-start
+bash scripts/ci/mac-ci-work-volume.sh runner-health
+```
+
+`runner-start` starts only installations without a `Runner.Listener`; it does
+not interrupt a running installation. Finish with the real smoke job from the
+acceptance procedure above. Requeue the original change only after the stale
+UDID is absent, runner health passes, and successful simulator create, boot,
+and delete evidence exists. Keep the recovery generic in public reports: no
+account names, local paths, or other host internals.
+
 ### Rollback and lost-image recovery
 
 Return an idle split installation to internal-only storage with:
