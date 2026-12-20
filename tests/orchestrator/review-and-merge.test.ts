@@ -259,6 +259,32 @@ describe('runReviewAndMerge', () => {
     expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
   })
 
+  // #3861: the gate is the review, not the check colour. The operator's
+  // explicit --merge does not outrank the fleet's own outstanding objection.
+  it('an outstanding fleet changes-requested review blocks the merge (#3861)', async () => {
+    const deps = baseDeps({
+      readPrReviews: vi.fn(async () => [{ login: 'github-actions[bot]', state: 'CHANGES_REQUESTED' }]),
+    })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome.kind).toBe('not-mergeable')
+    expect(deps.merge).not.toHaveBeenCalled()
+  })
+
+  it('an unreadable review list blocks the merge — never "none outstanding" (#3861)', async () => {
+    const deps = baseDeps({ readPrReviews: vi.fn(async () => undefined) })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome.kind).toBe('not-mergeable')
+    expect(deps.merge).not.toHaveBeenCalled()
+  })
+
+  it('a dismissed fleet review no longer blocks — a PASS on the new head dismissed it (#3861)', async () => {
+    const deps = baseDeps({
+      readPrReviews: vi.fn(async () => [{ login: 'github-actions[bot]', state: 'DISMISSED' }]),
+    })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
+  })
+
   // --fresh (#2726/#2725): the head's existing green is exactly what is in
   // doubt, so it is never reused. Merging stays the separate #2742 opt-in, so
   // a fresh run without `merge` records and stops.

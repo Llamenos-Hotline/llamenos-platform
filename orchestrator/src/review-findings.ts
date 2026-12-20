@@ -156,17 +156,16 @@ export function parseFindings(text: string): ReviewFinding[] | undefined {
       }
       continue
     }
-    // A wrapped continuation of the detail above it.
+    // An INDENTED non-empty line is a wrapped continuation of the detail
+    // above it; anything else is not the contract's shape.
     const cont = line.trim()
     if (cont.length === 0) {
       detail = undefined
       continue
     }
-    if (detail !== undefined) {
+    if (detail !== undefined && /^\s/.test(line)) {
       current[detail] = `${current[detail]} ${cont}`.trim()
     } else {
-      // A non-empty line that is neither a finding, a detail nor a
-      // continuation is not the contract's shape.
       return undefined
     }
   }

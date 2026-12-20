@@ -1,0 +1,238 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { parse as parseYaml } from 'yaml'
+
+/**
+ * #3861: the review IS the gate. These rails drive the publish job's REAL
+ * review-posting and infrastructure scripts (parsed out of fleet-review.yml,
+ * run under `bash -e` as GitHub runs them) against a fake `gh` that records
+ * every call:
+ *  - a substantive FAIL posts REQUEST_CHANGES with the payload's inline
+ *    comments; a PASS posts COMMENT and dismisses the fleet reviewer's OWN
+ *    earlier changes-requested reviews — never anyone else's;
+ *  - an infrastructure outcome comments once per class per head and re-runs
+ *    once where a re-run can help; the dedup marker is the re-run cap;
+ *  - inline anchors refused by the API fall back to a body-only review, and
+ *    then to a comment — the verdict must land.
+ */
+
+const FLEET_REVIEW_YML = join(process.cwd(), '.github', 'workflows', 'fleet-review.yml')
+const REVIEW_STEP = 'Post the fleet review — REQUEST_CHANGES or COMMENT (#3861)'
+const INFRA_STEP = 'Infrastructure outcome — comment, and re-run once (#3861)'
+
+interface WorkflowStep { name?: string; run?: string }
+interface WorkflowDoc { jobs: Record<string, { steps: WorkflowStep[] }> }
+
+function stepScript(name: string): string {
+  const j = (parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc).jobs['publish-reviews']
+  if (!j) throw new Error('no "publish-reviews" job — the parser must not pass vacuously')
+  const s = j.steps.find((x) => x.name === name)
+  if (!s || typeof s.run !== 'string') throw new Error(`no "${name}" step with a run: block — vacuous`)
+  return s.run
+}
+
+let work: string
+beforeEach(() => { work = mkdtempSync(join(tmpdir(), 'fleet-publish-review-')) })
+afterEach(() => { rmSync(work, { recursive: true, force: true }) })
+
+const HEAD = 'f2eea15ba0f1c2d3e4f5a6b7c8d9e0f1a2b3c4d5'
+
+interface Payload { event: 'REQUEST_CHANGES' | 'COMMENT'; body: string; comments: { path: string; line: number; body: string }[] }
+
+function payload(over: Partial<Payload> = {}): Payload {
+  return {
+    event: 'REQUEST_CHANGES',
+    body: '**Changes requested**\n\n## Findings\n\nF1 issue (blocking): x\n- path: a.ts:1\n- problem: p\n- fix: f',
+    comments: [{ path: 'a.ts', line: 1, body: 'F1 issue (blocking): x\n\np\n\nFix: f' }],
+    ...over,
+  }
+}
+
+/** A fake gh that records every call and answers the reads the steps make.
+ *  `ownReviews` are the review objects the dismissal read returns;
+ *  `existingComments` the issue-comment bodies the infra dedup reads;
+ *  `failReviewPost` makes the FIRST review POST fail (the 422 shape). */
+function installGh(opts: { ownReviews?: unknown[]; existingComments?: string[]; failReviewPost?: boolean } = {}): string {
+  const bin = join(work, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(work, 'own-reviews.json'), JSON.stringify(opts.ownReviews ?? []))
+  writeFileSync(join(work, 'existing-comments.json'), JSON.stringify(opts.existingComments ?? []))
+  const stub = `#!/usr/bin/env bash
+set -u
+printf '%s\\n' "$*" >> "${join(work, 'gh-calls')}"
+method="GET"; path=""; input=""; jqf=""; bodyfile=""
+prev=""
+for a in "$@"; do
+  case "$prev" in
+    -X) method="$a" ;;
+    --input) input="$a" ;;
+    --jq) jqf="$a" ;;
+    --body-file) bodyfile="$a" ;;
+  esac
+  case "$a" in
+    repos/*|run|pr) [ -z "$path" ] && path="$a" ;;
+  esac
+  prev="$a"
+done
+case "$path" in
+  repos/*/reviews/*/dismissals)
+    echo "dismissed" ;;
+  repos/*/pulls/*/reviews*)
+    if [ "$method" = "POST" ]; then
+      n=$(grep -c 'POST.*reviews' "${join(work, 'gh-calls')}" 2>/dev/null || true)
+      n=\${n:-0}
+      if [ "\${FAIL_REVIEW_POST:-}" = "1" ] && [ "$n" -le 1 ]; then
+        echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1
+      fi
+      cp "$input" "${join(work, 'posted-review')}.json"
+      exit 0
+    fi
+    if [ -n "$jqf" ]; then jq -c "$jqf" "${join(work, 'own-reviews.json')}"; else cat "${join(work, 'own-reviews.json')}"; fi
+    ;;
+  repos/*/issues/*/comments)
+    jq -r '.[]' "${join(work, 'existing-comments.json')}" ;;
+  pr)
+    cp "$bodyfile" "${join(work, 'posted-comment')}.md" ;;
+  run)
+    echo "re-ran" ;;
+  *)
+    echo "unexpected gh call: $*" >&2; exit 9 ;;
+esac
+`
+  writeFileSync(join(bin, 'gh'), stub)
+  chmodSync(join(bin, 'gh'), 0o755)
+  return bin
+}
+
+function runStep(name: string, opts: {
+  token: string; payload?: Payload; bin: string
+  env?: Record<string, string>
+}): { status: number | null; out: string } {
+  const temp = join(work, 'runner-temp')
+  mkdirSync(join(temp, 'review-report'), { recursive: true })
+  if (opts.payload !== undefined) {
+    writeFileSync(join(temp, 'review-report', 'review-payload.json'), JSON.stringify(opts.payload))
+  }
+  const file = join(work, 'step.sh')
+  writeFileSync(file, stepScript(name))
+  const r = spawnSync('bash', ['-e', file], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${opts.bin}${delimiter}${process.env['PATH'] ?? ''}`,
+      HOME: process.env['HOME'] ?? '',
+      RUNNER_TEMP: temp,
+      GH_TOKEN: 'x', REPO: 'o/r', PR: '12', RUN_ID: '77',
+      OUTCOME_TOKEN: opts.token, HEAD_SHA: HEAD,
+      ...opts.env,
+    },
+  })
+  return { status: r.status, out: `${r.stdout}\n${r.stderr}` }
+}
+
+const calls = (): string[] => {
+  try { return readFileSync(join(work, 'gh-calls'), 'utf8').trim().split('\n').filter(Boolean) } catch { return [] }
+}
+
+describe('rail: the publish job posts the review that is the gate (#3861)', () => {
+  it('a substantive FAIL posts REQUEST_CHANGES with the payload\'s inline comments', () => {
+    const bin = installGh()
+    const r = runStep(REVIEW_STEP, { token: 'REJECTED:reviewed', payload: payload(), bin })
+    expect(r.status, r.out).toBe(0)
+    const posted = JSON.parse(readFileSync(join(work, 'posted-review.json'), 'utf8')) as Payload & { commit_id: string }
+    expect(posted.event).toBe('REQUEST_CHANGES')
+    expect(posted.commit_id).toBe(HEAD)
+    expect(posted.comments).toHaveLength(1)
+    expect(posted.comments[0]?.body).toMatch(/^F1 issue \(blocking\):/)
+    expect(calls().some((c) => c.includes('-X POST') && c.includes('/pulls/12/reviews'))).toBe(true)
+  })
+
+  it('a PASS posts COMMENT and dismisses the fleet reviewer\'s OWN earlier changes-requested reviews', () => {
+    const bin = installGh({
+      ownReviews: [
+        { id: 101, user: { login: 'github-actions[bot]' }, state: 'CHANGES_REQUESTED' },
+        { id: 102, user: { login: 'a-person' }, state: 'CHANGES_REQUESTED' },
+        { id: 103, user: { login: 'github-actions[bot]' }, state: 'COMMENTED' },
+      ],
+    })
+    const r = runStep(REVIEW_STEP, { token: 'PASS:reviewed', payload: payload({ event: 'COMMENT', comments: [] }), bin })
+    expect(r.status, r.out).toBe(0)
+    const posted = JSON.parse(readFileSync(join(work, 'posted-review.json'), 'utf8')) as Payload
+    expect(posted.event).toBe('COMMENT')
+    expect(posted.comments).toEqual([])
+    const dismissals = calls().filter((c) => c.includes('/dismissals'))
+    expect(dismissals).toHaveLength(1)
+    expect(dismissals[0]).toContain('/reviews/101/dismissals')
+    // Never anyone else's review, and never a non-changes-requested one.
+    expect(dismissals.some((c) => c.includes('/reviews/102/'))).toBe(false)
+    expect(dismissals.some((c) => c.includes('/reviews/103/'))).toBe(false)
+  })
+
+  it('a no-review-needed PASS posts nothing', () => {
+    const bin = installGh()
+    const r = runStep(REVIEW_STEP, { token: 'PASS:low-tier', payload: payload(), bin })
+    expect(r.status, r.out).toBe(0)
+    expect(calls()).toEqual([])
+  })
+
+  it('refused inline anchors fall back to a body-only review — the verdict still lands', () => {
+    const bin = installGh()
+    const r = runStep(REVIEW_STEP, { token: 'REJECTED:reviewed', payload: payload(), bin, env: { FAIL_REVIEW_POST: '1' } })
+    expect(r.status, r.out).toBe(0)
+    const posted = JSON.parse(readFileSync(join(work, 'posted-review.json'), 'utf8')) as Payload
+    expect(posted.event).toBe('REQUEST_CHANGES')
+    expect(posted.comments).toEqual([])
+    expect(r.out).toContain('retrying without them')
+  })
+
+  it('a substantive outcome with no payload warns and posts nothing — the infra step says so', () => {
+    const bin = installGh()
+    const r = runStep(REVIEW_STEP, { token: 'REJECTED:reviewed', bin })
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toContain('no review payload exists')
+    expect(calls()).toEqual([])
+  })
+})
+
+describe('rail: an infrastructure outcome comments once and re-runs once (#3861)', () => {
+  it('NO-VERDICT comments the cause and re-runs the run once', () => {
+    const bin = installGh()
+    const r = runStep(INFRA_STEP, { token: 'NO-VERDICT:engine-unavailable', bin })
+    expect(r.status, r.out).toBe(0)
+    const c = calls()
+    expect(c.some((x) => x.startsWith('pr comment'))).toBe(true)
+    expect(c.some((x) => x.startsWith('run rerun 77'))).toBe(true)
+  })
+
+  it('the dedup marker is the cap: a second run for the same head+class neither comments nor re-runs', () => {
+    const marker = `<!-- fleet-review:infra:engine-unavailable:${HEAD} -->`
+    const bin = installGh({ existingComments: [`earlier notice\n${marker}`] })
+    const r = runStep(INFRA_STEP, { token: 'NO-VERDICT:engine-unavailable', bin })
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toContain('no second comment, no second re-run')
+    expect(calls().some((x) => x.startsWith('pr comment'))).toBe(false)
+    expect(calls().some((x) => x.startsWith('run rerun'))).toBe(false)
+  })
+
+  it.each(['not-requested', 'unreviewed', 'tree-changed', 'budget-exhausted', 'base-stale', 'scope'])(
+    'NO-VERDICT:%s comments but does NOT re-run — the remedy is not a re-run', (cls) => {
+      const bin = installGh()
+      const r = runStep(INFRA_STEP, { token: `NO-VERDICT:${cls}`, bin })
+      expect(r.status, r.out).toBe(0)
+      expect(calls().some((x) => x.startsWith('pr comment'))).toBe(true)
+      expect(calls().some((x) => x.startsWith('run rerun'))).toBe(false)
+    })
+
+  it('a PASS or REJECTED token is not an infrastructure outcome — nothing here', () => {
+    for (const token of ['PASS:reviewed', 'REJECTED:reviewed', 'PASS:low-tier']) {
+      rmSync(work, { recursive: true, force: true })
+      mkdirSync(work, { recursive: true })
+      const bin = installGh()
+      const r = runStep(INFRA_STEP, { token, bin })
+      expect(r.status, r.out).toBe(0)
+      expect(calls()).toEqual([])
+    }
+  })
+})

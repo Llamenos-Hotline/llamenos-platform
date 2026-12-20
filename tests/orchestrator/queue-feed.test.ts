@@ -6,6 +6,7 @@ import {
   queueRunPr, latestQueueAttempts,
   mergeQueueConfigFromRules, mergeQueueConfigFindings, isEjectedOrNeverArmed, iosQueueBlock,
   reviewCoverageFor, runQueueFeedWith, renderQueueFeed,
+  hasOutstandingFleetChangesRequested, FLEET_REVIEW_BOT_LOGIN,
   type QueueFeedDeps, type QueueFeedPr, type MergeGroupRun,
 } from '../../orchestrator/src/queue-feed.js'
 import {
@@ -1469,5 +1470,69 @@ describe('rail: QUEUE_ONLY_JOB_FLAGS names exactly the revalidate-gated jobs of 
     for (const name of AGGREGATE_JOB_NAMES) {
       expect(QUEUE_ONLY_JOB_FLAGS[name]).toBeUndefined()
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #3861: the gate is the review, not the check colour. A PR with an
+// outstanding changes-requested review from the fleet reviewer is never
+// armed — the merged head would carry that objection.
+// ---------------------------------------------------------------------------
+
+describe('queue-feed refuses a PR with outstanding fleet changes requested (#3861)', () => {
+  const armable = (over: Partial<QueueFeedDeps> = {}) => mkDeps({
+    listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
+    readPr: async () => mkPr(),
+    readPrFiles: async () => ['apps/worker/routes/x.ts'],
+    verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
+    enableAutoMerge: async () => {},
+    ...over,
+  })
+
+  it('the pure predicate reads only the fleet reviewer\'s standing CHANGES_REQUESTED', () => {
+    expect(hasOutstandingFleetChangesRequested([])).toBe(false)
+    expect(hasOutstandingFleetChangesRequested([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED' }])).toBe(true)
+    expect(hasOutstandingFleetChangesRequested([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'DISMISSED' }])).toBe(false)
+    expect(hasOutstandingFleetChangesRequested([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'COMMENTED' }])).toBe(false)
+    expect(hasOutstandingFleetChangesRequested([{ login: 'a-person', state: 'CHANGES_REQUESTED' }])).toBe(false)
+  })
+
+  it('an outstanding fleet changes-requested review is a skip with the reason named — never armed', async () => {
+    const enableAutoMerge = vi.fn(async () => {})
+    const deps = armable({
+      enableAutoMerge,
+      readPrReviews: async () => [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED' }],
+    })
+    const result = await runQueueFeedWith(deps)
+    expect(enableAutoMerge).not.toHaveBeenCalled()
+    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /outstanding changes-requested/.test(s.reason))).toBe(true)
+  })
+
+  it('a PASS on the new head dismissed the review — the PR arms again', async () => {
+    const armed: string[] = []
+    const deps = armable({
+      enableAutoMerge: async (p) => { armed.push(p) },
+      readPrReviews: async () => [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'DISMISSED' }],
+    })
+    await runQueueFeedWith(deps)
+    expect(armed).toEqual(['100'])
+  })
+
+  it('a human\'s changes-requested review is their own — the feed reads only the fleet\'s', async () => {
+    const armed: string[] = []
+    const deps = armable({
+      enableAutoMerge: async (p) => { armed.push(p) },
+      readPrReviews: async () => [{ login: 'a-person', state: 'CHANGES_REQUESTED' }],
+    })
+    await runQueueFeedWith(deps)
+    expect(armed).toEqual(['100'])
+  })
+
+  it('an unreadable review list is a skip — never "none outstanding"', async () => {
+    const enableAutoMerge = vi.fn(async () => {})
+    const deps = armable({ enableAutoMerge, readPrReviews: async () => undefined })
+    const result = await runQueueFeedWith(deps)
+    expect(enableAutoMerge).not.toHaveBeenCalled()
+    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /reviews could not be read/.test(s.reason))).toBe(true)
   })
 })
