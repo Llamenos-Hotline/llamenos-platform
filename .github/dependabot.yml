@@ -1,5 +1,5 @@
 version: 2
-# github-actions and docker updates merge unattended, so the `cooldown` delay before a new release is proposed is the control (#3616).
+# github-actions, docker and gradle updates merge unattended, so the `cooldown` delay before a new release is proposed is the control (#3616).
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -50,4 +50,28 @@ updates:
       - dependency-name: "andrius/asterisk"
     groups:
       docker-base-images:
+        patterns: ["*"]
+  - package-ecosystem: "gradle"
+    # The Android build: the wrapper (Gradle itself) and the version catalog (AGP, Kotlin, KSP,
+    # Hilt, Compose, every library). It sat on March's toolchain for nine months because nothing
+    # proposed an update (#3841), until a newer SDK or library would have forced a three-way jump
+    # in the middle of a release.
+    directory: "/apps/android"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      # `build`, like docker: the commit changes what the app is built with.
+      # scripts/release/notes-scope.ts accepts it over the wrapper and the version catalog.
+      prefix: "build"
+    labels:
+      - "dependencies"
+      - "platform:android"
+    groups:
+      # One PR, never one per dependency. Kotlin, KSP, Hilt (which reads Kotlin metadata) and AGP
+      # only work as a set: a Kotlin bump alone fails the build (Hilt 2.59 rejects Kotlin 2.5
+      # metadata), so separate PRs would each fail and could never merge (the merge queue gates
+      # every entry independently).
+      android-gradle:
         patterns: ["*"]

@@ -833,6 +833,13 @@ describe('fail closed: the type must fit what changed', () => {
     const changes: Record<string, readonly string[]> = {
       'github-actions': ['.github/workflows/ci.yml'],
       docker: ['deploy/docker/Dockerfile', 'sip-bridge/Dockerfile'],
+      gradle: [
+        'apps/android/gradle/libs.versions.toml',
+        'apps/android/gradle/wrapper/gradle-wrapper.properties',
+        'apps/android/gradle/wrapper/gradle-wrapper.jar',
+        'apps/android/gradlew',
+        'apps/android/gradlew.bat',
+      ],
     }
     expect(config.updates.map((u) => u['package-ecosystem']).sort()).toEqual(Object.keys(changes).sort())
     for (const u of config.updates) {

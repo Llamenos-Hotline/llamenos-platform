@@ -380,8 +380,12 @@ export function touchesOnlyNonShippingPaths(paths: readonly string[]): boolean {
 
 const DOCUMENTATION = /\.mdx?$|^docs\//
 /** A dependency change also changes a lockfile; a manifest alone is mostly script entries. */
-const MANIFEST = /(^|\/)(package\.json|Cargo\.toml)$/
-const LOCKFILE = /(^|\/)(bun\.lockb?|Cargo\.lock)$/
+const MANIFEST = /(^|\/)(package\.json|Cargo\.toml|libs\.versions\.toml)$/
+/**
+ * What Dependabot's `gradle` ecosystem rewrites besides the version catalog: the wrapper's
+ * properties, jar and scripts move together, so a toolchain bump is one commit over all of them.
+ */
+const LOCKFILE = /(^|\/)(bun\.lockb?|Cargo\.lock|gradle-wrapper\.(properties|jar)|gradlew(\.bat)?)$/
 const DOCKERFILE = /(^|\/)Dockerfile[^/]*$/
 
 /**
