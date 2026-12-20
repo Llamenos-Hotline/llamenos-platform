@@ -56,6 +56,7 @@ export const NARROW_INPUTS: readonly string[] = [
   'packages/protocol/tools/trust-snapshot.ts',
   // Script helpers the tests read, source, or assert on.
   'scripts/check-ecies-active.sh',
+  'scripts/check-image-trust-sources.sh',
   'scripts/dev-bun.sh',
   'scripts/verify-build.sh',
   'scripts/ci/mac-ci-work-volume.sh',

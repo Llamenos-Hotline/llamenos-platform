@@ -16,27 +16,28 @@ and message plaintext, are exactly as safe as that store. The store is not alway
 
 | Image | Outbound TLS client | Store it verifies against |
 |---|---|---|
-| `deploy/docker/Dockerfile` (`app`) | Bun `fetch`/WebSocket | **Bun's compiled-in root store** |
-| `signal-notifier/Dockerfile` | Bun | **Bun's compiled-in root store** |
-| `sip-bridge/Dockerfile` | Bun | **Bun's compiled-in root store** |
+| `deploy/docker/Dockerfile` (`app`) | Bun `fetch`/WebSocket | **Current Mozilla bundle selected with `--use-openssl-ca`** |
+| `signal-notifier/Dockerfile` | Bun | **Current Mozilla bundle selected with `--use-openssl-ca`** |
+| `sip-bridge/Dockerfile` | Bun | **Current Mozilla bundle selected with `--use-openssl-ca`** |
 | `deploy/docker/Dockerfile.asterisk` | OpenSSL | Debian `ca-certificates` bundle |
 | `deploy/docker/Dockerfile` (`static`, Caddy) | Go `crypto/x509` (ACME) | Alpine `ca-certificates` bundle |
 
 Bun does **not** ignore the distro store by itself. Besides its compiled-in roots it
 trusts OpenSSL's default paths: `$SSL_CERT_FILE` (else `/etc/ssl/cert.pem`) and the
 hashed directory `$SSL_CERT_DIR` (else `/etc/ssl/certs`). On Debian that directory still
-holds roots Mozilla has dropped. The three Bun images therefore set both variables to
-`/nonexistent` (#3543), and `scripts/check-image-trust-sources.sh` proves on each built
-image that `fetch`, `WebSocket` and `node:tls` refuse a certificate only the distro store
-would vouch for. With that in place, **upgrading `ca-certificates` changes nothing for a
-Bun service; the Bun release is the trust store.** That is how signal-notifier and
-sip-bridge kept trusting the compromised eMudhra hierarchy on Bun 1.3.5 after every
-Debian bundle in the repo was patched. Trivy, which scans packages, cannot see a
-runtime's compiled-in roots.
-
-The compiled-in roots themselves cannot be switched off: `--use-openssl-ca`,
-`--use-system-ca` and `tls.setDefaultCACertificates()` do not remove them from `fetch`
-or `WebSocket` (Bun 1.4.5).
+holds roots Mozilla has dropped. The three Bun images therefore use `--use-openssl-ca`,
+which excludes Bun's compiled-in roots, and point `SSL_CERT_FILE` to a checksum-verified
+current Mozilla bundle with `SSL_CERT_DIR=/nonexistent` (#3543).
+`scripts/check-image-trust-sources.sh` proves on each built image that `fetch`, `WebSocket`
+and `node:tls` refuse a certificate only the distro store would vouch for. It then replaces
+only `SSL_CERT_FILE` with a generated throwaway CA, preserves the image's `BUN_OPTIONS`, and
+connects all three clients to `www.swisssign.com`, whose chain reaches the compiled-in
+SwissSign Gold CA - G2. Every client must report an untrusted-issuer verification failure;
+network errors, expiry and hostname mismatches fail the probe instead of counting as proof.
+This explicit selection matters because Bun 1.4.5 and 1.5.0 both carry roots Mozilla removed
+in December 2026. Earlier, signal-notifier and sip-bridge kept trusting the compromised
+eMudhra hierarchy on Bun 1.3.5 after every Debian bundle in the repo was patched. Trivy,
+which scans packages, cannot see a runtime's selected roots.
 
 **Self-hosters with a private CA** (an internal Postgres, object store, bridge or model
 endpoint): mount the CA certificate into the container and set `NODE_EXTRA_CA_CERTS` to
@@ -44,12 +45,14 @@ its path. A CA installed only into the container's `/etc/ssl` is not trusted.
 
 ### How each kind of store stays current, and how staleness is caught
 
-- **Compiled-in stores (Bun, Node).** These move only when the runtime does.
-  Dependabot watches every directory that holds a shipped Dockerfile
-  (`.github/dependabot.yml`). The check fails when the effective store trusts any root
-  that is not in Mozilla's *current* store (curl.se's NSS extract, fetched at check
-  time). That catches a stale runtime whether Mozilla removed the root for compromise
-  or for attrition, before anyone has to hear about the incident.
+- **Runtime stores (Bun, Node).** The check reads the union of
+  `getCACertificates("default")` and `getCACertificates("system")`, covering both
+  bundled mode and an OpenSSL-selected file plus operator-added CAs. It fails when any
+  effective root is absent from Mozilla's *current* store (curl.se's NSS extract, fetched
+  at check time). The Bun images' BuildKit remote
+  `ADD` re-fetches that bundle and its checksum on each build, so a rebuild picks up
+  removals. Dependabot continues to watch every shipped Dockerfile directory for runtime
+  updates.
 - **Distro bundles (Debian, Alpine).** Every Debian stage runs `apt-get upgrade` keyed
   on the archive's signed `InRelease` files, so it re-runs when Debian publishes
   (#2564/#2567). The check fails unless the installed `ca-certificates` equals the
@@ -63,7 +66,8 @@ its path. A CA installed only into the container's `/etc/ssl` is not trusted.
   vacuously. Add a directory there for the next incident.
 
 The workflow runs on every PR that changes a shipped Dockerfile and **weekly**. Staleness
-arrives without a commit, so a red scheduled run means: bump the runtime, or rebuild.
+arrives without a commit, so a red scheduled run means: rebuild the image and investigate
+any roots still rejected by the unchanged currency check.
 
 ## Clients: pinned to ISRG roots, hard-fail, no system-store fallback on the API
 

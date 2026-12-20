@@ -343,8 +343,9 @@ describe('boundaries: each step flag is set by exactly its inputs (#3800)', () =
         'apps/ios/scripts/ui-tests.py', 'tests/orchestrator/helpers/github-expr.ts',
         '.github/ci/audit-allowlist.txt', 'scripts/release/sbom/package.json', 'apps/android/app/build.gradle.kts', 'apps/android/gradle/libs.versions.toml',
         'apps/android/app/src/test/java/X.kt', 'packages/crypto/label-registry.wire.snapshot', 'signal-notifier/package.json', 'sip-bridge/bun.lock',
-        'package.json', 'bun.lock', 'deploy/scripts/deploy-self-hosted.sh', CI, SCRIPT],
-      ['apps/worker/routes/hubs.ts', 'apps/worker/services/records.ts', 'apps/worker/lib/config.ts', 'src/client/lib/platform.ts',
+        'package.json', 'bun.lock', 'deploy/scripts/deploy-self-hosted.sh', 'deploy/docker/Dockerfile', 'src/client/package.json',
+        'Dockerfile.build', CI, SCRIPT],
+      ['apps/worker/routes/hubs.ts', 'apps/worker/services/records.ts', 'apps/worker/lib/config.ts',
         'apps/android/app/src/main/java/X.kt', 'apps/ios/Sources/App/AppState.swift', 'packages/protocol/schemas/hubs.ts',
         'drizzle/migrations/20260101000000_x.sql', 'deploy/docker/Caddyfile', 'docs/runbooks/migrations.md']],
   ])('%s', (flag, setBy, notSetBy) => {
@@ -396,6 +397,7 @@ describe('input audit: every input a narrowed check reads sets its flag — deri
     expect(paths).toEqual(expect.arrayContaining([
       '.github/workflows/ci.yml', '.github/workflows', 'scripts/ci/audit-policy.ts',
       'apps/android/app/build.gradle.kts', 'packages/crypto/label-registry.wire.snapshot', 'scripts/release/sbom/package.json',
+      'deploy/docker/Dockerfile', 'src/client', 'Dockerfile.build',
     ]))
     const missing = (await uncovered(inputs, 'ci_tooling')).map((i) => `${i.path}   (${i.via})`)
     expect(missing, 'inputs of the scripts/ci tests that ci_tooling does not match: add them to CI_TOOLING_RE').toEqual([])
@@ -629,6 +631,9 @@ describe('break-it: the guards go red when an input is dropped from the classifi
     ['ci_tooling', 'CI_TOOLING_RE', '|tests/orchestrator/helpers/github-expr\\.ts$', 'tests/orchestrator/helpers/github-expr.ts'],
     ['ci_tooling', 'CI_TOOLING_RE', '|packages/crypto/label-registry\\.wire\\.snapshot$', 'packages/crypto/label-registry.wire.snapshot'],
     ['ci_tooling', 'CI_TOOLING_RE', '|deploy/scripts/', 'deploy/scripts'],
+    ['ci_tooling', 'CI_TOOLING_RE', '|deploy/docker/Dockerfile$', 'deploy/docker/Dockerfile'],
+    ['ci_tooling', 'CI_TOOLING_RE', '|src/client/', 'src/client'],
+    ['ci_tooling', 'CI_TOOLING_RE', '|Dockerfile\\.build$', 'Dockerfile.build'],
     ['ci_tooling', 'CI_TOOLING_RE', 'scripts/|', 'scripts'],
     ['ci_tooling', 'CI_TOOLING_RE', '|orchestrator/', 'orchestrator'],
     ['crypto_crate', 'CRYPTO_CRATE_RE', '|packages/protocol/payload-sizes\\.snapshot$', 'packages/protocol/payload-sizes.snapshot'],

@@ -43,6 +43,7 @@ WORKDIR /build
 COPY package.json bun.lockb ./
 COPY site/package.json site/
 COPY apps/worker/package.json apps/worker/
+COPY src/client/package.json src/client/package.json
 COPY packages/crypto/package.json packages/crypto/
 COPY packages/i18n/package.json packages/i18n/
 COPY packages/protocol/package.json packages/protocol/

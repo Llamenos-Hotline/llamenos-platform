@@ -2,26 +2,24 @@
 #
 # The server's outbound calls (carriers, RCS, Signal, telephony APIs, the sidecars'
 # webhooks) carry caller phone numbers and message plaintext, and nothing pins them.
-# They are exactly as safe as the trust store the calling process consults. For the
-# Bun services that store is the one compiled into the Bun binary, not
-# /etc/ssl/certs. That is how signal-notifier and sip-bridge kept trusting the
-# compromised eMudhra hierarchy on Bun 1.3.5 while every Debian bundle in the repo was
-# already patched, and why Trivy (which scans packages, not a runtime's root store)
-# never saw it.
+# They are exactly as safe as the trust store the calling process consults. Bun services
+# select a checksum-verified current Mozilla bundle because Debian's stable bundle and
+# Bun's compiled-in roots can both lag Mozilla removals. That is how signal-notifier and
+# sip-bridge kept trusting the compromised eMudhra hierarchy on Bun 1.3.5 while every
+# Debian bundle in the repo was already patched, and why Trivy never saw it.
 #
 # scripts/check-image-trust-store.sh fails a leg when any store in the image accepts a
-# known-distrusted chain, when the effective compiled-in store trusts a root Mozilla
-# has since removed, or when the distro ca-certificates is older than the archive's.
+# known-distrusted chain, when the effective runtime store trusts a root Mozilla has
+# since removed, or when the distro ca-certificates is older than the archive's.
 #
-# "The compiled-in store" is only the whole of a Bun service's trust while nothing else
-# feeds it. Bun also reads OpenSSL's default certificate paths unless the image points
-# them away, so scripts/check-image-trust-sources.sh makes each built Bun image prove it
-# refuses a certificate that only the distro store would vouch for (#3543).
+# The selected store is only the whole of a Bun service's trust while nothing else feeds
+# it. scripts/check-image-trust-sources.sh makes each built Bun image prove it refuses a
+# certificate that only the distro store would vouch for (#3543).
 #
 # The weekly schedule exists because staleness happens without a commit. Mozilla
 # removes a root, or Debian publishes a ca-certificates update, and an image that was
-# fine at merge is no longer current. A red scheduled run means: bump the runtime
-# (Dependabot watches every shipped Dockerfile's directory) or rebuild.
+# fine at merge is no longer current. A red scheduled run means: rebuild to refresh the
+# selected bundle, or bump the runtime (Dependabot watches every shipped Dockerfile).
 name: Image Trust Store
 
 on:

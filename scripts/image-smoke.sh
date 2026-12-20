@@ -16,6 +16,8 @@
 #   5. actually BINDS and SERVES: GET /api/health/live and /api/health/ready
 #      over the container network both answer 200 (an image that migrates and
 #      then fails to bind still passed before this probe existed),
+#   6. serves the neutral server-rendered invite page, whose React and QR
+#      dependencies must remain in the production install,
 # and PostgreSQL afterwards holds the migrated schema.
 #
 # Why --cpu exists: Bun >= 1.4 selects simdutf's no-op stub on a VM CPU model
@@ -88,9 +90,10 @@ cleanup_native() {
 # container started from the image under test (Bun is in it) — the same path
 # Caddy takes to the app in the compose deployment, so it proves the server
 # bound on the interface, not just loopback. Prints "HTTP <status>" then the
-# response body; exit 0 iff the status is 200. A connection failure prints
-# "HTTP 000" with the error text as the body.
+# response body; exit 0 iff the status is the expected one (200 by default).
+# A connection failure prints "HTTP 000" with the error text as the body.
 http_probe() {
+  local expected="${2:-200}"
   docker run --rm --network "$net" \
     --read-only --tmpfs /tmp:size=16M --security-opt no-new-privileges:true \
     --entrypoint bun "$IMAGE" -e "
@@ -98,7 +101,7 @@ http_probe() {
         .then(async (r) => {
           console.log('HTTP ' + r.status)
           console.log(await r.text())
-          process.exit(r.status === 200 ? 0 : 1)
+          process.exit(r.status === ${expected} ? 0 : 1)
         })
         .catch((err) => {
           console.log('HTTP 000')
@@ -252,6 +255,17 @@ native_smoke() {
     fi
   done
 
+  # The browser invite page is server-rendered with react-dom and qrcode.react.
+  # A malformed code must serve the neutral 404 page from production dependencies.
+  local invite_path='/onboarding?code=not-a-code' invite_out
+  if ! invite_out="$(http_probe "$invite_path" 404 2>&1)"; then
+    log "FAIL: GET $invite_path did not return the invite page's expected 404"
+    echo "$invite_out" | sed 's/^/[image-smoke]   probe: /'
+    return 1
+  fi
+  echo "$invite_out" | grep -q 'This link cannot be used' || { log "FAIL: the invite page did not render its neutral invalid-link body"; return 1; }
+  log "probe GET $invite_path -> HTTP 404 (neutral invite page rendered)"
+
   # The pre-deploy migration gate (deploy/ansible: the app role and
   # playbooks/update.yml run it from the image about to be deployed, before
   # that image migrates anything) must load from this image's production
@@ -268,7 +282,7 @@ native_smoke() {
   fi
   echo "$gate" | sed 's/^/[image-smoke]   gate: /'
   echo "$gate" | grep -q '^\[migration-safety\] OK' || { log "FAIL: the migration safety gate did not report OK"; return 1; }
-  log "PASS: SCRAM auth + migrations ($tables tables); /api/health/live + /api/health/ready serve 200; migration safety gate runs in the image"
+  log "PASS: SCRAM auth + migrations ($tables tables); health endpoints and invite page serve; migration safety gate runs in the image"
 }
 
 # ─────────────────────────────────────────────────────────────────────────
