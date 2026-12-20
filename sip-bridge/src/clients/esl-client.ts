@@ -5,7 +5,7 @@ import type {
   BridgeOptions,
   OriginateParams,
 } from '../bridge-client'
-import { assertSipHeader } from '../bridge-client'
+import { assertSipHeader, isBridgeLegId } from '../bridge-client'
 import { logger } from '../logger'
 
 export interface EslConfig {
@@ -18,10 +18,19 @@ export interface EslConfig {
 type EventHandler = (event: BridgeEvent) => void
 
 /** Events the bridge needs from FreeSWITCH — re-sent on EVERY (re)connect. */
-const EVENT_SUBSCRIPTION = 'event plain CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE RECORD_STOP DTMF'
+const EVENT_SUBSCRIPTION = 'event plain CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE RECORD_STOP DTMF BACKGROUND_JOB'
 
 /** FreeSWITCH channel variable: the leg drops display updates instead of sending them to its far end (#3694). */
 export const IGNORE_DISPLAY_UPDATES = 'ignore_display_updates'
+
+/** FreeSWITCH channel variable carrying an originated leg's app args; every event about the leg returns it. */
+export const APP_ARGS_VARIABLE = 'llamenos_app_args'
+
+/**
+ * What app args may contain: they go into the originate `{k=v,...}` block, with commas escaped.
+ * `@` is for a profile that takes the SIP Call-ID as the channel's UUID.
+ */
+const APP_ARGS_VALUE = /^[A-Za-z0-9._,@-]+$/
 
 /** How long an API command may wait for its reply before it is failed. */
 const COMMAND_TIMEOUT_MS = 10_000
@@ -35,6 +44,13 @@ interface PendingCommand {
   /** Set when the command timed out — its late reply is still consumed (FIFO matching) but ignored. */
   settled: boolean
   timer: ReturnType<typeof setTimeout> | null
+}
+
+/** A leg being originated: the PBX has not yet said whether it made the channel */
+interface PendingOrigination {
+  jobId: string
+  /** No argument = the PBX has the channel */
+  settle: (err?: Error) => void
 }
 
 interface EslMessage {
@@ -74,6 +90,9 @@ export class EslClient implements BridgeClient {
   private buffer = ''
 
   private commandQueue: PendingCommand[] = []
+
+  /** Originations in flight, by the leg's channel ID */
+  private readonly originations = new Map<string, PendingOrigination>()
 
   constructor(config: Partial<EslConfig> & { password: string }) {
     this.config = {
@@ -199,6 +218,9 @@ export class EslClient implements BridgeClient {
         cmd.reject(new Error(`[esl] ${reason}`))
       }
     }
+    for (const origination of [...this.originations.values()]) {
+      origination.settle(new Error(`[esl] ${reason}`))
+    }
   }
 
   private processBuffer(
@@ -307,6 +329,7 @@ export class EslClient implements BridgeClient {
 
       case 'text/event-plain': {
         const eventHeaders = this.parseHeaders(message.body)
+        this.trackOrigination(eventHeaders, message.body)
         const bridgeEvent = this.translateEslEvent(eventHeaders)
         if (bridgeEvent !== null) this.emit(bridgeEvent)
         break
@@ -314,6 +337,21 @@ export class EslClient implements BridgeClient {
 
       default:
         break
+    }
+  }
+
+  /**
+   * Settle an origination: the leg's CHANNEL_CREATE says the PBX has it; a failed job before
+   * that says it never will (no such gateway, nowhere to send it).
+   */
+  private trackOrigination(headers: Record<string, string>, event: string): void {
+    if (headers['Event-Name'] === 'CHANNEL_CREATE') {
+      this.originations.get(headers['Unique-ID'] ?? '')?.settle()
+    } else if (headers['Event-Name'] === 'BACKGROUND_JOB') {
+      const origination = [...this.originations.values()].find((o) => o.jobId === headers['Job-UUID'])
+      // The job's result is the body that follows the event's own headers.
+      const result = event.slice(event.indexOf('\n\n') + 2).trim()
+      origination?.settle(result.startsWith('-ERR') ? new Error(`[esl] originate failed: ${result}`) : undefined)
     }
   }
 
@@ -409,22 +447,26 @@ export class EslClient implements BridgeClient {
     const channelId = headers['Unique-ID'] ?? ''
     const timestamp = new Date().toISOString()
 
+    const entered = (args?: string[]): BridgeEvent => ({
+      type: 'channel_create',
+      channelId,
+      callerNumber: headers['Caller-Caller-ID-Number'] ?? '',
+      calledNumber: headers['Caller-Destination-Number'] ?? '',
+      args,
+      timestamp,
+    })
+
     switch (eventName) {
       case 'CHANNEL_CREATE':
-        return {
-          type: 'channel_create',
-          channelId,
-          callerNumber: headers['Caller-Caller-ID-Number'] ?? '',
-          calledNumber: headers['Caller-Destination-Number'] ?? '',
-          timestamp,
-        }
+        // An outbound channel is one FreeSWITCH dialled, never a caller. This event comes
+        // as it starts to ring; a leg of ours enters the application when it is answered.
+        if (isBridgeLegId(channelId) || headers['Call-Direction'] === 'outbound') return null
+        return entered()
 
       case 'CHANNEL_ANSWER':
-        return {
-          type: 'channel_answer',
-          channelId,
-          timestamp,
-        }
+        // As an originated channel enters Stasis on Asterisk: with its app args.
+        if (isBridgeLegId(channelId)) return entered(headers[`variable_${APP_ARGS_VARIABLE}`]?.split(','))
+        return { type: 'channel_answer', channelId, timestamp }
 
       case 'CHANNEL_HANGUP_COMPLETE': {
         const causeCode = Number.parseInt(headers['Hangup-Cause-Code'] ?? '0', 10)
@@ -468,7 +510,7 @@ export class EslClient implements BridgeClient {
 
   // ---- BridgeClient: Call Control ----
 
-  async originate(params: OriginateParams): Promise<{ id: string }> {
+  async originate(params: OriginateParams): Promise<void> {
     // Every leg this bridge originates is a volunteer's, and the caller on the other
     // end of the bridge is a stranger on a crisis line. When two legs are joined
     // FreeSWITCH can tell each end who the other is — a display update, sent after
@@ -481,20 +523,48 @@ export class EslClient implements BridgeClient {
     const vars: string[] = [`${IGNORE_DISPLAY_UPDATES}=true`]
     if (params.callerId) vars.push(`origination_caller_id_number=${params.callerId}`)
     if (params.timeout) vars.push(`originate_timeout=${params.timeout}`)
-    if (params.appArgs) vars.push(params.appArgs)
+    if (params.appArgs) {
+      if (!APP_ARGS_VALUE.test(params.appArgs)) throw new Error('[esl] Refusing app args that could rewrite the dial string')
+      vars.push(`${APP_ARGS_VARIABLE}=${params.appArgs.replaceAll(',', '\\,')}`)
+    }
     for (const [name, value] of Object.entries(params.sipHeaders ?? {})) {
       assertSipHeader(name, value)
       // mod_sofia adds a `sip_h_<name>` channel variable to the outbound INVITE as <name>.
       vars.push(`sip_h_${name}=${value}`)
     }
+    vars.push(`origination_uuid=${params.channelId}`)
 
-    const varsStr = vars.length > 0 ? `{${vars.join(',')}}` : ''
     const callerId = params.callerId ? ` XML default ${params.callerId}` : ''
-    const command = `originate ${varsStr}${params.endpoint} &park()${callerId}`
+    await this.originateInBackground(params.channelId, `originate {${vars.join(',')}}${params.endpoint} &park()${callerId}`)
+  }
 
-    const result = await this.sendCommand(command)
-    const uuid = result.replace(/^\+OK\s+/, '').trim()
-    return { id: uuid }
+  /**
+   * `bgapi`, not `api`: `api originate` replies only once the leg is answered, and until then
+   * the socket carries no events and takes no commands — so legs rang one after another, a
+   * hangup could not be seen, and a volunteer who took longer than the command timeout was
+   * counted as a failed dial (#3707).
+   */
+  private originateInBackground(channelId: string, command: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (!this.connected || !this.socket) {
+        reject(new Error('[esl] Not connected'))
+        return
+      }
+      const jobId = crypto.randomUUID()
+      const settle = (err?: Error): void => {
+        clearTimeout(timer)
+        this.originations.delete(channelId)
+        if (err) reject(err)
+        else resolve()
+      }
+      const timer = setTimeout(() => {
+        settle(new Error(`[esl] originate unconfirmed after ${COMMAND_TIMEOUT_MS}ms`))
+        // It may yet be placed, and nobody would be tracking it.
+        void this.hangup(channelId)
+      }, COMMAND_TIMEOUT_MS)
+      this.originations.set(channelId, { jobId, settle })
+      this.sendRaw(`bgapi ${command}\nJob-UUID: ${jobId}\n\n`)
+    })
   }
 
   async hangup(channelId: string): Promise<void> {

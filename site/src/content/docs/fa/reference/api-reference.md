@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 همه مجوزهای موجود را بر اساس دامنه سازماندهی شده برمی‌گرداند.
 
-### وضعیت راه‌اندازی
-
-```
-GET /api/settings/setup
-```
-
-**مجوز:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**مجوز:** `settings:manage`
-
 ---
 
 ## فایل‌ها
@@ -1396,19 +1382,19 @@ POST /api/hubs/:hubId/keys/headers/rewrap
 GET /api/setup/state
 ```
 
-**احراز هویت:** الزامی
+**مجوز:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**مجوز:** `settings:manage`
+**مجوز:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**مجوز:** `settings:manage`
+**مجوز:** `settings:manage-setup`
 
 **بدنه:**
 

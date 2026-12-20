@@ -2,6 +2,7 @@
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build app
+#   (CI adds -f docker-compose.ci-images.yml and passes --no-build instead: #3797)
 #   # Then wait for health: timeout 120 bash -c 'until curl -sf http://localhost:3000/api/health; do sleep 2; done'
 #
 # Changes from production:
@@ -43,36 +44,14 @@ services:
       - web
 
   app:
-    # Import the registry-hosted BuildKit layer cache that
-    # .github/workflows/docker-buildcache.yml refreshes nightly (and on any
-    # main-branch change to bun.lockb/packages/crypto//Dockerfile — see that
-    # workflow for why). This is the fix for #902: bootstrap-backend's
-    # `docker compose up -d --build --wait app` runs on a fresh ubuntu-latest
-    # runner with an empty local cache every time, so without this the
-    # `deps` (bun install) and `rust-builder` (cargo build --release) stages
-    # rebuilt from scratch on every CI run regardless of what actually
-    # changed. Docker still invalidates by content hash on import — a PR
-    # that changes bun.lockb or packages/crypto/** still rebuilds exactly
-    # those layers — this only lets an unrelated-file PR pull instead of
-    # rebuild. Cache import is a soft dependency: a missing/unreachable tag
-    # falls back to a normal build rather than failing the job. The ref
-    # below is the literal form of `ghcr.io/${{ github.repository }}`
-    # *lowercased* (the same GHCR package release.yml's docker-stable job
-    # already publishes real images to). It is imported ANONYMOUSLY, so that
-    # package must be public; when it is not, the import 401s and the build
-    # runs cold (#2628) — docker-buildcache.yml's last step fails loudly then. Compose has no expression
-    # context to derive it from, so this is a hand-maintained mirror of the
-    # producer's tag in docker-buildcache.yml — a rail in
-    # tests/orchestrator/ghcr-image-ref-lowercase.test.ts fails if the two
-    # ever drift apart, because a mismatch here is otherwise silent (a cache
-    # miss only costs a rebuild, it does not fail anything).
-    #
-    # Two things make the literal differ from a naive `github.repository`
-    # paste: the owner moved to `Llamenos-Hotline`, and OCI registries reject
-    # a mixed-case repository path, so the producer folds it to lowercase.
-    build:
-      cache_from:
-        - type=registry,ref=ghcr.io/llamenos-hotline/llamenos-platform:buildcache
+    # CI does not build this image here (#3797). One `backend-images` job per run
+    # builds it, with an authenticated registry layer cache in the internal CI
+    # package, and every job that starts the stack loads exactly those bytes and
+    # layers docker-compose.ci-images.yml on top (`up --no-build`). So there is no
+    # `cache_from` on this service: the anonymous import of the release package's
+    # `:buildcache` this used to carry 401'd in 58 of 96 jobs and rebuilt from
+    # scratch every time (#2628). A developer's local `up --build` is unchanged
+    # and simply builds with the local cache.
     ports:
       - "${APP_PORT:-3000}:3000"
     read_only: false

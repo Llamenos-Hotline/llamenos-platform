@@ -54,7 +54,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.23.0"
+        versionName = "0.23.2"
 
         testInstrumentationRunner = "org.llamenos.hotline.CucumberHiltRunner"
 
@@ -268,9 +268,11 @@ val copyFeatureFiles by tasks.registering(Copy::class) {
     from("${rootProject.projectDir}/../../packages/test-specs/features/platform/mobile") { into("platform/mobile") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/admin/blast-campaign.feature") { into("admin") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/admin/custom-fields.feature") { into("admin") }
+    from("${rootProject.projectDir}/../../packages/test-specs/features/admin/shift-management.feature") { into("admin") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/contacts.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/dashboard.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/note-encryption.feature") { into("core") }
+    from("${rootProject.projectDir}/../../packages/test-specs/features/core/role-deletion.feature") { into("core") }
     into("src/androidTest/assets/features")
 }
 
@@ -672,4 +674,26 @@ dependencies {
     // fixture's fixed X25519 reader key (Argon2id KEK), so the real mobileUnlock path
     // can load it. Test-only: the app never derives a KEK outside Rust.
     androidTestImplementation(libs.bouncycastle.prov)
+}
+
+// cucumber-core's formatters (testng-xml-formatter 0.2.0, junit-xml-formatter 0.5.0) ask for
+// io.cucumber:query as the DYNAMIC range [12.2.0,13.0.0). Gradle lists a range's versions from
+// the registry once its cached listing is older than 24 hours, and the warm dependency cache is
+// only rewritten when the dependency files change, so every shard re-asked Maven Central for
+// maven-metadata.xml at the same moment, from one egress address. One HTTP 429 disables the
+// repository for the rest of the build, and this range was then the only resolution that could
+// not be answered from the cache: merge group 49964299988 lost android-e2e (1) to it, on all three
+// attempts, while its warm-cache siblings passed (#3222). 12.2.0 is the highest version in that
+// range on Maven Central (the next release is 13.0.0), so the graph is byte-for-byte the same.
+// The rule matches the exact requested range, so a cucumber upgrade that moves the range makes
+// it inert instead of silently downgrading, and the new range is visible again.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "io.cucumber" && requested.name == "query" &&
+            requested.version == "[12.2.0,13.0.0)"
+        ) {
+            useVersion("12.2.0")
+            because("a dynamic range re-queries the registry every 24h; 12.2.0 is its newest version (#3222)")
+        }
+    }
 }

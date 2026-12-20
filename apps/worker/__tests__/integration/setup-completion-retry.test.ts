@@ -83,7 +83,7 @@ describe('a retried setup completion keeps the admin\'s call settings (#2195)', 
     expect(failOnce).toHaveBeenCalledTimes(1)
     const afterFirst = await services.hubs.getHubs()
     expect(afterFirst.hubs.map(h => h.id)).toEqual([firstFounding.id])
-    expect((await services.setupState.getSetupState()).setupCompleted).toBe(false)
+    expect((await services.setupState.getDeployment()).setupCompleted).toBe(false)
 
     // Attempt 2: a fresh hub id, as a reloaded client sends.
     const retryFounding = founding(identity, head)
@@ -96,6 +96,6 @@ describe('a retried setup completion keeps the admin\'s call settings (#2195)', 
     const { hubs } = await services.hubs.getHubs()
     expect(hubs.map(h => h.id)).toEqual([firstFounding.id])
     expect(await services.callSettings.getCallSettings(firstFounding.id)).toMatchObject(settings)
-    expect((await services.setupState.getSetupState()).setupCompleted).toBe(true)
+    expect((await services.setupState.getDeployment()).setupCompleted).toBe(true)
   })
 })

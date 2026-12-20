@@ -24,7 +24,7 @@ import { ed25519PubkeyFromSeed, ed25519Sign, hubChainCall, importedIdentityInit,
 import type { ChainHead, HubChainLink, LinkIntent, UnsignedHubLink } from '@protocol/schemas/hub-chain'
 import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, type GroupGrant, type GroupRef, type HubTier, type HubValueType, type StoredSealedTier, type V2ClientStepOps } from '@protocol/schemas/sealed'
 import type { Hub } from '@shared/types'
-import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, catalogVersionOf, expandPermissions } from '@shared/permissions'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import type { Database } from '../db'
 import { users } from '../db/schema'
@@ -115,8 +115,14 @@ export class DevFixtureService {
     return { seq: epoch.seqNo, hash: epoch.hash }
   }
 
-  /** The bundle definitions a hub's role links may name: `{bundle, permissions}`, permissions sorted. */
+  /**
+   * The bundle definitions a hub's role links may name: `{bundle, permissions}`,
+   * permissions sorted, expanded at the catalogue version the hub's chain is at
+   * (a new hub: the newest, which its genesis pins) — #3648.
+   */
   private async grantableBundles(hubId: string | null, only?: readonly string[]): Promise<Array<{ bundle: string; permissions: string[] }>> {
+    const state = hubId === null ? null : await this.parts.hubChain.state(hubId)
+    const catalogVersion = state ? catalogVersionOf(state) : CATALOG_VERSION
     const catalog = await loadRoleCatalog(this.db)
     const known = new Set(catalog.map(r => r.id))
     const defs = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
@@ -125,7 +131,7 @@ export class DevFixtureService {
       : hubGrantableRoleIds(only ?? defs.map(r => r.id), catalog, hubId)
     return ids.map(bundle => ({
       bundle,
-      permissions: [...expandPermissions(defs.find(r => r.id === bundle)?.permissions ?? [])].sort(),
+      permissions: [...expandPermissions(defs.find(r => r.id === bundle)?.permissions ?? [], catalogVersion)].sort(),
     }))
   }
 

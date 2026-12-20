@@ -3873,8 +3873,15 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     [
       'a workflows-only change (not ci.yml itself)',
       ['.github/workflows/fleet-verify.yml'],
-      [] as string[],
-      ALL_GATED_JOBS,
+      // `audit` runs on every non-docs-only change (#3796): shipped-code advisories and
+      // an expired tooling-only deadline block every merge, so any code change wakes it.
+      //
+      // `backend-unit` RUNS here too (#3817): its fleet-orchestrator tests read the
+      // workflow files (carrier-refresh, fleet-review-*, release-*), so a diff confined to
+      // `.github/workflows/` must run them. Before the narrow group's inputs were part of
+      // the `orchestrator` flag it skipped, and those tests judged nothing on such a diff.
+      ['audit', 'backend-unit'],
+      ALL_GATED_JOBS.filter((j) => j !== 'audit' && j !== 'backend-unit'),
     ],
     [
       // `crypto-tests` RUNS here: packages/crypto/tests/envelope_aad_cross_platform.rs
@@ -3883,32 +3890,30 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // It used to be listed as skipped, which pinned the #1941 gap in place.
       'an apps/ios/-only change',
       ['apps/ios/Sources/App/Foo.swift'],
-      ['ios-build-test', 'crypto-tests'],
-      ALL_GATED_JOBS.filter((j) => j !== 'ios-build-test' && j !== 'crypto-tests'),
+      ['ios-build-test', 'crypto-tests', 'audit'],
+      ALL_GATED_JOBS.filter((j) => j !== 'ios-build-test' && j !== 'crypto-tests' && j !== 'audit'),
     ],
     [
       'an apps/android/-only change (CryptoService.kt label-id table)',
       ['apps/android/app/src/main/java/org/llamenos/hotline/crypto/CryptoService.kt'],
-      ['android-build-test', 'crypto-tests'],
-      ['ios-build-test', 'audit'],
+      ['android-build-test', 'crypto-tests', 'audit'],
+      ['ios-build-test'],
     ],
     [
       'a src/client/-only change (hub-key-manager.ts is read by the AAD cross-platform test)',
       ['src/client/lib/hub-key-manager.ts'],
-      ['crypto-tests'],
-      ['ios-build-test', 'android-build-test', 'android-e2e', 'audit'],
+      ['crypto-tests', 'audit'],
+      ['ios-build-test', 'android-build-test', 'android-e2e'],
     ],
     [
       'a packages/protocol/-only change',
       ['packages/protocol/schemas/foo.ts'],
-      ['ios-build-test', 'android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'crypto-tests'],
-      // `audit` stays scoped to dependency manifests even on a shared-dep
-      // change that runs everything else — this PR touched neither
-      // package.json nor bun.lock and must not be blocked by a pre-existing
-      // advisory. `migration-drift` and `ansible-validate` run too (both
-      // gate on `backend`, which a shared-dep change sets), so only `audit`
-      // is expected to skip.
-      ['audit'],
+      ['ios-build-test', 'android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'crypto-tests', 'audit'],
+      // `audit` used to be the one job a shared-dep change skipped (it was scoped to
+      // dependency manifests). It now runs on any non-docs-only change (#3796), so it is
+      // in the run list and nothing is expected to skip. `migration-drift` and
+      // `ansible-validate` run too (both gate on `backend`, which a shared-dep change sets).
+      [],
     ],
     [
       // Round 2 of #664's review (fleet/review on PR #862): a
@@ -3924,13 +3929,13 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // above, for the pair that pins both directions.
       'a packages/test-specs/-only change, outside the mobile corpus',
       ['packages/test-specs/features/security/foo.feature'],
-      ['desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate'],
+      ['desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit'],
       // `ios-build-test` and `crypto-tests` correctly skip — iOS doesn't
       // consume packages/test-specs/ yet (ios-e2e.yml stays dispatch-only
-      // pending #661) and this touches no Rust. `audit` stays scoped to
-      // dependency manifests. The android jobs skip because this feature is
-      // not one Android reads.
-      ['ios-build-test', 'crypto-tests', 'audit', 'android-build-test', 'android-e2e'],
+      // pending #661) and this touches no Rust. `audit` RUNS: it wakes on any
+      // non-docs-only change (#3796). The android jobs skip because this
+      // feature is not one Android reads.
+      ['ios-build-test', 'crypto-tests', 'android-build-test', 'android-e2e'],
     ],
     [
       // The mobile half of the same corpus DOES reach Android: ci.yml's
@@ -3941,8 +3946,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // row fail, so the narrowing cannot be over-applied either.
       'a packages/test-specs/ change INSIDE the mobile corpus',
       ['packages/test-specs/features/platform/mobile/hubs/hub-self-service.feature'],
-      ['android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate'],
-      ['ios-build-test', 'crypto-tests', 'audit'],
+      ['android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit'],
+      ['ios-build-test', 'crypto-tests'],
     ],
     [
       // The marketing site is built and tested by `site-tests` and by nothing else; a
@@ -3974,8 +3979,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
         'tests/orchestrator/ci.test.ts',
         'tests/orchestrator/guards.test.ts',
       ],
-      ['backend-unit'],
-      ALL_GATED_JOBS.filter((j) => j !== 'backend-unit'),
+      ['backend-unit', 'audit'],
+      ALL_GATED_JOBS.filter((j) => j !== 'backend-unit' && j !== 'audit'),
     ],
   ])('%s: the right ci.yml jobs run and skip', (_name, files, expectRun, expectSkip) => {
     const outputs = classify(files as string[])
@@ -3997,9 +4002,11 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // pins the exact if: text instead, independent of any scenario.
   it.each([
     ['ios-build-test', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'"],
-    ['ios-e2e', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'"],
-    ['android-build-test', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.android == 'true'"],
-    ['android-e2e', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.android == 'true'"],
+    ['ios-e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.ios_forced_full == 'true')"],
+    // #3788: the Android unit tests and lint report on the PR head too, not only
+    // in the merge group. Dropping `pr_gate` puts them back in the queue alone.
+    ['android-build-test', "(needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.android == 'true'"],
+    ['android-e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.android_forced_full == 'true')"],
     ['desktop-unit', "needs.changes.outputs.desktop == 'true'"],
     // #1641's four newly-wired tiers. Each ran in no workflow at all before
     // it, so the mutation that matters most here is the reverse of the usual
@@ -4014,8 +4021,10 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     ['repo-tests', "needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.release_only == 'true'"],
     ['crypto-tests', "needs.changes.outputs.crypto == 'true'"],
     ['migration-drift', "needs.changes.outputs.backend == 'true'"],
-    ['backend-bdd', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.backend == 'true'"],
-    ['e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')"],
+    // #3788: as android-build-test above. `backend-bdd-opt-in` stays queue-only.
+    ['backend-bdd', "(needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.backend == 'true'"],
+    ['backend-bdd-opt-in', "needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.backend == 'true'"],
+    ['e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')"],
     ['backend-unit', "needs.changes.outputs.backend == 'true' || needs.changes.outputs.orchestrator == 'true'"],
     // Deliberately NOT revalidate-gated, unlike backend-bdd and e2e: one
     // postgres service container on a hosted runner, contending for nothing
@@ -4024,7 +4033,10 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     // merge queue — fail this test rather than let that happen quietly (#1167).
     ['backend-integration', "needs.changes.outputs.backend == 'true'"],
     ['ansible-validate', "needs.changes.outputs.ansible == 'true' || needs.changes.outputs.backend == 'true'"],
-    ['audit', "needs.changes.outputs.audit == 'true'"],
+    // Every non-docs-only change, not only manifest changes (#3796): shipped-code advisories
+    // and an expired tooling-only deadline block every merge. Narrowing it back to `audit`
+    // alone would let a PR with no manifest change merge past either rule.
+    ['audit', "needs.changes.outputs.app == 'true' || needs.changes.outputs.audit == 'true'"],
     // Runs only for site/ (and CHANGELOG.md, and this file). `docs_only` is no substitute:
     // site/ is exempt from it so that a site change counts as "not docs-only", which
     // names no suite — before this job, no workflow ran site/'s tests at all (#3455).
@@ -4094,32 +4106,57 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   })
 
   describe('heavy suites run only where their verdict gates a merge (#1426)', () => {
-    /** Every suite heavy enough that re-running it costs a scarce runner. */
-    const HEAVY = ['e2e', 'desktop-e2e', 'backend-bdd', 'android-build-test', 'android-e2e', 'ios-build-test', 'ios-e2e']
+    /** Heavy suites that stay in the merge queue alone: every UI e2e tier, the
+     *  iOS unit tests (the Macs cannot take them yet, #3788's measurement) and
+     *  the opt-in backend project (0 real verdicts in 30 days). */
+    const QUEUE_ONLY = ['e2e', 'desktop-e2e', 'backend-bdd-opt-in', 'android-e2e', 'ios-build-test', 'ios-e2e']
+    /** Heavy suites that ALSO report on the PR head (#3788): hosted Linux, no
+     *  secrets, and the two cheapest avoidable queue ejections measured. */
+    const PR_AND_QUEUE = ['backend-bdd', 'android-build-test']
+    const HEAVY = [...QUEUE_ONLY, ...PR_AND_QUEUE]
     /** Cheap, and deliberately still run on push so `ci-status` on main keeps
      *  a real signal for `docker-canary` rather than a near-vacuous one. */
     const STILL_RUNS_EVERYWHERE = ['backend-unit', 'desktop-unit', 'crypto-tests', 'migration-drift']
 
-    /** Everything true: isolates the EVENT dimension from the PATH dimension. */
-    const allPathsTrue = (revalidate: string) => ({
-      revalidate, app: 'true', ios: 'true', ios_tier: 'full', android: 'true',
+    /** Everything true: isolates the EVENT dimension from the PATH dimension.
+     *  `event` mirrors ci.yml's `changes` outputs: `revalidate` is merge_group or
+     *  workflow_dispatch, `pr_gate` is pull_request, and push is neither. */
+    const allPathsTrue = (event: 'push' | 'pull_request' | 'merge_group') => ({
+      revalidate: String(event === 'merge_group'), pr_gate: String(event === 'pull_request'),
+      app: 'true', ios: 'true', ios_tier: 'full', ios_compile: 'true', android: 'true',
       desktop: 'true', backend: 'true', crypto: 'true', ansible: 'true',
       audit: 'true', site: 'true', orchestrator: 'true', docs_only: 'false',
     })
+    const runsOn = (job: string, event: 'push' | 'pull_request' | 'merge_group') =>
+      evalJobIf(jobLevelIf(jobBlock(ciYaml(), job)), allPathsTrue(event))
 
-    it.each(HEAVY)('"%s" SKIPS outside the merge queue even with every path flag set', (job) => {
-      const runs = evalJobIf(jobLevelIf(jobBlock(ciYaml(), job)), allPathsTrue('false'))
-      expect(runs, `"${job}" ran on an event where its verdict gates nothing (push, or pull_request)`).toBe(false)
+    it.each(HEAVY)('"%s" SKIPS on a push even with every path flag set', (job) => {
+      expect(runsOn(job, 'push'), `"${job}" ran on a push, where its verdict gates nothing`).toBe(false)
+    })
+
+    it.each(QUEUE_ONLY)('"%s" SKIPS on a pull_request even with every path flag set', (job) => {
+      expect(runsOn(job, 'pull_request'), `"${job}" ran on a pull_request; only ${PR_AND_QUEUE.join(', ')} are allowed to (#3788)`).toBe(false)
+    })
+
+    it.each(PR_AND_QUEUE)('"%s" RUNS on a pull_request when its paths changed (#3788)', (job) => {
+      expect(runsOn(job, 'pull_request'), `"${job}" stopped reporting on the PR head, so a unit failure is first seen in the queue`).toBe(true)
     })
 
     it.each(HEAVY)('"%s" RUNS in the merge queue when its paths changed', (job) => {
-      const runs = evalJobIf(jobLevelIf(jobBlock(ciYaml(), job)), allPathsTrue('true'))
-      expect(runs, `"${job}" stopped running in the one place it actually gates a merge`).toBe(true)
+      expect(runsOn(job, 'merge_group'), `"${job}" stopped running in the one place it actually gates a merge`).toBe(true)
+    })
+
+    it.each(PR_AND_QUEUE)('"%s" still SKIPS on a pull_request whose paths did not change it — a docs-only PR (#3788)', (job) => {
+      const docsOnly = {
+        ...allPathsTrue('pull_request'),
+        app: 'false', ios: 'false', ios_tier: 'none', ios_compile: 'false', android: 'false', desktop: 'false',
+        backend: 'false', crypto: 'false', ansible: 'false', audit: 'false', site: 'false', orchestrator: 'false', docs_only: 'true',
+      }
+      expect(evalJobIf(jobLevelIf(jobBlock(ciYaml(), job)), docsOnly), `"${job}" ran on a PR that changed no platform path`).toBe(false)
     })
 
     it.each(STILL_RUNS_EVERYWHERE)('"%s" is NOT suppressed — cheap, and keeps PRs and main a real signal', (job) => {
-      const runs = evalJobIf(jobLevelIf(jobBlock(ciYaml(), job)), allPathsTrue('false'))
-      expect(runs, `"${job}" was swept into the revalidate gate; only the heavy suites belong there`).toBe(true)
+      expect(runsOn(job, 'push'), `"${job}" was swept into the revalidate gate; only the heavy suites belong there`).toBe(true)
     })
 
     it('`revalidate` is derived from the event, never from a path flag', () => {
@@ -4659,7 +4696,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // this file, and this pins the gates character-identical in both
   // directions: dropping `revalidate` from either, dropping either path term,
   // or deleting an `if:` outright must fail here.
-  const E2E_GATE = "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')"
+  const E2E_GATE = "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')"
 
   it.each([['e2e'], ['desktop-e2e']])('ci.yml "%s" carries exactly the shared e2e gate — changing either term must fail this test', (job) => {
     expect(jobLevelIf(jobBlock(ciYaml(), job))).toBe(E2E_GATE)
@@ -4704,7 +4741,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     // name both sides agree on is the contract.
     expect(jobBlock(ciYaml(), 'build')).toContain('name: app-build')
     expect(chromium).toContain('name: app-build')
-    expect(chromium.match(/\n {4}needs: (.+)/)?.[1]).toBe('[changes, build]')
+    expect(chromium.match(/\n {4}needs: (.+)/)?.[1]).toBe('[changes, build, backend-images]')
   })
 
   // desktop-e2e.yml is gone: its chromium tier moved into ci.yml above. The
@@ -4819,14 +4856,19 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // satisfied with a comment mentioning the filename. Both of the other two
   // have since lost their own `changes` job — ios-e2e.yml to #1420/#1428,
   // desktop-e2e.yml to the consolidation above — so the property worth
-  // pinning is the stronger one: exactly one workflow EXECUTES the
-  // classifier, and it is ci.yml. A second copy anywhere fails here.
-  it('exactly one workflow executes the shared classification script — no second copy of the path map', () => {
+  // pinning is the stronger one: the classifier is only ever EXECUTED, never
+  // re-derived. ci.yml is its owner; main-canary.yml's `gate` job (#3799) is the
+  // one other caller, because "skip the scheduled canary when nothing the
+  // queue's desktop scope covers has changed" is the same question and must not
+  // get its own path list (its old `paths-ignore` was exactly that second copy,
+  // and had drifted: it ran on CI-tooling-only pushes the queue skips). A third
+  // caller, or any copy of the map, fails here.
+  it('only ci.yml and the main-canary gate execute the shared classification script — no second copy of the path map', () => {
     const dir = join(process.cwd(), '.github', 'workflows')
     const callers = readdirSync(dir)
       .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
       .filter((f) => /bash \.github\/scripts\/detect-changed-platforms\.sh/.test(workflowText(f)))
-    expect(callers).toEqual(['ci.yml'])
+    expect(callers).toEqual(['ci.yml', 'main-canary.yml'])
   })
 
   /**

@@ -2752,7 +2752,12 @@
   },
   "notification": {
     "callBody": "A caller needs assistance",
-    "incomingCall": "Incoming Call"
+    "incomingCall": "Incoming Call",
+    "newActivity": "Ou gen nouvo aktivite.",
+    "newMessage": "Ou gen yon nouvo mesaj.",
+    "newVoicemail": "Ou gen yon nouvo mesaj vokal.",
+    "shiftReminder": "Orè travay ou a pral kòmanse talè.",
+    "newAssignment": "Ou gen yon nouvo asiyasyon."
   },
   "notificationChannelCalls": "Calls",
   "notificationChannelGeneral": "General",
@@ -4910,6 +4915,22 @@
       "approved": "Apwouve",
       "rejected": "Rejte",
       "failed": "Nou pa t ka fini sa. Eseye ankò."
+    },
+    "catalogUpgrade": {
+      "title": "Mizajou katalòg pèmisyon",
+      "description": "Aplikasyon an konnen kounye a pèmisyon ke wòl hub sa a poko siyen pou yo. Mizajou a re-siyen wòl sa yo ak sa ki nan lis la; anyen pa ajoute jiskaske ou konfime.",
+      "adds": "Ajoute: {{permissions}}",
+      "addsNothing": "Pa ajoute anyen; se sèlman vèsyon katalòg la ki chanje",
+      "removes": "Retire: {{permissions}}",
+      "left": "Pa mete ajou: {{roles}}. Wòl sa yo kenbe pèmisyon yo genyen kounye a.",
+      "confirm": "Mete ajou",
+      "done": "Wòl yo mete ajou",
+      "failed": "Pa t kapab fini mizajou a. Revize l ankò epi eseye ankò."
+    },
+    "foundingReview": {
+      "title": "Fini kreye hub sa a",
+      "description": "Kreyasyon hub sa a te entèwonp, epi wòl fondatè ou a se yon wòl pèsonalize. Verifye pèmisyon l ap genyen; anyen pa siyen toutotan ou pa apwouve.",
+      "permissions": "Pèmisyon: {{permissions}}"
     }
   },
   "_same_as_en": [

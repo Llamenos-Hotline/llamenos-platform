@@ -18,6 +18,7 @@ import {
   MAX_RETRIES,
   MAX_RETRY_AFTER_MS,
 } from './api'
+import { addAssigneeEnvelopes } from './api/conversations'
 import * as keyManager from './key-manager'
 import { offlineQueue, OfflineQueueStorageError } from './offline-queue'
 import * as platform from './platform'
@@ -515,6 +516,38 @@ describe('request retry logic', () => {
     Object.defineProperty(navigator, 'onLine', { value: false, writable: true, configurable: true })
 
     await expect(request('/auth/login', { method: 'POST', body: '{}' })).rejects.toBeInstanceOf(NetworkError)
+    expect(offlineQueue.pendingCount).toBe(0)
+
+    Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })
+  })
+
+  it('does not queue a write that opted out of offline replay', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+
+    Object.defineProperty(navigator, 'onLine', { value: false, writable: true, configurable: true })
+
+    await expect(request('/notes', { method: 'POST', body: '{}', queueOffline: false })).rejects.toBeInstanceOf(NetworkError)
+    expect(offlineQueue.pendingCount).toBe(0)
+
+    Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })
+  })
+
+  it('does not queue the assignee re-wrap, which the next reconnect sweep derives afresh', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    keyManager.markUnlocked('test-pubkey')
+
+    Object.defineProperty(navigator, 'onLine', { value: false, writable: true, configurable: true })
+
+    // The same hub-scoped write, left at the default, is queued: the only
+    // difference is the opt-out.
+    await expect(request('/hubs/hub-1/conversations/conv-1/assignee-envelopes', { method: 'POST', body: '{}' }))
+      .rejects.toBeInstanceOf(OfflineQueuedError)
+    expect(offlineQueue.pendingCount).toBe(1)
+    await offlineQueue.clear()
+
+    await expect(addAssigneeEnvelopes('hub-1', 'conv-1', { envelopes: [] })).rejects.toBeInstanceOf(NetworkError)
     expect(offlineQueue.pendingCount).toBe(0)
 
     Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })

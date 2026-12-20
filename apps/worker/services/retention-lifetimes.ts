@@ -183,6 +183,7 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   puk_envelopes: owned('user'),
   sigchain_links: owned('user'),
   user_security_prefs: owned('user'),
+  setup_progress: owned('user'),
   user_role_envelopes: owned('user'),
   system_settings: owned('platform'),
   retention_platform_floors: owned('platform'),

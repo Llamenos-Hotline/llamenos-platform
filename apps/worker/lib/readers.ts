@@ -31,11 +31,11 @@
  * (`lib/admin-envelopes.ts`); it is never folded in here.
  */
 import type { Database } from '../db'
-import { READER_PURPOSE_PERMISSIONS, SUBJECT_READER_PURPOSE_PERMISSIONS, type Permission } from '@shared/permissions'
+import { CATALOG_VERSION, READER_PURPOSE_PERMISSIONS, SUBJECT_READER_PURPOSE_PERMISSIONS, permissionIntroducedIn, readerPurposeIntroducedIn, type HubRoleAssignment, type Permission, type RoleCatalog } from '@shared/permissions'
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
 import { ServiceError } from '../services/service-error'
 import { resolveEncryptionPubkeys } from './encryption-keys'
-import { listHolderPubkeys } from './hub-admin'
+import { adminStateOf, holdsInHub, listHolderPubkeys } from './hub-admin'
 import { hpkeRecipientPubkey, type HpkeRecipientPubkey } from './hpke-recipient'
 
 /**
@@ -59,6 +59,36 @@ export const CONTACT_TIER_PERMISSIONS = {
   summary: [['contacts:view'], ['contacts:view-pii']],
   pii: [['contacts:view-pii']],
 } as const satisfies Record<string, readonly (readonly Permission[])[]>
+
+/**
+ * What a member must hold IN THE HUB to set, rotate or clear its escrow key.
+ *
+ * A7: "set/rotated by hub admins (`hubs:manage-keys`)". The escrow key reads
+ * every purpose and every contact tier, so installing one hands its holder a
+ * reader of everything the hub seals. Nobody may confer read access they do
+ * not hold themselves: the setter needs `hubs:manage-keys` AND every reader purpose's permissions (which
+ * include the admin minimum). Otherwise a custom role granting only
+ * `hubs:manage-keys` would be a path to reading every note.
+ */
+export function hubEscrowManagePermissions(catalogVersion: number): string[] {
+  // Under the hub chain's catalogue version (#3648): a purpose, or a
+  // permission, a later version introduced is no reader in this hub yet, so it
+  // is no requirement either — the crate's `escrow_set` rule, bounded the same.
+  const purposes = Object.entries(READER_PURPOSE_PERMISSIONS)
+    .filter(([purpose]) => readerPurposeIntroducedIn(purpose) <= catalogVersion)
+    .flatMap(([, perms]) => perms)
+  return [
+    ...new Set([
+      'hubs:manage-keys',
+      ...purposes,
+      // The escrow key is a reader of every contact tier too (#2741).
+      ...Object.values(CONTACT_TIER_PERMISSIONS).flat(2),
+    ]),
+  ].filter(p => permissionIntroducedIn(p) <= catalogVersion)
+}
+
+/** {@link hubEscrowManagePermissions} under the newest catalogue. */
+export const HUB_ESCROW_MANAGE_PERMISSIONS: readonly string[] = hubEscrowManagePermissions(CATALOG_VERSION)
 
 /**
  * The reader set of `hubId` for `purpose`: the registered device X25519 keys
@@ -176,3 +206,36 @@ export async function subjectReadersFor(
   }
   return readers
 }
+
+/**
+ * Refuse a hub escrow key change by anyone who does not hold
+ * {@link HUB_ESCROW_MANAGE_PERMISSIONS} in that hub's OWN role assignments.
+ *
+ * The usual route guard resolves hub permissions through
+ * `resolveHubPermissions`, which hands a global super-admin `*` in every hub.
+ * For this setting that would be a D1 violation by construction: whoever
+ * installs the escrow key holds a reader of every purpose, so a super-admin
+ * able to install one could read any hub. "The escrow key is controlled by the
+ * hub" (D1) means the hub's roles, and only those, decide.
+ */
+export function assertMayManageHubEscrow(
+  actor: { active: boolean; status?: string; hubRoles?: HubRoleAssignment[] },
+  hubId: string,
+  catalog: RoleCatalog,
+  /** The hub chain's catalogue version (the newest for a hub with no chain). */
+  catalogVersion: number,
+): void {
+  const state = adminStateOf({
+    active: actor.active,
+    status: actor.status ?? 'active',
+    hubRoles: actor.hubRoles ?? [],
+  })
+  const required = hubEscrowManagePermissions(catalogVersion)
+  if (!holdsInHub(state, hubId, required, catalog)) {
+    throw new ServiceError(
+      403,
+      `Managing a hub's escrow key requires ${required.join(', ')} from roles in that hub`,
+    )
+  }
+}
+

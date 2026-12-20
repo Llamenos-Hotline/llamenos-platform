@@ -365,6 +365,62 @@ function requireAri(config: TelephonyProviderConfig): DeploymentAri {
 }
 
 /**
+ * The media policy of a volunteer endpoint: the only media the PBX accepts from
+ * (and offers to) a volunteer is DTLS-SRTP, profile `UDP/TLS/RTP/SAVP`
+ * (RFC 5764 §4.1.2). Exported so the live tests provision exactly this and
+ * cannot drift from it (#3147).
+ *
+ * `media_encryption: dtls` is what refuses everything else: plain `RTP/AVP` and
+ * SDES `RTP/SAVP` (`a=crypto`) are a 488 with no channel.
+ *
+ * `use_avpf` is deliberately NOT set. With it unset the one profile Asterisk
+ * accepts is `UDP/TLS/RTP/SAVP`, which is what every shipped client offers: the
+ * Android and desktop Linphone cores set no AVPF mode, so they offer SAVP.
+ * `use_avpf: yes` moves the accepted (and offered) profile to
+ * `UDP/TLS/RTP/SAVPF` and makes Asterisk answer a 488 to a SAVP offer, so
+ * setting it before every client offers SAVPF (`linphone_core_set_avpf_mode` /
+ * `core.avpfMode = Enabled`) would take every volunteer's calls down. Turn it on
+ * in the same change that lands the last client, not before (#3147).
+ */
+export const VOLUNTEER_MEDIA_POLICY = {
+  // DTLS-SRTP (RFC 5764), and the client applies what this says rather than
+  // hardcoding an algorithm — the pair that could not negotiate in #1188 was
+  // a client mandating SDES-SRTP against this.
+  //
+  // Chosen over SDES-SRTP because SDES carries the media key in the SDP,
+  // which the server reads and could log; a DTLS handshake derives it
+  // between the endpoints, so the key never appears in signalling.
+  //
+  // It does NOT make the leg end-to-end: Asterisk terminates DTLS-SRTP, so
+  // it holds the media key for this hop and can read the audio. Closing that
+  // is SFrame's job (packages/crypto implements the key schedule, and this
+  // endpoint's dialplan context is VOLUNTEER_DIALPLAN_CONTEXT —
+  // `volunteers-sframe`). SFrame encrypts the RTP PAYLOAD underneath
+  // whatever transport protection is in use, so this choice preserves that
+  // path rather than foreclosing it — and DTLS-SRTP is the better hop-by-hop
+  // layer to put underneath it. The constraint SFrame will add is that the
+  // PBX must not transcode an SFrame stream, which means agreeing one
+  // pass-through codec on both legs rather than the `ulaw,alaw,opus` set the
+  // endpoint allows.
+  media_encryption: 'dtls',
+  // Without these, `media_encryption: dtls` is inert: Asterisk has no
+  // certificate to offer, puts an EMPTY `a=fingerprint:SHA-256` in its SDP
+  // answer, and every DTLS handshake the client attempts fails with
+  // `tls alert bad certificate`. The call then reaches a running state with
+  // no media at all — observed on a live PBX, which is why the e2e asserts
+  // the handshake and not just the SDP.
+  //
+  // Auto-generated rather than pointed at the TLS keypair, deliberately:
+  // DTLS-SRTP authenticates the peer by the fingerprint carried in the SDP,
+  // which arrived over the TLS-protected signalling channel — the
+  // certificate itself needs no CA and no identity, so a per-endpoint
+  // ephemeral one is both sufficient and one less file for an operator to
+  // place. `dtls_verify: fingerprint` is the matching check on the client's.
+  dtls_auto_generate_cert: 'yes',
+  dtls_verify: 'fingerprint',
+} as const
+
+/**
  * Provision (idempotently) the PJSIP objects for one volunteer: auth
  * (userpass against the derived secret), aor (single contact — one device per
  * volunteer, a new registration evicts the stale one), and TWO endpoints on
@@ -455,41 +511,7 @@ export async function provisionVolunteerEndpoint(
     // candidate (CoTURN forwards both halves, so no inbound mapping is needed).
     ice_support: 'yes',
     dtmf_mode: 'rfc4733',
-    // DTLS-SRTP (RFC 5764), and the client applies what this says rather than
-    // hardcoding an algorithm — the pair that could not negotiate in #1188 was
-    // a client mandating SDES-SRTP against this.
-    //
-    // Chosen over SDES-SRTP because SDES carries the media key in the SDP,
-    // which the server reads and could log; a DTLS handshake derives it
-    // between the endpoints, so the key never appears in signalling.
-    //
-    // It does NOT make the leg end-to-end: Asterisk terminates DTLS-SRTP, so
-    // it holds the media key for this hop and can read the audio. Closing that
-    // is SFrame's job (packages/crypto implements the key schedule, and this
-    // endpoint's dialplan context is VOLUNTEER_DIALPLAN_CONTEXT —
-    // `volunteers-sframe`). SFrame encrypts the RTP PAYLOAD underneath
-    // whatever transport protection is in use, so this choice preserves that
-    // path rather than foreclosing it — and DTLS-SRTP is the better hop-by-hop
-    // layer to put underneath it. The constraint SFrame will add is that the
-    // PBX must not transcode an SFrame stream, which means agreeing one
-    // pass-through codec on both legs rather than the `ulaw,alaw,opus` set
-    // above.
-    media_encryption: 'dtls',
-    // Without these, `media_encryption: dtls` is inert: Asterisk has no
-    // certificate to offer, puts an EMPTY `a=fingerprint:SHA-256` in its SDP
-    // answer, and every DTLS handshake the client attempts fails with
-    // `tls alert bad certificate`. The call then reaches a running state with
-    // no media at all — observed on a live PBX, which is why the e2e asserts
-    // the handshake and not just the SDP.
-    //
-    // Auto-generated rather than pointed at the TLS keypair, deliberately:
-    // DTLS-SRTP authenticates the peer by the fingerprint carried in the SDP,
-    // which arrived over the TLS-protected signalling channel — the
-    // certificate itself needs no CA and no identity, so a per-endpoint
-    // ephemeral one is both sufficient and one less file for an operator to
-    // place. `dtls_verify: fingerprint` is the matching check on the client's.
-    dtls_auto_generate_cert: 'yes',
-    dtls_verify: 'fingerprint',
+    ...VOLUNTEER_MEDIA_POLICY,
   }
   // Answers the volunteer's offers: passive, so the client starts the handshake.
   await ari.put('endpoint', username, { ...shared, dtls_setup: 'passive' })

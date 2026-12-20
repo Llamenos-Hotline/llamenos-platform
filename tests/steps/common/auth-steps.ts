@@ -80,6 +80,17 @@ Given('I am logged in as admin', async ({ page }) => {
   await loginAsAdmin(page)
 })
 
+/**
+ * An admin of their own, signed in: a user holding the super-admin role bundle (so
+ * `settings:manage-setup`) that no other scenario shares. For state that belongs to
+ * one admin (the setup wizard's saved progress, #3522) this is what keeps scenarios
+ * independent: each starts with nothing saved because it is a different user.
+ */
+Given('I am logged in as a new admin', async ({ page, backendRequest: request }) => {
+  const admin = await createUserViaApi(request, { roleIds: ['role-super-admin'] })
+  await loginAsVolunteer(page, admin.seedHex)
+})
+
 Given('I am authenticated', async ({ page }) => {
   await loginAsAdmin(page)
 })

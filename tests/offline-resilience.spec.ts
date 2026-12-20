@@ -113,6 +113,13 @@ test.describe('Offline Resilience', () => {
 
     await expect(page.getByTestId('offline-pending-count')).toContainText('2')
 
+    // Exactly the two writes this scenario made. The page's own background
+    // writes (the admin's assignee re-wrap, which other specs' conversations
+    // give work to) must never join the queue when the network drops under
+    // them: the count above would then read 3 (#3823).
+    const queued = await page.evaluate(() => window.__TEST_OFFLINE_QUEUE!.getQueue().map(op => `${op.method} ${op.path}`))
+    expect(queued).toEqual(['POST /notes', 'POST /conversations/test/messages'])
+
     // Clean up
     await page.evaluate(() => window.__TEST_OFFLINE_QUEUE!.clear())
     await page.context().setOffline(false)

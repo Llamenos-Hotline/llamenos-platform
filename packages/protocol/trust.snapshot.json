@@ -208,6 +208,15 @@
         "infoPlistSettings": {
           "GENERATE_INFOPLIST_FILE": "YES"
         }
+      },
+      "NotificationService": {
+        "appTransportSecurity": null,
+        "configFiles": null,
+        "infoPath": "NotificationService/Info.plist",
+        "infoPlistSettings": {
+          "GENERATE_INFOPLIST_FILE": false,
+          "INFOPLIST_FILE": "NotificationService/Info.plist"
+        }
       }
     }
   },

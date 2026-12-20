@@ -25,7 +25,7 @@ import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/sch
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, appendKeyringLinks, chainPermissionsFor, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, signMemberIn, verifyInviteRecords } from './hub-chain'
+import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
@@ -306,7 +306,105 @@ export const rewrapStaleHeadersJob: AdminJob = {
  * then groups (an epoch must exist before it is granted), then grants, then
  * the re-wrap (which needs the new epoch held).
  */
-export const ADMIN_JOBS: readonly AdminJob[] = [revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
+/**
+ * Finish a founding that stopped after the genesis (§5.6): the founder's
+ * device defines the bundles its genesis named. The first bundle policy ends
+ * bootstrap, so a founding that stopped between two policies is out of
+ * bootstrap and still unfinished: it applies until every bundle the genesis
+ * named is defined. Decided from the verified chain
+ * ({@link foundingIsShippedWork}), so it resumes on any run, on any of the
+ * founder's devices.
+ *
+ * Only when every one of those bundles is a shipped default role, whose set is
+ * this client's own. A custom founder role's set is the server's to name, and
+ * during bootstrap nothing bounds it, so it waits for the founder to look
+ * (`components/founding-review.tsx`). That is decided again on every head the
+ * links are signed on (`completeUnfinishedFounding`).
+ */
+export const completeFounding: AdminJob = {
+  id: 'complete-founding',
+  applies: (state, signer) => state.founder === signer && foundingIsShippedWork(state),
+  async run(hubId, signer) {
+    await completeUnfinishedFounding(hubId, signer)
+  },
+}
+
+/**
+ * The links an UNATTENDED run may sign to adopt the catalogue this client
+ * ships (#3648), or `null` when the upgrade needs an admin to look at it.
+ *
+ * Its content never comes from a server: it is {@link shippedCatalogPlan}, in
+ * which every re-signed set is this client's own definition of a shipped
+ * default role at the newest version this client ships. It signs only when the
+ * WHOLE upgrade is that: a custom bundle still behind (whose new set only the
+ * server can name), a shipped bundle whose re-sign is more than catalogue
+ * growth (this client's definition of the role changed), or any bundle
+ * {@link autoGrantable} refuses in the state it would leave — one conferring role management or a reader purpose, or
+ * granting what this signer does not already hold — makes it `null`, and then
+ * nothing is signed, the `catalog` link included: the chain does not move
+ * ahead of bundles an admin has not re-signed. Such an upgrade waits for
+ * {@link confirmCatalogUpgrade}, an admin acting on what they were shown
+ * (`components/catalog-upgrade-review.tsx`).
+ *
+ * `[]` when nothing is left to sign.
+ */
+export function unattendedCatalogIntents(state: HubChainState, signer: string): LinkIntent[] | null {
+  const plan = shippedCatalogPlan(state, signer)
+  if (!plan) return []
+  if (plan.custom.length > 0) return null
+  // autoGrantable judges a bundle as the chain defines it, so it is asked
+  // about the state each re-sign would leave: the bundle carrying its new set.
+  // The signer's own holdings are read from `state` as it is — unattended, a
+  // device grants only what it already holds.
+  const resigned = (step: CatalogBundleStep): HubChainState => ({
+    ...state,
+    bundles: state.bundles.map(b => (b.bundle === step.bundle ? { ...b, permissions: step.permissions } : b)),
+  })
+  if (!plan.bundles.every(step => step.shipped && step.growth && autoGrantable(resigned(step), signer, step.bundle))) return null
+  return catalogPlanIntents(state, signer, plan)
+}
+
+/**
+ * Whether `hubId`'s catalogue upgrade waits for an admin: there is work left
+ * this signer may sign, and the unattended run will not
+ * ({@link unattendedCatalogIntents}). What the review card shows.
+ */
+export function catalogUpgradeAwaitsAdmin(state: HubChainState, signer: string): boolean {
+  return managesRoles(state, signer) && catalogUpgradePending(state) && unattendedCatalogIntents(state, signer) === null
+}
+
+/** An unattended catalogue upgrade became one that needs an admin while it was being written. */
+export class HubCatalogUpgradeNeedsAdminError extends Error {
+  constructor(readonly hubId: string) {
+    super(`Hub ${hubId}'s catalogue upgrade needs an admin to review it; nothing was signed unattended`)
+    this.name = 'HubCatalogUpgradeNeedsAdminError'
+  }
+}
+
+/**
+ * Adopt the catalogue this client ships, or finish an adoption an earlier run
+ * left half-done (#3648) — only as far as {@link unattendedCatalogIntents}
+ * allows. Whether there is work is read from the verified chain, so an upgrade
+ * interrupted after its `catalog` link is resumed by the next run on any admin
+ * device, when what is left is unattended work. An upgrade that needs an admin
+ * is not this job's: it does not apply, and the review card surfaces it. Each
+ * head the links are signed on is decided again; one that turned into
+ * attended work mid-write stops the job without signing it.
+ * It runs before the jobs that grant, so they decide from bundles signed under it.
+ */
+export const adoptCatalog: AdminJob = {
+  id: 'adopt-catalog',
+  applies: (state, signer) => managesRoles(state, signer) && catalogUpgradePending(state) && (unattendedCatalogIntents(state, signer)?.length ?? 0) > 0,
+  async run(hubId, signer) {
+    await appendIntents(hubId, signer, ({ state }) => {
+      const intents = unattendedCatalogIntents(state, signer)
+      if (intents === null) throw new HubCatalogUpgradeNeedsAdminError(hubId)
+      return intents
+    })
+  },
+}
+
+export const ADMIN_JOBS: readonly AdminJob[] = [completeFounding, adoptCatalog, revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
 
 /**
  * Log a failure the next run retries. A request the server never answered

@@ -23,6 +23,7 @@ import {
 } from '../../api-helpers'
 import { admitPendingMemberViaChain, founderHead, inviteFieldsViaChain, readChainViaApi, setHubMemberBundlesViaChain, signAndAppendViaApi } from '../../hub-chain-helpers'
 import { signHubLinkMock } from '../../mocks/hub-chain-mock'
+import { CATALOG_VERSION, type HubRoleAssignment } from '@shared/permissions'
 
 interface Actor {
   pubkey: string
@@ -256,11 +257,12 @@ When('the admin creates an account for {string} in hub {string}', async ({ reque
 
 Then('the member list of hub {string} shows {string} holding the hub-admin role', async ({ request, world }, hubLabel: string, name: string) => {
   const hubId = hub(world, hubLabel)
-  const res = await apiGet<{ users: Array<{ pubkey: string; hubRoles?: Array<{ hubId: string; roleIds: string[] }> }> }>(request, `/hubs/${hubId}/users`, ADMIN_SEED)
+  const res = await apiGet<{ users: Array<{ pubkey: string; hubRoles?: HubRoleAssignment[] }> }>(request, `/hubs/${hubId}/users`, ADMIN_SEED)
   expect(res.status).toBe(200)
   const listed = res.data.users.find(u => u.pubkey === actor(world, name).pubkey)
   expect(listed, `${name} in hub ${hubLabel}'s member list`).toBeDefined()
-  expect(listed!.hubRoles).toContainEqual({ hubId, roleIds: ['role-hub-admin'] })
+  // The role is bounded to the catalogue version it was granted under (#3648).
+  expect(listed!.hubRoles).toContainEqual({ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } })
 })
 
 // ── Then ────────────────────────────────────────────────────────────
@@ -286,13 +288,14 @@ Then('no listed user carries a role assignment for hub {string}', async ({ world
 
 Then('{string} holds a role assignment for hub {string} only', async ({ request, world }, name: string, hubLabel: string) => {
   // Read the account as the super-admin, through the unscoped (server-wide) route
-  const res = await apiGet<{ roles: string[]; hubRoles: Array<{ hubId: string; roleIds: string[] }> }>(
+  const res = await apiGet<{ roles: string[]; hubRoles: HubRoleAssignment[] }>(
     request, `/users/${actor(world, name).pubkey}`, ADMIN_SEED,
   )
   expect(res.status).toBe(200)
   // The membership grant is the point of redemption (#1037): the assignment
-  // is exactly this hub's — no other hub's roles ride along.
-  expect(res.data.hubRoles).toEqual([{ hubId: hub(world, hubLabel), roleIds: ['role-volunteer'] }])
+  // is exactly this hub's — no other hub's roles ride along — and its role is
+  // bounded to the catalogue version it was granted under (#3648).
+  expect(res.data.hubRoles).toEqual([{ hubId: hub(world, hubLabel), roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } }])
 })
 
 Then('{string} can list the notes of hub {string}', async ({ request, world }, name: string, hubLabel: string) => {

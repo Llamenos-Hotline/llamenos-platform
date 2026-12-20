@@ -1,0 +1,10 @@
+[Unit]
+Description=Llámenos self-hosted runner availability watchdog, every minute
+
+[Timer]
+OnCalendar=minutely
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

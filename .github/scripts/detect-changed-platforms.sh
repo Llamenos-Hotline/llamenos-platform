@@ -197,6 +197,24 @@ DESKTOP_EXCLUDE_RE='^tests/(orchestrator|live|load|iso-builder|eslint)/'
 # `desktop` flag, but backend-bdd itself only gates on `backend`, so it needs
 # its own hit here too.
 BACKEND_RE='^(apps/worker/|sip-bridge/|signal-notifier/|deploy/docker/|src/server/|drizzle/|drizzle\.config\.ts$|tests/steps/backend/|vitest\.(unit|integration)\.(config|setup)\.ts$)'
+# The rest of what backend-bdd executes under tests/ (#3788). It runs on pull
+# requests, so a file it imports that matches only DESKTOP_RE (`^tests/`) set
+# `desktop=true backend=false` and skipped the suite on a change that can break
+# it. The Playwright `backend-bdd` project's steps import tests/api-helpers.ts
+# (107 files), db-helpers, hub-chain-helpers and the other root helpers named
+# below; tests/mocks/ and tests/helpers/ are imported by the helpers;
+# tests/steps/fixtures.ts is the worker fixture file; tests/global-setup.ts runs
+# before any scenario; and tests/steps/common/ is named by the #3788
+# measurement as shared with the suite (no backend step imports it today, so the
+# closure test below does not hold it — only an explicit row does). Directories whose every file a backend step can reach are
+# prefixes; the root files are named, so a desktop-only spec beside them
+# (tests/*.spec.ts) does not wake an 11-minute suite.
+#
+# NOT a hand-kept list that is trusted: tests/orchestrator/backend-bdd-inputs.test.ts
+# walks the import closure of the project's steps glob and globalSetup, read from
+# playwright.config.ts, and fails when a tests/ file in it is not matched here —
+# a new helper turns that red instead of silently skipping the suite.
+BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|integrity-helpers|identity-helpers|conversation-seeding|global-setup|helpers|test-ids)\.ts$)'
 # `crypto-tests` is not only the crate's own unit tests: packages/crypto/tests/
 # envelope_aad_cross_platform.rs reads Android's CryptoService.kt and generated
 # binding, every hand-written Kotlin/Swift file under apps/android/app/src/main
@@ -209,6 +227,53 @@ BACKEND_RE='^(apps/worker/|sip-bridge/|signal-notifier/|deploy/docker/|src/serve
 # toward a silent skip while an extra one costs ~3.5 min on a hosted runner.
 CRYPTO_RE='^(packages/crypto/|apps/android/|apps/ios/|src/client/)'
 ANSIBLE_RE='^deploy/ansible/'
+# ── Path flags that narrow a STEP inside a job that runs for a wider reason (#3800) ──
+# Each one names the files a particular step actually reads, so the step can be
+# skipped when none of them changed. They are narrower than the platform flags
+# above and are never a reason for a job to start: a job's own `if:` still says
+# that. ci.yml and this script are inputs to every one of them — the step's
+# definition lives in the first and the classification in the second, and a gate
+# whose own definition changed has to run (the SITE_RE reasoning). They are
+# matched against the file NAME, with no ci.yml content class: several of the
+# tests below read ci.yml's raw text, so a comment-only edit is still an edit.
+#
+# Consumers must read these as `!= 'false'`, never `== 'true'`: an output that is
+# missing or empty (a flag renamed here and not in ci.yml) must run the step. A
+# skip is only ever the detector saying "false".
+#
+# Every regex below is checked against what its consumer really reads, not
+# trusted: tests/orchestrator/ci-tooling-inputs.test.ts derives the inputs from
+# the tests and guards themselves and fails when one is not matched here.
+CI_DEFINITION_RE='\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$'
+# `ansible-validate`'s deploy-config steps: ansible-lint, and the Caddy-adapt and
+# ACME-contact guards (deploy/ansible/ci-guards/, `scope = "deploy-config"`).
+# `caddy adapt` renders every Caddy config under deploy/ and judges them with the
+# Compose files that mount them; the ACME guard reads preflight.yml and
+# deploy/docker/tls-identity-check.sh. Both read only the Ansible and Docker
+# deploy trees. The worker-reading guards (required-env, consumed-env) are NOT
+# behind this flag.
+DEPLOY_CONFIG_RE="^(deploy/(ansible|docker)/|$CI_DEFINITION_RE)"
+# `crypto-tests`: whether the crate itself changed, as opposed to a client or
+# mobile source the cross-platform envelope test merely reads (see CRYPTO_RE).
+# The crate's own tests read three JSON files from packages/protocol through
+# include_str! (crypto-formats, crypto-labels, hub-chain-permissions) and
+# payload_sizes.rs reads that directory's payload-sizes.snapshot.
+CRYPTO_CRATE_RE="^(packages/crypto/|packages/protocol/(crypto-formats|crypto-labels|hub-chain-permissions)\.json$|packages/protocol/payload-sizes\.snapshot$|$CI_DEFINITION_RE)"
+# `migration-drift`'s "Test the migration gates" step. The tests copy whole
+# trees into a scratch repo (db-generate.test.ts's copy list: drizzle, scripts,
+# orchestrator/src/gh-pr-files.ts, apps/worker/db, the crypto-format pair,
+# docker-compose.dev.yml, package.json, tsconfig.json), and
+# check-migration-safety.test.ts reads the backup role's template.
+MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|tsconfig\.json$|$CI_DEFINITION_RE)"
+# `repo-tests`' CI-tooling tier (`bun scripts/test-repo.ts --tier=ci-tooling`,
+# scripts/ci/*.test.ts). What those tests read from the repo: the workflows,
+# actions and scripts they assert on (.github/), every dependency manifest and
+# lockfile (audit-dependency-trees), the Android build files robolectric-offline
+# walks, and the whole scripts/ and orchestrator/ trees (mac-runner-disk-guard.test.ts
+# walks both for references to the guard). README.md and the worker/sidecar entry
+# points audit-dependency-trees.test.ts names are fixtures for a regex, not reads,
+# so they are NOT here.
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
@@ -218,7 +283,7 @@ ANSIBLE_RE='^deploy/ansible/'
 # and lockfile outside the root workspaces. The root-only anchor let a PR that
 # bumped just `signal-notifier/package.json` skip the audit entirely. Also the
 # policy inputs: the allowlist and the script that reads every tree.
-AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$|^(\.github/ci/audit-allowlist\.txt|scripts/ci/audit-dependency-trees\.ts)$'
+AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$|^(\.github/ci/audit-allowlist\.txt|scripts/ci/audit-(dependency-trees|policy|tracking)\.ts)$'
 # The marketing site (site/) and the one file outside it that it reads at build
 # time (CHANGELOG.md, imported raw by pages/changelog.astro and read by
 # site/src/utils/changelog.test.ts). `site-tests` builds the site and runs its
@@ -238,7 +303,18 @@ SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'
 # <lane>-supervisor.md is stale against its fragment. Its `.md` files match
 # DOCS_ONLY_EXEMPT_RE, so before this an agents-only PR (#981) set no flag and
 # skipped backend-unit, the one job that checks them.
-ORCHESTRATOR_RE='^(orchestrator/|tests/orchestrator/|vitest\.orchestrator\.(config|setup)\.ts$|\.claude/agents/)'
+#
+# The suite runs in two groups (#3817; tests/orchestrator/split/groups.ts). The WIDE
+# group reads the tree broadly and runs whenever backend-unit does. The NARROW group
+# runs only when this flag is not `false`, so this flag must be true for every path the
+# narrow group reads. Those paths are not trusted to this regex: the narrow group runs
+# under a read fence (tests/orchestrator/split/read-fence.setup.ts) that fails a test
+# reading anything outside tests/orchestrator/split/narrow-inputs.ts, and
+# tests/orchestrator/split/split-groups.test.ts runs THIS script on a probe under every
+# entry of that list. Keep the two lists in step; the second half is the part that
+# fails when they are not.
+ORCHESTRATOR_NARROW_INPUTS_RE='\.github/(workflows|scripts)/|\.gitignore$|CODEOWNERS$|knope\.toml$|package\.json$|vitest\.unit\.config\.ts$|deploy/docker/docker-compose(\.(dev|test))?\.yml$|apps/desktop/(build\.rs|linphone-sdk-checksums\.txt|tauri\.conf\.json|tauri\.voice\.(linux|windows)-x86_64\.conf\.json)$|docs/(REPRODUCIBLE_BUILDS\.md|deployment/(first-deploy|ios-distribution)\.md|runbooks/(android-release|desktop-update-release|mac-ci-runner-disk|mac-ci-runner-rust|trust-signoff)\.md)$|packages/protocol/(package\.json|tools/(package\.json|trust-snapshot(-cli)?\.ts))$|scripts/(dev-bun\.sh|verify-build\.sh|ci/(mac-ci-work-volume|mac-runner-disk-guard|mac-rust-toolchain)\.sh|lib/(ios-build-data|server-hash-keys|worktree-db)\.sh|release/(promote-release|release-assets|sign-artifacts)\.sh)$|site/src/config\.ts$'
+ORCHESTRATOR_RE="^(orchestrator/|tests/orchestrator/|vitest\\.orchestrator\\.(config|setup)\\.ts\$|\\.claude/agents/|$ORCHESTRATOR_NARROW_INPUTS_RE)"
 # The cross-platform BDD feature corpus (packages/test-specs/features/**)
 # and the one composite action every backend-bootstrapping job shares
 # (.github/actions/bootstrap-backend). Both are read directly by ci.yml's
@@ -581,6 +657,10 @@ desktop=false
 backend=false
 crypto=false
 ansible=false
+deploy_config=false
+crypto_crate=false
+migration_tooling=false
+ci_tooling=false
 audit=false
 site=false
 orchestrator=false
@@ -618,8 +698,13 @@ while IFS= read -r file; do
   echo "$file" | grep -qE "$DESKTOP_RE" && ! echo "$file" | grep -qE "$DESKTOP_EXCLUDE_RE" \
     && { desktop=true; echo "Desktop file changed: $file" >&2; }
   echo "$file" | grep -qE "$BACKEND_RE" && { backend=true; echo "Backend file changed: $file" >&2; }
+  echo "$file" | grep -qE "$BACKEND_TESTS_RE" && { backend=true; echo "Backend-bdd test input changed: $file" >&2; }
   echo "$file" | grep -qE "$CRYPTO_RE" && { crypto=true; echo "Crypto file changed: $file" >&2; }
   echo "$file" | grep -qE "$ANSIBLE_RE" && { ansible=true; echo "Ansible file changed: $file" >&2; }
+  echo "$file" | grep -qE "$DEPLOY_CONFIG_RE" && { deploy_config=true; echo "Deploy-config input changed: $file" >&2; }
+  echo "$file" | grep -qE "$CRYPTO_CRATE_RE" && { crypto_crate=true; echo "Crypto crate input changed: $file" >&2; }
+  echo "$file" | grep -qE "$MIGRATION_TOOLING_RE" && { migration_tooling=true; echo "Migration-gate test input changed: $file" >&2; }
+  echo "$file" | grep -qE "$CI_TOOLING_RE" && { ci_tooling=true; echo "CI-tooling test input changed: $file" >&2; }
   echo "$file" | grep -qE "$AUDIT_RE" && { audit=true; echo "Dependency manifest changed: $file" >&2; }
   echo "$file" | grep -qE "$SITE_RE" && { site=true; echo "Marketing site file changed: $file" >&2; }
   echo "$file" | grep -qE "$ORCHESTRATOR_RE" && { orchestrator=true; echo "Fleet orchestrator file changed: $file" >&2; }
@@ -648,6 +733,10 @@ desktop=$desktop
 backend=$backend
 crypto=$crypto
 ansible=$ansible
+deploy_config=$deploy_config
+crypto_crate=$crypto_crate
+migration_tooling=$migration_tooling
+ci_tooling=$ci_tooling
 audit=$audit
 site=$site
 orchestrator=$orchestrator

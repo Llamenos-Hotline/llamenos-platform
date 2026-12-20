@@ -41,7 +41,7 @@ jobs:
         run: |
           shellcheck --severity=warning scripts/build-iso.sh scripts/verify-iso.sh
           shellcheck --severity=warning -s sh scripts/iso-builder/late-command.sh scripts/iso-builder/dropbear-setup.sh
-          shellcheck --severity=warning scripts/iso-builder/build-inside.sh
+          shellcheck --severity=warning scripts/iso-builder/build-inside.sh scripts/iso-builder/render-preseed.sh
       - name: Run bats
         run: bats tests/iso-builder/
 

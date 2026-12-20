@@ -10,7 +10,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import {
-  setupStateSchema,
+  setupProgressBodySchema,
   createReportTypeBodySchema,
   updateReportTypeBodySchema,
   messagingConfigSchema,
@@ -34,10 +34,21 @@ const field = {
   createdAt: '2026-01-01T00:00:00.000Z',
 }
 
-describe('setup wizard state (PATCH /setup/state)', () => {
-  it('keeps the channels and steps the wizard saves', () => {
-    const sent = { selectedChannels: ['sms', 'signal', 'reports'], completedSteps: ['0', '1'] }
-    expect(setupStateSchema.parse(sent)).toEqual(sent)
+describe('setup wizard progress (PUT /setup/state)', () => {
+  it('keeps every answer the wizard saves, the chosen channels included', () => {
+    const sent = {
+      draft: {
+        hotlineName: 'Night Line',
+        organization: 'Night Org',
+        hubUrl: 'https://hub.example.org',
+        language: 'es',
+        selectedChannels: ['sms', 'signal', 'reports'],
+        voiceSettings: { queueTimeout: 60, voicemailMaxDuration: 120 },
+        messagingSettings: { autoResponse: 'hi', inactivityTimeout: 60, maxConcurrent: 3 },
+        reportCategories: ['Incident'],
+      },
+    }
+    expect(setupProgressBodySchema.parse(sent)).toEqual(sent)
   })
 })
 

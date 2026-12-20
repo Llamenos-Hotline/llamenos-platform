@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 Повертає всі доступні дозволи, згруповані за доменами.
 
-### Стан налаштування
-
-```
-GET /api/settings/setup
-```
-
-**Дозвіл:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**Дозвіл:** `settings:manage`
-
 ---
 
 ## Файли
@@ -1396,19 +1382,19 @@ POST /api/hubs/:hubId/keys/headers/rewrap
 GET /api/setup/state
 ```
 
-**Аутентифікація:** Обов'язкова
+**Дозвіл:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**Дозвіл:** `settings:manage`
+**Дозвіл:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**Дозвіл:** `settings:manage`
+**Дозвіл:** `settings:manage-setup`
 
 **Тіло:**
 

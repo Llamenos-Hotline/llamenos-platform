@@ -35,6 +35,9 @@ function createTestApp(opts: {
   const mockAuditService = { log: vi.fn().mockResolvedValue(undefined) }
 
   const defaultServices = {
+    // The hub's chain catalogue version: what the role ceiling bounds a
+    // wildcard to (#3648). These tests run a single-version catalogue.
+    hubChain: { catalogVersion: vi.fn().mockResolvedValue(1) },
     callSettings: {
       getTranscriptionSettings: vi.fn().mockResolvedValue({ enabled: true, model: 'whisper' }),
       updateTranscriptionSettings: vi.fn().mockResolvedValue({ enabled: true, model: 'whisper' }),
@@ -63,10 +66,6 @@ function createTestApp(opts: {
     messagingConfig: {
       getMessagingConfig: vi.fn().mockResolvedValue({ channels: ['sms'] }),
       updateMessagingConfig: vi.fn().mockResolvedValue({ channels: ['sms'] }),
-    },
-    setupState: {
-      getSetupState: vi.fn().mockResolvedValue({ setupCompleted: true }),
-      updateSetupState: vi.fn().mockResolvedValue({ setupCompleted: true }),
     },
     reportTypes: {
       getReportTypes: vi.fn().mockResolvedValue([{ id: 'rt-1', name: 'Type 1' }]),
@@ -695,25 +694,13 @@ describe('settings route', () => {
     })
   })
 
+  // The wizard's progress is per admin and lives at /api/setup/state; there is no
+  // deployment-wide setup record to read or write here (#3522).
   describe('setup', () => {
-    it('GET /setup requires manage-setup permission', async () => {
-      const app = createTestApp({ permissions: ['settings:read'] })
-      const res = await app.request('/setup')
-      expect(res.status).toBe(403)
-    })
-
-    it('PATCH /setup updates with permission', async () => {
-      const updateSpy = vi.fn().mockResolvedValue({ setupCompleted: true })
-      const app = createTestApp({
-        permissions: ['settings:manage-setup'],
-        services: { setupState: { updateSetupState: updateSpy } },
-      })
-      const res = await app.request('/setup', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ setupCompleted: true }),
-      })
-      expect(res.status).toBe(200)
+    it('has no deployment-wide setup record', async () => {
+      const app = createTestApp({ permissions: ['settings:manage-setup'] })
+      expect((await app.request('/setup')).status).toBe(404)
+      expect((await app.request('/setup', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(404)
     })
   })
 

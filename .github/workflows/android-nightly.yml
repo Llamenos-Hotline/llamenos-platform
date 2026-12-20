@@ -37,11 +37,25 @@ env:
   TEST_ADMIN_DECRYPTION_PUBKEY: "27f9c3be4b64aa793509386bc20da41a1ce70df8f360d574f20035a17726a177"
 
 jobs:
+  backend-images:
+    # The only job here with `packages: write`; the shards below only read it.
+    permissions:
+      contents: read
+      # Read-only; the called job's queue-early-exit reads this run's job list (#3787).
+      actions: read
+      packages: write
+    uses: ./.github/workflows/backend-images.yml
+
   android-e2e:
     name: nightly android-e2e (${{ matrix.shard }})
+    needs: backend-images
     runs-on: ubuntu-latest  # android emulator needs KVM (hosted x86_64 images provide it)
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
+      # Read-only: the images are pulled by digest from the CI package (#3797).
+      packages: read
     timeout-minutes: 45
     # See android-build-test: without this the result paths below never exist.
     env:
@@ -55,6 +69,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:android-e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
 
       - name: Enable KVM hardware acceleration
         run: |
@@ -114,7 +136,7 @@ jobs:
 
       - name: Install Rust stable (for crypto build)
         if: steps.crypto-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           targets: x86_64-linux-android
@@ -175,6 +197,12 @@ jobs:
         working-directory: apps/android
         run: bash ../../scripts/ci/assert-connected-test-offline.sh
 
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:android-e2e:before-bootstrap-backend"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
+
       # ── Start backend services ──────────────────────────────────
       # Android E2E tests need a running backend for hub creation,
       # authentication, and call/message simulation endpoints.
@@ -182,6 +210,8 @@ jobs:
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
         with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
           admin_pubkey: ${{ env.TEST_ADMIN_PUBKEY }}
           admin_decryption_pubkey: ${{ env.TEST_ADMIN_DECRYPTION_PUBKEY }}
           with_sidecars: 'true'

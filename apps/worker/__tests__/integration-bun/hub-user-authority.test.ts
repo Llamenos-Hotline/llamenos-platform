@@ -42,6 +42,7 @@ import { AuditService } from '../../services/audit'
 import { CasesService } from '../../services/cases'
 import { IdentityService } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
+import { CATALOG_VERSION } from '@shared/permissions'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { hubContext } from '../../middleware/hub'
 import usersRoutes from '../../routes/users'
@@ -244,7 +245,7 @@ describe('a hub admin of A cannot reach hub B through the unscoped routes', () =
     expect(r.active).toBe(true)
     expect(r.displayName).toBe(`user-${VOL_B.slice(0, 4)}`)
     expect(r.roles).toEqual([])
-    expect(r.hubRoles).toEqual([{ hubId: HUB_B, roleIds: ['role-volunteer'] }])
+    expect(r.hubRoles).toEqual([{ hubId: HUB_B, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } }])
   })
 })
 
@@ -279,13 +280,13 @@ describe('through hub A\'s own mount, hub A\'s admin sees and edits only hub A',
     expect(res.json.code).toBe('role_write_unsigned')
     const r = await row(VOL_A)
     expect(r.roles, 'a hub PATCH wrote the account-wide roles column').toEqual([])
-    expect(r.hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-volunteer'] }])
+    expect(r.hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } }])
   })
 
   it('a role broader than their own is refused the same way', async () => {
     const res = await call(ADMIN_A, 'PATCH', `/api/hubs/${HUB_A}/users/${VOL_A}`, { roles: ['role-super-admin'] })
     expect(res.status).toBe(400)
-    expect((await row(VOL_A)).hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-volunteer'] }])
+    expect((await row(VOL_A)).hubRoles).toEqual([{ hubId: HUB_A, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } }])
   })
 
   it('a member of both hubs: hub A\'s PATCH changes neither hub\'s assignment', async () => {
@@ -294,8 +295,8 @@ describe('through hub A\'s own mount, hub A\'s admin sees and edits only hub A',
     const r = await row(BOTH)
     expect(r.roles).toEqual([])
     expect(r.hubRoles).toEqual([
-      { hubId: HUB_A, roleIds: ['role-volunteer'] },
-      { hubId: HUB_B, roleIds: ['role-volunteer'] },
+      { hubId: HUB_A, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } },
+      { hubId: HUB_B, roleIds: ['role-volunteer'], catalogVersions: { 'role-volunteer': CATALOG_VERSION } },
     ])
   })
 

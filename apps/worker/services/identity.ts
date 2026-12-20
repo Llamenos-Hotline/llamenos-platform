@@ -55,10 +55,9 @@ import { createLogger } from '../lib/logger'
 import { withRetry, isRetryableDbError } from '../lib/retry'
 import {
   permissionGranted,
-  resolveAllRoleIds,
+  resolveAccountPermissions,
   resolveHubPermissions,
   resolveHubRoleIds,
-  resolvePermissions,
   type Role,
 } from '@shared/permissions'
 import { getCircuitBreaker } from '../lib/circuit-breaker'
@@ -229,7 +228,7 @@ export interface RingPhones {
  * only the roles that carry authority THERE count (`resolveHubPermissions`),
  * so a hub never learns that one of its volunteers administers another hub.
  * Outside a hub — the instance view, readable only by a global `users:read`
- * holder — it is an admin anywhere (`resolveAllRoleIds`).
+ * holder — it is an admin anywhere (`resolveAccountPermissions`).
  */
 function toMemberDirectoryEntry(
   user: Pick<User, 'pubkey' | 'name' | 'roles' | 'hubRoles' | 'active' | 'createdAt'>,
@@ -239,7 +238,7 @@ function toMemberDirectoryEntry(
   const hubRoles = user.hubRoles ?? []
   const permissions = hubId
     ? resolveHubPermissions(user.roles, hubRoles, allRoles, hubId)
-    : resolvePermissions(resolveAllRoleIds(user.roles, hubRoles), allRoles)
+    : resolveAccountPermissions(user.roles, hubRoles, allRoles)
   return {
     id: user.pubkey,
     pubkey: user.pubkey,

@@ -16,7 +16,8 @@ import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ignoreArgs, planTrees, workspaceGlobs } from './audit-dependency-trees'
+import { allowlistIds, auditTrees, planTrees, workspaceGlobs } from './audit-dependency-trees'
+import { AuditUnreadableError } from './audit-policy'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
@@ -54,11 +55,11 @@ describe('the real repo', () => {
     expect(plan.trees).toContain('sip-bridge')
   })
 
-  test('the allowlist yields one --ignore per GHSA line and nothing else', () => {
+  test('the allowlist yields one advisory id per GHSA line and nothing else', () => {
     const text = read('.github/ci/audit-allowlist.txt')
     const ids = text.split('\n').filter((l) => /^GHSA-/.test(l)).length
     expect(ids).toBeGreaterThan(0)
-    expect(ignoreArgs(text)).toHaveLength(ids)
+    expect(allowlistIds(text)).toHaveLength(ids)
   })
 })
 
@@ -97,6 +98,43 @@ describe('plan mutations', () => {
   })
 })
 
+const advisory = (ghsa: string, severity = 'high'): unknown => ({
+  id: 1,
+  url: `https://github.com/advisories/${ghsa}`,
+  title: 't',
+  severity,
+  vulnerable_versions: '<1',
+})
+
+describe('auditTrees — two audits per tree, and an unreadable one is an error', () => {
+  const stub = (out: Record<string, string>) => (tree: string, prod: boolean): string => out[`${tree}|${prod ? 'prod' : 'all'}`] ?? ''
+
+  test('production scope comes from the --prod audit, per tree', () => {
+    const findings = auditTrees(
+      ['.', 'sip-bridge'],
+      stub({
+        '.|all': JSON.stringify({ vite: [advisory('GHSA-aaaa-aaaa-aaaa')], 'client-lib': [advisory('GHSA-bbbb-bbbb-bbbb')] }),
+        '.|prod': JSON.stringify({ 'client-lib': [advisory('GHSA-bbbb-bbbb-bbbb')] }),
+        'sip-bridge|all': '{}',
+        'sip-bridge|prod': '{}',
+      }),
+    )
+    expect(findings.map((f) => [f.pkg, f.scope]).sort()).toEqual([
+      ['client-lib', 'production'],
+      ['vite', 'tooling'],
+    ])
+  })
+
+  test('an unreadable --prod audit throws instead of leaving everything tooling-scoped', () => {
+    expect(() => auditTrees(['.'], stub({ '.|all': '{}' }))).toThrow(AuditUnreadableError)
+    expect(() => auditTrees(['.'], stub({ '.|all': JSON.stringify({ vite: [advisory('GHSA-aaaa-aaaa-aaaa')] }), '.|prod': 'error: boom' }))).toThrow(AuditUnreadableError)
+  })
+
+  test('an unreadable full audit in any tree throws', () => {
+    expect(() => auditTrees(['.', 'x'], stub({ '.|all': '{}', '.|prod': '{}' }))).toThrow(/x/)
+  })
+})
+
 describe('CI wiring', () => {
   const ci = read('.github/workflows/ci.yml')
   const auditJob = ci.slice(ci.indexOf('\n  audit:\n'), ci.indexOf('\n  e2e:\n'))
@@ -107,10 +145,37 @@ describe('CI wiring', () => {
     expect(auditJob).not.toContain('continue-on-error')
   })
 
-  test('--audit-level is high and never relaxed', () => {
+  test('severity and the allowlist are applied by audit-policy, never relaxed on the bun command line', () => {
     const script = read('scripts/ci/audit-dependency-trees.ts')
-    expect(script).toContain("'--audit-level=high'")
-    expect(script).not.toMatch(/--audit-level=(moderate|low)/)
+    expect(script).not.toMatch(/--audit-level/)
+    expect(script).not.toMatch(/--ignore/)
+    expect(script).toContain("'--json'")
+    expect(script).toContain("'--prod'")
+  })
+
+  test('the PR/queue audit job reads this change from git, loads the tracking issues and may read issues', () => {
+    expect(auditJob).toContain('--deps-changed=git')
+    expect(auditJob).toContain('--tracking-file=')
+    expect(auditJob).toMatch(/fetch-depth: 2/)
+    expect(auditJob).toMatch(/issues: read/)
+    expect(auditJob).not.toMatch(/issues: write/)
+    expect(auditJob).toContain('gh_read')
+  })
+
+  test('the audit job runs for every code change, not only manifest changes, so a lapsed deadline blocks every merge', () => {
+    expect(auditJob).toMatch(/if: needs\.changes\.outputs\.app == 'true' \|\| needs\.changes\.outputs\.audit == 'true'/)
+  })
+
+  describe('the scheduled audit workflow', () => {
+    const wf = read('.github/workflows/audit.yml')
+    test('runs daily and by hand, never on a pull request, and is the only place that writes issues', () => {
+      expect(wf).toMatch(/cron: '/)
+      expect(wf).toContain('workflow_dispatch:')
+      expect(wf).not.toMatch(/^\s*pull_request/m)
+      expect(wf).toMatch(/issues: write/)
+      expect(wf).toContain('--sync-tracking')
+      expect(wf).not.toContain('continue-on-error')
+    })
   })
 
   const auditRe = (() => {
@@ -130,6 +195,8 @@ describe('CI wiring', () => {
     'newcar/package-lock.json',
     '.github/ci/audit-allowlist.txt',
     'scripts/ci/audit-dependency-trees.ts',
+    'scripts/ci/audit-policy.ts',
+    'scripts/ci/audit-tracking.ts',
   ])('a change to %s triggers the audit', (file) => {
     expect(auditRe.test(file)).toBe(true)
   })

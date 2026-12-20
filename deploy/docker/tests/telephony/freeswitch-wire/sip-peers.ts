@@ -151,6 +151,46 @@ export class Phone extends SipEndpoint {
   }
 }
 
+/** A volunteer's phone that rings until told to pick up, so a leg can be seen while it is still ringing */
+export class RingingPhone extends Phone {
+  private readonly ringing = new Map<string, { invite: SipMessage; address: string; port: number }>()
+
+  protected override onRequest(msg: SipMessage, address: string, port: number): void {
+    const callId = msg.headers['call-id'] ?? ''
+    if (msg.method === 'INVITE' && !msg.headers.to?.includes('tag=')) {
+      // One tag for the 180 and the eventual 200: they are one dialog.
+      msg.headers.to = `${msg.headers.to};tag=${this.ringing.get(callId)?.invite.headers.to?.split(';tag=')[1] ?? randomBytes(4).toString('hex')}`
+      this.ringing.set(callId, { invite: msg, address, port })
+      this.provisional(msg, '180 Ringing', address, port)
+      return
+    }
+    const held = msg.method === 'CANCEL' ? this.ringing.get(callId) : undefined
+    super.onRequest(msg, address, port)
+    if (held) {
+      this.ringing.delete(callId)
+      this.provisional(held.invite, '487 Request Terminated', held.address, held.port)
+    }
+  }
+
+  /** Pick up the call `invite` is ringing for */
+  answer(invite: SipMessage): void {
+    const held = this.ringing.get(invite.headers['call-id'] ?? '')
+    if (!held) throw new Error(`nothing is ringing for ${invite.start}`)
+    this.ringing.delete(invite.headers['call-id'] ?? '')
+    super.onRequest(held.invite, held.address, held.port)
+  }
+
+  private provisional(req: SipMessage, status: string, address: string, port: number): void {
+    const vias = req.raw.match(/^Via:.*$/gim)?.join('\r\n') ?? ''
+    this.send(
+      `SIP/2.0 ${status}\r\n${vias}\r\nFrom: ${req.headers.from}\r\nTo: ${req.headers.to}\r\nCall-ID: ${req.headers['call-id']}\r\n` +
+        `CSeq: ${req.headers.cseq}\r\nContact: <sip:${this.host}:${this.port}>\r\nContent-Length: 0\r\n\r\n`,
+      address,
+      port,
+    )
+  }
+}
+
 /** The caller: dials the hotline, takes the 200 and ACKs it, and answers whatever the PBX sends in the dialog */
 export class Caller extends SipEndpoint {
   private callId = ''

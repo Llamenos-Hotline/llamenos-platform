@@ -55,6 +55,10 @@ class ScenarioHooks {
         @Volatile
         var apiClient: TestApiClient? = null
             private set
+
+        /** Pubkey of the volunteer "a volunteer exists" created in this scenario's hub. */
+        @Volatile
+        var seededVolunteerPubkey: String? = null
     }
 
     private val keystoreService = KeystoreService(
@@ -89,6 +93,7 @@ class ScenarioHooks {
      */
     @Before(order = 1)
     fun createScenarioHub() {
+        seededVolunteerPubkey = null
         Log.i(TAG, "=== createScenarioHub: hubUrl=${SimulationClient.hubUrl} ===")
         var lastError: Exception? = null
         for (attempt in 1..3) {

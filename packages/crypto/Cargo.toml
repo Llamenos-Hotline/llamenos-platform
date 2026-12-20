@@ -128,6 +128,25 @@ harness = false
 name = "instructions"
 harness = false
 
+# Argon2id and the hash it is built on run at production cost in the tests
+# (`test-kdf` is off there on purpose: the production parameters are what the
+# backup and device-key tests must exercise, 64 MiB, 3 passes, 4 lanes). Compiled
+# unoptimised that is ~10 s per derivation, and one backup test does 32 of them,
+# which was most of the crate's CI run (#3800). Optimising ONLY these two
+# dependencies makes the same computation fast without touching the parameters,
+# the assertions, or any code under test: opt-level changes how quickly the
+# result is produced, never what it is. `profile.test` inherits `dev`, but its
+# package overrides are spelled out as well so the speed-up does not depend on
+# that inheritance. Neither profile is a shipped build.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.test.package.argon2]
+opt-level = 3
+[profile.test.package.blake2]
+opt-level = 3
+
 [profile.release]
 lto = true
 codegen-units = 1

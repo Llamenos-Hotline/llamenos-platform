@@ -27,14 +27,15 @@ class ReportListSteps : BaseSteps() {
 
     @Then("I should see the reports screen")
     fun iShouldSeeTheReportsScreen() {
-        assertAnyTagDisplayed(
-            "reports-title", "reports-list", "reports-empty", "dashboard-title",
-        )
+        // The Reports screen's own top-bar title. "dashboard-title" is deliberately not an
+        // alternative: the tap that precedes this step could silently do nothing and the
+        // dashboard would still satisfy it (#3673).
+        assertTagDisplayed("reports-title")
     }
 
     @Then("I should see the reports title")
     fun iShouldSeeTheReportsTitle() {
-        assertAnyTagDisplayed("reports-title", "reports-list", "reports-empty", "dashboard-title")
+        assertTagDisplayed("reports-title")
     }
 
     @And("I tap the back button on reports")

@@ -6,8 +6,10 @@
  *   Asterisk ──INVITE sip:vol_<pubkey16> over TLS via Kamailio──▶ llamenos-voice
  *   llamenos-voice ──DTLS-SRTP, ICE forced onto the TURN relay──▶ coturn ──▶ Asterisk
  *
- * The client is apps/desktop/voice/examples/sip_e2e — the SAME VoiceCore the
- * desktop shell drives, with file-backed audio instead of a sound card. What is
+ * The control harness is apps/desktop/voice/examples/sip_e2e — the SAME
+ * VoiceCore the desktop shell drives, with file-backed audio instead of a sound
+ * card. Its liblinphone/mediastreamer2 libraries, resources and plugins are the
+ * installed AppImage's own files, with /opt/linphone-sdk absent. What is
  * asserted, and where it is measured:
  *
  *   - audio the CLIENT sent reached the caller: a tone the client plays is
@@ -17,8 +19,10 @@
  *   - both directions crossed the relay: the client's ICE pair is `relay`, and
  *     the PBX's own RTP trace shows packets received from, and sent to, the
  *     relay's allocation address;
- *   - the media was DTLS-SRTP: Asterisk's own SIP trace has the SAVPF profile
+ *   - the media was DTLS-SRTP: Asterisk's own SIP trace has the SAVP profile
  *     and a real fingerprint on both sides of the in-app leg;
+ *   - the installed libmswebrtc loaded and MSWebRTCAEC appeared in the media
+ *     graph, through an e2e-only logger that cannot emit SIP messages;
  *   - the credential never touched disk: a client that registers and then
  *     abort()s — no shutdown, no destructors — leaves no file anywhere under its
  *     HOME containing the SIP password or the TURN credential.
@@ -27,7 +31,7 @@
  * correctly is not evidence (the three #1188 defects all looked like that).
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,8 +41,10 @@ import {
   apiGet,
   apiPatch,
   apiPost,
+  apiPut,
   addHubMemberViaApi,
   clockInViaApi,
+  createHubViaApi,
   createShiftViaApi,
   createUserViaApi,
   setFallbackGroupViaApi,
@@ -62,7 +68,7 @@ const EVIDENCE_DIR = process.env.E2E_EVIDENCE_DIR ?? mkdtempSync(join(tmpdir(), 
 const ARI_AUTH = { Authorization: `Basic ${btoa(`${ARI_USERNAME}:${ARI_PASSWORD}`)}` }
 
 /** Carrier numbers under this prefix ring forever (carrier/extensions.conf): the in-app leg is the one that answers. */
-const UNANSWERED_PREFIX = '+1555021'
+const UNANSWERED_PREFIX = '+1202555'
 /** The tone the CLIENT sends, and the tone the CALLER sends — distinct, and far from the hotline's own prompts. */
 const CLIENT_TONE_HZ = 1500
 const CALLER_TONE_HZ = 440
@@ -138,9 +144,9 @@ function inAppLegSdp(since: string, aor: string): { offer?: string; answer?: str
   }
 }
 
-/** DTLS-SRTP on both sides of a leg: the SAVP(F) profile, never plain RTP, and a real fingerprint. */
+/** DTLS-SRTP on both sides of a leg: the SAVP profile, never plain RTP, and a real fingerprint. */
 function expectDtlsSrtp(sdp: string, what: string): void {
-  expect(sdp, `${what}: the DTLS-SRTP profile`).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVPF? /m)
+  expect(sdp, `${what}: the DTLS-SRTP profile`).toMatch(/^m=audio \d+ UDP\/TLS\/RTP\/SAVP /m)
   expect(sdp, `${what}: never plain RTP`).not.toMatch(/^m=audio \d+ RTP\/AVPF? /m)
   expect(sdp, `${what}: a real DTLS fingerprint`).toMatch(/^a=fingerprint:SHA-256 [0-9A-F]{2}:/im)
 }
@@ -178,10 +184,8 @@ async function configureKamailioIngressForTest(): Promise<void> {
 
 /** A hub on this Asterisk with its carrier trunk, and one volunteer who takes phone AND in-app calls, on shift. */
 async function provisionOnShiftVolunteer(request: APIRequestContext) {
-  const hotline = uniqueNumber('+1555011')
-  const hub = await apiPost<{ hub: { id: string } }>(request, '/hubs', { name: `Desktop SIP E2E ${hotline}`, phoneNumber: hotline })
-  expect(hub.status, 'the test hotline hub is created').toBe(201)
-  const hubId = hub.data.hub.id
+  const hotline = uniqueVolunteerNumber(UNANSWERED_PREFIX)
+  const hubId = await createHubViaApi(request, `Desktop SIP E2E ${hotline}`)
   expect((await apiPatch(request, `/hubs/${hubId}/settings/ivr-languages`, { enabledLanguages: ['en'] })).status).toBe(200)
   const configured = await apiPost(request, '/provider-setup/configure', {
     provider: 'asterisk',
@@ -193,6 +197,7 @@ async function provisionOnShiftVolunteer(request: APIRequestContext) {
     },
   })
   expect(configured.status, 'Asterisk provider configuration succeeds').toBe(200)
+  expect((await apiPut(request, '/provider-setup/numbers', { hubId, numbers: [hotline] })).status, 'the hub owns its inbound hotline').toBe(200)
   expect((await apiPost(request, '/provider-setup/create-sip-trunk', { provider: 'asterisk', domain: CARRIER_HOST })).status).toBe(200)
 
   const volunteer = await createUserViaApi(request, { name: 'Desktop SIP E2E Volunteer', phone: uniqueVolunteerNumber(UNANSWERED_PREFIX) })
@@ -231,19 +236,63 @@ interface ClientRun {
  * Start the headless client with an isolated HOME/XDG tree, so ANY file
  * liblinphone writes — in its state dir or at an ambient default — is under
  * `home`. Core dumps off: a crash-mode dump would itself hold the password.
+ * With E2E_CLIENT_NETWORK the same paths are mounted into a one-interface
+ * disposable container, preventing the host's interfaces from hiding remote
+ * candidates behind liblinphone's 32-candidate cap. The host UID traverses the
+ * mode-0700 AppImage extraction; libgpg-error is a read-only host dependency of
+ * the container's PulseAudio stack, not a modification of the AppImage. Forced
+ * relay also drops direct UDP to the PBX in this disposable network namespace:
+ * a controlling PBX must not nominate its host pair before the relay is valid.
  */
 function startClient(home: string, env: Record<string, string>): ClientRun {
-  const child = spawn('bash', ['-c', 'ulimit -c 0; exec "$0"', CLIENT], {
+  const network = process.env.E2E_CLIENT_NETWORK ?? ''
+  const root = process.env.E2E_ROOT ?? ''
+  const image = process.env.E2E_CLIENT_IMAGE ?? 'll-desktop-sip-e2e-app'
+  const isolateRelay = network !== '' && env.SIP_E2E_FORCE_RELAY === '1'
+  if (network && !root) throw new Error('E2E_ROOT is required for the containerized installed-AppImage client')
+  if (isolateRelay && !process.env.TURN_MEDIA_PEER_IP) throw new Error('TURN_MEDIA_PEER_IP is required to isolate the relay path')
+  const childEnv = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: home,
+    XDG_DATA_HOME: join(home, '.local/share'),
+    XDG_CONFIG_HOME: join(home, '.config'),
+    LD_LIBRARY_PATH: CLIENT_LIB,
+    SIP_E2E_STATE_DIR: join(home, 'voice-state'),
+    ...(process.env.E2E_SIP_RESOURCES_DIR ? { SIP_E2E_RESOURCES_DIR: process.env.E2E_SIP_RESOURCES_DIR } : {}),
+    ...(process.env.E2E_SIP_PLUGINS_DIR ? { SIP_E2E_PLUGINS_DIR: process.env.E2E_SIP_PLUGINS_DIR } : {}),
+    ...env,
+    ...(isolateRelay
+      ? {
+          E2E_PBX_MEDIA_IP: process.env.TURN_MEDIA_PEER_IP ?? '',
+          E2E_HOST_UID: String(process.getuid()),
+          E2E_HOST_GID: String(process.getgid()),
+        }
+      : {}),
+  }
+  const args = network
+    ? [
+        'run', '--rm', '--network', network, '--entrypoint', 'bash',
+        ...(isolateRelay ? ['--cap-add', 'NET_ADMIN', '--user', '0:0'] : ['--user', `${process.getuid()}:${process.getgid()}`]),
+        ...Object.entries(childEnv).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+        '-v', `${root}:${root}:ro`,
+        '-v', `${home}:${home}:rw`,
+        '-v', `${EVIDENCE_DIR}:${EVIDENCE_DIR}:rw`,
+        ...(existsSync('/usr/lib/x86_64-linux-gnu/libgpg-error.so.0')
+          ? ['-v', '/usr/lib/x86_64-linux-gnu/libgpg-error.so.0:/usr/lib/x86_64-linux-gnu/libgpg-error.so.0:ro']
+          : []),
+        '-w', home,
+        image,
+        '-c',
+        isolateRelay
+          ? 'ulimit -c 0; iptables -A OUTPUT -p udp -d "$E2E_PBX_MEDIA_IP" -j DROP && exec setpriv --reuid="$E2E_HOST_UID" --regid="$E2E_HOST_GID" --clear-groups "$0"'
+          : 'ulimit -c 0; exec "$0"',
+        CLIENT,
+      ]
+    : ['-c', 'ulimit -c 0; exec "$0"', CLIENT]
+  console.log(`SIP_E2E_LAUNCH ${JSON.stringify({ network, image, client: CLIENT, libraryPath: CLIENT_LIB, args })}`)
+  const child = spawn(network ? 'docker' : 'bash', args, {
     cwd: home,
-    env: {
-      PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: home,
-      XDG_DATA_HOME: join(home, '.local/share'),
-      XDG_CONFIG_HOME: join(home, '.config'),
-      LD_LIBRARY_PATH: CLIENT_LIB,
-      SIP_E2E_STATE_DIR: join(home, 'voice-state'),
-      ...env,
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const lines: string[] = []
@@ -263,7 +312,8 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
     parts.forEach(onLine)
   })
   child.stderr.on('data', (chunk: Buffer) => lines.push(...chunk.toString().split('\n').filter(Boolean).map((l) => `stderr: ${l}`)))
-  const exited = new Promise<number | null>((resolve) => child.on('exit', (code, signal) => resolve(signal ? null : code)))
+  // Docker maps the harness's SIGABRT to 134 on some hosts and 139 on others.
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code, signal) => resolve(signal || (network && (code === 134 || code === 139)) ? null : code)))
   return {
     lines,
     exited,
@@ -282,6 +332,14 @@ function startClient(home: string, env: Record<string, string>): ClientRun {
       })
     },
   }
+}
+
+function expectWebRtcAudioGraph(run: ClientRun, sipPassword: string): void {
+  const media = run.lines.filter((line) => line.startsWith('SIP_E2E_MEDIA_LOG'))
+  expect(media.some((line) => line.includes('Loading plugin') && line.includes('libmswebrtc')), 'the installed libmswebrtc is dynamically loaded').toBe(true)
+  expect(media.some((line) => line.includes('libmswebrtc') && line.includes('plugin loaded')), 'libmswebrtc reports that it loaded').toBe(true)
+  expect(media.some((line) => line.includes('MSWebRTCAEC')), 'MSWebRTCAEC is selected in the running audio graph').toBe(true)
+  expect(run.lines.join('\n'), 'selective media logging never exposes the SIP password').not.toContain(sipPassword)
 }
 
 function filesUnder(dir: string): string[] {
@@ -350,6 +408,9 @@ function rtpViaRelay(since: string): { got: number; sent: number } {
 
 test.beforeAll(async () => {
   expect(CLIENT, 'E2E_SIP_CLIENT names the built sip_e2e binary (run-desktop-sip-e2e.sh)').not.toBe('')
+  expect(process.env.E2E_SIP_RESOURCES_DIR, 'the installed AppImage resources are selected').toBeTruthy()
+  expect(process.env.E2E_SIP_PLUGINS_DIR, 'the installed AppImage plugins are selected').toBeTruthy()
+  expect(existsSync('/opt/linphone-sdk'), 'the SDK compiled-in build path is absent').toBe(false)
   expect(TURN_RELAY_IP, 'TURN_RELAY_IP names the relay address (run-desktop-sip-e2e.sh)').not.toBe('')
   pbxCli('pjsip set logger on')
   pbxCli('rtp set debug on')
@@ -373,7 +434,7 @@ test('a client that registers and then dies uncleanly leaves the credential on n
   }
 })
 
-test('the desktop media path carries audio both ways through the TURN relay, DTLS-SRTP end to end (echo call)', async ({ request }) => {
+test('the installed AppImage media path carries audio both ways through the TURN relay, with hop-by-hop DTLS-SRTP (echo call)', async ({ request }) => {
   // The plan's Tier 2 shape (Task 5): the client calls the PBX's echo target,
   // so everything it sends must come back — its OWN recording then proves
   // the path in both directions, with nothing on the far side but Asterisk.
@@ -398,6 +459,7 @@ test('the desktop media path carries audio both ways through the TURN relay, DTL
     await run.waitFor('SIP_E2E_REGISTERED', 60_000)
     await run.waitFor('SIP_E2E_ACTIVE', 60_000)
     expect(await run.exited, `the client measured RTP both ways and exited cleanly:\n${run.lines.join('\n')}`).toBe(0)
+    expectWebRtcAudioGraph(run, sip.password)
 
     // (1) The client's own counters, and the ICE pair the media used.
     const stats = run.lines.find((l) => l.startsWith('SIP_E2E_STATS')) ?? ''
@@ -438,7 +500,7 @@ test('the desktop media path carries audio both ways through the TURN relay, DTL
   }
 })
 
-test('the desktop client answers a real inbound call with two-way audio through the TURN relay', async ({ request }) => {
+test('the installed AppImage client answers a real inbound call with two-way audio through the TURN relay', async ({ request }) => {
   const { hotline, volunteer } = await provisionOnShiftVolunteer(request)
   const { path, sip } = await issueCredential(request, volunteer.seedHex, 'answer')
   const aor = sip.username
@@ -465,7 +527,7 @@ test('the desktop client answers a real inbound call with two-way audio through 
     const heardAs = `desktop-${Date.now()}`
     carrierCli(`dialplan set global HEARD_AS ${heardAs}`)
     carrierCli(`dialplan set global CALLER_TONE_HZ ${CALLER_TONE_HZ}`)
-    carrierCli(`dialplan set global CALLER_NUMBER ${uniqueNumber('+1555783')}`)
+    carrierCli(`dialplan set global CALLER_NUMBER ${uniqueVolunteerNumber(UNANSWERED_PREFIX)}`)
     carrierCli(`channel originate Local/${hotline}@place-call extension s@caller-talks`)
 
     await run.waitFor('SIP_E2E_INCOMING', 60_000)

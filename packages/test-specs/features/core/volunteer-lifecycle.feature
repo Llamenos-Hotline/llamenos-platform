@@ -146,21 +146,6 @@ Feature: Volunteer Lifecycle
     And the role's slug should not reveal its name
 
   @desktop @ios @android
-  Scenario: Delete a custom role
-    Given I am logged in as an admin
-    And a custom role "Temp Role" exists
-    When I delete the "Temp Role" role
-    Then the role should be removed
-
-  @desktop @ios @android
-  # A hub deletes only its own roles (#2961): a seeded system role is not the
-  # hub's, so the delete is refused as not found and the role stays.
-  Scenario: Cannot delete system roles
-    Given I am logged in as an admin
-    When I attempt to delete the "Super Admin" role
-    Then the deletion should fail with a 404 error
-
-  @desktop @ios @android
   Scenario: Assign role to volunteer
     Given I am logged in as an admin
     And a volunteer exists
@@ -283,12 +268,6 @@ Feature: Volunteer Lifecycle
     Given I am logged in as an admin
     When I open the Invite form
     Then I should see all available roles in the form
-
-  @desktop @ios @android
-  Scenario: Delete non-existent role returns error
-    Given I am logged in as an admin
-    When I attempt to delete a role that does not exist
-    Then I should receive a not found error
 
   # ── Backend: Shift Status Query ─────────────────────────────────
 

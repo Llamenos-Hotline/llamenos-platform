@@ -1,0 +1,1 @@
+-- 20261220021117_merge_reader_groups_setup_progress: integration-only snapshot join; no schema change.

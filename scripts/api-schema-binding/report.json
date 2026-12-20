@@ -1171,7 +1171,7 @@
     {
       "functionName": "request",
       "file": "src/client/lib/api/client.ts",
-      "line": 189,
+      "line": 200,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1185,7 +1185,7 @@
     {
       "functionName": "isHubNotFound",
       "file": "src/client/lib/api/client.ts",
-      "line": 334,
+      "line": 346,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1199,7 +1199,7 @@
     {
       "functionName": "getApiErrorCode",
       "file": "src/client/lib/api/client.ts",
-      "line": 345,
+      "line": 357,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1213,7 +1213,7 @@
     {
       "functionName": "isNetworkError",
       "file": "src/client/lib/api/client.ts",
-      "line": 386,
+      "line": 398,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1227,7 +1227,7 @@
     {
       "functionName": "isDeferredRequest",
       "file": "src/client/lib/api/client.ts",
-      "line": 398,
+      "line": 410,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1241,7 +1241,7 @@
     {
       "functionName": "setActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 417,
+      "line": 429,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1255,7 +1255,7 @@
     {
       "functionName": "getActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 422,
+      "line": 434,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1269,7 +1269,7 @@
     {
       "functionName": "subscribeActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 429,
+      "line": 441,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1283,7 +1283,7 @@
     {
       "functionName": "hp",
       "file": "src/client/lib/api/client.ts",
-      "line": 435,
+      "line": 447,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1297,7 +1297,7 @@
     {
       "functionName": "activeHubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 453,
+      "line": 465,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1311,7 +1311,7 @@
     {
       "functionName": "hubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 463,
+      "line": 475,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1325,7 +1325,7 @@
     {
       "functionName": "getConfig",
       "file": "src/client/lib/api/client.ts",
-      "line": 474,
+      "line": 486,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1684,7 +1684,7 @@
     {
       "functionName": "listConversations",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 25,
+      "line": 28,
       "method": "GET",
       "pathPattern": "/conversations",
       "serverPath": "/api/hubs/:hubId/conversations",
@@ -1701,7 +1701,7 @@
     {
       "functionName": "getConversationMessages",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 40,
+      "line": 43,
       "method": "GET",
       "pathPattern": "/conversations/:param/messages",
       "serverPath": "/api/hubs/:hubId/conversations/:id/messages",
@@ -1718,7 +1718,7 @@
     {
       "functionName": "sendConversationMessage",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 47,
+      "line": 50,
       "method": "POST",
       "pathPattern": "/conversations/:param/messages",
       "serverPath": "/api/hubs/:hubId/conversations/:id/messages",
@@ -1738,7 +1738,7 @@
     {
       "functionName": "claimConversation",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 54,
+      "line": 57,
       "method": "POST",
       "pathPattern": "/conversations/:param/claim",
       "serverPath": "/api/hubs/:hubId/conversations/:id/claim",
@@ -1755,7 +1755,7 @@
     {
       "functionName": "updateConversation",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 59,
+      "line": 62,
       "method": "PATCH",
       "pathPattern": "/conversations/:param",
       "serverPath": "/api/hubs/:hubId/conversations/:id",
@@ -1775,7 +1775,7 @@
     {
       "functionName": "getUserLoads",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 67,
+      "line": 70,
       "method": "GET",
       "pathPattern": "/conversations/load",
       "serverPath": "/api/hubs/:hubId/conversations/load",
@@ -1792,7 +1792,7 @@
     {
       "functionName": "getThreadGenerations",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 74,
+      "line": 77,
       "method": "GET",
       "pathPattern": "/conversations/:param/thread-keys",
       "serverPath": "/api/hubs/:hubId/conversations/:id/thread-keys",
@@ -1809,7 +1809,7 @@
     {
       "functionName": "postThreadGeneration",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 79,
+      "line": 82,
       "method": "POST",
       "pathPattern": "/conversations/:param/thread-keys",
       "serverPath": "/api/hubs/:hubId/conversations/:id/thread-keys",
@@ -1822,6 +1822,51 @@
       "response": {
         "verdict": "N/A"
       }
+    },
+    {
+      "functionName": "listActiveConversationsInHub",
+      "file": "src/client/lib/api/conversations.ts",
+      "line": 92,
+      "method": "GET",
+      "pathPattern": "/conversations",
+      "serverPath": "/api/hubs/:hubId/conversations",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "ConversationListResponse",
+        "schemaIdent": "conversationListResponseSchema",
+        "schemaTypeAlias": "ConversationListResponse"
+      }
+    },
+    {
+      "functionName": "getAssigneeEnvelopeGaps",
+      "file": "src/client/lib/api/conversations.ts",
+      "line": 98,
+      "method": "GET",
+      "pathPattern": "/conversations/:param/assignee-envelopes",
+      "body": {
+        "verdict": "NO_SERVER_ROUTE"
+      },
+      "response": {
+        "verdict": "NO_SERVER_ROUTE"
+      },
+      "unresolvedReason": "no server route matched key \"GET /conversations/:param/assignee-envelopes\""
+    },
+    {
+      "functionName": "addAssigneeEnvelopes",
+      "file": "src/client/lib/api/conversations.ts",
+      "line": 112,
+      "method": "POST",
+      "pathPattern": "/conversations/:param/assignee-envelopes",
+      "body": {
+        "verdict": "NO_SERVER_ROUTE"
+      },
+      "response": {
+        "verdict": "NO_SERVER_ROUTE"
+      },
+      "unresolvedReason": "no server route matched key \"POST /conversations/:param/assignee-envelopes\""
     },
     {
       "functionName": "listRawContacts",
@@ -3194,7 +3239,7 @@
     {
       "functionName": "getHubBundles",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 39,
+      "line": 43,
       "method": "GET",
       "pathPattern": "/hubs/:param/bundles",
       "serverPath": "/api/hubs/:hubId/bundles",
@@ -3211,7 +3256,7 @@
     {
       "functionName": "getErasedMembers",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 46,
+      "line": 51,
       "method": "GET",
       "pathPattern": "/hubs/:param/erased-members",
       "serverPath": "/api/hubs/:hubId/erased-members",
@@ -3228,7 +3273,7 @@
     {
       "functionName": "getPendingMembers",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 53,
+      "line": 58,
       "method": "GET",
       "pathPattern": "/hubs/:param/pending-members",
       "serverPath": "/api/hubs/:hubId/pending-members",
@@ -3245,7 +3290,7 @@
     {
       "functionName": "rejectPendingMember",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 58,
+      "line": 63,
       "method": "DELETE",
       "pathPattern": "/hubs/:param/pending-members/:param",
       "serverPath": "/api/hubs/:hubId/pending-members/:pubkey",
@@ -3262,7 +3307,7 @@
     {
       "functionName": "getMyPendingHubs",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 63,
+      "line": 68,
       "method": "GET",
       "pathPattern": "/hubs/pending",
       "serverPath": "/api/hubs/pending",
@@ -3279,7 +3324,7 @@
     {
       "functionName": "getPendingHubChainPage",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 68,
+      "line": 73,
       "method": "GET",
       "pathPattern": "/hubs/pending/:param/chain",
       "serverPath": "/api/hubs/pending/:hubId/chain",
@@ -5608,7 +5653,7 @@
     {
       "functionName": "getSetupState",
       "file": "src/client/lib/api/setup.ts",
-      "line": 9,
+      "line": 8,
       "method": "GET",
       "pathPattern": "/setup/state",
       "serverPath": "/api/setup/state",
@@ -5623,24 +5668,25 @@
       }
     },
     {
-      "functionName": "updateSetupState",
+      "functionName": "saveSetupDraft",
       "file": "src/client/lib/api/setup.ts",
       "line": 13,
-      "method": "PATCH",
+      "method": "PUT",
       "pathPattern": "/setup/state",
       "serverPath": "/api/setup/state",
       "body": {
-        "verdict": "BOUND",
-        "clientType": "SetupState",
-        "schemaIdent": "setupStateSchema",
-        "schemaTypeAlias": "SetupState"
+        "verdict": "UNRESOLVED",
+        "schemaIdent": "setupProgressBodySchema",
+        "schemaTypeAlias": "SetupProgressBody",
+        "note": "server validates/returns a schema here but no client type could be statically determined"
       },
       "response": {
         "verdict": "BOUND",
         "clientType": "SetupStateResponse",
         "schemaIdent": "setupStateResponseSchema",
         "schemaTypeAlias": "SetupStateResponse"
-      }
+      },
+      "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
     },
     {
       "functionName": "completeSetup",

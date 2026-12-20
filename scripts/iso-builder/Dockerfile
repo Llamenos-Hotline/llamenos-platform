@@ -38,9 +38,10 @@ WORKDIR /work
 # Copy in builder scripts. The host wrapper bind-mounts /out and /cache.
 COPY build-inside.sh /usr/local/bin/build-inside.sh
 COPY preseed.cfg.template /usr/local/share/llamenos-iso/preseed.cfg.template
+COPY render-preseed.sh /usr/local/share/llamenos-iso/render-preseed.sh
 COPY late-command.sh /usr/local/share/llamenos-iso/late-command.sh
 COPY dropbear-setup.sh /usr/local/share/llamenos-iso/dropbear-setup.sh
 
-RUN chmod +x /usr/local/bin/build-inside.sh
+RUN chmod +x /usr/local/bin/build-inside.sh /usr/local/share/llamenos-iso/render-preseed.sh
 
 ENTRYPOINT ["/usr/local/bin/build-inside.sh"]

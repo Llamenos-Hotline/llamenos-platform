@@ -39,7 +39,7 @@ import { GroupKeysService } from '../../services/group-keys'
 import { ServiceError } from '../../services/service-error'
 import { createSettingsDomain } from '../../services/settings-domain'
 import type { AppEnv } from '../../types'
-import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 import { storedInvite } from '../helpers/signed-invite'
@@ -50,8 +50,12 @@ const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db, undefined, 'a'.repeat(64))
 // This file is about WHO may invite. The crate's verdict on the inviter's signed
 // record is hub-invite-signing.test.ts's, against a real chain; the chains here
-// are one fabricated link, so `verifyInvite` is the one method left out.
-const hubChain = Object.create(new HubChainService(db, new GroupKeysService(db)), { verifyInvite: { value: async () => undefined } }) as HubChainService
+// are one fabricated link, so the two methods that verify
+// one are left out: `verifyInvite`, and `catalogVersion` (at the newest, #3648).
+const hubChain = Object.create(new HubChainService(db, new GroupKeysService(db)), {
+  verifyInvite: { value: async () => undefined },
+  catalogVersion: { value: async () => CATALOG_VERSION },
+}) as HubChainService
 const svc = { identity, ...createSettingsDomain(db), audit: new AuditService(db), hubChain }
 
 const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({

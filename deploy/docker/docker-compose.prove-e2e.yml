@@ -52,10 +52,6 @@ services:
       - web
 
   app:
-    build:
-      # Same registry buildcache import as docker-compose.test.yml (#902).
-      cache_from:
-        - type=registry,ref=ghcr.io/llamenos-hotline/llamenos-platform:buildcache
     ports:
       - "127.0.0.1:${E2E_APP_PORT:-13000}:3000"
     environment:

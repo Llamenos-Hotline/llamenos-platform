@@ -2,7 +2,7 @@ import { type Page, type APIRequestContext, expect } from '@playwright/test'
 import { devSurfaceSecret } from './dev-surface-secret'
 import { TestIds } from './test-ids'
 import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from './api-helpers'
-import { admitPendingMemberViaChain, founderHead } from './hub-chain-helpers'
+import { admitPendingMemberViaChain, foundingPolicyLinks, founderHead } from './hub-chain-helpers'
 import { newHubGenesisMock } from './mocks/hub-chain-mock'
 import type {
   AppendHubChainLinkResponse,
@@ -736,9 +736,9 @@ async function mockBackgroundHubReads(page: Page, hubId: string): Promise<void> 
  * What this stands in for is the chain of a hub the test admin founded: a real
  * genesis, signed by the admin's seed over the admin's real user-chain head
  * (tests/mocks/hub-chain-mock, pinned to the crate), naming the founder bundles
- * the server designates. The crate verifies it like any other; during the
- * bootstrap the founder holds every permission — the admin-holds-everything
- * answer the server used to give here.
+ * the server designates, followed by the policy link that defines each of them:
+ * a founding that FINISHED. The crate verifies it like any other, and the
+ * founder holds what those bundles grant.
  *
  * A founder's device then does what it does in any hub it founded: the
  * admin-client jobs (src/client/lib/admin-jobs.ts) append the hub's reader
@@ -762,7 +762,7 @@ async function mockSyntheticHubAuthority(page: Page, hubId: string): Promise<voi
   const head = await founderHead(page.request, ADMIN_SEED)
   const founding = await apiGet<HubFoundingResponse>(page.request, '/hubs/founding', ADMIN_SEED)
   const genesis = newHubGenesisMock(hubId, ADMIN_SEED, head, founding.data.bundles.map(b => b.bundle))
-  const links: HubChainLink[] = [genesis]
+  const links = [genesis, ...foundingPolicyLinks({ id: hubId, genesis, bundles: founding.data.bundles, head, seedHex: ADMIN_SEED })]
   const grants = new Map<string, GroupGrantIndex>()
   const chainHead = (): ChainHead => {
     const last = links[links.length - 1]
@@ -903,6 +903,34 @@ export async function useScenarioHub(
     (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
   }, hubId)
   await loginAsAdmin(page)
+  await expect
+    .poll(() => page.evaluate(() => window.__TEST_GET_ACTIVE_HUB?.() ?? null), { timeout: Timeouts.AUTH })
+    .toBe(hubId)
+  return hubId
+}
+
+/**
+ * Sign in as a fresh volunteer whose only hub is a hub this scenario owns.
+ *
+ * Every spec that signs in as the shared admin may leave that admin clocked in to
+ * its own hub, and the app acts on every hub its user is a member of (multi-hub
+ * axiom) — so an absence asserted about clock-in-driven behaviour (heartbeats,
+ * voice registration) can only be asserted for a user no other spec can clock in.
+ * A fresh volunteer in a fresh hub is that user. Returns the hub id.
+ */
+export async function useScenarioVolunteer(
+  page: Page,
+  request: APIRequestContext,
+  namePrefix: string,
+): Promise<string> {
+  const { createHubViaApi, createBrowserVolunteerViaApi } = await import('./api-helpers')
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const hubId = await createHubViaApi(request, `${namePrefix}-${suffix}`)
+  const volunteer = await createBrowserVolunteerViaApi(request, { hubId })
+  await page.addInitScript((id) => {
+    (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
+  }, hubId)
+  await loginAsVolunteer(page, volunteer.seedHex)
   await expect
     .poll(() => page.evaluate(() => window.__TEST_GET_ACTIVE_HUB?.() ?? null), { timeout: Timeouts.AUTH })
     .toBe(hubId)

@@ -588,6 +588,36 @@ reviewer). An infrastructure failure (timeout, quota, unparseable response)
 is **never** cached, so it is always retried. Adding or removing a
 `-reviewer` label cannot orphan either verdict.
 
+**Fable has a hard cap of four actual invocations per ISO week.** Every Claude
+spawn whose model contains `fable` (case-insensitive) reserves a slot first:
+full and chunked reviews, profiles, fallbacks, smoke calls, turn-budget salvage,
+and verdict re-asks all count. Slots are JSON records under
+`$FLEET_HOME/.llamenos-fleet/fable-review-budget/<ISO-week>/`, published
+atomically: the claimant writes its complete record to a private `0600`
+`.slot-<n>.<pid>.<uuid>.tmp` file and hard-links it to `slot-<n>.json`, so
+exactly one claimant owns a slot and a concurrent reader never sees a
+half-written one. A claimant that fails before publishing spends nothing and
+removes only its own temp file; once published, a crash, failed call,
+unreadable answer, or unreadable record is never refunded. The fifth call
+is a `review-quota-exhausted` cannot-run outcome before process spawn. Non-Fable
+models do not touch the ledger, and a tree/claim cache hit spends no slot.
+
+There is **one designated shared store**, currently the persistent `FLEET_HOME`
+on the `fleet-review` runner. The workflow and direct `review-and-merge` entry
+point require `FLEET_REVIEW_BUDGET_SHARED=1` to acknowledge that `FLEET_HOME`
+names that store. A host without it refuses Fable. Mount the same store on any
+additional review host; independent per-host directories would not be a global
+cap. The iOS Mac has no separate Fable allowance.
+
+**Reusable lessons require human promotion.** `orchestrator/review-lessons.json`
+is the versioned, trusted input shared by general and specialist prompts. A
+model finding is only a candidate: a human must add or promote it through the
+normal reviewed-change process with `validated: true` and a `sourceReview`
+locator. Entries are deduplicated and deterministically ordered, may carry
+repository `paths` scopes, and are bounded to 8 entries, 500 characters each,
+and 4,000 characters overall. Model output never writes this file. Lessons are
+not cache-key inputs, so promoting one does not invalidate existing verdicts.
+
 **`llamenos-fleet review-and-merge` runs the WHOLE set too (#1637).** It
 calls the same `decideReviewSet` from the same base code, resolves each
 profile against the same `.claude/agents/` registry, runs the general
@@ -1310,12 +1340,28 @@ never from a cached label:
    open, non-draft, base-`main` PRs that are `CLEAN`/`MERGEABLE` with no
    `autoMergeRequest`, while the merge queue is empty. This is the #1826
    symptom. Drafts and non-`main` bases are never counted.
-3. **iOS runner headroom** — free space on the Mac's `/System/Volumes/Data`
-   below `WATCHDOG_MAC_WARN_FREE_GIB` (default 16 GiB, the disk guard's warn
-   band; its refusal band 4 GiB lower is what ejects PRs, #1833), read over
-   ssh (`MAC_SSH_HOST`, default `mac`). An unreachable host is a FAIL, not a
-   pass — the Mac runners gate every merge, so silence from them is a red
-   condition, not an unknown one.
+3. **iOS runner headroom** — every volume in
+   `scripts/ci/mac-runner-disk-guard.sh report` on every SSH alias in
+   `WATCHDOG_MAC_HOSTS` (whitespace-separated, default `mac`). The watchdog
+   streams the reviewed checkout's script to each alias as `bash -s report`, so
+   no remote checkout is configured. Each volume is compared with its report
+   line's own warning band; low results also carry that line's refusal floor
+   and floor consumers. `disk-guard-expected:` declarations and the final
+   `disk-guard-report: complete` marker prove the report's coverage: every
+   declared mount must have a measurement. Internal-only and split work-volume
+   layouts therefore need no watchdog threshold table.
+
+`WATCHDOG_SSH_CONNECT_TIMEOUT` bounds each SSH connection (default 15 seconds)
+and `WATCHDOG_MAC_REPORT_TIMEOUT` bounds the complete per-host report,
+including its directory walks (default 120 seconds). The effective host list
+must be nonempty; empty or whitespace-only configuration is a FAIL. An unreachable host,
+timeout, empty report, absent completeness declaration, omitted expected mount,
+or missing, malformed, non-numeric, or incomplete measurement is a FAIL, not a
+pass. Every host is attempted and all failures
+are aggregated before the one repair-dispatch decision; a healthy host cannot
+cancel another host's failure. The repair brief contains delimited per-host
+guard reports or bounded errors. Mac monitoring is read-only and never runs
+reclaim, admission, image, cutover, rollback, or installer operations.
 
 Every failure message names the measurement and the threshold. An outcome
 measurement that cannot be read (GitHub error, unparseable value) is itself

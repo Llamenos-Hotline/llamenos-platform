@@ -382,20 +382,21 @@ describe('AriClient', () => {
   })
 
   describe('call control over REST', () => {
-    it('originate rings an endpoint into the Stasis app and returns the new channel', async () => {
+    it('originate rings an endpoint into the Stasis app under the channel ID it is given', async () => {
       ari = fakeAri([(req) => (req.method === 'POST' && req.path === '/channels' ? json(channel('leg-1')) : undefined)])
       vi.stubGlobal('fetch', ari.fetchImpl)
 
       // A phone leg presents the hotline number the call came in on (#3650).
-      const leg = await client.originate({
+      await client.originate({
+        channelId: 'leg-1',
         endpoint: 'PJSIP/+15550200@trunk',
         callerId: '+15550100',
         timeout: 30,
         appArgs: 'dialed,parent-1,token-1',
       })
 
-      expect(leg).toEqual({ id: 'leg-1' })
       expect(ari.requests[0].body).toEqual({
+        channelId: 'leg-1',
         endpoint: 'PJSIP/+15550200@trunk',
         app: 'llamenos',
         timeout: 30,
@@ -410,6 +411,7 @@ describe('AriClient', () => {
       vi.stubGlobal('fetch', ari.fetchImpl)
 
       await client.originate({
+        channelId: 'leg-1',
         endpoint: 'PJSIP/vol_0123456789abcdef',
         callerId: 'Llamenos',
         timeout: 30,
@@ -427,7 +429,7 @@ describe('AriClient', () => {
       vi.stubGlobal('fetch', ari.fetchImpl)
 
       await expect(
-        client.originate({ endpoint: 'PJSIP/x', sipHeaders: { 'X-Evil),PJSIP_HEADER(add,Y': 'v' } })
+        client.originate({ channelId: 'leg-1', endpoint: 'PJSIP/x', sipHeaders: { 'X-Evil),PJSIP_HEADER(add,Y': 'v' } })
       ).rejects.toThrow(/Refusing SIP header name/)
       expect(ari.requests).toHaveLength(0)
     })

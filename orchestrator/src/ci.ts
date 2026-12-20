@@ -862,6 +862,8 @@ export interface CiVerdict { ok: boolean; summary: string }
  *    no verdict that could be read (or never ran).
  *  - `budget-exhausted`: a reviewer spent its whole turn budget without
  *    reaching a verdict, and nothing could be salvaged from it either.
+ *  - `review-quota-exhausted`: the shared Fable ISO-week reservation budget
+ *    refused the spawn, or its state could not be verified; no process ran.
  *  - `incomplete` (#3226): a reviewer stopped before it had read the whole
  *    diff (its transcript proves it — `diff-unread`/`brief-unread`), on a
  *    wall clock or a turn count rather than on a finding. A HOLD: it names no
@@ -892,7 +894,7 @@ export interface CiVerdict { ok: boolean; summary: string }
  *    `export-unsafe`: refused before any reviewer ran, for the reason named.
  */
 export const REVIEW_CI_RESULTS = [
-  'pass', 'fail', 'unreadable', 'budget-exhausted', 'incomplete', 'verdict-missing', 'partial-fail', 'partial-pass',
+  'pass', 'fail', 'unreadable', 'budget-exhausted', 'review-quota-exhausted', 'incomplete', 'verdict-missing', 'partial-fail', 'partial-pass',
   'cache-pass', 'cache-fail',
   'scope', 'review-set-unresolved', 'unknown-lane', 'review-disabled', 'export-unsafe',
 ] as const
@@ -963,7 +965,7 @@ export const REVIEW_OUTCOME_TOKENS = [
   'REJECTED:reviewed', 'REJECTED:cached', 'REJECTED:carried', 'REJECTED:partial',
   'NO-VERDICT:not-requested', 'NO-VERDICT:unreviewed', 'NO-VERDICT:tree-changed',
   'NO-VERDICT:carry-unreadable', 'NO-VERDICT:review-set-unresolved', 'NO-VERDICT:scope',
-  'NO-VERDICT:unreadable', 'NO-VERDICT:budget-exhausted', 'NO-VERDICT:partial-pass',
+  'NO-VERDICT:unreadable', 'NO-VERDICT:budget-exhausted', 'NO-VERDICT:review-quota-exhausted', 'NO-VERDICT:partial-pass',
   'NO-VERDICT:review-incomplete', 'NO-VERDICT:verdict-missing',
   'NO-VERDICT:did-not-run', 'NO-VERDICT:report-missing',
   'NO-VERDICT:engine-quota', 'NO-VERDICT:engine-auth', 'NO-VERDICT:engine-misconfigured',
@@ -1586,6 +1588,7 @@ export function composeReviewSet(
     const unreadablePrefix = r.failureKind === 'engine-misconfigured' ? `${who} misconfigured`
       : r.partial !== undefined ? `${who} ran out of turns \u2014 PARTIAL ${r.partial.verdict}, not a full review`
       : r.failureKind === 'budget-exhausted' ? `${who} ran out of turns`
+      : r.failureKind === 'review-quota-exhausted' ? `${who} weekly Fable quota exhausted`
       : r.failureKind === 'brief-too-large' ? `${who} brief too large`
       : r.failureKind === 'brief-unread' ? `${who} did not read the whole brief`
       : r.failureKind === 'diff-unread' ? `${who} did not finish reading the diff (a hold, not a finding)`
@@ -1643,6 +1646,7 @@ export function composeReviewSet(
     : results.some((r) => r.partial?.verdict === 'FAIL') ? 'partial-fail'
     : results.some((r) => r.partial?.verdict === 'PASS') ? 'partial-pass'
     : results.some((r) => r.failureKind === 'budget-exhausted') ? 'budget-exhausted'
+    : results.some((r) => r.failureKind === 'review-quota-exhausted') ? 'review-quota-exhausted'
     : results.some((r) => r.failureKind === 'verdict-missing') ? 'verdict-missing'
     : results.some((r) => r.failureKind === 'diff-unread' || r.failureKind === 'brief-unread') ? 'incomplete'
     : 'unreadable'

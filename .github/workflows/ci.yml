@@ -90,6 +90,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read the singular stop-the-line tracker and exact-SHA recovery status.
+      issues: read
     # Scoped to `push` only (see #812). `head_commit` only exists on a push
     # payload — on `pull_request`/`merge_group` it is null, so the intended
     # guard silently evaluated to "run" there rather than skip. That is only
@@ -152,6 +154,19 @@ jobs:
       # PR. Unit suites still run everywhere, and `lint`/`build`/`typecheck`
       # are untouched.
       #
+      # TWO of the suites above no longer wait for the queue (#3788):
+      # `android-build-test` (the Android unit tests and lint) and `backend-bdd`
+      # (~8 min) take `(revalidate || pr_gate) && <flag>`, so they report on
+      # the PR head as well as in the merge group. Both are hosted-Linux, need
+      # no secrets and contend for nothing scarce; measured over 30 days they
+      # were the queue's cheapest avoidable ejections (3 real Android and 11
+      # real backend-bdd verdicts, each costing the whole group a re-run). The
+      # queue run stays — it is the verdict against the merged base. The rest
+      # of this list (`backend-bdd-opt-in`, the iOS unit tests, every UI e2e
+      # suite) stays queue-only. ROLLBACK: if a moved job's infra-classified
+      # failures / completed runs over any 7 days exceeds 2% (baselines: Android
+      # 2.0%, backend-bdd 1.4%), put it back to `revalidate` alone.
+      #
       # As of #1762 the mobile platforms are not blind on PR heads either:
       # `ios-compile-check` / `android-compile-check` gate on `pr_gate` (the
       # pull_request arm below) plus the platform flag, and compile EVERY
@@ -187,14 +202,27 @@ jobs:
       app: ${{ steps.filter.outputs.app }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
       ansible: ${{ steps.filter.outputs.ansible }}
+      # STEP-level path flags (#3800): they never start a job, they let a job that
+      # runs for a wider reason skip the one step whose inputs did not change. The
+      # inputs of each are in detect-changed-platforms.sh. Read them as
+      # `!= 'false'`, never `== 'true'`: an output that is missing or empty (a
+      # rename that reached one file and not the other) must run the step.
+      # tests/orchestrator/ci-tooling-inputs.test.ts holds every consumer to that.
+      deploy_config: ${{ steps.filter.outputs.deploy_config }}
+      crypto_crate: ${{ steps.filter.outputs.crypto_crate }}
+      migration_tooling: ${{ steps.filter.outputs.migration_tooling }}
+      ci_tooling: ${{ steps.filter.outputs.ci_tooling }}
       android: ${{ steps.filter.outputs.android }}
       ios: ${{ steps.filter.outputs.ios }}
-      ios_tier: ${{ steps.filter.outputs.ios_tier }}
+      ios_tier: ${{ steps.regression.outputs.ios_tier || 'full' }}
       # The NARROW iOS flag: true only when the diff touches something
       # `ios-compile-check` reads (#3012). `ios` is a blast-radius flag and
       # would hand a Mac slot to every scripts/ or packages/shared/ edit.
       ios_compile: ${{ steps.filter.outputs.ios_compile }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      desktop_forced_full: ${{ steps.regression.outputs.desktop_forced_full }}
+      android_forced_full: ${{ steps.regression.outputs.android_forced_full }}
+      ios_forced_full: ${{ steps.regression.outputs.ios_forced_full }}
       backend: ${{ steps.filter.outputs.backend }}
       crypto: ${{ steps.filter.outputs.crypto }}
       orchestrator: ${{ steps.filter.outputs.orchestrator }}
@@ -206,6 +234,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Detect changes
         id: filter
@@ -400,6 +433,23 @@ jobs:
           fi
 
           printf '%s\n' "$CHANGED" | bash .github/scripts/detect-changed-platforms.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Apply full-regression stop-the-line state
+        id: regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          IOS_TIER: ${{ steps.filter.outputs.ios_tier }}
+        run: |
+          set -uo pipefail
+          # refs/ci/queue-target is fetched by Detect changes from the queue's target
+          # branch. It is the current main SHA, never the synthetic merge-group head.
+          CURRENT_SHA="$(git rev-parse refs/ci/queue-target 2>/dev/null || true)"
+          export CURRENT_SHA
+          # This command always emits a routing decision. Any missing or unreadable
+          # state is handled inside the script as forced FULL, never as a narrowed tier.
+          bun .github/scripts/main-regression.ts route
 
   # ─── Guard: No Generated Files In Git ────────────────────
   no-generated-files-in-git:
@@ -654,7 +704,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           components: clippy, rustfmt
@@ -665,8 +715,27 @@ jobs:
         with:
           workspaces: packages/crypto
 
+      # The job also runs when only a client or mobile source changed, so that
+      # tests/envelope_aad_cross_platform.rs can fail on a label table that drifted
+      # from the registry (#1941). That diff leaves the crate's own sources, and
+      # the vectors and fixtures its tests read, as they were on the commit that
+      # already passed here, so only the cross-platform test can have changed its
+      # verdict (#3800). Any change to the crate or to a file the crate reads
+      # (detect-changed-platforms.sh CRYPTO_CRATE_RE) runs everything, and so does
+      # a `crypto_crate` output that is missing: the narrowing needs the detector
+      # to have said `false`. `--test` names a target that must exist, so a
+      # renamed test fails this step instead of running nothing.
       - name: Run tests
-        run: cargo test --manifest-path packages/crypto/Cargo.toml --features mobile
+        env:
+          CRYPTO_CRATE: ${{ needs.changes.outputs.crypto_crate }}
+        run: |
+          set -euo pipefail
+          if [ "$CRYPTO_CRATE" = "false" ]; then
+            echo "The crate and the files it reads are unchanged: running the cross-platform envelope test only."
+            cargo test --manifest-path packages/crypto/Cargo.toml --features mobile --test envelope_aad_cross_platform
+          else
+            cargo test --manifest-path packages/crypto/Cargo.toml --features mobile
+          fi
 
       # `--all-targets` is deliberate (#1686): without it clippy lints only the
       # library and never looks at the crate's test code — where #1484, #1658
@@ -696,17 +765,28 @@ jobs:
   # ─── Dependency Vulnerability Scan ───────────────────────────
   audit:
     needs: changes
-    # Scoped to dependency-manifest changes only (#664) — a docs- or
-    # workflow-only PR must not be blocked by a pre-existing advisory it
-    # could not possibly have introduced.
-    if: needs.changes.outputs.audit == 'true'
+    # Every code change, not only manifest changes (#3796). Two rules need a run on an
+    # unrelated PR: shipped code with a high/critical advisory blocks EVERY merge, and a
+    # tooling-only advisory past its 7-day fix deadline blocks every merge. A docs-only PR
+    # still skips it (#664) — it can carry neither. Whether THIS change touches a manifest
+    # or lockfile is decided inside the script, from git, because that is what makes a
+    # tooling-only high blocking for this PR rather than a tracked deadline.
+    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.audit == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read the tracking issues the scheduled audit (audit.yml) keeps. Never written here:
+      # a pull_request job that could open issues would let a PR author spend the deadline.
+      issues: read
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD^1..HEAD is this change: the PR merge ref's base parent, or the queue
+          # entry's previous group head. Depth 1 has no HEAD^1 and the script fails closed.
+          fetch-depth: 2
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -716,22 +796,65 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/bun-install
 
-      - name: Audit dependencies (every tree)
-        # Fails on any HIGH or CRITICAL advisory in ANY dependency tree the repo
-        # resolves — the root workspaces and each independently-locked sidecar
-        # (signal-notifier/, sip-bridge/) — that is not in the explicit, dated,
-        # individually-justified allowlist at .github/ci/audit-allowlist.txt.
-        # The trees are derived from the tracked lockfiles, not listed here, and
-        # a lockfile or package.json nothing audits is itself an error (#3389).
-        # Do not widen --audit-level (set inside the script).
-        run: bun scripts/ci/audit-dependency-trees.ts
+      - name: Read the audit tracking issues
+        # Bounded-retry read (gh-read.sh, #2481). A read that never succeeds leaves NO file,
+        # and the script then fails closed — but only if a tooling-only high actually needs
+        # its deadline, so a GitHub API outage cannot eject a merge that has no such finding.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GH_READ_LIB: ${{ github.workspace }}/.github/scripts/gh-read.sh
+        run: |
+          # shellcheck source=.github/scripts/gh-read.sh
+          . "$GH_READ_LIB"
+          if gh_read "audit tracking issues" --paginate "repos/$REPO/issues?labels=audit-deadline&state=all&per_page=100" --jq '.[]'; then
+            printf '%s' "$GH_READ_OUT" > "$RUNNER_TEMP/audit-tracking.ndjson"
+          else
+            echo "::warning title=audit tracking unavailable::could not read the audit-deadline issues: $GH_READ_ERR"
+          fi
+
+      - name: Audit dependencies (every tree, by scope)
+        # Scope policy (#3796), implemented in scripts/ci/audit-policy.ts:
+        #   shipped code (`bun audit --prod`: server runtime + bundled client libraries)
+        #     high or critical ............................ blocks every merge
+        #   tooling-only critical ......................... blocks every merge
+        #   tooling-only high ............................. blocks a PR that changes a manifest
+        #                                                   or lockfile; otherwise passes, tracked
+        #                                                   by audit.yml with a 7-day deadline,
+        #                                                   after which it blocks every merge
+        # The dated allowlist (.github/ci/audit-allowlist.txt) applies to both scopes. The trees
+        # are derived from the tracked lockfiles, not listed here, and a lockfile or package.json
+        # nothing audits is itself an error (#3389). Unreadable audit output fails closed.
+        # Do not widen severity or add an ignore: change the allowlist, with a justification.
+        run: bun scripts/ci/audit-dependency-trees.ts --deps-changed=git --tracking-file="$RUNNER_TEMP/audit-tracking.ndjson"
+
+  # ─── Backend images: built ONCE per run, shared by every job that starts the stack ───
+  # Ten jobs used to run `docker compose up --build` and rebuild the same images on their
+  # own runners (~33 runner-minutes per merge-queue run, #3797). This is the one place the
+  # images are built. It starts at once, in parallel with the fast jobs, and its consumers
+  # (`e2e`, `desktop-e2e`, `backend-bdd`, `backend-bdd-opt-in`, `android-e2e`,
+  # `production-smoke`) load them and start compose with --no-build. How they travel
+  # (digest-pinned registry pull, or a run artifact for fork PRs) and why is in
+  # backend-images.yml. The condition is the union of its consumers' conditions;
+  # tests/orchestrator/backend-image-reuse.test.ts fails when one is left out.
+  backend-images:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ansible == 'true' || (needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.android == 'true' || needs.changes.outputs.desktop_forced_full == 'true' || needs.changes.outputs.android_forced_full == 'true'))
+    # The ONLY job in this workflow with `packages: write`: the called workflow pushes the
+    # internal CI package. A fork PR's token is read-only whatever is requested here.
+    permissions:
+      contents: read
+      # Read-only; the called job's queue-early-exit reads this run's job list (#3787).
+      actions: read
+      packages: write
+    uses: ./.github/workflows/backend-images.yml
 
   # ─── E2E + Backend BDD Tests (Docker Compose) ──────────────
   e2e:
-    needs: [changes, build]
+    needs: [changes, build, backend-images]
     # Playwright E2E exercises the desktop web frontend against a live
     # backend — relevant if either side changed (#664).
-    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')
     # Playwright ships a browser build and an apt dependency list per OS
     # release and refuses any release it has no table entry for. When
     # `ubuntu-latest` moved to 26.04, @playwright/test 1.59.1 had none and every
@@ -742,6 +865,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
+      # Read-only: the images are pulled by digest from the CI package (#3797).
+      packages: read
     timeout-minutes: 30
 
     strategy:
@@ -752,6 +879,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -788,9 +923,17 @@ jobs:
           name: app-build
           path: dist
 
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:e2e:before-bootstrap-backend"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
+
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
         with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
           admin_pubkey: ${{ env.TEST_ADMIN_PUBKEY }}
           admin_decryption_pubkey: ${{ env.TEST_ADMIN_DECRYPTION_PUBKEY }}
           with_sidecars: 'true'
@@ -916,15 +1059,19 @@ jobs:
   # `build` above already does and uploads. That duplicate job is gone; the
   # artifact contract is unchanged.
   desktop-e2e:
-    needs: [changes, build]
+    needs: [changes, build, backend-images]
     # Character-identical to `e2e` above, and pinned so by guards.test.ts:
     # both drive the same app against a backend built from the PR
     # (`bootstrap-backend` runs `up --build`), so both are relevant if either
     # side changed (#664), and both are heavy enough to belong behind
     # `revalidate` (#1426).
-    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true')
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.desktop_forced_full == 'true')
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
+      # Read-only: the images are pulled by digest from the CI package (#3797).
+      packages: read
 
     strategy:
       fail-fast: false
@@ -940,6 +1087,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:desktop-e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Install Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -980,12 +1135,20 @@ jobs:
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
         with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
           admin_pubkey: ${{ env.TEST_ADMIN_PUBKEY }}
           admin_decryption_pubkey: ${{ env.TEST_ADMIN_DECRYPTION_PUBKEY }}
 
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:desktop-e2e:before-install-rust-stable"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
+
       # ── WASM build (required for crypto-interop-wasm.spec.ts) ──
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
@@ -1079,16 +1242,28 @@ jobs:
 
   # ─── Backend BDD Tests ─────────────────────────────────────
   backend-bdd:
-    needs: [changes]
-    if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.backend == 'true'
+    needs: [changes, backend-images]
+    if: (needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
+      # Read-only: the images are pulled by digest from the CI package (#3797).
+      packages: read
     timeout-minutes: 30
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:backend-bdd"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -1119,9 +1294,17 @@ jobs:
       - name: Install Playwright OS deps
         run: bash scripts/ci/playwright-deps.sh
 
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:backend-bdd:before-bootstrap-backend"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
+
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
         with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
           admin_pubkey: ${{ env.TEST_ADMIN_PUBKEY }}
           admin_decryption_pubkey: ${{ env.TEST_ADMIN_DECRYPTION_PUBKEY }}
 
@@ -1200,16 +1383,28 @@ jobs:
   # input for the extra TWILIO_* values this job needs, and it is out of this
   # PR's scope to extend (not under .github/workflows/).
   backend-bdd-opt-in:
-    needs: [changes]
+    needs: [changes, backend-images]
     if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
+      # Read-only: the images are pulled by digest from the CI package (#3797).
+      packages: read
     timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:backend-bdd-opt-in"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -1240,9 +1435,17 @@ jobs:
       - name: Install Playwright OS deps
         run: bash scripts/ci/playwright-deps.sh
 
+      # The run's images, built once by `backend-images` (#3797); this job never builds.
+      - name: Load backend images
+        uses: ./.github/actions/load-backend-images
+        with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
+
       # Inlined rather than calling ./.github/actions/bootstrap-backend — see the
       # job header comment above. This is the same core-services bring-up that
-      # action performs (.env creation + `up --build --wait app`), plus the
+      # action performs (load the run's prebuilt images, .env creation,
+      # `up --no-build --wait app`), plus the
       # TWILIO_* values neither the action nor the regular backend-bdd
       # job's .env carries. No sidecars: @signed-webhooks is not @signal/@telephony.
       - name: Create .env for Docker Compose
@@ -1276,12 +1479,19 @@ jobs:
           source scripts/lib/server-hash-keys.sh
           ensure_hash_key_files deploy/docker/secrets 0444
 
-      - name: Build and start Docker Compose (core services)
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:backend-bdd-opt-in:before-start-docker-compose-core-services-prebuilt-images"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
+
+      - name: Start Docker Compose (core services, prebuilt images)
         run: |
           timeout 600 docker compose --env-file .env \
             -f deploy/docker/docker-compose.yml \
             -f deploy/docker/docker-compose.test.yml \
-            up -d --build --wait app
+            -f deploy/docker/docker-compose.ci-images.yml \
+            up -d --no-build --wait app
 
       - name: Wait for backend health
         run: |
@@ -1383,10 +1593,28 @@ jobs:
       # same profile as the backend unit suite above — so its safety-rail
       # tests (guards.test.ts asserts every documented safety property) run
       # here rather than only when a human types `bun run test:fleet`.
-      - name: Run fleet orchestrator tests
+      #
+      # Two groups (#3817, tests/orchestrator/split/groups.ts). The WIDE group
+      # reads the tree broadly and runs whenever this job does, exactly as the
+      # whole suite did before. The NARROW group reads a small named set of files
+      # and runs only when the `orchestrator` flag is not `false`: a backend-only
+      # change cannot have changed anything it reads. Read it as `!= 'false'`,
+      # never `== 'true'`, like every step-level flag (#3800): an output that is
+      # missing or empty runs the step, and a skip is only ever the detector
+      # saying "false". The narrow group runs under a read fence, so it cannot
+      # quietly start reading something the flag does not cover;
+      # tests/orchestrator/split/split-groups.test.ts holds the flag, the fence's
+      # input list and these two steps together.
+      - name: Run fleet orchestrator tests (wide)
         run: |
           mkdir -p test-results
-          bunx vitest run --config vitest.orchestrator.config.ts --reporter=default --reporter=junit --outputFile=test-results/fleet.xml
+          bunx vitest run --config vitest.orchestrator.config.ts --project fleet-wide --reporter=default --reporter=junit --outputFile=test-results/fleet-wide.xml
+
+      - name: Run fleet orchestrator tests (narrow)
+        if: needs.changes.outputs.orchestrator != 'false'
+        run: |
+          mkdir -p test-results
+          bunx vitest run --config vitest.orchestrator.config.ts --project fleet-narrow --reporter=default --reporter=junit --outputFile=test-results/fleet-narrow.xml
 
       - name: Upload test results
         if: always()
@@ -1475,7 +1703,7 @@ jobs:
         uses: ./.github/actions/bun-install
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
@@ -1629,7 +1857,7 @@ jobs:
         uses: ./.github/actions/bun-install
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
@@ -1896,12 +2124,25 @@ jobs:
       # moved file or a typo in the script's path list would land here as a
       # green job that measured nothing. Comparing bun's own "Ran N tests
       # across M files" against the path list is what makes that a failure.
+      #
+      # The CI-tooling tier (scripts/ci/*.test.ts, ~130 s) reads only the workflows,
+      # scripts and manifests CI_TOOLING_RE names, so a diff that touches none of them
+      # runs the rest of the tier (#3800). Only a detector answer of `false` narrows it:
+      # a missing or empty output runs everything. The summary check below holds
+      # whichever tier ran to the same "collected something" standard.
       - name: Run repo-level bun tests
+        env:
+          CI_TOOLING: ${{ needs.changes.outputs.ci_tooling }}
         run: |
           set -o pipefail
           rc=0
           mkdir -p test-results
-          bun run test:repo 2>&1 | tee test-results/repo-tests.log || rc=$?
+          tier=all
+          if [ "$CI_TOOLING" = "false" ]; then
+            tier=rest
+            echo "No CI-tooling test input changed: skipping the scripts/ci tier."
+          fi
+          bun scripts/test-repo.ts --tier="$tier" 2>&1 | tee test-results/repo-tests.log || rc=$?
 
           summary=$(grep -oE 'Ran [0-9]+ tests across [0-9]+ files' test-results/repo-tests.log | tail -1 || true)
           if [ -z "$summary" ]; then
@@ -2115,7 +2356,7 @@ jobs:
         run: PLAYWRIGHT_TEST=true bun run build
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
@@ -2177,11 +2418,23 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Ansible and ansible-lint
+      # Ansible itself is needed whenever this job runs: the required-env guard
+      # renders the worker's .env through the real templates with ansible-playbook,
+      # and that guard reads apps/worker/lib/config.ts, which is why a backend change
+      # starts this job at all. ansible-lint and the guards that read only the deploy
+      # trees are behind `deploy_config` (#3800; see "Run ansible-lint").
+      - name: Install Ansible
         run: |
-          pip install --user ansible==14.1.0 ansible-lint==26.6.0
+          pip install --user ansible==14.1.0
           # pip installs console scripts into ~/.local/bin, which is not on PATH.
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Same pins as before, resolved together, so ansible-lint runs against the
+      # ansible-core the playbooks are checked with. Skipped only when the detector
+      # says the Ansible and Docker deploy trees and CI tooling are unchanged.
+      - name: Install ansible-lint
+        if: needs.changes.outputs.deploy_config != 'false'
+        run: pip install --user ansible==14.1.0 ansible-lint==26.6.0
 
       # `min` is the profile ansible-lint itself defines as "prevents fatal
       # errors" (syntax/parser/load failures) — the appropriate bar for this
@@ -2198,6 +2451,7 @@ jobs:
       # on it. This step has been a false green. Do not reintroduce the
       # trailing dot (#1125).
       - name: Run ansible-lint
+        if: needs.changes.outputs.deploy_config != 'false'
         run: cd deploy/ansible && ansible-lint --profile min
 
       # Every playbook, discovered by glob — not a hand-maintained list.
@@ -2247,8 +2501,22 @@ jobs:
       # `::error title=...::` annotation naming it, and every guard runs even
       # after one fails, so a single push shows all of them. The `why` in each
       # file carries the incident the guard exists for.
+      #
+      # A guard that declares `scope = "deploy-config"` (Caddy adapt, ~190 s, and the
+      # ACME contact check, ~46 s: they read only the Ansible and Docker deploy
+      # trees) is left out only when the detector said the deploy-config flag is
+      # `false` (#3800). Anything else, including an empty or missing output, runs
+      # every guard.
       - name: Run ansible guards (deploy/ansible/ci-guards/)
-        run: python3 deploy/ansible/scripts/run-ci-guards.py
+        env:
+          DEPLOY_CONFIG: ${{ needs.changes.outputs.deploy_config }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$DEPLOY_CONFIG" = "false" ]; then
+            args+=(--exclude-scope deploy-config)
+          fi
+          python3 deploy/ansible/scripts/run-ci-guards.py "${args[@]}"
 
       # The justfile is every operator entry point — `just backup`,
       # `just restore`, `just deploy`. It sat un-parseable on main with
@@ -2398,10 +2666,12 @@ jobs:
   # ─── Android Build & Test ───────────────────────────────────
   android-build-test:
     needs: changes
-    if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.android == 'true'
+    if: (needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
     timeout-minutes: 25
     # app/build.gradle.kts relocates the build directory off the checkout (to
     # $RUNNER_TEMP/llamenos-android-build-<hash>) unless ANDROID_BUILD_DIR names
@@ -2415,6 +2685,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:android-build-test"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-e2e \('
 
       - name: Setup Bun (for codegen)
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -2452,6 +2730,12 @@ jobs:
         working-directory: apps/android
         run: bash ../../scripts/ci/gradle-retry.sh testDebugUnitTest --console=plain
 
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:android-build-test:before-lint"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-e2e \('
+
       - name: Lint
         working-directory: apps/android
         run: bash ../../scripts/ci/gradle-retry.sh lintDebug --console=plain
@@ -2473,7 +2757,8 @@ jobs:
           retention-days: 7
 
   # ─── PR-head Android compile gate (#1762) ────────────────────
-  # `android-build-test` above is queue-gated (`revalidate`, #1426), and the
+  # `android-build-test` above used to be queue-only (`revalidate`, #1426; it
+  # also runs on the PR head since #3788, which closes most of this gap), and the
   # generated Kotlin types (quicktype, gitignored) are exactly as invisible
   # in a diff as the Swift ones — on #1744's head this suite was `skipped`
   # while `ci-status` reported success. A compile error against those types
@@ -2525,11 +2810,15 @@ jobs:
 
   # ─── Android Instrumented Tests (Cucumber BDD on emulator) ──
   android-e2e:
-    needs: [changes]
-    if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.android == 'true'
+    needs: [changes, backend-images]
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.android_forced_full == 'true')
     runs-on: ubuntu-latest  # android emulator needs KVM (hosted x86_64 images provide it)
     permissions:
       contents: read
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
+      # Read-only: the images are pulled by digest from the CI package (#3797).
+      packages: read
     timeout-minutes: 45
     # See android-build-test: without this the result paths below never exist.
     env:
@@ -2543,6 +2832,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:android-e2e"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
 
       - name: Enable KVM hardware acceleration
         run: |
@@ -2600,7 +2897,7 @@ jobs:
 
       - name: Install Rust stable (for crypto build)
         if: steps.crypto-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           targets: x86_64-linux-android
@@ -2661,6 +2958,12 @@ jobs:
         working-directory: apps/android
         run: bash ../../scripts/ci/assert-connected-test-offline.sh
 
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:android-e2e:before-bootstrap-backend"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
+
       # ── Start backend services ──────────────────────────────────
       # Android E2E tests need a running backend for hub creation,
       # authentication, and call/message simulation endpoints.
@@ -2668,6 +2971,8 @@ jobs:
       - name: Bootstrap backend
         uses: ./.github/actions/bootstrap-backend
         with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
           admin_pubkey: ${{ env.TEST_ADMIN_PUBKEY }}
           admin_decryption_pubkey: ${{ env.TEST_ADMIN_DECRYPTION_PUBKEY }}
           with_sidecars: 'true'
@@ -3024,7 +3329,9 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
-    timeout-minutes: 81
+      # Read-only; queue-early-exit reads this run's job list (#3787).
+      actions: read
+    timeout-minutes: 121
 
     steps:
       # MANDATORY, and must stay the literal first step — same guard, same
@@ -3046,6 +3353,14 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A merge-queue run is decided by its first real failure; if a watched job has already
+      # really failed this job stops here, on a failed step (never a cancellation), before it
+      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
+      - name: "queue-early-exit:ios-build-test"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-e2e / '
 
       # Disk headroom, before anything expensive and before this job creates a
       # simulator or a build product.
@@ -3081,8 +3396,9 @@ jobs:
       # (#2470, #2518). The wait is a script shared with every other
       # caller, not a step flag, so a caller cannot ship without it —
       # scripts/ci/mac-runner-disk-guard-wait.test.ts fails CI on the bare
-      # guard. The job's timeout-minutes is its own 45 PLUS this step's cap;
-      # change them together.
+      # guard. The job's timeout-minutes is its own 45 PLUS this step's 36-minute
+      # cap and the install's 40-minute ceiling: 45 + 36 + 40 = 121. Change them
+      # together; scripts/ci/mac-job-budgets.test.ts pins the arithmetic.
       - name: Guard the runner's disk headroom (wait out a co-tenant)
         timeout-minutes: 36
         env:
@@ -3110,6 +3426,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       # TMPDIR pinned on every bun/node step for node's and bun's JS temp
       # files; it is NOT what `bun install` uses (see the step above). HOME is
@@ -3127,9 +3446,19 @@ jobs:
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
+      # The cold cache has 926 entries and resumes between attempts. One Mac had
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
@@ -3204,11 +3533,17 @@ jobs:
             exit 1
           fi
 
+      # The runner is a non-admin user and /opt/homebrew belongs to the admin, so a
+      # `brew install` here dies on its own lock directory ("Permission denied @
+      # rb_sysopen - /opt/homebrew/var/homebrew/locks/..."), even for a formula
+      # that is already installed. The admin installs these once; this only
+      # installs where one is genuinely absent (a runner that is not the Mac).
+      # scripts/ci/mac-brew-installs.test.ts pins this for every self-hosted job.
       - name: Install xcodegen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Install xcbeautify
-        run: brew install xcbeautify
+        run: command -v xcbeautify >/dev/null 2>&1 || brew install xcbeautify
 
       # Cache DerivedData for incremental Swift builds
       - name: Cache DerivedData
@@ -3240,6 +3575,12 @@ jobs:
           UDID=$(xcrun simctl create "ios-build-test-${{ github.run_id }}-${{ github.run_attempt }}" "iPhone 17 Pro" "$RUNTIME")
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           echo "Created simulator $UDID on $RUNTIME"
+
+      # Between batches (#3787): see the first queue-early-exit step of this job.
+      - name: "queue-early-exit:ios-build-test:before-build-and-test"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-e2e / '
 
       - name: Build and test
         working-directory: apps/ios
@@ -3332,7 +3673,7 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
-    timeout-minutes: 66
+    timeout-minutes: 106
 
     steps:
       # MANDATORY, and must stay the literal first step. Unlike ios-build-test
@@ -3357,7 +3698,8 @@ jobs:
       # Same guard, same reasoning as ios-build-test's copy: refuse loudly
       # rather than let the shared volume fill and kill the runner agent.
       # It waits for a co-tenant like ios-build-test's copy, for the same
-      # reason (#2533); the job's timeout-minutes is its own 30 PLUS the cap.
+      # reason (#2533). The job's timeout-minutes is its own 30 PLUS this step's
+      # 36-minute cap and the install's 40-minute ceiling: 30 + 36 + 40 = 106.
       - name: Guard the runner's disk headroom (wait out a co-tenant)
         timeout-minutes: 36
         env:
@@ -3380,6 +3722,9 @@ jobs:
           # RUNNER_TEMP is emptied between jobs and is on the same APFS volume as
           # bun-tmp above, so bun's extract-then-rename into the cache still works.
           echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
+          # Both runner installs share this host-wide turnstile; only the lock
+          # metadata is shared, never either job's package cache.
+          echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       - name: Setup Bun (for codegen)
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -3392,9 +3737,19 @@ jobs:
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
       # above). #3312.
+      # The cold cache has 926 entries and resumes between attempts. One Mac had
+      # 925 entries after three stalls; the other had only 614 after four. Merge
+      # groups start two cold installs together, so the host-wide lock exported
+      # above gives each one a full fetch window while their caches stay isolated.
+      # A waiter is bounded by 1140s plus 8 normal attempts and one same-cache
+      # diagnostic attempt: 1140 + 9 x (120 + 15) = 2355s (40 min).
+      # Other callers keep three attempts, no diagnostic and no lock.
       - name: Install dependencies
         uses: ./.github/actions/bun-install
         env:
+          BUN_INSTALL_MAX_ATTEMPTS: '8'
+          BUN_INSTALL_DIAGNOSTIC_ATTEMPT: '1'
+          BUN_INSTALL_LOCK_WAIT_SEC: '1140'
           TMPDIR: ${{ runner.temp }}
         with:
           cache: isolated
@@ -3514,7 +3869,7 @@ jobs:
   # this job is the aggregate of every job in the called workflow.
   ios-e2e:
     needs: changes
-    if: needs.changes.outputs.revalidate == 'true' && needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.ios_forced_full == 'true')
     permissions:
       contents: read
       # A called workflow can hold no permission its caller does not grant. The
@@ -3856,7 +4211,12 @@ jobs:
         id: order
         run: scripts/ci-run-gate.sh migration-order -- bun run migration:order --ci --base "$MIGRATION_BASE"
 
+      # The tests build scratch repos and read only what the inputs below name
+      # (MIGRATION_TOOLING_RE): a change to the schema, migrations or these scripts
+      # runs them; a backend change elsewhere cannot change their verdict (#3800).
+      # The four gates above still judge THIS change's migrations either way.
       - name: Test the migration gates
+        if: needs.changes.outputs.migration_tooling != 'false'
         run: >-
           bun test scripts/check-migration-safety.test.ts scripts/check-migration-claims.test.ts
           scripts/check-migration-order.test.ts scripts/db-generate.test.ts scripts/lib/migration-graph.test.ts
@@ -4021,16 +4381,27 @@ jobs:
   # ready, enforces auth, and exposes no test endpoints. That is exactly the
   # class of defect that has slipped through.
   production-smoke:
-    needs: changes
+    needs: [changes, backend-images]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ansible == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Read-only: the images are pulled by digest from the CI package (#3797).
+      packages: read
     timeout-minutes: 35
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The run's images, built once by `backend-images` (#3797). The production
+      # compose file is layered with docker-compose.ci-images.yml, which only pins
+      # which image each built service runs; this job never builds.
+      - name: Load backend images
+        uses: ./.github/actions/load-backend-images
+        with:
+          backend_images: ${{ needs.backend-images.outputs.images }}
+          github_token: ${{ github.token }}
 
       # Every value a production bring-up requires. Generated, never real: this
       # stack is destroyed at the end of the job and never reachable off-runner.
@@ -4103,7 +4474,8 @@ jobs:
           set -euo pipefail
           docker compose -p smoke --env-file .env \
             -f deploy/docker/docker-compose.yml \
-            up -d --build app
+            -f deploy/docker/docker-compose.ci-images.yml \
+            up -d --no-build app
           echo "waiting for the app to accept connections"
           cid=$(docker compose -p smoke --env-file .env -f deploy/docker/docker-compose.yml ps -q app)
           for i in $(seq 1 60); do
@@ -4181,13 +4553,14 @@ jobs:
         run: |
           set -euo pipefail
           compose() { docker compose -p smoke --env-file .env \
-            -f deploy/docker/docker-compose.yml --profile signal "$@"; }
+            -f deploy/docker/docker-compose.yml \
+            -f deploy/docker/docker-compose.ci-images.yml --profile signal "$@"; }
 
           # `signal-notifier` waits on `signal-cli` being healthy, so this
           # also proves that dependency chain resolves. signal-cli's probe is
           # /v1/about, which needs no registered Signal account — a fresh
           # deployment must come up before anyone registers a number.
-          compose up -d --build
+          compose up -d --no-build
           compose ps
 
           cid=$(docker compose -p smoke --env-file .env -f deploy/docker/docker-compose.yml ps -q app)
@@ -4328,11 +4701,12 @@ jobs:
   # compiled". This job makes a skip LEGIBLE instead:
   #
   #   pull_request — for each platform whose paths changed, the PR-head
-  #     compile gate MUST have run (a skip means the gate's `if:` drifted
-  #     from the path map: fail loudly, never paper over it), and every
-  #     heavy suite whose full verdict is deferred to the merge queue is
-  #     NAMED in a warning annotation and the job summary. A green
-  #     `ci-status` on a PR now means "compiled", and says so.
+  #     compile gate MUST have run, and so must `android-build-test` and
+  #     `backend-bdd` (#3788): a skip means the gate's `if:` drifted from the
+  #     path map, so fail loudly, never paper over it. Every heavy suite whose
+  #     full verdict is still deferred to the merge queue is NAMED in a warning
+  #     annotation and the job summary. A green `ci-status` on a PR means
+  #     "compiled, plus the Android and backend unit/BDD suites", and says so.
   #
   #   merge_group / workflow_dispatch — `revalidate` is true there by
   #     construction, so every changed-path suite must have RUN. A skip on
@@ -4364,6 +4738,9 @@ jobs:
           ANDROID: ${{ needs.changes.outputs.android }}
           DESKTOP: ${{ needs.changes.outputs.desktop }}
           BACKEND: ${{ needs.changes.outputs.backend }}
+          DESKTOP_FORCED_FULL: ${{ needs.changes.outputs.desktop_forced_full }}
+          ANDROID_FORCED_FULL: ${{ needs.changes.outputs.android_forced_full }}
+          IOS_FORCED_FULL: ${{ needs.changes.outputs.ios_forced_full }}
           CRYPTO: ${{ needs.changes.outputs.crypto }}
           R_IOS_COMPILE: ${{ needs.ios-compile-check.result }}
           R_ANDROID_COMPILE: ${{ needs.android-compile-check.result }}
@@ -4392,16 +4769,18 @@ jobs:
             fi
             if [ "$ANDROID" = "true" ]; then
               if [ "$R_ANDROID_COMPILE" = "skipped" ]; then gap="$gap android-compile-check"; fi
-              if [ "$R_ANDROID_BUILD" = "skipped" ]; then deferred="$deferred android-build-test(full)"; fi
+              # android-build-test (the unit tests and lint) runs on the PR head too
+              # (#3788), so a skip with the flag set is wiring drift, not a deferral.
+              if [ "$R_ANDROID_BUILD" = "skipped" ]; then gap="$gap android-build-test"; fi
               if [ "$R_ANDROID_E2E" = "skipped" ]; then deferred="$deferred android-e2e"; fi
             fi
             if [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; then
               if [ "$R_E2E" = "skipped" ]; then deferred="$deferred e2e"; fi
               if [ "$R_DESKTOP_E2E" = "skipped" ]; then deferred="$deferred desktop-e2e"; fi
             fi
-            if [ "$BACKEND" = "true" ]; then
-              if [ "$R_BACKEND_BDD" = "skipped" ]; then deferred="$deferred backend-bdd"; fi
-            fi
+            # backend-bdd runs on the PR head too (#3788): a skip with the flag set
+            # is wiring drift between its `if:` and the path map, never a deferral.
+            if [ "$BACKEND" = "true" ] && [ "$R_BACKEND_BDD" = "skipped" ]; then gap="$gap backend-bdd"; fi
           fi
 
           if [ "$EVENT_NAME" = "merge_group" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
@@ -4414,6 +4793,10 @@ jobs:
             if { [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; } && [ "$R_E2E" = "skipped" ]; then gap="$gap e2e"; fi
             if { [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; } && [ "$R_DESKTOP_E2E" = "skipped" ]; then gap="$gap desktop-e2e"; fi
             if [ "$BACKEND" = "true" ] && [ "$R_BACKEND_BDD" = "skipped" ]; then gap="$gap backend-bdd"; fi
+            if [ "$DESKTOP_FORCED_FULL" = "true" ] && [ "$R_E2E" = "skipped" ]; then gap="$gap forced-full:e2e"; fi
+            if [ "$DESKTOP_FORCED_FULL" = "true" ] && [ "$R_DESKTOP_E2E" = "skipped" ]; then gap="$gap forced-full:desktop-e2e"; fi
+            if [ "$ANDROID_FORCED_FULL" = "true" ] && [ "$R_ANDROID_E2E" = "skipped" ]; then gap="$gap forced-full:android-e2e"; fi
+            if [ "$IOS_FORCED_FULL" = "true" ] && [ "$R_IOS_E2E" = "skipped" ]; then gap="$gap forced-full:ios-e2e"; fi
           fi
 
           # crypto-tests has no `revalidate` deferral: its `if:` is exactly
@@ -4442,7 +4825,7 @@ jobs:
           echo "coverage audit: event=$EVENT_NAME gap='${gap:-none}' deferred='${deferred:-none}'"
 
   ci-status:
-    needs: [no-generated-files-in-git, verify-updater-config, build, audit, lint, crypto-tests, backend-bdd, backend-bdd-opt-in, backend-unit, backend-integration-bun, backend-integration, sidecar-tests, repo-tests, site-tests, desktop-unit, desktop-rust, android-build-test, android-compile-check, android-e2e, e2e, desktop-e2e, ios-build-test, ios-compile-check, ios-e2e, crypto-guardrails, migration-drift, ansible-validate, backup-restore-roundtrip, docs-guard, authorship, production-smoke, platform-suite-coverage]
+    needs: [no-generated-files-in-git, verify-updater-config, build, backend-images, audit, lint, crypto-tests, backend-bdd, backend-bdd-opt-in, backend-unit, backend-integration-bun, backend-integration, sidecar-tests, repo-tests, site-tests, desktop-unit, desktop-rust, android-build-test, android-compile-check, android-e2e, e2e, desktop-e2e, ios-build-test, ios-compile-check, ios-e2e, crypto-guardrails, migration-drift, ansible-validate, backup-restore-roundtrip, docs-guard, authorship, production-smoke, platform-suite-coverage]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -4491,6 +4874,9 @@ jobs:
           check_job "no-generated-files-in-git" "${{ needs.no-generated-files-in-git.result }}"
           check_job "verify-updater-config" "${{ needs.verify-updater-config.result }}"
           check_job "build" "${{ needs.build.result }}"
+          # A failed image job skips every consumer, and a skipped job reads as a pass
+          # above: this line is what keeps that red (#3797).
+          check_job "backend-images" "${{ needs.backend-images.result }}"
           check_job "audit" "${{ needs.audit.result }}"
           check_job "lint" "${{ needs.lint.result }}"
           check_job "crypto-tests" "${{ needs.crypto-tests.result }}"
@@ -4520,6 +4906,56 @@ jobs:
           check_job "docs-guard" "${{ needs.docs-guard.result }}"
           check_job "authorship" "${{ needs.authorship.result }}"
           check_job "platform-suite-coverage" "${{ needs.platform-suite-coverage.result }}"
+
+          # EARLY EXITS (#3787). In a merge-queue run a long job stops itself, on a
+          # failed step named `queue-early-exit:<job id>[:<phase>]`
+          # (scripts/ci/queue-early-exit.py), once a job it watches has really
+          # failed. Such a job concludes `failure` ON PURPOSE (so "Re-run failed
+          # jobs" re-runs it together with the failure that stopped it; a
+          # cancellation would leave no conclusion, #1639), and it is a
+          # CONSEQUENCE, not a second failure. The step name is the structured marker:
+          # no log text is read. The cause named below is the earliest-completed
+          # failed job that is not itself an early exit, under the same
+          # `conclusion == failure` rule check_job uses. A job list that cannot be
+          # read leaves every failure reported as a failure, as before.
+          EARLY=""
+          CAUSE=""
+          REAL_FAILURES=""
+          if [[ -n "$FAILED" ]]; then
+            jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[]' 2>/dev/null | jq -s '.' 2>/dev/null) || jobs_json=""
+            if [[ -n "$jobs_json" ]] && jq -e 'length > 0' <<<"$jobs_json" >/dev/null 2>&1; then
+              early_ids=$(jq -r '[.[] | select(.conclusion == "failure") | .steps[]? | select((.name | startswith("queue-early-exit:")) and .conclusion == "failure") | .name | split(":")[1]] | unique | .[]' <<<"$jobs_json")
+              REAL_FAILURES=$(jq -r '[.[] | select(.conclusion == "failure") | select(any(.steps[]?; (.name | startswith("queue-early-exit:")) and .conclusion == "failure") | not)] | sort_by(.completed_at) | .[] | .name' <<<"$jobs_json")
+              CAUSE=$(head -n 1 <<<"$REAL_FAILURES")
+              kept=""
+              for entry in $FAILED; do
+                if grep -qxF "${entry%%(*}" <<<"$early_ids"; then
+                  EARLY="$EARLY $entry"
+                else
+                  kept="$kept $entry"
+                fi
+              done
+              FAILED="$kept"
+            else
+              echo "(could not read the job list from the Actions API: failures are reported as failures, with no early-exit attribution)"
+            fi
+          fi
+          if [[ -n "$EARLY" ]]; then
+            echo "::error title=ci-status: first real failure::${CAUSE:-none found in the job list of this attempt}. The jobs that stopped early were stopped by it; they did not fail on their own:${EARLY}"
+            {
+              echo "### ci-status: first real failure"
+              echo ""
+              echo "**${CAUSE:-none found in the job list of this attempt}**"
+              echo ""
+              echo "These jobs stopped early because of it (\`not run: <job> failed\`); they are consequences, not independent failures, and a re-run of the failed jobs re-runs them too:${EARLY}"
+              if [[ -n "$REAL_FAILURES" ]]; then
+                echo ""
+                echo "Every real failure, earliest first:"
+                echo ""
+                while IFS= read -r real; do echo "- $real"; done <<<"$REAL_FAILURES"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
           if [[ -n "$NO_VERDICT" ]]; then
             # Which jobs inside the affected matrices were lost, and did they
@@ -4554,7 +4990,11 @@ jobs:
           if [[ -n "$FAILED" ]]; then
             echo "Failed jobs:$FAILED"
           fi
-          if [[ -n "$FAILED" || -n "$NO_VERDICT" ]]; then
+          if [[ -n "$EARLY" ]]; then
+            echo "First real failure: ${CAUSE:-none found in the job list of this attempt}"
+            echo "Stopped early by it (not independent failures):$EARLY"
+          fi
+          if [[ -n "$FAILED" || -n "$NO_VERDICT" || -n "$EARLY" ]]; then
             [[ -z "$NO_VERDICT" ]] || echo "No-verdict jobs (infrastructure, not failures):$NO_VERDICT"
             exit 1
           fi

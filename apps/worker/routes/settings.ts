@@ -6,6 +6,7 @@ import { validator } from '../openapi/validator'
 import { z } from 'zod'
 import type { AppEnv } from '../types'
 import { requirePermission, checkPermission } from '../middleware/permission-guard'
+import { boundedShortfall } from '@shared/permissions'
 import {
   spamSettingsResponseSchema,
   spamSettingsPatchSchema,
@@ -21,7 +22,6 @@ import {
   transcriptionSettingsResponseSchema,
   ivrLanguagesSchema,
   ivrLanguageSettingsSchema,
-  setupStateSchema,
   customFieldsBodySchema,
   createReportTypeBodySchema,
   updateReportTypeBodySchema,
@@ -877,59 +877,6 @@ deployment.post('/messaging/telegram/register-webhook',
   },
 )
 
-// --- Setup state ---
-deployment.get('/setup',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Get setup wizard state',
-    responses: {
-      200: {
-        description: 'Setup state',
-        content: {
-          'application/json': {
-            schema: resolver(setupStateSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('settings:manage-setup'),
-  async (c) => {
-    const services = c.get('services')
-    const result = await services.setupState.getSetupState()
-    return c.json(result)
-  },
-)
-
-deployment.patch('/setup',
-  describeRoute({
-    tags: ['Settings'],
-    summary: 'Update setup wizard state',
-    responses: {
-      200: {
-        description: 'Setup state updated',
-        content: {
-          'application/json': {
-            schema: resolver(setupStateSchema),
-          },
-        },
-      },
-      ...authErrors,
-    },
-  }),
-  requirePermission('settings:manage-setup'),
-  validator('json', setupStateSchema),
-  async (c) => {
-    const pubkey = c.get('pubkey')
-    const body = c.req.valid('json')
-    const services = c.get('services')
-    const result = await services.setupState.updateSetupState(body as Record<string, unknown> as Parameters<typeof services.setupState.updateSetupState>[0])
-    await audit(services.audit, 'setupStateUpdated', pubkey, body as Record<string, unknown>, undefined, null)
-    return c.json(result)
-  },
-)
-
 scoped.get('/ivr-audio',
   describeRoute({
     tags: ['Settings'],
@@ -1427,12 +1374,17 @@ function owningHub(c: Context<AppEnv>): string {
 
 /**
  * The grant ceiling, as `checkRoleGrant` applies it to assignments: whoever
- * defines a role must already hold every permission they write into it.
+ * defines a role must already hold every permission they write into it —
+ * asked through the same bounded expansion (`boundedShortfall`, #3648) at the
+ * hub's catalogue version, so a `domain:*` written into a role is compared as
+ * the ids it confers in this hub, never as a literal the caller's bounded
+ * authority may not spell.
  */
-function roleCeilingDenied(c: Context<AppEnv>, permissions: readonly string[] | undefined): string | null {
-  const held = c.get('permissions')
-  const missing = (permissions ?? []).find(p => !checkPermission(held, p))
-  return missing ? `Cannot define a role carrying '${missing}' — you lack it` : null
+async function roleCeilingDenied(c: Context<AppEnv>, permissions: readonly string[] | undefined): Promise<string | null> {
+  if (!permissions || permissions.length === 0) return null
+  const version = await c.get('services').hubChain.catalogVersion(owningHub(c))
+  const [missing] = boundedShortfall(c.get('permissions'), permissions, version)
+  return missing !== undefined ? `Cannot define a role carrying '${missing}' — you lack it` : null
 }
 
 hubOwned.get('/roles',
@@ -1466,7 +1418,7 @@ hubOwned.post('/roles',
     const services = c.get('services')
     const hubId = owningHub(c)
     const body = c.req.valid('json')
-    const denied = roleCeilingDenied(c, body.permissions)
+    const denied = await roleCeilingDenied(c, body.permissions)
     if (denied) return c.json({ error: denied }, 403)
     const result = await services.roles.createHubRole(hubId, body)
     await audit(services.audit, 'roleCreated', c.get('pubkey'), { roleId: result.id }, undefined, hubId)
@@ -1490,7 +1442,7 @@ hubOwned.patch('/roles/:id',
     const hubId = owningHub(c)
     const id = c.req.param('id')
     const body = c.req.valid('json')
-    const denied = roleCeilingDenied(c, body.permissions)
+    const denied = await roleCeilingDenied(c, body.permissions)
     if (denied) return c.json({ error: denied }, 403)
     const result = await services.roles.updateHubRole(hubId, id, body)
     await audit(services.audit, 'roleUpdated', c.get('pubkey'), { roleId: id }, undefined, hubId)

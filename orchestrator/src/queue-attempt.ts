@@ -109,23 +109,37 @@ export interface PlatformFlags {
   desktop: boolean
   backend: boolean
   crypto: boolean
+  ansible: boolean
 }
+
+/** The `*_forced_full` outputs of ci.yml's `changes` job (#3802). They record the
+ *  state of main's last full regression, read once per merge-group run — they are
+ *  NOT a property of any candidate's diff, so they schedule a job without ever
+ *  implicating the candidate (see `ownDiffFailures`). */
+export type ForcedFullFlag = 'desktop_forced_full' | 'android_forced_full' | 'ios_forced_full'
+
+/** Every `needs.changes.outputs` flag that can schedule a queue-only job. */
+export type JobScheduleFlag = keyof PlatformFlags | ForcedFullFlag
 
 /** Flags a failed job's name maps to. ci.yml job names are prefixed onto
  *  called-workflow inner jobs (`ios-e2e / build (mac)`), so the key is the
  *  name up to the first ` / `. Bound to ci.yml by a test: every job gated
  *  on `revalidate` in ci.yml must appear here with exactly its other
  *  `needs.changes.outputs` flags. */
-export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly (keyof PlatformFlags)[]> = {
-  'e2e': ['desktop', 'backend'],
-  'desktop-e2e': ['desktop', 'backend'],
+export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly JobScheduleFlag[]> = {
+  'e2e': ['desktop', 'backend', 'desktop_forced_full'],
+  'desktop-e2e': ['desktop', 'backend', 'desktop_forced_full'],
   'backend-bdd': ['backend'],
   'backend-bdd-opt-in': ['backend'],
   'android-build-test': ['android'],
-  'android-e2e': ['android'],
+  'android-e2e': ['android', 'android_forced_full'],
   'ios-build-test': ['ios'],
-  'ios-e2e': ['ios'],
+  'ios-e2e': ['ios', 'ios_forced_full'],
+  // The shared image job (#3797): scheduled by the union of its consumers' conditions.
+  'backend-images': ['android', 'android_forced_full', 'ansible', 'backend', 'desktop', 'desktop_forced_full'],
 }
+
+const isForcedFull = (flag: JobScheduleFlag): flag is ForcedFullFlag => flag.endsWith('_forced_full')
 
 /** Jobs whose failure names no culprit: `ci-status` fails because a member
  *  failed; `changes` classifies, it does not judge. */
@@ -133,7 +147,7 @@ export const AGGREGATE_JOB_NAMES: readonly string[] = ['ci-status', 'changes']
 
 export type JobAttribution =
   | { kind: 'aggregate' }
-  | { kind: 'platforms'; flags: readonly (keyof PlatformFlags)[] }
+  | { kind: 'platforms'; flags: readonly JobScheduleFlag[] }
   | { kind: 'unknown' }
 
 export function attributeJob(jobName: string): JobAttribution {
@@ -154,7 +168,8 @@ export function ownDiffFailures(failedJobs: readonly string[], flags: PlatformFl
     const a = attributeJob(job)
     if (a.kind === 'aggregate') return false
     if (a.kind === 'unknown') return true
-    return a.flags.some((f) => flags[f])
+    // A forced-full flag is queue state, not the candidate's diff: it never makes a failure the candidate's own.
+    return a.flags.some((f) => !isForcedFull(f) && flags[f])
   })
 }
 
@@ -181,6 +196,12 @@ export interface RunJob {
   startedAt: string | undefined
   completedAt: string | undefined
   steps: RunStep[]
+  /** The runner the job ran on (`runner_name`), when the API reported one.
+   *  Read only to tell WHETHER two failures came from distinct hosts — it is
+   *  never printed (queue-outage.ts keeps identities out of every message). */
+  runnerName?: string | undefined
+  /** The job's runner labels (`self-hosted`, `macOS`, …). */
+  labels?: readonly string[] | undefined
 }
 
 /** A job of one of a queue attempt's runs. */
@@ -595,7 +616,7 @@ export interface AttemptReadCache {
 
 export const newAttemptReadCache = (): AttemptReadCache => ({ jobs: new Map(), limits: new Map(), recentRuns: new Map(), annotations: new Map() })
 
-function memo<K, V>(map: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
+export function memo<K, V>(map: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
   const hit = map.get(key)
   if (hit !== undefined) return hit
   const p = load()
@@ -625,6 +646,28 @@ async function normalSamples(
 export interface AttemptRun { id: number; path: string; headSha: string; conclusion: string }
 
 /**
+ * Every job of an attempt's non-passing runs, each stamped with the run that
+ * holds it. One run whose jobs cannot be read makes the whole attempt unread
+ * (`runId` names it): a partial job list could hide the very failure that
+ * decides the verdict. Shared by the verdict above and by the outage
+ * correlation (queue-outage.ts), so both read an attempt through one memo.
+ */
+export async function readAttemptJobs(
+  runs: readonly AttemptRun[],
+  deps: Pick<AttemptReadDeps, 'readRunJobs'>,
+  cache: AttemptReadCache,
+): Promise<{ ok: true; jobs: AttemptJob[] } | { ok: false; runId: number }> {
+  const jobs: AttemptJob[] = []
+  for (const run of runs) {
+    if (PASSING_CONCLUSIONS.includes(run.conclusion)) continue // a passing run holds no failed or cancelled job
+    const runJobs = await memo(cache.jobs, run.id, () => deps.readRunJobs(run.id))
+    if (runJobs === undefined) return { ok: false, runId: run.id }
+    for (const j of runJobs) jobs.push({ ...j, runId: run.id, workflowPath: run.path, headSha: run.headSha })
+  }
+  return { ok: true, jobs }
+}
+
+/**
  * The verdict on one failed queue attempt (all of its workflow runs). The
  * order IS the safety property: failures first, and only an attempt with no
  * failure-class job at all ever reaches the cancellation judgement.
@@ -635,13 +678,9 @@ export async function classifyAttempt(
   deps: AttemptReadDeps,
   cache: AttemptReadCache = newAttemptReadCache(),
 ): Promise<AttemptVerdict> {
-  const jobs: AttemptJob[] = []
-  for (const run of runs) {
-    if (PASSING_CONCLUSIONS.includes(run.conclusion)) continue // a passing run holds no failed or cancelled job
-    const runJobs = await memo(cache.jobs, run.id, () => deps.readRunJobs(run.id))
-    if (runJobs === undefined) return { kind: 'unreadable', reason: `the jobs of run ${run.id} could not be read — cannot rule out its own diff` }
-    for (const j of runJobs) jobs.push({ ...j, runId: run.id, workflowPath: run.path, headSha: run.headSha })
-  }
+  const read = await readAttemptJobs(runs, deps, cache)
+  if (!read.ok) return { kind: 'unreadable', reason: `the jobs of run ${read.runId} could not be read — cannot rule out its own diff` }
+  const jobs = read.jobs
 
   // Reason over shard: a failed job the diff schedules is read for a
   // declaration of its own before the shard map judges it.

@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 ሁሉንም ይገኛሉ permissions በdomain ተከፋፍለው ይመልሳል።
 
-### Setup state
-
-```
-GET /api/settings/setup
-```
-
-**Permission:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**Permission:** `settings:manage`
-
 ---
 
 ## Files
@@ -1396,19 +1382,19 @@ POST /api/hubs/:hubId/keys/headers/rewrap
 GET /api/setup/state
 ```
 
-**Auth:** Required
+**Permission:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**Permission:** `settings:manage`
+**Permission:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**Permission:** `settings:manage`
+**Permission:** `settings:manage-setup`
 
 **Body:**
 

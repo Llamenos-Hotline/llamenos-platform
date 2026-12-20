@@ -160,7 +160,7 @@ jobs:
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Install Rust stable (for crypto build)
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
@@ -525,6 +525,7 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          NOTIFICATION_SERVICE_PROFILE: ${{ secrets.IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           # Without these the archive cannot be signed — and an empty
@@ -533,7 +534,9 @@ jobs:
           # naming what is missing, instead of building an archive that cannot
           # exist (#743).
           missing=0
-          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD PROVISIONING_PROFILE APPLE_TEAM_ID; do
+          # The notification service extension (#747) is a second signed bundle with its own
+          # bundle id, so it needs its own App Store profile: the app's cannot sign it.
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD PROVISIONING_PROFILE NOTIFICATION_SERVICE_PROFILE APPLE_TEAM_ID; do
             if [ -z "${!v}" ]; then
               echo "::error::iOS signing credential missing: $v"
               missing=1
@@ -545,7 +548,7 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode.app
 
       - name: Install Rust stable (for crypto build)
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
@@ -610,6 +613,7 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          NOTIFICATION_SERVICE_PROFILE: ${{ secrets.IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE_BASE64 }}
         run: |
           # Create temporary keychain
           KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
@@ -629,7 +633,9 @@ jobs:
 
           # Install provisioning profile
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          # One file per bundle: the app's profile and the notification service extension's.
           echo "$PROVISIONING_PROFILE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/build.mobileprovision
+          echo "$NOTIFICATION_SERVICE_PROFILE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/notification-service.mobileprovision
 
       - name: Resolve Swift packages
         working-directory: apps/ios
@@ -647,6 +653,55 @@ jobs:
           # nothing (#743).
           set -o pipefail
           if command -v xcpretty >/dev/null; then FORMATTER="xcpretty"; else FORMATTER="cat"; fi
+
+          # One signing path (#744): this job signs, and the archive and the export
+          # must name the SAME profiles and identity. ExportOptions.plist is the
+          # single source of both, so read them from it rather than restating them
+          # here. -allowProvisioningUpdates is deliberately absent: manual signing
+          # must use the profiles installed above, never ones Xcode fetches itself.
+          #
+          # Two signed bundles (#747): the app and its notification service extension each
+          # have their own bundle id, so each has its own profile. A profile specifier on
+          # the xcodebuild command line applies to EVERY target in the build, and the app's
+          # profile cannot sign the extension — so the specifiers are passed as the
+          # per-target variables project.yml's Release configuration reads
+          # (LLAMENOS_APP_PROFILE / LLAMENOS_NSE_PROFILE), never as
+          # PROVISIONING_PROFILE_SPECIFIER. (INFOPLIST_FILE is not passed either: it would
+          # point the extension at the app's Info.plist; project.yml sets it per target.)
+          APP_ID="org.llamenos.hotline"
+          NSE_ID="org.llamenos.hotline.NotificationService"
+          APP_PROFILE=$(/usr/libexec/PlistBuddy -c "Print :provisioningProfiles:${APP_ID}" ExportOptions.plist)
+          NSE_PROFILE=$(/usr/libexec/PlistBuddy -c "Print :provisioningProfiles:${NSE_ID}" ExportOptions.plist)
+          SIGNING_IDENTITY=$(/usr/libexec/PlistBuddy -c "Print :signingCertificate" ExportOptions.plist)
+          if [ -z "$APP_PROFILE" ] || [ -z "$NSE_PROFILE" ] || [ -z "$SIGNING_IDENTITY" ]; then
+            echo "::error::ExportOptions.plist must name provisioningProfiles:${APP_ID}, provisioningProfiles:${NSE_ID} and signingCertificate"
+            exit 1
+          fi
+          if [ "$APP_PROFILE" = "$NSE_PROFILE" ]; then
+            echo "::error::the app and the notification service extension must use different provisioning profiles (they have different bundle ids)"
+            exit 1
+          fi
+
+          # xcodebuild resolves a specifier by the profile's INTERNAL Name, not its
+          # file name. Refuse to archive when an installed profile's Name is not
+          # the one ExportOptions.plist asks for: otherwise the archive signs with
+          # one profile and the export looks for another.
+          check_profile() { # <file> <expected name> <secret> <expected application-identifier suffix>
+            local name appid
+            name=$(security cms -D -i ~/Library/MobileDevice/Provisioning\ Profiles/"$1" | /usr/libexec/PlistBuddy -c "Print :Name" /dev/stdin)
+            if [ "$name" != "$2" ]; then
+              echo "::error::$3 holds a profile named '${name}', but ExportOptions.plist asks for '${2}'"
+              exit 1
+            fi
+            appid=$(security cms -D -i ~/Library/MobileDevice/Provisioning\ Profiles/"$1" | /usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" /dev/stdin)
+            if [ "$appid" != "${APPLE_TEAM_ID}.$4" ]; then
+              echo "::error::$3 is a profile for '${appid}', not for '${APPLE_TEAM_ID}.$4'"
+              exit 1
+            fi
+          }
+          check_profile build.mobileprovision "$APP_PROFILE" IOS_PROVISIONING_PROFILE_BASE64 "$APP_ID"
+          check_profile notification-service.mobileprovision "$NSE_PROFILE" IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE_BASE64 "$NSE_ID"
+
           xcodebuild archive \
             -project Llamenos.xcodeproj \
             -scheme Llamenos \
@@ -654,11 +709,61 @@ jobs:
             -configuration Release \
             -archivePath build/Llamenos.xcarchive \
             -destination generic/platform=iOS \
-            -allowProvisioningUpdates \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            INFOPLIST_FILE=Sources/App/Info.plist \
+            LLAMENOS_APP_PROFILE="$APP_PROFILE" \
+            LLAMENOS_NSE_PROFILE="$NSE_PROFILE" \
+            CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
             2>&1 | "$FORMATTER"
+
+      # The extension is what keeps a locked phone's notification generic, and its keychain
+      # access group is what keeps the device identity keys out of its reach (#747). Both
+      # are build-time facts that a wrong entitlements file or profile would change without
+      # failing the build, so read them back from the SIGNED archive rather than trusting
+      # the sources: the extension is embedded, versioned like the app, entitled to the
+      # wake group and nothing else, and the app lists its own group first.
+      - name: Verify the notification service extension in the archive
+        working-directory: apps/ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          APP="build/Llamenos.xcarchive/Products/Applications/Llamenos.app"
+          APPEX="${APP}/PlugIns/NotificationService.appex"
+          if [ ! -d "$APPEX" ]; then
+            echo "::error::the archive has no PlugIns/NotificationService.appex"
+            exit 1
+          fi
+          ents() { codesign -d --entitlements - --xml "$1" 2>/dev/null; }
+          groups() { ents "$1" | plutil -extract keychain-access-groups json -o - - ; }
+          WANT_WAKE="\"${APPLE_TEAM_ID}.org.llamenos.hotline.wake\""
+          WANT_APP="\"${APPLE_TEAM_ID}.org.llamenos.hotline\""
+          APPEX_GROUPS=$(groups "$APPEX")
+          APP_GROUPS=$(groups "$APP")
+          if [ "$APPEX_GROUPS" != "[${WANT_WAKE}]" ]; then
+            echo "::error::the extension's keychain-access-groups must be exactly [${WANT_WAKE}], got ${APPEX_GROUPS}"
+            exit 1
+          fi
+          if [ "$APP_GROUPS" != "[${WANT_APP},${WANT_WAKE}]" ]; then
+            echo "::error::the app's keychain-access-groups must be [${WANT_APP},${WANT_WAKE}], got ${APP_GROUPS}"
+            exit 1
+          fi
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            a=$(/usr/libexec/PlistBuddy -c "Print :${key}" "${APP}/Info.plist")
+            e=$(/usr/libexec/PlistBuddy -c "Print :${key}" "${APPEX}/Info.plist")
+            if [ "$a" != "$e" ]; then
+              echo "::error::${key} differs: app '${a}', extension '${e}' (App Store Connect rejects this)"
+              exit 1
+            fi
+          done
+          for bundle in "$APP" "$APPEX"; do
+            prefix=$(/usr/libexec/PlistBuddy -c "Print :LlamenosKeychainGroupPrefix" "${bundle}/Info.plist")
+            if [ "$prefix" != "${APPLE_TEAM_ID}." ]; then
+              echo "::error::${bundle} names keychain group prefix '${prefix}', expected '${APPLE_TEAM_ID}.'"
+              exit 1
+            fi
+          done
+          echo "Extension verified: embedded, version-matched, entitled to the wake group only."
 
       - name: Export IPA
         if: success()
@@ -670,7 +775,6 @@ jobs:
             -archivePath build/Llamenos.xcarchive \
             -exportOptionsPlist ExportOptions.plist \
             -exportPath build/export \
-            -allowProvisioningUpdates \
             2>&1 | "$FORMATTER"
 
           # ExportOptions.plist has destination=export, so an .ipa MUST exist here.

@@ -649,8 +649,31 @@ class BaseUITest: XCTestCase {
     /// thing between swipes is the swipe: `swipeUp()` returns once the app is idle again, so the
     /// element is read from a settled screen and a miss is a miss, not a reason to wait a second
     /// (a fixed second after each swipe was a guess at how long rendering takes).
-    func scroll(to element: XCUIElement, maxSwipes: Int, hittable: Bool) -> Bool {
-        let reached = { element.exists && (!hittable || element.isHittable) }
+    ///
+    /// "On screen" means a tap on the element lands on it, and `isHittable` does not say so: the
+    /// navigation bars (the More tab stacks two, y 62–170) and the floating tab bar (iOS 26 and
+    /// later) sit over the content and neither takes the touch out of an element's `isHittable`.
+    /// The IVR screen's last toggle reported hittable with its frame (y 774–840) under the tab
+    /// bar (y 791–874), and a tap at its trailing edge hit the More tab, which popped the
+    /// navigation stack to its root (#3734). So a hittable element must also have its centre
+    /// inside `visibleBand`. A full swipe moves the content about a screen (665 pt on a 874 pt
+    /// phone), more than the band leaves room for, so once the element exists it is brought
+    /// into the band by a drag of exactly the distance it is short, not by swiping past it.
+    ///
+    /// `swipeUp()` is a flick, and a flick keeps the content moving after it returns: on a
+    /// 22-row `Form` it flung ~3.7 s, straight past the row being looked for (merge group
+    /// 49734314832, shard 1, `testIvrSaveStoresTheEnabledLanguages`, twice). `reached` was
+    /// true in the middle of that fling, the tap landed on where the row had been, and the
+    /// row — by then scrolled far out of the rendered window — no longer existed to be read
+    /// back. The app is not idle during a fling and the swipe returns anyway, so neither the
+    /// swipe nor an element snapshot says the content has stopped. Bringing an element that
+    /// already exists into the band is a slow, held drag for that reason; the steps that
+    /// search for an element that does not exist yet are still flicks, so a caller that is
+    /// going to ACT on the element passes `precise: true` and those steps are held drags too
+    /// (`dragUpAndHold`): the content stops where it was put, one screen at most per step,
+    /// and `reached` is judged on content that is not moving.
+    func scroll(to element: XCUIElement, maxSwipes: Int, hittable: Bool, precise: Bool = false) -> Bool {
+        let reached = { element.exists && (!hittable || (element.isHittable && self.isInVisibleBand(element))) }
         let containers = app.scrollViews.firstMatch
         let lists = app.tables.firstMatch
         let grids = app.collectionViews.firstMatch
@@ -659,10 +682,73 @@ class BaseUITest: XCTestCase {
         }
         if reached() { return true }
         for _ in 0..<maxSwipes {
-            app.swipeUp()
+            if hittable, element.exists {
+                bringIntoBand(element)
+            } else if precise {
+                dragUpAndHold()
+            } else {
+                app.swipeUp()
+            }
             if reached() { return true }
         }
         return false
+    }
+
+    /// Clearance kept between a scrolled-to element's centre and the bar it was scrolled from under.
+    private static let bandMargin: CGFloat = 40
+
+    /// The vertical stretch of the window a tap can reach: below the lowest navigation bar in the
+    /// top third, above the tab bar when it is on screen (a sheet covers it, and then it is not
+    /// hittable) and above the keyboard when one is up.
+    private func visibleBand() -> (top: CGFloat, bottom: CGFloat) {
+        let window = app.windows.firstMatch.frame
+        let top = app.navigationBars.allElementsBoundByIndex
+            .map(\.frame)
+            .filter { $0.maxY < window.height / 3 }
+            .map(\.maxY)
+            .max() ?? window.minY
+        var bottom = window.maxY
+        let tabBar = app.tabBars.firstMatch
+        if tabBar.exists, tabBar.isHittable { bottom = min(bottom, tabBar.frame.minY) }
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
+        return (top, bottom)
+    }
+
+    private func isInVisibleBand(_ element: XCUIElement) -> Bool {
+        let band = visibleBand()
+        return element.frame.midY >= band.top && element.frame.midY <= band.bottom
+    }
+
+    /// Bring `element`, which exists but is outside the band, into it.
+    ///
+    /// A slow drag rather than a swipe, so the list does not fling past where it was aimed, and
+    /// confined to the band itself: a drag that starts on a bar scrolls nothing. A shortfall
+    /// larger than the band is covered over several calls.
+    private func bringIntoBand(_ element: XCUIElement) {
+        let band = visibleBand()
+        let window = app.windows.firstMatch.frame
+        let midY = element.frame.midY
+        let wanted = midY < band.top
+            ? band.top - midY + Self.bandMargin
+            : band.bottom - midY - Self.bandMargin
+        let reach = (band.bottom - band.top) * 0.8
+        let step = max(-reach, min(reach, wanted))
+        let centre = (band.top + band.bottom) / 2
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre - step / 2) / window.height))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre + step / 2) / window.height))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    /// Move the content up by about 40% of the screen and stop it there: the finger travels
+    /// from 70% to 30% of the screen height at the default speed, then holds still before it
+    /// lifts, so the release velocity is zero and the scroll view has nothing to decelerate.
+    /// Both ends are in the middle column, over row labels and clear of a row's switch and of
+    /// the tab bar.
+    private func dragUpAndHold() {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.5)
     }
 
     /// Scroll down in the current view to find an element that may be off-screen.
@@ -754,6 +840,14 @@ extension XCTestCase {
     ) {
         let isOn = { (toggle.value as? String) == "1" }
         if isOn() == wanted { return }
+        guard bringIntoContentArea(toggle) else {
+            XCTFail(
+                "\(toggle) should be clear of the navigation and tab bars before it is tapped"
+                    + " (frame \(toggle.frame), content \(contentArea))",
+                file: file, line: line
+            )
+            return
+        }
         let settled = awaitSettled(toggle, timeout: timeout)
         guard settled.settled else {
             XCTFail(
@@ -769,6 +863,53 @@ extension XCTestCase {
             "\(toggle) should be \(wanted ? "on" : "off") after being tapped",
             file: file, line: line
         )
+    }
+
+    /// The part of the screen a scrolled row can be tapped in: below the lowest navigation bar and
+    /// above the tab bar. Both bars are translucent and content scrolls under them.
+    var contentArea: CGRect {
+        // A proxy for the application under test, as `focus` does: this extension is on
+        // `XCTestCase`, which has no `app`.
+        let app = XCUIApplication()
+        let screen = app.frame
+        let top = app.navigationBars.allElementsBoundByIndex.filter { $0.exists }.map { $0.frame.maxY }.max()
+            ?? screen.minY
+        let bottom = app.tabBars.allElementsBoundByIndex.filter { $0.exists }.map { $0.frame.minY }.min()
+            ?? screen.maxY
+        return CGRect(x: screen.minX, y: top, width: screen.width, height: max(0, bottom - top))
+    }
+
+    /// Scroll `element`, already reachable, until the whole of it lies inside `contentArea`.
+    ///
+    /// `isHittable` is true for a row that is mostly under the navigation bar, and a tap at the row's
+    /// centre then lands on the bar. On iOS 26 that tap scrolls the form back to the top, which
+    /// removes the row from a lazy `Form`'s rendered window and fails the next read with "No matches
+    /// found" (merge group 49964299988, `testIvrSaveStoresTheEnabledLanguages`: the second
+    /// `swipeUp` had left the `ru` switch at y~118 under a bar that ends at y=170). Whether a swipe
+    /// lands a row there depends on the host's timing, so nothing about the tap can be left to it.
+    ///
+    /// Each adjustment is one slow drag that ends with a hold, so no inertia carries it past the
+    /// target; the frame is read again afterwards. Returns false if the row never settles inside.
+    @discardableResult
+    func bringIntoContentArea(_ element: XCUIElement, maxAdjustments: Int = 4) -> Bool {
+        for _ in 0..<maxAdjustments {
+            let area = contentArea
+            guard element.exists else { return false }
+            let frame = element.frame
+            if frame.minY >= area.minY && frame.maxY <= area.maxY { return true }
+            // Rows taller than the area can only be centred.
+            let delta = area.midY - frame.midY
+            let app = XCUIApplication()
+            let screen = app.frame
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: screen.width / 2, dy: area.midY))
+            let end = start.withOffset(CGVector(dx: 0, dy: delta))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+        guard element.exists else { return false }
+        let frame = element.frame
+        let area = contentArea
+        return frame.minY >= area.minY && frame.maxY <= area.maxY
     }
 
     /// Wait until `element` is on screen (hittable), enabled (a tap on a disabled
@@ -857,62 +998,36 @@ extension XCTestCase {
     /// Type `text` into `field` — the only way a UI test should type.
     ///
     /// `tap()` returns once the touch is synthesized, not once the field has become first
-    /// responder, and `XCUIElement.typeText` gives up after a few seconds with "Neither element
-    /// nor any descendant has keyboard focus" if focus has not arrived. Every caller that wrote
-    /// `field.tap(); field.typeText(...)` carried that race, and it surfaced field by field:
-    /// the Add Ban identifier (merge group 40426201858, shard 3 — tapped while its sheet was
-    /// still sliding in) and the note editor behind the Call Ended prompt (run 40777327221,
-    /// shard 2 — tapped on a settled sheet while the hosted simulator was saturated, and typed
-    /// into 1.6 s later, before the tap had been turned into focus). So this waits for the
-    /// field to be settled, taps it once, and waits on keyboard focus itself before a single
-    /// keystroke is synthesized. A field that never takes focus fails here, naming the field
-    /// and whatever holds focus instead, rather than inside `typeText` with neither.
+    /// responder, so wait for the field to settle, tap once, then wait for it — or an element
+    /// inside it, as with a SwiftUI container carrying the identifier — to report keyboard focus.
+    ///
+    /// The focus query is only a wait: it must not be the verdict. On iOS 26.5 it can report no
+    /// focus anywhere while the field visibly has an insertion caret (nightly 48613599405, shard
+    /// 2, and the same contradiction in #2362). `typeText` is the behavioral check that settles
+    /// that disagreement: text is synthesized after the wait even when the query stays negative,
+    /// and XCTest still fails a field that genuinely has no keyboard focus.
     func typeText(
         _ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line
     ) {
-        guard focus(field, file: file, line: line) else { return }
-        field.typeText(text)
-    }
-
-    /// Tap `field` once it is settled on screen and return once it — or an element inside it, as
-    /// with a SwiftUI container carrying the identifier — holds keyboard focus.
-    ///
-    /// One tap, then a wait on the condition. A settled, hittable field that a delivered tap
-    /// does not focus is a defect worth seeing, not one to tap past.
-    @discardableResult
-    func focus(
-        _ field: XCUIElement, timeout: TimeInterval = BaseUITest.eventBackstop,
-        file: StaticString = #filePath, line: UInt = #line
-    ) -> Bool {
-        let settled = awaitSettled(field, timeout: timeout)
+        let settled = awaitSettled(field, timeout: BaseUITest.eventBackstop)
         guard settled.settled else {
             XCTFail(
                 "\(field) should be on screen, enabled and still before it is given keyboard focus"
                     + " (last seen: \(settled.lastSeen))",
                 file: file, line: line
             )
-            return false
+            return
         }
         field.tap()
 
         // `hasKeyboardFocus` is not exposed on XCUIElement in Swift; XCTest evaluates it only
         // as a predicate key, which is also how its own typeText checks focus.
         let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
-        let isFocused = {
+        _ = awaitCondition(timeout: BaseUITest.eventBackstop) {
             hasFocus.evaluate(with: field)
                 || field.descendants(matching: .any).matching(hasFocus).firstMatch.exists
         }
-        if awaitCondition(timeout: timeout, isFocused) { return true }
-
-        let holder = XCUIApplication().descendants(matching: .any).matching(hasFocus).firstMatch
-        let elsewhere = holder.exists
-            ? "keyboard focus is on '\(holder.identifier.isEmpty ? holder.label : holder.identifier)' instead"
-            : "nothing in the app holds keyboard focus"
-        XCTFail(
-            "\(field) was tapped but did not take keyboard focus within \(Int(timeout))s; \(elsewhere)",
-            file: file, line: line
-        )
-        return false
+        field.typeText(text)
     }
 }
 

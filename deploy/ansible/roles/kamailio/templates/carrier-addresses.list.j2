@@ -1,9 +1,0 @@
-# Carrier source addresses — managed by Ansible
-# Format: groupid address netmask port tag
-# group 1 is the carrier (kamailio.cfg route[CARRIER]): the addresses an initial
-# request on UDP/TCP 5060 may come from, besides the PBX. Rendered from
-# kamailio_carrier_sources, the same list the operator names as the carrier's
-# `inboundMatch` when it creates the SIP trunk. Empty means no carrier is accepted.
-{% for source in kamailio_carrier_sources %}
-1 {{ source.split('/')[0] }} {{ source.split('/')[1] | default(32) }} 0 carrier
-{% endfor %}

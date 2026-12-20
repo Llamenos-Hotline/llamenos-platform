@@ -1,0 +1,55 @@
+# Deletes CI image versions older than 14 days from the internal CI packages (#3797).
+#
+# backend-images.yml pushes one version per image per same-repo run into
+# `ghcr.io/<owner>/llamenos-ci-*`. Nothing else ever removes them, so this does, daily:
+# anything older than 14 days, except the commits a workflow run that is still going is
+# testing (a merge-queue run pins its images by digest and may be re-run). The rules, and
+# the guarantee that only the CI packages are ever touched, are in
+# scripts/ci/prune-ci-images.ts.
+#
+# This is the one job outside backend-images.yml that holds `packages: write`. It never
+# builds, pushes or checks out the code under test: it runs the script from the default
+# branch only (schedule and workflow_dispatch both run there).
+#
+# Operator-side prerequisite: deleting a version needs the repository to hold the Admin
+# role on each CI package (Package settings -> Manage Actions access). Without it the run
+# fails with a 403 that says so; it never passes quietly while images accumulate.
+name: CI image retention
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-image-retention
+  cancel-in-progress: false
+
+permissions: {} # deny-all; per-job permissions below
+
+jobs:
+  prune:
+    # A manual run from any other branch would execute that branch's copy of the script with
+    # delete rights.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Reads the run list to learn which commits are still under test.
+      actions: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: 1.3.5
+
+      - name: Delete CI image versions older than 14 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bun scripts/ci/prune-ci-images.ts

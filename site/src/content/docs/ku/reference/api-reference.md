@@ -1031,20 +1031,6 @@ GET /api/settings/permissions
 
 Hemû mafên berdest li gorî domainê rêz dike.
 
-### Statûya sazkirinê
-
-```
-GET /api/settings/setup
-```
-
-**Maf:** `settings:manage`
-
-```
-PATCH /api/settings/setup
-```
-
-**Maf:** `settings:manage`
-
 ---
 
 ## Pel
@@ -1396,19 +1382,19 @@ POST /api/hubs/:hubId/keys/headers/rewrap
 GET /api/setup/state
 ```
 
-**Erêkirin:** Pêwîst e
+**Maf:** `settings:manage-setup`
 
 ```
-PATCH /api/setup/state
+PUT /api/setup/state
 ```
 
-**Maf:** `settings:manage`
+**Maf:** `settings:manage-setup`
 
 ```
 POST /api/setup/complete
 ```
 
-**Maf:** `settings:manage`
+**Maf:** `settings:manage-setup`
 
 **Laş:**
 

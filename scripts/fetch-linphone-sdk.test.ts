@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -34,18 +34,33 @@ function makeWin64Zip(name: string, omit?: string): { path: string; sha256: stri
   return { path, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }
 }
 
-function run(target: string, pins: string, vendorRoot: string, extra: string[] = []) {
+function run(target: string, pins: string, vendorRoot: string, extra: string[] = [], path?: string) {
   const checksums = join(tmp, `pins-${Math.random().toString(36).slice(2)}.txt`)
   writeFileSync(checksums, pins)
-  const r = Bun.spawnSync(['bash', SCRIPT, target, ...extra], {
+  const r = Bun.spawnSync([Bun.which('bash') ?? '/bin/bash', SCRIPT, target, ...extra], {
     cwd: import.meta.dir,
     env: {
       ...process.env,
       LLAMENOS_LINPHONE_CHECKSUMS: checksums,
       LLAMENOS_LINPHONE_VENDOR_ROOT: vendorRoot,
+      ...(path ? { PATH: path } : {}),
     },
   })
   return { code: r.exitCode, stderr: r.stderr.toString(), stdout: r.stdout.toString() }
+}
+
+function windowsPowerShellOnlyPath(): string {
+  const bin = join(tmp, 'windows-powershell-only-bin')
+  mkdirSync(bin, { recursive: true })
+  for (const command of ['bash', 'cat', 'git', 'awk', 'cut', 'sha256sum', 'shasum', 'cp', 'mktemp', 'mkdir', 'rm', 'mv', 'curl']) {
+    const executable = Bun.which(command)
+    if (executable) symlinkSync(executable, join(bin, command))
+  }
+  writeFileSync(join(bin, 'tar'), '#!/usr/bin/env bash\nexit 1\n')
+  writeFileSync(join(bin, 'powershell.exe'), `#!/usr/bin/env bash\nset -euo pipefail\nwhile (( $# )); do\n  case "$1" in\n    -LiteralPath) artifact="$2"; shift 2 ;;\n    -DestinationPath) dest="$2"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\nexec ${Bun.which('unzip')} -q "$artifact" -d "$dest"\n`)
+  chmodSync(join(bin, 'tar'), 0o755)
+  chmodSync(join(bin, 'powershell.exe'), 0o755)
+  return bin
 }
 
 /** A tarball shaped like scripts/build-linphone-sdk-linux.sh's output, optionally missing one file. */
@@ -85,6 +100,23 @@ describe('fetch-linphone-sdk.sh gate', () => {
     expect(r.stderr).toBe('')
     expect(r.code).toBe(0)
     expect(existsSync(join(vendor, 'windows-x86_64', 'include', 'linphone', 'core.h'))).toBe(true)
+    expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+  }, 15_000)
+
+  test('Windows installs through Expand-Archive when tar cannot read the ZIP and unzip is absent', () => {
+    const vendor = join(tmp, 'v-windows-powershell')
+    const r = run(
+      'windows-x86_64',
+      `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
+      vendor,
+      [],
+      windowsPowerShellOnlyPath(),
+    )
+    expect(r.stderr).toBe('')
+    expect(r.code).toBe(0)
+    expect(existsSync(join(vendor, 'windows-x86_64', 'include', 'linphone', 'core.h'))).toBe(true)
+    expect(existsSync(join(vendor, 'windows-x86_64', 'bin', 'liblinphone.dll'))).toBe(true)
+    expect(existsSync(join(vendor, 'windows-x86_64', 'lib', 'liblinphone.lib'))).toBe(true)
     expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
   })
 

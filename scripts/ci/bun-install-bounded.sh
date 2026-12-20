@@ -51,11 +51,20 @@
 # what failed, never silently: a job that needed a retry must not look the same
 # as one that did not.
 #
+# A caller with room for one more bounded attempt can set
+# BUN_INSTALL_DIAGNOSTIC_ATTEMPT=1. If the LAST normal attempt stalls, one
+# resumed attempt adds --verbose, prints sorted before/after cache names and
+# their delta, and uses the watchdog on every platform so it can print the
+# install's process tree and a one-second macOS sample of each process before
+# termination. It never follows a non-stall failure, never changes the normal
+# attempt count, and a diagnostic stall remains a failure.
+#
 # WHAT IT DOES NOT DO
 # -------------------
-# It never passes anything but `--frozen-lockfile` (plus `--ignore-scripts` when
+# Normal attempts pass only `--frozen-lockfile` (plus `--ignore-scripts` when
 # BUN_INSTALL_IGNORE_SCRIPTS=1, which only ever REMOVES behaviour: the gate jobs
-# that judge a PR install with it), never skips or loosens integrity checking,
+# that judge a PR install with it). The opted-in diagnostic adds only `--verbose`.
+# It never skips or loosens integrity checking,
 # and never swallows a failure into a pass. It does not restore or save the
 # dependency cache (see .github/actions/bun-install, which restores one and tells
 # this script whether it hit through CACHE_STATE, used only in the log).
@@ -70,6 +79,19 @@
 # unless the cache directory is inside RUNNER_TEMP (which the runner empties
 # between jobs), so the cache a job installs from is one that job itself filled
 # from the registry, with every download verified.
+#
+# CO-TENANT COLD INSTALLS (#3745)
+# -------------------------------
+# The two self-hosted Mac runners share one host and its network. A merge group
+# starts ios-build-test and ios-e2e/build together; their isolated caches cannot
+# share completed downloads, so concurrent cold installs split the measured fetch
+# progress and both can exhaust their retry windows. Setting BUN_INSTALL_LOCK_FILE
+# to the same path on both runners serializes only the installs. The atomic
+# symlink lock records its owner's pid, is released on every exit, and a dead
+# owner's stale link is reclaimed under a kernel-held advisory guard, so two
+# waiters cannot both remove the same stale owner. BUN_INSTALL_LOCK_WAIT_SEC
+# bounds the wait and a timeout fails this step by name before bun runs. Package
+# caches remain per-job.
 #
 # THE BOUND IS PORTABLE (#3312). GNU `timeout` is used when it is present and
 # actually supports --kill-after (the Linux runners). macOS ships no `timeout`
@@ -95,6 +117,13 @@ STEP="${BUN_INSTALL_STEP_NAME:-Install dependencies}"
 CACHE_STATE="${CACHE_STATE:-not used}"
 # Overridable so the test can drive a stub instead of the real registry.
 BUN="${BUN_BIN:-bun}"
+# Optional host-wide turnstile for co-tenant persistent runners. The lock is a
+# symlink whose target records its owner; symlink creation is atomic even when
+# the lock and RUNNER_TEMP are on different filesystems.
+LOCK_FILE="${BUN_INSTALL_LOCK_FILE:-}"
+LOCK_WAIT="${BUN_INSTALL_LOCK_WAIT_SEC:-1140}"
+LOCK_TOKEN="$$:${GITHUB_RUN_ID:-local}:${GITHUB_RUN_ATTEMPT:-1}:${RUNNER_NAME:-local}"
+LOCK_HELD=0
 
 # The flags are fixed here and nowhere else. The only variation a caller gets is
 # `--ignore-scripts`, which can only make an install do less.
@@ -146,7 +175,13 @@ if [ "${BUN_INSTALL_ISOLATED_CACHE:-0}" = "1" ]; then
 fi
 
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/bun-install-bounded.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+cleanup() {
+  rm -rf "$WORK"
+  if [ "$LOCK_HELD" = "1" ] && [ "$(readlink "$LOCK_FILE" 2>/dev/null || true)" = "$LOCK_TOKEN" ]; then
+    rm -f "$LOCK_FILE"
+  fi
+}
+trap cleanup EXIT
 
 # GNU `timeout` if it exists AND works with --kill-after; otherwise the watchdog.
 TIMEOUT_BIN=""
@@ -157,7 +192,7 @@ done
 # bounded <budget> <grace> <cmd...>: run cmd; exit 124 when the budget expired.
 bounded() {
   local budget="$1" grace="$2"; shift 2
-  if [ -n "$TIMEOUT_BIN" ]; then "$TIMEOUT_BIN" --kill-after="$grace" "$budget" "$@"; return; fi
+  if [ -n "$TIMEOUT_BIN" ] && [ "${TIMEOUT_CAPTURE:-0}" != "1" ]; then "$TIMEOUT_BIN" --kill-after="$grace" "$budget" "$@"; return; fi
   local flag="$WORK/expired.$RANDOM$RANDOM" pid wd rc
   "$@" &
   pid=$!
@@ -167,10 +202,19 @@ bounded() {
     while kill -0 "$pid" 2>/dev/null; do
       if [ "$waited" -ge "$budget" ]; then
         : >"$flag"
-        pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null
+        if [ "${TIMEOUT_CAPTURE:-0}" = "1" ]; then
+          capture_install_tree "$pid" >"$WORK/diagnostic-process.log" 2>&1
+          terminate_install_tree "$pid" TERM
+        else
+          pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null
+        fi
         g=0
         while kill -0 "$pid" 2>/dev/null && [ "$g" -lt "$grace" ]; do sleep 1; g=$((g + 1)); done
-        pkill -KILL -P "$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
+        if [ "${TIMEOUT_CAPTURE:-0}" = "1" ]; then
+          terminate_install_tree "$pid" KILL
+        else
+          pkill -KILL -P "$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
+        fi
         exit 0
       fi
       sleep 1
@@ -192,6 +236,79 @@ cache_entries() {
   local d
   d="$(cache_dir)"
   if [ -d "$d" ]; then find "$d" -mindepth 1 -maxdepth 1 -name '*@*' 2>/dev/null | wc -l | tr -d ' '; else echo 0; fi
+}
+cache_entry_names() {
+  local d
+  d="$(cache_dir)"
+  if [ -d "$d" ]; then
+    (cd "$d" && find . -mindepth 1 -maxdepth 1 -name '*@*' -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
+  fi
+}
+
+# Only the install tree reaches this filter. Redact credential-like flags and
+# URL userinfo before ps or sample output reaches the Actions log.
+redact_command_lines() {
+  awk '{
+    redact_next = 0
+    for (i = 1; i <= NF; i++) {
+      lower = tolower($i)
+      if (redact_next) {
+        $i = "[REDACTED]"
+        redact_next = 0
+        lower = tolower($i)
+      }
+      credential = "(token|password|passwd|secret|credential|api[-_]?key|auth|cookie)"
+      if (lower ~ "^--?([a-z0-9]+[-_])*" credential "([-_][a-z0-9]+)*=") {
+        sub(/=.*/, "=[REDACTED]", $i)
+      } else if (lower ~ "^--?([a-z0-9]+[-_])*" credential "([-_][a-z0-9]+)*$" || lower ~ /^(authorization|proxy-authorization):$/) {
+        redact_next = 1
+      }
+      while ($i ~ /:\/\/[^\/[:space:]:]+:[^@\/[:space:]]+@/) {
+        sub(/:\/\/[^\/[:space:]:]+:[^@\/[:space:]]+@/, "://[REDACTED]@", $i)
+      }
+    }
+    print
+  }'
+}
+
+collect_install_tree() { # <root-pid> -> newline-separated root and descendants
+  local root="$1" child
+  printf '%s\n' "$root"
+  for child in $(pgrep -P "$root" 2>/dev/null); do
+    collect_install_tree "$child"
+  done
+}
+
+capture_install_tree() { # <root-pid>; called after budget expiry, before TERM
+  local root="$1" pids csv sample_pid
+  pids="$(collect_install_tree "$root" | sort -n -u)"
+  csv="${pids//$'\n'/,}"
+  echo "::group::${STEP} — diagnostic install process tree at timeout (pid, ppid, redacted command)"
+  if [ -n "$csv" ]; then
+    ps -o pid=,ppid=,args= -p "$csv" 2>&1 | redact_command_lines
+  else
+    echo "The install process exited before its tree could be captured."
+  fi
+  echo "::endgroup::"
+  if ! command -v sample >/dev/null 2>&1; then
+    echo "${STEP}: macOS sample is unavailable; process-tree capture above is still available."
+    return
+  fi
+  while IFS= read -r sample_pid; do
+    [ -n "$sample_pid" ] || continue
+    echo "::group::${STEP} — diagnostic sample of install-tree pid ${sample_pid} (1s)"
+    sample "$sample_pid" 1 1 2>&1 | redact_command_lines
+    echo "::endgroup::"
+  done <<EOF
+$pids
+EOF
+}
+
+terminate_install_tree() { # <root-pid> <TERM|KILL>
+  local root="$1" signal="$2" tree_pid
+  for tree_pid in $(collect_install_tree "$root" | sort -rn -u); do
+    kill "-$signal" "$tree_pid" 2>/dev/null
+  done
 }
 
 # Transport signatures bun prints for a fetch that did not complete. The list is
@@ -226,6 +343,128 @@ fail_final() { # <title> <message>
 }
 
 join_reports() { local s; s="$(printf '%s | ' "${REPORTS[@]}")"; printf '%s' "${s% | }"; }
+
+# Serialize only stale reclamation. The guard is a persistent inode whose flock
+# is released by the kernel if its holder dies; it is never itself stale state.
+# Removing AND replacing the link before releasing the guard closes the window in
+# which another reclaimer could validate the old owner and then unlink a new one.
+reclaim_stale_lock() { # <expected-owner> <new-owner> -> acquired|removed|changed|busy
+  python3 - "$LOCK_FILE" "$1" "$2" <<'PY'
+import fcntl
+import os
+import sys
+
+lock, expected, token = sys.argv[1:]
+guard = os.open(lock + ".reclaim", os.O_RDWR | os.O_CREAT, 0o600)
+try:
+    try:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("busy")
+        sys.exit(0)
+    try:
+        current = os.readlink(lock)
+    except OSError:
+        print("changed")
+        sys.exit(0)
+    if current != expected:
+        print("changed")
+        sys.exit(0)
+    try:
+        os.kill(int(expected.split(":", 1)[0]), 0)
+    except ProcessLookupError:
+        pass
+    except (PermissionError, ValueError):
+        print("changed")
+        sys.exit(0)
+    else:
+        print("changed")
+        sys.exit(0)
+    try:
+        os.unlink(lock)
+    except FileNotFoundError:
+        print("changed")
+        sys.exit(0)
+    try:
+        os.symlink(token, lock)
+    except FileExistsError:
+        print("removed")
+    else:
+        print("acquired")
+finally:
+    os.close(guard)
+PY
+}
+
+acquire_lock() {
+  [ -n "$LOCK_FILE" ] || return 0
+  case "$LOCK_WAIT" in
+    ''|*[!0-9]*)
+      fail_final "${STEP} — invalid exclusive install lock wait" \
+        "BUN_INSTALL_LOCK_WAIT_SEC must be a non-negative integer, got '${LOCK_WAIT}'." ;;
+  esac
+  if ! mkdir -p "$(dirname "$LOCK_FILE")"; then
+    fail_final "${STEP} — cannot create the exclusive install lock directory" \
+      "Could not create $(dirname "$LOCK_FILE"). No dependency install was started."
+  fi
+
+  local started=$SECONDS elapsed owner pid nap announced=0 verdict rc
+  while :; do
+    if ln -s "$LOCK_TOKEN" "$LOCK_FILE" 2>/dev/null; then
+      LOCK_HELD=1
+      elapsed=$(( SECONDS - started ))
+      echo "${STEP}: acquired exclusive install lock ${LOCK_FILE} after ${elapsed}s."
+      return 0
+    fi
+
+    owner="$(readlink "$LOCK_FILE" 2>/dev/null || true)"
+    pid="${owner%%:*}"
+    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      if ! command -v python3 >/dev/null 2>&1; then
+        fail_final "${STEP} — cannot safely reclaim the exclusive install lock" \
+          "python3 is required to serialize stale-lock reclamation. No dependency install was started."
+      fi
+      verdict="$(reclaim_stale_lock "$owner" "$LOCK_TOKEN")"
+      rc=$?
+      if [ "$rc" -ne 0 ]; then
+        fail_final "${STEP} — cannot safely reclaim the exclusive install lock" \
+          "The stale-lock reclamation guard failed (exit ${rc}). No dependency install was started by this job."
+      fi
+      case "$verdict" in
+        acquired)
+          LOCK_HELD=1
+          echo "${STEP}: removed stale exclusive install lock held by dead pid ${pid}."
+          elapsed=$(( SECONDS - started ))
+          echo "${STEP}: acquired exclusive install lock ${LOCK_FILE} after ${elapsed}s."
+          return 0 ;;
+        removed)
+          echo "${STEP}: removed stale exclusive install lock held by dead pid ${pid}."
+          continue ;;
+        changed) continue ;;
+        busy) ;; # Apply the same bounded wait as for a live lock owner.
+        *)
+          fail_final "${STEP} — cannot safely reclaim the exclusive install lock" \
+            "The stale-lock reclamation guard returned an unrecognised result. No dependency install was started by this job." ;;
+      esac
+    fi
+
+    elapsed=$(( SECONDS - started ))
+    if [ "$elapsed" -ge "$LOCK_WAIT" ]; then
+      fail_final "${STEP} — exclusive install lock was not available within ${LOCK_WAIT}s" \
+        "Another install on this host still holds ${LOCK_FILE} (owner: ${owner:-unreadable}). No dependency install was started by this job; this is a bounded co-tenant wait, not a lockfile or test failure."
+    fi
+    if [ "$announced" -eq 0 ]; then
+      echo "${STEP}: waiting up to ${LOCK_WAIT}s for exclusive install lock ${LOCK_FILE} (owner: ${owner:-unreadable})."
+      announced=1
+    fi
+    nap=$(( LOCK_WAIT - elapsed ))
+    [ "$nap" -le 5 ] || nap=5
+    sleep "$nap"
+  done
+}
+
+acquire_lock
 
 n=0
 while [ "$n" -lt "$MAX_ATTEMPTS" ]; do
@@ -284,6 +523,71 @@ while [ "$n" -lt "$MAX_ATTEMPTS" ]; do
       "$(join_reports). A corrupted download re-fetches clean; the same package failing its integrity check on a second download means the lockfile's hash and the registry's tarball disagree. Nothing unverified was installed."
   fi
 done
+
+if [ "${BUN_INSTALL_DIAGNOSTIC_ATTEMPT:-0}" = "1" ] && [ "$kind" = "STALL" ]; then
+  diagnostic_log="$WORK/diagnostic-attempt.log"
+  diagnostic_before="$WORK/diagnostic-cache-before.txt"
+  diagnostic_after="$WORK/diagnostic-cache-after.txt"
+  diagnostic_landed="$WORK/diagnostic-cache-landed.txt"
+  diagnostic_removed="$WORK/diagnostic-cache-removed.txt"
+  : >"$diagnostic_log"
+  before="$(cache_entries)"
+  cache_entry_names >"$diagnostic_before"
+  echo "::group::${STEP} — diagnostic cache before (${before} entries, sorted)"
+  cat "$diagnostic_before"
+  echo "::endgroup::"
+  echo "::group::${STEP} — diagnostic attempt 1/1 after ${MAX_ATTEMPTS} normal attempts: bun ${INSTALL_ARGS[*]} --verbose, budget ${BUDGET}s via the built-in watchdog (same dependency cache; ${before} package(s))"
+  started=$(date +%s)
+  rc=0
+  TIMEOUT_CAPTURE=1 bounded "$BUDGET" "$KILL_GRACE" "$BUN" "${INSTALL_ARGS[@]}" --verbose 2>&1 | tee -a "$diagnostic_log"
+  rc=${PIPESTATUS[0]}
+  if [ -f "$WORK/diagnostic-process.log" ]; then
+    tee -a "$diagnostic_log" <"$WORK/diagnostic-process.log"
+  fi
+  elapsed=$(( $(date +%s) - started ))
+  after="$(cache_entries)"
+  cache_entry_names >"$diagnostic_after"
+  comm -13 "$diagnostic_before" "$diagnostic_after" >"$diagnostic_landed"
+  comm -23 "$diagnostic_before" "$diagnostic_after" >"$diagnostic_removed"
+  echo "::endgroup::"
+  echo "::group::${STEP} — diagnostic cache after (${after} entries, sorted)"
+  cat "$diagnostic_after"
+  echo "::endgroup::"
+  echo "::group::${STEP} — diagnostic cache entries that landed ($(wc -l <"$diagnostic_landed" | tr -d ' '))"
+  cat "$diagnostic_landed"
+  echo "::endgroup::"
+  echo "::group::${STEP} — diagnostic cache entries that disappeared ($(wc -l <"$diagnostic_removed" | tr -d ' '))"
+  cat "$diagnostic_removed"
+  echo "::endgroup::"
+
+  if [ "$rc" -eq 0 ]; then
+    echo "${STEP}: diagnostic attempt installed the locked tree in ${elapsed}s from the same cache."
+    annotate warning "${STEP} — passed only after ${#REPORTS[@]} failed attempt(s); the registry fetch is unreliable right now" \
+      "$(join_reports). The single diagnostic attempt completed from the same cache and every package it downloaded was verified against the lockfile (--frozen-lockfile)."
+    exit 0
+  fi
+
+  verdict="$(classify "$diagnostic_log" "$rc")"
+  kind="${verdict%%:*}"
+  detail="${verdict#*:}"
+  landed=$(( after - before ))
+  first_error="$(grep -m1 -E '^error' "$diagnostic_log" | cut -c1-200 || true)"
+  case "$kind" in
+    STALL)
+      REPORTS+=("diagnostic attempt: STALLED — no completion within ${BUDGET}s; ${landed} package(s) landed in the same cache meanwhile") ;;
+    NETWORK)
+      REPORTS+=("diagnostic attempt: network error after ${elapsed}s (exit ${rc}): ${first_error}") ;;
+    INTEGRITY)
+      REPORTS+=("diagnostic attempt: INTEGRITY check failed for ${detail} after ${elapsed}s (exit ${rc}): ${first_error}") ;;
+    LOCKFILE)
+      REPORTS+=("diagnostic attempt: the lockfile and the tree disagree (exit ${rc}): ${first_error}") ;;
+    *)
+      REPORTS+=("diagnostic attempt: unrecognised failure (exit ${rc}) after ${elapsed}s: ${first_error:-$(tail -n 1 "$diagnostic_log" | cut -c1-200)}") ;;
+  esac
+  echo "${STEP}: ${REPORTS[$((${#REPORTS[@]} - 1))]}"
+  fail_final "${STEP} — bun install did not complete after ${MAX_ATTEMPTS} normal attempts and 1 diagnostic attempt" \
+    "$(join_reports). The diagnostic evidence above records cache progress and, on a timeout, the live install process tree; it does not assume Bun was downloading when the budget expired. Nothing in the tree was tested."
+fi
 
 has_integrity=""
 case "$(join_reports)" in *INTEGRITY*) has_integrity=1 ;; esac

@@ -2007,7 +2007,7 @@ mod v2_vector_tests {
             assert_eq!(v["stateHash"], p["expect"]["stateHash"], "{}", p["name"]);
         }
         let negatives = f["negatives"].as_array().unwrap();
-        assert_eq!(negatives.len(), 22);
+        assert_eq!(negatives.len(), 26);
         for n in negatives {
             let err = hub_chain_call(input(n)).unwrap_err();
             assert_eq!(
@@ -3778,10 +3778,11 @@ mod session_teardown_tests {
     #[test]
     fn end_session_tells_a_running_core_to_unregister() {
         let voice = VoiceState::default();
-        let dir = scratch_dir("core");
+        let dir = crate::vault::scratch_dir("core");
         let core = llamenos_voice::VoiceCore::start(llamenos_voice::VoiceConfig::new(
             dir.join("voice-state"),
             std::path::PathBuf::from(llamenos_voice::VENDORED_SDK_SHARE),
+            std::path::PathBuf::from(llamenos_voice::VENDORED_SDK_PLUGINS),
             std::sync::Arc::new(|_| {}),
         ))
         .unwrap();

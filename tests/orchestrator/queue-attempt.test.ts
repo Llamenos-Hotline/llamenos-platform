@@ -13,7 +13,7 @@ import { runQueueFeedWith, attemptPredatesHead, type QueueFeedDeps, type QueueFe
 const HEAD = 'b'.repeat(40)
 const GROUP_SHA = 'e'.repeat(40)
 const TREE = 'a'.repeat(40)
-const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false }
+const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false, ansible: false }
 const BACKEND: PlatformFlags = { ...NO_FLAGS, backend: true }
 
 /** Every fixture job shares one id; tests that read annotations key on it. */

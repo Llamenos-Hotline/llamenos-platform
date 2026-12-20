@@ -54,6 +54,22 @@ describe('run-freeswitch-wire.sh', () => {
   })
 })
 
+describe('the volunteer-leg harness (#3707)', () => {
+  const harness = readFileSync(path.join(HERE, 'volunteer-leg.wire.ts'), 'utf8')
+
+  it('is run against both PBXes', () => {
+    for (const pbx of ['freeswitch', 'asterisk']) {
+      expect(readFileSync(path.join(HERE, `run-${pbx}-wire.sh`), 'utf8')).toContain('bun ../volunteer-leg.wire.ts')
+    }
+  })
+
+  it('uses only reserved 555-01xx numbers', () => {
+    const numbers = [...harness.matchAll(/'(\d{7,15})'/g)].map((m) => m[1])
+    expect(numbers.length).toBeGreaterThan(0)
+    for (const n of numbers) expect(n, 'a real-looking number').toMatch(/^15550[1]\d{2}$/)
+  })
+})
+
 describe('the wire harness Asterisk is left at its defaults', () => {
   const pjsip = readFileSync(path.join(HERE, 'asterisk-wire', 'pjsip.conf'), 'utf8')
   /** `[name]` sections of type endpoint, as option -> value */

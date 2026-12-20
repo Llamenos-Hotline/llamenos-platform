@@ -332,6 +332,8 @@ export interface VolunteerLeg {
   /** Opaque single-use token the worker resolves to the volunteer */
   callToken: string
   answered: boolean
+  /** The PBX has the channel. Until then the leg is tracked but cannot be in a channel listing. */
+  placed: boolean
 }
 
 /** A recording in progress, and where to report its outcome */

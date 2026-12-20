@@ -7,9 +7,9 @@ import { validator } from '../openapi/validator'
 import type { AppEnv, Env } from '../types'
 import type { Services } from '../services'
 import { requirePermission, requireAnyPermission } from '../middleware/permission-guard'
-import { DEFAULT_ROLES, expandPermissions, resolveHubPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, resolveHubPermissions } from '@shared/permissions'
 import { hubFounderRoleIds, hubGrantableRoleIds } from '../lib/hub-admin'
-import { hubChainQuerySchema, hubChainResponseSchema, hubErasedMembersResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
+import { hubBundlesQuerySchema, hubChainQuerySchema, hubChainResponseSchema, hubErasedMembersResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
 import { hubPendingMembersResponseSchema, myPendingHubsResponseSchema } from '@protocol/schemas/invites'
 import { createHubBodySchema, updateHubBodySchema, hubListResponseSchema, hubDetailResponseSchema, hubPermissionsResponseSchema, hubReadersQuerySchema, hubReadersResponseSchema } from '@protocol/schemas/hubs'
 import { okResponseSchema } from '@protocol/schemas/common'
@@ -126,11 +126,13 @@ routes.get('/founding',
     const catalog = c.get('allRoles')
     const known = new Set(catalog.map(r => r.id))
     const defs = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
+    // A genesis the crate builds pins the newest catalogue (#3648), so the
+    // founder's bundles are expanded at it.
     const bundles = hubFounderRoleIds(catalog).map(id => ({
       bundle: id,
-      permissions: expandPermissions(defs.find(r => r.id === id)?.permissions ?? []),
+      permissions: expandPermissions(defs.find(r => r.id === id)?.permissions ?? [], CATALOG_VERSION),
     }))
-    return c.json({ bundles })
+    return c.json({ bundles, catalogVersion: CATALOG_VERSION })
   },
 )
 
@@ -441,7 +443,9 @@ routes.delete('/:hubId/pending-members/:pubkey',
 // usable here with no instance-level authority, with the concrete permissions
 // a `policy {kind: bundle}` link for it must declare for the server's cache to
 // resolve it (hubGrantableRoleIds). The client signs the policy; the server
-// only names the permission sets.
+// only names the permission sets — expanded at the catalogue version the
+// hub's chain is at (#3648), or at the newer one an admin device asks for to
+// re-sign its bundles under after adopting it.
 routes.get('/:hubId/bundles',
   describeRoute({
     tags: ['Hubs'],
@@ -455,16 +459,22 @@ routes.get('/:hubId/bundles',
     },
   }),
   hubContext,
+  validator('query', hubBundlesQuerySchema),
   async (c) => {
     const hubId = c.req.param('hubId')
+    const asked = c.req.valid('query').catalogVersion
+    if (asked !== undefined && asked > CATALOG_VERSION) {
+      return c.json({ error: `Catalogue version ${asked} is newer than this server's ${CATALOG_VERSION}` }, 400)
+    }
+    const catalogVersion = asked ?? await c.get('services').hubChain.catalogVersion(hubId)
     const catalog = c.get('allRoles')
     const known = new Set(catalog.map(r => r.id))
     const defs = [...catalog, ...DEFAULT_ROLES.filter(r => !known.has(r.id))]
     const bundles = hubGrantableRoleIds(defs.map(r => r.id), catalog, hubId).map(id => ({
       bundle: id,
-      permissions: expandPermissions(defs.find(r => r.id === id)?.permissions ?? []),
+      permissions: expandPermissions(defs.find(r => r.id === id)?.permissions ?? [], catalogVersion),
     }))
-    return c.json({ bundles })
+    return c.json({ bundles, catalogVersion })
   },
 )
 

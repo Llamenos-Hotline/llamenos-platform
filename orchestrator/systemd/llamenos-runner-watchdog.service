@@ -1,0 +1,10 @@
+[Unit]
+Description=Llámenos self-hosted runner availability watchdog
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.llamenos-fleet/env
+ExecStart=%h/.local/bin/llamenos-runner-watchdog
+TimeoutStartSec=180

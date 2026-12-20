@@ -3780,7 +3780,12 @@
   "incomingCall": "Gelen Arama",
   "notification": {
     "incomingCall": "Gelen Arama",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "Yeni bir etkinliğiniz var.",
+    "newMessage": "Yeni bir mesajınız var.",
+    "newVoicemail": "Yeni bir sesli mesajınız var.",
+    "shiftReminder": "Vardiyanız yakında başlıyor.",
+    "newAssignment": "Yeni bir görevlendirmeniz var."
   },
   "help": {
     "adminAuditDetail": "Every action is logged in a tamper-evident chain. View who answered calls, created notes, and made changes. The hash chain ensures logs cannot be modified after the fact.",
@@ -4908,6 +4913,22 @@
       "approved": "Onaylandı",
       "rejected": "Reddedildi",
       "failed": "Bu tamamlanamadı. Tekrar deneyin."
+    },
+    "catalogUpgrade": {
+      "title": "İzin kataloğu yükseltmesi",
+      "description": "Uygulama artık bu merkezin rollerinin henüz imzalanmadığı izinleri biliyor. Yükseltme bu rolleri listelenenlerle yeniden imzalar; siz onaylayana kadar hiçbir şey eklenmez.",
+      "adds": "Ekler: {{permissions}}",
+      "addsNothing": "Hiçbir şey eklemez; yalnızca katalog sürümü değişir",
+      "removes": "Kaldırır: {{permissions}}",
+      "left": "Yükseltilmedi: {{roles}}. Bu roller mevcut izinlerini korur.",
+      "confirm": "Yükselt",
+      "done": "Roller yükseltildi",
+      "failed": "Yükseltme tamamlanamadı. Yeniden gözden geçirip tekrar deneyin."
+    },
+    "foundingReview": {
+      "title": "Bu hub'ı oluşturmayı tamamlayın",
+      "description": "Bu hub'ın oluşturulması yarıda kesildi ve kurucu rolünüz özel bir rol. Sahip olacağı izinleri kontrol edin; siz onaylayana kadar hiçbir şey imzalanmaz.",
+      "permissions": "İzinler: {{permissions}}"
     }
   },
   "_same_as_en": [

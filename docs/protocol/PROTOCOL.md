@@ -57,7 +57,7 @@ Every file below is part of the normative specification.
 | 5 | [push.md](push.md) | Device registration, two-tier encryption, payload format, VoIP push, hub routing |
 | 6, 6.1–6.3 | [device-linking/flow.md](device-linking/flow.md) | Roles, primitives, protocol flow, interim seed-transport linking |
 | 6.4–6.14 | [device-linking/formats-and-verification.md](device-linking/formats-and-verification.md) | QR and short-code formats, SAS ceremony, payloads, failure modes, test vectors, conformance matrix |
-| 7 | [permissions.md](permissions.md) | Permission format, resolution, catalog, default roles, hub scoping, channel claims |
+| 7 | [permissions.md](permissions.md) | Permission format, resolution, catalog, default roles, hub scoping, channel claims, catalogue versioning |
 | Appendix A–C | [appendices.md](appendices.md) | Appendix A library dependencies, B type definitions, C legacy encryption |
 
 ### Numbering in §4 (REST)

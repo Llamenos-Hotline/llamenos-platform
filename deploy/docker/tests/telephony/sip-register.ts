@@ -11,6 +11,7 @@ import { createConnection, isIP, type Socket } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { connect as connectTls } from 'node:tls'
 import { createSocket as createDgramSocket } from 'node:dgram'
+import { spawn } from 'node:child_process'
 
 export interface RegisterResult {
   status: number
@@ -296,4 +297,119 @@ export async function probeOptions(opts: {
   } finally {
     socket.destroy()
   }
+}
+
+/** A credential-less REGISTER, as a client that has no business on a plaintext listener would send it. */
+function plainRegisterRequest(domain: string, transport: 'udp' | 'tcp', method: 'REGISTER' | 'OPTIONS' = 'REGISTER'): string {
+  return [
+    `${method} sip:${domain} SIP/2.0`,
+    `Via: SIP/2.0/${transport.toUpperCase()} client.invalid:5060;branch=z9hG4bK${randomBytes(8).toString('hex')};rport`,
+    `From: <sip:plaintext-register@${domain}>;tag=${randomBytes(8).toString('hex')}`,
+    `To: <sip:plaintext-register@${domain}>`,
+    `Call-ID: ${randomBytes(16).toString('hex')}@llamenos-plaintext-register`,
+    `CSeq: 1 ${method}`,
+    `Contact: <sip:plaintext-register@client.invalid:5060;transport=${transport}>;expires=300`,
+    'Max-Forwards: 70',
+    'User-Agent: llamenos-plaintext-register',
+    'Content-Length: 0',
+    '',
+    '',
+  ].join('\r\n')
+}
+
+/** The status line of the first SIP response in `text`, or null if there is none. */
+function firstStatus(text: string): RegisterResult | null {
+  const match = /^SIP\/2\.0 (\d{3}) ?(.*)$/m.exec(text)
+  return match ? { status: Number(match[1]), reason: match[2].trim() } : null
+}
+
+/**
+ * A REGISTER over plaintext UDP or TCP from THIS host's address — a source that
+ * is neither the PBX nor a carrier. The edge's 5060 listeners exist for those
+ * two; a client registers on verified TLS 5061 and nowhere else.
+ */
+export async function probePlainRegister(opts: {
+  host: string
+  port: number
+  transport: 'udp' | 'tcp'
+  domain: string
+  timeoutMs?: number
+}): Promise<RegisterResult> {
+  const timeoutMs = opts.timeoutMs ?? 5000
+  const request = plainRegisterRequest(opts.domain, opts.transport)
+  return new Promise<RegisterResult>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`REGISTER over ${opts.transport}:${opts.port}: no response in ${timeoutMs}ms`)), timeoutMs)
+    const done = (result: RegisterResult | Error, close: () => void) => {
+      clearTimeout(timer)
+      close()
+      if (result instanceof Error) reject(result)
+      else resolve(result)
+    }
+    if (opts.transport === 'udp') {
+      const socket = createDgramSocket('udp4')
+      socket.once('error', (err) => done(err, () => socket.close()))
+      socket.on('message', (msg: Buffer) => {
+        const status = firstStatus(msg.toString('utf8'))
+        if (status && status.status >= 200) done(status, () => socket.close())
+      })
+      socket.send(request, opts.port, opts.host)
+      return
+    }
+    const socket = createConnection({ host: opts.host, port: opts.port })
+    let received = ''
+    socket.once('error', (err) => done(err, () => socket.destroy()))
+    socket.once('connect', () => socket.write(request))
+    socket.on('data', (chunk: Buffer) => {
+      received += chunk.toString('utf8')
+      const status = firstStatus(received)
+      if (status && status.status >= 200) done(status, () => socket.destroy())
+    })
+  })
+}
+
+/**
+ * The same REGISTER sent FROM INSIDE a container on the edge's network — the
+ * PBX's or the simulated carrier's — to the edge's plaintext listener there.
+ * Those are the two sources the edge relays an initial request from, so they are
+ * the ones a client REGISTER could get through if the refusal were left to the
+ * "not the PBX, not a carrier" rule. Needs python3 in the container (both the
+ * PBX image and the carrier image have it).
+ */
+export async function plainRegisterFromContainer(opts: {
+  /** REGISTER by default; OPTIONS is the control — the listener still answers the sources it is for */
+  method?: 'REGISTER' | 'OPTIONS'
+  container: string
+  host: string
+  port: number
+  transport: 'udp' | 'tcp'
+  domain: string
+}): Promise<RegisterResult> {
+  const script = [
+    'import socket, sys',
+    'transport, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])',
+    'data = sys.stdin.buffer.read()',
+    's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if transport == "udp" else socket.SOCK_STREAM)',
+    's.settimeout(5)',
+    'try:',
+    '    s.connect((host, port)); s.sendall(data)',
+    '    buf = b""',
+    '    while b"\\r\\n\\r\\n" not in buf:',
+    '        chunk = s.recv(4096)',
+    '        if not chunk: break',
+    '        buf += chunk',
+    '    sys.stdout.write(buf.decode("utf8", "replace"))',
+    'except Exception as e:',
+    '    sys.stdout.write("ERROR " + repr(e))',
+  ].join('\n')
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = spawn('docker', ['exec', '-i', opts.container, 'python3', '-c', script, opts.transport, opts.host, String(opts.port)])
+    let out = ''
+    child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString('utf8')))
+    child.once('error', reject)
+    child.once('close', () => resolve(out))
+    child.stdin.end(plainRegisterRequest(opts.domain, opts.transport, opts.method))
+  })
+  const status = firstStatus(output)
+  if (!status) throw new Error(`${opts.method ?? 'REGISTER'} over ${opts.transport} from ${opts.container}: no SIP response (${output.trim().slice(0, 200)})`)
+  return status
 }

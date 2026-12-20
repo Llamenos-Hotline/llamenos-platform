@@ -4599,7 +4599,12 @@
   "incomingCall": "Wicitaan Soo socda",
   "notification": {
     "incomingCall": "Wicitaan Soo socda",
-    "callBody": "A caller needs assistance"
+    "callBody": "A caller needs assistance",
+    "newActivity": "Waxaad haysaa dhaqdhaqaaq cusub.",
+    "newMessage": "Waxaad heshay fariin cusub.",
+    "newVoicemail": "Waxaad heshay fariin codeed cusub.",
+    "shiftReminder": "Wareegaaga wuxuu bilaaban doonaa dhawaan.",
+    "newAssignment": "Waxaad heshay shaqo cusub oo laguu qoondeeyay."
   },
   "accountNameLabel": "Account Name",
   "actionCopy": "Copy",
@@ -4908,6 +4913,22 @@
       "approved": "La oggolaaday",
       "rejected": "La diiday",
       "failed": "Tan lama dhammaystiri karin. Isku day mar kale."
+    },
+    "catalogUpgrade": {
+      "title": "Cusboonaysiinta liiska ogolaanshaha",
+      "description": "Barnaamijku hadda wuxuu yaqaanaa ogolaansho aan doorarka xaruntan weli loo saxiixin. Cusboonaysiintu waxay dib u saxiixdaa doorarkan iyadoo la raacayo waxa liiska ku jira; waxba laguma darayo ilaa aad xaqiijiso.",
+      "adds": "Wuxuu ku darayaa: {{permissions}}",
+      "addsNothing": "Waxba kuma darayo; kaliya nooca liiska ayaa isbeddelaya",
+      "removes": "Wuxuu ka saarayaa: {{permissions}}",
+      "left": "Lama cusboonaysiin: {{roles}}. Doorarkani waxay haystaan ogolaanshahooda hadda.",
+      "confirm": "Cusboonaysii",
+      "done": "Doorarka waa la cusboonaysiiyay",
+      "failed": "Cusboonaysiinta lama dhammaystiri karin. Mar kale dib u eeg oo isku day."
+    },
+    "foundingReview": {
+      "title": "Dhammaystir abuurista xaruntan",
+      "description": "Abuurista xaruntan waa la kala gooyay, doorkaaga aasaasaha na waa mid gaar ah. Hubi ogolaanshaha uu yeelan doono; waxba lama saxiixo ilaa aad ansixiso.",
+      "permissions": "Ogolaanshaha: {{permissions}}"
     }
   },
   "_same_as_en": [

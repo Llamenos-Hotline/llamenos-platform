@@ -25,8 +25,13 @@ import {
 } from './merge-sim.js'
 import {
   classifyAttempt, newAttemptReadCache, priorInfraRequeue, renderInfraRequeueComment, describeEvidence,
+  readAttemptJobs, memo,
   type AttemptReadDeps, type AttemptReadCache, type PlatformFlags, type RunJob, type InfraEvidence,
 } from './queue-attempt.js'
+import {
+  stepFailuresOf, findOutage, describeOutage, outageTrackerRefs, resolveBlocker,
+  type OutageSubject, type OutageFinding,
+} from './queue-outage.js'
 
 /**
  * `llamenos-fleet queue-feed` — the durable owner of the merge queue's
@@ -189,6 +194,20 @@ import {
  *    schedules the iOS shard" as "the diff broke it" even when the step
  *    refused to run. Same one-per-head cap as `infra-timeout`. A genuine
  *    test failure carries no declaration and stays `own-diff`.
+ *
+ *  - `own-diff`, but SHARED (#2585, queue-outage.ts) — every failing job the diff
+ *    schedules failed the same workflow, job AND concrete step as in the last
+ *    queue attempt of at least one other current-head PR whose changed files are
+ *    disjoint from this one's. One break at main's door (#2576: an Xcode update
+ *    rejecting `project.yml`) fails every PR that schedules the shard, and
+ *    reported per PR it reads as four unrelated defects. Such a PR is reported
+ *    with the PRs it correlates with (and, only when the failures themselves
+ *    name one, the issue tracking the break) and is NOT armed: the action is
+ *    the `own-diff` action, only the sentence is true. The correlation is read
+ *    lazily, once per branch, from every open PR's last failed attempt — before
+ *    any correlated PR could reach the arming call. A single PR, a different
+ *    step, an overlapping or unreadable diff, a stale or unreadable head, or a
+ *    genuine failure beside the shared one all leave the verdict `own-diff`.
  *
  * HEAD-SCOPED. A verdict is evidence about ONE head. The queue branch names
  * the PR and the base, never the head, so the head is recovered from time:
@@ -669,6 +688,55 @@ export function iosQueueBlock(
   return undefined
 }
 
+/** What `gatherOutageSubjects` reads — a slice of the feed's own deps. */
+export type OutageReadDeps = Pick<QueueFeedDeps,
+  'readPr' | 'readPrFiles' | 'readHeadFirstSeen' | 'platformFlags' | 'readRunJobs' | 'readJobAnnotations' | 'log'>
+
+/**
+ * The PRs admissible as evidence of a shared break (queue-outage.ts): every
+ * PR in `prs` whose last queue attempt failed, restricted to those that can be
+ * judged about their CURRENT head — head age readable and not after the
+ * attempt, a readable non-empty diff, computable platform flags, readable jobs.
+ * A PR that fails any of these is simply absent: the claim is closed, so a read
+ * that fails can only withdraw evidence, never add it. Only failures on shards
+ * the PR's OWN diff schedules count — one that failed a shard it could not have
+ * scheduled is a sibling's victim, not a witness.
+ */
+export async function gatherOutageSubjects(
+  prs: readonly number[],
+  attempts: ReadonlyMap<number, QueueAttempt>,
+  deps: OutageReadDeps,
+  cache: AttemptReadCache,
+): Promise<OutageSubject[]> {
+  const subjects: OutageSubject[] = []
+  let excluded = 0
+  for (const n of [...prs].sort((a, b) => a - b)) {
+    const attempt = attempts.get(n)
+    if (attempt === undefined || attempt.succeeded) continue
+    const pr = await deps.readPr(n)
+    const headFirstSeen = pr === undefined ? undefined : await deps.readHeadFirstSeen(pr.headRefOid)
+    if (pr === undefined || headFirstSeen === undefined || attemptPredatesHead(attempt, headFirstSeen)) { excluded += 1; continue }
+    const files = await deps.readPrFiles(n)
+    const flags = files === undefined || files.length === 0 ? undefined : await deps.platformFlags(files)
+    const read = flags === undefined ? undefined : await readAttemptJobs(attempt.runs, deps, cache)
+    if (files === undefined || flags === undefined || read === undefined || !read.ok) { excluded += 1; continue }
+    const failures = stepFailuresOf(read.jobs, flags)
+    if (failures.length > 0) subjects.push({ pr: n, files, failures })
+  }
+  if (excluded > 0) deps.log(`queue-feed: outage correlation: ${excluded} PR(s) with a failed queue attempt were left out as evidence (stale, unreadable or empty)`)
+  return subjects
+}
+
+/** The issue/PR the correlated failures explicitly name, if any. */
+async function outageBlocker(finding: OutageFinding, deps: Pick<QueueFeedDeps, 'readJobAnnotations'>, cache: AttemptReadCache): Promise<string | undefined> {
+  const refs = new Map<number, number[]>()
+  for (const o of finding.observations) {
+    const messages = await memo(cache.annotations, o.nodeId, () => deps.readJobAnnotations(o.nodeId))
+    refs.set(o.pr, [...(refs.get(o.pr) ?? []), ...(messages === undefined ? [] : outageTrackerRefs(messages))])
+  }
+  return resolveBlocker(refs)
+}
+
 export async function runQueueFeedWith(deps: QueueFeedDeps): Promise<QueueFeedResult> {
   const halt = await deps.checkHalt()
   if (halt.halted) {
@@ -767,6 +835,11 @@ async function feedBranch(
     readBlobAt: deps.readBlobAt,
     mergeContents: deps.mergeContents,
   }
+  // The shared-break evidence (#2585), read at most once per branch and only
+  // when a candidate's verdict is `own-diff` — the one verdict it can relabel.
+  let outageEvidence: Promise<OutageSubject[]> | undefined
+  const outageSubjects = (): Promise<OutageSubject[]> => (outageEvidence ??= gatherOutageSubjects(
+    candidates.map((c) => c.number), attempts ?? new Map(), deps, attemptCache))
   let prepared = false
   /** `false` = a prerequisite read failed and the branch is undecidable. */
   const prepare = async (): Promise<boolean> => {
@@ -886,6 +959,13 @@ async function feedBranch(
         continue
       }
       if (verdict.kind === 'own-diff') {
+        const outage = findOutage(pr.number, verdict.jobs, await outageSubjects())
+        if (outage !== undefined) {
+          const reason = describeOutage(outage, runLabel, await outageBlocker(outage, deps, attemptCache))
+          result.skipped.push({ pr: pr.number, reason })
+          deps.log(`queue-feed: pr ${pr.number}: NOT armed — shared break (${outage.cause}) with ${outage.peers.map((n) => `#${n}`).join(', ')}`)
+          continue
+        }
         result.skipped.push({
           pr: pr.number,
           reason: `its last queue attempt (${runLabel}) failed on shard(s) its own diff schedules (${verdict.jobs.join(', ')}) — a defect to fix, not a retry`,
@@ -1102,15 +1182,20 @@ interface MergeQueueResponse {
 }
 
 /** `detect-changed-platforms.sh` parses `key=value` lines; the feed needs
- *  exactly these five. */
+ *  exactly these six. */
 function parsePlatformFlags(out: string): PlatformFlags | undefined {
   const get = (key: string): boolean | undefined => {
     const m = new RegExp(`^${key}=(true|false)$`, 'm').exec(out)
     return m === null ? undefined : m[1] === 'true'
   }
-  const [ios, android, desktop, backend, crypto] = [get('ios'), get('android'), get('desktop'), get('backend'), get('crypto')]
-  if (ios === undefined || android === undefined || desktop === undefined || backend === undefined || crypto === undefined) return undefined
-  return { ios, android, desktop, backend, crypto }
+  const [ios, android, desktop, backend, crypto, ansible] = [
+    get('ios'), get('android'), get('desktop'), get('backend'), get('crypto'), get('ansible'),
+  ]
+  if (
+    ios === undefined || android === undefined || desktop === undefined ||
+    backend === undefined || crypto === undefined || ansible === undefined
+  ) return undefined
+  return { ios, android, desktop, backend, crypto, ansible }
 }
 
 /** Runs the shared platform path map with the file list on STDIN (never
@@ -1325,6 +1410,7 @@ export function defaultQueueFeedDeps(
     readRunJobs: async (runId) => {
       const pages = await ghJson<{ jobs?: {
         node_id?: string; name?: string; conclusion?: string | null; started_at?: string | null; completed_at?: string | null
+        runner_name?: string | null; labels?: string[] | null
         steps?: { name?: string; conclusion?: string | null; completed_at?: string | null }[]
       }[] }[]>(
         ['api', '--paginate', '--slurp', `repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`], 60_000,
@@ -1335,6 +1421,7 @@ export function defaultQueueFeedDeps(
         ? [{
             nodeId: j.node_id, name: j.name, conclusion: j.conclusion ?? '',
             startedAt: j.started_at ?? undefined, completedAt: j.completed_at ?? undefined,
+            runnerName: j.runner_name ?? undefined, labels: Array.isArray(j.labels) ? j.labels : undefined,
             steps: (j.steps ?? []).map((st) => ({ name: st.name ?? '', conclusion: st.conclusion ?? '', completedAt: st.completed_at ?? undefined })),
           }]
         : []))
