@@ -1041,17 +1041,17 @@ describe('rail: fleet/review runs as a claude session on a self-hosted runner, w
   // `runs-on` would move the reviewer — and the operator's logged-in claude
   // session — onto a GitHub runner, which is what the original rail existed
   // to prevent, and that is what the second assertion here still catches.
-  it('runs on the self-hosted fleet-review runner for every engine-capable event, and hosted ONLY on the republish-only push arm and the report-only merge_group arm (#2648)', () => {
+  it('runs on the self-hosted fleet-review runner for every engine-capable event, and hosted ONLY on the republish-only pull_request arm (#2648)', () => {
     const block = fleetReviewJobText()
     const runsOn = block.match(/\n {4}runs-on:.*/)?.[0] ?? ''
     expect(runsOn.length, 'runs-on: not found in the fleet-review job').toBeGreaterThan(0)
     expect(runsOn, 'the self-hosted fleet-review labels must still be the default arm')
       .toMatch(/fromJSON\('\["self-hosted","fleet-review"\]'\)/)
     // `ubuntu-latest` may appear here, but ONLY as the value guarded by the
-    // synchronize / merge_group conditions — never as the fallback, and never
-    // alone. `merge_group` is hosted because its sole step republishes the
-    // queued PR's verdict through `gh` and cannot reach the engine (#2648);
-    // `pull_request: review_requested` and `workflow_dispatch` must not match.
+    // republish-only pull_request condition — never as the fallback, and never
+    // alone. (The merge-queue arm that used to share it is deleted, #3868
+    // round 3 F5.) `pull_request: review_requested` and `workflow_dispatch`
+    // must not match.
     //
     // #2806 widened the republish-only arm from `synchronize` alone to
     // `REVIEW_REPUBLISH_ACTIONS` (opened, synchronize). The hosted
@@ -1059,9 +1059,9 @@ describe('rail: fleet/review runs as a claude session on a self-hosted runner, w
     // engine-capable event could land on a hosted runner; one fewer and a
     // republish queues on the review box in front of real reviews.
     const hosted = runsOn.match(
-      /\(\(github\.event_name == 'pull_request' && contains\(fromJSON\('(\[[^\]]*\])'\), github\.event\.action\)\) \|\| github\.event_name == 'merge_group'\) && fromJSON\('\["ubuntu-latest"\]'\) \|\|/,
+      /\(github\.event_name == 'pull_request' && contains\(fromJSON\('(\[[^\]]*\])'\), github\.event\.action\)\) && fromJSON\('\["ubuntu-latest"\]'\) \|\|/,
     )
-    expect(hosted, 'a hosted runner is only ever the republish-only pull_request arm or the merge_group arm').not.toBeNull()
+    expect(hosted, 'a hosted runner is only ever the republish-only pull_request arm').not.toBeNull()
     expect(JSON.parse(hosted?.[1] ?? '[]'), 'the hosted pull_request actions must be exactly REVIEW_REPUBLISH_ACTIONS')
       .toEqual([...REVIEW_REPUBLISH_ACTIONS])
     expect(block, 'runs-on must never be an unconditional GitHub-hosted runner')
@@ -1681,14 +1681,6 @@ describe('rail: fleet/review runs once per review request, not on every push', (
   // trigger list is exactly these two actions, those rails say the second
   // one can only republish.
   //
-  // `merge_group` used to be forbidden here, because a trigger with no
-  // matching arm inside the job is the fail-open shape this whole rail
-  // exists to catch. #1187 added the arm — a STEP that always runs on the
-  // queue ref and always publishes a real verdict — so the trigger is now
-  // REQUIRED instead: without it `fleet/review` cannot report on the queue's
-  // synthetic commit at all, and a required context that never reports
-  // leaves every entry at `AWAITING_CHECKS` forever.
-  //
   // #2806 added `opened` (#2816 took `reopened` away again), on exactly `synchronize`'s terms:
   // republish-only (`REVIEW_REPUBLISH_ACTIONS`), so they cannot reach the
   // engine either. `opened` was banned because it "re-enters through
@@ -1696,7 +1688,7 @@ describe('rail: fleet/review runs once per review request, not on every push', (
   // with no `fleet/review` check run at all because of it.
   // required-context-creation.test.ts is the rail that fails if a head event
   // stops creating the context.
-  it('fleet-review.yml triggers on pull_request (the republish-only actions), workflow_call (review_requested, #2815), workflow_dispatch AND merge_group, and NEVER push', () => {
+  it('fleet-review.yml triggers on pull_request (the republish-only actions), workflow_call (review_requested, #2815), workflow_dispatch, and NEVER push or merge_group', () => {
     const onBlock = fleetReviewYaml().split(/\njobs:\n/)[0] ?? ''
     expect(onBlock).toMatch(/\n {2}pull_request:\n {4}types:\s*\[\s*opened\s*,\s*synchronize\s*\]/)
     expect(onBlock).toMatch(/\n {2}workflow_dispatch:/)
@@ -1733,9 +1725,7 @@ describe('rail: fleet/review runs once per review request, not on every push', (
       .toEqual([...REVIEW_REPUBLISH_ACTIONS])
     expect(onBlock, 'fleet-review.yml must never trigger on "push" — that reopens the every-push model-call bug')
       .not.toMatch(/\n {2}push:/)
-    // #1187: present, and scoped to the one merge-queue event.
-    expect(onBlock, 'fleet-review.yml must trigger on merge_group — a required context that cannot report on the queue ref stalls every entry forever')
-      .toMatch(/\n {2}merge_group:\n {4}types:\s*\[\s*checks_requested\s*\]/)
+    expect(onBlock, 'fleet-review.yml has no merge-queue arm (#3868 round 3, F5)').not.toMatch(/\n {2}merge_group:/)
   })
 
   /** The JOB-level `if:`, not a step's — always at exactly four-space
@@ -1838,27 +1828,21 @@ describe('rail: fleet/review runs once per review request, not on every push', (
     const assertBlock = block.slice(assertIdx)
     expect(assertBlock).toContain('gate-outcome-missing')
     expect(assertBlock).toContain('review-did-not-run')
-    // #1187: the merge-queue arm is covered by the same step, so a
-    // merge_group run that reached no verdict cannot conclude green either.
-    expect(assertBlock).toContain('queue-verdict-missing')
     // It must run even when an earlier step failed, or it could be skipped
-    // in exactly the case it exists to catch. A bare `always()` since #1187
-    // — the old `always() && steps.gate.conclusion == 'success'` skipped the
-    // whole assertion on merge_group, where the gate step does not run.
+    // in exactly the case it exists to catch.
     expect(stepIf(block, 'Assert this run reached a real verdict')).toBe('always()')
   })
 
   // The gate step is what used to be the job-level `if:` (see the rail
   // above) — it must never itself be conditioned on its OWN output, or it
-  // could never run at all. Since #1187 it carries the merge-queue arm;
-  // since #3861 it also stands down when the base-gate guard failed (every
+  // could never run at all. Since #3861 it stands down when the base-gate guard failed (every
   // fallible step carries continue-on-error now, so a failed guard no longer
   // stops the job by itself — the `if:` is what keeps the gate from running
   // against a base that cannot run it). Anything naming `steps.gate` here is
   // the regression this assertion exists to catch.
-  it('the "Decide whether to run the review engine" step (the gate) is gated by nothing but the merge-queue arm and the base guard', () => {
+  it('the "Decide whether to run the review engine" step (the gate) is gated by nothing but the base guard', () => {
     const block = jobBlock(fleetReviewYaml(), 'fleet-review')
-    expect(stepIf(block, 'Decide whether to run the review engine')).toBe("github.event_name != 'merge_group' && steps.base_gate.outcome == 'success'")
+    expect(stepIf(block, 'Decide whether to run the review engine')).toBe("steps.base_gate.outcome == 'success'")
     expect(block).toMatch(/- name: Decide whether to run the review engine\n\s+id: gate\n/)
     expect(block).toContain('bun orchestrator/src/cli.ts review-gate')
   })
@@ -2198,36 +2182,19 @@ describe('rail: the job that executes the judged commit\'s code cannot be reache
  * here to match, or this rail would itself start failing vacuously against a
  * job that no longer exists in `ci.yml`.
  *
- * `fleet/review` IS in this table as of #1187. It used to be the documented
- * exception: `merge_group` was excluded as a trigger on the reasoning that a
- * trigger with no matching arm inside the job would recreate the fail-open
- * bug, and that the exclusion was safe while this repo's merge queue was
- * unavailable. The queue was then enabled — and #1185 sat at `position 1,
- * AWAITING_CHECKS` indefinitely with every other required context green,
- * because a required context that structurally cannot report on the queue
- * ref does not fail the entry, it stalls it forever. The queue had to be
- * turned off again.
- *
- * The fix was the arm that earlier note said the migration would need, in
- * the only form invariant 1 allows: not a job-level `if:` (a skipped
- * required check satisfies branch protection exactly like a green one) but a
- * STEP that always runs on the queue ref and always publishes a real
- * verdict, derived from the constituent PR's own existing `fleet/review`
- * rather than from a second model call. See fleet-review-merge-group.test.ts
- * for the rails on that arm.
+ * `fleet/review` is NOT in this table (#3868 round 3, F5). It was, from
+ * #1187: a required context that cannot report on the queue ref stalls every
+ * entry forever. It stopped being required (#3868), its queue arm only
+ * reported a verdict and gated nothing, and the arm — with its trigger — is
+ * deleted; fleet-review-job-shape.test.ts pins its absence.
  */
-describe('rail: every merge-group-reporting context triggers on merge_group (fleet/review is no longer required, but its queue arm still reports — and gates on changes requested, #3861)', () => {
-  // #3861: `fleet/review` is no longer a required context — the gate is the
-  // review the publish job posts. Its queue arm stays: it reports on the
-  // queue ref and refuses an entry whose PR carries an outstanding fleet
-  // changes-requested review (fleet-review-merge-group.test.ts). The table
-  // below pins that every context which reports on merge_group keeps the
-  // trigger; a required context that cannot report stalls the queue forever
-  // (#1185), and a queue arm that silently stops reporting is the same hole.
+describe('rail: every required context triggers on merge_group', () => {
+  // The table pins that every required context that reports on the queue
+  // keeps its trigger: a required context that cannot report stalls the queue
+  // forever (#1185).
   const REQUIRED_CONTEXT_WORKFLOWS: Record<string, string> = {
     'ci-status': 'ci.yml',
     'fleet/verify': 'fleet-verify.yml',
-    'fleet/review': 'fleet-review.yml',
     gitleaks: 'secret-scan.yml',
   }
 
@@ -2242,9 +2209,9 @@ describe('rail: every merge-group-reporting context triggers on merge_group (fle
     return /\n {2}merge_group:/.test(onBlock)
   }
 
-  it('the mapping table itself is non-empty and covers the four merge_group-reporting contexts', () => {
+  it('the mapping table itself is non-empty and covers the three workflow-produced required contexts', () => {
     expect(Object.keys(REQUIRED_CONTEXT_WORKFLOWS).sort()).toEqual(
-      ['ci-status', 'fleet/verify', 'fleet/review', 'gitleaks'].sort(),
+      ['ci-status', 'fleet/verify', 'gitleaks'].sort(),
     )
   })
 
@@ -2253,14 +2220,6 @@ describe('rail: every merge-group-reporting context triggers on merge_group (fle
       expect(triggersOnMergeGroup(workflowYaml(workflowFile))).toBe(true)
     })
   }
-
-  // #1187's regression guard, stated as its own assertion rather than left
-  // implicit in the loop above: dropping `merge_group` from fleet-review.yml
-  // breaks no run and no other test — it just silently deadlocks the queue
-  // again, invisibly, the next time one is enabled.
-  it('fleet/review (fleet-review.yml) triggers on merge_group — without it the queue stalls at AWAITING_CHECKS forever (#1187)', () => {
-    expect(triggersOnMergeGroup(workflowYaml('fleet-review.yml'))).toBe(true)
-  })
 })
 
 /**
@@ -3616,17 +3575,14 @@ describe('rail: a base-provides-the-gate check runs BEFORE the gate step ever in
     expect(block).toContain('*review-gate*')
   })
 
-  // Gated by nothing but the merge-queue arm — same reasoning as "Decide
-  // whether to run the review engine" (see the rail on that step in the
-  // `describe` above): a guard that only runs conditionally could be skipped
-  // exactly when a stale base needs it most, so the ONE condition it may
-  // carry is pinned literally. On `merge_group` there is no base checkout to
-  // guard: that arm never invokes bun, never installs, and publishes the
-  // constituent PR's own verdict instead (#1187).
-  it('the guard step carries exactly one step-level if: — the merge-queue arm, and nothing else', () => {
+  // Gated by nothing — same reasoning as "Decide whether to run the review
+  // engine" (see the rail on that step in the `describe` above): a guard that
+  // only runs conditionally could be skipped exactly when a stale base needs
+  // it most.
+  it('the guard step carries no step-level if: — it always runs', () => {
     const block = guardBlock(fleetReviewYaml())
     const ifLines = block.split('\n').filter((l) => /^ {8}if:/.test(l))
-    expect(ifLines).toEqual(["        if: github.event_name != 'merge_group'"])
+    expect(ifLines).toEqual([])
   })
 
   it('the guard fails closed with an actionable message naming what to do next, for both crash shapes', () => {

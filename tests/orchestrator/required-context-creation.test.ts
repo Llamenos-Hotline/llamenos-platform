@@ -47,7 +47,8 @@ describe('every required context is created on every head event, for every path 
     // creator on every head event, not merely "no violation reported".
     expect([...creators.keys()]).toEqual([...RULESET_REQUIRED_CONTEXTS])
     for (const [context, byEvent] of creators) {
-      expect(byEvent.size, context).toBe(HEAD_EVENTS.length)
+      // `fleet/review` has no merge-queue arm any more (#3868 round 3, F5).
+      expect(byEvent.size, context).toBe(context === 'fleet/review' ? HEAD_EVENTS.length - 1 : HEAD_EVENTS.length)
       for (const [event, who] of byEvent) expect(who.length, `${context} on ${event}`).toBeGreaterThan(0)
     }
   })

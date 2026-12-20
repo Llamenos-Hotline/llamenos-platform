@@ -152,9 +152,9 @@ describe('rail: the host-Bun probe and the setup-bun fallback (#1887)', () => {
     expect(steps[probeIdx + 1]?.name, 'setup-bun must follow the probe so its `if:` can read the probe output').toBe(SETUP_NAME)
   })
 
-  it('both steps stand down on merge_group — the queue arm never touches a toolchain', () => {
-    expect(stepByName(PROBE_NAME).if).toBe("github.event_name != 'merge_group'")
-    expect(stepByName(SETUP_NAME).if).toBe("github.event_name != 'merge_group' && steps.host_bun.outputs.usable == 'false'")
+  it('the probe always runs; setup-bun runs only when the probe found no usable Bun', () => {
+    expect(stepByName(PROBE_NAME).if).toBeUndefined()
+    expect(stepByName(SETUP_NAME).if).toBe("steps.host_bun.outputs.usable == 'false'")
   })
 
   it('setup-bun is gated on the probe reporting no usable Bun, keeps the pinned bun-version, and carries its own short timeout', () => {

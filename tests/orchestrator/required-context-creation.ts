@@ -67,6 +67,13 @@ export const HEAD_EVENTS: readonly HeadEvent[] = [
   { event: 'merge_group', action: 'checks_requested' },
 ]
 
+/** Contexts the model still holds to the head-carrier rules on PR heads, but
+ *  that do NOT report on the merge queue's synthetic commit. `fleet/review`
+ *  stopped being a required check (#3868) and its merge-queue arm — which only
+ *  reported, and gated nothing — is deleted (round 3, F5), so it is never
+ *  created on `merge_group`. Adding a context here is deleting its queue arm. */
+const NOT_ON_THE_QUEUE: ReadonlySet<string> = new Set(['fleet/review'])
+
 /** GitHub's default `types` when a trigger names none. */
 const DEFAULT_TYPES: Record<HeadEvent['event'], readonly string[]> = {
   pull_request: ['opened', 'synchronize', 'reopened'],
@@ -224,6 +231,7 @@ export function analyseRequiredContextCreation(
       continue
     }
     for (const e of HEAD_EVENTS) {
+      if (e.event === 'merge_group' && NOT_ON_THE_QUEUE.has(context)) continue
       const gaps: string[] = []
       const ok: string[] = []
       const named = namedOn(e)

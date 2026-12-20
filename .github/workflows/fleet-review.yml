@@ -178,19 +178,10 @@
 #    is NOT a required status check (ruleset 15885614 requires `ci-status`,
 #    `gitleaks`, `CodeQL`, `fleet/verify` + a code-owner approval); the name is
 #    kept stable so the PR rollup and the verdict history stay readable. The
-#    job NAME is the check; do not rename the `name:` value — and because ONE
-#    job serves both `pull_request` and `merge_group`, there is exactly one
-#    `name:` to keep right, which is the whole reason the merge-queue arm below
-#    is a STEP in this job and not a second job of its own.
-# 6. THE MERGE-QUEUE ARM MUST NEVER BECOME A SKIP (#1187, and invariant 1
-#    again). `merge_group` is a trigger here, so this job is instantiated on
-#    the queue ref and MUST publish a real conclusion there. Making it skip
-#    instead — a job-level `if:`, or a second same-named job that skips on
-#    the other event — would satisfy branch protection exactly like a green
-#    check and let every queued merge bypass review invisibly: strictly
-#    worse than the deadlock it replaces. Pinned by rails in
-#    tests/orchestrator/fleet-review-merge-group.test.ts, which also runs
-#    the arm's real script against every fail-closed branch it has.
+#    job NAME is the check; do not rename the `name:` value. There is no
+#    merge-queue arm: the gate is the code-owner approval, made mechanical by
+#    the shared predicate (orchestrator/src/review-gate.ts), so a queue-ref
+#    report here would gate nothing (#3868 round 3, F5).
 #
 # The label-clearing job below is deliberately a SEPARATE, GitHub-hosted job:
 # it is the only thing here with write access, it checks out nothing and runs
@@ -516,24 +507,6 @@ on:
         description: 'PR number to review — dispatch with --ref <that PR''s own head branch>; runs the real review set and can FAIL'
         required: true
         type: string
-  # The merge queue's own event (#1187). REQUIRED, not optional: a required
-  # status context that never reports on the queue's synthetic commit stalls
-  # every entry at `AWAITING_CHECKS` indefinitely rather than failing it
-  # loudly — `ci.yml`, `fleet-verify.yml` and `secret-scan.yml` all carry
-  # this trigger for exactly that reason, and this file's absence of it is
-  # the whole of #1187. It does NOT re-run the reviewer: the "Report the
-  # queued PR's own review verdict" step republishes the verdict the PR head
-  # already earned. See that step for why re-reviewing the queue commit is
-  # the wrong answer.
-  #
-  # This adds no CodeQL cache-poisoning exposure: `merge_group` is not one of
-  # the default-branch cache-write events that query keys off (`push`,
-  # `workflow_dispatch`, `repository_dispatch`, `delete`, `registry_package`,
-  # `page_build`, `schedule` — see fleet-verify.yml's file header), and this
-  # job is excluded from that query anyway by its explicit
-  # `secrets.FLEET_REVIEW_API_KEY` reference marking it privileged.
-  merge_group:
-    types: [checks_requested]
 
 concurrency:
   # Distinct group names from ci.yml's and fleet-verify.yml's own groups —
@@ -564,17 +537,13 @@ concurrency:
   #
   # `workflow_dispatch` groups by `run_id` because two manual dispatches can
   # target two different PRs at once and must never collide.
-  # `merge_group` groups by the queue commit: two entries in the queue are
-  # two different commits and must never cancel or queue behind each other.
-  group: ${{ github.event_name == 'pull_request' && (contains(fromJSON('["opened","synchronize"]'), github.event.action) && format('fleet-review-pr-{0}-head-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('fleet-review-pr-{0}', github.event.pull_request.number)) || github.event_name == 'merge_group' && format('fleet-review-mg-{0}', github.sha) || format('fleet-review-wd-{0}', github.run_id) }}
-  # Never cancelled: a required check that gets cancelled mid-run leaves its
-  # context permanently missing rather than failing loudly (same reasoning as
-  # ci.yml's and fleet-verify.yml's own `concurrency:` blocks) — which on a
-  # `merge_group` ref is precisely the stall #1187 is about. A
-  # workflow_dispatch run is already uniquely grouped by run id above, so
-  # cancellation there would only ever cancel itself — moot either way, so
-  # this stays `false` unconditionally rather than branching on event name
-  # for no behavioral difference.
+  group: ${{ github.event_name == 'pull_request' && (contains(fromJSON('["opened","synchronize"]'), github.event.action) && format('fleet-review-pr-{0}-head-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('fleet-review-pr-{0}', github.event.pull_request.number)) || format('fleet-review-wd-{0}', github.run_id) }}
+  # Never cancelled: a pending run displaced by a newer one is concluded
+  # `cancelled` and leaves its carrier context missing rather than failing
+  # loudly (same reasoning as ci.yml's and fleet-verify.yml's own
+  # `concurrency:` blocks). A workflow_dispatch run is already uniquely
+  # grouped by run id above, so cancellation there would only ever cancel
+  # itself — moot either way, so this stays `false` unconditionally.
   cancel-in-progress: false
 
 permissions: {}  # deny-all; the job below sets its own
@@ -601,8 +570,7 @@ jobs:
   fleet-review:
     # ONE carrier per head (#2813). The required `fleet/review` context is
     # carried by exactly one run per head: the one created by the event that
-    # PUT the head there — `opened` or `synchronize` — plus
-    # `merge_group` on the queue commit (and the operator's
+    # PUT the head there — `opened` or `synchronize` (plus the operator's
     # `workflow_dispatch`, whose suite is not PR-associated, #1471).
     #
     # A `review_requested` run lands on a head that ALREADY has that carrier.
@@ -657,22 +625,11 @@ jobs:
     # land on it, for an arm that needs none of that, buys exposure for
     # nothing.
     #
-    # The SECOND hosted arm (#2648) is `merge_group`. Its only work is the
-    # "Report the queued PR's own review verdict" step: three `gh api` reads
-    # with the job's own `github.token`, then a verdict republished. It never
-    # reaches the engine, never touches the operator's claude login and needs
-    # nothing `llamenos-review-box` has. Leaving it on that one box was a
-    # priority inversion with a multiplier: a group review is a required check
-    # on a group of up to 5 PRs with the whole queue behind it, yet it sat
-    # FIFO behind single-PR reviews (39 minutes queued on 2026-11-10, with 18
-    # entries waiting on it). It gets capacity of its own instead of a
-    # priority the Actions scheduler does not offer.
-    #
     # Decided from the event payload alone, so it resolves before the job
     # starts and can never disagree with the gate's own later decision.
     # Pinned by a rail in tests/orchestrator/guards.test.ts, which also
     # asserts `ubuntu-latest` appears here ONLY under that condition.
-    runs-on: ${{ ((github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize"]'), github.event.action)) || github.event_name == 'merge_group') && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted","fleet-review"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize"]'), github.event.action)) && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted","fleet-review"]') }}
     # Read by the label-clearing job below. `outcome` and `clear_labels` are
     # written by the gate step (`runReviewGate`, cli.ts); `clear_labels` is
     # non-empty ONLY on the `run-engine` path, so a cache hit, a low-tier
@@ -825,232 +782,14 @@ jobs:
             exit 1
           fi
 
-      # ── The merge queue's own arm (#1187): REPORT, do not re-review ─────
-      # A merge queue builds a synthetic `gh-readonly-queue/<base>/pr-<n>-<sha>`
-      # commit and waits for every required context on THAT commit. This step
-      # is how `fleet/review` reports there.
-      #
-      # It republishes the verdict the PR head already earned rather than
-      # reviewing the queue commit, because the queue commit is the PR merged
-      # into the CURRENT base — a DIFFERENT diff. The content-hashed review
-      # cache (`review-cache.ts`) therefore misses by construction, so
-      # re-reviewing is a full model call for every queued merge, on top of
-      # the one the PR already paid; this repo ran 100 review jobs in 24
-      # hours to land 6 PRs, and doubling that is the wrong direction. It
-      # would also be re-judging code that has already been reviewed and
-      # approved, against a base that moved for reasons unrelated to the PR.
-      # The claim stays honest either way: "this code was reviewed" is true
-      # of the PR head, and the queue commit adds only `main`, which was
-      # reviewed on its own way in.
-      #
-      # THIS STEP MUST NEVER BECOME A SKIP (invariant 6, and invariant 1
-      # before it). It is a step inside the one `fleet/review` job — not a
-      # job-level `if:`, not a second same-named job — so the job is
-      # instantiated on the queue ref and reaches a real conclusion there.
-      # Every path below either exits 0 having PROVEN a passing review
-      # exists, or exits 1 naming the PR and the reason. "Assert this run
-      # reached a real verdict", at the end of the job, refuses to let the
-      # job conclude green if this step did not run when it should have.
-      #
-      # The PR number is parsed out of `merge_group.head_ref` with the exact
-      # two lines `fleet-verify.yml`'s own `ctx` step uses, kept byte-for-byte
-      # identical by a rail in
-      # tests/orchestrator/fleet-review-merge-group.test.ts — two gates that
-      # disagreed about which PR a queue entry belongs to would be a far
-      # worse bug than the duplication.
-      - name: Report the queued PR's own review verdict (merge_group)
-        id: queue
-        if: github.event_name == 'merge_group'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          MQ_HEAD_REF: ${{ github.event.merge_group.head_ref }}
-          MQ_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-          MQ_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: |
-          set -euo pipefail
-
-          # Every failing exit below goes through `refuse`, which records the
-          # verdict token as this step's `reason` output before it exits. The
-          # final "Assert this run reached a real verdict" step reads it, so
-          # the job-level token says WHICH refusal this was — "I could not
-          # ask GitHub" (`queue-pr-lookup`, `queue-check-lookup`) stays
-          # distinguishable from "I asked, and there is no passing verdict"
-          # (`queue-verdict-missing`) instead of both collapsing into one
-          # token that reads like a code objection (#2481). The reason only
-          # ever chooses the MESSAGE; every path through `refuse` exits 1.
-          refuse() {
-            echo "reason=$1" >> "$GITHUB_OUTPUT"
-            exit 1
-          }
-
-          pr=$(echo "$MQ_HEAD_REF" | grep -oE 'pr-[0-9]+-' | grep -oE '[0-9]+' || true)
-          if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
-            echo "::error::fleet/review FAILED: queue-ref-unparseable — could not parse a numeric PR number out of merge_group.head_ref: $MQ_HEAD_REF"
-            refuse queue-ref-unparseable
-          fi
-
-          # ── Bounded retry around the two READS, never the judgement (#2481)
-          # On 2026-11-05 two merge groups (#2467, #2472) were ejected within
-          # one minute because a single `gh api .../pulls/<n>` call failed
-          # while GitHub's API was flaky, discarding a full gate run whose
-          # every other workflow had passed. A failed READ is "I could not
-          # ask", not an answer, so it is retried — 5 attempts, backing off
-          # 2s, 4s, 8s, 16s (30s of sleep at most, against a merge group
-          # that costs a full gate run to rebuild).
-          #
-          # What is retried, by `gh`'s own stderr: anything with no HTTP
-          # status at all (transport errors, timeouts, a GraphQL-level
-          # "Something went wrong"), HTTP 5xx, 408, 429, and a 403 that says
-          # it is a rate limit. Every other 4xx — a 404 for a PR that does
-          # not exist, a 401 for a bad token — is a well-formed answer from
-          # GitHub and fails on the first attempt.
-          #
-          # What CANNOT be retried, by construction: the verdict. `gh_read`
-          # retries only a non-zero `gh` exit; a 200 response saying the PR
-          # carries no fleet/review, or a failing one, is a SUCCESSFUL read,
-          # and the judgement below runs exactly once on it. The step is
-          # never retried as a whole and neither is the job — an outer retry
-          # would re-run a real objection until it went away.
-          #
-          # `gh_read <label> <gh api args...>` sets GH_READ_OUT/GH_READ_ERR
-          # rather than printing, so it runs in THIS shell (not a `$(...)`
-          # subshell) and its ::warning:: lines reach the log as workflow
-          # commands.
-          lookup_retryable() {
-            local code
-            code="$(printf '%s' "$1" | grep -oE 'HTTP [0-9]{3}' | tail -n 1 | grep -oE '[0-9]{3}' || true)"
-            if [ -z "$code" ]; then
-              return 0
-            fi
-            case "$code" in
-              5??|408|429) return 0 ;;
-              403) grep -qi 'rate limit' <<<"$1" ;;
-              *) return 1 ;;
-            esac
-          }
-          GH_READ_ATTEMPTS=5
-          gh_read() {
-            local what="$1" attempt=1 delay=2 errfile
-            shift
-            errfile="$(mktemp)"
-            while :; do
-              if GH_READ_OUT="$(gh api "$@" 2>"$errfile")"; then
-                GH_READ_ERR=""
-                rm -f "$errfile"
-                return 0
-              fi
-              GH_READ_ERR="$(cat "$errfile")"
-              if ! lookup_retryable "$GH_READ_ERR"; then
-                echo "$what: non-retryable failure on attempt $attempt/$GH_READ_ATTEMPTS — a well-formed answer from GitHub, not retried"
-                rm -f "$errfile"
-                return 1
-              fi
-              if [ "$attempt" -ge "$GH_READ_ATTEMPTS" ]; then
-                echo "$what: still failing after $attempt/$GH_READ_ATTEMPTS attempts"
-                rm -f "$errfile"
-                return 1
-              fi
-              echo "::warning::$what failed (attempt $attempt/$GH_READ_ATTEMPTS, transient) — retrying in ${delay}s: $(printf '%s' "$GH_READ_ERR" | tr '\n' ' ')"
-              sleep "$delay"
-              attempt=$((attempt + 1))
-              delay=$((delay * 2))
-            done
-          }
-
-          if ! gh_read "gh api .../pulls/$pr" "repos/$REPO/pulls/$pr"; then
-            echo "::error::fleet/review FAILED: queue-pr-lookup — \`gh api .../pulls/$pr\` failed while resolving the PR behind queue entry $MQ_HEAD_REF:"
-            printf '%s\n' "$GH_READ_ERR"
-            refuse queue-pr-lookup
-          fi
-          pr_json="$GH_READ_OUT"
-          pr_head="$(printf '%s' "$pr_json" | jq -r '.head.sha')"
-          if [[ ! "$pr_head" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::fleet/review FAILED: queue-pr-head-unresolved — PR #$pr's head SHA did not parse out of the API response (got '$pr_head')"
-            refuse queue-pr-head-unresolved
-          fi
-
-          # The verdict is read from the CHECK RUN this same job already
-          # published on the PR's head — the same context, the same name, the
-          # same job — never from a PR approval or a comment. An approving
-          # GitHub review is a human artifact the fleet must not read as its
-          # own gate, and a comment is text. `--paginate` with a jq filter
-          # rather than the `check_name=` query parameter: a head commit here
-          # carries well over a page of check runs, and a filter that
-          # silently matched nothing would fail this step for a PR that was
-          # in fact reviewed. The read goes through the same bounded retry:
-          # a failure here is equally "I could not ask".
-          if ! gh_read "gh api .../commits/$pr_head/check-runs" --paginate "repos/$REPO/commits/$pr_head/check-runs?per_page=100" \
-            --jq '.check_runs[] | select(.name == "fleet/review")'; then
-            echo "::error::fleet/review FAILED: queue-check-lookup — could not read the check runs on PR #$pr's head $pr_head:"
-            printf '%s\n' "$GH_READ_ERR"
-            refuse queue-check-lookup
-          fi
-          runs="$(printf '%s' "$GH_READ_OUT" | jq -s -c '.')"
-          completed="$(printf '%s' "$runs" | jq -c '[.[] | select(.status == "completed")] | sort_by(.completed_at)')"
-          in_flight="$(printf '%s' "$runs" | jq -r '[.[] | select(.status != "completed")] | length')"
-          if [ "$in_flight" != "0" ]; then
-            echo "::warning::PR #$pr has $in_flight fleet/review run(s) still in flight on $pr_head; this verdict is the latest COMPLETED one"
-          fi
-          if [ "$(printf '%s' "$completed" | jq -r 'length')" = "0" ]; then
-            echo "::error::fleet/review FAILED: queue-pr-unreviewed — PR #$pr's head $pr_head carries no completed fleet/review check run, so this queue entry has no review to report"
-            echo "Request a review from the fleet reviewer on PR #$pr, let fleet/review conclude on its head, then re-queue it."
-            refuse queue-pr-unreviewed
-          fi
-          # The LATEST completed run, never "any of them passed": a
-          # re-requested review that found a problem after an earlier pass
-          # must block the queue, not be outvoted by the run it supersedes.
-          #
-          # `completed_at` has one-second precision, so two carriers on one head
-          # tie routinely (#2895: a FAIL and a PASS, both completed at 11:49:38Z)
-          # and `sort_by`'s stability made `last` whatever order the API listed
-          # them — a PASS-or-FAIL decision made by chance. Ties are therefore
-          # broken on `started_at` then the check run's id, and a tie that hides
-          # a DISAGREEMENT (the newest completed_at shared by runs that conclude
-          # differently) is refused, loudly, rather than resolved: the head has
-          # two carriers of one required context, which is itself the defect.
-          latest_at="$(printf '%s' "$completed" | jq -r 'last | .completed_at')"
-          tied="$(printf '%s' "$completed" | jq -c --arg at "$latest_at" '[.[] | select(.completed_at == $at) | .conclusion] | unique')"
-          if [ "$(printf '%s' "$tied" | jq -r 'length')" != "1" ]; then
-            echo "::error::fleet/review FAILED: queue-pr-review-ambiguous — PR #$pr's head $pr_head carries two completed fleet/review check runs that disagree ($tied) and finished in the same second ($latest_at), so there is no latest to judge on; refusing to pick one by API order. A head must carry exactly one fleet/review (#2816): request a review cycle (remove, then re-add the reviewer) so one carrier is refreshed, then re-queue."
-            refuse queue-pr-review-ambiguous
-          fi
-          completed="$(printf '%s' "$completed" | jq -c 'sort_by([.completed_at, (.started_at // ""), .id])')"
-          run_url="$(printf '%s' "$completed" | jq -r 'last | .html_url')"
-          # Since #3861 the carrier always concludes success, so a latest
-          # completed run that is NOT success is an anomaly (an old-format
-          # carrier, a fork refusal) — never a verdict to report. Fail closed.
-          latest_conclusion="$(printf '%s' "$completed" | jq -r 'last | .conclusion')"
-          if [ "$latest_conclusion" != "success" ]; then
-            echo "::error::fleet/review FAILED: queue-pr-review-ambiguous — PR #$pr's latest completed fleet/review concluded '$latest_conclusion' on its head $pr_head ($run_url); since #3861 the carrier always concludes success, so this is not a verdict to report. Request a review cycle so one carrier is refreshed, then re-queue."
-            refuse queue-pr-review-ambiguous
-          fi
-          # #3868: the bot's changes-requested review blocks NOTHING on GitHub
-          # (the bot is not a collaborator with write access), so refusing a
-          # queue entry on it was a second mechanism that gated nothing. The
-          # one gate is the code-owner approval predicate in the orchestrator;
-          # this arm only REPORTS the verdict the PR head already earned.
-          echo "fleet/review PASS — reported, not re-run."
-          echo "PR #$pr's own fleet/review concluded on its head $pr_head ($run_url)."
-          echo "Queue commit $MQ_HEAD_SHA is that reviewed head merged onto $MQ_BASE_SHA, which was itself reviewed on its own way into main."
-
-      # Everything from here to the end of the job is the PULL REQUEST /
-      # WORKFLOW_DISPATCH review path, and every step of it carries
-      # `if: github.event_name != 'merge_group'` — the queue arm above has
-      # already produced this job's verdict, and the reviewing pipeline must
-      # not spend a checkout, an install or a model call re-deriving it.
-      # These are STEP-level conditions, which skip a step without ever
-      # touching the JOB's conclusion; the job still runs and still reports
-      # (invariants 1 and 6).
-      #
       # On `pull_request` (the review-request event), the base/head SHAs and
       # the PR's own branch name all come straight from the event's own
       # payload — GitHub computed it for exactly this event, so there is no
       # race to defend against and no extra `gh api` round trip needed
       # (unlike the workflow_dispatch path below). This is also the event
       # whose check-run attaches to the right commit automatically — see the
-      # file header for why that property is the whole reason this file no
-      # longer triggers on `merge_group`/`workflow_dispatch` alone.
+      # file header for why that property is the reason this file triggers on
+      # `pull_request` rather than on `workflow_dispatch` alone.
       #
       # On `workflow_dispatch`, `pr_number` is the operator-supplied input —
       # validated as digits-only before it goes anywhere near a `gh api` path
@@ -1068,7 +807,6 @@ jobs:
       # are always the same commit by construction, not by timing luck.
       - name: Resolve the base/head SHAs and PR context for this event
         id: ctx
-        if: github.event_name != 'merge_group'
         # #3861: the review job always concludes success — a setup failure is
         # an infrastructure outcome the publish job comments and re-runs,
         # never a red check. Every fallible step below carries this for the
@@ -1161,7 +899,6 @@ jobs:
       # from this tree: its git history, its orchestrator code, its lockfile,
       # its node_modules. The commit under judgement never becomes code here.
       - name: Checkout the PR BASE (trusted)
-        if: github.event_name != 'merge_group'
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1191,7 +928,6 @@ jobs:
       # comment names is the tree the reviewer was handed.
       - name: Export the PR head as data
         id: head_export
-        if: github.event_name != 'merge_group'
         continue-on-error: true
         env:
           HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
@@ -1245,7 +981,6 @@ jobs:
       # `synchronize` arm's ubuntu-latest runner).
       - name: Use the runner's own Bun when it is the pinned version
         id: host_bun
-        if: github.event_name != 'merge_group'
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -1293,7 +1028,7 @@ jobs:
       # reports NO-VERDICT:setup-failed honestly — nothing about correctness
       # changes, only how long the box is held hostage.
       - name: Setup Bun
-        if: github.event_name != 'merge_group' && steps.host_bun.outputs.usable == 'false'
+        if: steps.host_bun.outputs.usable == 'false'
         continue-on-error: true
         timeout-minutes: 3
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -1311,7 +1046,6 @@ jobs:
       # a package a past job left in ~/.bun/install/cache is never installed
       # unverified into the tree that judges every PR.
       - name: Install dependencies (base lockfile, no install scripts)
-        if: github.event_name != 'merge_group'
         continue-on-error: true
         env:
           BUN_INSTALL_IGNORE_SCRIPTS: '1'
@@ -1360,7 +1094,6 @@ jobs:
       # `review-gate`, then re-request the review.
       - name: Check the base provides the review gate itself
         id: base_gate
-        if: github.event_name != 'merge_group'
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -1439,7 +1172,7 @@ jobs:
       # new permission for this step.
       - name: Decide whether to run the review engine
         id: gate
-        if: github.event_name != 'merge_group' && steps.base_gate.outcome == 'success'
+        if: steps.base_gate.outcome == 'success'
         continue-on-error: true
         env:
           FLEET_CI_BRANCH: ${{ steps.ctx.outputs.branch }}
@@ -1474,7 +1207,7 @@ jobs:
       # Only the green cache hit is gated: every other outcome either is red
       # already or formed its verdict in this run.
       - name: Refuse a cache hit from a base that keys the cache on the diff
-        if: github.event_name != 'merge_group' && steps.gate.outputs.outcome == 'cache-hit' && steps.gate.outcome == 'success'
+        if: steps.gate.outputs.outcome == 'cache-hit' && steps.gate.outcome == 'success'
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2568,21 +2301,10 @@ jobs:
       # did. `runReviewGate` (cli.ts) refuses on the same condition from its
       # own side; this is the half that cannot be bypassed by the CLI
       # failing to write its output at all.
-      # #1187 widened this from `if: always() && steps.gate.conclusion ==
-      # 'success'` to a bare `always()`, and moved the gate-conclusion test
-      # inside the script, so that the MERGE_GROUP arm is covered by the same
-      # assertion. Without that, a merge_group run whose queue step failed to
-      # be selected at all — a typo in its `if:`, a renamed event — would
-      # skip every step in this job and conclude SUCCESS: a green
-      # `fleet/review` on a queue commit with no verdict behind it, which is
-      # the exact fail-open shape invariant 6 exists to prevent.
       - name: Assert this run reached a real verdict
         if: always()
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          QUEUE_OUTCOME: ${{ steps.queue.outcome }}
-          QUEUE_REASON: ${{ steps.queue.outputs.reason }}
           GATE_CONCLUSION: ${{ steps.gate.conclusion }}
           OUTCOME: ${{ steps.gate.outputs.outcome }}
           REVIEW_OUTCOME: ${{ steps.review.outcome }}
@@ -2590,26 +2312,6 @@ jobs:
           REPORT_DIR: ${{ runner.temp }}/review-report
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "merge_group" ]; then
-            if [ "$QUEUE_OUTCOME" != "success" ]; then
-              # Fail closed on EVERY non-success; the queue step's recorded
-              # reason only picks which token this red carries (#2481). A
-              # READ that stayed unanswerable after the queue step's bounded
-              # retries is infrastructure — re-queueing is the fix — and must
-              # not read as `queue-verdict-missing`, which means GitHub
-              # answered and there is no passing review behind this entry.
-              case "${QUEUE_REASON:-}" in
-                queue-pr-lookup|queue-check-lookup)
-                  echo "::error::fleet/review FAILED: $QUEUE_REASON — on merge_group the queued-PR verdict step could not read GitHub even after its bounded retries; this is an API failure, not a review objection: re-queue the PR"
-                  exit 1
-                  ;;
-              esac
-              echo "::error::fleet/review FAILED: queue-verdict-missing — on merge_group the queued-PR verdict step reported '$QUEUE_OUTCOME' (reason: '${QUEUE_REASON:-none recorded}'); refusing to conclude green on a queue commit with no verdict behind it"
-              exit 1
-            fi
-            echo "merge_group arm: queued-PR verdict step=$QUEUE_OUTCOME"
-            exit 0
-          fi
           if [ "$GATE_CONCLUSION" != "success" ]; then
             echo "gate step conclusion='$GATE_CONCLUSION' — the job is already failing or never reached the gate; nothing further to assert"
             exit 0
@@ -2680,7 +2382,7 @@ jobs:
       # covers the other case — a FULL re-run, where this job runs again and
       # would otherwise collide with attempt-1's artifact under this name.
       - name: Upload the review report for publishing
-        if: always() && github.event_name != 'merge_group'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fleet-review-report-${{ github.run_id }}
@@ -2770,7 +2472,7 @@ jobs:
       # own verdict, and that run is the one carrying the name.
       - name: Name this run's outcome
         id: naming
-        if: always() && github.event_name != 'merge_group'
+        if: always()
         env:
           BASE_GATE_OUTCOME: ${{ steps.base_gate.outcome }}
           GATE_OUTCOME: ${{ steps.gate.outcome }}
@@ -3088,10 +2790,7 @@ jobs:
     # is not a required context: a skipped NON-required job satisfies
     # nothing. Never copy this into `fleet-review` — see invariant 1.
     # Runs on a FAIL too: that is the case whose reasoning the PR most needs.
-    # `github.event_name != 'merge_group'`: the queue arm posts nothing (it
-    # republishes a verdict already on the PR) and a `merge_group` event
-    # carries no PR number for this job to post against.
-    if: always() && github.event_name != 'merge_group' && (needs.fleet-review.result == 'success' || needs.fleet-review.result == 'failure')
+    if: always() && (needs.fleet-review.result == 'success' || needs.fleet-review.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -3228,7 +2927,7 @@ jobs:
               exit 1
             fi
             {
-              printf '%s\n%s\n\n' "$marker" "<!-- fleet-review:infra-run:${RUN_ID}:${class} -->"
+              printf '%s\n\n' "$marker"
               printf "### \`fleet/review\` — %s: **%s** on \`%s\` (tree \`%s\`)\n\n" "$reviewer" "$verdict" "${HEAD_SHA:0:12}" "${HEAD_TREE:0:12}"
               printf "Judged head \`%s\`, tree \`%s\`. This verdict covers a head exactly when that head's tree is \`%s\`. The \`fleet/review\` check on the PR's current head is the verdict of record: if the head has moved since, this comment is about an older commit.\n\n" "$HEAD_SHA" "$HEAD_TREE" "$HEAD_TREE"
               jq -r '.body' "$f"

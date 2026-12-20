@@ -381,10 +381,10 @@ describe('rail: every fleet/review outcome is named on its own check (#1230)', (
     expect(reviewOutcomeToken('PASS:reviewed — every reviewer read this diff and passed it')).toBe('PASS:reviewed')
   })
 
-  it('is the last step of the review job, runs whatever happened before it, and never on the merge queue', () => {
+  it('is the last step of the review job, and runs whatever happened before it', () => {
     const steps = job('fleet-review').steps
     expect(steps[steps.length - 1]?.name).toBe(NAMING_STEP)
-    expect(step('fleet-review', NAMING_STEP).if).toBe("always() && github.event_name != 'merge_group'")
+    expect(step('fleet-review', NAMING_STEP).if).toBe('always()')
   })
 
   it('reads the result from the same file the Review step writes it to', () => {
