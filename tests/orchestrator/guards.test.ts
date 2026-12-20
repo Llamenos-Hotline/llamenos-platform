@@ -4864,12 +4864,12 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   })
 
   /**
-   * Dependabot auto-approval. The approval itself merges nothing — all five
+   * Dependabot auto-approval. The approval itself merges nothing — the
    * required contexts and strict-up-to-date still gate the merge — so these
-   * rails guard the two things that WOULD matter: that the approver cannot be
-   * rewritten by the PR it is approving, and that it waits for `fleet/review`
-   * (which is what keeps a `.github/workflows/` bump, Tier 2 via
-   * HIGH_IMPACT_PATHS, from sailing through unreviewed).
+   * rails guard the things that WOULD matter: that the approver cannot be
+   * rewritten by the PR it is approving, and that it keys on the ONE shared
+   * review predicate (#3868 F4), never on a check name or conclusion (which
+   * since #3861 concludes success on every outcome).
    */
   const autoApproveYaml = (): string =>
     readFileSync(join(process.cwd(), '.github', 'workflows', 'dependabot-auto-approve.yml'), 'utf8')
@@ -4887,28 +4887,24 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     expect(autoApproveYaml(), 'missing the author guard').toContain('dependabot[bot]')
   })
 
-  it('the Dependabot approver judges the LATEST COMPLETED fleet/review, not an arbitrary one', () => {
-    // A head commit routinely carries several fleet/review runs (every
-    // re-request adds one). Taking [0] can read a stale PASS that a later
-    // FAIL supersedes — the same hazard fleet-review.yml's queue check
-    // already guards with sort_by(.completed_at)|last.
+  it('the Dependabot approver keys on the shared review predicate, never a check name or conclusion (#3868 F4)', () => {
+    // Since #3861 fleet/review concludes success on EVERY outcome, so
+    // approving on its colour approved rejected and unreviewed PRs alike.
+    // The gate is the ONE shared predicate (review-gate.ts), evaluated by
+    // scripts/fleet-approve.ts --check from the trusted base checkout.
     const yaml = autoApproveYaml()
-    expect(yaml, 'must sort by completed_at and take the last, not index [0]')
-      .toMatch(/sort_by\(\.completed_at\)/)
-    expect(yaml, 'must filter to completed runs before judging').toMatch(/status == "completed"/)
+    expect(yaml, 'must evaluate the shared predicate script').toContain('fleet-approve.ts --check')
     const runLines = yaml.split('\n').filter((l) => !l.trim().startsWith('#'))
-    expect(runLines.join('\n'), 'indexing [0] into the check-run list is the stale-verdict bug')
-      .not.toMatch(/select\(\.name == "fleet\/review"\)\]\[0\]/)
+    expect(runLines.join('\n'), 'must not approve on a fleet/review check conclusion')
+      .not.toMatch(/"\$review"\s*!=\s*"success"/)
+    expect(runLines.join('\n'), 'must not read the fleet/review check colour at all')
+      .not.toMatch(/select\(\.name == "fleet\/review"\)/)
   })
 
-  it('the Dependabot approver waits for a green fleet/review', () => {
+  it('the Dependabot approver checks out the trusted base branch, never the PR head', () => {
     const yaml = autoApproveYaml()
-    expect(yaml, 'must read the fleet/review check').toContain('fleet/review')
-    // The guard must compare against success specifically — "not failure"
-    // would treat an ABSENT review (the normal state of an unreviewed Tier 2
-    // bump) as permission to approve.
-    expect(yaml, 'must require fleet/review == success, not merely "not failed"')
-      .toMatch(/"\$review" != "success"/)
+    expect(yaml, 'must check out the default branch for the predicate code')
+      .toContain('ref: ${{ github.event.repository.default_branch }}')
   })
 
   it('the Dependabot approver only approves — enabling auto-merge lives in dependabot-automerge.yml', () => {
