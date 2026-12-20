@@ -130,7 +130,8 @@ export function siteLocaleOf(path: string, config: SweepConfig): string | null {
   return localized ? locale : null
 }
 
-const isDoc = (path: string, config: SweepConfig): boolean => /\.mdx?$/.test(path) || config.extraDocs.includes(path)
+const isMarkdown = (path: string): boolean => /\.md(?:x|\.source)?$/.test(path)
+const isDoc = (path: string, config: SweepConfig): boolean => isMarkdown(path) || config.extraDocs.includes(path)
 
 export interface Classification {
   areas: Record<string, string[]>
@@ -288,7 +289,7 @@ export function buildTreeIndex(root: string, files: readonly string[], config: S
   const scripts = new Map<string, string[]>()
   const routeSources = new Map<string, string>()
   for (const f of files) {
-    if (/\.mdx?$/.test(f) || BINARY_EXT.test(f)) continue
+    if (isMarkdown(f) || BINARY_EXT.test(f)) continue
     const abs = join(root, f)
     const text = readSmallText(abs)
     if (text === null) continue
@@ -441,7 +442,7 @@ export function checkLinks(doc: string, text: string, ctx: CheckContext): Broken
     return a
   }
   const hasAnchor = (file: string, anchor: string): boolean =>
-    !/\.mdx?$/.test(file) || anchors(file).has(anchor) || anchors(file).has(anchor.toLowerCase())
+    !isMarkdown(file) || anchors(file).has(anchor) || anchors(file).has(anchor.toLowerCase())
   for (const { target, line } of extractLinks(text)) {
     const repoUrl = ctx.config.repoUrlPattern.exec(target)
     let raw: string
@@ -540,7 +541,7 @@ export interface DriftCandidate {
 export function driftReport(changed: readonly string[], config: SweepConfig, subjects: (paths: readonly string[]) => string[]): DriftCandidate[] {
   const out: DriftCandidate[] = []
   for (const entry of config.drift) {
-    const code = changed.filter((f) => !/\.mdx?$/.test(f) && matches(f, entry.code))
+    const code = changed.filter((f) => !isMarkdown(f) && matches(f, entry.code))
     if (code.length === 0) continue
     if (changed.some((f) => matches(f, entry.docs))) continue
     out.push({ id: entry.id, docs: entry.docs, changedCode: code.slice(0, 25), changedCodeCount: code.length, commits: subjects(code.slice(0, 200)) })
@@ -665,7 +666,7 @@ export function buildInventory(opts: InventoryOptions): Inventory {
     const staleRefs: StaleRef[] = []
     const brokenLinks: BrokenLink[] = []
     for (const d of docs) {
-      if (!/\.mdx?$/.test(d)) continue
+      if (!isMarkdown(d)) continue
       const text = readDoc(d)
       staleRefs.push(...checkRefs(d, text, ctx))
       brokenLinks.push(...checkLinks(d, text, ctx))
