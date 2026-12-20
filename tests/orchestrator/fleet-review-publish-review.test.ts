@@ -20,14 +20,15 @@ import { parse as parseYaml } from 'yaml'
  */
 
 const FLEET_REVIEW_YML = join(process.cwd(), '.github', 'workflows', 'fleet-review.yml')
+const INFRA_RERUN_YML = join(process.cwd(), '.github', 'workflows', 'fleet-review-infra-rerun.yml')
 const REVIEW_STEP = 'Post the fleet review — REQUEST_CHANGES or COMMENT (#3861)'
 const INFRA_STEP = 'Infrastructure outcome — comment, and re-run once (#3861)'
 
 interface WorkflowStep { name?: string; run?: string }
 interface WorkflowDoc { jobs: Record<string, { steps: WorkflowStep[] }> }
 
-function stepScript(name: string, job = 'publish-reviews'): string {
-  const j = (parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc).jobs[job]
+function stepScript(name: string, job = 'publish-reviews', file = FLEET_REVIEW_YML): string {
+  const j = (parseYaml(readFileSync(file, 'utf8')) as WorkflowDoc).jobs[job]
   if (!j) throw new Error(`no "${job}" job — the parser must not pass vacuously`)
   const s = j.steps.find((x) => x.name === name)
   if (!s || typeof s.run !== 'string') throw new Error(`no "${name}" step with a run: block — vacuous`)
@@ -112,7 +113,7 @@ esac
 
 function runStep(name: string, opts: {
   token: string; payload?: Payload; bin: string
-  env?: Record<string, string>; job?: string
+  env?: Record<string, string>; job?: string; file?: string
 }): { status: number | null; out: string } {
   const temp = join(work, 'runner-temp')
   mkdirSync(join(temp, 'review-report'), { recursive: true })
@@ -120,7 +121,7 @@ function runStep(name: string, opts: {
     writeFileSync(join(temp, 'review-report', 'review-payload.json'), JSON.stringify(opts.payload))
   }
   const file = join(work, 'step.sh')
-  writeFileSync(file, stepScript(name, opts.job))
+  writeFileSync(file, stepScript(name, opts.job, opts.file))
   const r = spawnSync('bash', ['-e', file], {
     encoding: 'utf8',
     env: {
@@ -259,40 +260,65 @@ describe('rail: an infrastructure outcome comments once; the re-run lives in inf
   })
 })
 
-describe('rail: infra-rerun re-runs the completed run once, with actions:write (#3868 F5)', () => {
+describe('rail: the capped infrastructure re-run is a SEPARATE workflow_run workflow (#3868 round 3, F4)', () => {
+  // A run cannot be re-run while it is still executing, and `publish-reviews`
+  // holds only `actions: read`. A job inside the run (round 2's `infra-rerun`)
+  // was therefore refused twice over. GitHub's `workflow_run` `completed`
+  // event fires AFTER the run completed, runs with write tokens, and names
+  // `run_attempt` — so the cap is that attempt number.
   const RERUN_STEP = 'Re-run the completed run once for a recoverable infrastructure outcome'
-  const doc = () => parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc & {
-    jobs: Record<string, { permissions?: Record<string, string>; if?: string; steps: WorkflowStep[] }>
+  const RUN_MARKER = (cls: string): string => `<!-- fleet-review:infra-run:77:${cls} -->`
+  interface Wf { on: { workflow_run?: { workflows: string[]; types: string[] } }; permissions?: unknown; jobs: Record<string, { if?: string; permissions?: Record<string, string> }> }
+  const rerunWf = (): Wf => parseYaml(readFileSync(INFRA_RERUN_YML, 'utf8')) as Wf
+  const rerun = (comments: string[], cls = 'engine-unavailable') => {
+    const bin = installGh({ existingComments: comments })
+    return runStep(RERUN_STEP, { token: `NO-VERDICT:${cls}`, bin, job: 'rerun', file: INFRA_RERUN_YML })
   }
 
-  it('the infra-rerun job holds actions:write and caps on the first run attempt', () => {
-    const job = doc().jobs['infra-rerun']
-    expect(job, 'infra-rerun job must exist').toBeTruthy()
-    expect(job?.permissions?.['actions']).toBe('write')
-    expect(String(job?.if)).toContain('github.run_attempt == 1')
-    // publish-reviews must NOT hold actions:write (it cannot re-run).
-    expect(doc().jobs['publish-reviews']?.permissions?.['actions']).toBe('read')
+  it('fires on the COMPLETION of Fleet Review, once (attempt 1), with actions:write', () => {
+    const wf = rerunWf()
+    expect(wf.on.workflow_run?.workflows).toEqual(['Fleet Review'])
+    expect(wf.on.workflow_run?.types).toEqual(['completed'])
+    expect(wf.jobs['rerun']?.permissions?.['actions']).toBe('write')
+    expect(String(wf.jobs['rerun']?.if)).toContain('github.event.workflow_run.run_attempt == 1')
+    expect(String(wf.jobs['rerun']?.if)).toContain('head_repository.full_name == github.repository')
   })
 
-  it('a recoverable infrastructure outcome re-runs the completed run once', () => {
+  it('fleet-review.yml carries no in-run rerun job, and the publish job (actions: read) never calls `gh run rerun`', () => {
+    const doc = parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as Wf & { jobs: Record<string, { steps?: WorkflowStep[] }> }
+    expect(Object.keys(doc.jobs)).not.toContain('infra-rerun')
+    expect(doc.jobs['publish-reviews']?.permissions?.['actions']).toBe('read')
+    const publishRuns = (doc.jobs['publish-reviews']?.steps ?? []).map((st) => st.run ?? '').join('\n')
+    expect(publishRuns).not.toMatch(/gh run rerun/)
+  })
+
+  it('the publish notice carries the run-scoped marker the re-run workflow reads', () => {
     const bin = installGh()
-    const r = runStep(RERUN_STEP, { token: 'NO-VERDICT:engine-unavailable', bin, job: 'infra-rerun' })
+    const r = runStep(INFRA_STEP, { token: 'NO-VERDICT:engine-unavailable', bin })
     expect(r.status, r.out).toBe(0)
-    expect(calls().some((x) => x.startsWith('run rerun 77'))).toBe(true)
+    const comment = readFileSync(join(work, 'posted-comment.md'), 'utf8')
+    expect(comment).toContain(RUN_MARKER('engine-unavailable'))
+  })
+
+  it('a notice this run posted for a recoverable class re-runs the completed run', () => {
+    const r = rerun([`notice\n${RUN_MARKER('engine-unavailable')}`])
+    expect(r.status, r.out).toBe(0)
+    expect(calls().some((c) => c.startsWith('run rerun 77'))).toBe(true)
   })
 
   it.each(['not-requested', 'unreviewed', 'tree-changed', 'budget-exhausted', 'base-stale', 'engine-auth'])(
-    'NO-VERDICT:%s is not re-run — the remedy is named in the comment', (cls) => {
-      const bin = installGh()
-      const r = runStep(RERUN_STEP, { token: `NO-VERDICT:${cls}`, bin, job: 'infra-rerun' })
+    'class %s is not re-run — the comment names the remedy', (cls) => {
+      const r = rerun([`notice\n${RUN_MARKER(cls)}`], cls)
       expect(r.status, r.out).toBe(0)
-      expect(calls().some((x) => x.startsWith('run rerun'))).toBe(false)
+      expect(calls().some((c) => c.startsWith('run rerun'))).toBe(false)
     })
 
-  it('a PASS or REJECTED token is not an infrastructure outcome — no re-run', () => {
-    const bin = installGh()
-    const r = runStep(RERUN_STEP, { token: 'PASS:reviewed', bin, job: 'infra-rerun' })
-    expect(r.status, r.out).toBe(0)
-    expect(calls()).toEqual([])
+  it('no notice from THIS run (a PASS, a REJECTION, or a notice an earlier run already posted) means no re-run', () => {
+    expect(rerun([]).status).toBe(0)
+    expect(calls().some((c) => c.startsWith('run rerun'))).toBe(false)
+    // A marker for ANOTHER run: an earlier run's notice never re-runs this one.
+    rmSync(work, { recursive: true, force: true }); mkdirSync(work, { recursive: true })
+    expect(rerun(['<!-- fleet-review:infra-run:76:engine-unavailable -->']).status).toBe(0)
+    expect(calls().some((c) => c.startsWith('run rerun'))).toBe(false)
   })
 })

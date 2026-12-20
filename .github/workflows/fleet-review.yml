@@ -3228,7 +3228,7 @@ jobs:
               exit 1
             fi
             {
-              printf '%s\n\n' "$marker"
+              printf '%s\n%s\n\n' "$marker" "<!-- fleet-review:infra-run:${RUN_ID}:${class} -->"
               printf "### \`fleet/review\` — %s: **%s** on \`%s\` (tree \`%s\`)\n\n" "$reviewer" "$verdict" "${HEAD_SHA:0:12}" "${HEAD_TREE:0:12}"
               printf "Judged head \`%s\`, tree \`%s\`. This verdict covers a head exactly when that head's tree is \`%s\`. The \`fleet/review\` check on the PR's current head is the verdict of record: if the head has moved since, this comment is about an older commit.\n\n" "$HEAD_SHA" "$HEAD_TREE" "$HEAD_TREE"
               jq -r '.body' "$f"
@@ -3417,86 +3417,18 @@ jobs:
               remedy="nothing judged this diff (\`$class\`). Read the check log for the cause; do not change the code on review grounds." ;;
           esac
           {
-            printf '%s\n\n' "$marker"
+            printf '%s\n%s\n\n' "$marker" "<!-- fleet-review:infra-run:${RUN_ID}:${class} -->"
             printf '### `fleet/review` — **NO VERDICT** (`%s`)\n\n' "$class"
             printf 'This is the fleet'\''s own review infrastructure, **not a reviewer rejecting this diff** — no reviewer read this code, and the check concludes success (#3861). %s\n\n' "$remedy"
-            printf 'Judged head: `%s`. This notice is posted once per cause per head; where a re-run can help, the `fleet-review/infra-rerun` job re-runs this completed run once (#3868 F5).\n' "${HEAD_SHA:-unknown}"
+            printf 'Judged head: `%s`. This notice is posted once per cause per head; where a re-run can help, the `Fleet Review infra re-run` workflow re-runs this completed run once (#3868 F4).\n' "${HEAD_SHA:-unknown}"
           } > "$RUNNER_TEMP/infra-comment.md"
           gh pr comment "$PR" -R "$REPO" --body-file "$RUNNER_TEMP/infra-comment.md"
           echo "posted: infrastructure notice ($class)"
-          # #3868 F5: the re-run lives in the `infra-rerun` job BELOW, not here.
-          # This job holds `actions: read` (a re-run needs `actions: write`) and
-          # the run is still executing while this step runs, so `gh run rerun`
-          # on it could only warn. The separate job runs AFTER this one
-          # completes, holds `actions: write`, and re-runs the now-completed
-          # run once (capped by `github.run_attempt`).
-
-  # #3868 F5: the capped infrastructure re-run, in a job that CAN run it.
-  # `publish-reviews` holds `actions: read` and executes while the run is still
-  # in progress, so a `gh run rerun` there is refused twice over. This job runs
-  # AFTER publish-reviews completes (the run is then completed), holds
-  # `actions: write`, and re-runs the run once. The cap is `github.run_attempt`:
-  # the re-run is attempt 2, whose own infra-rerun job sees attempt != 1 and
-  # stops — so one automatic re-run is the most any head+class gets, and the
-  # publish job's dedup marker keeps the notice to one comment. Only the classes
-  # a re-run can help are re-run; the rest name their remedy in the comment.
-  # Runs no repository code; tests/orchestrator/fleet-review-publish-review.test.ts
-  # drives this exact script against a fake `gh`.
-  infra-rerun:
-    name: fleet-review/infra-rerun
-    needs: [fleet-review, publish-reviews]
-    # A job-level `if:` is safe here: this name is not a required context, so
-    # skipping it satisfies nothing. `always()` so it runs even when the review
-    # concluded an infrastructure outcome; the attempt cap and the class filter
-    # below decide whether a re-run actually fires.
-    if: always() && github.event_name != 'merge_group' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write   # re-run the completed workflow run
-      pull-requests: read
-    steps:
-      - name: Refuse to run on a fork PR
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          THIS_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" == "pull_request" && "$HEAD_REPO" != "$THIS_REPO" ]]; then
-            echo "::error::fleet-review/infra-rerun FAILED: fork-pr-guard — head repo '$HEAD_REPO' != '$THIS_REPO'"
-            exit 1
-          fi
-
-      - name: Re-run the completed run once for a recoverable infrastructure outcome
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.inputs.pr_number }}
-          OUTCOME_TOKEN: ${{ needs.fleet-review.outputs.outcome_token }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$PR" =~ ^[0-9]+$ ]]; then exit 0; fi
-          case "$OUTCOME_TOKEN" in
-            NO-VERDICT:*) ;;
-            *) exit 0 ;;
-          esac
-          class="${OUTCOME_TOKEN#NO-VERDICT:}"
-          case "$class" in
-            not-requested|unreviewed|tree-changed|review-set-unresolved|scope|budget-exhausted|review-quota-exhausted|base-stale|base-predates-gate|review-disabled|engine-auth|engine-misconfigured|unclassified)
-              echo "no automatic re-run for $class — the remedy is named in the comment"
-              exit 0
-              ;;
-          esac
-          # The run is completed by now (this job needs publish-reviews, which
-          # needs fleet-review). Re-run it once; the attempt cap above stops
-          # the re-run's own infra-rerun job from firing again.
-          if gh run rerun "$RUN_ID" -R "$REPO"; then
-            echo "re-ran run $RUN_ID once for $class"
-          else
-            echo "::warning::could not re-run run $RUN_ID for $class"
-          fi
+          # #3868 F4: the re-run lives in fleet-review-infra-rerun.yml, not
+          # here. This job holds `actions: read` (a re-run needs `actions:
+          # write`) and the run is still executing while this step runs, so
+          # `gh run rerun` on it could only warn. That workflow fires on the
+          # run's COMPLETION, reads the run marker above, and re-runs it once.
 
   # #2813: what makes a review request reach the required context without
   # creating a second one. A `review_requested` run is named

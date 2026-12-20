@@ -1,0 +1,83 @@
+# Fleet Review: the capped infrastructure re-run (#3868 round 3, F4).
+#
+# WHY A SEPARATE WORKFLOW. A run cannot be re-run while it is still executing,
+# and `fleet-review/publish` holds only `actions: read`. A job INSIDE the run
+# (the round-2 `infra-rerun`) was therefore refused twice over: the run it
+# targets is the run it is part of, and it is never complete while the job
+# runs. GitHub's `workflow_run` `completed` event fires AFTER the triggering
+# run has completed, and runs in the default-branch context with a write
+# token (https://docs.github.com/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run),
+# so a re-run requested from here is a re-run of a finished run.
+#
+# THE CAP. `workflow_run.run_attempt` — the re-run is attempt 2, and this
+# workflow runs only for attempt 1, so one automatic re-run is the most any
+# head gets. A second cap sits in the publish job: it posts the notice (and so
+# the run marker this workflow keys on) once per class per head.
+#
+# WHAT IT KEYS ON. The publish job's notice comment carries a run-scoped
+# marker, `<!-- fleet-review:infra-run:<run id>:<class> -->`. No marker from
+# THIS run means this run reached a verdict (or an earlier run already posted
+# the notice for this head) and nothing is re-run. Only classes a re-run can
+# help are re-run; every other class names its remedy in the comment.
+#
+# WHAT IT NEVER DOES. No checkout, no repository code, no secrets, no PR
+# input in a script (everything reaches the shell through `env:`). A fork's
+# run is refused by the job condition, and a re-run uses the privileges of the
+# actor that triggered the original run, not this workflow's.
+name: Fleet Review infra re-run
+
+on:
+  workflow_run:
+    workflows: ["Fleet Review"]
+    types: [completed]
+
+permissions: {}  # deny-all; the job below sets its own
+
+concurrency:
+  group: fleet-review-infra-rerun-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: fleet-review/infra-rerun
+    # A job-level `if:` is safe here: this name is not a required context, so
+    # skipping it satisfies nothing.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write        # re-run the completed run
+      pull-requests: read   # read the notice the publish job posted
+    steps:
+      - name: Re-run the completed run once for a recoverable infrastructure outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PR" =~ ^[0-9]+$ || ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "no PR behind run ${RUN_ID:-?} — nothing to re-run"
+            exit 0
+          fi
+          gh api --paginate "repos/$REPO/issues/$PR/comments" --jq '.[].body' > "$RUNNER_TEMP/notices.txt"
+          class="$(grep -oE "<!-- fleet-review:infra-run:${RUN_ID}:[a-z-]+ -->" "$RUNNER_TEMP/notices.txt" | head -n 1 | sed -E 's/.*:([a-z-]+) -->/\1/' || true)"
+          if [ -z "$class" ]; then
+            echo "run $RUN_ID posted no infrastructure notice — nothing to re-run"
+            exit 0
+          fi
+          case "$class" in
+            not-requested|unreviewed|tree-changed|review-set-unresolved|scope|budget-exhausted|review-quota-exhausted|base-stale|base-predates-gate|review-disabled|engine-auth|engine-misconfigured|unclassified)
+              echo "no automatic re-run for $class — the remedy is named in the comment"
+              exit 0
+              ;;
+          esac
+          if gh run rerun "$RUN_ID" -R "$REPO"; then
+            echo "re-ran run $RUN_ID once for $class"
+          else
+            echo "::warning::could not re-run run $RUN_ID for $class"
+          fi
