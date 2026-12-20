@@ -640,6 +640,9 @@ jobs:
       # The outcome token the naming step derived (#3861) — the publish
       # job's interface: review, comment, re-run, or nothing.
       outcome_token: ${{ steps.naming.outputs.token }}
+      # The head a CARRIED FAIL was earned on (#3868 round 7): the publish
+      # job names it, and the findings comment that judged it, in the body.
+      earned_sha: ${{ steps.naming.outputs.earned_sha }}
       # The commit this run judged, so every comment the publishing job
       # posts can NAME it (#1230): a verdict comment outlives its head, and
       # one that says which head it judged is visibly stale once the PR
@@ -2718,7 +2721,12 @@ jobs:
           if [ "$token" = "NO-VERDICT:unclassified" ]; then
             echo "::warning title=fleet/review outcome::unclassified outcome [${OUTCOME:-none}] result [${result:-none}] — name it in this step and in REVIEW_OUTCOME_TOKENS (orchestrator/src/ci.ts); the publish job will comment and re-run once"
           fi
-          if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'token=%s\n' "$token" >> "$GITHUB_OUTPUT"; fi
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            printf 'token=%s\n' "$token" >> "$GITHUB_OUTPUT"
+            # The head a carried FAIL was earned on, for the publish job's
+            # review body (#3868 round 7). Empty for every other outcome.
+            printf 'earned_sha=%s\n' "${EARNED_SHA:-}" >> "$GITHUB_OUTPUT"
+          fi
 
   # ---------------------------------------------------------------------------
   # Publishing the reviews, then clearing the worklist (#1158).
@@ -2996,6 +3004,7 @@ jobs:
           PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.inputs.pr_number }}
           OUTCOME_TOKEN: ${{ needs.fleet-review.outputs.outcome_token }}
           HEAD_SHA: ${{ needs.fleet-review.outputs.head_sha }}
+          EARNED_SHA: ${{ needs.fleet-review.outputs.earned_sha }}
         run: |
           set -euo pipefail
           if [[ ! "$PR" =~ ^[0-9]+$ ]]; then exit 0; fi
@@ -3014,10 +3023,45 @@ jobs:
           else
             # #3868 F3: a substantive FAIL with no payload still lands a
             # body-only REQUEST_CHANGES — the rejection must reach the PR,
-            # never silently drop. The reviewers' full findings are already
-            # posted as comments above. A PASS with no payload has nothing to
-            # post (the PASS is recorded as the verdict artifact).
+            # never silently drop. The body says only what is true of THIS
+            # run (#3868 round 7): findings are "posted as comments" only
+            # when this run's reviewers posted them. A carried FAIL ran no
+            # reviewer at all, so it names the head the FAIL was earned on
+            # and links the earlier findings comment — or says it cannot
+            # find one, never inventing a link. A PASS with no payload has
+            # nothing to post (the PASS is recorded as the verdict artifact).
             case "$OUTCOME_TOKEN" in
+              REJECTED:carried)
+                event="REQUEST_CHANGES"
+                earned_note="a head earlier than this one"
+                if [[ "$EARNED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                  earned_note="\`${EARNED_SHA}\`"
+                  # The findings comment carries `<!-- fleet/review:<aspect>:...`
+                  # and names the head it judged. Only a comment authored by
+                  # the fleet's own identities counts, so a stranger's pasted
+                  # marker is never linked as the reviewers' findings.
+                  link="$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq ".[]
+                    | select(.user.login == \"llamenos-auto\" or .user.login == \"github-actions[bot]\")
+                    | select(.body | contains(\"<!-- fleet/review:\") and contains(\"Judged head \`$EARNED_SHA\`\") and contains(\"**FAIL**\"))
+                    | .html_url" 2>/dev/null | tail -n 1 || true)"
+                else
+                  link=""
+                fi
+                if [ -n "$link" ]; then
+                  findings="The findings are in the earlier comment: $link"
+                else
+                  findings="The earlier findings comment could not be found on this PR, so no link is given."
+                fi
+                body="**Changes requested** — no reviewer read this head. A push does not start a review; this restates the FAIL this PR last earned, on ${earned_note}. ${findings}"
+                comments='[]'
+                echo "::warning::outcome $OUTCOME_TOKEN has no review payload — posting a body-only REQUEST_CHANGES (#3868 F3)"
+                ;;
+              REJECTED:cached)
+                event="REQUEST_CHANGES"
+                body="**Changes requested** — this exact tree and description were already rejected by an earlier review (${OUTCOME_TOKEN}); this run posted no new findings. See the earlier fleet/review comments on this PR."
+                comments='[]'
+                echo "::warning::outcome $OUTCOME_TOKEN has no review payload — posting a body-only REQUEST_CHANGES (#3868 F3)"
+                ;;
               REJECTED:*)
                 event="REQUEST_CHANGES"
                 body="**Changes requested** — the fleet review rejected this diff (${OUTCOME_TOKEN}). The reviewers' full findings are posted as comments on this PR."

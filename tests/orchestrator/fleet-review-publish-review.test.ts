@@ -56,11 +56,12 @@ function payload(over: Partial<Payload> = {}): Payload {
  *  `ownReviews` are the review objects the dismissal read returns;
  *  `existingComments` the issue-comment bodies the infra dedup reads;
  *  `failReviewPost` makes the FIRST review POST fail (the 422 shape). */
-function installGh(opts: { ownReviews?: unknown[]; existingComments?: string[]; failReviewPost?: boolean } = {}): string {
+function installGh(opts: { ownReviews?: unknown[]; existingComments?: string[]; failReviewPost?: boolean; commentObjects?: unknown[] } = {}): string {
   const bin = join(work, 'bin')
   mkdirSync(bin, { recursive: true })
   writeFileSync(join(work, 'own-reviews.json'), JSON.stringify(opts.ownReviews ?? []))
   writeFileSync(join(work, 'existing-comments.json'), JSON.stringify(opts.existingComments ?? []))
+  writeFileSync(join(work, 'comment-objects.json'), JSON.stringify(opts.commentObjects ?? []))
   const stub = `#!/usr/bin/env bash
 set -u
 printf '%s\\n' "$*" >> "${join(work, 'gh-calls')}"
@@ -96,6 +97,8 @@ case "$path" in
     fi
     if [ -n "$jqf" ]; then jq -c "$jqf" "${join(work, 'own-reviews.json')}"; else cat "${join(work, 'own-reviews.json')}"; fi
     ;;
+  repos/*/issues/*/comments\?*)
+    jq -r "$jqf" "${join(work, 'comment-objects.json')}" ;;
   repos/*/issues/*/comments)
     jq -r '.[]' "${join(work, 'existing-comments.json')}" ;;
   pr)
@@ -200,6 +203,53 @@ describe('rail: the publish job posts the review that is the gate (#3861)', () =
     expect(posted.comments).toEqual([])
     expect(posted.body).toContain('Changes requested')
     expect(r.out).toContain('body-only REQUEST_CHANGES')
+  })
+
+  describe('a carried verdict restates a FAIL no reviewer read this head for (#3868 round 7)', () => {
+    const EARNED = '0123456789abcdef0123456789abcdef01234567'
+    const findingsComment = (over: { login?: string; head?: string; verdict?: string; url?: string } = {}) => ({
+      user: { login: over.login ?? 'llamenos-auto' },
+      html_url: over.url ?? 'https://github.com/o/r/pull/12#issuecomment-111',
+      body: `<!-- fleet/review:general:abc123:tree-def -->\n\n### fleet/review\n\nJudged head \`${over.head ?? EARNED}\`, tree \`t\`.\n\n**${over.verdict ?? 'FAIL'}**`,
+    })
+    const carried = (commentObjects: unknown[], earned = EARNED) => {
+      const bin = installGh({ commentObjects })
+      const r = runStep(REVIEW_STEP, { token: 'REJECTED:carried', bin, env: { EARNED_SHA: earned } })
+      expect(r.status, r.out).toBe(0)
+      return JSON.parse(readFileSync(join(work, 'posted-review.json'), 'utf8')) as Payload
+    }
+
+    it('says no reviewer read this head, names the earned head, links the earlier findings, and never claims they are posted', () => {
+      const posted = carried([
+        findingsComment({ head: 'f'.repeat(40), url: 'https://github.com/o/r/pull/12#issuecomment-1' }),
+        findingsComment(),
+      ])
+      expect(posted.event).toBe('REQUEST_CHANGES')
+      expect(posted.body).toContain('no reviewer read this head')
+      expect(posted.body).toContain(EARNED)
+      expect(posted.body).toContain('https://github.com/o/r/pull/12#issuecomment-111')
+      expect(posted.body).not.toContain('posted as comments')
+    })
+
+    it('says so, with no invented link, when the earlier findings comment cannot be found', () => {
+      const posted = carried([
+        findingsComment({ login: 'someone-else' }),
+        findingsComment({ verdict: 'PASS' }),
+      ])
+      expect(posted.body).toContain('no reviewer read this head')
+      expect(posted.body).toContain(EARNED)
+      expect(posted.body).toContain('could not be found')
+      expect(posted.body).not.toContain('http')
+      expect(posted.body).not.toContain('posted as comments')
+    })
+
+    it('a run that did post findings keeps the sentence — REJECTED:reviewed with no payload', () => {
+      const bin = installGh()
+      const r = runStep(REVIEW_STEP, { token: 'REJECTED:reviewed', bin })
+      expect(r.status, r.out).toBe(0)
+      const posted = JSON.parse(readFileSync(join(work, 'posted-review.json'), 'utf8')) as Payload
+      expect(posted.body).toContain('posted as comments')
+    })
   })
 
   it('a PASS with no payload posts nothing — the PASS is the recorded verdict', () => {
