@@ -34,7 +34,6 @@ interface FakeJob {
   conclusion: string | null
   runner_name?: string | null
   completed_at?: string | null
-  labels?: string[]
   steps?: FakeStep[]
   /** Job names this job waits for; it is not listed until they all complete. */
   needs?: string[]
@@ -47,53 +46,47 @@ interface FakeJob {
 }
 
 const T = (min: number): string => `2026-12-17T10:${String(min).padStart(2, '0')}:00Z`
-const MAC = ['self-hosted', 'macOS', 'ARM64', 'ios-e2e']
-const LINUX = ['ubuntu-latest']
 
 let nextId = 1
 /** A job that ran on a runner and failed in a test step. */
-const realFailure = (name: string, min = 10, labels = LINUX): FakeJob => ({
+const realFailure = (name: string, min = 10): FakeJob => ({
   id: nextId++,
   name,
   status: 'completed',
   conclusion: 'failure',
   runner_name: 'runner-a',
   completed_at: T(min),
-  labels,
   steps: [
     { name: 'Set up job', conclusion: 'success' },
     { name: 'Run tests', conclusion: 'failure' },
     { name: 'Complete job', conclusion: 'success' },
   ],
 })
-const passed = (name: string, min = 5, labels = LINUX): FakeJob => ({
+const passed = (name: string, min = 5): FakeJob => ({
   id: nextId++,
   name,
   status: 'completed',
   conclusion: 'success',
   runner_name: 'runner-a',
   completed_at: T(min),
-  labels,
   steps: [{ name: 'Run tests', conclusion: 'success' }],
 })
-const running = (name: string, labels = LINUX): FakeJob => ({
+const running = (name: string): FakeJob => ({
   id: nextId++,
   name,
   status: 'in_progress',
   conclusion: null,
   runner_name: 'runner-a',
   completed_at: null,
-  labels,
   steps: [{ name: 'Run tests', conclusion: null }],
 })
-const queued = (name: string, labels = LINUX): FakeJob => ({
+const queued = (name: string): FakeJob => ({
   id: nextId++,
   name,
   status: 'queued',
   conclusion: null,
   runner_name: null,
   completed_at: null,
-  labels,
   steps: [],
 })
 
@@ -294,8 +287,8 @@ describe('merge_group: the first real failure cancels the RUN (F1)', () => {
   test('cancels the run, not individual jobs; the always() verdict jobs still report', async () => {
     const r = await watch([
       realFailure('repo-tests', 6),
-      running('ios-e2e / ui (0)', MAC),
-      queued('ios-e2e / ui (1)', MAC),
+      running('ios-e2e / ui (0)'),
+      queued('ios-e2e / ui (1)'),
       running('e2e (1)'),
       running('backend-bdd'),
       passed('lint'),
@@ -320,8 +313,8 @@ describe('merge_group: the first real failure cancels the RUN (F1)', () => {
 
   test('an expensive suite’s own failure also decides the run', async () => {
     const r = await watch([
-      realFailure('ios-e2e / ui (0)', 12, MAC),
-      running('ios-build-test', MAC),
+      realFailure('ios-e2e / ui (0)', 12),
+      running('ios-build-test'),
       running('e2e (1)'),
       watcher(),
       ...verdictJobs(),
@@ -446,7 +439,7 @@ describe('pull_request: the watcher never runs or cancels (#3869 ruling — merg
   test('a real failure with e2e jobs still running makes no API call and cancels nothing', async () => {
     const r = await watch([
       realFailure('backend-unit', 4),
-      running('ios-e2e / ui (0)', MAC),
+      running('ios-e2e / ui (0)'),
       queued('android-e2e (0)'),
       running('e2e (1)'),
       running('E2E (Linux)'),
@@ -473,7 +466,7 @@ describe('an infrastructure or no-verdict outcome never cancels anything', () =>
     [
       'a disk-guard refusal',
       {
-        ...realFailure('ios-build-test', 1, MAC),
+        ...realFailure('ios-build-test', 1),
         steps: [
           { name: 'Set up job', conclusion: 'success' },
           { name: "Guard the runner's disk headroom (wait out a co-tenant)", conclusion: 'failure' },

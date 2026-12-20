@@ -189,7 +189,10 @@ describe('iOS fail-fast shape (#3869)', () => {
     const report = ui?.steps?.find((s) => String(s.run ?? '').includes('ui-tests.py report')) as { if?: string } | undefined
     expect(report).toBeDefined()
     expect(String(report?.if)).toContain('always()')
-    expect(String(report?.if)).toContain('!cancelled()')
+    // Plain always(): a job-level timeout cancels the shard, and a cancelled
+    // job still runs its always() steps — !cancelled() would skip the report
+    // on exactly the timed-out shard that most needs it (#3874 F1).
+    expect(String(report?.if)).not.toContain('!cancelled()')
   })
 })
 

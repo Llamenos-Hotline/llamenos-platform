@@ -206,6 +206,8 @@ def cancel_run() -> str:
 
 
 def write_output(key: str, value: str) -> None:
+    """`cause` and `cancelled` are the watcher's structured record, asserted by
+    fail-fast.test.ts; no job consumes them (ci-status derives its own cause)."""
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
         with open(path, "a", encoding="utf-8") as f:

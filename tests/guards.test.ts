@@ -754,13 +754,16 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
     expect(problems).toEqual([])
   })
 
-  test('a stopped shard does not report: the ui report step skips on cancellation but not on timeout', () => {
+  test('a timed-out shard still reports: the ui report step is plain always(), not !cancelled()', () => {
     const ui = workflows.get('ios-e2e.yml')!.jobs!.ui
     const reports = (ui.steps ?? []).filter((s) => (s.run ?? '').includes('ui-tests.py report'))
     expect(reports).toHaveLength(1) // an empty scan would pass vacuously
     const cond = String(reports[0].if ?? '')
     expect(cond).toContain('always()')
-    expect(cond).toContain('!cancelled()')
+    // A job-level timeout cancels the shard; !cancelled() would skip the
+    // report on exactly that shard. A cancelled job concludes cancelled
+    // regardless of its steps, so reporting adds no second red check.
+    expect(cond).not.toContain('!cancelled()')
   })
 
   test('ci-status passes only success|skipped — a cancelled required job can never read as green', () => {

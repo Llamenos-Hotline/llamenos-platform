@@ -1612,11 +1612,12 @@ jobs:
 
       # always(): a shard that hits its timeout must still report what ran.
       - name: Report (shard ${{ matrix.shard }})
-        # Not when this shard was cancelled (fail-fast, #3869): it has no (or a
-        # partial) test log, and a second red step would bury the cause the
-        # cancellation already names. A timed-out shard is not cancelled, so it
-        # still reports.
-        if: always() && !cancelled()
+        # Plain always(): a job-level timeout CANCELS the shard, and a cancelled
+        # job still runs its always() steps (a lost runner does not). The report
+        # parses whatever log exists — a missing one says "the test step never
+        # ran" — and the job concludes cancelled regardless of this step, so a
+        # fail-fast-cancelled shard gains no second red check (#3869, #3874 F1).
+        if: always()
         run: |
           # --host lets the report say when ci-timings.json no longer prices a
           # class the way this host ran it — the packer balances the shards by

@@ -54,13 +54,14 @@ on:
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-push-{0}', github.sha) }}
-  # Never cancelled: a merge_group check that gets cancelled mid-run leaves
-  # its required check permanently missing (GitHub does not distinguish
-  # "cancelled" from "still running" for queue purposes the same way it
-  # would surface a failure), which stalls the queue rather than failing it
-  # loudly. `github.sha` on a merge_group event is the queue's own commit
-  # SHA (unique per attempt), so a re-queue after a rebase gets its own
-  # concurrency group rather than cancelling the attempt still in flight.
+  # Never cancelled: a merge_group run cancelled while still PENDING — before
+  # any job exists — leaves its required check permanently missing (no job
+  # ever runs to report it), which stalls the queue rather than failing it
+  # loudly. Once jobs exist a cancel is safe: the `if: always()` verdict jobs
+  # survive it and report the failure. `github.sha` on a merge_group event is
+  # the queue's own commit SHA (unique per attempt), so a re-queue after a
+  # rebase gets its own concurrency group rather than cancelling the attempt
+  # still in flight.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}  # deny-all; per-job permissions below
