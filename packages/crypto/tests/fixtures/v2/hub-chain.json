@@ -827,6 +827,115 @@
       "expect": "chain_stale_head",
       "name": "stale-user-head",
       "prefix": 8
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "kind": "catalog",
+            "type": "policy",
+            "version": 2
+          },
+          "entryHash": "b815d7b1fb9b672e59a4d07d73345ce720d9cb26452240719b6102e6025bd4e5",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "seq": 6,
+          "sig": "b833e9ab08e00919176a280f21b990db92be307b9a67aa2c59fe66b0e4710ddc311b700560843a7a97a0788dbaa90df86a06943d4a32cba9faeee6b9564b8103",
+          "signerDevice": "a5c02c09a41268d09478ddd86fa22a9bc346e2df17e05013ea388e375c5f2868",
+          "signerUser": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
+          "signerUserHead": {
+            "hash": "4437bcef6da5d0364b9e89d0fb2a9f01e2b2f7598f24244d0fb5cd5b1f40ce7b",
+            "seq": 3
+          }
+        }
+      ],
+      "expect": "chain_unauthorised_signer",
+      "name": "catalog-upgrade-by-non-admin",
+      "prefix": 5
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "kind": "catalog",
+            "type": "policy",
+            "version": 2
+          },
+          "entryHash": "92b02def1e6884ac96c60f422edab0a7acdeef9b939576eb63c52ed44b3dbbfc",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "seq": 6,
+          "sig": "08267b92681496b48ff8b487fee777827d56c88e2e0708d9cf329cd4f32100d3262675d01276da53bdc6bcb61d4f08b3d54a2804dee5fba82da4f49b6369cc0b",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_catalog_unknown",
+      "name": "catalog-upgrade-to-an-unknown-version",
+      "prefix": 5
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "kind": "catalog",
+            "type": "policy",
+            "version": 1
+          },
+          "entryHash": "4bc2fcc53b206db0b9bf54b1827c2c0e19fbd84ec08d4d39bc4826b0456fa9b8",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "seq": 6,
+          "sig": "38cabe55a2fee75eb74bce965b0d7426fef7041f05f0cb3cd859534d5cef31df757453a9ecd54b1939b869642ab7c32d4609dcdfb1dcaa901c213f5d01ef8b06",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_catalog_not_advancing",
+      "name": "catalog-upgrade-not-advancing",
+      "prefix": 5
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "catalog": 2,
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "93f4add27b65ef8752c8277c51f3795f4758b1186a4a53e5ce2e60744f0c47e1c6bd0f15e102e752d2a639cc7c6688e992876789c306f0280cd93bfc2fbe3601",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_catalog_unknown",
+      "name": "genesis-catalog-unknown",
+      "prefix": 0
     }
   ],
   "positives": [
@@ -2490,6 +2599,120 @@
       },
       "name": "anchored-at-own-head",
       "prefix": 13
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "catalog": 1,
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "b968c4182aa82274537cae105a50e6a857c1139125ce17d2984a1c083eaead59",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "3734301b1cf29cc9f4e9c935b7b4ed9a58d94b3880b4406488a0108f58c3286f5da7a52b5de94102d9fd19e8f1fd1c19a2971cceb92227991ff1ce9e78effa04",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage-overrides"
+            ],
+            "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e",
+            "type": "policy"
+          },
+          "entryHash": "d74abc8f6b3d1038dfa21fd90de6be047b26da4564bcd823f4044467d2234841",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "b968c4182aa82274537cae105a50e6a857c1139125ce17d2984a1c083eaead59",
+          "seq": 2,
+          "sig": "bdab0d0063d1bd9ad2e9099affe16bce30938f2ff773910fa8ca056eca7867dffff8e2fbc8af2a8d8dbdd1edc06714f7b7dbd89f6450a7f48ccd10292d70ea00",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": {
+        "alerts": [],
+        "head": {
+          "hash": "d74abc8f6b3d1038dfa21fd90de6be047b26da4564bcd823f4044467d2234841",
+          "seq": 2
+        },
+        "state": {
+          "bootstrap": 0,
+          "bundles": [
+            {
+              "bundle": "role-hub-admin",
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+            }
+          ],
+          "connectors": [],
+          "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "groups": [],
+          "head": {
+            "hash": "d74abc8f6b3d1038dfa21fd90de6be047b26da4564bcd823f4044467d2234841",
+            "seq": 2
+          },
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "members": [
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ],
+          "rotations": [],
+          "userHeads": [
+            {
+              "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+              "seq": 1,
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ]
+        },
+        "stateHash": "90f4355ea3d3ccaeb483fe87fc7234730c873ec28e6a43a72491ded74a2a8857"
+      },
+      "name": "genesis-pins-catalog-1",
+      "prefix": 0
     }
   ],
   "userChains": [

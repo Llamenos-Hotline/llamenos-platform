@@ -851,14 +851,14 @@ All ids follow §2.1. Every set is sorted and unique (§5.2).
 
 | `type` | Body fields | Signer (§5.4) |
 |---|---|---|
-| `genesis` | `founder` (user), `migration` (bool as `0`/`1`), `members: [{user, bundles: [bundle]}]` (for migration: the list the admin confirmed on screen, #2963 §4; for a new hub: the founder alone) | the founder's device. Its validity is the trust anchor (#2963 §3), not chain state |
+| `genesis` | `founder` (user), `migration` (bool as `0`/`1`), optional `catalog` (the permission-catalogue version the hub is founded under, ≥ 1; absent = 1 — *amended by #3648*), `members: [{user, bundles: [bundle]}]` (for migration: the list the admin confirmed on screen, #2963 §4; for a new hub: the founder alone) | the founder's device. Its validity is the trust anchor (#2963 §3), not chain state |
 | `role_grant` | `user`, `bundle` | role management |
 | `role_revoke` | `user`, `bundle` | role management |
 | `group_epoch` | `group` (16 B hex), `kind` (`purpose` \| `user` \| `connector`), `subject` (purpose: a closed system purpose word such as `admin`, `members` or `call-history`, from `READER_PURPOSE_PERMISSIONS`; user: the user pubkey; connector: the connector id), `epoch`, `format` (the `crypto_format` whose KEM suite `pk` belongs to, D16), `pk` (hex KEM public key of that suite), `escrow` (`H(escrow pubkey)` of the key in force per its `escrow_set` link, hex 32 B, or absent; #2963 §5 "escrow joins every group"; the hash keeps a hybrid escrow key out of every epoch link), `reason` (`create` \| `removal` \| `schedule` \| `device`), optional `index: {version, commit}` (D7) | role management; for `kind = user`, the subject user's own device |
 | `connector_enroll` | `connector`, `signingPk`, `format`, `encryptionPk` (KEM public key of that format's suite), `manifestHash` (#2939 owns the manifest) | role management |
 | `connector_revoke` | `connector` | role management |
 | `escrow_set` | `format` and `pk` (KEM public key of that format's suite), or both absent to remove | escrow-management permission |
-| `policy` | `kind` plus fields per kind: `bundle` (D12); `rotation` with `group` and `periodDays`; `recovery_quorum` (optional, off by default; #2963 §6) | role management |
+| `policy` | `kind` plus fields per kind: `bundle` (D12); `rotation` with `group` and `periodDays`; `catalog` with `version` (*amended by #3648*); `recovery_quorum` (optional, off by default; #2963 §6) | role management |
 | `recovery_group` | `format`, `groupPk` (KEM public key of that format's suite), `threshold` (2–5, matching `hub_recovery_groups.threshold`), `holders: [user]`, `commitments` (H of the share commitments), `delayHours`, `emergencyFloorHours` | role management |
 | `checkpoint` | `state` = `H(canonical(chain-derived state at n − 1))` | role management |
 
@@ -884,6 +884,30 @@ verifies it, and that the two predicates never drift.*
 *Amended by #3133.* **`policy {kind: recovery_quorum}` is refused** as `chain_policy_unsupported`.
 K-E (#2975) defines its fields together with recovery adoption. *Accepted on the condition that no
 client signs one until then.*
+
+*Amended by #3648.* **A chain pins the permission-catalogue version it is judged under.** The
+catalogue grows (`packages/protocol/hub-chain-permissions.json` `catalogVersions`, mirrored by
+`CATALOGUE` in `hub_chain.rs`). A chain starts at its genesis's `catalog` (absent: 1, the catalogue
+every chain written before versioning was written under), and only a `policy {kind: catalog,
+version}` link, signed by role management, advances it. Every link is judged under the version in
+force at its position:
+
+- `version` must be above the chain's current one (`chain_catalog_not_advancing`) and no newer than
+  the verifier knows (`chain_catalog_unknown`; a genesis naming such a version is refused the same
+  way). An older verifier refuses rules it cannot evaluate rather than guessing.
+- `escrow_set` requires every permission of every reader purpose **that version** knows, so an
+  `escrow_set` written before a version added a purpose still verifies afterwards.
+- A purpose `group_epoch` may only create a group for a purpose that version knows
+  (`chain_purpose_after_catalog`).
+- A `policy {kind: bundle}` may not name a permission a later version introduced
+  (`chain_permission_after_catalog`). Ids no later version introduces stay opaque, as before.
+- Each bundle records the version it was defined under (`bundles[].catalogVersion` in the state); the
+  state carries the chain's (`catalogVersion`). Both are omitted at version 1, so a pre-versioning
+  state hashes as it did and its `checkpoint` links still verify.
+
+The server bounds a role it resolves from a bundle to that bundle's version (permissions.md §7.8).
+*Accepted on the condition that versions are only ever appended, never edited, and that the crate's
+table and the protocol JSON stay pinned together (`vocabulary_matches_protocol_json`).*
 
 **Group membership is derived, never listed.**
 

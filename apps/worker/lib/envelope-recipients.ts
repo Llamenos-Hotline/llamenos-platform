@@ -47,7 +47,6 @@ export interface EnvelopeRecipients {
 
 function isAdmin(member: HubMemberInfo): boolean {
   return permissionGranted(member.permissions, 'cases:read-all')
-    || permissionGranted(member.permissions, 'cases:*')
 }
 
 /**
@@ -134,8 +133,7 @@ export function getPIIRecipients(
 ): HpkeRecipientPubkey[] {
   const chosen = hubMembers.filter(member =>
     isAdmin(member)
-    || permissionGranted(member.permissions, 'contacts:view-pii')
-    || permissionGranted(member.permissions, 'contacts:*'),
+    || permissionGranted(member.permissions, 'contacts:view-pii'),
   )
   return recipientsOf(chosen)
 }

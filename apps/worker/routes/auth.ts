@@ -13,7 +13,7 @@ import { okResponseSchema } from '@protocol/schemas/common'
 import { publicErrors, authErrors } from '../openapi/helpers'
 import { audit } from '../services/audit'
 import { getConnectionManager } from '../lib/ws-manager'
-import { getPrimaryRole, resolveAllRoleIds, resolvePermissions } from '@shared/permissions'
+import { getPrimaryRole, resolveAccountPermissions, resolveAllRoleIds } from '@shared/permissions'
 import { serverEventKey } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import { currentEpoch as currentEventEpoch, EVENT_EPOCH_SECONDS } from '../lib/ws-events'
@@ -167,7 +167,7 @@ auth.get('/me',
     // The server never authorises from this set: inside a hub the hub's own
     // assignment applies (middleware/hub.ts), outside one the global roles.
     const accountRoleIds = resolveAllRoleIds(user.roles, user.hubRoles ?? [])
-    const permissions = resolvePermissions(accountRoleIds, allRoles)
+    const permissions = resolveAccountPermissions(user.roles, user.hubRoles ?? [], allRoles)
 
     const { credentials: webauthnCreds } = await services.identity.getWebAuthnCredentials(pubkey)
     const webauthnSettings = await services.identity.getWebAuthnSettings()

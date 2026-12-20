@@ -43,9 +43,11 @@ import {
   loadRoleCatalog,
   lockHubAdminSets,
   replaceHubRole,
+  type ChainBundle,
   type HubRoleAssignment,
   type RoleCatalog,
 } from '../lib/hub-admin'
+import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
 
 const log = createLogger('services.hub-chain')
@@ -173,6 +175,16 @@ export class HubChainService {
     const links = await this.allLinks(this.db, hubId)
     if (links.length === 0) return null
     return (await this.verify(this.db, links)).state
+  }
+
+  /**
+   * The catalogue version `hubId`'s verified chain is at (#3648): the version
+   * its roles' wildcard requirements are bounded to (`boundedShortfall`). A
+   * hub with no chain (service-level fixtures only) is at the newest.
+   */
+  async catalogVersion(hubId: string): Promise<number> {
+    const state = await this.state(hubId)
+    return state ? catalogVersionOf(state) : CATALOG_VERSION
   }
 
   /**
@@ -442,16 +454,35 @@ function usersTouchedBy(link: HubChainLink, state: HubChainState): string[] {
  * every permission and the chain declares no bundles, so the founder's genesis
  * bundles are filtered by the catalog alone. Everyone else's bundles must be
  * declared by the chain at least as widely as the catalog role confers.
+ *
+ * Each role carries the catalogue version it is bounded to (#3648): the
+ * version its chain bundle was signed under — or, for the bootstrap founder,
+ * the version the genesis pinned. Growing the catalogue changes neither: a
+ * bundle signed under version 1 keeps resolving, to version 1's permissions,
+ * until an admin re-signs it after the chain adopts a newer version.
  */
-export function chainDerivedHubRoles(state: HubChainState, catalog: RoleCatalog, hubId: string): Map<string, string[]> {
-  const chainPermissions = new Map(state.bundles.map(b => [b.bundle, b.permissions]))
-  const derived = new Map<string, string[]>()
+export function chainDerivedHubRoles(state: HubChainState, catalog: RoleCatalog, hubId: string): Map<string, DerivedHubRoles> {
+  const chainBundles = new Map<string, ChainBundle>(
+    state.bundles.map(b => [b.bundle, { permissions: b.permissions, catalogVersion: catalogVersionOf(b) }]),
+  )
+  const derived = new Map<string, DerivedHubRoles>()
   for (const member of state.members) {
     const founderInBootstrap = state.bootstrap === 1 && member.user === state.founder
-    const roleIds = hubGrantableRoleIds(member.bundles, catalog, hubId, founderInBootstrap ? undefined : chainPermissions)
-    if (roleIds.length > 0) derived.set(member.user, roleIds)
+    const roleIds = hubGrantableRoleIds(member.bundles, catalog, hubId, founderInBootstrap ? undefined : chainBundles)
+    if (roleIds.length === 0) continue
+    const catalogVersions = Object.fromEntries(roleIds.map(id => [
+      id,
+      founderInBootstrap ? catalogVersionOf(state) : (chainBundles.get(id)?.catalogVersion ?? 1),
+    ]))
+    derived.set(member.user, { roleIds, catalogVersions })
   }
   return derived
+}
+
+/** One member's roles in a hub as its chain grants them, each with the catalogue version it is bounded to. */
+export interface DerivedHubRoles {
+  roleIds: string[]
+  catalogVersions: Record<string, number>
 }
 
 /** Advisory-lock key serialising writes of one user's `hub_roles` cache. */
@@ -497,9 +528,9 @@ async function cacheChainRoles(tx: Tx, hubId: string, state: HubChainState, pubk
   const derived = chainDerivedHubRoles(state, await loadRoleCatalog(tx), hubId)
   for (const row of rows) {
     const prior = (row.hubRoles as HubRoleAssignment[] | null) ?? []
-    const bundles = derived.get(row.pubkey)
-    const hubRoles = bundles && bundles.length > 0
-      ? replaceHubRole(prior, hubId, bundles)
+    const held = derived.get(row.pubkey)
+    const hubRoles = held && held.roleIds.length > 0
+      ? replaceHubRole(prior, hubId, held.roleIds, held.catalogVersions)
       : prior.filter(hr => hr.hubId !== hubId)
     await tx.update(users).set({ hubRoles, updatedAt: new Date() }).where(eq(users.pubkey, row.pubkey))
   }

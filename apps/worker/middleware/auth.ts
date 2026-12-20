@@ -2,7 +2,7 @@ import { createMiddleware } from 'hono/factory'
 import type { AppEnv } from '../types'
 import { authenticateRequest, isAuthUnavailable, parseAuthHeader, parseSessionHeader, validateToken } from '../lib/auth'
 import type { AuthSuccess } from '../lib/auth'
-import { resolveAllRoleIds, resolvePermissions, permissionGranted } from '@shared/permissions'
+import { resolveAccountPermissions, resolvePermissions, permissionGranted } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
 import { incError } from '../lib/error-counter'
 import { AUTH_UNAVAILABLE_CODE, type AuthUnavailableResponse } from '@protocol/schemas/common'
@@ -134,7 +134,7 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
   // hub-scoped must not escape the admin passkey requirement.
   const webauthnSettings = await services.identity.getWebAuthnSettings()
   const isAdmin = permissionGranted(
-    resolvePermissions(resolveAllRoleIds(authResult.user.roles, authResult.user.hubRoles ?? []), allRoles),
+    resolveAccountPermissions(authResult.user.roles, authResult.user.hubRoles ?? [], allRoles),
     'settings:manage',
   )
   // Strict boolean check: DB may store {}, null values, or undefined fields — only enforce
