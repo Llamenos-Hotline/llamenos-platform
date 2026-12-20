@@ -2036,7 +2036,11 @@ async function runReviewGate(): Promise<number> {
     // outcome title's summary — this run's own head is not the one the
     // reviewers read.
     const earnedOn = outcome.kind === 'carried' || outcome.kind === 'tree-changed' ? outcome.earned.headSha : ''
-    appendFileSync(ghOutput, `outcome=${outcome.kind}\nclear_labels=${clear}\nearned_sha=${earnedOn}\n`)
+    // A cache-hit's verdict travels as its own output: since #3861 the gate
+    // exits 0 on a cached FAIL too, so the naming step cannot read the
+    // verdict from the exit code.
+    const cacheVerdict = outcome.kind === 'cache-hit' ? outcome.verdict.verdict : ''
+    appendFileSync(ghOutput, `outcome=${outcome.kind}\nclear_labels=${clear}\nearned_sha=${earnedOn}\ncache_verdict=${cacheVerdict}\n`)
   }
   if (outcome.kind === 'review-set-unresolved') {
     process.stderr.write(
@@ -2085,6 +2089,14 @@ async function runReviewGate(): Promise<number> {
   // exactly that PASS). The publish job says so on the PR and re-runs once.
   if (outcome.kind === 'carried') {
     process.stderr.write(`${REVIEW_JOB}: NO VERDICT — ${outcome.earned.text}\n`)
+    // The earned FAIL still gates this head (#3861): re-publish it as the
+    // REQUEST_CHANGES review, naming the head it was earned on.
+    await writeReviewReport(ctx, [{ reviewer: 'general', verdict: 'FAIL', body: outcome.earned.text }])
+    const carriedPayload = buildReviewPayload(
+      [{ reviewer: 'general', verdict: 'FAIL', text: outcome.earned.text }],
+      await ciDiff(ctx),
+    )
+    if (carriedPayload !== undefined) writeReviewPayload(carriedPayload)
     writeRerequestAdvice(ctx, event, facts?.requestedReviewers)
     return 0
   }

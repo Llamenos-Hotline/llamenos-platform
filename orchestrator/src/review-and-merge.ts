@@ -33,6 +33,7 @@ import { REVIEW_RECORDER_APP_SLUG } from './review-app-verdict.js'
 import { reviewBinding, reviewSetTag } from './review-cache.js'
 import { provenanceText, type ReviewerProvenance, type VerdictProvenance } from './review-provenance.js'
 import { describeCarrierRefresh, liveCarrierRefreshDeps, refreshFailedCarriers } from './review-carrier-refresh.js'
+import { hasOutstandingFleetChangesRequested, type PrReviewSummary } from './queue-feed.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -841,6 +842,10 @@ export interface ReviewAndMergeDeps {
   refreshCarrier(sha: string): Promise<string>
   currentHeadSha(pr: string): Promise<string | undefined>
   requiredChecks(pr: string): Promise<RequiredCheck[] | undefined>
+  /** Every review on the PR (author login + state), for the #3861 gate:
+   *  an outstanding fleet changes-requested review blocks the merge.
+   *  `undefined` on any failure — never "none outstanding". */
+  readPrReviews(pr: string): Promise<readonly PrReviewSummary[] | undefined>
   /** #1158 — the reviews this PR needs, so the command can refuse rather
    *  than post a `fleet/review` for a set it does not actually run. */
   reviewSet(pr: string, changedFiles: readonly string[]): Promise<ReviewSetDecision>
@@ -1126,6 +1131,18 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
     return { kind: 'needs-codeowner', pr, headSha: facts.headSha, authorLogin: facts.authorLogin }
   }
 
+  // #3861: the gate is the review, not the check colour. An outstanding
+  // changes-requested review from the fleet reviewer blocks this merge exactly
+  // as it blocks the queue-feed's arming — the operator's explicit `--merge`
+  // does not outrank the fleet's own objection.
+  const reviews = await deps.readPrReviews(pr)
+  if (reviews === undefined) {
+    return { kind: 'not-mergeable', pr, reason: `could not read PR ${pr}'s reviews — whether the fleet reviewer has outstanding changes requested is unknown` }
+  }
+  if (hasOutstandingFleetChangesRequested(reviews)) {
+    return { kind: 'not-mergeable', pr, reason: `the fleet reviewer has an outstanding changes-requested review on PR ${pr} — fix the findings and push a new head (a PASS on it dismisses the review)` }
+  }
+
   // #1894: this command's merge enqueues a fleet-dispatched PR WITHOUT an
   // armed auto-merge, so it applies the supervisor's queue-admission label
   // first — without it the queue guard rejects the entry as a worker's own
@@ -1186,6 +1203,17 @@ export function defaultReviewAndMergeDeps(repoRoot: string, log: (msg: string) =
     },
     currentHeadSha: async (pr) => (await ghJson<{ headRefOid: string }>(['pr', 'view', pr, '--json', 'headRefOid']))?.headRefOid,
     requiredChecks: readRequiredChecks,
+    readPrReviews: async (pr) => {
+      const pages = await ghJson<{ user?: { login?: string | null } | null; state?: string }[][]>(
+        ['api', '--paginate', '--slurp', `repos/${REPO}/pulls/${pr}/reviews?per_page=100`],
+      )
+      if (pages === undefined) return undefined
+      return pages.flat().flatMap((r) => {
+        const login = r.user?.login
+        const state = r.state
+        return typeof login === 'string' && typeof state === 'string' ? [{ login, state }] : []
+      })
+    },
     reviewSet: async (pr, changedFiles) => {
       const view = await ghJson<{ labels: { name: string }[]; title: string; body: string | null }>(
         ['pr', 'view', pr, '--json', 'labels,title,body'],

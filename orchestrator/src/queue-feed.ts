@@ -361,6 +361,10 @@ export interface QueueFeedDeps {
   readHeadTree(headSha: string): Promise<string | undefined>
   /** The PR's commits — read only for a bot-authored candidate. */
   readPrCommits(pr: number): Promise<PrCommitIdentity[] | undefined>
+  /** Every review on the PR (author login + state). `undefined` on ANY
+   *  failure — an unreadable review list is never "no outstanding changes
+   *  requested" (#3861). */
+  readPrReviews(pr: number): Promise<readonly PrReviewSummary[] | undefined>
   /** The merge queue's current entries, in queue order. `null` when the
    *  branch HAS no merge queue; `undefined` when the read failed (cannot
    *  decide). */
@@ -432,6 +436,24 @@ export interface QueueFeedDeps {
 // ---------------------------------------------------------------------------
 // Pure core — every decision, no I/O. Unit tests drive these directly.
 // ---------------------------------------------------------------------------
+
+/** One review's author and state — all the queue gate reads (#3861). */
+export interface PrReviewSummary {
+  login: string
+  state: string
+}
+
+/** The identity the fleet's publish job posts reviews as (`github.token`'s
+ *  bot). The fleet's changes-requested reviews are THIS login's — a human's
+ *  objection is their own, and the queue gate reads only the fleet's. */
+export const FLEET_REVIEW_BOT_LOGIN = 'github-actions[bot]'
+
+/** Whether the fleet reviewer has a changes-requested review still standing.
+ *  A PASS on a new head dismisses its own earlier ones (the publish job), so
+ *  anything outstanding here is unaddressed. */
+export function hasOutstandingFleetChangesRequested(reviews: readonly PrReviewSummary[]): boolean {
+  return reviews.some((r) => r.login === FLEET_REVIEW_BOT_LOGIN && r.state === 'CHANGES_REQUESTED')
+}
 
 /** The queue-run branch grammar: `gh-readonly-queue/<base>/pr-<N>-<sha>`. */
 const QUEUE_BRANCH_RE = /^gh-readonly-queue\/(.+)\/pr-(\d+)-[0-9a-f]{40}$/
@@ -1015,6 +1037,22 @@ async function feedBranch(
       continue
     }
 
+    // #3861: the gate is the review, not the check colour. A PR with an
+    // outstanding changes-requested review from the fleet reviewer never
+    // enters the queue — the merged head would carry that objection. A PASS
+    // on a new head dismisses the reviewer's own earlier changes-requested
+    // reviews, so anything still outstanding is unaddressed. An unreadable
+    // review list is "cannot decide", never "none outstanding".
+    const reviews = await deps.readPrReviews(pr.number)
+    if (reviews === undefined) {
+      result.skipped.push({ pr: pr.number, reason: 'its reviews could not be read — whether the fleet reviewer has outstanding changes requested is unknown, so it is not armed' })
+      continue
+    }
+    if (hasOutstandingFleetChangesRequested(reviews)) {
+      result.skipped.push({ pr: pr.number, reason: 'the fleet reviewer has an outstanding changes-requested review — fix the findings and push a new head (a PASS on it dismisses the review), then re-request' })
+      continue
+    }
+
     const flags = await deps.platformFlags(files)
     if (flags === undefined) {
       result.skipped.push({ pr: pr.number, reason: 'its platform flags could not be computed' })
@@ -1288,6 +1326,18 @@ export function defaultQueueFeedDeps(
       return isTreeSha(tree) ? tree : undefined
     },
     readPrCommits: (pr) => readPrCommits(String(pr), (d) => log(`queue-feed: reading PR #${pr}'s commits failed: ${d}`)),
+    readPrReviews: async (pr) => {
+      const pages = await ghJson<{ user?: { login?: string | null } | null; state?: string }[][]>(
+        ['api', '--paginate', '--slurp', `repos/${REPO}/pulls/${pr}/reviews?per_page=100`], 60_000,
+        (d) => log(`queue-feed: reading PR #${pr}'s reviews failed: ${d}`),
+      )
+      if (pages === undefined) return undefined
+      return pages.flat().flatMap((r) => {
+        const login = r.user?.login
+        const state = r.state
+        return typeof login === 'string' && typeof state === 'string' ? [{ login, state }] : []
+      })
+    },
     listQueueEntries: async (branch) => {
       const raw = await ghJson<MergeQueueResponse>([
         'api', 'graphql',

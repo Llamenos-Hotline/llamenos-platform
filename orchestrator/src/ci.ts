@@ -796,44 +796,37 @@ export function reviewResultRecorder(env: NodeJS.ProcessEnv): (result: ReviewCiR
  * first space; the detail is prose and may change freely. The class before
  * the colon says what a reader should do:
  *
- *  - `PASS:` — the check concluded success.
- *  - `REJECTED:` — a reviewer read this diff and rejected it. Fix the code.
- *    `REJECTED:partial` is the same instruction on narrower evidence: the
- *    reviewer ran out of turns, and the finding it had already made stands.
- *  - `NO-VERDICT:` — the check is red because the gate fails closed, and
- *    NOTHING judged the diff. Act on the named cause; do not edit the code
- *    on review grounds, and do not read it as a rejection.
+ *  - `PASS:` — the diff was judged (or needs no review) and nothing blocks.
+ *  - `REJECTED:` — a reviewer read this diff and rejected it. The publish
+ *    job posts a REQUEST_CHANGES review; fix the code.
+ *  - `NO-VERDICT:` — NOTHING judged the diff. Since #3861 the check still
+ *    concludes success — the review, not the check colour, is the gate —
+ *    and the publish job comments the named cause and re-runs once where a
+ *    re-run can help. Act on the named cause; do not edit the code on
+ *    review grounds, and do not read it as a rejection.
  *
- * `NO-VERDICT:partial-pass` deliberately does NOT get a `PASS:` name, even
- * though a reviewer did look at part of the diff and found nothing. A
- * `PASS:` token means "the check concluded success" to every reader and
- * every grep, and this check is red; #1564 is the live incident where an
- * outcome that formed no verdict was given a green `PASS:` name and read as
- * a pass. The class whose contract actually fits is `NO-VERDICT:` — act on
- * the named cause, do not read it as a rejection — with the detail line
- * saying what WAS reviewed and what was not.
+ * `NO-VERDICT:partial-pass` and `NO-VERDICT:partial-fail` deliberately do
+ * NOT get a `PASS:` or `REJECTED:` name: a partial review judged only part
+ * of the diff, so it is infrastructure (comment + re-run), never a review.
+ * #1564 is the live incident where an outcome that formed no verdict was
+ * given a green `PASS:` name and read as a pass.
  *
  * No token is a prefix or a substring of another (pinned in
  * tests/orchestrator/review-outcome-titles.test.ts), so a grep for one never
  * matches a different outcome.
  *
  * There is exactly ONE `unclassified` token and it is a `NO-VERDICT:` one
- * (#1588). There used to be a `PASS:unclassified` as well, reached from a
- * `*) token="PASS:unclassified"` default in the naming step — so any outcome
- * nobody had named concluded a GREEN required context. `bot-authored` had no
- * case at all, and all four open Dependabot PRs were green that way with no
- * model call ever made. The default for a gate has to point the other way:
- * an outcome the naming step cannot name is `NO-VERDICT:unclassified` and
- * fails the check, so a new gate branch fails closed until somebody
- * deliberately classifies it. Seeing it means the vocabulary needs a new
- * entry, never that anything was judged.
+ * (#1588). An outcome the naming step cannot name is `NO-VERDICT:unclassified`:
+ * the publish job comments and re-runs once, and the vocabulary needs a new
+ * entry — never that anything was judged.
  */
 export const REVIEW_OUTCOME_TOKENS = [
   'PASS:reviewed', 'PASS:cached', 'PASS:app-recorded', 'PASS:low-tier', 'PASS:bot-authored', 'PASS:release-pr',
-  'REJECTED:reviewed', 'REJECTED:cached', 'REJECTED:carried', 'REJECTED:partial',
+  'REJECTED:reviewed', 'REJECTED:cached', 'REJECTED:carried',
   'NO-VERDICT:not-requested', 'NO-VERDICT:unreviewed', 'NO-VERDICT:tree-changed',
   'NO-VERDICT:carry-unreadable', 'NO-VERDICT:review-set-unresolved', 'NO-VERDICT:scope',
-  'NO-VERDICT:unreadable', 'NO-VERDICT:budget-exhausted', 'NO-VERDICT:review-quota-exhausted', 'NO-VERDICT:partial-pass',
+  'NO-VERDICT:unreadable', 'NO-VERDICT:budget-exhausted', 'NO-VERDICT:review-quota-exhausted',
+  'NO-VERDICT:partial-pass', 'NO-VERDICT:partial-fail',
   'NO-VERDICT:review-incomplete', 'NO-VERDICT:verdict-missing',
   'NO-VERDICT:did-not-run', 'NO-VERDICT:report-missing',
   'NO-VERDICT:engine-quota', 'NO-VERDICT:engine-auth', 'NO-VERDICT:engine-misconfigured',

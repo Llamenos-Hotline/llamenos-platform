@@ -664,6 +664,9 @@ jobs:
     outputs:
       outcome: ${{ steps.gate.outputs.outcome }}
       clear_labels: ${{ steps.gate.outputs.clear_labels }}
+      # The outcome token the naming step derived (#3861) — the publish
+      # job's interface: review, comment, re-run, or nothing.
+      outcome_token: ${{ steps.naming.outputs.token }}
       # The commit this run judged, so every comment the publishing job
       # posts can NAME it (#1230): a verdict comment outlives its head, and
       # one that says which head it judged is visibly stale once the PR
@@ -1002,14 +1005,26 @@ jobs:
             refuse queue-pr-review-ambiguous
           fi
           completed="$(printf '%s' "$completed" | jq -c 'sort_by([.completed_at, (.started_at // ""), .id])')"
-          conclusion="$(printf '%s' "$completed" | jq -r 'last | .conclusion')"
           run_url="$(printf '%s' "$completed" | jq -r 'last | .html_url')"
-          if [ "$conclusion" != "success" ]; then
-            echo "::error::fleet/review FAILED: queue-pr-review-not-passing — PR #$pr's own fleet/review concluded '$conclusion' on its head $pr_head ($run_url); refusing to report a pass for queue commit $MQ_HEAD_SHA"
-            refuse queue-pr-review-not-passing
+          # #3861: the gate is the REVIEW, not the check colour — fleet/review
+          # always concludes success now. What blocks a queue entry is an
+          # outstanding changes-requested review from the fleet reviewer
+          # (github-actions[bot], the identity the publish job posts as): the
+          # merged head would carry that objection. A PASS on a new head
+          # dismisses the reviewer's own earlier changes-requested reviews,
+          # so anything still outstanding here is unaddressed.
+          if ! gh_read "gh api .../pulls/$pr/reviews" --paginate "repos/$REPO/pulls/$pr/reviews?per_page=100"; then
+            echo "::error::fleet/review FAILED: queue-reviews-lookup — could not read the reviews on PR #$pr:"
+            printf '%s\n' "$GH_READ_ERR"
+            refuse queue-reviews-lookup
+          fi
+          outstanding="$(printf '%s' "$GH_READ_OUT" | jq -s '[.[][] | select(.user.login == "github-actions[bot]" and .state == "CHANGES_REQUESTED")] | length')"
+          if [ "$outstanding" != "0" ]; then
+            echo "::error::fleet/review FAILED: queue-changes-requested — PR #$pr has $outstanding outstanding changes-requested review(s) from the fleet reviewer; the merged head would carry that objection. Fix the findings and push a new head — a PASS on it dismisses the review — then re-queue."
+            refuse queue-changes-requested
           fi
           echo "fleet/review PASS — reported, not re-run."
-          echo "PR #$pr's own fleet/review concluded 'success' on its head $pr_head ($run_url)."
+          echo "PR #$pr's own fleet/review concluded on its head $pr_head ($run_url), and no fleet changes-requested review is outstanding."
           echo "Queue commit $MQ_HEAD_SHA is that reviewed head merged onto $MQ_BASE_SHA, which was itself reviewed on its own way into main."
 
       # Everything from here to the end of the job is the PULL REQUEST /
@@ -1047,6 +1062,11 @@ jobs:
       - name: Resolve the base/head SHAs and PR context for this event
         id: ctx
         if: github.event_name != 'merge_group'
+        # #3861: the review job always concludes success — a setup failure is
+        # an infrastructure outcome the publish job comments and re-runs,
+        # never a red check. Every fallible step below carries this for the
+        # same reason; the outcome taxonomy still names what happened.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -1135,6 +1155,7 @@ jobs:
       # its node_modules. The commit under judgement never becomes code here.
       - name: Checkout the PR BASE (trusted)
         if: github.event_name != 'merge_group'
+        continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.ctx.outputs.base_sha }}
@@ -1164,6 +1185,7 @@ jobs:
       - name: Export the PR head as data
         id: head_export
         if: github.event_name != 'merge_group'
+        continue-on-error: true
         env:
           HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
         run: |
@@ -1217,6 +1239,7 @@ jobs:
       - name: Use the runner's own Bun when it is the pinned version
         id: host_bun
         if: github.event_name != 'merge_group'
+        continue-on-error: true
         run: |
           set -euo pipefail
           # Every Bun this runner could use, in preference order: whatever
@@ -1264,6 +1287,7 @@ jobs:
       # changes, only how long the box is held hostage.
       - name: Setup Bun
         if: github.event_name != 'merge_group' && steps.host_bun.outputs.usable == 'false'
+        continue-on-error: true
         timeout-minutes: 3
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
@@ -1281,6 +1305,7 @@ jobs:
       # unverified into the tree that judges every PR.
       - name: Install dependencies (base lockfile, no install scripts)
         if: github.event_name != 'merge_group'
+        continue-on-error: true
         env:
           BUN_INSTALL_IGNORE_SCRIPTS: '1'
           BUN_INSTALL_ISOLATED_CACHE: '1'
@@ -1329,6 +1354,7 @@ jobs:
       - name: Check the base provides the review gate itself
         id: base_gate
         if: github.event_name != 'merge_group'
+        continue-on-error: true
         run: |
           set -euo pipefail
           if [ ! -f orchestrator/src/cli.ts ]; then
@@ -1406,7 +1432,8 @@ jobs:
       # new permission for this step.
       - name: Decide whether to run the review engine
         id: gate
-        if: github.event_name != 'merge_group'
+        if: github.event_name != 'merge_group' && steps.base_gate.outcome == 'success'
+        continue-on-error: true
         env:
           FLEET_CI_BRANCH: ${{ steps.ctx.outputs.branch }}
           FLEET_CI_PR: ${{ steps.ctx.outputs.pr }}
@@ -1440,7 +1467,8 @@ jobs:
       # Only the green cache hit is gated: every other outcome either is red
       # already or formed its verdict in this run.
       - name: Refuse a cache hit from a base that keys the cache on the diff
-        if: github.event_name != 'merge_group' && steps.gate.outputs.outcome == 'cache-hit' && steps.gate.conclusion == 'success'
+        if: github.event_name != 'merge_group' && steps.gate.outputs.outcome == 'cache-hit' && steps.gate.outcome == 'success'
+        continue-on-error: true
         run: |
           set -euo pipefail
           if ! grep -q '^export function isTreeSha' orchestrator/src/review-cache.ts 2>/dev/null; then
@@ -1474,6 +1502,7 @@ jobs:
       - name: Check the base provides reviewerInvocationFor
         id: base_riv
         if: steps.gate.outputs.outcome == 'run-engine'
+        continue-on-error: true
         run: |
           set -euo pipefail
           if ! grep -q '^export function reviewerInvocationFor' orchestrator/src/review.ts 2>/dev/null; then
@@ -1546,7 +1575,8 @@ jobs:
       # detail says "could not be run" — false for an engine that answered.
       - name: Smoke-test the review engine
         id: smoke
-        if: steps.gate.outputs.outcome == 'run-engine'
+        if: steps.gate.outputs.outcome == 'run-engine' && steps.base_riv.outcome == 'success'
+        continue-on-error: true
         env:
           SMOKE_PR: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
           # What the Fable boundary guard below needs to work out WHICH
@@ -2435,6 +2465,7 @@ jobs:
       - name: Check the base provides the gate
         id: base_ci
         if: steps.gate.outputs.outcome == 'run-engine'
+        continue-on-error: true
         run: |
           set -eu
           usage="$(bun orchestrator/src/cli.ts 2>&1 || true)"
@@ -2455,7 +2486,8 @@ jobs:
 
       - name: Review
         id: review
-        if: steps.gate.outputs.outcome == 'run-engine'
+        if: steps.gate.outputs.outcome == 'run-engine' && steps.smoke.outcome == 'success' && steps.base_ci.outcome == 'success'
+        continue-on-error: true
         env:
           # Absent fails the job — never a skip and never a pass. A review
           # that could not run is not a review that passed. NOT actually
@@ -2539,6 +2571,7 @@ jobs:
       # the exact fail-open shape invariant 6 exists to prevent.
       - name: Assert this run reached a real verdict
         if: always()
+        continue-on-error: true
         env:
           EVENT_NAME: ${{ github.event_name }}
           QUEUE_OUTCOME: ${{ steps.queue.outcome }}
@@ -2729,12 +2762,17 @@ jobs:
       # The merge-queue arm is not named here: it republishes the PR head's
       # own verdict, and that run is the one carrying the name.
       - name: Name this run's outcome
+        id: naming
         if: always() && github.event_name != 'merge_group'
         env:
           JOB_STATUS: ${{ job.status }}
           BASE_GATE_OUTCOME: ${{ steps.base_gate.outcome }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
           GATE_CONCLUSION: ${{ steps.gate.conclusion }}
           OUTCOME: ${{ steps.gate.outputs.outcome }}
+          # PASS or FAIL on a cache-hit — the gate exits 0 on both since
+          # #3861, so the verdict travels as its own output.
+          CACHE_VERDICT: ${{ steps.gate.outputs.cache_verdict }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           REVIEW_OUTCOME: ${{ steps.review.outcome }}
           RESULT_FILE: ${{ runner.temp }}/fleet-review-result
@@ -2755,113 +2793,64 @@ jobs:
             result="$(cat "$RESULT_FILE")"
           fi
 
-          # AN OUTCOME NOBODY NAMED IS A REFUSAL, NEVER A PASS (#1588).
-          # This branch used to end `*) token="PASS:unclassified"`, so any
-          # outcome this list did not recognise concluded a green
-          # `fleet/review` with a `PASS:` name. That was not hypothetical:
-          # `bot-authored` had no case at all, and all four open Dependabot
-          # PRs were green as `PASS:unclassified` with no model call ever
-          # made. The default for a GATE must point the other way — an
-          # unrecognised outcome is `NO-VERDICT:unclassified`, and
-          # `unnamed` below makes this step EXIT 1, so the check goes red.
-          # A gate outcome added later therefore fails closed until
-          # somebody deliberately classifies it here, which is the only
-          # version of this that does not depend on remembering.
+          # #3861: this step NAMES the outcome; it never fails the job. The
+          # review check always concludes success — the gate is the
+          # REQUEST_CHANGES review the publish job posts, and an infrastructure
+          # outcome comments and re-runs. The taxonomy is unchanged in shape:
+          # every outcome still gets exactly one token from
+          # REVIEW_OUTCOME_TOKENS (orchestrator/src/ci.ts), and an outcome
+          # nobody named is NO-VERDICT:unclassified — never a PASS: name.
+          # What changed is what the classification COSTS: nothing here exits
+          # non-zero, and the publish job reads the token (the `token` output
+          # below) to decide between posting a review, commenting, re-running.
           #
-          # This step still cannot turn a red job green — it only ever ADDS
-          # red, which is exactly what failing closed needs. Every green
-          # outcome below is named EXPLICITLY, so no legitimate pass is
-          # affected: `low-tier`, `cache-hit`, `bot-authored`, and a
-          # `run-engine` that recorded `pass`/`cache-pass`.
-          #
-          # `carried` and `tree-changed` have NO passing name, deliberately
-          # (#2014): each is a push onto a tree no verdict covers. A gate
-          # that still concluded one green (a base whose orchestrator
-          # predates #2014 carried a PASS green) lands on the default below
-          # and is turned red by `unnamed` — the PASS it would have restated
-          # judged another tree.
-          unnamed=""
-          if [ "$JOB_STATUS" = "success" ]; then
-            case "$OUTCOME" in
-              low-tier) token="PASS:low-tier" ;;
-              cache-hit) token="PASS:cached" ;;
-              # A PASS the `llamenos-fleet-review` App recorded as a check run on
-              # this exact head (#2884) — `review-and-merge` ran the real review
-              # set from the operator's machine, which cannot write the artifact
-              # `cache-hit` reads. A verdict ABOUT this head, so a real PASS,
-              # `judged` in REVIEW_GATE_STANDING; never the unnamed default.
-              app-recorded) token="PASS:app-recorded" ;;
-              # An automated dependency PR, concluded green with no model
-              # call — `REVIEW_SKIP_AUTHORS`/`bot-authored` in ci.ts, whose
-              # `REVIEW_GATE_STANDING` is `no-review-needed`, the same class
-              # as `low-tier`. A deliberate, stated decision that this diff
-              # needs no review, so it gets a `PASS:` name of its own rather
-              # than the catch-all it used to land on.
-              bot-authored) token="PASS:bot-authored" ;;
-              # knope's own version-bump PR (`release-pr` — release-shape.ts):
-              # the operator's ruling that release PRs need no review, as a
-              # real conclusion with its own `PASS:` name, never a skip and
-              # never the unnamed-green default. `no-review-needed` in
-              # REVIEW_GATE_STANDING, the same class as `low-tier`.
-              release-pr) token="PASS:release-pr" ;;
-              run-engine)
-                case "$result" in
-                  pass) token="PASS:reviewed" ;;
-                  cache-pass) token="PASS:cached" ;;
-                  *)
-                    token="NO-VERDICT:unclassified"
-                    unnamed="the gate chose to review and the review step recorded result [${result:-none}], which has no passing name"
-                    ;;
-                esac
-                ;;
-              *)
-                token="NO-VERDICT:unclassified"
-                unnamed="the gate concluded success with outcome [${OUTCOME:-none}], which this step has no name for"
-                ;;
-            esac
-          elif [ "$GATE_CONCLUSION" != "success" ] && [ "$GATE_CONCLUSION" != "failure" ]; then
-            # The gate never ran: the job failed before reaching it.
-            if [ "$BASE_GATE_OUTCOME" = "failure" ]; then
-              token="NO-VERDICT:base-predates-gate"
+          # The decision is driven by the gate's OUTCOME and the review's
+          # recorded result, never by a step's exit code: since #3861 every
+          # fallible step carries continue-on-error, so a conclusion says
+          # nothing about what happened. A setup failure is a step whose
+          # outcome is `failure` before the gate wrote anything.
+          if [ "$BASE_GATE_OUTCOME" = "failure" ]; then
+            token="NO-VERDICT:base-predates-gate"
+          elif [ -z "$OUTCOME" ]; then
+            if [ "$GATE_OUTCOME" = "failure" ]; then
+              token="NO-VERDICT:gate-error"
             else
               token="NO-VERDICT:setup-failed"
             fi
           elif [ -f "$RUNNER_TEMP/fleet-review-report-missing" ]; then
             # #2082: the gate (or the Review step) concluded it had read the
             # diff, and the assert step above found no report to publish.
-            # Named on its own — folded into `unclassified` it would read as
-            # "the vocabulary needs an entry", which is the wrong action.
             token="NO-VERDICT:report-missing"
           else
             case "$OUTCOME" in
-              '') token="NO-VERDICT:gate-error" ;;
-              not-requested) token="NO-VERDICT:not-requested" ;;
-              unreviewed) token="NO-VERDICT:unreviewed" ;;
+              low-tier) token="PASS:low-tier" ;;
+              app-recorded) token="PASS:app-recorded" ;;
+              bot-authored) token="PASS:bot-authored" ;;
+              release-pr) token="PASS:release-pr" ;;
+              cache-hit)
+                if [ -f "$RUNNER_TEMP/fleet-review-base-diff-keyed" ]; then
+                  # #2014's transition guard refused this hit: its base keys
+                  # the cache on the diff, so it cannot say which tree it
+                  # judged.
+                  token="NO-VERDICT:base-predates-gate"
+                elif [ "$CACHE_VERDICT" = "FAIL" ]; then
+                  token="REJECTED:cached"
+                elif [ "$CACHE_VERDICT" = "PASS" ]; then
+                  token="PASS:cached"
+                else
+                  token="NO-VERDICT:unclassified"
+                fi
+                ;;
+              carried) token="REJECTED:carried" ;;
               tree-changed) token="NO-VERDICT:tree-changed" ;;
+              unreviewed) token="NO-VERDICT:unreviewed" ;;
+              not-requested) token="NO-VERDICT:not-requested" ;;
               carry-unreadable) token="NO-VERDICT:carry-unreadable" ;;
               review-set-unresolved) token="NO-VERDICT:review-set-unresolved" ;;
-              carried)
-                # Only a FAIL is carried (#2014), and the gate exits 1 on it.
-                if [ "$GATE_CONCLUSION" = "failure" ]; then
-                  token="REJECTED:carried"
-                else
-                  token="NO-VERDICT:unclassified"
-                fi
-                ;;
-              cache-hit)
-                # The gate exits 1 on a cached FAIL and 0 on a cached PASS.
-                # A cached PASS that is red anyway was refused by #2014's
-                # transition guard: its base matched the cache on the diff.
-                if [ "$GATE_CONCLUSION" = "failure" ]; then
-                  token="REJECTED:cached"
-                elif [ -f "$RUNNER_TEMP/fleet-review-base-diff-keyed" ]; then
-                  token="NO-VERDICT:base-predates-gate"
-                else
-                  token="NO-VERDICT:unclassified"
-                fi
-                ;;
               run-engine)
                 case "$result" in
+                  pass) token="PASS:reviewed" ;;
+                  cache-pass) token="PASS:cached" ;;
                   fail) token="REJECTED:reviewed" ;;
                   cache-fail) token="REJECTED:cached" ;;
                   unreadable) token="NO-VERDICT:unreadable" ;;
@@ -2869,16 +2858,16 @@ jobs:
                   review-quota-exhausted) token="NO-VERDICT:review-quota-exhausted" ;;
                   # #3226: two HOLDS that name no defect. A reviewer that stopped
                   # before it had read the whole diff, and one that read all of
-                  # it and wrote no verdict line. Neither is `REJECTED:` (nothing
+                  # it and wrote no verdict. Neither is a rejection (nothing
                   # was found) and neither is a pass.
                   incomplete) token="NO-VERDICT:review-incomplete" ;;
                   verdict-missing) token="NO-VERDICT:verdict-missing" ;;
-                  # A reviewer that ran out of turns AFTER concluding
-                  # something. `partial-fail` is a rejection on narrower
-                  # evidence; `partial-pass` is NOT a pass and gets no
-                  # `PASS:` name (#1564's lesson), only an honest
-                  # NO-VERDICT one that says what was and was not read.
-                  partial-fail) token="REJECTED:partial" ;;
+                  # A reviewer that ran out of turns AFTER concluding something.
+                  # Since #3861 a PARTIAL review is infrastructure, never a
+                  # review: it judged only part of the diff, so it neither
+                  # requests changes nor passes — the publish job comments what
+                  # was and was not read, and re-runs once.
+                  partial-fail) token="NO-VERDICT:partial-fail" ;;
                   partial-pass) token="NO-VERDICT:partial-pass" ;;
                   scope) token="NO-VERDICT:scope" ;;
                   review-set-unresolved) token="NO-VERDICT:review-set-unresolved" ;;
@@ -2890,10 +2879,6 @@ jobs:
                     # reason; anything else did not run for a reason only
                     # the log has.
                     case "$SMOKE_OUTCOME:$engine_failure" in
-                      # The PR's base is too old to run the gate's engine
-                      # steps. Matched on the marker alone: the guard steps
-                      # around the smoke test record it and fail the job
-                      # without the smoke step itself failing.
                       *:base-stale) token="NO-VERDICT:base-stale" ;;
                       failure:engine-quota) token="NO-VERDICT:engine-quota" ;;
                       failure:review-quota-exhausted) token="NO-VERDICT:review-quota-exhausted" ;;
@@ -2934,7 +2919,7 @@ jobs:
             NO-VERDICT:budget-exhausted) detail="a reviewer used its whole turn budget without reaching a verdict, and nothing could be salvaged from the session either; raise DEFAULT_MAX_TURNS/HIGH_IMPACT_MAX_TURNS in orchestrator/src/review.ts, or cut what the reviewer has to explore to answer the diff — re-requesting will exhaust again, and splitting the PR usually will not help (#1485 exhausted on 10 files / +137-63)" ;;
             NO-VERDICT:review-incomplete) detail="a reviewer stopped before it had read the whole diff, so no verdict was formed; this is a hold, not a finding. A diff past one session's reach is reviewed in chunks (REVIEW_CHUNK_MAX_PARTS, orchestrator/src/review-diff.ts) — the comment says which chunk did not finish and how much it read; request a review again (docs/runbooks/fleet-review-large-diffs.md)" ;;
             NO-VERDICT:verdict-missing) detail="a reviewer read the WHOLE diff and wrote a review, but it ended without a VERDICT line and asking for one gave none; the reading is done — the comment carries the review it wrote, read that before re-requesting (docs/runbooks/fleet-review-large-diffs.md)" ;;
-            REJECTED:partial) detail="a reviewer rejected what it had read and then ran out of turns; fix what it names, then request a review — the rest of the diff was never read" ;;
+            NO-VERDICT:partial-fail) detail="a reviewer found a blocking defect in what it had read and then ran out of turns; the finding is on the PR as a comment — fix what it names, then request a review of the whole diff (a partial review never requests changes by itself)" ;;
             NO-VERDICT:partial-pass) detail="a reviewer ran out of turns having found nothing wrong in the part it did read; its comment lists what it never reviewed — read that, then request a review of the whole diff" ;;
             NO-VERDICT:report-missing) detail="the review reached a verdict but wrote no report, so nothing could be published to the PR; re-request the review (#2082)" ;;
             NO-VERDICT:did-not-run) detail="the gate chose to review but no review result was produced" ;;
@@ -2961,31 +2946,31 @@ jobs:
               ;;
             REJECTED:carried)
               level="error"
-              meaning="A reviewer read an earlier head of this PR and rejected it, and nobody has requested a review since. A push never starts a review: fix the code, then request a review to have the new head judged."
-              ;;
-            REJECTED:partial)
-              level="error"
-              meaning="A reviewer rejected part of this diff and then ran out of turns, so the rest was never read. The finding stands and is on the PR as a comment: fix it. Then request a review again — unlike a full rejection, this one leaves most of the diff unjudged, so a fix is not the last word on it."
+              meaning="A reviewer read an earlier head of this PR and rejected it, and nobody has requested a review since. A push never starts a review: the publish job re-requests changes on this head; fix the code, then request a review to have the new head judged."
               ;;
             REJECTED:*)
               level="error"
-              meaning="A reviewer read this diff and rejected it. Its findings are on the PR as a comment naming the head it judged. Change the code: re-requesting a review of an unchanged diff restates the same verdict."
+              meaning="A reviewer read this diff and rejected it. The publish job posts a REQUEST_CHANGES review with the findings inline; the check itself concludes success (#3861) — the review is the gate. Change the code: re-requesting a review of an unchanged diff restates the same verdict."
               ;;
             NO-VERDICT:review-incomplete)
               level="error"
-              meaning="A reviewer stopped before it had read the whole diff, so nothing judged it. The check is red because the gate fails closed, NOT because anything was found: this is a hold. The PR comment says how much was read and which chunk did not finish."
+              meaning="A reviewer stopped before it had read the whole diff, so nothing judged it. This is a hold, not a finding. The PR comment says how much was read and which chunk did not finish; the publish job re-runs once."
               ;;
             NO-VERDICT:verdict-missing)
               level="error"
-              meaning="A reviewer read the whole diff and wrote a review, but it ended without a verdict line, and a re-ask for one gave none. Nothing was found and nothing passed. The review it wrote is on the PR as a comment — the reading is done and need not be repeated blindly."
+              meaning="A reviewer read the whole diff and wrote a review, but it ended without a readable findings section, and a re-ask gave none. Nothing was found and nothing passed. The review it wrote is on the PR as a comment — the reading is done and need not be repeated blindly."
               ;;
             NO-VERDICT:partial-pass)
               level="error"
-              meaning="A reviewer read part of this diff, found nothing wrong in that part, and ran out of turns before reading the rest. That is not a pass and the check is red for exactly that reason: the comment on the PR lists what was never reviewed. Nothing here says the code is wrong — it says most of it is unjudged."
+              meaning="A reviewer read part of this diff, found nothing wrong in that part, and ran out of turns before reading the rest. That is not a pass: the comment on the PR lists what was never reviewed. Nothing here says the code is wrong — it says most of it is unjudged."
+              ;;
+            NO-VERDICT:partial-fail)
+              level="error"
+              meaning="A reviewer found a blocking defect in the part it read, then ran out of turns before reading the rest. The finding is on the PR as a comment: fix it. A partial review never requests changes by itself — request a review again so the whole diff is judged."
               ;;
             *)
               level="error"
-              meaning="Nothing judged this diff. The check is red because the gate fails closed, not because the code was rejected: act on the cause named above, and do not edit the code on review grounds."
+              meaning="Nothing judged this diff. The check concludes success (#3861) but no review gates the PR: the publish job comments the cause named above and re-runs once where a re-run can help. Do not edit the code on review grounds."
               ;;
           esac
           echo "::$level title=fleet/review outcome::$title"
@@ -3017,17 +3002,16 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          # The fail-closed half of the inverted default above (#1588). The
-          # job reached this step GREEN on an outcome nothing here can name,
-          # so nothing in this run claims the diff was judged — and the only
-          # honest conclusion is red. Last statement in the step, after the
-          # annotation and the summary are both written, so the reason is
-          # always readable on the check and in the run page even though the
-          # step itself fails.
-          if [ -n "$unnamed" ]; then
-            echo "::error::fleet/review FAILED: unclassified-green — $unnamed. An outcome this step cannot name fails CLOSED: it may not conclude a green required context. Name it in this step (and in REVIEW_OUTCOME_TOKENS, orchestrator/src/ci.ts) once somebody has decided what it should conclude."
-            exit 1
+          # The token is this job's interface to the publish job (#3861):
+          # it decides between posting a review (PASS:reviewed/PASS:cached,
+          # REJECTED:*), doing nothing (the no-review-needed PASSes), and
+          # commenting + re-running (NO-VERDICT:*). An outcome nobody named
+          # is NO-VERDICT:unclassified — loud, but never a red check and
+          # never a PASS: name.
+          if [ "$token" = "NO-VERDICT:unclassified" ]; then
+            echo "::warning title=fleet/review outcome::unclassified outcome [${OUTCOME:-none}] result [${result:-none}] — name it in this step and in REVIEW_OUTCOME_TOKENS (orchestrator/src/ci.ts); the publish job will comment and re-run once"
           fi
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'token=%s\n' "$token" >> "$GITHUB_OUTPUT"; fi
 
   # ---------------------------------------------------------------------------
   # Publishing the reviews, then clearing the worklist (#1158).
@@ -3039,11 +3023,15 @@ jobs:
   # anyone opening the PR saw a red check with no reason on it. A red check
   # whose reason lives only in a log is not reviewable.
   #
-  # So this job posts each reviewer's full text as a PR COMMENT — never a
-  # GitHub REVIEW. An approving review from the fleet is a review GitHub
-  # COUNTS, one ruleset edit away from being an approval the fleet grants
-  # itself; a comment records the same text in the same thread and can never
-  # be that. (Same reasoning as `postReview`'s doc comment in review.ts.)
+  # So this job posts each reviewer's full text as a PR COMMENT, and — since
+  # #3861 — the composed GitHub REVIEW that is the actual gate: a
+  # REQUEST_CHANGES review on a substantive FAIL (inline comments on the
+  # anchorable blocking findings), a COMMENT review on a PASS that dismisses
+  # this reviewer's own earlier changes-requested reviews. Never an APPROVE:
+  # an approval from the fleet is one the ruleset could count, and the fleet
+  # does not grant itself one. The review posts as `github-actions[bot]` via
+  # the job's own token; the comment PAT (`llamenos-auto`) authors fleet PRs
+  # and cannot review its own, so it stays comments-only.
   #
   # THEN, and only then, it removes the `-reviewer` labels whose review
   # passed — so the worklist never clears without a visible trace. What is
@@ -3132,11 +3120,10 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           ARTIFACT: fleet-review-report-${{ github.run_id }}
           PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.inputs.pr_number }}
-          REVIEW_RESULT: ${{ needs.fleet-review.result }}
           CLEAR_LABELS: ${{ needs.fleet-review.outputs.clear_labels }}
+          OUTCOME_TOKEN: ${{ needs.fleet-review.outputs.outcome_token }}
           HEAD_SHA: ${{ needs.fleet-review.outputs.head_sha }}
           HEAD_TREE: ${{ needs.fleet-review.outputs.head_tree }}
-          ENGINE_FAILURE: ${{ needs.fleet-review.outputs.engine_failure }}
         run: |
           set -euo pipefail
           if [[ ! "$PR" =~ ^[0-9]+$ ]]; then
@@ -3201,6 +3188,9 @@ jobs:
           posted=0
           shopt -s nullglob
           for f in "$dir"/*.json; do
+            # The composed GitHub review (#3861) is posted by its own step
+            # below, never as a reviewer comment.
+            if [ "$(basename "$f")" = "review-payload.json" ]; then continue; fi
             reviewer="$(jq -r '.reviewer' "$f")"
             verdict="$(jq -r '.verdict' "$f")"
             marker="$(jq -r '.marker' "$f")"
@@ -3244,78 +3234,18 @@ jobs:
           done
           echo "posted $posted comment(s)"
 
-          # #1767: a PR blocked by the fleet's OWN review-engine outage reads
-          # identically to a rejection on the PR surface — a red required
-          # check. It is not one: NOTHING judged this diff. When the run
-          # failed on an engine class and no review text was posted (an
-          # engine failure produces no report artifact, so $posted is 0), say
-          # so on the PR itself, once per class, so nobody "fixes" code under
-          # an infrastructure outage. A synchronize re-run is republish-only
-          # (the gate step's outcome !== run-engine skips the smoke step), so
-          # ENGINE_FAILURE is empty there and this stays a no-op; the dedup
-          # marker keeps even a repeated failure from posting twice.
-          if [ "$REVIEW_RESULT" = "failure" ] && [ "$posted" -eq 0 ] && [ -n "${ENGINE_FAILURE:-}" ]; then
-            case "$ENGINE_FAILURE" in
-              engine-quota|review-quota-exhausted|engine-auth|engine-misconfigured|engine-unavailable)
-                nv_marker="<!-- fleet-review:no-verdict:$ENGINE_FAILURE -->"
-                if grep -qF -- "$nv_marker" "$RUNNER_TEMP/existing.txt"; then
-                  echo "already posted: no-verdict notice ($ENGINE_FAILURE)"
-                else
-                  {
-                    printf '%s\n\n' "$nv_marker"
-                    printf '### `fleet/review` — **NO VERDICT**: the review engine could not run (`%s`)\n\n' "$ENGINE_FAILURE"
-                    printf 'This red check is the fleet'\''s own review infrastructure failing closed, **not a reviewer rejecting this diff** — no reviewer read this code. Do not change the code on review grounds. When the engine is healthy again, request a review (or re-run this workflow) to have the diff actually judged.\n\n'
-                    printf 'The check log names the failing engine, its model, and why it failed.\n'
-                  } > "$RUNNER_TEMP/no-verdict-comment.md"
-                  post_comment "$RUNNER_TEMP/no-verdict-comment.md" "$nv_marker"
-                  echo "posted: no-verdict notice ($ENGINE_FAILURE)"
-                fi
-                ;;
-              engine-unreadable)
-                # #1508: NOT an outage either — the engine ran and answered,
-                # twice, and the gate could not read a verdict from what it
-                # said. Saying "could not run" here is what sent readers to
-                # check quota, credentials and the runner for an engine that
-                # was healthy, so it gets its own notice.
-                nv_marker="<!-- fleet-review:no-verdict:$ENGINE_FAILURE -->"
-                if grep -qF -- "$nv_marker" "$RUNNER_TEMP/existing.txt"; then
-                  echo "already posted: no-verdict notice ($ENGINE_FAILURE)"
-                else
-                  {
-                    printf '%s\n\n' "$nv_marker"
-                    printf '### `fleet/review` — **NO VERDICT**: the review engine answered, but its answer was unreadable (`engine-unreadable`)\n\n'
-                    printf 'This red check is the fleet'\''s own review infrastructure failing closed, **not a reviewer rejecting this diff** — no reviewer read this code. The engine is up and answering: its health-check answer carried no verdict the gate could parse, on two attempts. Do not change the code on review grounds, and there is no outage to wait out. Request a review (or re-run this workflow); if it repeats, the defect is in the engine'\''s output or the gate'\''s parser.\n\n'
-                    printf 'The check log quotes the start of what the engine said on each attempt.\n'
-                  } > "$RUNNER_TEMP/no-verdict-comment.md"
-                  post_comment "$RUNNER_TEMP/no-verdict-comment.md" "$nv_marker"
-                  echo "posted: no-verdict notice ($ENGINE_FAILURE)"
-                fi
-                ;;
-              base-stale)
-                # Not an engine outage at all: the PR's BASE predates code
-                # the gate runs from the base checkout. The remedy is a
-                # rebase, not waiting for the engine, so it gets its own
-                # notice rather than the engine-outage one above.
-                nv_marker="<!-- fleet-review:no-verdict:$ENGINE_FAILURE -->"
-                if grep -qF -- "$nv_marker" "$RUNNER_TEMP/existing.txt"; then
-                  echo "already posted: no-verdict notice ($ENGINE_FAILURE)"
-                else
-                  {
-                    printf '%s\n\n' "$nv_marker"
-                    printf "### \`fleet/review\` — **NO VERDICT**: this PR's base is too old (\`base-stale\`)\n\n"
-                    printf "The gate deliberately runs from the PR's **base** commit, and that commit predates review-engine code the gate needs. The review engine and its model id are fine, and no reviewer read this code. Do not change the code on review grounds: rebase (or merge \`main\` into) this branch, then request a review.\n\n"
-                    printf 'The check log names the missing piece.\n'
-                  } > "$RUNNER_TEMP/no-verdict-comment.md"
-                  post_comment "$RUNNER_TEMP/no-verdict-comment.md" "$nv_marker"
-                  echo "posted: no-verdict notice ($ENGINE_FAILURE)"
-                fi
-                ;;
-            esac
-          fi
-
-          # Only AFTER the reviews are on the PR, and only on a PASS.
-          if [ "$REVIEW_RESULT" != "success" ] || [ -z "$CLEAR_LABELS" ]; then
-            echo "no labels to clear (review result=$REVIEW_RESULT)"
+          # Only AFTER the reviews are on the PR, and only on a PASS that
+          # judged the diff (#3861: the job result is always success now, so
+          # the OUTCOME TOKEN is what says whether the reviews passed).
+          case "$OUTCOME_TOKEN" in
+            PASS:reviewed|PASS:cached) ;;
+            *)
+              echo "no labels to clear (outcome=${OUTCOME_TOKEN:-none})"
+              exit 0
+              ;;
+          esac
+          if [ -z "$CLEAR_LABELS" ]; then
+            echo "no labels to clear (none were asked for)"
             exit 0
           fi
           IFS=',' read -r -a labels <<< "$CLEAR_LABELS"
@@ -3336,6 +3266,152 @@ jobs:
               echo "::warning::could not remove '$label' from PR #$PR (already gone?) — the review still passed"
             fi
           done
+
+      # #3861: the review IS the gate. A substantive FAIL posts a
+      # REQUEST_CHANGES review with an inline comment per anchorable blocking
+      # finding; a PASS posts a COMMENT review (never APPROVE — the fleet does
+      # not grant itself an approval) and dismisses THIS reviewer's own earlier
+      # changes-requested reviews — never anyone else's, and never by the push
+      # alone. Posted as `github-actions[bot]` via the job's own token: the
+      # comment PAT belongs to `llamenos-auto`, which authors fleet PRs and
+      # cannot review its own. The payload was composed by base code
+      # (buildReviewPayload, review-findings.ts) against the diff it judged.
+      - name: Post the fleet review — REQUEST_CHANGES or COMMENT (#3861)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.inputs.pr_number }}
+          OUTCOME_TOKEN: ${{ needs.fleet-review.outputs.outcome_token }}
+          HEAD_SHA: ${{ needs.fleet-review.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PR" =~ ^[0-9]+$ ]]; then exit 0; fi
+          case "$OUTCOME_TOKEN" in
+            PASS:reviewed|PASS:cached|REJECTED:reviewed|REJECTED:cached|REJECTED:carried) ;;
+            *)
+              echo "outcome ${OUTCOME_TOKEN:-none} posts no review"
+              exit 0
+              ;;
+          esac
+          payload="$RUNNER_TEMP/review-report/review-payload.json"
+          if [ ! -f "$payload" ]; then
+            echo "::warning::outcome $OUTCOME_TOKEN is substantive but no review payload exists — the infrastructure step will say so on the PR"
+            exit 0
+          fi
+          event="$(jq -r '.event' "$payload")"
+
+          # A PASS dismisses this reviewer's own outstanding changes-requested
+          # reviews, so the block clears exactly when its own author says the
+          # new head is good — never on the push alone.
+          if [ "$event" = "COMMENT" ]; then
+            gh api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and .state == "CHANGES_REQUESTED") | .id' \
+              > "$RUNNER_TEMP/own-changes-requested.txt" || : > "$RUNNER_TEMP/own-changes-requested.txt"
+            while read -r rid; do
+              [ -n "$rid" ] || continue
+              if gh api -X PUT "repos/$REPO/pulls/$PR/reviews/$rid/dismissals" \
+                -f message="Superseded by a fleet/review PASS on head ${HEAD_SHA:0:12}" -f event=DISMISS --silent; then
+                echo "dismissed own changes-requested review $rid"
+              else
+                echo "::warning::could not dismiss own changes-requested review $rid"
+              fi
+            done < "$RUNNER_TEMP/own-changes-requested.txt"
+          fi
+
+          jq -n --arg event "$event" --arg commit "$HEAD_SHA" \
+            --arg body "$(jq -r '.body' "$payload")" \
+            --argjson comments "$(jq -c '.comments' "$payload")" \
+            '{event:$event, commit_id:$commit, body:$body, comments:$comments}' > "$RUNNER_TEMP/review.json"
+          if gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input "$RUNNER_TEMP/review.json" --silent; then
+            echo "posted $event review on PR #$PR"
+            exit 0
+          fi
+          # Inline anchors can be refused (422) if the head moved under the
+          # review; the verdict itself must still land. Retry body-only.
+          echo "::warning::posting the $event review with inline comments failed — retrying without them"
+          jq '.comments = []' "$RUNNER_TEMP/review.json" > "$RUNNER_TEMP/review-body-only.json"
+          if gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input "$RUNNER_TEMP/review-body-only.json" --silent; then
+            echo "posted $event review (body only) on PR #$PR"
+            exit 0
+          fi
+          # Last resort: the findings as a comment, loudly. A gate that cannot
+          # land is an infrastructure failure the next step reports.
+          echo "::error::could not post the $event review on PR #$PR — falling back to a comment"
+          {
+            printf '### `fleet/review` — %s (review posting failed; findings below)\n\n' "$event"
+            jq -r '.body' "$payload"
+          } > "$RUNNER_TEMP/review-fallback.md"
+          gh pr comment "$PR" -R "$REPO" --body-file "$RUNNER_TEMP/review-fallback.md"
+
+      # #3861: an infrastructure outcome is not changes requested. NOTHING
+      # judged the diff, so say so on the PR — once per class per head — and
+      # re-run once where a re-run can help. The dedup marker is also the
+      # re-run cap: the re-run finds the marker and stops, so one automatic
+      # re-run is the most any head+class gets.
+      - name: Infrastructure outcome — comment, and re-run once (#3861)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.inputs.pr_number }}
+          OUTCOME_TOKEN: ${{ needs.fleet-review.outputs.outcome_token }}
+          HEAD_SHA: ${{ needs.fleet-review.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PR" =~ ^[0-9]+$ ]]; then exit 0; fi
+          case "$OUTCOME_TOKEN" in
+            NO-VERDICT:*) ;;
+            *) exit 0 ;;
+          esac
+          class="${OUTCOME_TOKEN#NO-VERDICT:}"
+          marker="<!-- fleet-review:infra:$class:${HEAD_SHA:-unknown} -->"
+          gh api --paginate "repos/$REPO/issues/$PR/comments" --jq '.[].body' > "$RUNNER_TEMP/infra-existing.txt" || : > "$RUNNER_TEMP/infra-existing.txt"
+          if grep -qF -- "$marker" "$RUNNER_TEMP/infra-existing.txt"; then
+            echo "already posted: infrastructure notice ($class) — no second comment, no second re-run"
+            exit 0
+          fi
+          case "$class" in
+            engine-quota|engine-auth|engine-misconfigured|engine-unavailable|review-quota-exhausted)
+              remedy="the fleet's own review engine could not run (\`$class\`). When it is healthy again, request a review (or re-run this workflow) to have the diff actually judged. The check log names the failing engine, its model, and why it failed." ;;
+            engine-unreadable)
+              remedy="the engine ran and answered the health check, but its answer carried no readable verdict. The engine is up; if this repeats, the defect is in the engine's output or the gate's parser." ;;
+            base-stale|base-predates-gate)
+              remedy="this PR's base is too old to run the gate's code. Rebase (or merge \`main\` into) this branch, then request a review." ;;
+            not-requested|unreviewed|tree-changed)
+              remedy="no review has judged this head, and a push never starts one. Request a review from the fleet reviewer to have this head judged." ;;
+            review-set-unresolved)
+              remedy="the reviews this PR asks for could not be resolved (a label names an unknown reviewer, or the labels could not be read). Fix the label or re-request." ;;
+            scope)
+              remedy="the mechanical pre-check refused the diff (secret material, or a pre-check that could not run). \`fleet/verify\` names the cause; no reviewer ran." ;;
+            budget-exhausted)
+              remedy="a reviewer used its whole turn budget without reaching a verdict. Re-requesting will exhaust again — raise the budget or cut what the reviewer must explore (docs/runbooks/fleet-review-large-diffs.md)." ;;
+            partial-fail|partial-pass)
+              remedy="a reviewer ran out of turns having judged only PART of the diff. Its comment says what was and was not read; request a review of the whole diff." ;;
+            *)
+              remedy="nothing judged this diff (\`$class\`). Read the check log for the cause; do not change the code on review grounds." ;;
+          esac
+          {
+            printf '%s\n\n' "$marker"
+            printf '### `fleet/review` — **NO VERDICT** (`%s`)\n\n' "$class"
+            printf 'This is the fleet'\''s own review infrastructure, **not a reviewer rejecting this diff** — no reviewer read this code, and the check concludes success (#3861). %s\n\n' "$remedy"
+            printf 'Judged head: `%s`. This notice is posted once per cause per head; where a re-run can help, one automatic re-run follows.\n' "${HEAD_SHA:-unknown}"
+          } > "$RUNNER_TEMP/infra-comment.md"
+          gh pr comment "$PR" -R "$REPO" --body-file "$RUNNER_TEMP/infra-comment.md"
+          echo "posted: infrastructure notice ($class)"
+          # Re-run once, only for classes a re-run can help. The marker above
+          # is the cap: the re-run's own publish job finds it and stops.
+          case "$class" in
+            not-requested|unreviewed|tree-changed|review-set-unresolved|scope|budget-exhausted|review-quota-exhausted|base-stale|base-predates-gate|review-disabled|engine-auth|engine-misconfigured|unclassified)
+              echo "no automatic re-run for $class — the remedy is named in the comment"
+              ;;
+            *)
+              if gh run rerun "$RUN_ID" -R "$REPO"; then
+                echo "re-ran run $RUN_ID once for $class"
+              else
+                echo "::warning::could not re-run run $RUN_ID for $class"
+              fi
+              ;;
+          esac
 
   # #2813: what makes a review request reach the required context without
   # creating a second one. A `review_requested` run is named
