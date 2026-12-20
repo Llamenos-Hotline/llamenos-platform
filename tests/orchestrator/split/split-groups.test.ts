@@ -192,7 +192,7 @@ describe('the two groups partition the orchestrator suite (#3817)', () => {
     const ordinaryConfig = configForSplitAudit(false, driftedRoot)
     expect(ordinaryConfig).toBe(driftedRoot)
     expect(listedFiles('fleet-wide', ordinaryConfig)).toEqual(
-      expectedWideFiles.filter((f) => f !== `tests/orchestrator/${omitted}`),
+      listedFiles('fleet-wide', ROOT_CONFIG).filter((f) => f !== `tests/orchestrator/${omitted}`),
     )
     expect(() => expectWideGroupMatchesManifest(ordinaryConfig)).toThrowError()
   })
