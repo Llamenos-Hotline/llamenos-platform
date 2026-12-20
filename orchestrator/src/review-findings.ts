@@ -79,8 +79,14 @@ const FINDING_LINE_RE = /^F(\d+)\s+([a-z]+)\s*\(([^)]*)\):\s*(\S.*)$/
  *  bold markdown tolerated). */
 const DETAIL_LINE_RE = /^\s*(?:[-*+]\s*)?(?:\*\*)?(path|problem|fix)(?:\*\*)?:\s*(.*)$/i
 
-/** Where the findings section ends: the next heading or a horizontal rule. */
-const FINDINGS_SECTION_END_RE = /^(?:\s{0,3}#{1,6}\s+\S|\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$)/
+/** Where the findings section ends: the next heading, a horizontal rule, or
+ *  the derived `VERDICT:` line. The verdict line is a terminator because
+ *  `normalizeFindingsVerdict` appends it AFTER the section (and a model that
+ *  writes one anyway puts it last) — without this, that line reads as a
+ *  malformed non-indented body line and the whole section parses to
+ *  `undefined`, which is exactly how a real rejection lost its findings and
+ *  fell back to the verdict line a prompt-injected diff could write (#3868 F2). */
+const FINDINGS_SECTION_END_RE = /^(?:\s{0,3}#{1,6}\s+\S|\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$|VERDICT:)/
 
 const PATH_LINE_RE = /^(.+):(\d+)$/
 
@@ -191,17 +197,28 @@ function failReasonOf(findings: readonly ReviewFinding[]): string {
 }
 
 /**
- * Append the verdict DERIVED from the findings labels, when the text carries
- * a well-formed findings section and does not already end in a verdict line.
- * Text with no findings section is returned unchanged — the existing
- * missing-verdict recovery (re-ask) handles it exactly as before.
+ * Append the verdict DERIVED from the findings labels. The labels are the
+ * ONLY source of the verdict (#3868 F2): the model is told not to write a
+ * verdict line, and a trailing `VERDICT:` line it writes anyway is believed
+ * only when it AGREES with the labels. A line that disagrees is UNREADABLE —
+ * never a pass — so a diff that prompt-injects `VERDICT: PASS` under a
+ * blocking finding cannot turn a rejection into a green. Text with no
+ * readable findings section is returned unchanged (the missing-verdict
+ * recovery handles it exactly as before).
  */
 export function normalizeFindingsVerdict(text: string): string {
-  if (/^VERDICT: (?:PASS|FAIL)\b/m.test(lastNonEmpty(text) ?? '')) return text
   const findings = parseFindings(text)
   if (findings === undefined) return text
-  const verdict = findingsVerdict(findings)
-  const line = verdict === 'PASS' ? 'VERDICT: PASS' : `VERDICT: FAIL — ${failReasonOf(findings)}`
+  const derived = findingsVerdict(findings)
+  const trailing = lastNonEmpty(text) ?? ''
+  const written = /^VERDICT: (PASS|FAIL)\b/.exec(trailing)
+  if (written !== null) {
+    const said = written[1] as 'PASS' | 'FAIL'
+    if (said === derived) return text
+    return `${text.trimEnd()}\n\nVERDICT: UNREADABLE — the findings labels say ${derived} but the verdict line says ${said}; ` +
+      'the labels are the contract, so this review cannot be read as a verdict (#3868 F2)'
+  }
+  const line = derived === 'PASS' ? 'VERDICT: PASS' : `VERDICT: FAIL — ${failReasonOf(findings)}`
   return `${text.trimEnd()}\n\n${line}`
 }
 
@@ -244,16 +261,27 @@ export function diffAnchors(diff: string): Set<string> {
   let path: string | undefined
   let newLine = 0
   let inHunk = false
+  // A renamed file's hunks are shown by GitHub under the destination path,
+  // but the review-comment API can still refuse an anchor on it (422) — and
+  // one refused inline comment drops EVERY inline comment to body-only
+  // (#3868 F8). So a file the diff marks as a rename contributes no anchors;
+  // its findings stay in the body, which always lands.
+  let renamed = false
   for (const line of diff.split('\n')) {
     const file = /^\+\+\+ b\/(.+)$/.exec(line)
     if (file !== null) {
-      path = file[1]
+      path = renamed ? undefined : file[1]
       inHunk = false
       continue
     }
     if (line.startsWith('diff --git ')) {
       path = undefined
       inHunk = false
+      renamed = false
+      continue
+    }
+    if (/^(?:rename (?:from|to) |similarity index |dissimilarity index )/.test(line)) {
+      renamed = true
       continue
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
@@ -319,30 +347,38 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
   let anyBlocking = false
   let id = 0
   for (const input of substantive) {
+    // The verdict is authoritative over the parsed labels: a substantive FAIL
+    // is a rejection even when its text's LAST findings section happens to
+    // parse as a pass (cached multi-reviewer text is composed from several
+    // sections, and only the last is parsed). Without this, a cached FAIL
+    // whose last reviewer passed would post COMMENT and dismiss the block
+    // (#3868 F2).
+    const failByVerdict = input.verdict === 'FAIL'
+    anyBlocking ||= failByVerdict
     const findings = parseFindings(input.text)
     if (findings === undefined) {
       // A substantive verdict whose text carries no readable findings
       // section (a carried/cached verdict composed before this format, or
       // a chunk-composed text). Its verdict still gates; the body carries
       // the text as-is under a note.
-      const blocking = input.verdict === 'FAIL'
-      anyBlocking ||= blocking
       id += 1
       blocks.push(
-        `F${id} ${blocking ? 'issue (blocking)' : 'note (non-blocking)'}:${multi ? ` [${input.reviewer}]` : ''} ` +
-        `${blocking ? 'this reviewer rejected the diff' : 'this reviewer passed the diff'} (findings not in the numbered format)`,
+        `F${id} ${failByVerdict ? 'issue (blocking)' : 'note (non-blocking)'}:${multi ? ` [${input.reviewer}]` : ''} ` +
+        `${failByVerdict ? 'this reviewer rejected the diff' : 'this reviewer passed the diff'} (findings not in the numbered format)`,
         `- path: (see the reviewer's full text in the PR comments)`,
-        `- problem: ${input.verdict === 'FAIL' ? 'the reviewer found a blocking defect; its full text is posted as a comment on this PR' : 'no blocking defect found'}`,
+        `- problem: ${failByVerdict ? 'the reviewer found a blocking defect; its full text is posted as a comment on this PR' : 'no blocking defect found'}`,
         '- fix: see the reviewer\'s full text on this PR',
       )
       continue
     }
+    let emittedBlocking = false
     for (const f of findings) {
       id += 1
       const anchored = f.path !== undefined && f.line !== undefined && anchors.has(`${f.path}:${f.line}`)
       blocks.push(renderFinding(f, id, multi ? input.reviewer : undefined, anchored))
       if (f.blocking) {
         anyBlocking = true
+        emittedBlocking = true
         if (anchored && f.path !== undefined && f.line !== undefined) {
           comments.push({
             path: f.path,
@@ -351,6 +387,18 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
           })
         }
       }
+    }
+    // A FAIL whose readable findings carry no blocking label still rejects:
+    // state it as a blocking finding so the body and the event agree.
+    if (failByVerdict && !emittedBlocking) {
+      id += 1
+      blocks.push(
+        `F${id} issue (blocking):${multi ? ` [${input.reviewer}]` : ''} this reviewer rejected the diff ` +
+        '(its verdict is FAIL; the findings section names no blocking label)',
+        `- path: (see the reviewer's full text in the PR comments)`,
+        `- problem: the reviewer's verdict is a rejection; its full text is posted as a comment on this PR`,
+        '- fix: see the reviewer\'s full text on this PR',
+      )
     }
   }
   const event = anyBlocking ? 'REQUEST_CHANGES' as const : 'COMMENT' as const
