@@ -31,7 +31,7 @@ All platforms implement the same protocol: `docs/protocol/PROTOCOL.md`
 - **Tooling**: [mise](https://mise.jdx.dev/) — polyglot version manager; pins Bun 1.3.5, JDK 17, Ruby 3.3. Rust/Swift are NOT mise-managed (handled by `rust-toolchain.toml` / Xcode). Run `mise install` once after cloning.
 - **Desktop**: Tauri v2 + Vite + TanStack Router + shadcn/ui — native Rust backend with webview frontend
 - **iOS**: Native SwiftUI (iOS 17+, `@Observable`, SPM)
-- **Android**: Native Kotlin 2.3/Compose (minSdk 26, Material 3, Hilt DI + KSP, AGP 9.1, Gradle 9.4)
+- **Android**: Native Kotlin 2.5/Compose (minSdk 26, Material 3, Hilt DI + KSP, AGP 9.5.3, Gradle 9.9.4)
 - **Backend**: Bun HTTP server (Hono + PostgreSQL, self-hosted), Cloudflare Workers (marketing site only)
 - **SIP Bridge**: Protocol-agnostic SIP bridge (`sip-bridge/`), PBX_TYPE selects the PBX: asterisk/freeswitch/kamailio; the bridge speaks ARI/ESL/JSONRPC to it
 - **Shared Crypto**: `packages/crypto/` Rust crate — single auditable implementation for all platforms (native for Tauri, UniFFI for iOS/Android, a C-ABI `server` cdylib for the Bun backend via `bun:ffi`; there is no WASM build)
