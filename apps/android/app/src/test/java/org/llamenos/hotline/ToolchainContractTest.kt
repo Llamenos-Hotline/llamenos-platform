@@ -15,6 +15,10 @@ class ToolchainContractTest {
     private val wrapper = File(androidDir, "gradle/wrapper/gradle-wrapper.properties").readText()
     private val buildScript = File(androidDir, "app/build.gradle.kts").readText()
     private val gradleProperties = File(androidDir, "gradle.properties").readText()
+    private val connectedTestResolver = File(
+        repoRoot,
+        "scripts/ci/gradle-resolve-connected-test.init.gradle.kts",
+    ).readText()
 
     @Test
     fun `the toolchain stays at or above the compatible issue 3841 baseline`() {
@@ -48,6 +52,29 @@ class ToolchainContractTest {
         assertFalse(gradleProperties.contains("org.gradle.warning.mode=none"))
         assertFalse(buildScript.contains("by tasks.registering"))
         assertFalse(buildScript.contains("project.properties"))
+    }
+
+    @Test
+    fun `connected test resolver fails closed and resolves AGP 9 UTP files`() {
+        assertTrue(
+            "AGP 9.5.3 exposes resolvable unified-test-platform configurations",
+            connectedTestResolver.contains(
+                """it.name.startsWith("unified-test-platform") && it.isCanBeResolved""",
+            ),
+        )
+        assertFalse(
+            "the retired internal-only prefix must not be the selection criterion",
+            connectedTestResolver.contains("""it.name.startsWith("_internal-unified-test-platform")"""),
+        )
+        assertTrue(
+            "an AGP release without the expected UTP configurations must fail the resolver",
+            connectedTestResolver.contains("check(platform.isNotEmpty())"),
+        )
+        assertTrue(connectedTestResolver.contains("platform.forEach { conf ->"))
+        assertTrue(
+            "every selected UTP configuration must be resolved to files, not only its dependency graph",
+            connectedTestResolver.contains("conf.files.size"),
+        )
     }
 
     @Test
