@@ -12,9 +12,16 @@
  *   * every `BUN_VERSION:` env and every literal `bun-version:` input in
  *     .github/workflows/ and .github/actions/ must equal it (an
  *     `${{ env.BUN_VERSION }}` reference is fine — the env it names is checked);
+ *   * every `oven-sh/setup-bun` step must set an explicit `bun-version` — no
+ *     bare step (installs latest) and no `bun-version-file` indirection;
  *   * every `FROM oven/bun:` base in every tracked Dockerfile must be that
  *     version (or its -slim variant), pinned by a sha256 digest, and all
- *     references to the same tag must agree on ONE digest;
+ *     references to the same tag must agree on ONE digest. `--platform=…`
+ *     flags, a `docker.io/(library/)?` registry prefix and `ARG`-indirected
+ *     bases (`ARG X=oven/bun:…` + `FROM ${X}`) are parsed too, and ANY tracked
+ *     `oven/bun:` text in a shape the parser does not recognise fails the
+ *     guard rather than passing silently (docs/ holds historical prose and
+ *     is exempt; comment lines are prose, not pins);
  *   * Dockerfile.ci-base's `ARG BUN_VERSION` (the bun.sh installer pin), the
  *     telephony wire scripts' BUN_IMAGE and scripts/update-image-digests.sh's
  *     oven/bun tags must agree too;
@@ -22,7 +29,11 @@
  *     back (newer Bun defaults to text; a stray lockb is the drift vector).
  *
  * A version bump is ONE PR moving every pin together; this test fails on any
- * pin left behind. It reads only the repo — no network, no registry lookups.
+ * pin left behind. Dependabot is told to ignore oven/bun (.github/dependabot.yml)
+ * because a docker bump only touches Dockerfiles and would fail this guard:
+ * bump .mise.toml and every pin in one PR, then refresh the image digests with
+ * `scripts/update-image-digests.sh` and paste them into every site it names.
+ * It reads only the repo — no network, no registry lookups.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -78,22 +89,46 @@ function unquote(raw: string): string {
 
 interface ImageRef { file: string; line: number; tag: string; digest: string | null }
 
-/** oven/bun references in FROM lines, BUN_IMAGE assignments and the digest-refresh script's tag list. */
-function imageRefs(file: string, text: string): ImageRef[] {
-  const out: ImageRef[] = []
+/** The non-Dockerfile files that carry oven/bun pins the guard parses. */
+const OTHER_PIN_FILES = [
+  'deploy/docker/tests/telephony/run-asterisk-wire.sh',
+  'deploy/docker/tests/telephony/run-freeswitch-wire.sh',
+  'scripts/update-image-digests.sh',
+]
+
+/**
+ * Line shapes the parser accounts for. A line carrying `oven/bun:` in any
+ * other shape is reported as unaccounted and fails the guard — a new way of
+ * naming the base image must not slip past the pin check (#3870 review F1).
+ */
+const FROM_SHAPE = /^FROM\s+(?:--platform=\S+\s+)?(?:docker\.io\/(?:library\/)?)?oven\/bun:/
+const ARG_SHAPE = /^\s*ARG\s+[A-Za-z_]\w*=["']?(?:docker\.io\/(?:library\/)?)?oven\/bun:/
+const BUN_IMAGE_SHAPE = /\bBUN_IMAGE=["'](?:docker\.io\/(?:library\/)?)?oven\/bun:/
+const LISTED_SHAPE = /^\s*["'](?:docker\.io\/(?:library\/)?)?oven\/bun:[^"']+["'],?\s*$/
+const OVEN_REF = /(?:docker\.io\/(?:library\/)?)?oven\/bun:([^\s"'@]+)(?:@sha256:([0-9a-f]{64}))?/g
+
+/** True for comment prose (shell/Dockerfile/YAML `#` lines), which is not a pin. */
+const isComment = (line: string): boolean => /^\s*#/.test(line)
+
+/**
+ * oven/bun references in FROM lines (with --platform / registry prefix),
+ * ARG-default bases, BUN_IMAGE assignments and the digest-refresh script's
+ * tag list — plus every `oven/bun:` line none of those shapes accounts for.
+ */
+function imageRefs(file: string, text: string): { refs: ImageRef[]; unaccounted: string[] } {
+  const refs: ImageRef[] = []
+  const unaccounted: string[] = []
   text.split('\n').forEach((line, i) => {
-    const from = /^FROM\s+(oven\/bun:\S+)/.exec(line)
-    const image = /BUN_IMAGE="(oven\/bun:[^"]+)"/.exec(line)
-    const listed = /^\s*"(oven\/bun:[^"]+)"/.exec(line)
-    for (const m of [from, image, listed]) {
-      if (!m) continue
-      const ref = /^oven\/bun:([^@\s]+)(?:@sha256:([0-9a-f]{64}))?/.exec(m[1])
-      expect(ref, `${file}:${i + 1}: unparseable oven/bun reference ${m[1]}`).not.toBeNull()
-      const r = ref as RegExpExecArray
-      out.push({ file, line: i + 1, tag: r[1], digest: r[2] ?? null })
+    if (!line.includes('oven/bun:') || isComment(line)) return
+    const known = FROM_SHAPE.test(line) || ARG_SHAPE.test(line) || BUN_IMAGE_SHAPE.test(line) || LISTED_SHAPE.test(line)
+    const matches = known ? [...line.matchAll(OVEN_REF)] : []
+    if (matches.length === 0) {
+      unaccounted.push(`${file}:${i + 1}: ${line.trim()}`)
+      return
     }
+    for (const m of matches) refs.push({ file, line: i + 1, tag: m[1], digest: m[2] ?? null })
   })
-  return out
+  return { refs, unaccounted }
 }
 
 describe('one Bun version everywhere (#3865)', () => {
@@ -119,11 +154,13 @@ describe('one Bun version everywhere (#3865)', () => {
     const dockerfiles = trackedDockerfiles()
     expect(dockerfiles.length, 'no tracked Dockerfiles found').toBeGreaterThan(3)
     const refs: ImageRef[] = []
-    for (const file of dockerfiles) refs.push(...imageRefs(file, read(file)))
-    for (const file of ['deploy/docker/tests/telephony/run-asterisk-wire.sh', 'deploy/docker/tests/telephony/run-freeswitch-wire.sh']) {
-      refs.push(...imageRefs(file, read(file)))
+    const unaccounted: string[] = []
+    for (const file of [...dockerfiles, ...OTHER_PIN_FILES]) {
+      const r = imageRefs(file, read(file))
+      refs.push(...r.refs)
+      unaccounted.push(...r.unaccounted)
     }
-    refs.push(...imageRefs('scripts/update-image-digests.sh', read('scripts/update-image-digests.sh')))
+    expect(unaccounted, 'oven/bun lines in a shape the parser does not account for — extend imageRefs').toEqual([])
     expect(refs.length, 'no oven/bun references found — the guard would pass vacuously').toBeGreaterThan(5)
 
     const allowed = new Set([expected, `${expected}-slim`])
@@ -143,6 +180,43 @@ describe('one Bun version everywhere (#3865)', () => {
     }
     const split = [...byTag.entries()].filter(([, digests]) => digests.size > 1).map(([tag, digests]) => `oven/bun:${tag} pinned to ${digests.size} different digests`)
     expect(split, 'one tag must mean one digest everywhere').toEqual([])
+  })
+
+  it('no tracked oven/bun reference outside the parsed files escapes the guard', () => {
+    const r = spawnSync('git', ['grep', '-I', '-l', '-F', 'oven/bun:'], { cwd: ROOT, encoding: 'utf8' })
+    expect(r.status === 0 || r.status === 1, 'git grep must succeed').toBe(true)
+    const parsed = new Set([...trackedDockerfiles(), ...OTHER_PIN_FILES])
+    const unaccounted: string[] = []
+    for (const file of r.stdout.split('\n').filter(Boolean)) {
+      if (parsed.has(file)) continue // judged by the image test above
+      if (file.startsWith('docs/')) continue // historical planning prose, not pins
+      if (file === 'scripts/ci/bun-version-pins.test.ts') continue // the guard itself
+      read(file).split('\n').forEach((line, i) => {
+        if (line.includes('oven/bun:') && !isComment(line)) unaccounted.push(`${file}:${i + 1}: ${line.trim()}`)
+      })
+    }
+    expect(unaccounted, 'oven/bun references the guard does not parse — extend imageRefs (or move prose to docs/)').toEqual([])
+  })
+
+  it('every oven-sh/setup-bun step pins bun-version explicitly', () => {
+    interface UsesStep { name?: string; uses?: string; with?: Record<string, unknown> }
+    const files = [...yamlFiles('.github/workflows'), ...yamlFiles('.github/actions')]
+    const wrong: string[] = []
+    let steps = 0
+    for (const file of files) {
+      const doc = Bun.YAML.parse(read(file)) as { jobs?: Record<string, { steps?: UsesStep[] }>; runs?: { steps?: UsesStep[] } }
+      const all = [...Object.values(doc.jobs ?? {}).flatMap((j) => j.steps ?? []), ...(doc.runs?.steps ?? [])]
+      for (const s of all) {
+        if (!s.uses?.startsWith('oven-sh/setup-bun@')) continue
+        steps++
+        const w = s.with ?? {}
+        if (w['bun-version-file'] !== undefined) wrong.push(`${file}: step "${s.name}" uses bun-version-file — pin bun-version explicitly`)
+        if (typeof w['bun-version'] !== 'string' || w['bun-version'].trim() === '')
+          wrong.push(`${file}: step "${s.name}" has no explicit bun-version (a bare setup-bun installs latest)`)
+      }
+    }
+    expect(steps, 'no setup-bun steps found — the guard would pass vacuously').toBeGreaterThan(10)
+    expect(wrong, 'setup-bun steps without an explicit bun-version pin').toEqual([])
   })
 
   it("Dockerfile.ci-base's installer ARG matches the pin", () => {
