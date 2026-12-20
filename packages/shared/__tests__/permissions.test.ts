@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test'
 import {
+  CATALOG_VERSION,
   PERMISSION_CATALOG,
   PERMISSION_GROUP_DOMAINS,
   DEFAULT_ROLES,
@@ -166,7 +167,7 @@ describe('recovery:* are catalogued hub permissions (#3292)', () => {
   })
 
   test('the hub-admin template carries manage, view and approve', () => {
-    const granted = expandPermissions(getDefaultRole('hub-admin').permissions)
+    const granted = expandPermissions(getDefaultRole('hub-admin').permissions, CATALOG_VERSION)
     expect(granted).toEqual(expect.arrayContaining(['recovery:manage', 'recovery:view', 'recovery:approve']))
   })
 

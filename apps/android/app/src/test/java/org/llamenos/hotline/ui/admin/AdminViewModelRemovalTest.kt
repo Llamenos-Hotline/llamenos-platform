@@ -69,7 +69,7 @@ class AdminViewModelRemovalTest {
         server.shutdown()
     }
 
-    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService(), mockk(), mockk<SessionState>(relaxed = true), writer)
+    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), CryptoService(), mockk(), mockk<SessionState>(relaxed = true), writer, server.activeHubState)
 
     @Test
     fun `deleting a volunteer takes every bundle from them on the active hub's chain`() {

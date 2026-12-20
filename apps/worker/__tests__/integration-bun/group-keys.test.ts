@@ -37,7 +37,7 @@ import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../.
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, HubTier, HubValueType, SealedHeader, SealedTier, StoredSealedTier, ThreadGeneration, V2Rotation } from '@protocol/schemas/sealed'
 import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
-import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { hubRolesDrift } from '../helpers/hub-roles-invariant'
 
@@ -126,7 +126,7 @@ async function makeClient(name: string): Promise<Client> {
   return new Client(name, signingSeed, encryptionSeed, kemSeed, pubkey, { seq: 1, hash: link.entryHash })
 }
 
-const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions, CATALOG_VERSION)
 const bundle = (name: string, permissions: string[]) => {
   const sorted = [...new Set(permissions)].sort()
   return { type: 'policy' as const, kind: 'bundle', bundle: name, permissions: sorted, permsHash: bundlePermsHashMock(sorted) }

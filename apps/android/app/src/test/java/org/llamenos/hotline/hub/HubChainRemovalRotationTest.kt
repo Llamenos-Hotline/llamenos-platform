@@ -57,8 +57,11 @@ class HubChainRemovalRotationTest {
         val firstMembers: List<String> = emptyList(),
     )
 
-    /** The users a landed `roleGrant` named, in order. */
+    /** The users and bundles a landed `roleGrant` named, in order. */
     private val grantedUsers = mutableListOf<String>()
+    private val grantedBundles = mutableListOf<String>()
+    /** Set by a race test: another device completed the remaining write after this one's first link. */
+    private var completedByOtherDevice: List<String>? = null
 
     private var stale = listOf<Stale>()
     private var memberBundles = listOf<String>()
@@ -127,7 +130,11 @@ class HubChainRemovalRotationTest {
     private fun verifiedJson(): String {
         val seq = 4 + appended.size
         val bundles = array(listOf("role-volunteer", "role-reviewer").map { """{"bundle":"$it","permissions":[],"permsHash":"${hash(1)}"}""" })
-        val held = if (appended.any { it == "roleRevoke" }) emptyList() else memberBundles
+        val held = when {
+            appended.isNotEmpty() && completedByOtherDevice != null -> completedByOtherDevice.orEmpty()
+            appended.any { it == "roleRevoke" } -> emptyList()
+            else -> (memberBundles + grantedBundles).distinct()
+        }
         val members = array(
             listOfNotNull(
                 """{"user":"$signer","bundles":["role-hub-admin"],"permissions":${strings(signerPermissions)}}""",
@@ -239,7 +246,10 @@ class HubChainRemovalRotationTest {
                         intent.string("type") == "rotationPolicy" -> "rotationPolicy:${intent.string("group")}"
                         else -> intent.string("type")
                     }
-                    link["intent"]?.jsonObject?.takeIf { it.string("type") == "roleGrant" }?.let { grantedUsers += it.string("user") }
+                    link["intent"]?.jsonObject?.takeIf { it.string("type") == "roleGrant" }?.let {
+                        grantedUsers += it.string("user")
+                        grantedBundles += it.string("bundle")
+                    }
                     // One transaction: the link and the grants sent with it.
                     granted += body["grants"]?.jsonArray.orEmpty().map { it.jsonObject.string("group") }
                     if (lockAfterRotation && "rotate" in link) {
@@ -311,6 +321,32 @@ class HubChainRemovalRotationTest {
         stale = listOf(Stale("admin", listOf(member)))
         setBundles(listOf("role-volunteer"))
         assertEquals(listOf("roleGrant", "roleRevoke", "removal:admin"), appended)
+    }
+
+    @Test
+    fun `a partial revoke and an empty re-decision still rotates the removal`() {
+        memberBundles = listOf("role-a", "role-b")
+        stale = listOf(Stale("admin", listOf(member)))
+        refusedPost = 2
+        refusal = 409 to """{"error":"The hub chain head moved","code":"chain_head_moved"}"""
+
+        val pending = setBundles(emptyList())
+
+        assertEquals(listOf("roleRevoke", "removal:admin"), appended)
+        assertEquals(0, pending)
+    }
+
+    @Test
+    fun `a partial first-member grant and an empty re-decision still rotates the group`() {
+        stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
+        refusedPost = 2
+        refusal = 409 to """{"error":"The hub chain head moved","code":"chain_head_moved"}"""
+        completedByOtherDevice = listOf("role-reviewer", "role-volunteer")
+
+        val pending = setBundles(listOf("role-reviewer", "role-volunteer"))
+
+        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(0, pending)
     }
 
     @Test

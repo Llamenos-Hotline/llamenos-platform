@@ -452,4 +452,44 @@ describe('report re-wrap gate: a key newer than the message needs confirmation (
     expect(gaps.messages).toEqual([])
     await expect(readAs(messageId, reviewer.devices[0])).rejects.toThrow('no envelope')
   })
+
+  it('verification before an X25519 overwrite authorizes no history until the replacement is verified afresh', async () => {
+    const { plaintext, reportId, messageId, row } = await assignedAgedReport('overwrite')
+    const original = await stampDevice(reviewer.devices[0], 2 * HOUR)
+    await stampDevice(reviewer.devices[1], 0)
+    await verify(original, reviewer.pubkey, HOUR)
+
+    const replacement = makeKeypair()
+    await db.update(devices).set({ x25519Pubkey: replacement.recipient, x25519SetAt: new Date() })
+      .where(eq(devices.id, original.id))
+
+    const gaps = await service.listReportAssigneeEnvelopeGaps(reportId, HUB_ID)
+    expect(gaps.recipients.find(r => r.pubkey === replacement.recipient)?.confirmed).toBe(false)
+    expect(gaps.messages).toEqual([])
+    const own = (row.readerEnvelopes as RecipientEnvelope[]).find(e => e.pubkey === admin.recipient)!
+    const key = unwrapContentKey(own, admin.secret)
+    await expectServiceError(
+      service.addReportAssigneeEnvelopes(reportId, HUB_ID, adminUser.pubkey, [{
+        messageId,
+        envelope: { pubkey: replacement.recipient, ...shapeSeal('message-key', hexToBytes(replacement.recipient), [], key) },
+      }]),
+      400,
+    )
+    await expect(readAs(messageId, replacement)).rejects.toThrow('no envelope')
+
+    await verify(original, reviewer.pubkey)
+    expect(await adminClientRewrap(reportId)).toBe(1)
+    expect(await readAs(messageId, replacement)).toBe(plaintext)
+  })
+
+  it('a current hub admin\'s verification authorizes history re-wrap and decryption', async () => {
+    const { plaintext, reportId, messageId } = await assignedAgedReport('hub-admin')
+    const device = await stampDevice(reviewer.devices[0], 0)
+    await stampDevice(reviewer.devices[1], 0)
+    await verify(device, adminUser.pubkey)
+
+    expect((await service.listReportAssigneeEnvelopeGaps(reportId, HUB_ID)).recipients.find(r => r.pubkey === reviewer.devices[0].recipient)?.confirmed).toBe(true)
+    expect(await adminClientRewrap(reportId)).toBe(1)
+    expect(await readAs(messageId, reviewer.devices[0])).toBe(plaintext)
+  })
 })

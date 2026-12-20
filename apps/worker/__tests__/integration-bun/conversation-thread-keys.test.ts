@@ -54,7 +54,7 @@ import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../.
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import { messageDocRef, respondersGroup, type GroupGrant, type GroupRef, type SealedHeader, type SealedTier, type ThreadGeneration, type V2Rotation } from '@protocol/schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
-import { DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
@@ -212,7 +212,7 @@ async function addDevice(user: Client): Promise<Client> {
   return new Client(`${user.name}-dev2`, signingSeed, encryptionSeed, kemSeed, user.pubkey, user.head)
 }
 
-const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions)
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions, CATALOG_VERSION)
 const bundle = (name: string, permissions: string[]) => {
   const sorted = [...new Set(permissions)].sort()
   return { type: 'policy' as const, kind: 'bundle', bundle: name, permissions: sorted, permsHash: bundlePermsHashMock(sorted) }

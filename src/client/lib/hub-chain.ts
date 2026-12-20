@@ -634,7 +634,16 @@ export function appendIntents(
   signer: string,
   intents: (verified: HubChainVerified) => LinkIntent[] | Promise<LinkIntent[]>,
 ): Promise<HubChainVerified> {
-  return serialisedForHub(hubId, async () => {
+  return serialisedForHub(hubId, () => appendIntentsNow(hubId, signer, intents))
+}
+
+/** {@link appendIntents}, for a caller already holding the hub's queue. */
+async function appendIntentsNow(
+  hubId: string,
+  signer: string,
+  intents: (verified: HubChainVerified) => LinkIntent[] | Promise<LinkIntent[]>,
+): Promise<HubChainVerified> {
+  {
     let lastRace: unknown
     const landed = new Set<string>()
     for (let writes = 0; ; writes++) {
@@ -661,7 +670,7 @@ export function appendIntents(
         lastRace = err
       }
     }
-  })
+  }
 }
 
 /**
@@ -1267,8 +1276,8 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
           const wanted = new Set(bundleIds)
           const grants = [...wanted].filter(b => !held.has(b)).sort().map(bundle => ({ type: 'roleGrant', user, bundle }) satisfies LinkIntent)
           const revokes = [...held].filter(b => !wanted.has(b)).sort().map(bundle => ({ type: 'roleRevoke', user, bundle }) satisfies LinkIntent)
-          revoked = revokes.length > 0
-          granted = grants.length > 0
+          revoked = revoked || revokes.length > 0
+          granted = granted || grants.length > 0
           return [
             ...(await missingBundlePolicies(hubId, signer, v.state, bundleIds)),
             ...grants,
@@ -1308,7 +1317,7 @@ export function signMemberIn(
     let granted = false
     const verified = await appendIntentsNow(hubId, signer, async v => {
       const wanted = await intents(v)
-      granted = wanted.some(i => i.type === 'roleGrant' && i.user === member)
+      granted = granted || wanted.some(i => i.type === 'roleGrant' && i.user === member)
       return wanted
     })
     return granted ? rotateForFirstMember(hubId, signer, member, verified) : verified

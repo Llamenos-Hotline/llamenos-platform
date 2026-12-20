@@ -768,10 +768,10 @@ final class HubChainService: @unchecked Sendable {
 
     /// Whether the last decision of a write revoked (or granted) anything (a decision may
     /// run more than once: a lost head race re-decides on the new head).
-    private final class DecisionFlag: @unchecked Sendable {
+    final class DecisionFlag: @unchecked Sendable {
         private let lock = NSLock()
         private var flag = false
-        func set(_ value: Bool) { lock.withLock { flag = value } }
+        func set(_ value: Bool) { lock.withLock { flag = flag || value } }
         var value: Bool { lock.withLock { flag } }
     }
 

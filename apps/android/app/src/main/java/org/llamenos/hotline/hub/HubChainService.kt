@@ -647,8 +647,8 @@ class HubChainService @Inject constructor(
                 val wanted = bundleIds.toSet()
                 val grants = (wanted - held).sorted().map { b -> buildJsonObject { put("type", "roleGrant"); put("user", user); put("bundle", b) } }
                 val revokes = (held - wanted).sorted().map { b -> buildJsonObject { put("type", "roleRevoke"); put("user", user); put("bundle", b) } }
-                revoked = revokes.isNotEmpty()
-                granted = grants.isNotEmpty()
+                revoked = revoked || revokes.isNotEmpty()
+                granted = granted || grants.isNotEmpty()
                 missingBundlePolicies(hubId, signer, verified.state, bundleIds) + grants + revokes
             }
             when {
@@ -673,7 +673,7 @@ class HubChainService @Inject constructor(
             var granted = false
             val signedIn = appendIntentsNow(hubId, signer) { current ->
                 intents(current).also { wanted ->
-                    granted = wanted.any { it["type"]?.jsonPrimitive?.content == "roleGrant" && it["user"]?.jsonPrimitive?.content == member }
+                    granted = granted || wanted.any { it["type"]?.jsonPrimitive?.content == "roleGrant" && it["user"]?.jsonPrimitive?.content == member }
                 }
             }
             if (granted) {

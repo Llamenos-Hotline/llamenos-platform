@@ -551,7 +551,8 @@ describe('role writes are signed links built from intent (#3133)', () => {
       // The signer's own bundle is defined: a founder holding an undefined one has an unfinished founding.
       const bundles = new Set(['role-hub-admin', ...defined])
       const held = new Set(memberBundles)
-      for (const { intent } of mocks.appended as { intent: { type: string; bundle: string; user?: string } }[]) {
+      for (const { intent } of mocks.appended as { intent?: { type: string; bundle: string; user?: string } }[]) {
+        if (!intent) continue
         if (intent.type === 'bundlePolicy') bundles.add(intent.bundle)
         if (intent.type === 'roleGrant' && intent.user === MEMBER) held.add(intent.bundle)
         if (intent.type === 'roleRevoke' && intent.user === MEMBER) held.delete(intent.bundle)
@@ -621,6 +622,50 @@ describe('role writes are signed links built from intent (#3133)', () => {
     expect(intents()).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
   })
 
+  it('a partial revoke followed by an empty re-decision still rotates the removal', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], ['role-a', 'role-b'], ['role-a', 'role-b'])
+    const crate = mocks.verify.getMockImplementation()!
+    mocks.verify.mockImplementation(() => {
+      const v = crate()
+      // The second revoke lost its race, but another admin's identical one landed:
+      // the next verified state has nothing left for this run to revoke.
+      if (mocks.appended.length > 0) v.state.members = v.state.members.filter(m => m.user !== MEMBER)
+      return v
+    })
+    mocks.unlocked = true
+    mocks.stale = [{ group: 'admin', kind: 'purpose', subject: 'admin', epoch: 1, departed: [MEMBER], firstMembers: [] }]
+    mocks.appendFails = [undefined, new ApiError(409, '{"code":"chain_head_moved"}')]
+
+    await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
+
+    expect((mocks.appended as { intent?: { type: string }; rotate?: string }[]).map(l => l.intent?.type ?? l.rotate)).toEqual(['roleRevoke', 'admin'])
+    expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
+  })
+
+  it('a partial first-member grant followed by an empty re-decision still rotates the group', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], [], ['role-a', 'role-b'])
+    const crate = mocks.verify.getMockImplementation()!
+    mocks.verify.mockImplementation(() => {
+      const v = crate()
+      // Another admin landed the second grant after this one's first succeeded.
+      if (mocks.appended.length > 0) {
+        v.state.members = v.state.members.filter(m => m.user !== MEMBER)
+        v.state.members.push({ user: MEMBER, bundles: ['role-a', 'role-b'], permissions: [] })
+      }
+      return v
+    })
+    mocks.unlocked = true
+    mocks.stale = [{ group: 'fax', kind: 'purpose', subject: 'fax', epoch: 1, departed: [], firstMembers: [MEMBER] }]
+    mocks.appendFails = [undefined, new ApiError(409, '{"code":"chain_head_moved"}')]
+
+    await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-a', 'role-b'])).rekeyed
+
+    expect((mocks.appended as { intent?: { type: string }; rotate?: string }[]).map(l => l.intent?.type ?? l.rotate)).toEqual(['roleGrant', 'fax'])
+    expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
+  })
+
   it('a write is reported done only once the verified chain holds it; one that never shows up fails, naming what is left', async () => {
     const hub = newHub()
     chainAt(hub, 4, ['hubs:manage-members'], [], ['role-volunteer'])
@@ -672,18 +717,26 @@ describe('a removal rotates in the same action (#2961)', () => {
   const chainOf = (hub: string, memberBundles: string[], signerPerms = ['hubs:manage-members']) => {
     mocks.unlocked = true
     mocks.pages = Array.from({ length: 24 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
-    mocks.verify.mockImplementation(() => ({
-      ...verified(hub, 4 + mocks.appended.length),
-      state: {
-        bootstrap: 0,
-        founder: SIGNER,
-        bundles: ['role-volunteer', 'role-reviewer'].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
-        members: [
-          { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
-          ...(memberBundles.length ? [{ user: MEMBER, bundles: memberBundles, permissions: [] }] : []),
-        ],
-      },
-    }))
+    mocks.verify.mockImplementation(() => {
+      const held = new Set(memberBundles)
+      for (const { intent } of mocks.appended as { intent?: { type: string; bundle: string; user?: string } }[]) {
+        if (!intent) continue
+        if (intent.type === 'roleGrant' && intent.user === MEMBER) held.add(intent.bundle)
+        if (intent.type === 'roleRevoke' && intent.user === MEMBER) held.delete(intent.bundle)
+      }
+      return {
+        ...verified(hub, 4 + mocks.appended.length),
+        state: {
+          bootstrap: 0,
+          founder: SIGNER,
+          bundles: ['role-hub-admin', 'role-volunteer', 'role-reviewer'].map(b => ({ bundle: b, permissions: [], permsHash: H(1) })),
+          members: [
+            { user: SIGNER, bundles: ['role-hub-admin'], permissions: signerPerms },
+            ...(held.size ? [{ user: MEMBER, bundles: [...held], permissions: [] }] : []),
+          ],
+        },
+      }
+    })
   }
   /** The groups whose grants the server stored, in order. */
   const granted = () => (mocks.granted as { group: string }[]).map(g => g.group)
@@ -847,7 +900,9 @@ describe('a removal rotates in the same action (#2961)', () => {
       const hub = newHub()
       chainOf(hub, [])
       mocks.stale = [firstMemberOf('fax', [MEMBER])]
-      await signMemberIn(hub, SIGNER, MEMBER, () => [{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+      await signMemberIn(hub, SIGNER, MEMBER, v => v.state.members.some(m => m.user === MEMBER)
+        ? []
+        : [{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
       expect(appended()).toEqual(['roleGrant', 'removal:fax'])
       expect(granted()).toEqual(['fax'])
       expect(await refreshRotationPending(hub)).toEqual([])
