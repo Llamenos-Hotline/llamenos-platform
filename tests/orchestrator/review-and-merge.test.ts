@@ -294,7 +294,7 @@ describe('runReviewAndMerge', () => {
   })
 
   it('with a code-owner credential wired, a PASS approves as rhonda before merging (#3868)', async () => {
-    const approveAsGate = vi.fn(async () => {})
+    const approveAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
     const deps = baseDeps({ approveAsGate })
     const outcome = await runReviewAndMerge('9', deps, { merge: true })
     expect(outcome).toEqual({ kind: 'merged', pr: '9', headSha: 'head111' })
@@ -303,7 +303,7 @@ describe('runReviewAndMerge', () => {
   })
 
   it('a FAIL requests changes as the code owner carrying the findings (#3868)', async () => {
-    const requestChangesAsGate = vi.fn(async () => {})
+    const requestChangesAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
     const deps = baseDeps({
       requestChangesAsGate,
       invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'VERDICT: FAIL — F1 issue (blocking): x' })),

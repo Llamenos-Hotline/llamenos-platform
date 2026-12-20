@@ -479,7 +479,7 @@ describe('rail: #1092\'s per-specialist checks are deleted (#1158)', () => {
 
   it('the publishing job is separate, GitHub-hosted, and with the carrier refresh the ONLY writers', () => {
     const jobs = (parseYaml(reviewYml) as { jobs: Record<string, { 'runs-on': unknown; permissions?: Record<string, string>; needs?: unknown }> }).jobs
-    expect(Object.keys(jobs)).toEqual(['fleet-review', 'publish-reviews', 'refresh-carrier'])
+    expect(Object.keys(jobs)).toEqual(['fleet-review', 'publish-reviews', 'infra-rerun', 'refresh-carrier'])
     // #2813: the carrier refresh re-runs the head's one `fleet/review`
     // carrier after a review request. GitHub-hosted, after the review, and
     // its only write is `actions` — it runs no repository code.
@@ -487,6 +487,13 @@ describe('rail: #1092\'s per-specialist checks are deleted (#1158)', () => {
     expect(refresh?.['runs-on']).toBe('ubuntu-latest')
     expect(refresh?.needs).toEqual(['fleet-review'])
     expect(refresh?.permissions).toEqual({ actions: 'write', checks: 'read' })
+    // #3868 F5: the infrastructure re-run is its own GitHub-hosted job with
+    // actions:write, AFTER publish-reviews completes (the run is then
+    // completed). publish-reviews itself stays actions:read.
+    const rerun = jobs['infra-rerun']
+    expect(rerun?.['runs-on']).toBe('ubuntu-latest')
+    expect(rerun?.needs).toEqual(['fleet-review', 'publish-reviews'])
+    expect(rerun?.permissions).toEqual({ actions: 'write', 'pull-requests': 'read' })
     // The job that runs a model next to the review key stays read-only.
     // `checks: read` (#1187) is the merge-queue arm's only new grant: it
     // reads the `fleet/review` check run already recorded on the queued PR's

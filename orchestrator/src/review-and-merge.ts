@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
-import { REPO, gh, ghJson } from './gh.js'
+import { REPO, gh, ghJson, describeGhFailure } from './gh.js'
 import { GH_PR_FILES_API_CAP } from './gh-pr-files.js'
 import {
   GITHUB_API, appApiRequest, checkVerdictRecorder, describeRecorderFailure, fetchAppHttp,

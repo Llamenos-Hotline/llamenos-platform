@@ -10,7 +10,7 @@ import {
 import { cacheArtifactName, reviewSetTag, reviewBinding, verdictArtifactState, isTreeSha } from './review-cache.js'
 import { readAppRecordedVerdict, type AppRecordedVerdict } from './review-app-verdict.js'
 import {
-  decideReviewGateAction, readPrReviews, FLEET_REVIEW_BOT_LOGIN, type PrReviewSummary, type CoverageResult,
+  decideReviewGateAction, readPrReviews, type PrReviewSummary, type CoverageResult,
 } from './review-gate.js'
 import { tierFor } from './impact.js'
 import { laneIdFromBranch, QUEUE_CLEARED_LABEL } from './ci.js'
@@ -1136,7 +1136,7 @@ async function feedBranch(
       if (infra !== undefined) result.infraRequeued.push(infra)
       group.push({ pr: pr.number, files: new Set(files) })
       mergeCache.heads.set(pr.number, Promise.resolve(pr.headRefOid))
-      deps.log(`queue-feed: ${ejected ? 'RE-ARMED ejected' : 'armed'} pr ${pr.number} (${pr.headRefName}) for the ${branch} merge queue — ${coverage.via}`)
+      deps.log(`queue-feed: ${ejected ? 'RE-ARMED ejected' : 'armed'} pr ${pr.number} (${pr.headRefName}) for the ${branch} merge queue — ${action.via}`)
       if (isolation?.isolate === true) break // an iOS-gate-risk PR is the whole group — stop the pass here
     } catch (e) {
       // A hold the arming point found that this pass's own read did not (the

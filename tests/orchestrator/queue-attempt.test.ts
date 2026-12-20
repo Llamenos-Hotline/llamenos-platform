@@ -583,6 +583,7 @@ function harness(attemptJobs: RunJob[], opts: HarnessOpts = {}): Harness {
     readHeadTree: async () => TREE,
     readPrCommits: async () => undefined,
     readPrReviews: async () => [],
+    readAppRecordedVerdict: async () => ({ kind: 'none', reason: 'no recorded verdict' }),
     listQueueEntries: async () => ({ queue: true, prs: [] }),
     fetchBranchRules: async () => [{ type: 'merge_queue', parameters: { min_entries_to_merge: 1, max_entries_to_merge: 5, grouping_strategy: 'ALLGREEN' } }],
     verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
