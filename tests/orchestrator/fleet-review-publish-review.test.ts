@@ -26,9 +26,9 @@ const INFRA_STEP = 'Infrastructure outcome — comment, and re-run once (#3861)'
 interface WorkflowStep { name?: string; run?: string }
 interface WorkflowDoc { jobs: Record<string, { steps: WorkflowStep[] }> }
 
-function stepScript(name: string): string {
-  const j = (parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc).jobs['publish-reviews']
-  if (!j) throw new Error('no "publish-reviews" job — the parser must not pass vacuously')
+function stepScript(name: string, job = 'publish-reviews'): string {
+  const j = (parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc).jobs[job]
+  if (!j) throw new Error(`no "${job}" job — the parser must not pass vacuously`)
   const s = j.steps.find((x) => x.name === name)
   if (!s || typeof s.run !== 'string') throw new Error(`no "${name}" step with a run: block — vacuous`)
   return s.run
@@ -87,6 +87,9 @@ case "$path" in
       if [ "\${FAIL_REVIEW_POST:-}" = "1" ] && [ "$n" -le 1 ]; then
         echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1
       fi
+      if [ "\${FAIL_ALL_REVIEW_POSTS:-}" = "1" ]; then
+        echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1
+      fi
       cp "$input" "${join(work, 'posted-review')}.json"
       exit 0
     fi
@@ -109,7 +112,7 @@ esac
 
 function runStep(name: string, opts: {
   token: string; payload?: Payload; bin: string
-  env?: Record<string, string>
+  env?: Record<string, string>; job?: string
 }): { status: number | null; out: string } {
   const temp = join(work, 'runner-temp')
   mkdirSync(join(temp, 'review-report'), { recursive: true })
@@ -117,7 +120,7 @@ function runStep(name: string, opts: {
     writeFileSync(join(temp, 'review-report', 'review-payload.json'), JSON.stringify(opts.payload))
   }
   const file = join(work, 'step.sh')
-  writeFileSync(file, stepScript(name))
+  writeFileSync(file, stepScript(name, opts.job))
   const r = spawnSync('bash', ['-e', file], {
     encoding: 'utf8',
     env: {
@@ -187,23 +190,42 @@ describe('rail: the publish job posts the review that is the gate (#3861)', () =
     expect(r.out).toContain('retrying without them')
   })
 
-  it('a substantive outcome with no payload warns and posts nothing — the infra step says so', () => {
+  it('a FAIL with no payload still posts a body-only REQUEST_CHANGES — the rejection lands (#3868 F3)', () => {
     const bin = installGh()
     const r = runStep(REVIEW_STEP, { token: 'REJECTED:reviewed', bin })
     expect(r.status, r.out).toBe(0)
-    expect(r.out).toContain('no review payload exists')
-    expect(calls()).toEqual([])
+    const posted = JSON.parse(readFileSync(join(work, 'posted-review.json'), 'utf8')) as Payload
+    expect(posted.event).toBe('REQUEST_CHANGES')
+    expect(posted.comments).toEqual([])
+    expect(posted.body).toContain('Changes requested')
+    expect(r.out).toContain('body-only REQUEST_CHANGES')
+  })
+
+  it('a PASS with no payload posts nothing — the PASS is the recorded verdict', () => {
+    const bin = installGh()
+    const r = runStep(REVIEW_STEP, { token: 'PASS:reviewed', bin })
+    expect(r.status, r.out).toBe(0)
+    expect(calls().some((c) => c.includes('-X POST') && c.includes('/reviews'))).toBe(false)
+  })
+
+  it('a post that cannot land fails the job loudly — never a silent success (#3868 F3)', () => {
+    const bin = installGh()
+    const r = runStep(REVIEW_STEP, { token: 'REJECTED:reviewed', payload: payload(), bin, env: { FAIL_ALL_REVIEW_POSTS: '1' } })
+    expect(r.status, r.out).not.toBe(0)
+    expect(r.out).toContain('the verdict did not land')
   })
 })
 
-describe('rail: an infrastructure outcome comments once and re-runs once (#3861)', () => {
-  it('NO-VERDICT comments the cause and re-runs the run once', () => {
+describe('rail: an infrastructure outcome comments once; the re-run lives in infra-rerun (#3868 F5)', () => {
+  it('NO-VERDICT comments the cause but does NOT re-run from this actions:read job', () => {
     const bin = installGh()
     const r = runStep(INFRA_STEP, { token: 'NO-VERDICT:engine-unavailable', bin })
     expect(r.status, r.out).toBe(0)
     const c = calls()
     expect(c.some((x) => x.startsWith('pr comment'))).toBe(true)
-    expect(c.some((x) => x.startsWith('run rerun 77'))).toBe(true)
+    // F5: publish-reviews holds actions:read and runs while the run is in
+    // progress — a re-run here could only warn. It must not even attempt one.
+    expect(c.some((x) => x.startsWith('run rerun'))).toBe(false)
   })
 
   it('the dedup marker is the cap: a second run for the same head+class neither comments nor re-runs', () => {
@@ -234,5 +256,43 @@ describe('rail: an infrastructure outcome comments once and re-runs once (#3861)
       expect(r.status, r.out).toBe(0)
       expect(calls()).toEqual([])
     }
+  })
+})
+
+describe('rail: infra-rerun re-runs the completed run once, with actions:write (#3868 F5)', () => {
+  const RERUN_STEP = 'Re-run the completed run once for a recoverable infrastructure outcome'
+  const doc = () => parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc & {
+    jobs: Record<string, { permissions?: Record<string, string>; if?: string; steps: WorkflowStep[] }>
+  }
+
+  it('the infra-rerun job holds actions:write and caps on the first run attempt', () => {
+    const job = doc().jobs['infra-rerun']
+    expect(job, 'infra-rerun job must exist').toBeTruthy()
+    expect(job?.permissions?.['actions']).toBe('write')
+    expect(String(job?.if)).toContain('github.run_attempt == 1')
+    // publish-reviews must NOT hold actions:write (it cannot re-run).
+    expect(doc().jobs['publish-reviews']?.permissions?.['actions']).toBe('read')
+  })
+
+  it('a recoverable infrastructure outcome re-runs the completed run once', () => {
+    const bin = installGh()
+    const r = runStep(RERUN_STEP, { token: 'NO-VERDICT:engine-unavailable', bin, job: 'infra-rerun' })
+    expect(r.status, r.out).toBe(0)
+    expect(calls().some((x) => x.startsWith('run rerun 77'))).toBe(true)
+  })
+
+  it.each(['not-requested', 'unreviewed', 'tree-changed', 'budget-exhausted', 'base-stale', 'engine-auth'])(
+    'NO-VERDICT:%s is not re-run — the remedy is named in the comment', (cls) => {
+      const bin = installGh()
+      const r = runStep(RERUN_STEP, { token: `NO-VERDICT:${cls}`, bin, job: 'infra-rerun' })
+      expect(r.status, r.out).toBe(0)
+      expect(calls().some((x) => x.startsWith('run rerun'))).toBe(false)
+    })
+
+  it('a PASS or REJECTED token is not an infrastructure outcome — no re-run', () => {
+    const bin = installGh()
+    const r = runStep(RERUN_STEP, { token: 'PASS:reviewed', bin, job: 'infra-rerun' })
+    expect(r.status, r.out).toBe(0)
+    expect(calls()).toEqual([])
   })
 })

@@ -525,17 +525,17 @@ describe('rail: the merge-queue arm publishes the constituent PR\'s real verdict
     expect(output).toContain(PR_HEAD)
   })
 
-  // #3861: the gate is the REVIEW, not the check colour. An outstanding
-  // changes-requested review from the fleet reviewer blocks the entry.
-  it('FAILS, naming the PR and the reason, when the fleet reviewer has an outstanding changes-requested review (#3861)', () => {
+  // #3868: the bot's changes-requested review blocks nothing on GitHub, so the
+  // arm no longer refuses on it — the one gate is the code-owner approval
+  // predicate. The arm reports the verdict the head earned regardless.
+  it('does NOT refuse on the bot\'s changes-requested review — it blocks nothing (#3868)', () => {
     const { status, output } = runArm({
       checkRuns: [checkRun()],
       reviews: [{ user: { login: 'github-actions[bot]' }, state: 'CHANGES_REQUESTED' }],
     })
-    expect(status).toBe(1)
-    expect(output).toContain(FAILED_MARKER)
-    expect(output).toContain('queue-changes-requested')
-    expect(output).toContain('PR #1185')
+    expect(status).toBe(0)
+    expect(output).not.toContain(FAILED_MARKER)
+    expect(output).toContain('reported, not re-run')
   })
 
   it('a human\'s changes-requested review is their own — the queue gate reads only the fleet\'s (#3861)', () => {
@@ -552,12 +552,6 @@ describe('rail: the merge-queue arm publishes the constituent PR\'s real verdict
       reviews: [{ user: { login: 'github-actions[bot]' }, state: 'DISMISSED' }],
     })
     expect(status).toBe(0)
-  })
-
-  it('FAILS with a named reason when the reviews lookup fails — never "none outstanding" (#3861)', () => {
-    const { status, output } = runArm({ checkRuns: [checkRun()], fail: { kind: 'reviews' } })
-    expect(status).toBe(1)
-    expect(output).toContain('queue-reviews-lookup')
   })
 
   // The check colour no longer decides (fleet/review always concludes
@@ -708,17 +702,17 @@ describe('rail: the queued-PR lookup retries transient failures, never the verdi
   })
 
   // ...and the retried read still feeds a REAL judgement: a transient lookup
-  // failure followed by an outstanding fleet changes-requested review must
-  // still block (#3861).
-  it('a lookup that recovers still reports an outstanding changes-requested review — the retry wraps the read, not the judgement', () => {
+  // failure that recovers reports the verdict the head earned (#3868: the
+  // bot's CR no longer refuses, so a recovered read concludes PASS).
+  it('a lookup that recovers reports the earned verdict — the retry wraps the read, not the judgement', () => {
     const { arm, job } = runJob({
       checkRuns: [checkRun()],
       reviews: [{ user: { login: 'github-actions[bot]' }, state: 'CHANGES_REQUESTED' }],
       fail: { kind: 'pulls', times: 2, stderr: HTTP_502 },
     })
     expect(arm.pullsCalls).toBe(3)
-    expect(job.status).toBe(1)
-    expect(failedTokens(job.output)).toEqual(['queue-changes-requested', 'queue-verdict-missing'])
+    expect(job.status).toBe(0)
+    expect(arm.output).toContain('reported, not re-run')
   })
 
   // Case 2.
