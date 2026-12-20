@@ -70,14 +70,14 @@ Feature: Case Management (Mobile)
     Then the status picker sheet should appear
     And status options should be listed
 
-  @ios @android
+  @ios @android @smoke
   Scenario: Changing status updates the case
     Given a case detail is open
     When I tap the status pill
     And I select a different status
     Then the status pill should reflect the new status
 
-  @ios @android
+  @ios @android @smoke
   Scenario: Adding a comment to the timeline
     Given a case detail is open
     When I tap the comment input

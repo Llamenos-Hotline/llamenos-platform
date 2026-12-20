@@ -105,6 +105,7 @@ Feature: Shift Management
     Then I should see shifts or the "No shifts scheduled" message
 
   @desktop @ios @android
+  @smoke
   Scenario: Create shift with name and times
     Given I am logged in as an admin
     And I navigate to the "Shifts" page

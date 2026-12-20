@@ -167,6 +167,11 @@ const playwrightConfig = defineConfig({
       dependencies: ["bootstrap"],
     },
     {
+      name: "chromium-smoke",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: ["**/smoke.spec.ts"],
+    },
+    {
       ...defineBddProject({
         name: "bdd",
         features: "packages/test-specs/features/**/*.feature",
@@ -184,6 +189,23 @@ const playwrightConfig = defineConfig({
       // Wait for bootstrap tests to complete and restore admin before BDD workers start.
       // workerHub fixture calls POST /api/hubs at worker startup — if bootstrap's
       // test-reset-no-admin runs concurrently, the admin user is missing and the call gets 401.
+      dependencies: ["bootstrap"],
+    },
+    {
+      ...defineBddProject({
+        name: "bdd-smoke",
+        features: "packages/test-specs/features/**/*.feature",
+        steps: [
+          "tests/steps/*.ts",
+          ...desktopStepDirs.map((d) => `tests/steps/${d}/**/*.ts`),
+        ],
+        featuresRoot: "packages/test-specs/features",
+        tags: "@desktop and @smoke and not @backend and not @wip and not @fixme and not @requires-camera and not @requires-live-calls",
+        missingSteps: MISSING_STEPS,
+        arityCheck: ARITY_CHECK,
+      }),
+      use: { ...devices["Desktop Chrome"] },
+      fullyParallel: true,
       dependencies: ["bootstrap"],
     },
     {

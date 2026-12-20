@@ -25,6 +25,7 @@ Feature: Admin Test tools
     When I turn the simulated phone provider on
     Then the simulated phone provider switch should be on
 
+  @smoke
   Scenario: An admin simulates a call that an on-shift volunteer answers and takes a note on
     Given a volunteer is on shift in the active hub
     And the simulated phone provider is on for the active hub

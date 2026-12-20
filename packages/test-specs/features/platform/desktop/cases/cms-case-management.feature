@@ -152,7 +152,7 @@ Feature: Case Management
     Then the status dropdown should be visible
     And the status dropdown should list available statuses
 
-  @ios @android
+  @ios @android @smoke
   Scenario: Select a new status from the dropdown
     Given an arrest case with status "reported" exists
     When I navigate to the "Cases" page
@@ -206,6 +206,7 @@ Feature: Case Management
     And I select "Comments" from the timeline type filter
     Then only comment interactions should be visible
 
+  @smoke
   Scenario: Post a comment to the timeline
     Given an arrest case is selected with the Timeline tab active
     When I type a comment in the timeline comment input

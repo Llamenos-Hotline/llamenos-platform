@@ -173,6 +173,7 @@ describe('attributeJob / ownDiffFailures — the not-a-retry guard', () => {
     // *_forced_full is main's regression state read at queue time, not a property of the diff.
     expect(ownDiffFailures(['ios-e2e / build (mac)', 'android-e2e', 'e2e', 'desktop-e2e', 'backend-images / build'], NO_FLAGS)).toEqual([])
     expect(ownDiffFailures(['android-e2e'], { ...NO_FLAGS, android: true })).toEqual(['android-e2e'])
+    expect(ownDiffFailures(['android-e2e'], { ...NO_FLAGS, backend: true })).toEqual(['android-e2e'])
   })
 
   it('the shared image job failing is the diff\'s fault for a backend or ansible diff, a sibling\'s for an iOS-only one', () => {

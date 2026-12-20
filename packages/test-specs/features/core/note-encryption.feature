@@ -212,6 +212,7 @@ Feature: Note Encryption & Management
     Then I should see a "Priority Level" input in the form
 
   @desktop @ios @android
+  @smoke
   Scenario: Create note with custom field value shows badge
     Given I am logged in as an admin
     And a text custom field "Priority Level" exists
