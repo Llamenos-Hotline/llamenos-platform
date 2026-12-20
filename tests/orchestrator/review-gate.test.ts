@@ -244,10 +244,12 @@ describe('F1: the FAIL path checks for a standing objection before it posts', ()
   it('posts on a clean review list', () => {
     expect(planGateRequestChanges([], HEAD).kind).toBe('post')
   })
-  it('skips over a manual objection, a human\'s, or an unreadable list', () => {
+  it('skips over a manual objection or a human\'s — a block already stands', () => {
     expect(planGateRequestChanges([manualCr], HEAD).kind).toBe('skip')
     expect(planGateRequestChanges([{ login: 'alice', state: 'CHANGES_REQUESTED' }], HEAD).kind).toBe('skip')
-    expect(planGateRequestChanges(undefined, HEAD).kind).toBe('skip')
+  })
+  it('posts when the list cannot be read — a CR only adds a block, so that is the fail-closed direction', () => {
+    expect(planGateRequestChanges(undefined, HEAD).kind).toBe('post')
   })
   it('skips when the gate\'s own already stands on this head, posts on a new head', () => {
     const own: PrReviewSummary = { login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: gateChangesBody('x', HEAD) }

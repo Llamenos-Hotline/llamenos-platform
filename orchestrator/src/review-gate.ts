@@ -160,11 +160,14 @@ export function gateAlreadyRequestedChanges(reviews: readonly PrReviewSummary[],
   return own !== undefined && own.state === 'CHANGES_REQUESTED' && own.commitId === headSha
 }
 
-/** What the FAIL path does with its REQUEST_CHANGES. The gate posts it only
- *  when nothing blocks already and its own is not already standing on this
- *  head: a manual objection is the human's, the gate must not layer its own
- *  review over it, and an unreadable review list is "cannot tell", never
- *  "nothing outstanding". */
+/** What the FAIL path does with its REQUEST_CHANGES. A REQUEST_CHANGES can only
+ *  ADD a block, never lift one, so the direction that fails closed is posting:
+ *  an unreadable review list posts (the gate cannot tell a block already
+ *  stands, and a redundant one is harmless — the operator's manual objection is
+ *  tracked separately and the gate's own review never clears it). It skips only
+ *  when it is KNOWN to add nothing: a blocking review already stands (the
+ *  gate's would layer over the human's) or the gate's own is already on this
+ *  head. Skipping never unblocks anything — the predicate still refuses. */
 export type GateChangesPlan =
   | { kind: 'post' }
   | { kind: 'skip'; reason: string }
@@ -172,9 +175,7 @@ export type GateChangesPlan =
 export function planGateRequestChanges(
   reviews: readonly PrReviewSummary[] | undefined, headSha: string,
 ): GateChangesPlan {
-  if (reviews === undefined) {
-    return { kind: 'skip', reason: 'the PR\'s reviews could not be read — cannot tell whether a blocking objection already stands' }
-  }
+  if (reviews === undefined) return { kind: 'post' }
   const blocking = outstandingBlockingReviews(reviews)
   if (blocking.length > 0) {
     return { kind: 'skip', reason: `a blocking review from ${blocking.map((r) => r.login).join(', ')} already stands — not layering the gate's over it` }

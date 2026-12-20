@@ -335,7 +335,7 @@ describe('runReviewAndMerge', () => {
     expect(requestChangesAsGate).not.toHaveBeenCalled()
   })
 
-  it('a FAIL does not post when the review list cannot be read (#3868 F1)', async () => {
+  it('a FAIL still posts when the review list cannot be read — a CR only adds a block (#3868 F1)', async () => {
     const requestChangesAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
     const deps = baseDeps({
       requestChangesAsGate,
@@ -343,7 +343,7 @@ describe('runReviewAndMerge', () => {
       invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'F1 issue (blocking): x' })),
     })
     await runReviewAndMerge('9', deps, { merge: true })
-    expect(requestChangesAsGate).not.toHaveBeenCalled()
+    expect(requestChangesAsGate).toHaveBeenCalledTimes(1)
   })
 
   it('operator CR, then the gate\'s FAIL CR, then a PASS on a new head: the gate does not approve over the operator (#3868 F1)', async () => {
