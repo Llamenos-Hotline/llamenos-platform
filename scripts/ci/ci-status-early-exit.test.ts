@@ -67,11 +67,10 @@ function runStatus(results: Record<string, string>, jobs: FakeJob[] | null): { c
   if (jobs === null) {
     writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\necho "gh: HTTP 500" >&2\nexit 1\n')
   } else {
-    writeFileSync(jobsFile, jobs.map((j) => JSON.stringify(j)).join('\n') + '\n')
-    // Only the attribution call asks for the raw `.jobs[]` stream.
+    writeFileSync(jobsFile, JSON.stringify({ jobs }))
     writeFileSync(
       join(bin, 'gh'),
-      `#!/usr/bin/env bash\ncase "$*" in *"--jq .jobs[]"*) cat "${jobsFile}" ;; *) ;; esac\n`,
+      `#!/usr/bin/env bash\nfilter=""\nwhile [[ $# -gt 0 ]]; do\n  if [[ "$1" == "--jq" ]]; then\n    filter="$2"\n    shift 2\n  else\n    shift\n  fi\ndone\njq -r "$filter" "${jobsFile}"\n`,
     )
   }
   chmodSync(join(bin, 'gh'), 0o755)
@@ -169,7 +168,22 @@ describe('ci-status and early exits', () => {
     expect(r.out).toContain('No-verdict jobs (infrastructure, not failures): ios-e2e(failure)')
     expect(r.out).not.toContain('Failed jobs:')
     expect(r.out).not.toContain('First real failure:')
+    expect(r.out).toContain('Affected jobs:   - ios-e2e / ui (0): failure, runner=r, stopped step=Boot simulator')
     expect(r.summary).toContain('### ci-status: INFRASTRUCTURE — no verdict, not failed')
+    expect(r.summary).toContain('Boot simulator step failure')
+    expect(r.summary).toContain('  - ios-e2e / ui (0): failure, runner=r, stopped step=Boot simulator')
+  })
+
+  test('a real failure in one shard keeps the whole matrix failed when another shard cannot boot', () => {
+    const r = runStatus({ 'ios-e2e': 'failure' }, [
+      failedAt('ios-e2e / ui (0)', 10, 'Boot simulator'),
+      failedAt('ios-e2e / ui (1)', 12, 'Run XCUITests'),
+    ])
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Failed jobs: ios-e2e(failure)')
+    expect(r.out).not.toContain('No-verdict jobs:')
+    expect(r.out).not.toContain('re-queue unchanged')
+    expect(r.summary).not.toContain('INFRASTRUCTURE')
   })
 
   test('a Boot simulator failure is not the first real failure when a genuine test failure also exists', () => {

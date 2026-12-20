@@ -4966,10 +4966,11 @@ jobs:
           # jobs" re-runs it together with the failure that stopped it; a
           # cancellation would leave no conclusion, #1639), and it is a
           # CONSEQUENCE, not a second failure. The step name is the structured marker:
-          # no log text is read. An iOS job whose first failed step is exactly
-          # `Boot simulator` likewise never reached the code (#3858): classify it as
-          # NO_VERDICT and keep it red, but do not blame the PR or attribute a cause
-          # to it. The cause named below is the earliest-completed real failure. A
+          # no log text is read. An iOS caller whose failed jobs all have exactly
+          # `Boot simulator` as their first failed step likewise never reached the
+          # code (#3858): classify it as NO_VERDICT and keep it red, but do not blame
+          # the PR or attribute a cause to it. One real shard failure keeps the whole
+          # caller in FAILED. The cause named below is the earliest real failure. A
           # job list that cannot be read leaves every failure reported as a failure.
           EARLY=""
           CAUSE=""
@@ -4978,7 +4979,7 @@ jobs:
             jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[]' 2>/dev/null | jq -s '.' 2>/dev/null) || jobs_json=""
             if [[ -n "$jobs_json" ]] && jq -e 'length > 0' <<<"$jobs_json" >/dev/null 2>&1; then
               early_ids=$(jq -r '[.[] | select(.conclusion == "failure") | .steps[]? | select((.name | startswith("queue-early-exit:")) and .conclusion == "failure") | .name | split(":")[1]] | unique | .[]' <<<"$jobs_json")
-              boot_ids=$(jq -r '[.[] | select(.conclusion == "failure") | select(.name | split(" / ")[0] | IN("ios-build-test", "ios-compile-check", "ios-e2e")) | select(([.steps[]? | select(.conclusion == "failure")] | first | .name) == "Boot simulator") | .name | split(" / ")[0]] | unique | .[]' <<<"$jobs_json")
+              boot_ids=$(jq -r '. as $jobs | [$jobs[] | select(.conclusion == "failure") | .name | split(" / ")[0] | select(IN("ios-build-test", "ios-compile-check", "ios-e2e"))] | unique | .[] as $id | select([$jobs[] | select(.conclusion == "failure") | select((.name | split(" / ")[0]) == $id)] | all(.[]; (([.steps[]? | select(.conclusion == "failure")] | first | .name) == "Boot simulator"))) | $id' <<<"$jobs_json")
               REAL_FAILURES=$(jq -r '[.[] | select(.conclusion == "failure") | select(any(.steps[]?; (.name | startswith("queue-early-exit:")) and .conclusion == "failure") | not) | select(((.name | split(" / ")[0] | IN("ios-build-test", "ios-compile-check", "ios-e2e")) and (([.steps[]? | select(.conclusion == "failure")] | first | .name) == "Boot simulator")) | not)] | sort_by(.completed_at) | .[] | .name' <<<"$jobs_json")
               CAUSE=$(head -n 1 <<<"$REAL_FAILURES")
               kept=""
@@ -5014,22 +5015,22 @@ jobs:
           fi
 
           if [[ -n "$NO_VERDICT" ]]; then
-            # Which jobs inside the affected matrices were lost, and did they
-            # ever get a runner? A job with a runner_name was lost mid-flight;
-            # one without never started (capacity). Names come from the Actions
-            # API; if the call fails we say so rather than guess.
-            detail=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate \
-              --jq '.jobs[] | select(.conclusion != null and (.conclusion | IN("success","skipped","failure") | not)) | "  - \(.name): \(.conclusion), runner=\(.runner_name // "NONE (never assigned)"), stopped step=\(([.steps[]? | select(.conclusion != null and (.conclusion | IN("success","skipped") | not))] | first | .name) // "none")"' 2>/dev/null) \
+            # Which jobs inside the affected matrices were lost or stopped at Boot
+            # simulator, and did they ever get a runner? A job with a runner_name
+            # was lost mid-flight; one without never started (capacity). Names come
+            # from the Actions API; if the call fails we say so rather than guess.
+            detail=$(BOOT_IDS="$boot_ids" gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate \
+              --jq '.jobs[] | select((.conclusion != null and (.conclusion | IN("success","skipped","failure") | not)) or (.conclusion == "failure" and (([.steps[]? | select(.conclusion == "failure")] | first | .name) == "Boot simulator") and (((.name | split(" / ")[0]) as $id | env.BOOT_IDS | split("\n") | index($id)) != null))) | "  - \(.name): \(.conclusion), runner=\(.runner_name // "NONE (never assigned)"), stopped step=\(([.steps[]? | select(.conclusion != null and (.conclusion | IN("success","skipped") | not))] | first | .name) // "none")"' 2>/dev/null) \
               || detail="  (could not read the job list from the Actions API; open the run page)"
-            echo "::error title=ci-status INFRASTRUCTURE (no verdict - not failed)::${NO_VERDICT# } produced NO VERDICT — not a test or build result. The job never said anything about the code (cancelled, abandoned, timed out, or a result this script does not recognise). ci-status stays RED because nothing verified it, but this is NOT this PR's fault: re-queue unchanged. Affected jobs: ${detail//$'\n'/ ;}"
+            echo "::error title=ci-status INFRASTRUCTURE (no verdict - not failed)::${NO_VERDICT# } produced NO VERDICT — not a test or build result. The job never said anything about the code (cancelled, abandoned, timed out, an unrecognised result, or an iOS Boot simulator step failure). ci-status stays RED because nothing verified it, but this is NOT this PR's fault: re-queue unchanged. Affected jobs: ${detail//$'\n'/ ;}"
             {
               echo "### ci-status: INFRASTRUCTURE — no verdict, not failed"
               echo ""
-              echo "These jobs reported no verdict (cancelled, abandoned, timed out or unrecognised), which is an environment fault and not a result:${NO_VERDICT}"
+              echo "These jobs reported no verdict (cancelled, abandoned, timed out, unrecognised, or an iOS Boot simulator step failure), which is an environment fault and not a result:${NO_VERDICT}"
               echo ""
               echo "$detail"
               echo ""
-              echo "ci-status is red because a job that never reported cannot count as passing. Nothing here says the code is wrong; re-queue unchanged."
+              echo "ci-status is red because an infrastructure result cannot count as passing. Nothing here says the code is wrong; re-queue unchanged."
               if [[ -n "$FAILED" ]]; then
                 echo ""
                 echo "**It also has genuine failures — those are NOT infrastructure:**$FAILED"
