@@ -57,7 +57,7 @@ function codeOf(f: () => unknown): string {
 
 describe('hub-chain.json through ffi_hub_chain', () => {
   it('opens every positive with its head, state, stateHash and alerts', () => {
-    expect(hub.positives.length).toBe(15)
+    expect(hub.positives.length).toBe(16)
     for (const p of hub.positives) {
       const v = hubChainCall('verify', input(p))
       const want = p.expect

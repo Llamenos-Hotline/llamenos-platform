@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import shiftRoutes from '@worker/routes/shifts'
 import { ServiceError } from '@worker/services/service-error'
-import { DEFAULT_ROLES, expandPermissions, permissionGranted, resolveHubPermissions } from '@shared/permissions'
+import { boundToCatalog, DEFAULT_ROLES, expandPermissions, permissionGranted, resolveHubPermissions } from '@shared/permissions'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -87,6 +87,29 @@ describe('a version-1 hub admin keeps the shift capabilities shifts:* already gr
     expect(permissionGranted(permissions, 'shifts:read-availability')).toBe(true)
     expect(expandPermissions(['shifts:*'], 1)).not.toContain('shifts:manage')
     expect(expandPermissions(['shifts:*'], 1)).not.toContain('shifts:read-availability')
+  })
+
+  it('retains both ids when an existing custom v1 role names them explicitly', () => {
+    const explicit = ['shifts:manage', 'shifts:read-availability']
+    expect(boundToCatalog(explicit, 1)).toEqual(explicit)
+
+    const customRoles = [...allRoles, {
+      id: 'role-custom-shift-coordinator',
+      name: null,
+      slug: 'role-custom-shift-coordinator',
+      permissions: explicit,
+      isDefault: false,
+      isSystem: false,
+      description: '',
+      createdAt: '',
+      updatedAt: '',
+    }]
+    const customPermissions = resolveHubPermissions([], [{
+      hubId: 'hub-1',
+      roleIds: ['role-custom-shift-coordinator'],
+      catalogVersions: { 'role-custom-shift-coordinator': 1 },
+    }], customRoles, 'hub-1')
+    expect(customPermissions).toEqual(explicit)
   })
 
   it('lists who is clocked in', async () => {

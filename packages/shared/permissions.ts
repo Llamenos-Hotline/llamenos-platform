@@ -307,20 +307,21 @@ export function readerPurposeIntroducedIn(purpose: string): number {
  * some guards name ids the catalogue does not list (they are reachable only by
  * a wildcard), and replacing the wildcard by catalogued ids would strip them.
  * The same is true of {@link V1_WILDCARD_COMPATIBILITY}: those ids were valid
- * under a pre-versioning wildcard, so an existing v1 grant keeps them without
- * reclassifying them as v1 for new bundle expansion or any later wildcard.
+ * in a pre-versioning role, so an existing v1 grant keeps them whether it named
+ * them explicitly or reached them through a wildcard, without reclassifying
+ * them as v1 for new bundle expansion or any later wildcard.
  */
 export function boundToCatalog(granted: readonly string[], version: number): string[] {
   const all = Object.keys(PERMISSION_CATALOG)
   const out = new Set<string>()
+  const available = (p: string) => permissionIntroducedIn(p) <= version
+    || (version === 1 && V1_WILDCARD_COMPATIBILITY.has(p))
   for (const g of granted) {
     if (g === '*' || g.endsWith(':*')) {
       const covered = all.filter(p => permissionGranted([g], p))
-      const available = (p: string) => permissionIntroducedIn(p) <= version
-        || (version === 1 && V1_WILDCARD_COMPATIBILITY.has(p))
       if (covered.every(available)) out.add(g)
       else for (const p of covered) if (available(p)) out.add(p)
-    } else if (permissionIntroducedIn(g) <= version) {
+    } else if (available(g)) {
       out.add(g)
     }
   }
