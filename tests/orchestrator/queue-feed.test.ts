@@ -6,9 +6,12 @@ import {
   queueRunPr, latestQueueAttempts,
   mergeQueueConfigFromRules, mergeQueueConfigFindings, isEjectedOrNeverArmed, iosQueueBlock,
   reviewCoverageFor, runQueueFeedWith, renderQueueFeed,
-  hasOutstandingFleetChangesRequested, FLEET_REVIEW_BOT_LOGIN,
+  FLEET_REVIEW_BOT_LOGIN,
   type QueueFeedDeps, type QueueFeedPr, type MergeGroupRun,
 } from '../../orchestrator/src/queue-feed.js'
+import {
+  decideReviewGateAction, outstandingBlockingReviews, GATE_APPROVER_LOGIN,
+} from '../../orchestrator/src/review-gate.js'
 import {
   attributeJob, ownDiffFailures, QUEUE_ONLY_JOB_FLAGS, AGGREGATE_JOB_NAMES,
   type PlatformFlags, type RunJob,
@@ -54,6 +57,7 @@ function mkDeps(overrides: Partial<QueueFeedDeps> = {}): QueueFeedDeps {
     readHeadTree: async () => TREE,
     readPrCommits: async () => undefined,
     readPrReviews: async () => [],
+    readAppRecordedVerdict: async () => ({ kind: 'none', reason: 'no recorded verdict' }),
     listQueueEntries: async () => ({ queue: true, prs: [] }),
     fetchBranchRules: async () => [{
       type: 'merge_queue',
@@ -1098,7 +1102,7 @@ describe('a deep queue still restores EJECTED entries — add and re-arm are dif
     const noReview = deepQueue({ overrides: { verdictArtifactState: async () => 'absent', platformFlags: async () => ({ ...NO_FLAGS, backend: true }) } })
     const r1 = await runQueueFeedWith(noReview.deps)
     expect(noReview.armed).toEqual([])
-    expect(r1.branches[0]?.skipped[0]?.reason).toMatch(/fleet\/review coverage/)
+    expect(r1.branches[0]?.skipped[0]?.reason).toMatch(/fleet\/review gate/)
 
     const conflicts = deepQueue({ overrides: { readPrFiles: async () => ['apps/worker/routes/shared.ts'], readBranchHead: async () => undefined } })
     const r2 = await runQueueFeedWith(conflicts.deps)
@@ -1474,12 +1478,15 @@ describe('rail: QUEUE_ONLY_JOB_FLAGS names exactly the revalidate-gated jobs of 
 })
 
 // ---------------------------------------------------------------------------
-// #3861: the gate is the review, not the check colour. A PR with an
-// outstanding changes-requested review from the fleet reviewer is never
-// armed — the merged head would carry that objection.
+// #3868: the gate is the shared review predicate — a PASS on this exact head
+// covering the review set, and no outstanding blocking findings. The bot's
+// changes-requested review is informational (it blocks nothing on GitHub); a
+// human objection blocks, and the code owner's own CR is cleared by its
+// predicate-gated approval.
 // ---------------------------------------------------------------------------
 
-describe('queue-feed refuses a PR with outstanding fleet changes requested (#3861)', () => {
+describe('queue-feed gates on the shared review predicate (#3868)', () => {
+  const HEAD = 'a'.repeat(40)
   const armable = (over: Partial<QueueFeedDeps> = {}) => mkDeps({
     listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
     readPr: async () => mkPr(),
@@ -1488,44 +1495,83 @@ describe('queue-feed refuses a PR with outstanding fleet changes requested (#386
     enableAutoMerge: async () => {},
     ...over,
   })
+  const covered = { covered: true as const, via: 'review cache PASS' }
+  const notCovered = { covered: false as const, reason: 'no PASS covers this head' }
 
-  it('the pure predicate reads only the fleet reviewer\'s standing CHANGES_REQUESTED', () => {
-    expect(hasOutstandingFleetChangesRequested([])).toBe(false)
-    expect(hasOutstandingFleetChangesRequested([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED' }])).toBe(true)
-    expect(hasOutstandingFleetChangesRequested([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'DISMISSED' }])).toBe(false)
-    expect(hasOutstandingFleetChangesRequested([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'COMMENTED' }])).toBe(false)
-    expect(hasOutstandingFleetChangesRequested([{ login: 'a-person', state: 'CHANGES_REQUESTED' }])).toBe(false)
+  it('outstandingBlockingReviews exempts the bot and the approver, but not a human', () => {
+    expect(outstandingBlockingReviews([])).toEqual([])
+    expect(outstandingBlockingReviews([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED' }])).toEqual([])
+    expect(outstandingBlockingReviews([{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED' }])).toEqual([])
+    expect(outstandingBlockingReviews([{ login: 'a-person', state: 'CHANGES_REQUESTED' }])).toHaveLength(1)
   })
 
-  it('an outstanding fleet changes-requested review is a skip with the reason named — never armed', async () => {
+  it('a reviewer\'s LATEST review decides — an APPROVE after a CR clears it', () => {
+    const reviews = [
+      { login: 'a-person', state: 'CHANGES_REQUESTED', submittedAt: '2026-01-01T00:00:00Z' },
+      { login: 'a-person', state: 'APPROVED', submittedAt: '2026-01-02T00:00:00Z' },
+    ]
+    expect(outstandingBlockingReviews(reviews)).toEqual([])
+  })
+
+  it('the predicate approves only when a PASS covers the head and no human objection stands', () => {
+    expect(decideReviewGateAction({ coverage: covered, reviews: [], headSha: HEAD }).kind).toBe('approve')
+    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: 'a-person', state: 'CHANGES_REQUESTED' }], headSha: HEAD }).kind).toBe('refuse')
+    // The bot's CR is informational: a PASS covering the head supersedes it.
+    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD }], headSha: HEAD }).kind).toBe('approve')
+    // The approver's own CR is cleared BY the approval — never a stuck state.
+    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD }], headSha: HEAD }).kind).toBe('approve')
+  })
+
+  it('no PASS + the bot\'s CR on THIS head → request-changes carrying the findings', () => {
+    const a = decideReviewGateAction({
+      coverage: notCovered, headSha: HEAD,
+      reviews: [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: 'F1 issue (blocking): x' }],
+    })
+    expect(a.kind).toBe('request-changes')
+    if (a.kind === 'request-changes') expect(a.findings).toContain('F1 issue (blocking)')
+  })
+
+  it('no PASS and no CR on this head → refuse; unreadable reviews → refuse', () => {
+    expect(decideReviewGateAction({ coverage: notCovered, reviews: [], headSha: HEAD }).kind).toBe('refuse')
+    expect(decideReviewGateAction({ coverage: covered, reviews: undefined, headSha: HEAD }).kind).toBe('refuse')
+    // A bot CR on an OLDER head is not a finding about this one.
+    expect(decideReviewGateAction({
+      coverage: notCovered, headSha: HEAD,
+      reviews: [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: 'b'.repeat(40) }],
+    }).kind).toBe('refuse')
+  })
+
+  it('a human\'s outstanding changes-requested review is a skip — never armed', async () => {
     const enableAutoMerge = vi.fn(async () => {})
     const deps = armable({
       enableAutoMerge,
-      readPrReviews: async () => [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED' }],
+      readPrReviews: async () => [{ login: 'a-person', state: 'CHANGES_REQUESTED' }],
     })
     const result = await runQueueFeedWith(deps)
     expect(enableAutoMerge).not.toHaveBeenCalled()
-    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /outstanding changes-requested/.test(s.reason))).toBe(true)
+    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /human objection/.test(s.reason))).toBe(true)
   })
 
-  it('a PASS on the new head dismissed the review — the PR arms again', async () => {
+  it('the bot\'s informational CR does not block a head a PASS covers — the PR arms', async () => {
     const armed: string[] = []
     const deps = armable({
       enableAutoMerge: async (p) => { armed.push(p) },
-      readPrReviews: async () => [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'DISMISSED' }],
+      readPrReviews: async () => [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: 'a'.repeat(40) }],
     })
     await runQueueFeedWith(deps)
     expect(armed).toEqual(['100'])
   })
 
-  it('a human\'s changes-requested review is their own — the feed reads only the fleet\'s', async () => {
-    const armed: string[] = []
+  it('no PASS covering the head is a skip — never armed', async () => {
+    const enableAutoMerge = vi.fn(async () => {})
     const deps = armable({
-      enableAutoMerge: async (p) => { armed.push(p) },
-      readPrReviews: async () => [{ login: 'a-person', state: 'CHANGES_REQUESTED' }],
+      enableAutoMerge,
+      verdictArtifactState: async () => 'absent',
+      readPrReviews: async () => [],
     })
-    await runQueueFeedWith(deps)
-    expect(armed).toEqual(['100'])
+    const result = await runQueueFeedWith(deps)
+    expect(enableAutoMerge).not.toHaveBeenCalled()
+    expect(result.branches[0]?.skipped.some((s) => s.pr === 100 && /fleet\/review gate/.test(s.reason))).toBe(true)
   })
 
   it('an unreadable review list is a skip — never "none outstanding"', async () => {

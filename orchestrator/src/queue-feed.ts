@@ -7,7 +7,11 @@ import {
   decideReviewSet, commitsAllBotAuthored,
   REVIEW_SKIP_AUTHORS, type PrCommitIdentity,
 } from './ci.js'
-import { cacheArtifactName, reviewSetTag, verdictArtifactState, isTreeSha } from './review-cache.js'
+import { cacheArtifactName, reviewSetTag, reviewBinding, verdictArtifactState, isTreeSha } from './review-cache.js'
+import { readAppRecordedVerdict, type AppRecordedVerdict } from './review-app-verdict.js'
+import {
+  decideReviewGateAction, readPrReviews, FLEET_REVIEW_BOT_LOGIN, type PrReviewSummary, type CoverageResult,
+} from './review-gate.js'
 import { tierFor } from './impact.js'
 import { laneIdFromBranch, QUEUE_CLEARED_LABEL } from './ci.js'
 import { releasePrShape } from './release-shape.js'
@@ -361,10 +365,13 @@ export interface QueueFeedDeps {
   readHeadTree(headSha: string): Promise<string | undefined>
   /** The PR's commits — read only for a bot-authored candidate. */
   readPrCommits(pr: number): Promise<PrCommitIdentity[] | undefined>
-  /** Every review on the PR (author login + state). `undefined` on ANY
-   *  failure — an unreadable review list is never "no outstanding changes
-   *  requested" (#3861). */
+  /** Every review on the PR (author login + state, head, time, body).
+   *  `undefined` on ANY failure — an unreadable review list is never "no
+   *  outstanding blocking findings" (#3868). */
   readPrReviews(pr: number): Promise<readonly PrReviewSummary[] | undefined>
+  /** The App-recorded PASS check run on a head (#2884), bound to the review
+   *  set and claim. The other home of a verdict besides the artifact cache. */
+  readAppRecordedVerdict(headSha: string, binding: string): Promise<AppRecordedVerdict>
   /** The merge queue's current entries, in queue order. `null` when the
    *  branch HAS no merge queue; `undefined` when the read failed (cannot
    *  decide). */
@@ -437,23 +444,11 @@ export interface QueueFeedDeps {
 // Pure core — every decision, no I/O. Unit tests drive these directly.
 // ---------------------------------------------------------------------------
 
-/** One review's author and state — all the queue gate reads (#3861). */
-export interface PrReviewSummary {
-  login: string
-  state: string
-}
-
-/** The identity the fleet's publish job posts reviews as (`github.token`'s
- *  bot). The fleet's changes-requested reviews are THIS login's — a human's
- *  objection is their own, and the queue gate reads only the fleet's. */
-export const FLEET_REVIEW_BOT_LOGIN = 'github-actions[bot]'
-
-/** Whether the fleet reviewer has a changes-requested review still standing.
- *  A PASS on a new head dismisses its own earlier ones (the publish job), so
- *  anything outstanding here is unaddressed. */
-export function hasOutstandingFleetChangesRequested(reviews: readonly PrReviewSummary[]): boolean {
-  return reviews.some((r) => r.login === FLEET_REVIEW_BOT_LOGIN && r.state === 'CHANGES_REQUESTED')
-}
+// The review-summary shape, the bot login, the ONE live review read and the
+// gate predicate live in review-gate.ts (#3868 F7: one predicate, one
+// readPrReviews). Re-exported here for the callers that already import them
+// from the queue feed.
+export { FLEET_REVIEW_BOT_LOGIN, readPrReviews, type PrReviewSummary } from './review-gate.js'
 
 /** The queue-run branch grammar: `gh-readonly-queue/<base>/pr-<N>-<sha>`. */
 const QUEUE_BRANCH_RE = /^gh-readonly-queue\/(.+)\/pr-(\d+)-[0-9a-f]{40}$/
@@ -649,9 +644,15 @@ export async function reviewCoverageFor(
   pr: QueueFeedPr,
   files: readonly string[],
   headTree: string | undefined,
-  deps: Pick<QueueFeedDeps, 'verdictArtifactState' | 'resolveReviewer' | 'readPrCommits' | 'readPrDiff' | 'readKnopeToml' | 'log'>,
-): Promise<{ covered: true; via: string } | { covered: false; reason: string }> {
-  const notCovered = (reason: string) => ({ covered: false as const, reason })
+  deps: Pick<QueueFeedDeps, 'verdictArtifactState' | 'resolveReviewer' | 'readPrCommits' | 'readPrDiff' | 'readKnopeToml' | 'log'> & {
+    /** The App-recorded PASS check run on this head (#2884) — the other home
+     *  of a verdict, written by `review-and-merge` from the operator's
+     *  machine where it cannot write the artifact. Optional: a caller that
+     *  cannot read check runs simply does not consult it. */
+    readAppRecordedVerdict?: (headSha: string, binding: string) => Promise<AppRecordedVerdict>
+  },
+): Promise<CoverageResult> {
+  const notCovered = (reason: string): CoverageResult => ({ covered: false, reason })
 
   const set = await decideReviewSet({
     labels: pr.labels,
@@ -682,6 +683,16 @@ export async function reviewCoverageFor(
     }
     if (pass === 'present') {
       return { covered: true, via: `review cache PASS for tree ${headTree.slice(0, 12)} (scope ${scope ?? 'general'})` }
+    }
+    // No artifact PASS: the App may have recorded one on this exact head
+    // (#2884) — `review-and-merge` posts a check run, not an artifact. Bound
+    // to the same review set and claim, so it covers this head exactly.
+    if (deps.readAppRecordedVerdict !== undefined && /^[0-9a-f]{40}$/.test(pr.headRefOid)) {
+      const binding = reviewBinding(scope, claimDigestHex)
+      const app = await deps.readAppRecordedVerdict(pr.headRefOid, binding)
+      if (app.kind === 'pass') {
+        return { covered: true, via: `App-recorded PASS on this head (scope ${scope ?? 'general'}) — ${app.url}` }
+      }
     }
   } else {
     deps.log(`queue-feed: pr ${pr.number}: head tree unreadable — artifact coverage cannot be checked, falling through to the no-review-needed rules`)
@@ -1032,24 +1043,15 @@ async function feedBranch(
 
     const headTree = await deps.readHeadTree(pr.headRefOid)
     const coverage = await reviewCoverageFor(pr, files, headTree, deps)
-    if (!coverage.covered) {
-      result.skipped.push({ pr: pr.number, reason: `fleet/review coverage: ${coverage.reason}` })
-      continue
-    }
-
-    // #3861: the gate is the review, not the check colour. A PR with an
-    // outstanding changes-requested review from the fleet reviewer never
-    // enters the queue — the merged head would carry that objection. A PASS
-    // on a new head dismisses the reviewer's own earlier changes-requested
-    // reviews, so anything still outstanding is unaddressed. An unreadable
+    // #3868: ONE shared predicate (review-gate.ts) — a PASS on this exact head
+    // covering the review set, and no outstanding blocking findings. The
+    // bot's changes-requested review is informational and blocks nothing on
+    // GitHub, so it is not the gate; a human objection is, and an unreadable
     // review list is "cannot decide", never "none outstanding".
     const reviews = await deps.readPrReviews(pr.number)
-    if (reviews === undefined) {
-      result.skipped.push({ pr: pr.number, reason: 'its reviews could not be read — whether the fleet reviewer has outstanding changes requested is unknown, so it is not armed' })
-      continue
-    }
-    if (hasOutstandingFleetChangesRequested(reviews)) {
-      result.skipped.push({ pr: pr.number, reason: 'the fleet reviewer has an outstanding changes-requested review — fix the findings and push a new head (a PASS on it dismisses the review), then re-request' })
+    const action = decideReviewGateAction({ coverage, reviews, headSha: pr.headRefOid })
+    if (action.kind !== 'approve') {
+      result.skipped.push({ pr: pr.number, reason: `fleet/review gate: ${action.reason}` })
       continue
     }
 
@@ -1326,18 +1328,8 @@ export function defaultQueueFeedDeps(
       return isTreeSha(tree) ? tree : undefined
     },
     readPrCommits: (pr) => readPrCommits(String(pr), (d) => log(`queue-feed: reading PR #${pr}'s commits failed: ${d}`)),
-    readPrReviews: async (pr) => {
-      const pages = await ghJson<{ user?: { login?: string | null } | null; state?: string }[][]>(
-        ['api', '--paginate', '--slurp', `repos/${REPO}/pulls/${pr}/reviews?per_page=100`], 60_000,
-        (d) => log(`queue-feed: reading PR #${pr}'s reviews failed: ${d}`),
-      )
-      if (pages === undefined) return undefined
-      return pages.flat().flatMap((r) => {
-        const login = r.user?.login
-        const state = r.state
-        return typeof login === 'string' && typeof state === 'string' ? [{ login, state }] : []
-      })
-    },
+    readPrReviews: (pr) => readPrReviews(pr, (d) => log(`queue-feed: ${d}`)),
+    readAppRecordedVerdict: (headSha, binding) => readAppRecordedVerdict(headSha, binding, (d) => log(`queue-feed: ${d}`)),
     listQueueEntries: async (branch) => {
       const raw = await ghJson<MergeQueueResponse>([
         'api', 'graphql',
