@@ -371,6 +371,17 @@ describe('the routing adapter selects hosted Linux only for a real merge-queue f
     expect(r.outputs.early_exit).toBeUndefined()
   })
 
+  test('a retry disregards the prior attempt verdict and reads only the current attempt', async () => {
+    attempts['1'] = [realFailure('ios-build-test')]
+    attempts['2'] = [running('ios-build-test')]
+    const r = await run(['route', '--watch', '^ios-build-test$'], { GITHUB_RUN_ATTEMPT: '2' }, ROUTE_SCRIPT)
+    expect(r.code).toBe(0)
+    expect(r.outputs.early_exit).toBeUndefined()
+    expect(r.outputs.cause).toBeUndefined()
+    expect(requests.length).toBeGreaterThan(0)
+    expect(requests.every((p) => p.includes('/attempts/2/'))).toBe(true)
+  })
+
   for (const event of ['workflow_dispatch', 'pull_request', 'push', 'schedule', '']) {
     test(`${event || '(no event)'} keeps the Mac route and makes no API call`, async () => {
       const r = await route(['^ios-build-test$'], [realFailure('ios-build-test')], { GITHUB_EVENT_NAME: event })

@@ -786,6 +786,9 @@ jobs:
       actions: read
     outputs:
       early_exit: ${{ steps.route.outputs.early_exit }}
+      # "Re-run failed jobs" reuses a successful routing job and its outputs.
+      # Shards accept its Linux verdict only from their own run attempt.
+      run_attempt: ${{ github.run_attempt }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -802,9 +805,15 @@ jobs:
   ui:
     name: ui (${{ matrix.shard }})
     needs: [build, early_exit_route]
+    # Routing is an optimization, not a prerequisite for testing. If its job
+    # fails, its outputs are empty and every shard takes the Mac fallback below.
+    # A failed build still skips the shards.
+    if: ${{ always() && needs.build.result == 'success' }}
     # Normally the same self-hosted macOS runners as `build`. An already-decided
     # merge-group shard instead starts on hosted Linux, runs queue-early-exit as
     # its first post-checkout check, and fails there before any Mac-only setup.
+    # A successful routing job from an earlier attempt is reused by "re-run
+    # failed jobs"; its attempt output must match or the retried shard uses a Mac.
     # This is where the capacity actually goes: GitHub's cap is 5 concurrent
     # macOS jobs REPO-WIDE, so a
     # full-tier PR's four shards took FOUR of the repo's five slots and two
@@ -830,7 +839,9 @@ jobs:
     # the default `queue: single` CANCELS the older pending job, which in a
     # merge group is an ejection. The concurrency knob that matters is the
     # runner count, and it lives on the host (see `build`).
-    runs-on: ${{ needs.early_exit_route.outputs.early_exit == 'true'
+    runs-on: ${{ needs.early_exit_route.result == 'success'
+      && needs.early_exit_route.outputs.run_attempt == github.run_attempt
+      && needs.early_exit_route.outputs.early_exit == 'true'
       && 'ubuntu-24.04'
       || fromJSON('["self-hosted", "macOS", "ARM64", "ios-e2e"]') }}
     permissions:
@@ -937,7 +948,10 @@ jobs:
       - name: Allocate this runner's backend ports
         # A hosted early-exit shard has no backend and must reach the checker
         # without running this Mac-oriented allocation (which uses `shasum`).
-        if: needs.early_exit_route.outputs.early_exit != 'true'
+        # Empty, failed or prior-attempt routing all mean this shard is on a Mac.
+        if: needs.early_exit_route.result != 'success'
+          || needs.early_exit_route.outputs.run_attempt != github.run_attempt
+          || needs.early_exit_route.outputs.early_exit != 'true'
         run: |
           set -euo pipefail
           # Arithmetic lives in the shell, never in a workflow expression:

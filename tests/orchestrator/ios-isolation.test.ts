@@ -161,14 +161,32 @@ describe('iOS merge-queue early-exit routing (#3787)', () => {
   })
 
   it('keeps the exact Mac labels as the default and never adds hosted macOS', () => {
-    const placements = resolveJob('ios-e2e.yml', 'ui', ui!).placements
+    expect(ui).toBeDefined()
+    if (ui === undefined) throw new Error('ios-e2e.yml has no ui job')
+    const placements = resolveJob('ios-e2e.yml', 'ui', ui).placements
     expect(placements).toContainEqual({ kind: 'other', value: 'ubuntu-24.04' })
     expect(placements).toContainEqual({ kind: 'self-hosted', labels: [...MAC_RUNNER_LABELS] })
     expect(placements.filter(asksForSelfHostedMac)).toHaveLength(1)
     expect(placements.filter((p) => p.kind === 'hosted-macos')).toEqual([])
-    expect(resolveJob('ios-e2e.yml', 'build', workflow?.jobs?.build!).placements).toEqual([
+    const build = workflow?.jobs?.build
+    expect(build).toBeDefined()
+    if (build === undefined) throw new Error('ios-e2e.yml has no build job')
+    expect(resolveJob('ios-e2e.yml', 'build', build).placements).toEqual([
       { kind: 'self-hosted', labels: [...MAC_RUNNER_LABELS] },
     ])
+  })
+
+  it('does not reuse a prior attempt\'s successful hosted route on a retry', () => {
+    expect(route).toMatchObject({ outputs: { run_attempt: '${{ github.run_attempt }}' } })
+    const runsOn = String(ui?.['runs-on'])
+    expect(runsOn).toContain('needs.early_exit_route.outputs.run_attempt == github.run_attempt')
+    expect(runsOn).toContain("needs.early_exit_route.outputs.early_exit == 'true'")
+  })
+
+  it('runs shards with the Mac fallback when routing fails after a successful build', () => {
+    expect(ui?.if).toBe("${{ always() && needs.build.result == 'success' }}")
+    expect(String(ui?.['runs-on'])).toContain("needs.early_exit_route.result == 'success'")
+    expect(String(ui?.['runs-on'])).toContain('fromJSON(\'["self-hosted", "macOS", "ARM64", "ios-e2e"]\')')
   })
 
   it('keeps the shard check name and its unconditional failed-step early exit', () => {
@@ -181,7 +199,9 @@ describe('iOS merge-queue early-exit routing (#3787)', () => {
     expect(check?.if).toBeUndefined()
     expect(check?.['continue-on-error']).toBeUndefined()
     const allocate = ui?.steps?.find((s) => s.name === "Allocate this runner's backend ports") as { if?: string } | undefined
-    expect(allocate?.if).toBe("needs.early_exit_route.outputs.early_exit != 'true'")
+    expect(allocate?.if).toContain("needs.early_exit_route.result != 'success'")
+    expect(allocate?.if).toContain('needs.early_exit_route.outputs.run_attempt != github.run_attempt')
+    expect(allocate?.if).toContain("needs.early_exit_route.outputs.early_exit != 'true'")
   })
 })
 
