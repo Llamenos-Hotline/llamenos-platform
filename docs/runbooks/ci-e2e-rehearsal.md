@@ -2,13 +2,17 @@
 
 ## What a green PR does NOT tell you
 
-The end-to-end suites — `e2e` and `desktop-e2e` (desktop Playwright), `android-e2e`, `ios-e2e` — run only on
-`merge_group` and `workflow_dispatch`. On a `pull_request` they are **skipped**, and a skipped required job reads
-as green. So a PR whose checks are all green **has no E2E verdict at all**. The first time its E2E result is
-known is in the merge queue, where a failure ejects the PR after a full queue run.
+The end-to-end suites — `e2e` and `desktop-e2e` (desktop Playwright), `android-e2e`, `ios-e2e`, and the full
+`ios-build-test` — run only on `merge_group` and `workflow_dispatch`. On a `pull_request` they are **skipped**, and
+a skipped required job reads as green. So a PR whose checks are all green **has no E2E verdict at all**. The first
+time its E2E result is known is in the merge queue, where a failure ejects the PR after a full queue run.
 
-Running them only in the queue is deliberate: it bounds runner cost, and that stays. Nothing here moves a suite
-onto every PR push.
+What a PR *does* prove: the compile gates for the changed paths, plus `android-build-test` (unit, lint, every
+compile task) and `backend-bdd`, which report on the PR head too (#3788). A skip of any of those with its platform
+flag set is wiring drift and fails `platform-suite-coverage` outright — it is never reported as a deferral.
+
+Running the E2E suites only in the queue is deliberate: it bounds runner cost, and that stays. Nothing here moves
+a suite onto every PR push.
 
 What the PR now says about it:
 
@@ -18,7 +22,18 @@ What the PR now says about it:
   in the merge queue): …"*. It never ends on a bare "passed" while those suites have not run.
 - When the change detection selects no platform with a queue-only suite, the summary says **"E2E: not applicable"**.
 
-Read "green" on a PR as *compiled and unit-tested*, never *E2E passed*.
+Read "green" on a PR as *compiled, plus the Android and backend unit/BDD suites*, never *E2E passed*.
+
+## iOS-only change? Use the label route instead
+
+`ios-e2e-on-demand.yml` (#3760, `docs/runbooks/ios-e2e-on-demand.md`) already gives an advisory iOS E2E verdict on
+the PR itself: add one of `ios-e2e-full`, `ios-e2e-smoke`, `ios-e2e-shard-0`…`ios-e2e-shard-3` and it runs that
+selection on the PR's merge ref, writing an `ios-e2e/on-demand/pr-<N>` commit status. It is bounded to one tier or
+one shard, needs no extra branch, and refuses a PR with an active merge-group iOS job.
+
+Prefer it whenever the verdict you want is iOS E2E. The rehearsal below is for the suites that route does not
+cover — `e2e`, `desktop-e2e`, `android-e2e` — or for a cross-platform change that needs all of them on one tree.
+Do not run both for the same iOS question: that spends the same Mac shards twice.
 
 ## Getting the verdict early: the on-demand rehearsal
 
@@ -55,6 +70,8 @@ An over-eager rehearsal starves the gate it exists to protect: one has sat queue
 had to be cancelled to let an urgent PR through.
 
 - The merge queue has priority. **A rehearsal is advisory**: it decides nothing and gates nothing.
+- The fail-fast watcher (#3869) cancels **merge-group runs only**. A rehearsal is a `workflow_dispatch`, so
+  nothing stops it automatically — cancelling it is a human action, and it is the right one.
 - If a rehearsal is waiting on iOS (or any) shards while a merge group is waiting too, **cancel the rehearsal**;
   do not wait it out and do not hold the queue for it.
 - Rehearse only a PR whose change touches client flows the E2E suites cover. Do not rehearse as a habit, and not

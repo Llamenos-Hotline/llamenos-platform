@@ -4089,7 +4089,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       const gate = jobLevelIf(jobBlock(ciYaml(), job))
       expect(gate, `"${job}" must not branch on the event in its own gate`).not.toContain('github.event_name')
       expect(gate, `"${job}" must not be selectable by a dispatch input`).not.toContain('inputs.')
-      expect(evalJobIf(gate, { ...allPathsTrue('true'), ios: 'false', android: 'false', desktop: 'false', backend: 'false' }),
+      expect(evalJobIf(gate, { ...allPathsTrue('merge_group'), ios: 'false', android: 'false', desktop: 'false', backend: 'false' }),
         `"${job}" runs on a dispatch/queue that selected no platform`).toBe(false)
     })
 
@@ -4117,7 +4117,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
           writeFileSync(out, ''); writeFileSync(summary, '')
           const base = {
             IOS: 'false', IOS_COMPILE: 'false', ANDROID: 'false', DESKTOP: 'false', BACKEND: 'false', CRYPTO: 'false',
-            R_IOS_COMPILE: 'skipped', R_ANDROID_COMPILE: 'skipped', R_IOS_BUILD: 'skipped', R_ANDROID_BUILD: 'skipped',
+            DESKTOP_FORCED_FULL: 'false', ANDROID_FORCED_FULL: 'false', IOS_FORCED_FULL: 'false',
+            R_IOS_COMPILE: 'skipped', R_IOS_BUILD: 'skipped', R_ANDROID_BUILD: 'skipped',
             R_IOS_E2E: 'skipped', R_ANDROID_E2E: 'skipped', R_E2E: 'skipped', R_DESKTOP_E2E: 'skipped', R_BACKEND_BDD: 'skipped', R_CRYPTO: 'skipped',
           }
           const r = spawnSync('bash', ['-c', auditScript()], {
@@ -4132,15 +4133,27 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       }
 
       it('names every skipped E2E suite for the selected platforms and says NOT RUN, never passed', () => {
+        // android-build-test and backend-bdd report on the PR head too (#3788),
+        // so they are successes here, not deferrals: naming them as NOT RUN
+        // would be a lie in the other direction.
         const r = audit({
           EVENT_NAME: 'pull_request', IOS: 'true', IOS_COMPILE: 'true', ANDROID: 'true', DESKTOP: 'true', BACKEND: 'true',
-          R_IOS_COMPILE: 'success', R_ANDROID_COMPILE: 'success',
+          R_IOS_COMPILE: 'success', R_ANDROID_BUILD: 'success', R_BACKEND_BDD: 'success',
         })
         expect(r.code).toBe(0)
         for (const suite of ['ios-e2e', 'android-e2e', 'e2e', 'desktop-e2e']) expect(r.notRun.split(' ')).toContain(suite)
+        for (const ran of ['android-build-test', 'backend-bdd']) expect(r.notRun.split(' ')).not.toContain(ran)
         expect(r.summary).toContain('E2E: NOT RUN on this PR')
         expect(r.summary).toContain('merge queue')
         expect(r.summary).not.toMatch(/E2E: (passed|green)/i)
+      })
+
+      it('calls a skipped PR-head suite wiring drift, not a deferral (#3788)', () => {
+        for (const skipped of [{ ANDROID: 'true' }, { BACKEND: 'true' }]) {
+          const r = audit({ EVENT_NAME: 'pull_request', ...skipped })
+          expect(r.code).toBe(1)
+          expect(r.summary).not.toContain('E2E: NOT RUN on this PR')
+        }
       })
 
       it('states "not applicable" rather than staying silent when no platform with a queue-only suite is selected', () => {
@@ -4164,6 +4177,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       it('still fails, rather than calling it a deferral, when a suite is skipped on the queue or a dispatch', () => {
         for (const event of ['merge_group', 'workflow_dispatch']) {
           expect(audit({ EVENT_NAME: event, ANDROID: 'true' }).code, event).toBe(1)
+          // A forced-full platform is a gap even when its own flag is false (#3840).
+          expect(audit({ EVENT_NAME: event, DESKTOP_FORCED_FULL: 'true' }).code, `${event} forced-full`).toBe(1)
         }
       })
 

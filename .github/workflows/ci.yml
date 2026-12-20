@@ -4411,15 +4411,15 @@ jobs:
           echo "not_run=${deferred# }" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" = "pull_request" ]; then
             if [ -n "$deferred" ]; then
-              echo "::warning title=E2E NOT RUN on this PR (runs in the merge queue)::These suites did NOT run on this PR and have NO verdict:$deferred. They run only in the merge queue (#1426's cost decision), so a green check here does NOT mean they passed. The PR-head compile gates for the changed paths did run. To get a verdict before queueing, run the on-demand rehearsal: docs/runbooks/ci-e2e-rehearsal.md."
+              echo "::warning title=E2E NOT RUN on this PR (runs in the merge queue)::These suites did NOT run on this PR and have NO verdict:$deferred. They run only in the merge queue (#1426's cost decision), so a green check here does NOT mean they passed. The PR-head gates for the changed paths did run: the compile checks, android-build-test and backend-bdd (#3788). To get a verdict before queueing, run the on-demand rehearsal (docs/runbooks/ci-e2e-rehearsal.md), or for iOS E2E alone the ios-e2e-* request labels (docs/runbooks/ios-e2e-on-demand.md)."
               {
                 echo "### E2E: NOT RUN on this PR — it runs in the merge queue"
                 echo ""
                 echo "These suites did **not** run and have **no verdict**:$deferred"
                 echo ""
-                echo "Their results exist only once the PR enters the merge queue (#1426). A green \`ci-status\` here means *compiled*, never *E2E passed*. If the queue ejects the PR, read those suites' logs first."
+                echo "Their results exist only once the PR enters the merge queue (#1426). A green \`ci-status\` here means *compiled, plus the Android and backend unit/BDD suites* (#3788), never *E2E passed*. If the queue ejects the PR, read those suites' logs first."
                 echo ""
-                echo "To get the verdict before queueing, run the on-demand rehearsal on the PR head merged with main: \`docs/runbooks/ci-e2e-rehearsal.md\`. It is advisory, and the merge queue outranks it."
+                echo "To get the verdict before queueing, run the on-demand rehearsal on the PR head merged with main: \`docs/runbooks/ci-e2e-rehearsal.md\`. For iOS E2E alone, prefer the \`ios-e2e-*\` request labels (\`docs/runbooks/ios-e2e-on-demand.md\`, #3760). Both are advisory, and the merge queue outranks them."
               } >> "$GITHUB_STEP_SUMMARY"
             else
               {
