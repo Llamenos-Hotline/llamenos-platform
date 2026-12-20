@@ -138,10 +138,10 @@ function reviewedReleasePr(releaseSha: string): number {
     && fullSha(pull.head.sha)
     && pull.head.repo?.full_name === repository
     && Number.isInteger(pull.number))
-  if (matches.length !== 1) {
+  const pull = matches[0]
+  if (matches.length !== 1 || pull === undefined) {
     throw new Error(`release commit ${releaseSha} must be the squash merge of exactly one reviewed release PR from release to main; found ${matches.length}`)
   }
-  const pull = matches[0]!
 
   const reviewPages = ghJson(`repos/${repository}/pulls/${pull.number}/reviews?per_page=100`, true)
   if (!Array.isArray(reviewPages) || reviewPages.some(page => !Array.isArray(page))) {
