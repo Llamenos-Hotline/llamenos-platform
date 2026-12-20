@@ -129,7 +129,7 @@ android {
     sourceSets {
         getByName("main") {
             // Include generated protocol types from codegen
-            kotlin.srcDir("${rootProject.projectDir}/../../packages/protocol/generated/kotlin")
+            kotlin.directories.add("${rootProject.projectDir}/../../packages/protocol/generated/kotlin")
         }
         // JNI .so files are in build-type source sets:
         //   src/debug/jniLibs/   — test-kdf params (x86_64 emulator)
@@ -139,12 +139,12 @@ android {
         getByName("test") {
             // The pure-Kotlin seed response model that the androidTest TestApiClient decodes
             // (#3088): compiled here too so SeedResultTest can decode the server's wire JSON.
-            kotlin.srcDir("src/androidTest/java/org/llamenos/hotline/helpers/seed")
+            kotlin.directories.add("src/androidTest/java/org/llamenos/hotline/helpers/seed")
             // See copyProductionNetworkSecurityConfig below: the debug build variant
             // (which `testDebugUnitTest` runs against) overrides network_security_config.xml
             // with a pin-less debug/LAN config, so CertificatePinDerivationTest reads the real
             // production file from this generated copy instead of the merged resources.
-            resources.srcDir("${layout.buildDirectory.get().asFile}/generated/testFixtures")
+            resources.directories.add("${layout.buildDirectory.get().asFile}/generated/testFixtures")
         }
     }
 

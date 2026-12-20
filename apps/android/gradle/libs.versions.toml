@@ -1,6 +1,6 @@
 [versions]
 kotlin = "2.5.0"
-ksp = "2.3.6"
+ksp = "2.3.16"
 compose-bom = "2026.02.01"
 hilt = "2.61"
 navigation = "2.9.7"
