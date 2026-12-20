@@ -68,7 +68,7 @@ export async function getReportAssigneeEnvelopeGaps(hubId: string, reportId: str
 export async function addReportAssigneeEnvelopes(hubId: string, reportId: string, body: AddAssigneeEnvelopesBody) {
   return request<AddAssigneeEnvelopesResponse>(
     hubPath(hubId, `/reports/${reportId}/assignee-envelopes`),
-    { method: 'POST', body: JSON.stringify(body) },
+    { method: 'POST', body: JSON.stringify(body), queueOffline: false },
   )
 }
 

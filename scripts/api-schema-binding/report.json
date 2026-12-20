@@ -1684,7 +1684,7 @@
     {
       "functionName": "listConversations",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 28,
+      "line": 25,
       "method": "GET",
       "pathPattern": "/conversations",
       "serverPath": "/api/hubs/:hubId/conversations",
@@ -1701,7 +1701,7 @@
     {
       "functionName": "getConversationMessages",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 43,
+      "line": 40,
       "method": "GET",
       "pathPattern": "/conversations/:param/messages",
       "serverPath": "/api/hubs/:hubId/conversations/:id/messages",
@@ -1718,7 +1718,7 @@
     {
       "functionName": "sendConversationMessage",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 50,
+      "line": 47,
       "method": "POST",
       "pathPattern": "/conversations/:param/messages",
       "serverPath": "/api/hubs/:hubId/conversations/:id/messages",
@@ -1738,7 +1738,7 @@
     {
       "functionName": "claimConversation",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 57,
+      "line": 54,
       "method": "POST",
       "pathPattern": "/conversations/:param/claim",
       "serverPath": "/api/hubs/:hubId/conversations/:id/claim",
@@ -1755,7 +1755,7 @@
     {
       "functionName": "updateConversation",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 62,
+      "line": 59,
       "method": "PATCH",
       "pathPattern": "/conversations/:param",
       "serverPath": "/api/hubs/:hubId/conversations/:id",
@@ -1775,7 +1775,7 @@
     {
       "functionName": "getUserLoads",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 70,
+      "line": 67,
       "method": "GET",
       "pathPattern": "/conversations/load",
       "serverPath": "/api/hubs/:hubId/conversations/load",
@@ -1792,7 +1792,7 @@
     {
       "functionName": "getThreadGenerations",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 77,
+      "line": 74,
       "method": "GET",
       "pathPattern": "/conversations/:param/thread-keys",
       "serverPath": "/api/hubs/:hubId/conversations/:id/thread-keys",
@@ -1809,7 +1809,7 @@
     {
       "functionName": "postThreadGeneration",
       "file": "src/client/lib/api/conversations.ts",
-      "line": 82,
+      "line": 79,
       "method": "POST",
       "pathPattern": "/conversations/:param/thread-keys",
       "serverPath": "/api/hubs/:hubId/conversations/:id/thread-keys",
@@ -1822,51 +1822,6 @@
       "response": {
         "verdict": "N/A"
       }
-    },
-    {
-      "functionName": "listActiveConversationsInHub",
-      "file": "src/client/lib/api/conversations.ts",
-      "line": 92,
-      "method": "GET",
-      "pathPattern": "/conversations",
-      "serverPath": "/api/hubs/:hubId/conversations",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "ConversationListResponse",
-        "schemaIdent": "conversationListResponseSchema",
-        "schemaTypeAlias": "ConversationListResponse"
-      }
-    },
-    {
-      "functionName": "getAssigneeEnvelopeGaps",
-      "file": "src/client/lib/api/conversations.ts",
-      "line": 98,
-      "method": "GET",
-      "pathPattern": "/conversations/:param/assignee-envelopes",
-      "body": {
-        "verdict": "NO_SERVER_ROUTE"
-      },
-      "response": {
-        "verdict": "NO_SERVER_ROUTE"
-      },
-      "unresolvedReason": "no server route matched key \"GET /conversations/:param/assignee-envelopes\""
-    },
-    {
-      "functionName": "addAssigneeEnvelopes",
-      "file": "src/client/lib/api/conversations.ts",
-      "line": 112,
-      "method": "POST",
-      "pathPattern": "/conversations/:param/assignee-envelopes",
-      "body": {
-        "verdict": "NO_SERVER_ROUTE"
-      },
-      "response": {
-        "verdict": "NO_SERVER_ROUTE"
-      },
-      "unresolvedReason": "no server route matched key \"POST /conversations/:param/assignee-envelopes\""
     },
     {
       "functionName": "listRawContacts",

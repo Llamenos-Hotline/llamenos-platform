@@ -18,7 +18,7 @@ import {
   MAX_RETRIES,
   MAX_RETRY_AFTER_MS,
 } from './api'
-import { addAssigneeEnvelopes } from './api/conversations'
+import { addReportAssigneeEnvelopes } from './api/reports'
 import * as keyManager from './key-manager'
 import { offlineQueue, OfflineQueueStorageError } from './offline-queue'
 import * as platform from './platform'
@@ -542,12 +542,12 @@ describe('request retry logic', () => {
 
     // The same hub-scoped write, left at the default, is queued: the only
     // difference is the opt-out.
-    await expect(request('/hubs/hub-1/conversations/conv-1/assignee-envelopes', { method: 'POST', body: '{}' }))
+    await expect(request('/hubs/hub-1/reports/report-1/assignee-envelopes', { method: 'POST', body: '{}' }))
       .rejects.toBeInstanceOf(OfflineQueuedError)
     expect(offlineQueue.pendingCount).toBe(1)
     await offlineQueue.clear()
 
-    await expect(addAssigneeEnvelopes('hub-1', 'conv-1', { envelopes: [] })).rejects.toBeInstanceOf(NetworkError)
+    await expect(addReportAssigneeEnvelopes('hub-1', 'report-1', { envelopes: [] })).rejects.toBeInstanceOf(NetworkError)
     expect(offlineQueue.pendingCount).toBe(0)
 
     Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })

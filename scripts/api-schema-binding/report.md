@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 411 |
-| N/A | 233 |
+| BOUND | 410 |
+| N/A | 232 |
 | UNRESOLVED | 158 |
-| NO_SERVER_ROUTE | 6 |
+| NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **404**
+Client functions analyzed: **401**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -118,17 +118,14 @@ Server mount targets that could not be statically resolved: **0**
 | `applyEntityTemplate` | src/client/lib/api/cms.ts:91 | POST | `/settings/cms/templates/apply` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `listContacts` | src/client/lib/api/contacts.ts:17 | GET | `/contacts` | N/A | BOUND |  |
 | `getContactTimeline` | src/client/lib/api/contacts.ts:24 | GET | `/contacts/:param` | N/A | BOUND |  |
-| `listConversations` | src/client/lib/api/conversations.ts:28 | GET | `/conversations` | N/A | BOUND |  |
-| `getConversationMessages` | src/client/lib/api/conversations.ts:43 | GET | `/conversations/:param/messages` | N/A | BOUND |  |
-| `sendConversationMessage` | src/client/lib/api/conversations.ts:50 | POST | `/conversations/:param/messages` | BOUND | BOUND |  |
-| `claimConversation` | src/client/lib/api/conversations.ts:57 | POST | `/conversations/:param/claim` | N/A | BOUND |  |
-| `updateConversation` | src/client/lib/api/conversations.ts:62 | PATCH | `/conversations/:param` | BOUND | BOUND |  |
-| `getUserLoads` | src/client/lib/api/conversations.ts:70 | GET | `/conversations/load` | N/A | BOUND |  |
-| `getThreadGenerations` | src/client/lib/api/conversations.ts:77 | GET | `/conversations/:param/thread-keys` | N/A | BOUND |  |
-| `postThreadGeneration` | src/client/lib/api/conversations.ts:82 | POST | `/conversations/:param/thread-keys` | BOUND | N/A |  |
-| `listActiveConversationsInHub` | src/client/lib/api/conversations.ts:92 | GET | `/conversations` | N/A | BOUND |  |
-| `getAssigneeEnvelopeGaps` | src/client/lib/api/conversations.ts:98 | GET | `/conversations/:param/assignee-envelopes` | NO_SERVER_ROUTE | NO_SERVER_ROUTE | no server route matched key "GET /conversations/:param/assignee-envelopes" |
-| `addAssigneeEnvelopes` | src/client/lib/api/conversations.ts:112 | POST | `/conversations/:param/assignee-envelopes` | NO_SERVER_ROUTE | NO_SERVER_ROUTE | no server route matched key "POST /conversations/:param/assignee-envelopes" |
+| `listConversations` | src/client/lib/api/conversations.ts:25 | GET | `/conversations` | N/A | BOUND |  |
+| `getConversationMessages` | src/client/lib/api/conversations.ts:40 | GET | `/conversations/:param/messages` | N/A | BOUND |  |
+| `sendConversationMessage` | src/client/lib/api/conversations.ts:47 | POST | `/conversations/:param/messages` | BOUND | BOUND |  |
+| `claimConversation` | src/client/lib/api/conversations.ts:54 | POST | `/conversations/:param/claim` | N/A | BOUND |  |
+| `updateConversation` | src/client/lib/api/conversations.ts:59 | PATCH | `/conversations/:param` | BOUND | BOUND |  |
+| `getUserLoads` | src/client/lib/api/conversations.ts:67 | GET | `/conversations/load` | N/A | BOUND |  |
+| `getThreadGenerations` | src/client/lib/api/conversations.ts:74 | GET | `/conversations/:param/thread-keys` | N/A | BOUND |  |
+| `postThreadGeneration` | src/client/lib/api/conversations.ts:79 | POST | `/conversations/:param/thread-keys` | BOUND | N/A |  |
 | `listRawContacts` | src/client/lib/api/directory.ts:27 | GET | `/directory` | N/A | BOUND |  |
 | `getRawContact` | src/client/lib/api/directory.ts:38 | GET | `/directory/:param` | N/A | BOUND |  |
 | `createRawContact` | src/client/lib/api/directory.ts:43 | POST | `/directory` | BOUND | BOUND |  |
