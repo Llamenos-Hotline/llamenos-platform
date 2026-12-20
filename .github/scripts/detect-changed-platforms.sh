@@ -214,7 +214,7 @@ BACKEND_RE='^(apps/worker/|sip-bridge/|signal-notifier/|deploy/docker/|src/serve
 # walks the import closure of the project's steps glob and globalSetup, read from
 # playwright.config.ts, and fails when a tests/ file in it is not matched here —
 # a new helper turns that red instead of silently skipping the suite.
-BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|integrity-helpers|identity-helpers|conversation-seeding|global-setup|helpers|test-ids|v2-keyring-helpers)\.ts$)'
+BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|v2-keyring-helpers|integrity-helpers|identity-helpers|conversation-seeding|global-setup|helpers|test-ids)\.ts$)'
 # `crypto-tests` is not only the crate's own unit tests: packages/crypto/tests/
 # envelope_aad_cross_platform.rs reads Android's CryptoService.kt and generated
 # binding, every hand-written Kotlin/Swift file under apps/android/app/src/main
