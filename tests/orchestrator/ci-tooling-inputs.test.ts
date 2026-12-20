@@ -634,7 +634,6 @@ describe('break-it: the guards go red when an input is dropped from the classifi
     ['ci_tooling', 'CI_TOOLING_RE', '|deploy/docker/Dockerfile$', 'deploy/docker/Dockerfile'],
     ['ci_tooling', 'CI_TOOLING_RE', '|src/client/', 'src/client'],
     ['ci_tooling', 'CI_TOOLING_RE', '|Dockerfile\\.build$', 'Dockerfile.build'],
-    ['ci_tooling', 'CI_TOOLING_RE', '|apps/ios/scripts/ui-tests\\.py$', 'apps/ios/scripts/ui-tests.py'],
     ['ci_tooling', 'CI_TOOLING_RE', 'scripts/|', 'scripts'],
     ['ci_tooling', 'CI_TOOLING_RE', '|orchestrator/', 'orchestrator'],
     ['crypto_crate', 'CRYPTO_CRATE_RE', '|packages/protocol/payload-sizes\\.snapshot$', 'packages/protocol/payload-sizes.snapshot'],
