@@ -63,7 +63,7 @@ android {
         // CI shard filtering (cucumberFeatures), backend URL (testHubUrl), and reset
         // secret (testSecret) reach CucumberHiltRunner.onCreate().
         val prefix = "android.testInstrumentationRunnerArguments."
-        project.providers.gradlePropertiesPrefixedBy(prefix).get().forEach { (key, value) ->
+        providers.gradlePropertiesPrefixedBy(prefix).get().forEach { (key, value) ->
             testInstrumentationRunnerArguments[key.removePrefix(prefix)] = value
         }
     }
@@ -663,6 +663,8 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.turbine)
     testImplementation(libs.mockk)
+    // Objenesis 3.3's JAR index breaks Robolectric on AGP's transformed test classpath.
+    testImplementation(libs.objenesis)
     testImplementation(kotlin("test"))
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)

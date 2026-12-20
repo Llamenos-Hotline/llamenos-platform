@@ -4,7 +4,7 @@
       "apps/android/app/build.gradle.kts": [
         "buildTypes {",
         "sourceSets {",
-        "kotlin.srcDir(\"${rootProject.projectDir}/../../packages/protocol/generated/kotlin\")"
+        "kotlin.directories.add(\"${rootProject.projectDir}/../../packages/protocol/generated/kotlin\")"
       ]
     },
     "manifests": {
