@@ -266,10 +266,11 @@ describe('the release candidate is exactly one tested knope commit', () => {
     ['red', [{ context: READY, state: 'failure', target_url: RUN_A, description: 'red' }]],
     ['wrong-SHA', [{ context: READY, state: 'success', target_url: RUN_A, description: 'Full regression green at another SHA' }]],
     ['malformed URL', [{ context: READY, state: 'success', target_url: 'https://example.com/not-actions', description: 'placeholder' }]],
+    ['attacker-hosted Actions URL', [{ context: READY, state: 'success', target_url: 'https://evil.example/example/llamenos/actions/runs/101', description: 'placeholder' }]],
   ])('%s readiness evidence is refused before tagging', (_name, statuses) => {
     const f = fixture()
     const typed = statuses as Status[]
-    if (_name === 'malformed URL') typed[0]!.description = `Full regression green at ${f.a}`
+    if (_name === 'malformed URL' || _name === 'attacker-hosted Actions URL') typed[0]!.description = `Full regression green at ${f.a}`
     setStatuses(f, f.a, typed)
     expectRefusal(f, /release-ready|regression|evidence|Actions run/i)
   })
@@ -388,7 +389,7 @@ describe('workflow wiring tags and builds C, never a PR merge or later main B', 
     expect(JSON.stringify(prepare.jobs['prepare-release']?.steps)).not.toContain('MAIN_SHA: ${{ github.sha }}')
   })
 
-  test('check exports all exact-SHA values and every downstream checkout consumes release_sha', () => {
+  test('check exports exact-SHA evidence and every checkout uses the trusted dispatch SHA directly', () => {
     const doc = Bun.YAML.parse(readFileSync(RELEASE_YML, 'utf8')) as DispatchWorkflow
     expect(doc.jobs.check?.outputs).toMatchObject({
       release_sha: '${{ steps.exact.outputs.release_sha }}',
@@ -398,8 +399,8 @@ describe('workflow wiring tags and builds C, never a PR merge or later main B', 
     })
     for (const [name, job] of Object.entries(doc.jobs)) {
       for (const step of job.steps ?? []) {
-        if (step.uses?.startsWith('actions/checkout@') && name !== 'check') {
-          expect(step.with?.ref, `${name} checks out the release commit`).toBe('${{ needs.check.outputs.release_sha }}')
+        if (step.uses?.startsWith('actions/checkout@')) {
+          expect(step.with?.ref, `${name} checks out the exact dispatch commit without a tainted job output`).toBe('${{ github.sha }}')
         }
       }
     }

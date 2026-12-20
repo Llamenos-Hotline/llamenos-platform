@@ -58,7 +58,7 @@ function validRunUrl(value: string, repository: string): boolean {
     const url = new URL(value)
     const prefix = `/${repository}/actions/runs/`
     return url.protocol === 'https:'
-      && url.hostname !== ''
+      && url.hostname === 'github.com'
       && url.pathname.startsWith(prefix)
       && /^[0-9]+$/.test(url.pathname.slice(prefix.length))
       && url.search === ''

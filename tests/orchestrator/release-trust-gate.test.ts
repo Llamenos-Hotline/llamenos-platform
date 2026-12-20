@@ -37,6 +37,7 @@ interface Step {
   run?: string
   uses?: string
   if?: string
+  with?: Record<string, string>
   'continue-on-error'?: boolean | string
 }
 interface Job {
@@ -96,6 +97,23 @@ function problems(doc: Doc): string[] {
     }
   }
   if (!needsOf(doc.jobs['draft'] ?? {}).includes('check')) out.push('`draft` (which creates the git tag) must need `check` directly')
+
+  // A job output is attacker-controlled to CodeQL even when the producing job
+  // validated it. Every checkout therefore names the workflow run's original
+  // dispatch SHA directly; `check` remains the mandatory proof gate above.
+  for (const [name, job] of Object.entries(doc.jobs)) {
+    for (const step of job.steps ?? []) {
+      if (step.uses?.startsWith('actions/checkout@') && step.with?.ref !== '${{ github.sha }}') {
+        out.push(`job "${name}" checks out ${step.with?.ref ?? 'the default ref'}, not the trusted dispatch SHA`)
+      }
+      if (step.uses === './.github/actions/bun-install' && step.with?.cache !== 'none') {
+        out.push(`job "${name}" restores a dependency cache during the exact-SHA release build`)
+      }
+      if (step.uses?.startsWith('actions/cache/save@')) {
+        out.push(`job "${name}" can save to the default-branch Actions cache`)
+      }
+    }
+  }
   return out
 }
 
@@ -129,6 +147,24 @@ describe('rail: the release trust gate runs before a tag, a draft or a build exi
     expect(mutate((s) => { s.run = (s.run ?? '').replace('--candidate "$RELEASE_SHA"', '') }).join()).toMatch(/release commit/)
     expect(mutate((s) => { s.run = (s.run ?? '').replace(/trust-check\.sh/g, 'trust-snapshot-cli.ts release-check') }).join()).toMatch(/trust-check\.sh/)
     expect(mutate((s) => { s.run = `bun packages/protocol/tools/trust-snapshot-cli.ts release-check\n${s.run ?? ''}` }).join()).toMatch(/candidate judges itself/)
+  })
+
+  it('MUTATION: routing a checkout through the validated job output is still caught as a tainted checkout', () => {
+    const doc = load()
+    const checkout = doc.jobs['build']!.steps!.find((s) => s.uses?.startsWith('actions/checkout@'))!
+    checkout.with = { ref: '${{ needs.check.outputs.release_sha }}' }
+    expect(problems(doc).join()).toMatch(/job "build" checks out .*tainted|job "build" checks out .*needs\.check\.outputs\.release_sha/)
+  })
+
+  it('MUTATION: restoring or saving a cache in the exact-SHA build is caught', () => {
+    const restored = load()
+    const install = restored.jobs['build']!.steps!.find((s) => s.uses === './.github/actions/bun-install')!
+    install.with = { cache: 'restore' }
+    expect(problems(restored).join()).toMatch(/restores a dependency cache/)
+
+    const saved = load()
+    saved.jobs['build']!.steps!.push({ uses: 'actions/cache/save@deadbeef' })
+    expect(problems(saved).join()).toMatch(/save to the default-branch Actions cache/)
   })
 
   it('MUTATION: a job that can run without `check`, or after it fails, is caught', () => {
