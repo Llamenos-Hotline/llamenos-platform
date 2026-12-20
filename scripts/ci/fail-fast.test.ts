@@ -1,6 +1,7 @@
 // @suite: repo
 // scripts/ci/fail-fast.py `watch` (#3869) against a fake Actions API that models
-// the REAL endpoints:
+// the REAL endpoints. The watcher acts on merge_group runs ONLY (#3869 ruling);
+// on any other event it exits without an API call.
 //
 //   * there is NO per-job cancel route — GitHub's REST API has only run-level
 //     cancel (`POST /actions/runs/{id}/cancel`) and force-cancel, so a POST to
@@ -95,14 +96,9 @@ const queued = (name: string, labels = LINUX): FakeJob => ({
   labels,
   steps: [],
 })
-const skipped = (name: string, labels = LINUX): FakeJob => ({
-  ...passed(name, 1, labels),
-  conclusion: 'skipped',
-})
 
 let jobs: FakeJob[] = []
 let requests: string[] = []
-let runCancelCalls = 0
 let failJobsWith: number | null = null
 let failJobsTimes = 0
 let failRunCancelWith: number | null = null
@@ -146,7 +142,6 @@ beforeAll(() => {
           return new Response('boom', { status: failRunCancelWith })
         }
         if (allCompleted()) return new Response('already finished', { status: 409 })
-        runCancelCalls += 1
         runCancelling = true
         cancelPoll = polls
         // Every unfinished job without `if: always()` concludes cancelled; the
@@ -233,7 +228,6 @@ afterAll(() => {
 beforeEach(() => {
   jobs = []
   requests = []
-  runCancelCalls = 0
   failJobsWith = null
   failJobsTimes = 0
   failRunCancelWith = null
@@ -448,11 +442,8 @@ describe('merge_group: needs-gated jobs appear late, the watcher must wait (F2)'
   })
 })
 
-describe('pull_request: the expensive-tier path is inert pending the #3869 ruling', () => {
-  const PR = { GITHUB_EVENT_NAME: 'pull_request' }
-
-  test('a cheap failure is reported as the cause, but no per-job cancel exists to stop the e2e jobs', async () => {
-    completeAfterPolls = 3
+describe('pull_request: the watcher never runs or cancels (#3869 ruling — merge queue only)', () => {
+  test('a real failure with e2e jobs still running makes no API call and cancels nothing', async () => {
     const r = await watch([
       realFailure('backend-unit', 4),
       running('ios-e2e / ui (0)', MAC),
@@ -463,53 +454,17 @@ describe('pull_request: the expensive-tier path is inert pending the #3869 rulin
       running('repo-tests'),
       watcher(),
       ...verdictJobs(),
-    ], PR)
+    ], { GITHUB_EVENT_NAME: 'pull_request' })
     expect(r.code).toBe(0)
-    expect(r.outputs.cause).toBe('backend-unit')
-    // GitHub has no per-job cancel: the attempts 404 and nothing is stopped.
-    expect(jobCancelPosts().length).toBeGreaterThan(0)
-    expect(r.outputs.cancelled).toBe('0')
-    // The run itself is never cancelled on a PR head.
+    // Not configured to watch this event: it exits before any API call.
+    expect(requests).toEqual([])
     expect(runCancelPosts()).toEqual([])
-    // The expensive jobs ran to their own conclusion, not cancelled.
+    expect(jobCancelPosts()).toEqual([])
+    expect(r.outputs.cause).toBeUndefined()
+    expect(r.outputs.cancelled).toBeUndefined()
+    // Every job keeps its own conclusion; nothing was stopped.
     expect(jobs.filter((j) => j.conclusion === 'cancelled')).toEqual([])
-  })
-
-  test('an expensive suite’s own failure is not a cause', async () => {
-    completeAfterPolls = 2
-    const r = await watch([
-      realFailure('e2e (1)', 20),
-      running('android-e2e (0)'),
-      running('backend-bdd'),
-      watcher(),
-      ...verdictJobs(),
-    ], PR)
-    expect(r.code).toBe(0)
-    expect(r.outputs.cause).toBeUndefined()
-    expect(runCancelPosts()).toEqual([])
-  })
-
-  test('a green PR run cancels nothing', async () => {
-    completeAfterPolls = 2
-    const r = await watch([running('e2e (1)'), running('lint'), watcher(), ...verdictJobs()], PR)
-    expect(r.code).toBe(0)
-    expect(runCancelPosts()).toEqual([])
-    expect(r.outputs.cause).toBeUndefined()
-  })
-
-  test('waits for ci-status even when the expensive tier is already skipped', async () => {
-    completeAfterPolls = 2
-    const r = await watch([
-      realFailure('backend-unit', 4),
-      skipped('ios-e2e'),
-      skipped('e2e'),
-      running('repo-tests'),
-      watcher(),
-      ...verdictJobs(),
-    ], PR)
-    expect(r.code).toBe(0)
-    expect(r.outputs.cause).toBe('backend-unit')
-    expect(runCancelPosts()).toEqual([])
+    expect(r.out).toContain('nothing to watch')
   })
 })
 
@@ -565,7 +520,6 @@ describe('an infrastructure or no-verdict outcome never cancels anything', () =>
   test('a failure in a build or test step is still real', async () => {
     for (const step of ['Build and test', 'Run codegen', 'Run unit tests', 'Lint', 'Run XCUITests (shard 0)']) {
       requests = []
-      runCancelCalls = 0
       polls = 0
       runCancelling = false
       cancelPoll = 0

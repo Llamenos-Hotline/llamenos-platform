@@ -627,20 +627,21 @@ describe('every simulator boot/launch step has its own bounded timeout (#3857)',
 // Mac runner time is the scarcest CI resource. One watcher job (ci.yml's
 // `fail-fast`) runs scripts/ci/fail-fast.py `watch`: on merge_group the first
 // real failure cancels the RUN (`POST /actions/runs/{id}/cancel` — GitHub has no
-// per-job cancel), and the `if: always()` verdict jobs still report; on a PR
-// head the expensive-tier path is inert pending the #3869 design ruling. This
-// REPLACED #3787's per-job `queue-early-exit:` failed steps — cancellation is
-// what makes siblings show cancelled instead of a second red, and it stops long
-// single steps (xcodebuild mid-shard) a step-boundary check never could. The
-// helper's behaviour is tested against a fake Actions API (real endpoints, late
-// needs-gated jobs) in scripts/ci/fail-fast.test.ts; ci-status's never-green
-// property in scripts/ci/ci-status-fail-fast.test.ts. What the rules below defend:
+// per-job cancel), and the `if: always()` verdict jobs still report. MERGE
+// QUEUE ONLY (#3869 ruling): PR-head runs are never cancelled — the watcher's
+// `if:` gates it to merge_group and the helper exits without an API call on any
+// other event. This REPLACED #3787's per-job `queue-early-exit:` failed steps —
+// cancellation is what makes siblings show cancelled instead of a second red,
+// and it stops long single steps (xcodebuild mid-shard) a step-boundary check
+// never could. The helper's behaviour is tested against a fake Actions API
+// (real endpoints, late needs-gated jobs) in scripts/ci/fail-fast.test.ts;
+// ci-status's never-green property in scripts/ci/ci-status-fail-fast.test.ts.
+// What the rules below defend:
 //   * the watcher exists, starts in parallel (no `needs:`), never on a Mac,
-//     survives its own run cancel (`if: always()`), and holds the `actions: write`
-//     the cancel API needs;
-//   * the verdict jobs, `changes` and the watcher are never cancel targets, and
-//     the expensive tier the helper targets on PR heads is exactly ci.yml's UI /
-//     emulator suites — a renamed or new suite fails here, not silently escapes;
+//     runs ONLY on merge_group, survives its own run cancel (`always()` in the
+//     `if:`), and holds the `actions: write` the cancel API needs;
+//   * no per-job cancel code remains: the run-level cancel is the only one;
+//   * ci-status requires every suite, so a cancelled one reads red, never green;
 //   * no job keeps a #3787 check step: one mechanism, not two;
 //   * e2e keeps starting in parallel with the cheap tier (no new `needs:`);
 //   * Mac cleanup runs on cancellation: every teardown step is `always()`;
@@ -648,30 +649,10 @@ describe('every simulator boot/launch step has its own bounded timeout (#3857)',
 //     job can never read as passing.
 
 export const WATCH_HELPER = 'scripts/ci/fail-fast.py'
-/** The ci.yml job ids of the expensive tier: the UI and emulator suites. */
+/** The ci.yml job ids of the UI/emulator suites. */
 export const EXPENSIVE_JOB_IDS = ['ios-e2e', 'android-e2e', 'desktop-e2e', 'e2e']
-/** Jobs that must always reach their own conclusion (mirrors the helper). */
-export const NEVER_CANCEL_IDS = ['fail-fast', 'ci-status', 'platform-suite-coverage', 'changes']
 
 const asList = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
-
-/**
- * The display-name base a ci.yml job reports under: its `name:` template with
- * matrix expressions and any " (…)" suffix stripped, else the job id. A called
- * workflow's jobs carry the caller's id ("ios-e2e / ui (0)"), so the caller's
- * base covers them. The helper matches cancelled/cheap jobs on this base.
- */
-export function jobDisplayBase(id: string, job: Job): string {
-  const template = typeof job.name === 'string' ? job.name : id
-  return template.replace(/\$\{\{[^}]*\}\}/g, '').split(' (')[0].trim()
-}
-
-/** The string set literal assigned to `name` in the helper, parsed. */
-export function pythonStringSet(helper: string, name: string): Set<string> {
-  const m = helper.match(new RegExp(`^${name} = \\{([^}]*)\\}`, 'm'))
-  if (!m) throw new Error(`${WATCH_HELPER} defines no ${name} set`)
-  return new Set([...m[1].matchAll(/"([^"]+)"/g)].map((s) => s[1]))
-}
 
 /** Teardown steps on a persistent Mac: they must run however the job ends. */
 export const MAC_TEARDOWN_STEP = /^(Delete|Remove|Stop|Sweep)\b/
@@ -696,7 +677,7 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
     const watcher = ci.jobs!['fail-fast']
     expect(watcher, 'ci.yml has no fail-fast job').toBeDefined()
     expect(watcher.needs, 'the watcher must start with everything else, not behind a needs chain').toBeUndefined()
-    expect(watcher.if, 'the watcher must survive the run cancel it issues and write its summary').toBe('always()')
+    expect(watcher.if, 'merge_group only (#3869 ruling), and always() so it survives the run cancel it issues').toBe("always() && github.event_name == 'merge_group'")
     expect(canRunOnSelfHostedMac(watcher), 'the watcher must never spend a Mac slot').toBe(false)
     expect(watcher.permissions).toEqual({ contents: 'read', actions: 'write' })
     expect(watcher['timeout-minutes']).toBeGreaterThan(0)
@@ -712,6 +693,11 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
   test('the merge-group cancel is run-level: GitHub has no per-job cancel API (F1)', () => {
     expect(helper).toContain('/actions/runs/{run}/cancel')
     expect(helper).toContain('def cancel_run(')
+    // No PR-head per-job machinery remains (#3869 ruling: merge queue only).
+    expect(helper).not.toContain('def cancel_job(')
+    expect(helper).not.toContain('/actions/jobs/')
+    expect(helper).not.toContain('EXPENSIVE_BASES')
+    expect(helper).not.toContain('NEVER_CANCEL')
   })
 
   test('the verdict jobs carry if: always() so a run cancel still lets them report red (F1)', () => {
@@ -720,31 +706,10 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
     }
   })
 
-  test('the helper never cancels the verdict jobs or itself, and ci-status requires every expensive suite', () => {
-    expect([...pythonStringSet(helper, 'NEVER_CANCEL')].sort()).toEqual([...NEVER_CANCEL_IDS].sort())
+  test('ci-status requires every suite, so a cancelled one reads red, never green', () => {
     const needs = asList(ci.jobs!['ci-status'].needs)
     for (const id of EXPENSIVE_JOB_IDS) expect(needs).toContain(id)
     expect(ci.jobs!['platform-suite-coverage']).toBeDefined()
-  })
-
-  test('the expensive tier the helper cancels on PR heads is exactly the UI/emulator suites', () => {
-    const bases = pythonStringSet(helper, 'EXPENSIVE_BASES')
-    const expensive = new Set<string>()
-    for (const id of EXPENSIVE_JOB_IDS) {
-      const job = ci.jobs![id]
-      expect(job, `ci.yml has no ${id} job`).toBeDefined()
-      const base = jobDisplayBase(id, job)
-      expect(bases.has(base), `${id} reports as "${base}", which EXPENSIVE_BASES does not cover`).toBe(true)
-      expensive.add(base)
-    }
-    // No cheap suite may share a base with the expensive tier: on a PR head its
-    // failure must not cancel itself, and a cheap suite must never be cancelled.
-    for (const [id, job] of Object.entries(ci.jobs!)) {
-      if (EXPENSIVE_JOB_IDS.includes(id) || NEVER_CANCEL_IDS.includes(id)) continue
-      expect(expensive.has(jobDisplayBase(id, job)), `cheap job ${id} collides with the expensive tier`).toBe(false)
-    }
-    // And the set holds nothing stale.
-    expect([...bases].filter((b) => !expensive.has(b))).toEqual([])
   })
 
   test('no job keeps a #3787 check step or the routing adapter: one mechanism, not two', () => {
@@ -817,12 +782,6 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
     expect(one(job('always()'))).toEqual([])
     expect(one(job('always() && !cancelled()'))).toEqual([])
     expect(one(job('cancelled()'))).toEqual([])
-  })
-
-  test('the display-base reader handles names, matrices and called workflows', () => {
-    expect(jobDisplayBase('e2e', {})).toBe('e2e')
-    expect(jobDisplayBase('desktop-e2e', { name: 'E2E (${{ matrix.os_label }})' } as Job)).toBe('E2E')
-    expect(jobDisplayBase('ios-e2e', { uses: './.github/workflows/ios-e2e.yml' } as Job)).toBe('ios-e2e')
   })
 })
 

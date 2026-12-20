@@ -3,24 +3,20 @@
 
     fail-fast.py watch [--interval SECONDS]
 
-One watcher job per CI run (ci.yml's `fail-fast`) runs this. It polls this
-attempt's job list and, on the first REAL FAILURE (classification below):
+MERGE QUEUE ONLY (#3869 ruling). One watcher job per merge-group CI run
+(ci.yml's `fail-fast`, gated `if: always() && github.event_name == 'merge_group'`)
+runs this. It polls this attempt's job list and, on the first REAL FAILURE
+(classification below), cancels the RUN (`POST /actions/runs/{id}/cancel`).
+GitHub's REST API has NO per-job cancel — only run-level cancel and force-cancel
+— so the whole run is the one thing this can stop. The run is decided by that
+failure. The verdict jobs (`ci-status`, `platform-suite-coverage`) and this
+watcher carry `if: always()`, which GitHub keeps running through a cancellation,
+so they still report; every other unfinished job concludes `cancelled`, which
+`ci-status` reads as NO VERDICT: the group ejects RED, never green.
 
-  merge_group   cancels the RUN (`POST /actions/runs/{id}/cancel`). GitHub's REST
-                API has NO per-job cancel — only run-level cancel and force-cancel
-                — so the whole run is the one thing this can stop. The run is
-                decided by that failure. The verdict jobs (`ci-status`,
-                `platform-suite-coverage`) and this watcher carry `if: always()`,
-                which GitHub keeps running through a cancellation, so they still
-                report; every other unfinished job concludes `cancelled`, which
-                `ci-status` reads as NO VERDICT: the group ejects RED, never green.
-  pull_request  intends to cancel only the EXPENSIVE tier (the UI/emulator suites)
-                so the author keeps every cheap result. GitHub has no per-job
-                cancel API, so this path cannot actually stop a single job; it is
-                left in place pending the #3869 design ruling and, until then,
-                reports the cause and leaves the run to finish. Do not build on it.
-  anything else exits 0 at once, making no API call: a rehearsal exists to show
-                every failure at once.
+Any other event — pull_request included — exits 0 at once, making no API call:
+PR-head runs are never cancelled, the author wants every result. A rehearsal
+exists to show every failure at once.
 
 This REPLACES #3787's per-job failed-step early exit. Cancellation, not a failed
 step, is what makes the checks list honest: only the job that really failed
@@ -28,13 +24,10 @@ shows red; its siblings show `cancelled`. A cancelled job still runs its
 `if: always()` cleanup (a LOST RUNNER does not — that is what the Mac's pre-job
 reclaim, backend watchdog and simulator age-sweep cover, #1639, #1665).
 
-`ci-status`, `platform-suite-coverage`, `changes` and this watcher itself are
-never cancel targets on the PR-head path: the verdict jobs must report, and
-`changes` gates every suite's `needs`, so cancelling it could skip the whole run
-into a false green. On merge_group the run-level cancel cannot spare individual
-jobs; the verdict jobs survive it via `if: always()`. "Re-run failed jobs" re-runs
-the cancelled jobs but not this watcher (it succeeded), so a re-run attempt runs
-without fail-fast — slower, never less honest.
+The run-level cancel cannot spare individual jobs; the verdict jobs survive it
+via `if: always()`. "Re-run failed jobs" re-runs the cancelled jobs but not this
+watcher (it succeeded), so a re-run attempt runs without fail-fast — slower,
+never less honest.
 
 WHEN THE WATCHER EXITS. Only when the verdict is in: `ci-status` is present in the
 job list AND completed, or the run attempt itself is completed. It NEVER exits
@@ -57,8 +50,7 @@ resolves to "keep going":
     * a job list that cannot be read (retried on the next poll).
 
 THE CAUSE is the earliest-completed real failure, so a run that fails in two places
-names the first. On a PR head only a CHEAP-tier failure is a cause: an expensive
-suite's own failure does not decide its siblings' results for the author.
+names the first.
 
 Python 3.9 compatible: the macOS runners ship the Xcode-bundled interpreter.
 """
@@ -100,32 +92,14 @@ INFRASTRUCTURE_STEPS = re.compile(
     re.IGNORECASE,
 )
 
-#: Display-name bases of the EXPENSIVE tier: the UI and emulator suites whose
-#: runner time a cheap failure decides. `desktop-e2e` reports as "E2E (<os>)",
-#: hence "E2E"; a called workflow's jobs carry the caller's id ("ios-e2e / ui (0)").
-#: tests/guards.test.ts pins this set against ci.yml's jobs, so a renamed or new
-#: expensive suite fails CI here rather than silently escaping cancellation.
-EXPENSIVE_BASES = {"ios-e2e", "android-e2e", "e2e", "E2E"}
-
-#: Jobs that must always reach their own conclusion: the verdict aggregate, the
-#: coverage audit it reads, this watcher, and `changes` (every suite's `needs`
-#: gate — cancelling it could skip the whole run into a false green). Never a
-#: cancel target and never a cause on a PR head (they are not cheap suites).
-NEVER_CANCEL = {"fail-fast", "ci-status", "platform-suite-coverage", "changes"}
-
 JOBS_PER_PAGE = 100
 MAX_PAGES = 10
-ANY = "any"
 DEFAULT_INTERVAL_SEC = 20
 
 
 def job_base(job: dict) -> str:
     """The job's display name without a called-workflow prefix or matrix suffix."""
     return str(job.get("name", "")).split(" / ")[0].split(" (")[0].strip()
-
-
-def is_expensive(job: dict) -> bool:
-    return job_base(job) in EXPENSIVE_BASES
 
 
 def is_real_failure(job: dict) -> bool:
@@ -140,16 +114,9 @@ def is_real_failure(job: dict) -> bool:
     return not INFRASTRUCTURE_STEPS.match(str(failed[0].get("name", "")))
 
 
-def first_real_failure(jobs: list, watch: list) -> Optional[dict]:
-    """The earliest-completed real failure among the watched jobs, if any."""
-    patterns = [re.compile(w) for w in watch if w != ANY]
-    watch_all = ANY in watch
-
-    def watched(job: dict) -> bool:
-        name = str(job.get("name", ""))
-        return watch_all or any(p.search(name) for p in patterns)
-
-    failures = [j for j in jobs if watched(j) and is_real_failure(j)]
+def first_real_failure(jobs: list) -> Optional[dict]:
+    """The earliest-completed real failure, if any."""
+    failures = [j for j in jobs if is_real_failure(j)]
     if not failures:
         return None
     return min(failures, key=lambda j: (str(j.get("completed_at") or ""), str(j.get("name", ""))))
@@ -209,7 +176,7 @@ def ci_status_done(jobs: list) -> bool:
 
 
 class CancelForbidden(Exception):
-    """The token may not cancel (a fork PR's token is read-only)."""
+    """The token may not cancel runs."""
 
 
 def cancel_run() -> str:
@@ -238,39 +205,6 @@ def cancel_run() -> str:
         return "retry"
 
 
-def cancel_job(job: dict) -> bool:
-    """Attempt to cancel one job by id (PR-head path only).
-
-    GitHub's REST API has no per-job cancel, so in production this returns 404 and
-    nothing is stopped; the path is kept pending the #3869 ruling. True on success;
-    a transient error is logged and retried next poll.
-    """
-    name = str(job.get("name", ""))
-    try:
-        req = api_request(f"/actions/jobs/{job.get('id')}/cancel", method="POST")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            resp.read()
-        print(f"fail-fast: cancelled {name}")
-        return True
-    except urllib.error.HTTPError as e:
-        if e.code == 403:
-            raise CancelForbidden(name)
-        print(f"::warning::fail-fast could not cancel {name}: HTTP {e.code}; retrying next poll")
-        return False
-    except (OSError, ValueError, urllib.error.URLError) as e:
-        print(f"::warning::fail-fast could not cancel {name}: {e}; retrying next poll")
-        return False
-
-
-def is_mac(job: dict) -> bool:
-    return any(str(label).lower() == "macos" for label in job.get("labels") or [])
-
-
-def mac_first(jobs: list) -> list:
-    """The scarce, expensive runners stop first (PR-head per-job path)."""
-    return sorted(jobs, key=lambda j: (0 if is_mac(j) else 1, str(j.get("name", ""))))
-
-
 def write_output(key: str, value: str) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
@@ -287,7 +221,7 @@ def write_summary(text: str) -> None:
 
 def watch(interval: float) -> int:
     event = os.environ.get("GITHUB_EVENT_NAME", "")
-    if event not in ("merge_group", "pull_request"):
+    if event != "merge_group":
         print(f"fail-fast: nothing to watch on a {event or 'unknown'} run; every suite keeps running.")
         return 0
     if not all(os.environ.get(k) for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")) or not (
@@ -295,9 +229,7 @@ def watch(interval: float) -> int:
     ):
         print("fail-fast: not configured (repository, run, attempt or token missing); leaving the run to finish.")
         return 0
-    merge = event == "merge_group"
     cause_name: Optional[str] = None
-    cancelled: list = []
     run_cancel_done = False
     jobs: list = []
     while True:
@@ -307,41 +239,23 @@ def watch(interval: float) -> int:
             print(f"fail-fast: could not read the run's jobs ({e}); retrying in {interval}s. No verdict is never a reason to cancel.")
             time.sleep(interval)
             continue
-        candidates = jobs if merge else [j for j in jobs if not is_expensive(j) and job_base(j) not in NEVER_CANCEL]
-        cause = first_real_failure(candidates, [ANY])
+        cause = first_real_failure(jobs)
         if cause is not None and cause_name is None:
             cause_name = str(cause.get("name", ""))
             write_output("cause", cause_name)
-            scope = "the rest of this merge-group run" if merge else "the expensive tier (the cheap suites keep running)"
-            print(f"fail-fast: {cause_name} failed; cancelling {scope}.")
-        if cause_name is not None:
-            if merge:
-                # One run-level cancel decides the whole group. Retry a transient
-                # error next poll; a 409 means the run already finished.
-                if not run_cancel_done:
-                    try:
-                        state = cancel_run()
-                        if state in ("done", "conflict"):
-                            run_cancel_done = True
-                            if state == "conflict":
-                                print("fail-fast: the run is already completed or cancelling; nothing left to cancel.")
-                    except CancelForbidden:
-                        print("fail-fast: this token cannot cancel runs (a fork PR's token is read-only); leaving the run to finish.")
-                        return 0
-            else:
-                targets = [
-                    j for j in jobs
-                    if j.get("status") != "completed"
-                    and job_base(j) not in NEVER_CANCEL
-                    and is_expensive(j)
-                ]
-                for job in mac_first(targets):
-                    try:
-                        if cancel_job(job):
-                            cancelled.append(str(job.get("name", "")))
-                    except CancelForbidden:
-                        print("fail-fast: this token cannot cancel jobs (a fork PR's token is read-only); leaving the run to finish.")
-                        return 0
+            print(f"fail-fast: {cause_name} failed; cancelling the rest of this merge-group run.")
+        # One run-level cancel decides the whole group. Retry a transient
+        # error next poll; a 409 means the run already finished.
+        if cause_name is not None and not run_cancel_done:
+            try:
+                state = cancel_run()
+                if state in ("done", "conflict"):
+                    run_cancel_done = True
+                    if state == "conflict":
+                        print("fail-fast: the run is already completed or cancelling; nothing left to cancel.")
+            except CancelForbidden:
+                print("fail-fast: this token cannot cancel runs; leaving the run to finish.")
+                return 0
         # Exit only when the verdict is in: ci-status present and completed, or the
         # run attempt completed. NEVER because the visible job list is momentarily
         # empty — needs-gated, reusable and matrix jobs appear late (#3869 F2).
@@ -354,10 +268,9 @@ def watch(interval: float) -> int:
             except (OSError, ValueError, RuntimeError, urllib.error.URLError):
                 pass  # an unreadable run status is never a reason to exit
         time.sleep(interval)
-    if merge:
-        # The run-level cancel concluded every job without `if: always()`; report
-        # what actually shows cancelled, not a per-job target list.
-        cancelled = [str(j.get("name", "")) for j in jobs if j.get("conclusion") == "cancelled"]
+    # The run-level cancel concluded every job without `if: always()`; report
+    # what actually shows cancelled, not a per-job target list.
+    cancelled = [str(j.get("name", "")) for j in jobs if j.get("conclusion") == "cancelled"]
     write_output("cancelled", str(len(cancelled)))
     if cause_name is not None:
         write_summary(

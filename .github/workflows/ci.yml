@@ -4408,18 +4408,18 @@ jobs:
   # — yet the e2e suites used to keep running for an hour after a cheap suite had
   # already decided the run (#3760: repo-tests failed at 6 min and all three
   # ios-e2e shards ran to completion). This one small job watches the run's job
-  # list and, on the first real failure, cancels the RUN:
+  # list and, on the first real failure, cancels the RUN
+  # (`POST /actions/runs/{id}/cancel`). GitHub's REST API has NO per-job cancel —
+  # only run-level cancel — so the whole run is the one thing this can stop.
+  # Every unfinished job without `if: always()` concludes cancelled; the verdict
+  # jobs (ci-status, platform-suite-coverage) and this watcher carry
+  # `if: always()`, which GitHub keeps running through a cancellation, so they
+  # still report.
   #
-  #   merge_group   `POST /actions/runs/{id}/cancel`. GitHub's REST API has NO
-  #                 per-job cancel — only run-level cancel — so the whole run is
-  #                 the one thing this can stop. Every unfinished job without
-  #                 `if: always()` concludes cancelled; the verdict jobs
-  #                 (ci-status, platform-suite-coverage) and this watcher carry
-  #                 `if: always()`, which GitHub keeps running through a
-  #                 cancellation, so they still report.
-  #   pull_request  intends to cancel only the expensive tier, but there is no
-  #                 per-job cancel API to do it with; the path is inert pending
-  #                 the #3869 design ruling and leaves the run to finish.
+  # MERGE QUEUE ONLY (#3869 ruling): PR-head runs are never cancelled — the
+  # author wants every result. The job's `if:` gates it to merge_group, and the
+  # helper exits at once on any other event, so a PR head gets no cancellation
+  # at all.
   #
   # It replaces #3787's per-job `queue-early-exit` failed steps: cancellation is
   # what makes the checks list honest (only the job that really failed shows red;
@@ -4433,19 +4433,18 @@ jobs:
   # is present and completed, or the run is completed — never because the visible
   # job list is momentarily empty (needs-gated jobs appear late, #3869 F2).
   #
-  # `if: always()` so the watcher survives the run cancel it issues and can write
-  # its summary. No `needs:` — it starts with everything else and adds no serial
-  # edge; on events it does not watch it exits at once without an API call. The
-  # classification (what is a real failure) lives in scripts/ci/fail-fast.py
-  # and is tested against a fake Actions API in scripts/ci/fail-fast.test.ts.
+  # `always()` in the `if:` so the watcher survives the run cancel it issues and
+  # can write its summary. No `needs:` — it starts with everything else and adds
+  # no serial edge. The classification (what is a real failure) lives in
+  # scripts/ci/fail-fast.py and is tested against a fake Actions API in
+  # scripts/ci/fail-fast.test.ts.
   fail-fast:
     runs-on: ubuntu-latest
-    if: always()
+    if: always() && github.event_name == 'merge_group'
     permissions:
       contents: read
       # The cancel API needs write; this is the only job in this workflow that
-      # holds it. A fork PR's token is read-only whatever is requested here, and
-      # the helper treats that 403 as "leave the run to finish".
+      # holds it.
       actions: write
     # The merge queue's own check budget: the watcher exits as soon as the verdict
     # is in, so this cap only bounds a pathological run.
@@ -4541,7 +4540,8 @@ jobs:
 
           # FAIL-FAST CANCELLATIONS (#3869). The `fail-fast` watcher cancels the
           # whole merge-group RUN once a real failure has decided it (GitHub has no
-          # per-job cancel; the PR-head path is inert pending the #3869 ruling).
+          # per-job cancel; merge-group runs only — PR heads are never cancelled,
+          # #3869 ruling).
           # Cancelled jobs land in NO_VERDICT above:
           # red, never a pass, and consequences of the cause, not independent
           # failures. An iOS caller whose failed jobs all have exactly
