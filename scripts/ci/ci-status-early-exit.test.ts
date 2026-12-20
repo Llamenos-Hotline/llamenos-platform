@@ -38,12 +38,12 @@ interface FakeJob {
   steps?: Array<{ name: string; conclusion: string | null }>
 }
 
-const failedAt = (name: string, minute: number): FakeJob => ({
+const failedAt = (name: string, minute: number, step = 'Run tests'): FakeJob => ({
   name,
   conclusion: 'failure',
   runner_name: 'r',
   completed_at: `2026-12-17T10:${String(minute).padStart(2, '0')}:00Z`,
-  steps: [{ name: 'Run tests', conclusion: 'failure' }],
+  steps: [{ name: step, conclusion: 'failure' }],
 })
 const stoppedEarly = (name: string, id: string, minute: number, phase = ''): FakeJob => ({
   name,
@@ -161,5 +161,31 @@ describe('ci-status and early exits', () => {
     expect(r.code).toBe(1)
     expect(r.out).toContain('No-verdict jobs (infrastructure, not failures): ios-e2e(cancelled)')
     expect(r.out).not.toContain('Stopped early')
+  })
+
+  test('an iOS Boot simulator failure is infrastructure and stays red', () => {
+    const r = runStatus({ 'ios-e2e': 'failure' }, [failedAt('ios-e2e / ui (0)', 10, 'Boot simulator')])
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('No-verdict jobs (infrastructure, not failures): ios-e2e(failure)')
+    expect(r.out).not.toContain('Failed jobs:')
+    expect(r.out).not.toContain('First real failure:')
+    expect(r.summary).toContain('### ci-status: INFRASTRUCTURE — no verdict, not failed')
+  })
+
+  test('a Boot simulator failure is not the first real failure when a genuine test failure also exists', () => {
+    const r = runStatus(
+      { 'ios-e2e': 'failure', 'ios-build-test': 'failure', 'desktop-e2e': 'failure' },
+      [
+        failedAt('ios-e2e / ui (0)', 10, 'Boot simulator'),
+        failedAt('ios-build-test', 12),
+        stoppedEarly('desktop-e2e', 'desktop-e2e', 14),
+      ],
+    )
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Failed jobs: ios-build-test(failure)')
+    expect(r.out).toContain('No-verdict jobs (infrastructure, not failures): ios-e2e(failure)')
+    expect(r.out).toContain('First real failure: ios-build-test')
+    const realFailures = r.summary.split('Every real failure, earliest first:\n\n')[1].split('### ci-status:')[0]
+    expect(realFailures).toBe('- ios-build-test\n')
   })
 })

@@ -555,8 +555,9 @@ describe('`ubuntu-latest` is resolved from the hosted runner the guard runs on',
 // ── Simulator boot/launch cannot hold an iOS job for hours (#3857) ──────────
 //
 // Merge-group run 50602498345 spent ~1h43m in `Boot simulator` without running
-// an XCUITest. A step-level failure preserves ci-status's existing infrastructure
-// classification; the job and early-exit semantics stay untouched.
+// an XCUITest. ci-status classifies an iOS job whose failed step is `Boot simulator`
+// as infrastructure with no verdict while keeping the run red; early-exit semantics
+// stay untouched.
 
 export const SIMULATOR_BOOT_LAUNCH_TIMEOUT_MINUTES = 10
 

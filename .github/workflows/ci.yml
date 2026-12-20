@@ -4901,7 +4901,8 @@ jobs:
           NO_VERDICT=""
           # Three outcomes, not two (#2446), and the DEFAULT is the safe one
           # (#2666). Exactly one result is a verdict against the code:
-          #   failure                 the job ran and said no  -> FAILED
+          #   failure                 the job ran and said no  -> FAILED, unless a
+          #                           known infrastructure step below failed instead
           #   success | skipped       passed                   -> fine
           #   anything else           the job never said anything about the code
           #                           -> NO_VERDICT: `cancelled` (lost runner, job
@@ -4965,10 +4966,11 @@ jobs:
           # jobs" re-runs it together with the failure that stopped it; a
           # cancellation would leave no conclusion, #1639), and it is a
           # CONSEQUENCE, not a second failure. The step name is the structured marker:
-          # no log text is read. The cause named below is the earliest-completed
-          # failed job that is not itself an early exit, under the same
-          # `conclusion == failure` rule check_job uses. A job list that cannot be
-          # read leaves every failure reported as a failure, as before.
+          # no log text is read. An iOS job whose first failed step is exactly
+          # `Boot simulator` likewise never reached the code (#3858): classify it as
+          # NO_VERDICT and keep it red, but do not blame the PR or attribute a cause
+          # to it. The cause named below is the earliest-completed real failure. A
+          # job list that cannot be read leaves every failure reported as a failure.
           EARLY=""
           CAUSE=""
           REAL_FAILURES=""
@@ -4976,11 +4978,14 @@ jobs:
             jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[]' 2>/dev/null | jq -s '.' 2>/dev/null) || jobs_json=""
             if [[ -n "$jobs_json" ]] && jq -e 'length > 0' <<<"$jobs_json" >/dev/null 2>&1; then
               early_ids=$(jq -r '[.[] | select(.conclusion == "failure") | .steps[]? | select((.name | startswith("queue-early-exit:")) and .conclusion == "failure") | .name | split(":")[1]] | unique | .[]' <<<"$jobs_json")
-              REAL_FAILURES=$(jq -r '[.[] | select(.conclusion == "failure") | select(any(.steps[]?; (.name | startswith("queue-early-exit:")) and .conclusion == "failure") | not)] | sort_by(.completed_at) | .[] | .name' <<<"$jobs_json")
+              boot_ids=$(jq -r '[.[] | select(.conclusion == "failure") | select(.name | split(" / ")[0] | IN("ios-build-test", "ios-compile-check", "ios-e2e")) | select(([.steps[]? | select(.conclusion == "failure")] | first | .name) == "Boot simulator") | .name | split(" / ")[0]] | unique | .[]' <<<"$jobs_json")
+              REAL_FAILURES=$(jq -r '[.[] | select(.conclusion == "failure") | select(any(.steps[]?; (.name | startswith("queue-early-exit:")) and .conclusion == "failure") | not) | select(((.name | split(" / ")[0] | IN("ios-build-test", "ios-compile-check", "ios-e2e")) and (([.steps[]? | select(.conclusion == "failure")] | first | .name) == "Boot simulator")) | not)] | sort_by(.completed_at) | .[] | .name' <<<"$jobs_json")
               CAUSE=$(head -n 1 <<<"$REAL_FAILURES")
               kept=""
               for entry in $FAILED; do
-                if grep -qxF "${entry%%(*}" <<<"$early_ids"; then
+                if grep -qxF "${entry%%(*}" <<<"$boot_ids"; then
+                  NO_VERDICT="$NO_VERDICT $entry"
+                elif grep -qxF "${entry%%(*}" <<<"$early_ids"; then
                   EARLY="$EARLY $entry"
                 else
                   kept="$kept $entry"
