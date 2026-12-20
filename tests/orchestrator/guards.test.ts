@@ -2216,7 +2216,14 @@ describe('rail: the job that executes the judged commit\'s code cannot be reache
  * rather than from a second model call. See fleet-review-merge-group.test.ts
  * for the rails on that arm.
  */
-describe('rail: every ruleset-15885614-required context reports on merge_group, except fleet/review', () => {
+describe('rail: every merge-group-reporting context triggers on merge_group (fleet/review is no longer required, but its queue arm still reports — and gates on changes requested, #3861)', () => {
+  // #3861: `fleet/review` is no longer a required context — the gate is the
+  // review the publish job posts. Its queue arm stays: it reports on the
+  // queue ref and refuses an entry whose PR carries an outstanding fleet
+  // changes-requested review (fleet-review-merge-group.test.ts). The table
+  // below pins that every context which reports on merge_group keeps the
+  // trigger; a required context that cannot report stalls the queue forever
+  // (#1185), and a queue arm that silently stops reporting is the same hole.
   const REQUIRED_CONTEXT_WORKFLOWS: Record<string, string> = {
     'ci-status': 'ci.yml',
     'fleet/verify': 'fleet-verify.yml',
