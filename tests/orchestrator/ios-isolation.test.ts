@@ -8,6 +8,9 @@ import {
   IOS_GATE_HARNESS, IOS_GATE_BUN_SCRIPTS,
   type IosIsolationReads,
 } from '../../orchestrator/src/ios-isolation.js'
+import {
+  asksForSelfHostedMac, loadWorkflows as loadRunnerWorkflows, MAC_RUNNER_LABELS, resolveJob,
+} from './workflow-runners.js'
 
 const ROOT = join(__dirname, '..', '..')
 const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
@@ -140,6 +143,45 @@ describe('the content checks — the change, not the file name', () => {
     const blocks = ciJobBlocks(ci)
     const ios = [...(blocks?.jobs ?? [])].filter(([, b]) => /\boutputs\.ios(?:_compile)?\b/.test(b)).map(([n]) => n)
     expect(ios).toEqual(expect.arrayContaining(['changes', 'ios-build-test', 'ios-compile-check', 'ios-e2e']))
+  })
+})
+
+describe('iOS merge-queue early-exit routing (#3787)', () => {
+  const workflows = loadRunnerWorkflows(join(ROOT, '.github', 'workflows'))
+  const workflow = workflows.get('ios-e2e.yml')
+  const route = workflow?.jobs?.early_exit_route
+  const ui = workflow?.jobs?.ui
+
+  it('uses a hosted pre-job verdict to choose Linux only for an already-classified real failure', () => {
+    expect(route).toMatchObject({ needs: 'build', 'runs-on': 'ubuntu-24.04' })
+    expect(route?.steps?.some((s) => s.run === "bun scripts/ci/queue-early-exit.ts route --watch '^ios-build-test$'")).toBe(true)
+    expect(ui?.needs).toEqual(['build', 'early_exit_route'])
+    expect(String(ui?.['runs-on'])).toContain("needs.early_exit_route.outputs.early_exit == 'true'")
+    expect(String(ui?.['runs-on'])).toContain("'ubuntu-24.04'")
+  })
+
+  it('keeps the exact Mac labels as the default and never adds hosted macOS', () => {
+    const placements = resolveJob('ios-e2e.yml', 'ui', ui!).placements
+    expect(placements).toContainEqual({ kind: 'other', value: 'ubuntu-24.04' })
+    expect(placements).toContainEqual({ kind: 'self-hosted', labels: [...MAC_RUNNER_LABELS] })
+    expect(placements.filter(asksForSelfHostedMac)).toHaveLength(1)
+    expect(placements.filter((p) => p.kind === 'hosted-macos')).toEqual([])
+    expect(resolveJob('ios-e2e.yml', 'build', workflow?.jobs?.build!).placements).toEqual([
+      { kind: 'self-hosted', labels: [...MAC_RUNNER_LABELS] },
+    ])
+  })
+
+  it('keeps the shard check name and its unconditional failed-step early exit', () => {
+    expect(ui?.name).toBe('ui (${{ matrix.shard }})')
+    const check = ui?.steps?.find((s) => s.name === 'queue-early-exit:ios-e2e') as
+      | { name: string; run: string; if?: string; 'continue-on-error'?: boolean }
+      | undefined
+    expect(check).toBeDefined()
+    expect(check?.run).toBe("python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'")
+    expect(check?.if).toBeUndefined()
+    expect(check?.['continue-on-error']).toBeUndefined()
+    const allocate = ui?.steps?.find((s) => s.name === "Allocate this runner's backend ports") as { if?: string } | undefined
+    expect(allocate?.if).toBe("needs.early_exit_route.outputs.early_exit != 'true'")
   })
 })
 

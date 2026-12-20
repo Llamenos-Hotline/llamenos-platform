@@ -770,11 +770,43 @@ jobs:
           # leaves behind (#2644). Never fails the step.
           bash scripts/ci/mac-runner-disk-guard.sh delete-sim "${{ steps.sim.outputs.udid }}"
 
+  # Run 50579210180 proved the shards' early-exit markers, but they waited
+  # unassigned for Macs for 32-36 minutes after ios-build-test really failed.
+  # Once the build has finished, classify that watched job on hosted Linux. Only
+  # the shared helper's positive verdict selects Linux below; normal, unknown,
+  # infrastructure and non-merge-group outcomes keep the exact Mac label set.
+  # This job succeeds so the shard itself can run its unchanged, unconditional
+  # helper step and conclude failure with the existing marker (#3787).
+  early_exit_route:
+    name: early-exit routing
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      early_exit: ${{ steps.route.outputs.early_exit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Classify the watched job for shard routing
+        id: route
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/ci/queue-early-exit.ts route --watch '^ios-build-test$'
+
   ui:
     name: ui (${{ matrix.shard }})
-    needs: build
-    # Same self-hosted macOS runners as `build`. This is where the capacity
-    # actually goes: GitHub's cap is 5 concurrent macOS jobs REPO-WIDE, so a
+    needs: [build, early_exit_route]
+    # Normally the same self-hosted macOS runners as `build`. An already-decided
+    # merge-group shard instead starts on hosted Linux, runs queue-early-exit as
+    # its first post-checkout check, and fails there before any Mac-only setup.
+    # This is where the capacity actually goes: GitHub's cap is 5 concurrent
+    # macOS jobs REPO-WIDE, so a
     # full-tier PR's four shards took FOUR of the repo's five slots and two
     # such PRs saturated everything. Here they take none.
     #
@@ -798,7 +830,9 @@ jobs:
     # the default `queue: single` CANCELS the older pending job, which in a
     # merge group is an ejection. The concurrency knob that matters is the
     # runner count, and it lives on the host (see `build`).
-    runs-on: [self-hosted, macOS, ARM64, ios-e2e]
+    runs-on: ${{ needs.early_exit_route.outputs.early_exit == 'true'
+      && 'ubuntu-24.04'
+      || fromJSON('["self-hosted", "macOS", "ARM64", "ios-e2e"]') }}
     permissions:
       contents: read
       # Read-only, used ONLY by the XCUITest step to ask what this run's other
@@ -817,8 +851,10 @@ jobs:
         # this list automatically — the smoke tier partitions its own classes
         # across 2 shards rather than running a fraction of the full 4.
         #
-        # EVERY shard runs on the Mac, and the shard count is deliberately MORE
-        # than the two runners. The two are different kinds of wait:
+        # Every shard that runs tests does so on the Mac, and the shard count is
+        # deliberately MORE than the two runners. The only Linux placement is an
+        # already-decided early exit, which fails before test selection. The two
+        # Mac queue behaviors are different kinds of wait:
         #
         #   * A job queued for the SELF-HOSTED runners waits until one frees.
         #     Merge group run 43208716793: `ui (0)` and `ui (3)` were created
@@ -852,7 +888,7 @@ jobs:
         # The packer prices every class on this host (`--mac-shards` below
         # names all four indices), so the four shards balance on Mac
         # wall-clock. The pins in ci-mac-shards.txt can no longer constrain
-        # anything -- every shard is a Mac shard -- but stay checked.
+        # anything -- every test-running shard is a Mac shard -- but stay checked.
         #
         # Wall-clock for a full-tier run is therefore two shard-lengths
         # (~60 minutes) after `build`, rather than ~30 on a good day and an
@@ -899,6 +935,9 @@ jobs:
       # Runs before the checkout on purpose: it needs nothing but RUNNER_NAME,
       # and the reclaim below cannot run until the ports are known.
       - name: Allocate this runner's backend ports
+        # A hosted early-exit shard has no backend and must reach the checker
+        # without running this Mac-oriented allocation (which uses `shasum`).
+        if: needs.early_exit_route.outputs.early_exit != 'true'
         run: |
           set -euo pipefail
           # Arithmetic lives in the shell, never in a workflow expression:
@@ -968,8 +1007,9 @@ jobs:
       # a bun process too. It also refuses outright to act on 3000/5432, which
       # is why the allocator above keeps CI off those numbers.
       #
-      # Every shard runs on the self-hosted Mac, where a leaked backend from a
-      # crashed earlier job is possible. The step is unconditional so the log
+      # Every shard reaching this step is on the self-hosted Mac, where a leaked
+      # backend from a crashed earlier job is possible; a hosted early exit has
+      # already failed at its checker. The step is unconditional so the log
       # states which branch it took instead of the step silently disappearing.
       #
       # `start` still refuses an occupied port on EVERY runner kind, reclaim
@@ -1270,8 +1310,8 @@ jobs:
           # Unset on workflow_call and schedule, which is the point: neither the
           # gate nor the nightly can select these.
           if [ "${{ inputs.take-screenshots }}" = "true" ]; then extra+=(--include-non-gating); fi
-          # The shard indices this workflow routes to the Mac, handed to the
-          # packer so it prices every class on the Mac and keeps the classes in
+          # The shard indices that run tests on the Mac, handed to the packer
+          # so it prices every class on the Mac and keeps the classes in
           # ci-mac-shards.txt on a Mac shard. That is all four now. Must match
           # the `host: mac` entries in the matrix above; guards.test.ts asserts
           # the two agree, and that no entry names a hosted host at all.
