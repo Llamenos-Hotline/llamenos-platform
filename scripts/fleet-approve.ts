@@ -6,6 +6,7 @@
  *   bun run scripts/fleet-approve.ts <pr>            # approve / request-changes / refuse
  *   bun run scripts/fleet-approve.ts --check <pr>    # evaluate only; exit 0 iff the predicate approves
  *   bun run scripts/fleet-approve.ts --check --head <sha> <pr>   # …and refuse unless <sha> is the live head
+ *   bun run scripts/fleet-approve.ts --head <sha> <pr>           # the same binding on the writing mode
  *
  * The gate is the code-owner approval the ruleset requires on the last push
  * (`require_code_owner_review` + `require_last_push_approval`, owner
@@ -34,17 +35,14 @@ import {
   gateApproveBody, gateChangesBody, GATE_APPROVER_LOGIN,
 } from '../orchestrator/src/review-gate.js'
 import { describeGhFailure } from '../orchestrator/src/gh.js'
+import { parseFleetApproveArgs } from '../orchestrator/src/fleet-approve-args.js'
 
-const args = process.argv.slice(2)
-const check = args.includes('--check')
-const headIdx = args.indexOf('--head')
-const expectedHead = headIdx === -1 ? undefined : args[headIdx + 1]
-const prArg = args.find((a, i) => /^\d+$/.test(a) && i !== headIdx + 1)
-const prNumber = Number(prArg)
-if (prArg === undefined || !Number.isInteger(prNumber) || prNumber < 1) {
-  console.error('usage: bun run scripts/fleet-approve.ts [--check [--head <sha>]] <pr>')
+const parsed = parseFleetApproveArgs(process.argv.slice(2))
+if (parsed === undefined) {
+  console.error('usage: bun run scripts/fleet-approve.ts [--check] [--head <sha>] <pr>')
   process.exit(2)
 }
+const { pr: prNumber, check, expectedHead } = parsed
 
 const log = (msg: string): void => console.error(msg)
 // enableAutoMerge is unused here — this script approves, it never arms.

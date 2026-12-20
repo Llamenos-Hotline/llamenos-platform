@@ -3022,6 +3022,17 @@ jobs:
             esac
           fi
 
+          # The event comes from a file, not from this step's own logic: only
+          # the two the fleet ever posts are accepted (never APPROVE — the
+          # fleet does not grant itself an approval).
+          case "$event" in
+            COMMENT|REQUEST_CHANGES) ;;
+            *)
+              echo "::error::the review payload names event '$event', not COMMENT or REQUEST_CHANGES — refusing to post it"
+              exit 1
+              ;;
+          esac
+
           # A PASS dismisses this reviewer's own outstanding changes-requested
           # reviews, so the block clears exactly when its own author says the
           # new head is good — never on the push alone.

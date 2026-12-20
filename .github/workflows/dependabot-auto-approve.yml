@@ -40,11 +40,8 @@ on:
     workflows: ["CI"]
     types: [completed]
 
-permissions:
-  contents: read         # checkout the trusted base branch
-  pull-requests: write   # post the approving review
-  actions: read          # the predicate reads the verdict artifact cache
-  checks: read           # the predicate reads the App-recorded PASS check run
+# No workflow-wide grant; the one job below asks for what it needs.
+permissions: {}
 
 concurrency:
   group: dependabot-auto-approve-${{ github.event.workflow_run.id }}
@@ -62,6 +59,11 @@ jobs:
       startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read         # checkout the trusted base branch
+      pull-requests: write   # post the approving review
+      actions: read          # the predicate reads the verdict artifact cache
+      checks: read           # the predicate reads the App-recorded PASS check run
     steps:
       # The TRUSTED base branch — never the PR head. The predicate is
       # orchestrator code; running the PR's own copy would let the PR decide

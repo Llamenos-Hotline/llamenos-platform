@@ -938,11 +938,18 @@ such a diff. `fleet/verify` runs when the PR opens and reads no verdict, so it
 lists the files and the reason. No label and no human hand-off is involved;
 code-owner approval follows the normal flow.
 
-The two standing no-review rulings still hold: knope's release PR, proven by
-`releasePrShape` (the branch AND a diff that is only a version swap in
-knope-listed files), and a dependency PR whose author and every commit are a
-GitHub-verified bot's (`commitsAllBotAuthored`) with no reviewer asked for by
-label or description.
+The two standing no-review rulings hold for the CI gate: knope's release PR,
+proven by `releasePrShape` (the branch AND a diff that is only a version swap
+in knope-listed files), and a dependency PR whose author and every commit are
+a GitHub-verified bot's (`commitsAllBotAuthored`) with no reviewer asked for by
+label or description. The approval predicate (`fleet-approve`, the queue feed,
+Dependabot auto-approve) is stricter for one case: a signed Dependabot bump
+that touches a supply-chain path (workflow, manifest, lockfile) has
+`supply-chain-reviewer` in its review set, so those consumers wait for that
+reviewer's PASS on the head — a bot's authorship is not a review. Nothing runs
+that reviewer automatically for a bot-authored PR, so such a bump is approved
+only after `review-and-merge` records the PASS; whether the CI gate should
+route it to the reviewer itself is a pending ruling (#3868).
 
 Agent fragments may change on any branch too (`fragment-route.ts`). A head
 whose fragments break the loader's limits is refused, as is a rendered agent
