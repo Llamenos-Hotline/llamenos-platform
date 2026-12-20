@@ -1250,12 +1250,19 @@ export function defaultQueueFeedDeps(
       }
     },
     readPrFiles: async (pr) => {
-      const pages = await ghJson<{ filename?: string }[][]>(
+      const pages = await ghJson<{ filename?: string; previous_filename?: string }[][]>(
         ['api', '--paginate', '--slurp', `repos/${REPO}/pulls/${pr}/files?per_page=100`], 60_000,
         (d) => log(`queue-feed: reading PR #${pr}'s files failed: ${d}`),
       )
       if (pages === undefined) return undefined
-      const files = pages.flat().flatMap((f) => (typeof f.filename === 'string' ? [f.filename] : []))
+      // A rename's OLD path too (#3868): the REST listing reports only the
+      // destination in `filename`, so a `git mv` out of a supply-chain path
+      // would hide it from `supplyChainFiles` and the tier check — the same
+      // hole `--no-renames` closes in `ciChangedFiles`.
+      const files = pages.flat().flatMap((f) => [
+        ...(typeof f.filename === 'string' ? [f.filename] : []),
+        ...(typeof f.previous_filename === 'string' ? [f.previous_filename] : []),
+      ])
       return files
     },
     readPrDiff: async (pr) => {

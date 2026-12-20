@@ -63,13 +63,14 @@ describe('a PR whose base has moved', () => {
 })
 
 describe('parseNumstatZ', () => {
-  it('reads plain, binary and renamed entries (new path kept)', () => {
+  it('reads plain, binary and renamed entries (both rename paths kept, #3868)', () => {
     const out = [
       '3\t1\ta.ts', '-\t-\timg.png', '0\t0\t', 'old/name.ts', 'new/name.ts', '7\t0\tweird name\twith tab.ts',
     ].join('\0') + '\0'
     expect(parseNumstatZ(out)).toEqual([
       { path: 'a.ts', additions: 3 },
       { path: 'img.png', additions: 0 },
+      { path: 'old/name.ts', additions: 0 },
       { path: 'new/name.ts', additions: 0 },
       { path: 'weird name\twith tab.ts', additions: 7 },
     ])

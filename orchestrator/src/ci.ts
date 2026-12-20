@@ -2357,10 +2357,18 @@ export async function ciDiff(ctx: Pick<CiContext, 'repoDir' | 'baseSha' | 'headS
  * simpler and more robust than parsing `ciDiff`'s unified-diff text for file
  * headers — this is the same trusted base checkout either call runs in, so
  * the extra `git` invocation costs nothing in trust, only one more process.
+ *
+ * `--no-renames` for the same reason `verifyMechanical`'s GATE_DIFF_FLAGS
+ * pins it (#3868): git's rename detection lists only the DESTINATION, so a
+ * `git mv` out of a supply-chain path (a workflow into `docs/`) would hide
+ * the old path from `supplyChainFiles` and from `tierFor` — the gate would
+ * see a Tier 0 docs diff and conclude `low-tier` green with no security
+ * review. Both paths must reach every decision, exactly as fleet/verify
+ * sees them.
  */
 export async function ciChangedFiles(ctx: CiContext): Promise<string[]> {
   const { stdout } = await execFileAsync(
-    'git', ['-C', ctx.repoDir, 'diff', '--name-only', `${ctx.baseSha}...${ctx.headSha}`],
+    'git', ['-C', ctx.repoDir, 'diff', '--no-renames', '--name-only', `${ctx.baseSha}...${ctx.headSha}`],
     { maxBuffer: 32 * 1024 * 1024 },
   )
   return changedFilesFrom(stdout)

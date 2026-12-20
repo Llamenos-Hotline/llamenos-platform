@@ -297,6 +297,25 @@ describe('recordHeadVerdicts', () => {
     expect(r.outcomes.find((o) => o.target === 'PR #2')?.act).toBe('wait')
   })
 
+  // #3868: the listing names only the destination of a rename. Without the
+  // old path the set is empty, the tier is 0, and this pass would record a
+  // no-review-needed PASS for a workflow moved into docs/ — the exact diff
+  // the gate requires a security review of.
+  it('does not record a no-review-needed PASS for a rename out of a supply-chain path', async () => {
+    const renamed: PatchFile = {
+      filename: 'docs/some-check.md', status: 'renamed', previousFilename: '.github/workflows/some-check.yml',
+      changes: 0, sha: 'e'.repeat(40),
+    }
+    const { deps, posted } = fake({
+      listOpenPrs: async () => [pr({ author: 'rhonda-rodododo' })],
+      readPrPatchFiles: async () => [renamed],
+      resolveReviewer: async (name) => ({ ok: true, profile: { agent: name, instructions: 'review' } }),
+    })
+    const r = await recordHeadVerdicts(deps, 'main')
+    expect(posted).toEqual([])
+    expect(r.outcomes[0]?.act).toBe('wait')
+  })
+
   it('is idempotent: a head already carrying the bound record is left alone', async () => {
     const { deps, posted } = fake({
       readPrPatchFiles: async () => [file('docs/guide.md', '@@ @@\n-a\n+b')],

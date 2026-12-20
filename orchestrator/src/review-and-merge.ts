@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { REPO, gh, ghJson } from './gh.js'
-import { GH_PR_FILES_PAGE_CAP } from './gh-pr-files.js'
+import { GH_PR_FILES_API_CAP } from './gh-pr-files.js'
 import {
   GITHUB_API, appApiRequest, checkVerdictRecorder, describeRecorderFailure, fetchAppHttp,
   githubErrorDetail, mintInstallationToken, VerdictRecorderError,
@@ -270,7 +270,6 @@ interface GhPrViewForReview {
   headRefOid: string
   baseRefOid: string
   headRefName: string
-  files: { path: string; additions: number; deletions: number }[]
   author: { login: string; is_bot?: boolean }
   title?: string
   body?: string | null
@@ -285,9 +284,13 @@ export interface ChangedFileStat {
  * Parses `git diff --numstat -z` output. With `-z` a plain entry is
  * `<added>\t<deleted>\t<path>\0`; a rename or copy is
  * `<added>\t<deleted>\t\0<old>\0<new>\0` — the path field is empty and the
- * two paths follow as their own NUL fields. The NEW path is the one kept,
- * matching what the PR API reports for a renamed file. A binary file's counts
- * are `-`, read as 0 additions (as the API does).
+ * two paths follow as their own NUL fields. BOTH paths are kept (#3868): a
+ * rename out of a supply-chain path must not hide its old path from the
+ * review set. The additions belong to the new path; the old path is a
+ * deletion and counts 0. `localChangedFileStats` also pins `--no-renames`,
+ * so in production a rename arrives as two plain entries already — this
+ * branch keeps the parser safe if that flag ever drifts. A binary file's
+ * counts are `-`, read as 0 additions (as the API does).
  */
 export function parseNumstatZ(out: string): ChangedFileStat[] {
   const fields = out.split('\0')
@@ -303,7 +306,9 @@ export function parseNumstatZ(out: string): ChangedFileStat[] {
     const path = head.slice(t2 + 1)
     const additions = added === '-' ? 0 : Number(added)
     if (path === '') {
+      const from = fields[i + 1]
       const to = fields[i + 2]
+      if (from !== undefined && from !== '') stats.push({ path: from, additions: 0 })
       if (to !== undefined && to !== '') stats.push({ path: to, additions })
       i += 2
     } else {
@@ -316,11 +321,14 @@ export function parseNumstatZ(out: string): ChangedFileStat[] {
 /**
  * Every file the PR changes against its merge base, read from this repo's own
  * object database (the caller has already fetched both ends). `...`, not
- * `..`: see `ciDiff`.
+ * `..`: see `ciDiff`. `--no-renames` (#3868) so a rename lists BOTH its old
+ * and new path, exactly as `ciChangedFiles` and `verifyMechanical` see them —
+ * a `git mv` out of a supply-chain path must not hide the old path from the
+ * review set.
  */
 export async function localChangedFileStats(repoRoot: string, baseSha: string, headSha: string): Promise<ChangedFileStat[]> {
   const { stdout } = await execFileAsync(
-    'git', ['-C', repoRoot, 'diff', '--numstat', '-z', '--no-color', '--no-ext-diff', '--no-textconv', `${baseSha}...${headSha}`],
+    'git', ['-C', repoRoot, 'diff', '--numstat', '-z', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', `${baseSha}...${headSha}`],
     { maxBuffer: 32 * 1024 * 1024 },
   )
   return parseNumstatZ(stdout)
@@ -340,18 +348,39 @@ function snapshotFactsFrom(view: GhPrViewForReview, files: readonly ChangedFileS
 }
 
 /**
- * The PR's facts. The file list comes from the API unless the API's page is
- * full — then it cannot be trusted to be the whole list, and it is read from
- * the objects instead (`git fetch` of both ends, then `git diff --numstat`
- * from the merge base). A PR under the cap reads exactly what it always did.
+ * The PR's facts. The file list comes from the paginated REST listing, which
+ * names a rename's OLD path (`previous_filename`) as well as its new one —
+ * `gh pr view --json files` names only the destination, so a `git mv` out of
+ * a supply-chain path would hide the old path from the review set (#3868).
+ * When that listing cannot be read, or is long enough that GitHub may have
+ * cut it (the REST ceiling), the list is read from the objects instead
+ * (`git fetch` of both ends, then `git diff --numstat --no-renames` from the
+ * merge base) — both sources name both sides of a rename, exactly as the CI
+ * gate's own `ciChangedFiles` does.
  */
 function readPrSnapshotFactsIn(repoRoot: string): (pr: string) => Promise<PrSnapshotFacts | undefined> {
   return async (pr) => {
     const view = await ghJson<GhPrViewForReview>(
-      ['pr', 'view', pr, '--json', 'headRefOid,baseRefOid,headRefName,files,author,title,body'],
+      ['pr', 'view', pr, '--json', 'headRefOid,baseRefOid,headRefName,author,title,body'],
     )
     if (view === undefined) return undefined
-    if (view.files.length < GH_PR_FILES_PAGE_CAP) return snapshotFactsFrom(view, view.files)
+    const pages = await ghJson<{ filename?: string; previous_filename?: string; additions?: number }[][]>(
+      ['api', '--paginate', '--slurp', `repos/${REPO}/pulls/${pr}/files?per_page=100`],
+    )
+    const listed = pages?.flat()
+    if (listed !== undefined && listed.length < GH_PR_FILES_API_CAP) {
+      const files: ChangedFileStat[] = listed.flatMap((f) => {
+        if (typeof f.filename !== 'string') return []
+        const additions = typeof f.additions === 'number' ? f.additions : 0
+        return [
+          { path: f.filename, additions },
+          ...(typeof f.previous_filename === 'string' && f.previous_filename !== ''
+            ? [{ path: f.previous_filename, additions: 0 }]
+            : []),
+        ]
+      })
+      return snapshotFactsFrom(view, files)
+    }
     await fetchRangeObjects(repoRoot, view.headRefOid, view.baseRefOid)
     return snapshotFactsFrom(view, await localChangedFileStats(repoRoot, view.baseRefOid, view.headRefOid))
   }

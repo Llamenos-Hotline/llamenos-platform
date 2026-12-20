@@ -332,7 +332,12 @@ async function reviewSetFor(pr: SweepPr, files: readonly string[], deps: Recorde
 async function readHeadState(pr: SweepPr, deps: RecordedSweepDeps, classify = false): Promise<HeadState | string> {
   const patchFiles = await deps.readPrPatchFiles(pr.number)
   if (patchFiles === undefined) return `could not read PR #${pr.number}'s files`
-  const files = patchFiles.map((f) => f.filename)
+  // A rename's OLD path too (#3868): the listing names only the destination
+  // in `filename`, so a `git mv` out of a supply-chain path would hide it
+  // from `supplyChainFiles` and the tier check, and this pass could record a
+  // no-review-needed PASS for a diff the gate requires a security review of.
+  const files = patchFiles.flatMap((f) =>
+    f.previousFilename !== undefined && f.previousFilename !== '' ? [f.filename, f.previousFilename] : [f.filename])
   const set = await reviewSetFor(pr, files, deps)
   if (!set.ok) return `review set could not be decided: ${set.reason}`
   const binding = reviewBinding(reviewSetTag(set.profiles), claimDigest(pr.claim))
