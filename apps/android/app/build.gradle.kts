@@ -588,6 +588,23 @@ tasks.matching { it.name == "installDebug" || it.name == "installDebugAndroidTes
     mustRunAfter("connectedDebugAndroidTest")
 }
 
+// Hilt's processors read each class's Kotlin metadata through kotlin-metadata-jvm, and a
+// release of Hilt bundles the one it was built against (2.3.21 in Hilt 2.61). That library
+// refuses metadata newer than itself, so the build failed on Kotlin 2.5 with "Provided Metadata
+// instance has version 2.5.0, while maximum supported version is 2.4.0", and Hilt's own error
+// says to update it. Track the Kotlin version instead of Hilt's copy, so a Kotlin bump is
+// one number again. Only the processor classpaths: nothing runtime ever sees it.
+configurations
+    .matching { it.name.startsWith("hiltAnnotationProcessor") || it.name.startsWith("ksp") }
+    .configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-metadata-jvm") {
+                useVersion(libs.versions.kotlin.get())
+                because("Hilt's bundled kotlin-metadata-jvm cannot read metadata from a newer Kotlin")
+            }
+        }
+    }
+
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)

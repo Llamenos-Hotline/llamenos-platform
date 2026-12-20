@@ -56,6 +56,10 @@ updates:
     # Hilt, Compose, every library). It sat on March's toolchain for nine months because nothing
     # proposed an update (#3841), until a newer SDK or library would have forced a three-way jump
     # in the middle of a release.
+    # A wrapper bump replaces gradle-wrapper.jar, an executable. `gradle/actions/setup-gradle`
+    # checks every wrapper jar in the repo against Gradle's published checksums on each run
+    # (validate-wrappers defaults on; no workflow turns it off), and android-build-test is
+    # required, so an unknown jar cannot merge.
     directory: "/apps/android"
     schedule:
       interval: "weekly"
