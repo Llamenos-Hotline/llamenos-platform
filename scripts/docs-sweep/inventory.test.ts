@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { SweepConfig } from './config'
+import { CONFIG, type SweepConfig } from './config'
 import {
   areaSlices,
   buildInventory,
@@ -170,6 +170,13 @@ describe('links and anchors', () => {
 })
 
 describe('classifyDocs', () => {
+  test('every supervisor fragment source remains in the agent-instructions sweep', () => {
+    const files = spawnGit(join(import.meta.dir, '..', '..')).lsFiles()
+    const sources = files.filter((path) => /^\.claude\/agents\/fragments\/[^/]+-supervisor\.md\.source$/.test(path))
+    expect(sources.length).toBeGreaterThan(0)
+    expect(classifyDocs(sources, CONFIG).areas['store-components-agents']).toEqual(sources)
+  })
+
   test('first matching area wins, history is excluded, translations skipped, the rest unmapped', () => {
     const files = [
       'site/src/content/docs/en/deploy/docker.md',

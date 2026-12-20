@@ -27,7 +27,7 @@ export interface Lane {
    * dial, and a dial must not sit behind a human-gated PR to `orchestrator/`.
    */
   milestone?: string
-  /** Filled by loadLanes() from .claude/agents/fragments/<id>-supervisor.md */
+  /** Filled by loadLanes() from .claude/agents/fragments/<id>-supervisor.md.source */
   scope: LaneScope
   /**
    * Set only on a SCOPE-ONLY lane (`SCOPE_ONLY_LANE_IDS`): a fragment that
@@ -284,7 +284,7 @@ export function assertLiveLanesHaveScope(lanes: Lane[]): void {
     if (l.mode !== 'off' && l.scope.owned.length === 0) {
       throw new Error(
         `lane "${l.id}" is ${l.mode} but parsed no owned paths from ` +
-        `.claude/agents/fragments/${l.id}-supervisor.md — refusing to run without a write scope`,
+        `.claude/agents/fragments/${l.id}-supervisor.md.source — refusing to run without a write scope`,
       )
     }
   }

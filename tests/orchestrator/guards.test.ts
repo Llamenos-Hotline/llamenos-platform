@@ -4693,7 +4693,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     ['ci.yml', 'desktop-e2e', 'src/server/index.ts'],
     ['ci.yml', 'desktop-e2e', '.github/workflows/ci.yml'],
     ['ci.yml', 'e2e', '.github/workflows/ci.yml'],
-    ['ci.yml', 'backend-unit', '.claude/agents/fragments/backend-supervisor.md'],
+    ['ci.yml', 'backend-unit', '.claude/agents/fragments/backend-supervisor.md.source'],
     ['ci.yml', 'backend-unit', '.claude/agents/backend-supervisor.md'],
     ['ci.yml', 'backend-unit', '.claude/agents/build-agents.sh'],
   ])('%s "%s" runs when "%s" changes alone', (wf, job, file) => {
@@ -4706,7 +4706,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // — its one consumer, crypto-guardrails, cannot observe them — so the job
   // decision rests on `orchestrator` alone and must not regress to "no flag".
   it.each([
-    ['.claude/agents/fragments/backend-supervisor.md'],
+    ['.claude/agents/fragments/backend-supervisor.md.source'],
     ['.claude/agents/backend-supervisor.md'],
   ])('"%s" alone sets orchestrator', (file) => {
     expect(classify([file]).orchestrator, file).toBe('true')

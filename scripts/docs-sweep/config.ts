@@ -164,6 +164,7 @@ export const CONFIG: SweepConfig = {
         'AGENTS.md',
         '.claude/skills/**',
         '.claude/agents/**/*.md',
+        '.claude/agents/fragments/*.md.source',
         '.claude/coordination/**/*.md',
         '.github/**/*.md',
       ],
