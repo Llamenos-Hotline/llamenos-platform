@@ -265,6 +265,8 @@ const INTRODUCED_IN: ReadonlyMap<string, number> = new Map(
   hubChainVocabulary.catalogVersions.flatMap(v => v.permissions.map(p => [p, v.version] as const)),
 )
 
+const V1_WILDCARD_COMPATIBILITY: ReadonlySet<string> = new Set(hubChainVocabulary.v1CompatibilityPermissions)
+
 /**
  * The catalogue version that introduced `permission`. An id the catalogue does
  * not list (an uncatalogued guard reached only by a wildcard) is treated as a
@@ -304,6 +306,9 @@ export function readerPurposeIntroducedIn(purpose: string): number {
  * A wildcard survives only where nothing later was added under it because
  * some guards name ids the catalogue does not list (they are reachable only by
  * a wildcard), and replacing the wildcard by catalogued ids would strip them.
+ * The same is true of {@link V1_WILDCARD_COMPATIBILITY}: those ids were valid
+ * under a pre-versioning wildcard, so an existing v1 grant keeps them without
+ * reclassifying them as v1 for new bundle expansion or any later wildcard.
  */
 export function boundToCatalog(granted: readonly string[], version: number): string[] {
   const all = Object.keys(PERMISSION_CATALOG)
@@ -311,8 +316,10 @@ export function boundToCatalog(granted: readonly string[], version: number): str
   for (const g of granted) {
     if (g === '*' || g.endsWith(':*')) {
       const covered = all.filter(p => permissionGranted([g], p))
-      if (covered.every(p => permissionIntroducedIn(p) <= version)) out.add(g)
-      else for (const p of covered) if (permissionIntroducedIn(p) <= version) out.add(p)
+      const available = (p: string) => permissionIntroducedIn(p) <= version
+        || (version === 1 && V1_WILDCARD_COMPATIBILITY.has(p))
+      if (covered.every(available)) out.add(g)
+      else for (const p of covered) if (available(p)) out.add(p)
     } else if (permissionIntroducedIn(g) <= version) {
       out.add(g)
     }

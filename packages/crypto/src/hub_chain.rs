@@ -98,7 +98,8 @@ fn is_instance_level(permission: &str) -> bool {
 //   `escrow_set` needs the reader purposes of THAT version, a purpose group may
 //   only be created for a purpose that version knows, and a bundle written
 //   under version N may not name a permission a later version introduces
-//   (`chain_permission_after_catalog`). History therefore verifies under the
+//   (`chain_permission_after_catalog`), apart from the two explicitly listed
+//   formerly opaque v1 compatibility ids. History therefore verifies under the
 //   rules in force when it was written, and a new permission reaches a role
 //   only by a bundle policy signed after the chain adopted it;
 // - each bundle remembers the version it was defined under
@@ -141,6 +142,11 @@ const CATALOGUE: &[CatalogueVersion] = &[
         reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
     },
 ];
+
+/// Formerly uncatalogued ids that a signed v1 bundle could already contain.
+/// They keep their v2 introduction everywhere except historical bundle replay
+/// and the host's existing-v1-wildcard resolution.
+const V1_COMPATIBILITY_PERMISSIONS: &[&str] = &["shifts:manage", "shifts:read-availability"];
 
 /// The rules a chain is evaluated under, indexed from a [`CatalogueVersion`] table.
 pub(crate) struct Rules {
@@ -192,6 +198,15 @@ impl Rules {
     /// The version that introduced `permission` (1 for every baseline id).
     fn permission_version(&self, permission: &str) -> u64 {
         self.introduced.get(permission).copied().unwrap_or(1)
+    }
+
+    /// Whether a bundle at catalogue `at` may commit `permission`. The two
+    /// compatibility ids were valid opaque ids in pre-versioning bundles; the
+    /// exception applies only to replaying or writing a v1 bundle and does not
+    /// change their introduced-in version anywhere else.
+    fn bundle_permission_allowed(&self, permission: &str, at: u64) -> bool {
+        self.permission_version(permission) <= at
+            || (at == 1 && V1_COMPATIBILITY_PERMISSIONS.contains(&permission))
     }
 
     /// A purpose's permissions, whatever version introduced it — for the
@@ -1296,10 +1311,11 @@ fn apply_link(
                     }
                     // A permission reaches a bundle only after the chain adopted
                     // the catalogue version that introduced it, by its own signed
-                    // `policy {kind: catalog}` link.
+                    // `policy {kind: catalog}` link. The two formerly opaque ids
+                    // named by the v1 compatibility list are the sole exception.
                     if let Some(p) = perms
                         .iter()
-                        .find(|p| st.rules.permission_version(p) > st.catalog)
+                        .find(|p| !st.rules.bundle_permission_allowed(p, st.catalog))
                     {
                         return Err(rej(
                             "chain_permission_after_catalog",
@@ -3040,6 +3056,16 @@ pub(crate) mod tests {
             serde_json::from_str(include_str!("../../protocol/hub-chain-permissions.json"))
                 .expect("hub-chain-permissions.json parses");
         assert_eq!(v["roleManagement"].as_str(), Some(ROLE_MANAGEMENT));
+        let mut compatibility: Vec<String> =
+            serde_json::from_value(v["v1CompatibilityPermissions"].clone())
+                .expect("v1CompatibilityPermissions list");
+        compatibility.sort();
+        let mut expected_compatibility: Vec<String> = V1_COMPATIBILITY_PERMISSIONS
+            .iter()
+            .map(|p| p.to_string())
+            .collect();
+        expected_compatibility.sort();
+        assert_eq!(compatibility, expected_compatibility);
         let json: BTreeMap<String, Vec<String>> =
             serde_json::from_value(v["readerPurposes"].clone()).expect("readerPurposes map");
         assert_eq!(
@@ -3226,7 +3252,11 @@ pub(crate) mod tests {
         },
         CatalogueVersion {
             version: 2,
-            permissions: &["shifts:manage", "shifts:read-availability"],
+            permissions: &[
+                "shifts:manage",
+                "shifts:read-availability",
+                "shifts:future-permission",
+            ],
             reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
         },
     ];
@@ -3377,12 +3407,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn version_1_bundles_with_formerly_opaque_shift_permissions_still_verify() {
+        for permission in ["shifts:manage", "shifts:read-availability"] {
+            let a = device(1);
+            let ca = user_chain(&a);
+            let users = vec![ca.clone()];
+            let mut c = Builder::new("hub-1");
+            c.push(&a, head_of(&ca), genesis_body(&pk(&a))).push(
+                &a,
+                head_of(&ca),
+                bundle_body("role-shift-lead", &["hubs:manage-members", permission]),
+            );
+            let v = verify(&c.links, &users).unwrap();
+            assert!(v.state.bundles[0]
+                .permissions
+                .contains(&permission.to_string()));
+            assert_eq!(v.state.bundles[0].catalog_version, 1);
+        }
+    }
+
+    #[test]
     fn a_new_permission_reaches_a_bundle_only_through_a_signed_catalog_upgrade() {
         let (a, _, users, c) = pre_growth_hub();
         let ca = &users[0];
-        // Without the upgrade link, the chain is at version 1, and a bundle
-        // naming a version-2 permission is refused by name — under the grown
-        // catalogue, where the permission exists.
+        // The synthetic future id keeps the generic version gate covered: the
+        // two production shift ids have a narrow historical-v1 exception.
         let mut no_upgrade = Builder {
             hub: c.hub.clone(),
             links: c.links.clone(),
@@ -3390,7 +3439,7 @@ pub(crate) mod tests {
         no_upgrade.push(
             &a,
             head_of(ca),
-            bundle_body("role-shift-lead", &["shifts:manage"]),
+            bundle_body("role-shift-lead", &["shifts:future-permission"]),
         );
         assert_eq!(
             verify_under(&GROWN, &no_upgrade.links, &users)

@@ -2791,6 +2791,125 @@
       },
       "name": "genesis-pins-catalog-1",
       "prefix": 0
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "08572b0aee52e2cf4370e52d87dcf0afab5c0cd0881ca47d2821b810b3efa6b4fafc920ef5244d828a1c5068c0888fcc6ac1345bbb0901189601559fdf247f05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage",
+              "shifts:manage-overrides",
+              "shifts:read-availability"
+            ],
+            "permsHash": "1455e0fde56a4d298bfa4e722456eeb255b55e8994e9a41bd82606bccf940acd",
+            "type": "policy"
+          },
+          "entryHash": "b38191e53e065f6c87ee9bcbb417f3820e1a1975e51a5c64b60c5502b5122415",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "seq": 2,
+          "sig": "2e8c921d01f04fe41ed4b001c802425f24301f0005ad99f300f13fb5e81b5e4b01db3f8cdc24aac403f679d4598d2c31e33e77655e480e6808394dc1652a2409",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": {
+        "alerts": [],
+        "head": {
+          "hash": "b38191e53e065f6c87ee9bcbb417f3820e1a1975e51a5c64b60c5502b5122415",
+          "seq": 2
+        },
+        "state": {
+          "bootstrap": 0,
+          "bundles": [
+            {
+              "bundle": "role-hub-admin",
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage",
+                "shifts:manage-overrides",
+                "shifts:read-availability"
+              ],
+              "permsHash": "1455e0fde56a4d298bfa4e722456eeb255b55e8994e9a41bd82606bccf940acd"
+            }
+          ],
+          "connectors": [],
+          "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "groups": [],
+          "head": {
+            "hash": "b38191e53e065f6c87ee9bcbb417f3820e1a1975e51a5c64b60c5502b5122415",
+            "seq": 2
+          },
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "members": [
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage",
+                "shifts:manage-overrides",
+                "shifts:read-availability"
+              ],
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ],
+          "rotations": [],
+          "userHeads": [
+            {
+              "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+              "seq": 1,
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ]
+        },
+        "stateHash": "bc14d8c26a0929d31ce80d682fa72104c1ed2c7b7c4a56f6a12059cc670a0140"
+      },
+      "name": "pre-versioning-formerly-opaque-shift-permissions",
+      "prefix": 0
     }
   ],
   "userChains": [

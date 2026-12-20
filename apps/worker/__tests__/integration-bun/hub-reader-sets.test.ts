@@ -189,10 +189,12 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
     const managerRole = await makeRole(['shifts:manage', 'shifts:manage-overrides', 'shifts:read'])
     const manager = await makePerson('rs-sav-manager', { hubRoles: [{ hubId, roleIds: [managerRole], catalogVersions: { [managerRole]: CATALOG_VERSION } }] })
     const volunteer = await makePerson('rs-sav-vol', { hubRoles: [{ hubId, roleIds: ['role-volunteer'] }] })
+    const legacyAdmin = await makePerson('rs-sav-legacy-admin', { hubRoles: [{ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': 1 } }] })
 
     const readers = await readersOf(hubId, 'shift-availability')
     expect(readers).toContain(reader.deviceKey)
     expect(readers).toContain(founder.deviceKey) // role-hub-admin grants shifts:*
+    expect(readers).toContain(legacyAdmin.deviceKey) // v1 shifts:* already granted this capability
     expect(readers).not.toContain(manager.deviceKey)
     expect(readers).not.toContain(volunteer.deviceKey)
   })

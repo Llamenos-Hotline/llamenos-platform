@@ -288,6 +288,27 @@ pub(crate) fn generate_hub_chain() -> Value {
         "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
     }));
 
+    // Before these ids were catalogued, a version-1 bundle could commit either
+    // one as an opaque permission id. Those signed bytes remain valid history.
+    let mut legacy_admin = PRE_GROWTH_ADMIN_PERMS.to_vec();
+    legacy_admin.extend(["shifts:manage", "shifts:read-availability"]);
+    legacy_admin.sort_unstable();
+    let mut legacy = Builder::new(HUB);
+    legacy
+        .push(&alice, ca.head(), genesis_body(&pk(&alice)))
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-hub-admin", &legacy_admin),
+        );
+    let v = verify(&legacy.links, &users, None).unwrap();
+    positives.push(json!({
+        "name": "pre-versioning-formerly-opaque-shift-permissions",
+        "prefix": 0,
+        "append": legacy.links,
+        "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+    }));
+
     let mut negatives: Vec<Value> = Vec::new();
     let mut neg = |name: &str, links: Vec<HubChainLink>, anchor: Option<ChainHead>, code: &str| {
         let got = verify(&links, &users, anchor.clone())
@@ -1037,7 +1058,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 15);
+    assert_eq!(positives.len(), 16);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(

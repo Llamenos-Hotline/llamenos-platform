@@ -348,6 +348,11 @@ used to break when the catalogue grew:
   without a signature. A bundle may not name a permission from a version the chain has not adopted
   (`chain_permission_after_catalog`). The version adopted is always the newest **this client
   ships**, never one a server names.
+
+  `shifts:manage` and `shifts:read-availability` are a narrow compatibility exception: both were
+  valid opaque ids in signed v1 bundles before version 2 catalogued them. Historical v1 bundles
+  containing either id still verify, and an existing v1 `shifts:*` grant keeps their capabilities.
+  They remain version-2 ids for new bundle expansion and for every other version-bound decision.
 - **What a device signs with nobody looking, and what waits for an admin.** No signature may cover
   permissions nobody saw, so the desktop admin job `adopt-catalog`, which runs unattended every
   minute, signs an upgrade only when **all** of it is content the client computed itself and would
