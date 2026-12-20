@@ -67,15 +67,40 @@ interface Fixture {
   a: string
   b: string
   c: string
+  releaseHead: string
   output: string
   summary: string
+}
+
+interface Pull {
+  number: number
+  state: string
+  merged_at: string | null
+  merge_commit_sha: string
+  base: { ref: string }
+  head: { ref: string; sha: string; repo: { full_name: string } }
+}
+
+interface Review {
+  state: string
+  commit_id: string
+  submitted_at: string
+  user: { login: string }
+}
+
+function setPulls(f: Fixture, pulls: Pull[]): void {
+  writeFileSync(join(f.dir, 'statuses', `${f.c}.pulls.json`), JSON.stringify(pulls))
+}
+
+function setReviews(f: Fixture, reviews: Review[]): void {
+  writeFileSync(join(f.dir, 'statuses', 'reviews.json'), JSON.stringify([reviews]))
 }
 
 function fixture(shape: CandidateShape = 'valid'): Fixture {
   const dir = mkdtempSync(join(tmpdir(), 'exact-release-'))
   cleanups.push(dir)
   write(dir, BASE_FILES)
-  for (const path of ['knope.toml', '.github/scripts/is-release-bump.sh']) {
+  for (const path of ['knope.toml', '.github/scripts/is-release-bump.sh', 'scripts/release/notes-scope.ts']) {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     copyFileSync(join(ROOT, path), join(dir, path))
   }
@@ -88,56 +113,96 @@ function fixture(shape: CandidateShape = 'valid'): Fixture {
   cleanups.push(origin)
   git(dir, 'clone', '--bare', '--quiet', '.', origin)
   git(dir, 'remote', 'add', 'origin', origin)
-  write(dir, { 'apps/worker/app.ts': 'export const app = 2\n' })
-  git(dir, 'add', '--all')
-  git(dir, 'commit', '--quiet', '-m', 'later main B')
-  const b = git(dir, 'rev-parse', 'HEAD')
-  git(dir, 'push', '--quiet', 'origin', 'main')
-  git(dir, 'fetch', '--quiet', 'origin', 'main')
 
-  git(dir, 'checkout', '--quiet', '--detach', a)
+  git(dir, 'checkout', '--quiet', '-b', 'release', a)
   if (shape !== 'empty') write(dir, BUMP)
   if (shape === 'outside') write(dir, { 'apps/worker/app.ts': 'export const app = 3\n' })
   if (shape === 'non-version') write(dir, { 'package.json': '{\n  "name": "x",\n  "version": "1.0.1",\n  "scripts": {"postinstall": "unexpected"}\n}\n' })
   if (shape === 'changeset') write(dir, { '.changeset/leftover.md': '---\n---\nleft over\n' })
   git(dir, 'add', '--all')
   git(dir, 'commit', '--quiet', '--allow-empty', '-m', 'chore: prepare release 1.0.1')
-  let c = git(dir, 'rev-parse', 'HEAD')
+  const releaseHead = git(dir, 'rev-parse', 'HEAD')
 
+  git(dir, 'checkout', '--quiet', 'main')
+  if (shape === 'merge') {
+    write(dir, { 'side.txt': 'side\n' })
+    git(dir, 'add', '--all')
+    git(dir, 'commit', '--quiet', '-m', 'side parent')
+    git(dir, 'merge', '--quiet', '--no-ff', 'release', '-m', 'merge release')
+  } else {
+    git(dir, 'merge', '--quiet', '--squash', 'release')
+    git(dir, 'commit', '--quiet', '--allow-empty', '-m', 'chore: prepare release 1.0.1 (#7)')
+  }
+  let c = git(dir, 'rev-parse', 'HEAD')
   if (shape === 'second') {
     write(dir, { 'CHANGELOG.md': `${BUMP['CHANGELOG.md']}- a second commit\n` })
     git(dir, 'add', '--all')
     git(dir, 'commit', '--quiet', '-m', 'second release commit')
     c = git(dir, 'rev-parse', 'HEAD')
   }
-  if (shape === 'merge') {
-    git(dir, 'checkout', '--quiet', '-b', 'side', a)
-    write(dir, { 'side.txt': 'side\n' })
-    git(dir, 'add', '--all')
-    git(dir, 'commit', '--quiet', '-m', 'side parent')
-    git(dir, 'checkout', '--quiet', '--detach', c)
-    git(dir, 'merge', '--quiet', '--no-ff', 'side', '-m', 'merge release')
-    c = git(dir, 'rev-parse', 'HEAD')
-  }
+  const b = c
+  git(dir, 'push', '--quiet', 'origin', 'main')
+  git(dir, 'fetch', '--quiet', 'origin', 'main')
 
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   const gh = join(bin, 'gh')
   writeFileSync(gh, `#!/bin/sh
-sha=$(printf '%s\\n' "$@" | sed -n 's#^repos/.*/commits/\\([0-9a-f]*\\)/statuses.*$#\\1#p')
-[ -n "$sha" ] || { echo "unexpected gh call: $*" >&2; exit 2; }
-cat "\${STATUS_DIR}/$sha.json"
+set -eu
+args="$*"
+case "$args" in
+  *"/commits/"*"/statuses"*)
+    sha=$(printf '%s\\n' "$@" | sed -n 's#^repos/.*/commits/\\([0-9a-f]*\\)/statuses.*$#\\1#p')
+    if [ "\${GH_FAIL_SHA:-}" = "$sha" ]; then
+      echo 'API rate limit exceeded' >&2
+      exit 1
+    fi
+    cat "\${STATUS_DIR}/$sha.json"
+    ;;
+  *"/commits/"*"/pulls"*)
+    sha=$(printf '%s\\n' "$@" | sed -n 's#^repos/.*/commits/\\([0-9a-f]*\\)/pulls.*$#\\1#p')
+    if [ "\${GH_FAIL_PR:-}" = "1" ]; then
+      echo 'temporary GitHub API failure' >&2
+      exit 1
+    fi
+    cat "\${STATUS_DIR}/$sha.pulls.json"
+    ;;
+  *"/pulls/"*"/reviews"*)
+    cat "\${STATUS_DIR}/reviews.json"
+    ;;
+  *"/git/commits/"*)
+    sha=$(printf '%s\\n' "$@" | sed -n 's#^repos/.*/git/commits/\\([0-9a-f]*\\)$#\\1#p')
+    tree=$(git -C "\${FIXTURE_DIR}" rev-parse "$sha^{tree}")
+    printf '{"tree":{"sha":"%s"}}\\n' "$tree"
+    ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
 `)
   chmodSync(gh, 0o755)
   mkdirSync(join(dir, 'statuses'))
   writeFileSync(join(dir, 'statuses', `${a}.json`), JSON.stringify(green(a)))
   writeFileSync(join(dir, 'statuses', `${b}.json`), '[]')
-  writeFileSync(join(dir, 'statuses', `${c}.json`), '[]')
+  writeFileSync(join(dir, 'statuses', `${releaseHead}.json`), '[]')
   const output = join(dir, 'github-output')
   const summary = join(dir, 'github-summary')
   writeFileSync(output, '')
   writeFileSync(summary, '')
-  return { dir, origin, a, b, c, output, summary }
+  const f = { dir, origin, a, b, c, releaseHead, output, summary }
+  setPulls(f, [{
+    number: 7,
+    state: 'closed',
+    merged_at: '2026-12-20T00:00:00Z',
+    merge_commit_sha: c,
+    base: { ref: 'main' },
+    head: { ref: 'release', sha: releaseHead, repo: { full_name: 'example/llamenos' } },
+  }])
+  setReviews(f, [{
+    state: 'APPROVED',
+    commit_id: releaseHead,
+    submitted_at: '2026-12-20T00:00:00Z',
+    user: { login: 'reviewer' },
+  }])
+  return f
 }
 
 function setStatuses(f: Fixture, sha: string, statuses: Status[]): void {
@@ -158,12 +223,14 @@ function runExact(f: Fixture, command: string, args: string[] = [], over: Record
       ...ENV,
       PATH: `${join(f.dir, 'bin')}:${process.env.PATH ?? ''}`,
       STATUS_DIR: join(f.dir, 'statuses'),
+      FIXTURE_DIR: f.dir,
       REPO: 'example/llamenos',
       GH_TOKEN: 'token',
       MAIN_REF: 'origin/main',
       RELEASE_SHA: f.c,
       REQUESTED_SHA: '',
       EVENT_NAME: 'workflow_dispatch',
+      DISPATCH_REF: 'refs/heads/main',
       EMERGENCY_OVERRIDE: 'false',
       OVERRIDE_REASON: '',
       OVERRIDE_ACTOR: 'releaser',
@@ -222,7 +289,7 @@ describe('selecting the exact main commit to prepare', () => {
   test('an explicit SHA must be full and an ancestor of main', () => {
     const f = fixture()
     expect(runExact(f, 'select', [], { REQUESTED_SHA: f.a.slice(0, 12) }).status).toBe(1)
-    expect(runExact(f, 'select', [], { REQUESTED_SHA: f.c }).status).toBe(1)
+    expect(runExact(f, 'select', [], { REQUESTED_SHA: f.releaseHead }).status).toBe(1)
     const r = runExact(f, 'select', [], { REQUESTED_SHA: f.a })
     expect(r.status, r.stderr).toBe(0)
     expect(r.outputs.green_sha).toBe(f.a)
@@ -235,11 +302,21 @@ describe('selecting the exact main commit to prepare', () => {
     expect(r.outputs.green_sha).toBe(f.b)
     expect(r.outputs.regression_run_url).toBe('')
   })
+
+  test('a transient gh failure on the newest commit fails instead of selecting an older green SHA', () => {
+    const f = fixture()
+    const r = runExact(f, 'select', [], { GH_FAIL_SHA: f.c })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toMatch(/rate limit|gh api failed/i)
+    expect(r.outputs.green_sha).toBeUndefined()
+    expect(r.stdout).not.toContain(`Selected newest release-ready first-parent main commit ${f.a}`)
+  })
 })
 
 describe('the release candidate is exactly one tested knope commit', () => {
-  test('valid C=A+knope passes and exports C, A, the run URL and version', () => {
+  test('the squash-merged C=A+knope on main passes and exports C, A, the run URL and version', () => {
     const f = fixture()
+    expect(f.c).not.toBe(f.releaseHead)
     const r = runExact(f, 'validate')
     expect(r.status, r.stderr).toBe(0)
     expect(r.outputs).toMatchObject({
@@ -250,12 +327,12 @@ describe('the release candidate is exactly one tested knope commit', () => {
       emergency_override: 'false',
     })
     expect(git(f.dir, 'rev-parse', `${f.c}^`)).toBe(f.a)
-    const ancestry = spawnSync('git', ['merge-base', '--is-ancestor', f.b, f.c], { cwd: f.dir })
-    expect(ancestry.status).toBe(1)
+    expect(git(f.dir, 'rev-parse', 'origin/main')).toBe(f.c)
+    expect(readFileSync(f.summary, 'utf8')).toContain('Release PR: #7')
   })
 
   test('an outside file is refused', () => expectRefusal(fixture('outside'), /not a knope versioned file/))
-  test('a second commit after the knope commit is refused', () => expectRefusal(fixture('second'), /main|tested/))
+  test('a second commit after the knope commit is refused', () => expectRefusal(fixture('second'), /main|tested|tree/))
   test('a merge candidate is refused', () => expectRefusal(fixture('merge'), /exactly one parent|non-merge/))
   test('a non-version edit in a versioned file is refused', () => expectRefusal(fixture('non-version'), /non-version line|changes .* lines/))
   test('a committed changeset is refused', () => expectRefusal(fixture('changeset'), /changeset/i))
@@ -267,12 +344,89 @@ describe('the release candidate is exactly one tested knope commit', () => {
     ['wrong-SHA', [{ context: READY, state: 'success', target_url: RUN_A, description: 'Full regression green at another SHA' }]],
     ['malformed URL', [{ context: READY, state: 'success', target_url: 'https://example.com/not-actions', description: 'placeholder' }]],
     ['attacker-hosted Actions URL', [{ context: READY, state: 'success', target_url: 'https://evil.example/example/llamenos/actions/runs/101', description: 'placeholder' }]],
+    ['userinfo in Actions URL', [{ context: READY, state: 'success', target_url: 'https://user@github.com/example/llamenos/actions/runs/101', description: 'placeholder' }]],
+    ['port in Actions URL', [{ context: READY, state: 'success', target_url: 'https://github.com:444/example/llamenos/actions/runs/101', description: 'placeholder' }]],
   ])('%s readiness evidence is refused before tagging', (_name, statuses) => {
     const f = fixture()
     const typed = statuses as Status[]
-    if (_name === 'malformed URL' || _name === 'attacker-hosted Actions URL') typed[0]!.description = `Full regression green at ${f.a}`
+    if (typed[0]?.description === 'placeholder') typed[0].description = `Full regression green at ${f.a}`
     setStatuses(f, f.a, typed)
     expectRefusal(f, /release-ready|regression|evidence|Actions run/i)
+  })
+})
+
+describe('the dispatch is the current main squash of a reviewed release PR', () => {
+  test('only workflow_dispatch on refs/heads/main is eligible', () => {
+    const wrongRef = fixture()
+    const wrongRefResult = runExact(wrongRef, 'validate', [], { DISPATCH_REF: 'refs/heads/release' })
+    expect(wrongRefResult.status).toBe(1)
+    expect(wrongRefResult.stderr).toMatch(/refs\/heads\/main/)
+    expect(wrongRefResult.outputs.release_sha).toBeUndefined()
+
+    const wrongEvent = fixture()
+    const r = runExact(wrongEvent, 'validate', [], { EVENT_NAME: 'push' })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toMatch(/workflow_dispatch/)
+  })
+
+  test('an older main commit or the pre-squash release head is refused', () => {
+    const older = fixture()
+    const oldResult = runExact(older, 'validate', [], { RELEASE_SHA: older.a })
+    expect(oldResult.status).toBe(1)
+    expect(oldResult.stderr).toMatch(/current.*main|main.*current/i)
+
+    const branch = fixture()
+    const branchResult = runExact(branch, 'validate', [], { RELEASE_SHA: branch.releaseHead })
+    expect(branchResult.status).toBe(1)
+    expect(branchResult.stderr).toMatch(/current.*main|main.*current/i)
+  })
+
+  test('no merged release PR associated with C is refused', () => {
+    const f = fixture()
+    setPulls(f, [])
+    expectRefusal(f, /reviewed release PR|associated.*release/i)
+  })
+
+  test('an absent, stale, or superseded approval is refused', () => {
+    const missing = fixture()
+    setReviews(missing, [])
+    expectRefusal(missing, /approved.*current head|reviewed release PR/i)
+
+    const stale = fixture()
+    setReviews(stale, [{ state: 'APPROVED', commit_id: stale.a, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } }])
+    expectRefusal(stale, /approved.*current head|reviewed release PR/i)
+
+    const changed = fixture()
+    setReviews(changed, [
+      { state: 'APPROVED', commit_id: changed.releaseHead, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } },
+      { state: 'CHANGES_REQUESTED', commit_id: changed.releaseHead, submitted_at: '2026-12-20T00:01:00Z', user: { login: 'reviewer' } },
+    ])
+    expectRefusal(changed, /changes requested|reviewed release PR/i)
+  })
+
+  test('the merged tree must be the reviewed release head tree', () => {
+    const f = fixture()
+    setPulls(f, [{
+      number: 7,
+      state: 'closed',
+      merged_at: '2026-12-20T00:00:00Z',
+      merge_commit_sha: f.c,
+      base: { ref: 'main' },
+      head: { ref: 'release', sha: f.a, repo: { full_name: 'example/llamenos' } },
+    }])
+    setReviews(f, [{ state: 'APPROVED', commit_id: f.a, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } }])
+    expectRefusal(f, /tree|reviewed release head/i)
+  })
+
+  test('a transient PR lookup failure is fatal even with emergency override', () => {
+    const f = fixture()
+    setStatuses(f, f.a, [])
+    const r = runExact(f, 'validate', [], {
+      GH_FAIL_PR: '1', EMERGENCY_OVERRIDE: 'true', OVERRIDE_REASON: 'security hotfix',
+    })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toMatch(/temporary GitHub API failure|gh api failed/i)
+    expect(r.outputs.release_sha).toBeUndefined()
   })
 })
 
@@ -372,11 +526,12 @@ interface DispatchWorkflow {
   on: { workflow_dispatch: { inputs: Record<string, { required?: boolean; type?: string }> } }
   jobs: Record<string, {
     outputs?: Record<string, string>
-    steps?: Array<{ uses?: string; with?: { ref?: string } }>
+    permissions?: Record<string, string>
+    steps?: Array<{ name?: string; uses?: string; env?: Record<string, string>; with?: { ref?: string } }>
   }>
 }
 
-describe('workflow wiring tags and builds C, never a PR merge or later main B', () => {
+describe('workflow wiring tags and builds the reviewed squash commit on main', () => {
   test('both workflows are dispatch-only and preparation checks out the selected SHA', () => {
     const prepare = Bun.YAML.parse(readFileSync(PREPARE_YML, 'utf8')) as DispatchWorkflow
     const release = Bun.YAML.parse(readFileSync(RELEASE_YML, 'utf8')) as DispatchWorkflow
@@ -397,6 +552,10 @@ describe('workflow wiring tags and builds C, never a PR merge or later main B', 
       regression_run_url: '${{ steps.exact.outputs.regression_run_url }}',
       version: '${{ steps.read.outputs.version }}',
     })
+    expect(doc.jobs.check?.permissions).toMatchObject({ 'pull-requests': 'read' })
+    expect(doc.jobs.check?.steps?.find(s => s.name === 'Validate exact-tested release candidate')?.env).toMatchObject({
+      DISPATCH_REF: '${{ github.ref }}',
+    })
     for (const [name, job] of Object.entries(doc.jobs)) {
       for (const step of job.steps ?? []) {
         if (step.uses?.startsWith('actions/checkout@')) {
@@ -407,15 +566,20 @@ describe('workflow wiring tags and builds C, never a PR merge or later main B', 
     expect(readFileSync(RELEASE_YML, 'utf8')).not.toContain('merge_commit_sha')
   })
 
-  test('the real tag step tags C while HEAD is later main B, so B is not released', () => {
+  test('the real tag step tags squash-merged C, reachable from main and visible to the next release', () => {
     const f = fixture()
-    git(f.dir, 'checkout', '--quiet', '--detach', f.b)
     const r = runTagStep(f)
     expect(r.status, r.output).toBe(0)
     expect(git(f.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(f.c)
     expect(git(f.dir, 'rev-parse', `${f.c}^`)).toBe(f.a)
-    const ancestry = spawnSync('git', ['merge-base', '--is-ancestor', f.b, f.c], { cwd: f.dir })
-    expect(ancestry.status).toBe(1)
+    expect(git(f.dir, 'tag', '--merged', 'origin/main', '--list', 'v1.0.1')).toBe('v1.0.1')
+
+    write(f.dir, { 'apps/worker/app.ts': 'export const app = 2\n' })
+    git(f.dir, 'add', '--all')
+    git(f.dir, 'commit', '--quiet', '-m', 'fix(worker): next release')
+    const lastTag = spawnSync('bun', ['scripts/release/notes-scope.ts', 'last-tag'], { cwd: f.dir, encoding: 'utf8' })
+    expect(lastTag.status, lastTag.stderr).toBe(0)
+    expect(lastTag.stdout.trim()).toBe('v1.0.1')
   })
 
   test('an existing tag is accepted only at C and a wrong tag is never force-moved', () => {
@@ -425,11 +589,11 @@ describe('workflow wiring tags and builds C, never a PR merge or later main B', 
     expect(git(good.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(good.c)
 
     const wrong = fixture()
-    git(wrong.dir, 'tag', 'v1.0.1', wrong.b)
+    git(wrong.dir, 'tag', 'v1.0.1', wrong.a)
     const r = runTagStep(wrong)
     expect(r.status).toBe(1)
     expect(r.output).toMatch(/resolves to|already exists/i)
-    expect(git(wrong.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(wrong.b)
+    expect(git(wrong.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(wrong.a)
   })
 
   test('the draft names C as target_commitish and notes/provenance use check evidence', () => {

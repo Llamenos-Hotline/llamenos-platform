@@ -1,8 +1,9 @@
 # Prepare a release PR only on explicit manual dispatch. An empty SHA selects
 # the newest first-parent main commit with green full-regression evidence; an
 # explicit SHA selects that exact main ancestor. Knope creates one version and
-# changelog commit on that selected commit. After release.yml publishes that
-# commit, the existing release PR is the human merge-back PR.
+# changelog commit on that selected commit. A human reviews and squash-merges
+# the release PR, then dispatches release.yml on main at the resulting squash
+# commit. Tagging that reachable main commit keeps later release baselines correct.
 #
 # Uses RELEASE_BOT_TOKEN (a classic PAT — see below for why it cannot be
 # fine-grained), NOT GITHUB_TOKEN.

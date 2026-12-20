@@ -138,7 +138,7 @@ base = "main"
 template = "chore: prepare release $version"
 
 [workflows.steps.body]
-template = "Release $version was prepared from the exact tested commit recorded by the workflow. Publish it by manually dispatching release.yml on the release ref. After publication succeeds, merge this PR to bring the version and changelog commit back to main.\n\n$changelog"
+template = "Release $version was prepared from the exact tested commit recorded by the workflow. Review and squash-merge this PR to main, then manually dispatch release.yml on main at the resulting squash commit. The release gate verifies this PR's current-head approval and tree, the tested parent, and the exact dispatch SHA before tagging or publishing.\n\n$changelog"
 
 [[workflows]]
 name = "release"

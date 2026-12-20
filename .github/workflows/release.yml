@@ -1,9 +1,10 @@
-# Release workflow — manually dispatched on the `release` ref prepared by
-# knope-release-pr.yml. The candidate is exactly one non-merge version/changelog
-# commit whose sole parent is the tested main commit. This workflow validates
-# that exact SHA, tags it, builds every installable artifact, signs the lot and
-# publishes ONE GitHub Release that actually contains them. The release PR is
-# merged back by a human after publication; merging it never triggers a release.
+# Release workflow — manually dispatched on `main` after the reviewed release PR
+# prepared by knope-release-pr.yml is squash-merged. The candidate is that exact
+# squash commit: one non-merge version/changelog commit whose sole parent is the
+# tested main commit and whose tree equals the reviewed PR head. This workflow
+# validates that SHA, tags it on main, builds every installable artifact, signs
+# the lot and publishes ONE GitHub Release that actually contains them. Merging
+# the PR never triggers a release; the explicit main dispatch is still required.
 #
 # Steps:
 #   1. Gate the dispatched release commit and its tested parent's green run
@@ -77,6 +78,7 @@ jobs:
     permissions:
       contents: read
       statuses: read
+      pull-requests: read
     outputs:
       release_sha: ${{ steps.exact.outputs.release_sha }}
       green_sha: ${{ steps.exact.outputs.green_sha }}
@@ -176,6 +178,7 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
           MAIN_REF: origin/main
           EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_REF: ${{ github.ref }}
           EMERGENCY_OVERRIDE: ${{ inputs.emergency_override }}
           OVERRIDE_REASON: ${{ inputs.override_reason }}
           OVERRIDE_ACTOR: ${{ github.actor }}
@@ -281,6 +284,12 @@ jobs:
           NEW_VERSION: ${{ needs.check.outputs.version }}
           RELEASE_SHA: ${{ needs.check.outputs.release_sha }}
         run: |
+          # The release PR was squash-merged before dispatch. Refuse to create an
+          # unreachable tag if main moved between validation and this job.
+          if [ "$(git rev-parse origin/main)" != "$RELEASE_SHA" ]; then
+            echo "::error::Release commit ${RELEASE_SHA} is no longer current origin/main; the tag would not mark the reviewed squash commit on main"
+            exit 1
+          fi
           if git rev-parse "refs/tags/v${NEW_VERSION}" >/dev/null 2>&1; then
             tagged=$(git rev-parse "refs/tags/v${NEW_VERSION}^{commit}")
             if [ "$tagged" != "$RELEASE_SHA" ]; then

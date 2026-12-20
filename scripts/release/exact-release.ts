@@ -12,6 +12,25 @@ interface CommitStatus {
   description?: unknown
 }
 
+class EvidenceError extends Error {}
+class GitHubApiError extends Error {}
+
+interface ReleasePull {
+  number: number
+  state: string
+  merged_at: string | null
+  merge_commit_sha: string
+  base: { ref: string }
+  head: { ref: string; sha: string; repo: { full_name: string } }
+}
+
+interface PullReview {
+  state: string
+  commit_id: string
+  submitted_at: string
+  user: { login: string }
+}
+
 interface Evidence {
   releaseSha: string
   greenSha: string
@@ -59,6 +78,9 @@ function validRunUrl(value: string, repository: string): boolean {
     const prefix = `/${repository}/actions/runs/`
     return url.protocol === 'https:'
       && url.hostname === 'github.com'
+      && url.username === ''
+      && url.password === ''
+      && url.port === ''
       && url.pathname.startsWith(prefix)
       && /^[0-9]+$/.test(url.pathname.slice(prefix.length))
       && url.search === ''
@@ -68,24 +90,91 @@ function validRunUrl(value: string, repository: string): boolean {
   }
 }
 
+function ghJson(path: string, paginate = false): unknown {
+  const args = ['api']
+  if (paginate) args.push('--paginate', '--slurp')
+  args.push(path)
+  let raw: string
+  try {
+    raw = run('gh', args)
+  } catch (error) {
+    throw new GitHubApiError(`GitHub API request failed for ${path}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new GitHubApiError(`GitHub returned malformed JSON for ${path}`)
+  }
+}
+
 function statuses(sha: string): CommitStatus[] {
-  const raw = run('gh', ['api', `repos/${repo()}/commits/${sha}/statuses?per_page=100`])
-  const parsed: unknown = JSON.parse(raw)
-  if (!Array.isArray(parsed)) throw new Error(`GitHub returned a malformed status list for ${sha}`)
+  const parsed = ghJson(`repos/${repo()}/commits/${sha}/statuses?per_page=100`)
+  if (!Array.isArray(parsed)) throw new GitHubApiError(`GitHub returned a malformed status list for ${sha}`)
   return parsed as CommitStatus[]
 }
 
 function greenRunUrl(sha: string): string {
   const status = statuses(sha).find(item => item.context === RELEASE_READY_CONTEXT)
-  if (!status) throw new Error(`tested commit ${sha} has no ${RELEASE_READY_CONTEXT} status`)
-  if (status.state !== 'success') throw new Error(`release-ready regression evidence at ${sha} is not green`)
+  if (!status) throw new EvidenceError(`tested commit ${sha} has no ${RELEASE_READY_CONTEXT} status`)
+  if (status.state !== 'success') throw new EvidenceError(`release-ready regression evidence at ${sha} is not green`)
   if (typeof status.description !== 'string' || !status.description.includes(sha)) {
-    throw new Error(`release-ready regression evidence at ${sha} names the wrong SHA`)
+    throw new EvidenceError(`release-ready regression evidence at ${sha} names the wrong SHA`)
   }
   if (typeof status.target_url !== 'string' || !validRunUrl(status.target_url, repo())) {
-    throw new Error(`release-ready regression evidence at ${sha} has no valid Actions run URL`)
+    throw new EvidenceError(`release-ready regression evidence at ${sha} has no valid Actions run URL`)
   }
   return status.target_url
+}
+
+function reviewedReleasePr(releaseSha: string): number {
+  const repository = repo()
+  const parsed = ghJson(`repos/${repository}/commits/${releaseSha}/pulls?per_page=100`)
+  if (!Array.isArray(parsed)) throw new GitHubApiError(`GitHub returned a malformed pull-request list for ${releaseSha}`)
+  const matches = (parsed as ReleasePull[]).filter(pull => pull?.state === 'closed'
+    && typeof pull.merged_at === 'string'
+    && pull.merge_commit_sha === releaseSha
+    && pull.base?.ref === 'main'
+    && pull.head?.ref === 'release'
+    && fullSha(pull.head.sha)
+    && pull.head.repo?.full_name === repository
+    && Number.isInteger(pull.number))
+  if (matches.length !== 1) {
+    throw new Error(`release commit ${releaseSha} must be the squash merge of exactly one reviewed release PR from release to main; found ${matches.length}`)
+  }
+  const pull = matches[0]!
+
+  const reviewPages = ghJson(`repos/${repository}/pulls/${pull.number}/reviews?per_page=100`, true)
+  if (!Array.isArray(reviewPages) || reviewPages.some(page => !Array.isArray(page))) {
+    throw new GitHubApiError(`GitHub returned a malformed review list for release PR #${pull.number}`)
+  }
+  const latest = new Map<string, PullReview>()
+  for (const review of (reviewPages as PullReview[][]).flat()) {
+    if (review.commit_id !== pull.head.sha) continue
+    if (typeof review.user?.login !== 'string' || typeof review.state !== 'string' || !Number.isFinite(Date.parse(review.submitted_at))) {
+      throw new GitHubApiError(`GitHub returned a malformed current-head review for release PR #${pull.number}`)
+    }
+    const previous = latest.get(review.user.login)
+    if (!previous || Date.parse(review.submitted_at) >= Date.parse(previous.submitted_at)) {
+      latest.set(review.user.login, review)
+    }
+  }
+  const current = [...latest.values()]
+  if (current.some(review => review.state === 'CHANGES_REQUESTED')) {
+    throw new Error(`release PR #${pull.number} has unresolved changes requested on its current head`)
+  }
+  if (!current.some(review => review.state === 'APPROVED')) {
+    throw new Error(`release PR #${pull.number} has no approved review of its current head ${pull.head.sha}`)
+  }
+
+  const headCommit = ghJson(`repos/${repository}/git/commits/${pull.head.sha}`) as { tree?: { sha?: unknown } }
+  const reviewedTree = headCommit.tree?.sha
+  if (typeof reviewedTree !== 'string' || !fullSha(reviewedTree)) {
+    throw new GitHubApiError(`GitHub returned no valid reviewed tree for release PR #${pull.number}`)
+  }
+  if (git('rev-parse', `${releaseSha}^{tree}`) !== reviewedTree) {
+    throw new Error(`release commit tree differs from reviewed release PR #${pull.number} head ${pull.head.sha}`)
+  }
+  return pull.number
 }
 
 function outputs(values: Record<string, string>): void {
@@ -104,7 +193,8 @@ function select(): void {
     try {
       regressionRunUrl = greenRunUrl(sha)
     } catch (error) {
-      console.log(`::notice::${error instanceof Error ? error.message : String(error)}; publication will require a reasoned emergency override`)
+      if (!(error instanceof EvidenceError)) throw error
+      console.log(`::notice::${error.message}; publication will require a reasoned emergency override`)
     }
     outputs({ green_sha: sha, regression_run_url: regressionRunUrl })
     return
@@ -118,7 +208,8 @@ function select(): void {
       console.log(`Selected newest release-ready first-parent main commit ${sha}`)
       return
     } catch (error) {
-      console.log(`Skipping ${sha}: ${error instanceof Error ? error.message : String(error)}`)
+      if (!(error instanceof EvidenceError)) throw error
+      console.log(`Skipping ${sha}: ${error.message}`)
     }
   }
   throw new Error(`no first-parent ${main} commit has valid green ${RELEASE_READY_CONTEXT} evidence`)
@@ -141,8 +232,17 @@ function overrideRequested(): boolean {
 }
 
 function validate(): void {
+  if (process.env.EVENT_NAME !== 'workflow_dispatch') {
+    throw new Error('release validation requires workflow_dispatch')
+  }
+  if (process.env.DISPATCH_REF !== 'refs/heads/main') {
+    throw new Error('release workflow must be dispatched on refs/heads/main after the reviewed release PR is squash-merged')
+  }
   const releaseSha = requireSha(process.env.RELEASE_SHA ?? '', 'RELEASE_SHA')
   const main = process.env.MAIN_REF || 'origin/main'
+  if (git('rev-parse', `${main}^{commit}`) !== releaseSha) {
+    throw new Error(`dispatched release commit ${releaseSha} is not current ${main}; dispatch the release PR's squash commit on main`)
+  }
   const parentLine = git('rev-list', '--parents', '-n', '1', releaseSha).split(/\s+/)
   if (parentLine.length !== 2 || parentLine[0] !== releaseSha) {
     throw new Error('release candidate must be one non-merge commit with exactly one parent')
@@ -161,14 +261,16 @@ function validate(): void {
   if (typeof packageJson.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(packageJson.version)) {
     throw new Error('release candidate package.json has no valid semver version')
   }
+  const releasePr = reviewedReleasePr(releaseSha)
 
   const emergencyOverride = overrideRequested()
   let regressionRunUrl = ''
   try {
     regressionRunUrl = greenRunUrl(greenSha)
   } catch (error) {
+    if (!(error instanceof EvidenceError)) throw error
     if (!emergencyOverride) throw error
-    console.log(`::warning::${error instanceof Error ? error.message : String(error)}; emergency override is in force`)
+    console.log(`::warning::${error.message}; emergency override is in force`)
   }
   const overrideActor = emergencyOverride ? oneLine(process.env.OVERRIDE_ACTOR ?? '') : ''
   const overrideReason = emergencyOverride ? oneLine(process.env.OVERRIDE_REASON ?? '') : ''
@@ -187,6 +289,7 @@ function validate(): void {
       '### Exact-tested release gate',
       '',
       `- Release commit: \`${releaseSha}\``,
+      `- Release PR: #${releasePr}`,
       `- Tested commit: \`${greenSha}\``,
       `- Full regression: ${regressionRunUrl || 'no valid green run URL'}`,
       emergencyOverride ? `- Emergency override by **${overrideActor}**: ${overrideReason}` : '- Emergency override: not used',

@@ -737,9 +737,15 @@ script to keep all four version files in sync.
    macOS (universal), Windows (x64), and Linux (x64). Creates GitHub Release
    with `latest.json` manifest for auto-updater.
 
-3. **Docker image releases**: when a release PR merges, `release.yml`'s
-   `docker-stable` job builds the app image once, smoke-tests and Trivy-scans
-   that digest, then copies the same digest to the release tags on GHCR.
+3. **Full and Docker image releases**: review and squash-merge the prepared
+   release PR to `main`, then manually dispatch `release.yml` on `main` at the
+   resulting squash commit. Merging alone does not publish. The gate requires
+   current `main`, a current-head PR approval, the identical reviewed tree, and
+   green full-regression evidence at the release commit's parent. The workflow
+   tags that exact, reachable main commit; `docker-stable` builds the app image
+   once, smoke-tests and Trivy-scans that digest, then copies the same digest to
+   the release tags on GHCR. If `main` has advanced beyond the tested parent,
+   prepare and review a fresh release PR instead of dispatching the stale one.
 
 The desktop release is independent of the API release. Version numbers should
 be coordinated but do not need to match exactly -- the desktop app connects to
@@ -784,6 +790,16 @@ Google Play requires AAB (Android App Bundle) for new apps. For sideloading, APK
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Key alias (e.g., "hotline") |
 | `ANDROID_KEY_PASSWORD` | Key password |
+
+The Android build also uses the `android-release` GitHub environment. Its
+**Deployment branches and tags** policy is an operator-only repository setting
+that workflow code cannot read: confirm that it permits `main`, because the
+coordinated release is dispatched on `main` and the reusable Android job inherits
+that caller ref even though it checks out the release tag. If the environment
+restricts deployments to another ref or requires approval, GitHub refuses or
+holds the job; the release remains an unpublished draft until that environment
+allows or approves the run. Do not dispatch `release.yml` from `release` or a tag
+to work around this—the validator refuses those refs.
 
 ---
 
