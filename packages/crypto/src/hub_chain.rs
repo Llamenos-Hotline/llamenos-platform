@@ -1884,7 +1884,7 @@ pub struct HubChainVerified {
     /// Hub sequence at which each user's latest link pins a user chain that
     /// contains a device removal at or below its signed user head.
     #[serde(skip)]
-    pub(crate) device_removals: BTreeMap<String, u64>,
+    pub(crate) device_removals: BTreeMap<String, (u64, u64)>,
 }
 
 impl HubChainVerified {
@@ -1966,7 +1966,7 @@ impl HubChainVerified {
             .into_iter()
             .flat_map(|w| w.seen.iter())
             .filter(|user| {
-                self.device_removals.get(*user).is_some_and(|ack| {
+                self.device_removals.get(*user).is_some_and(|(ack, _)| {
                     epoch.seq < *ack || (epoch.seq == *ack && g.reason != "device")
                 })
             })
@@ -2126,7 +2126,7 @@ pub(crate) fn verify_hub_chain_under(
             .unwrap_or(0);
         let previous = acknowledged.get(user).copied().unwrap_or(0);
         if removal_seq > previous {
-            device_removals.insert(user.clone(), link.seq);
+            device_removals.insert(user.clone(), (link.seq, removal_seq));
             acknowledged.insert(user.clone(), removal_seq);
         }
     }

@@ -61,6 +61,35 @@ impl HubContext {
         verify_user_in_context(user, &self.user_chains, &self.links)
     }
 
+    /// Whether `user`'s verified chain contains a device removal no hub link
+    /// has acknowledged yet. This is the surviving device's local maintenance
+    /// trigger; other groups become pending only after that acknowledgement.
+    pub fn device_removal_unacknowledged(&self, user: &str) -> Result<bool, CryptoError> {
+        self.user_state(user)?;
+        let latest = self
+            .user_chains
+            .iter()
+            .filter(|chain| chain.first().is_some_and(|link| link.signer_pubkey == user))
+            .flatten()
+            .filter(|link| {
+                serde_json::from_str::<serde_json::Value>(&link.payload_json)
+                    .ok()
+                    .and_then(|payload| payload.get("type")?.as_str().map(str::to_string))
+                    .as_deref()
+                    == Some("device_remove")
+            })
+            .map(|link| link.seq)
+            .max()
+            .unwrap_or(0);
+        let acknowledged = self
+            .verified
+            .device_removals
+            .get(user)
+            .map(|(_, removal)| *removal)
+            .unwrap_or(0);
+        Ok(latest > acknowledged)
+    }
+
     /// `user`'s verified user chain at exactly `head`.
     pub fn user_state_at(
         &self,

@@ -35,6 +35,7 @@
 import {
   SIGCHAIN_GENESIS_SEQ,
   sigchainGenesisPayloadSchema,
+  type SigchainDeviceRemovePayload,
   type SigchainGenesisPayload,
   type SigchainLinkRecord,
   type SigchainLinkType,
@@ -108,7 +109,7 @@ export function toCryptoSigchainLink(record: SigchainLinkRecord): SigchainLink {
 async function appendSignedLink(
   userPubkey: string,
   linkType: SigchainLinkType,
-  payload: SigchainGenesisPayload | SigchainPukEpochPayload,
+  payload: SigchainGenesisPayload | SigchainPukEpochPayload | SigchainDeviceRemovePayload,
   head: SigchainLinkRecord | null,
 ): Promise<SigchainLinkRecord> {
   const seqNo = head ? head.seqNo + 1 : SIGCHAIN_GENESIS_SEQ
@@ -265,6 +266,26 @@ export async function recordVerifiedHead(verified: SigchainVerifiedState): Promi
   const known = await getVerifiedSigchainHead()
   if (known && known.userPubkey === verified.userPubkey && known.seq > verified.headSeq) return
   await setVerifiedSigchainHead({ userPubkey: verified.userPubkey, seq: verified.headSeq, hash: verified.headHash })
+}
+
+/** Append an idempotent, signed device removal from an unlocked surviving device. */
+export function appendDeviceRemoval(userPubkey: string, target: { deviceId: string; devicePubkey: string }): Promise<SigchainVerifiedState> {
+  return serialised(async () => {
+    const device = await getDevicePubkeys()
+    if (!device) throw new Error('Device keys are not unlocked')
+    const { links } = await getSigchain(userPubkey)
+    await assertExtendsVerifiedHead(userPubkey, links)
+    await verifyAuthorisesDevice(userPubkey, links, device)
+    const alreadyRemoved = links.some(link => {
+      const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
+      return payload.type === 'device_remove' && payload.devicePubkey === target.devicePubkey
+    })
+    if (!alreadyRemoved) {
+      const payload: SigchainDeviceRemovePayload = { type: 'device_remove', ...target }
+      await appendSignedLink(userPubkey, 'device_remove', payload, links.at(-1) ?? null)
+    }
+    return verifyDeviceIdentityNow(userPubkey)
+  })
 }
 
 /**

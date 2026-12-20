@@ -683,6 +683,33 @@ impl Keyring {
             .collect())
     }
 
+    /// The chain-derived pending groups plus this device's own user group when
+    /// its verified user chain has a removal still needing the hub acknowledgement.
+    pub fn rotation_pending_for(
+        &self,
+        hub: &str,
+        user: &str,
+    ) -> Result<Vec<RotationPending>, CryptoError> {
+        let ctx = self.ctx(hub)?;
+        let mut pending = self.rotation_pending(hub)?;
+        if ctx.device_removal_unacknowledged(user)? {
+            if let Some(g) = ctx.verified.group_for(KIND_USER, user) {
+                if !pending.iter().any(|p| p.group == g.group) {
+                    pending.push(RotationPending {
+                        group: g.group.clone(),
+                        kind: g.kind.clone(),
+                        subject: g.subject.clone(),
+                        epoch: g.epoch,
+                        departed: vec![user.to_string()],
+                        device: true,
+                        first_members: vec![],
+                    });
+                }
+            }
+        }
+        Ok(pending)
+    }
+
     /// The held secret a header opens with. A thread header opens only with
     /// the key of `thread` — the thread the caller is reading — at the
     /// header's generation; never with whichever held thread its rid names.
@@ -1537,7 +1564,7 @@ pub fn call(
         }
         "rotationPending" => {
             let r: Hub = parse(request, op)?;
-            json!({"pending": keyring.rotation_pending(&r.hub)?})
+            json!({"pending": keyring.rotation_pending_for(&r.hub, user)?})
         }
         "sealTier" => {
             let mut request = request;
@@ -2921,6 +2948,12 @@ mod tests {
         let cr3 = without_device(&cr, &r1, &r2);
         w.users[1] = cr3.clone();
         kr_r1.load_hub(&w.input()).unwrap();
+        let local = call(&mut kr_r1, &r1, &r, "rotationPending", json!({"hub": HUB})).unwrap();
+        assert!(local["pending"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| { p["kind"] == "user" && p["subject"] == r && p["device"] == true }));
         let acknowledged = kr_r1
             .rotate_group(
                 &r1,

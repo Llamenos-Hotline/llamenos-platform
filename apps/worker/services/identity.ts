@@ -2192,20 +2192,15 @@ export class IdentityService {
         // to construct the service. Loading it only when a device is
         // actually being revoked keeps IdentityService's own import graph
         // native-FFI-free.
-        const { appendValidatedSigchainLink, deletePukEnvelopesForDevicePubkey, sigchainLockKey, CryptoKeyError } = await import('./crypto-keys')
+        const { appendValidatedSigchainLink, sigchainLockKey, CryptoKeyError } = await import('./crypto-keys')
         try {
           // Per-user advisory lock BEFORE the chain-head read inside
           // appendValidatedSigchainLink — same lock, same ordering as
           // CryptoKeysService.appendSigchainLink and recovery-group
           // completion.
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${sigchainLockKey(pubkey)}))`)
-          // PUK envelopes are keyed by sigchain device ID, not by this registry
-          // row, so deleting the row below does not cascade to them. Drop the
-          // revoked device's envelopes while the chain still names it; the
-          // transaction rolls the deletion back if the link below is rejected.
-          if (device.ed25519Pubkey) {
-            await deletePukEnvelopesForDevicePubkey(tx, pubkey, device.ed25519Pubkey)
-          }
+          // PUK and group-grant cleanup runs below, after either this append
+          // or an already-stored device_remove.
           await appendValidatedSigchainLink(tx, pubkey, {
             seqNo: sigchainData.sigchainSeqNo,
             linkType: 'device_remove',
@@ -2218,9 +2213,6 @@ export class IdentityService {
             prevHash: sigchainData.sigchainPrevHash ?? '',
             hash: sigchainData.sigchainHash,
           })
-          if (device.ed25519Pubkey) {
-            await deleteRevokedDeviceGrantsInTx(tx, pubkey, device.ed25519Pubkey, hubIds)
-          }
         } catch (e) {
           // Translate to ServiceError — the app-wide error handler
           // (app.ts's app.onError) only special-cases ServiceError; a raw
@@ -2231,6 +2223,14 @@ export class IdentityService {
             throw new ServiceError(e.status, e.message)
           }
           throw e
+        }
+      }
+
+      if (device.ed25519Pubkey) {
+        const removedOnChain = await deleteRevokedDeviceGrantsInTx(tx, pubkey, device.ed25519Pubkey, hubIds)
+        if (removedOnChain) {
+          const { deletePukEnvelopesForDevicePubkey } = await import('./crypto-keys')
+          await deletePukEnvelopesForDevicePubkey(tx, pubkey, device.ed25519Pubkey)
         }
       }
 
@@ -3002,17 +3002,23 @@ export async function deleteRevokedDeviceGrantsInTx(
   pubkey: string,
   devicePubkey: string,
   hubIds: readonly string[],
-): Promise<void> {
+): Promise<boolean> {
   const links = await tx
     .select({ payload: sigchainLinks.payload })
     .from(sigchainLinks)
     .where(eq(sigchainLinks.userPubkey, pubkey))
     .orderBy(asc(sigchainLinks.seqNo))
-  const added = links.find(link => {
+  const addedIndex = links.findIndex(link => {
     const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
     return (payload.type === 'user_init' || payload.type === 'device_add') && payload.devicePubkey === devicePubkey
-  })?.payload as { encryptionPubkey?: unknown; format?: unknown } | undefined
-  if (typeof added?.encryptionPubkey !== 'string' || typeof added.format !== 'number') return
+  })
+  const added = links[addedIndex]?.payload as { encryptionPubkey?: unknown; format?: unknown } | undefined
+  if (typeof added?.encryptionPubkey !== 'string' || typeof added.format !== 'number') return false
+  const removed = links.slice(addedIndex + 1).some(link => {
+    const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
+    return payload.type === 'device_remove' && payload.devicePubkey === devicePubkey
+  })
+  if (!removed) return false
   const { v2ServerCall } = await import('@llamenos/crypto/ffi')
   const { rkeyId } = v2ServerCall('rkeyId', { format: added.format, rkey: added.encryptionPubkey })
   const { lockHubChainExclusive } = await import('./hub-chain')
@@ -3025,6 +3031,7 @@ export async function deleteRevokedDeviceGrantsInTx(
       eq(groupGrants.rkeyId, rkeyId),
     ))
   }
+  return true
 }
 
 /**
