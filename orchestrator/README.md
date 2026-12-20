@@ -925,6 +925,38 @@ Details worth keeping:
   fragment is missing or unparseable, has `owned: []`; `reviewLanesFor` skips
   it, so "no ownership check" never reads as "owns this file".
 
+### The local approver: code-owner approval, made mechanical (#3868)
+
+`main` requires a code-owner approval (`rhonda-rodododo`) on the last push.
+That gate is unchanged; what changed is who presses the button. The local
+approver — `review-and-merge --merge` and `scripts/fleet-approve.ts`, run from
+the operator's machine — posts `APPROVE` (or `REQUEST_CHANGES`) **as the code
+owner**, with the credential from the operator's own keyring, and only when
+one shared predicate holds (`decideReviewGateAction`, `review-gate.ts`): a PASS
+on this exact head covering its computed review set, and no outstanding
+blocking review. This is the existing practice (a supervisor approves as
+`rhonda` after a fresh PASS on the exact head plus green CI), made mechanical
+and refusing when the predicate does not hold. It is never a CI act: a
+same-repo PR runs its own workflow file, so a code-owner token in Actions
+would be exposed to the PR.
+
+- **Identity-checked.** `submitGateReviewAs` resolves the stored token and
+  refuses one that is not the code owner.
+- **A human's objection stands.** A manual code-owner `CHANGES_REQUESTED` is
+  never cleared by the approver, in whatever order the reviews landed.
+- **A FAIL blocks for real.** The approver posts the findings as the code
+  owner's own `REQUEST_CHANGES`; only its later predicate-gated approval (or
+  the operator's) clears it, so there is no stuck state.
+- **One reviewed place writes `APPROVE`.** `postApproveReview` in
+  `review-gate.ts` is the only function that does. The only other approval
+  the repo can post is Dependabot auto-approve's `llamenos-auto` approval,
+  behind the same predicate. The rail in `tests/orchestrator/guards.test.ts`
+  fails on any other approval form (`--approve`, `event: 'APPROVE'`,
+  `event=APPROVE`, a quoted literal) anywhere in `orchestrator/`, `scripts/`
+  or `.github/`.
+- **CI never approves.** The CI review posts `COMMENT` or `REQUEST_CHANGES`
+  as `github-actions[bot]`, and its publish step accepts nothing else.
+
 ### Supply-chain changes earn a security review (#3860)
 
 No `fleet/verify` refusal depends on a PR's lane, and so none depends on its

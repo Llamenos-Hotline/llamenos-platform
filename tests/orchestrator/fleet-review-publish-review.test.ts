@@ -24,7 +24,7 @@ const INFRA_RERUN_YML = join(process.cwd(), '.github', 'workflows', 'fleet-revie
 const REVIEW_STEP = 'Post the fleet review — REQUEST_CHANGES or COMMENT (#3861)'
 const INFRA_STEP = 'Infrastructure outcome — comment once (#3861)'
 
-interface WorkflowStep { name?: string; run?: string }
+interface WorkflowStep { name?: string; run?: string; id?: string; if?: string }
 interface WorkflowDoc { jobs: Record<string, { steps: WorkflowStep[] }> }
 
 function stepScript(name: string, job = 'publish-reviews', file = FLEET_REVIEW_YML): string {
@@ -321,5 +321,39 @@ describe('rail: the capped infrastructure re-run is a SEPARATE workflow_run work
     rmSync(work, { recursive: true, force: true }); mkdirSync(work, { recursive: true })
     expect(rerun(['<!-- fleet-review:infra-run:76:engine-unavailable -->']).status).toBe(0)
     expect(calls().some((c) => c.startsWith('run rerun'))).toBe(false)
+  })
+})
+
+/**
+ * #3868 F3: the publish job's check is green by design, so a REJECTED verdict
+ * that never posts is invisible. The steps that post it must run even when the
+ * earlier findings step failed (`always()`), but never past a failed fork
+ * guard (`always()` alone would, and this job holds a write token).
+ */
+describe('a REJECTED verdict reaches the PR even when the findings step fails (#3868 F3)', () => {
+  const steps = (): WorkflowStep[] => (parseYaml(readFileSync(FLEET_REVIEW_YML, 'utf8')) as WorkflowDoc).jobs['publish-reviews']!.steps
+  const find = (name: string): WorkflowStep => {
+    const st = steps().find((x) => x.name === name)
+    if (!st) throw new Error(`no "${name}" step — vacuous`)
+    return st
+  }
+  const FINDINGS_STEP = "Post each reviewer's findings on the PR, then clear the labels it passed"
+
+  it('the findings step runs under the default condition, so it CAN fail and skip what follows', () => {
+    expect(find(FINDINGS_STEP).if).toBeUndefined()
+  })
+
+  it.each([REVIEW_STEP, INFRA_STEP])('"%s" runs after a failed earlier step, guarded on the fork guard', (name) => {
+    const cond = find(name).if ?? ''
+    expect(cond).toContain('always()')
+    expect(cond).toContain("steps.fork-guard.outcome == 'success'")
+  })
+
+  it('the fork guard carries the id the conditions name, and precedes both steps', () => {
+    const all = steps()
+    const guard = all.findIndex((x) => x.id === 'fork-guard')
+    expect(guard, 'no step has id fork-guard').toBeGreaterThanOrEqual(0)
+    expect(guard).toBeLessThan(all.findIndex((x) => x.name === REVIEW_STEP))
+    expect(guard).toBeLessThan(all.findIndex((x) => x.name === INFRA_STEP))
   })
 })

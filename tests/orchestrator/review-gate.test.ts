@@ -19,49 +19,56 @@ function io(over: Partial<GateReviewIo> = {}): GateReviewIo {
   return {
     tokenFor: async () => 'tok',
     resolve: async () => ({ kind: 'login', login: GATE_APPROVER_LOGIN }),
-    postReview: vi.fn(async () => {}),
+    approve: vi.fn(async () => {}),
+    requestChanges: vi.fn(async () => {}),
     ...over,
   }
 }
 
-describe('submitGateReviewAs — identity-checked, two events only', () => {
-  it('posts APPROVE as the code owner with the head and body', async () => {
-    const postReview = vi.fn(async () => {})
-    await submitGateReviewAs(io({ postReview }), 12, GATE_APPROVER_LOGIN, HEAD, 'APPROVE', 'the body')
-    expect(postReview).toHaveBeenCalledWith('tok', 12, HEAD, 'APPROVE', 'the body')
+describe('submitGateReviewAs — identity-checked, two acts only', () => {
+  it('approves as the code owner with the head and body, and does not request changes', async () => {
+    const approve = vi.fn(async () => {})
+    const requestChanges = vi.fn(async () => {})
+    await submitGateReviewAs(io({ approve, requestChanges }), 12, GATE_APPROVER_LOGIN, HEAD, 'approve', 'the body')
+    expect(approve).toHaveBeenCalledWith('tok', 12, HEAD, 'the body')
+    expect(requestChanges).not.toHaveBeenCalled()
   })
 
-  it('posts REQUEST_CHANGES as the code owner', async () => {
-    const postReview = vi.fn(async () => {})
-    await submitGateReviewAs(io({ postReview }), 12, GATE_APPROVER_LOGIN, HEAD, 'REQUEST_CHANGES', 'findings')
-    expect(postReview).toHaveBeenCalledWith('tok', 12, HEAD, 'REQUEST_CHANGES', 'findings')
+  it('requests changes as the code owner, and does not approve', async () => {
+    const approve = vi.fn(async () => {})
+    const requestChanges = vi.fn(async () => {})
+    await submitGateReviewAs(io({ approve, requestChanges }), 12, GATE_APPROVER_LOGIN, HEAD, 'request-changes', 'findings')
+    expect(requestChanges).toHaveBeenCalledWith('tok', 12, HEAD, 'findings')
+    expect(approve).not.toHaveBeenCalled()
   })
 
-  it('refuses a credential that resolves to a different identity', async () => {
-    const postReview = vi.fn(async () => {})
+  it.each(['approve', 'request-changes'] as const)('refuses a credential that resolves to a different identity (%s)', async (kind) => {
+    const approve = vi.fn(async () => {})
+    const requestChanges = vi.fn(async () => {})
     await expect(submitGateReviewAs(
-      io({ postReview, resolve: async () => ({ kind: 'login', login: 'someone-else' }) }),
-      12, GATE_APPROVER_LOGIN, HEAD, 'APPROVE', 'x',
+      io({ approve, requestChanges, resolve: async () => ({ kind: 'login', login: 'someone-else' }) }),
+      12, GATE_APPROVER_LOGIN, HEAD, kind, 'x',
     )).rejects.toThrow(/wrong identity/)
-    expect(postReview).not.toHaveBeenCalled()
+    expect(approve).not.toHaveBeenCalled()
+    expect(requestChanges).not.toHaveBeenCalled()
   })
 
   it('refuses an unresolvable credential', async () => {
-    const postReview = vi.fn(async () => {})
+    const approve = vi.fn(async () => {})
     await expect(submitGateReviewAs(
-      io({ postReview, resolve: async () => ({ kind: 'unresolved', reason: 'expired' }) }),
-      12, GATE_APPROVER_LOGIN, HEAD, 'APPROVE', 'x',
+      io({ approve, resolve: async () => ({ kind: 'unresolved', reason: 'expired' }) }),
+      12, GATE_APPROVER_LOGIN, HEAD, 'approve', 'x',
     )).rejects.toThrow(/could not be resolved/)
-    expect(postReview).not.toHaveBeenCalled()
+    expect(approve).not.toHaveBeenCalled()
   })
 
   it('refuses when no credential is stored — never posts as anyone else', async () => {
-    const postReview = vi.fn(async () => {})
+    const approve = vi.fn(async () => {})
     await expect(submitGateReviewAs(
-      io({ postReview, tokenFor: async () => undefined }),
-      12, GATE_APPROVER_LOGIN, HEAD, 'APPROVE', 'x',
+      io({ approve, tokenFor: async () => undefined }),
+      12, GATE_APPROVER_LOGIN, HEAD, 'approve', 'x',
     )).rejects.toThrow(/no stored credential/)
-    expect(postReview).not.toHaveBeenCalled()
+    expect(approve).not.toHaveBeenCalled()
   })
 })
 

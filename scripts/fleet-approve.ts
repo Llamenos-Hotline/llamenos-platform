@@ -82,12 +82,12 @@ try {
   }
 
   if (action.kind === 'approve') {
-    await submitGateReviewAs(defaultGateReviewIo(), pr.number, GATE_APPROVER_LOGIN, pr.headRefOid, 'APPROVE', gateApproveBody(action.via, pr.headRefOid))
+    await submitGateReviewAs(defaultGateReviewIo(), pr.number, GATE_APPROVER_LOGIN, pr.headRefOid, 'approve', gateApproveBody(action.via, pr.headRefOid))
     console.log(`#${prNumber}: APPROVED as ${GATE_APPROVER_LOGIN} on ${pr.headRefOid} — ${action.via}`)
     process.exit(0)
   }
   if (action.kind === 'request-changes') {
-    await submitGateReviewAs(defaultGateReviewIo(), pr.number, GATE_APPROVER_LOGIN, pr.headRefOid, 'REQUEST_CHANGES', gateChangesBody(action.findings, pr.headRefOid))
+    await submitGateReviewAs(defaultGateReviewIo(), pr.number, GATE_APPROVER_LOGIN, pr.headRefOid, 'request-changes', gateChangesBody(action.findings, pr.headRefOid))
     console.log(`#${prNumber}: REQUEST_CHANGES posted as ${GATE_APPROVER_LOGIN} on ${pr.headRefOid} — ${action.reason}`)
     process.exit(0)
   }

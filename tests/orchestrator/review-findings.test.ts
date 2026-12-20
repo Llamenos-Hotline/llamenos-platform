@@ -176,7 +176,7 @@ describe('buildReviewPayload — the GitHub review the publish job posts', () =>
     expect(p?.body).toContain('Pass')
   })
 
-  it('never APPROVE — the fleet does not grant itself an approval', () => {
+  it('never APPROVE — this CI composer never approves; the code owner approves locally', () => {
     for (const inputs of [[pass], [blocking], [nit]]) {
       expect(buildReviewPayload(inputs, DIFF)?.event).not.toBe('APPROVE')
     }

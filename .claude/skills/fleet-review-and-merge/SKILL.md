@@ -78,7 +78,7 @@ planned follow-up, once this command is proven on real PRs.
    and merges (`--squash --delete-branch`) only if: the head has not moved since the review,
    `fleet/review` itself is passing, and every OTHER required check is green. A bot-authored
    PR (the fleet's own workers) always stops here with a message instead of merging — a
-   human code-owner must approve it; this command never approves on the operator's behalf.
+   code-owner approval is required: `review-and-merge --merge` and `scripts/fleet-approve.ts` post it as `rhonda-rodododo` from the operator's own keyring, and only when the shared predicate holds (see `orchestrator/README.md`, "The local approver"). CI never approves.
 
 ## Credentials — and why the command is non-functional without them (#1483)
 

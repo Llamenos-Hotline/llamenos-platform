@@ -2736,7 +2736,8 @@ jobs:
   # anchorable blocking findings), a COMMENT review on a PASS that dismisses
   # this reviewer's own earlier changes-requested reviews. Never an APPROVE:
   # an approval from the fleet is one the ruleset could count, and the fleet
-  # does not grant itself one. The review posts as `github-actions[bot]` via
+  # does not grant itself one: the only approval is the local approver's
+  # (the code owner, from the operator's machine, never CI — review-gate.ts). The review posts as `github-actions[bot]` via
   # the job's own token; the comment PAT (`llamenos-auto`) authors fleet PRs
   # and cannot review its own, so it stays comments-only.
   #
@@ -2798,6 +2799,7 @@ jobs:
       actions: read          # download this run's own review report
     steps:
       - name: Refuse to run on a fork PR
+        id: fork-guard
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -2973,14 +2975,21 @@ jobs:
 
       # #3861: the review IS the gate. A substantive FAIL posts a
       # REQUEST_CHANGES review with an inline comment per anchorable blocking
-      # finding; a PASS posts a COMMENT review (never APPROVE — the fleet does
-      # not grant itself an approval) and dismisses THIS reviewer's own earlier
+      # finding; a PASS posts a COMMENT review (CI never posts an APPROVE — the
+      # code-owner approval is the local approver's, from the operator's machine) and dismisses THIS reviewer's own earlier
       # changes-requested reviews — never anyone else's, and never by the push
       # alone. Posted as `github-actions[bot]` via the job's own token: the
       # comment PAT belongs to `llamenos-auto`, which authors fleet PRs and
       # cannot review its own. The payload was composed by base code
       # (buildReviewPayload, review-findings.ts) against the diff it judged.
       - name: Post the fleet review — REQUEST_CHANGES or COMMENT (#3861)
+        # #3868 F3: runs even when the findings step above failed, so a
+        # REJECTED verdict still reaches the PR — the check is green by design
+        # and nothing else would signal the drop. `always()` alone would also
+        # run past a failed fork guard, so the guard's own outcome is checked;
+        # the script's outcome-token `case` already posts nothing for any
+        # outcome that is not a substantive PASS/REJECTED.
+        if: ${{ always() && steps.fork-guard.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -3023,8 +3032,8 @@ jobs:
           fi
 
           # The event comes from a file, not from this step's own logic: only
-          # the two the fleet ever posts are accepted (never APPROVE — the
-          # fleet does not grant itself an approval).
+          # the two this CI job ever posts are accepted — CI never posts an
+          # APPROVE; the code-owner approval is the local approver's act.
           case "$event" in
             COMMENT|REQUEST_CHANGES) ;;
             *)
@@ -3085,6 +3094,9 @@ jobs:
       # re-run cap: the re-run finds the marker and stops, so one automatic
       # re-run is the most any head+class gets.
       - name: Infrastructure outcome — comment once (#3861)
+        # #3868 F3: the same reasoning as the review post above — a failed
+        # findings step must not swallow the infrastructure notice either.
+        if: ${{ always() && steps.fork-guard.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

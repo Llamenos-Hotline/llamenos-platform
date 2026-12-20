@@ -1215,7 +1215,7 @@ describe('postReview', () => {
   // The verdict of record is `fleet/review`, a commit status posted by CI.
   // This one is advisory, so it must never be a GitHub REVIEW: an --approve
   // from the fleet is a review GitHub counts, and is one ruleset edit away
-  // from being an approval the fleet grants itself.
+  // from being an approval this advisory loop grants itself.
   it.each(['PASS', 'FAIL', 'UNREADABLE'] as const)('posts %s as a comment, never a review', async (verdict) => {
     mockExecFileResolves('')
     const { postReview } = await import('../../orchestrator/src/review.js')

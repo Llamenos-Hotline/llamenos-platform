@@ -1238,14 +1238,17 @@ export async function decideReviewSet(deps: ReviewSetDeps): Promise<ReviewSetDec
   // profile (pinned to Opus in its definition) — NEVER the crypto specialist,
   // which is reserved for crypto/keys/identity/protocol paths (#3866). A
   // tooling/CI PR — supply-chain files and no crypto path in the diff — never
-  // triggers the crypto reviewer, whether by label, path or prose: the scarce
-  // encryption-critical model does not spend itself on workflow YAML.
+  // triggers the crypto reviewer by PATH or PROSE: the scarce
+  // encryption-critical model does not spend itself on workflow YAML. An
+  // EXPLICIT `crypto-security-reviewer` label is a human's request and is
+  // always honoured (#3868 F2) — only the automatic content-derived routing
+  // is narrowed, never a person's ask.
   const toolingOnly = supplyChain.length > 0 && !isCryptoDiff([...deps.changedFiles])
   const wanted = [...new Set([
     ...fromLabels,
     ...fromContent,
     ...(supplyChain.length > 0 ? [SUPPLY_CHAIN_REVIEWER_AGENT] : []),
-  ])].filter((name) => !(toolingOnly && name === CRYPTO_SECURITY_REVIEWER_AGENT)).sort()
+  ])].filter((name) => !(toolingOnly && name === CRYPTO_SECURITY_REVIEWER_AGENT && !fromLabels.includes(name))).sort()
 
   const reasons: string[] = []
   for (const name of wanted) {

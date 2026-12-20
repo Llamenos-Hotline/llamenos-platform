@@ -492,3 +492,95 @@ export function statusesViolations(sources: { file: string; text: string }[]): s
   }
   return out
 }
+
+// ---------------------------------------------------------------------------
+// Where an APPROVE review may be posted (#3868).
+// ---------------------------------------------------------------------------
+
+/**
+ * The fleet tooling posts exactly ONE approving review of its own: the local
+ * approver (`review-and-merge`, `scripts/fleet-approve.ts`) approves as the
+ * code owner, from the operator's machine, behind the shared predicate in
+ * `review-gate.ts`. That act is written in ONE function, `postApproveReview`.
+ * The one other approval the repo can post is Dependabot auto-approve's
+ * `llamenos-auto` approval, in `.github/workflows/dependabot-auto-approve.yml`
+ * (one `event=APPROVE`, behind the same predicate). Any other APPROVE site —
+ * the `--approve` flag, `event: 'APPROVE'`, `event=APPROVE`, a quoted
+ * `'APPROVE'` literal, `gh pr review ... -a` — is a violation.
+ *
+ * Drift detection over source text, like every rail in this file: it catches
+ * an accidental or careless new approval site in review. It is not a boundary.
+ */
+export const APPROVE_GATE_FILE = join(SRC, 'review-gate.ts')
+export const APPROVE_FUNCTION = 'postApproveReview'
+export const DEPENDABOT_APPROVE_WORKFLOW = join('.github', 'workflows', 'dependabot-auto-approve.yml')
+
+const APPROVE_FORMS: RegExp[] = [
+  /--approve\b/g,
+  /\bevent\s*[:=]\s*['"`]?APPROVE\b/g,
+  /['"`]APPROVE['"`]/g,
+  /\bpr\s+review\b[^\n]*\s-a(?:\s|$)/g,
+]
+/** A line that is only a comment cannot post anything. */
+const COMMENT_LINE = /^\s*(?:#|\/\/|\*|\/\*)/
+
+/** `[start, end)` of the top-level function `name` in a TS source, or
+ *  undefined when it is not there (the rail then fails rather than passes). */
+export function functionSpan(text: string, name: string): [number, number] | undefined {
+  const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true)
+  for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name?.text === name) return [st.getStart(sf), st.getEnd()]
+  }
+  return undefined
+}
+
+export interface ApprovalSource { file: string; text: string }
+
+/** Every approving-review site outside the two named ones. One message per
+ *  violation; empty means admitted. */
+export function approveEventViolations(sources: readonly ApprovalSource[]): string[] {
+  const out: string[] = []
+  for (const { file, text } of sources) {
+    const isGate = sameFile(file, APPROVE_GATE_FILE)
+    const isDependabot = file.split(sep).join('/').endsWith(DEPENDABOT_APPROVE_WORKFLOW.split(sep).join('/'))
+    const span = isGate ? functionSpan(text, APPROVE_FUNCTION) : undefined
+    if (isGate && span === undefined) out.push(`${rel(file)}: the reviewed function ${APPROVE_FUNCTION} is missing — the rail has nothing to pin`)
+    let dependabotEvents = 0
+    for (const form of APPROVE_FORMS) {
+      for (const m of text.matchAll(form)) {
+        const at = m.index ?? 0
+        const lineStart = text.lastIndexOf('\n', at) + 1
+        const line = text.slice(lineStart, text.indexOf('\n', at) === -1 ? undefined : text.indexOf('\n', at))
+        if (COMMENT_LINE.test(line)) continue
+        if (span !== undefined && at >= span[0] && at < span[1]) continue
+        if (isDependabot && form === APPROVE_FORMS[1]) { dependabotEvents += 1; continue }
+        out.push(`${rel(file)}: posts an APPROVE review (${m[0].trim()}) outside ${APPROVE_FUNCTION}`)
+      }
+    }
+    if (isDependabot && dependabotEvents !== 1) out.push(`${rel(file)}: expected exactly one event=APPROVE, found ${dependabotEvents}`)
+    // The two `approve` seam methods are called only by the identity-checked door.
+    if (!isGate && /\.approve\s*\(/.test(text.split('\n').filter((l) => !COMMENT_LINE.test(l)).join('\n'))) {
+      out.push(`${rel(file)}: calls .approve( — only submitGateReviewAs in review-gate.ts may`)
+    }
+  }
+  return out
+}
+
+const APPROVAL_SCAN_DIRS = ['orchestrator', 'scripts', '.github']
+const APPROVAL_SCAN_EXT = /\.(?:ts|tsx|js|mjs|cjs|sh|bash|yml|yaml|py|json)$/
+
+/** Every code/config file under orchestrator/, scripts/ and .github/. */
+export function approvalSources(): ApprovalSource[] {
+  const out: ApprovalSource[] = []
+  const walk = (dir: string): void => {
+    if (!existsSync(dir)) return
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name === '.git') continue
+      const full = join(dir, e.name)
+      if (e.isDirectory()) walk(full)
+      else if (APPROVAL_SCAN_EXT.test(e.name)) out.push({ file: full, text: readFileSync(full, 'utf8') })
+    }
+  }
+  for (const d of APPROVAL_SCAN_DIRS) walk(join(process.cwd(), d))
+  return out
+}

@@ -3853,8 +3853,10 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
  * verdict of record, and this loop's only remaining job is revising the work
  * before the PR is final. An approving review from the fleet would now be a
  * review GitHub COUNTS — today harmlessly (`required_approving_review_count`
- * is 0), but it is one ruleset edit away from being an approval the fleet
- * grants itself. A comment records the same text in the same thread and can
+ * is 0), but it is one ruleset edit away from being an approval this advisory
+ * loop grants itself. (The one approval the fleet tooling does post is the
+ * local approver's, as the code owner, behind the shared predicate —
+ * review-gate.ts.) A comment records the same text in the same thread and can
  * never be that. The flags are deliberately not written anywhere under
  * `orchestrator/` — see the rail in tests/orchestrator/guards.test.ts.
  */

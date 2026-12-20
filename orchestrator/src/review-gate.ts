@@ -247,30 +247,39 @@ export function decideReviewGateAction(input: {
 // Submitting as the code owner — identity-checked, local only.
 // ---------------------------------------------------------------------------
 
-/** The seams the gate's review submission runs through. Mirrors
- *  `CommentReviewIo`, but the event is APPROVE or REQUEST_CHANGES — the two
- *  acts the gate takes as the code owner. NEVER wired into a GitHub Actions
- *  workflow: a same-repo PR head runs the PR's own workflow file, so a
- *  code-owner token there would be exposed to the PR. */
+/** What the gate does as the code owner. Words, not GitHub event names: the
+ *  APPROVE event is written in exactly ONE function (`postApproveReview`
+ *  below), which the rail in tests/orchestrator/guards.test.ts pins. */
+export type GateReviewKind = 'approve' | 'request-changes'
+
+/** The seams the gate's review submission runs through. NEVER wired into a
+ *  GitHub Actions workflow: a same-repo PR head runs the PR's own workflow
+ *  file, so a code-owner token there would be exposed to the PR. */
 export interface GateReviewIo {
   tokenFor(login: string): Promise<string | undefined>
   resolve: ReturnType<typeof defaultCommentReviewIo>['resolve']
-  postReview(token: string, pr: number, headSha: string, event: 'APPROVE' | 'REQUEST_CHANGES', body: string): Promise<void>
+  /** Post an APPROVE review. Only `submitGateReviewAs` calls this, after the
+   *  identity check. */
+  approve(token: string, pr: number, headSha: string, body: string): Promise<void>
+  /** Post a REQUEST_CHANGES review. Only `submitGateReviewAs` calls this. */
+  requestChanges(token: string, pr: number, headSha: string, body: string): Promise<void>
 }
 
 /**
- * Submit an APPROVE or REQUEST_CHANGES review on `pr`'s head as `login`. The
- * credential is identity-checked first: a token that resolves to anyone but
- * `login` is refused. The event is one of the two literals — no code path
- * through it can post a bare COMMENT or anything else.
+ * Submit an approving or changes-requesting review on `pr`'s head as `login`
+ * (the code owner), from the operator's own machine. The credential is
+ * identity-checked first: a token that resolves to anyone but `login` is
+ * refused. The caller has already established the shared predicate
+ * (`decideReviewGateAction`); this function is the single door every
+ * code-owner review goes through, and it can post nothing but those two.
  */
 export async function submitGateReviewAs(
-  io: GateReviewIo, pr: number, login: string, headSha: string, event: 'APPROVE' | 'REQUEST_CHANGES', body: string,
+  io: GateReviewIo, pr: number, login: string, headSha: string, kind: GateReviewKind, body: string,
 ): Promise<void> {
   const token = await io.tokenFor(login)
   if (token === undefined || token === '') {
     throw new Error(
-      `no stored credential for ${login} on this machine, so the gate cannot ${event === 'APPROVE' ? 'approve' : 'request changes'} ` +
+      `no stored credential for ${login} on this machine, so the gate cannot ${kind === 'approve' ? 'approve' : 'request changes'} ` +
       `as the code owner — run \`gh auth login --user ${login}\` in the operator's own shell`,
     )
   }
@@ -279,7 +288,35 @@ export async function submitGateReviewAs(
   if (who.login.toLowerCase() !== login.toLowerCase()) {
     throw new Error(`the stored credential for ${login} resolves to ${who.login} — refusing to write as the wrong identity`)
   }
-  await io.postReview(token, pr, headSha, event, body)
+  if (kind === 'approve') await io.approve(token, pr, headSha, body)
+  else await io.requestChanges(token, pr, headSha, body)
+}
+
+/** Post a review through the REST API as `token`'s owner. The token travels in
+ *  the child's environment only, never argv. */
+async function postGateReviewEvent(token: string, pr: number, headSha: string, event: string, body: string): Promise<void> {
+  const env: NodeJS.ProcessEnv = { ...process.env, GH_PER_REPO_ACTIVE: '1', GH_TOKEN: token }
+  try {
+    await execFileAsync(
+      'gh',
+      ['api', '-X', 'POST', `repos/${REPO}/pulls/${pr}/reviews`, '-f', `event=${event}`, '-f', `commit_id=${headSha}`, '-f', `body=${body}`, '--silent'],
+      { env, timeout: 30_000 },
+    )
+  } catch (e) {
+    throw new Error(describeGhFailure(e).split(token).join('[redacted]'))
+  }
+}
+
+/**
+ * THE one function in orchestrator/, scripts/ and .github/ that writes an
+ * APPROVE review event (#3868). Reachable only through
+ * `submitGateReviewAs` (identity-checked) via `defaultGateReviewIo().approve`.
+ * The one other approval the repo can post is Dependabot auto-approve's
+ * `llamenos-auto` approval in `.github/workflows/dependabot-auto-approve.yml`;
+ * both are named in the rail, and a third APPROVE site fails it.
+ */
+async function postApproveReview(token: string, pr: number, headSha: string, body: string): Promise<void> {
+  await postGateReviewEvent(token, pr, headSha, 'APPROVE', body)
 }
 
 /** The live io: the code-owner credential from the operator's keyring, the
@@ -289,19 +326,8 @@ export function defaultGateReviewIo(): GateReviewIo {
   return {
     tokenFor: base.tokenFor,
     resolve: base.resolve,
-    async postReview(token, pr, headSha, event, body) {
-      // The token travels in the child's environment only, never argv.
-      const env: NodeJS.ProcessEnv = { ...process.env, GH_PER_REPO_ACTIVE: '1', GH_TOKEN: token }
-      try {
-        await execFileAsync(
-          'gh',
-          ['api', '-X', 'POST', `repos/${REPO}/pulls/${pr}/reviews`, '-f', `event=${event}`, '-f', `commit_id=${headSha}`, '-f', `body=${body}`, '--silent'],
-          { env, timeout: 30_000 },
-        )
-      } catch (e) {
-        throw new Error(describeGhFailure(e).split(token).join('[redacted]'))
-      }
-    },
+    approve: postApproveReview,
+    requestChanges: (token, pr, headSha, body) => postGateReviewEvent(token, pr, headSha, 'REQUEST_CHANGES', body),
   }
 }
 

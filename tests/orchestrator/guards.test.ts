@@ -19,7 +19,10 @@ import { dirname, join, posix } from 'node:path'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import ts from 'typescript'
 import { parse as parseYaml } from 'yaml'
-import { checkRunsViolations, orchestratorSources, statusesViolations, MISSING_CHECKS_FILE, REVIEW_AND_MERGE_FILE } from './forgery-rails.js'
+import {
+  approvalSources, approveEventViolations, checkRunsViolations, orchestratorSources, statusesViolations, APPROVE_FUNCTION, APPROVE_GATE_FILE,
+  MISSING_CHECKS_FILE, REVIEW_AND_MERGE_FILE,
+} from './forgery-rails.js'
 import { commitSha as commitShaOf } from '../../orchestrator/src/gh.js'
 import {
   runReviewCi, decideReviewGate, CI_DIFF_FLAGS, REVIEW_GATE_STANDING, reviewGateFailsClosed,
@@ -329,9 +332,14 @@ describe('rail: the fleet cannot merge its own changes', () => {
  *     `--bypass`, anywhere under `orchestrator/`. The operator's standing
  *     rule is per-command: nothing bypasses checks unless they say so, for
  *     that command.
- *   - the fleet never posts a GitHub REVIEW. `postReview` records the
- *     non-author verdict as a COMMENT; an approving review is one ruleset
- *     edit away from being an approval the fleet grants itself.
+ *   - an APPROVE review is posted from ONE reviewed place. The local approver
+ *     (`review-and-merge --merge`, `scripts/fleet-approve.ts`) approves as the
+ *     code owner from the operator's machine, behind the shared predicate in
+ *     `review-gate.ts`, and that act is written in exactly one function
+ *     (`postApproveReview`). CI never approves, and `postReview` records the
+ *     advisory verdict as a COMMENT. The one other approval the repo can post
+ *     is Dependabot auto-approve's `llamenos-auto` approval, behind the same
+ *     predicate. A third approval site fails the rail below.
  *
  * `--match-head-commit` is not mentioned here at all any more: `mergePr` and
  * its pin are gone, because the fleet no longer merges anything. What
@@ -340,7 +348,7 @@ describe('rail: the fleet cannot merge its own changes', () => {
  * `fleet/verify` or `fleet/review` of its own. See the merge-call block
  * below for what does remain.
  */
-describe('rail: the fleet never bypasses a PR\'s checks, and never reviews', () => {
+describe('rail: the fleet never bypasses a PR\'s checks, and approves from one reviewed place', () => {
   it('finds orchestrator sources to scan at all — the grep must not pass vacuously', () => {
     expect(orchestratorSources().length).toBeGreaterThan(10)
   })
@@ -358,19 +366,69 @@ describe('rail: the fleet never bypasses a PR\'s checks, and never reviews', () 
    * None of these strings has any legitimate reason to appear anywhere under
    * `orchestrator/src` — not in argv, not in a variable, not in prose — so
    * the file text is the right granularity and there is no false positive to
-   * trade away for it. `--approve`/`--request-changes` are here for the same
-   * reason: the fleet records the non-author verdict as a COMMENT, and an
-   * approving review is one ruleset edit from being an approval it grants
-   * itself.
+   * trade away for it. `--request-changes` is here because the gate posts its
+   * REQUEST_CHANGES through the REST API (`postGateReviewEvent`), never the
+   * CLI flag; approving reviews have their own rail, below.
    */
-  const FORBIDDEN_ANYWHERE = ['--admin', '--bypass', '--approve', '--request-changes']
+  const FORBIDDEN_ANYWHERE = ['--admin', '--bypass', '--request-changes']
 
-  it('contains no bypass or review flag anywhere, however the argv is built', () => {
+  it('contains no bypass or request-changes flag anywhere, however the argv is built', () => {
     for (const { file, text } of orchestratorSources()) {
       for (const flag of FORBIDDEN_ANYWHERE) {
         expect(text, `${file} contains ${flag}`).not.toContain(flag)
       }
     }
+  })
+
+  describe('an APPROVE review is written in one reviewed function (#3868)', () => {
+    it('finds the sources to scan, and the one reviewed function — the scan must not pass vacuously', () => {
+      const sources = approvalSources()
+      expect(sources.length).toBeGreaterThan(100)
+      expect(sources.some((s) => s.file.endsWith('dependabot-auto-approve.yml'))).toBe(true)
+      expect(sources.some((s) => s.file === APPROVE_GATE_FILE)).toBe(true)
+    })
+
+    it('has no APPROVE site in orchestrator/, scripts/ or .github/ outside postApproveReview and Dependabot auto-approve', () => {
+      expect(approveEventViolations(approvalSources())).toEqual([])
+    })
+
+    const real = (): { file: string; text: string }[] => approvalSources()
+    const withExtra = (file: string, text: string) => [...real(), { file: join(process.cwd(), file), text }]
+
+    it.each([
+      ['the CLI flag', 'scripts/x.sh', 'gh pr review "$PR" --approve\n'],
+      ['the short CLI flag', 'scripts/x.sh', 'gh pr review "$PR" -a --body ok\n'],
+      ['an API form in shell', 'scripts/x.sh', 'gh api -X POST "repos/$R/pulls/$PR/reviews" -f event=APPROVE\n'],
+      ['an API form in a workflow', '.github/workflows/x.yml', '        run: gh api repos/$R/pulls/$PR/reviews -f event=APPROVE\n'],
+      ['a workflow input form', '.github/workflows/x.yml', '        with:\n          event: APPROVE\n'],
+      ['an object literal in TypeScript', 'orchestrator/src/x.ts', "export const r = { event: 'APPROVE', body: '' }\n"],
+      ['a hoisted quoted literal', 'orchestrator/src/x.ts', "const e = 'APPROVE'\n"],
+      ['a call through the approve seam', 'orchestrator/src/x.ts', 'await io.approve(token, pr, sha, body)\n'],
+    ])('FAILS when %s is added elsewhere', (_what, file, text) => {
+      expect(approveEventViolations(withExtra(file, text)).length).toBeGreaterThan(0)
+    })
+
+    it('FAILS when a second APPROVE is added inside review-gate.ts but outside postApproveReview', () => {
+      const all = real()
+      const gate = all.find((s) => s.file === APPROVE_GATE_FILE)!
+      const sources = all.map((s) => s === gate ? { ...s, text: `${s.text}\nexport const sneaky = { event: 'APPROVE' }\n` } : s)
+      expect(approveEventViolations(sources).some((v) => v.includes('review-gate.ts'))).toBe(true)
+    })
+
+    it('FAILS when a second APPROVE is added to the Dependabot workflow', () => {
+      const sources = real().map((s) => s.file.endsWith('dependabot-auto-approve.yml') ? { ...s, text: `${s.text}\n          gh pr review 1 --approve\n` } : s)
+      expect(approveEventViolations(sources).length).toBeGreaterThan(0)
+    })
+
+    it('FAILS when the reviewed function disappears, rather than passing on nothing to pin', () => {
+      const sources = real().map((s) => s.file === APPROVE_GATE_FILE ? { ...s, text: s.text.split(APPROVE_FUNCTION).join('renamed') } : s)
+      expect(approveEventViolations(sources).some((v) => v.includes(APPROVE_FUNCTION))).toBe(true)
+    })
+
+    it('does not mistake APPROVED / APPROVE_THEN_MERGE, or a comment, for a post', () => {
+      expect(approveEventViolations(withExtra('orchestrator/src/x.ts',
+        "// event: 'APPROVE' is not posted here\nconst s = 'APPROVED'\nconst a = 'APPROVE_THEN_MERGE'\n"))).toEqual([])
+    })
   })
 
   /**

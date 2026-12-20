@@ -41,7 +41,8 @@ agent triggers a real merge, rather than trusting them to be remembered:
    owner (`rhonda-rodododo`, identity-checked, from the operator's own keyring) — and ONLY
    when the shared predicate (`orchestrator/src/review-gate.ts`) holds: a PASS on this exact
    head covering its review set, and no outstanding blocking review. It never approves on a
-   check's colour, and never over a human's objection.
+   check's colour, never over a human's objection, and never from CI. The APPROVE is written
+   in one reviewed function (`postApproveReview`); the CLI `--approve` flag is never used.
 
 And two that are specific to this command rather than to merging in general:
 

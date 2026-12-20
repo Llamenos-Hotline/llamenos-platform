@@ -330,8 +330,8 @@ function renderFinding(f: ReviewFinding, id: number, reviewer: string | undefine
  *    every blocking finding whose `path:line` the diff can anchor (each
  *    prefixed with its ID); a finding that cannot be anchored stays in the
  *    body, saying where it belongs;
- *  - no blocking finding → `COMMENT` (never APPROVE — the fleet does not
- *    grant itself an approval), findings listed in the body, NO inline
+ *  - no blocking finding → `COMMENT` (this CI composer never APPROVEs;
+ *    the code-owner approval is the local approver's act, review-gate.ts), findings listed in the body, NO inline
  *    comments.
  *
  * Only substantive verdicts compose a payload; UNREADABLE inputs are the

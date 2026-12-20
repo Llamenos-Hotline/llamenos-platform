@@ -1233,10 +1233,10 @@ export function defaultReviewAndMergeDeps(repoRoot: string, log: (msg: string) =
     requiredChecks: readRequiredChecks,
     readPrReviews: (pr) => readPrReviews(pr, (d) => log(`review-and-merge: ${d}`)),
     approveAsGate: async (pr, headSha, body) => {
-      await submitGateReviewAs(defaultGateReviewIo(), Number(pr), GATE_APPROVER_LOGIN, headSha, 'APPROVE', body)
+      await submitGateReviewAs(defaultGateReviewIo(), Number(pr), GATE_APPROVER_LOGIN, headSha, 'approve', body)
     },
     requestChangesAsGate: async (pr, headSha, body) => {
-      await submitGateReviewAs(defaultGateReviewIo(), Number(pr), GATE_APPROVER_LOGIN, headSha, 'REQUEST_CHANGES', body)
+      await submitGateReviewAs(defaultGateReviewIo(), Number(pr), GATE_APPROVER_LOGIN, headSha, 'request-changes', body)
     },
     reviewCoverage: async (pr, facts) => {
       // The queue feed's own reads, so the two paths cannot disagree about

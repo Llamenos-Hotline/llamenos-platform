@@ -308,12 +308,14 @@ describe('decideReviewSet', () => {
     expect(r.ok && r.reasons.join()).toContain('required by the supply-chain diff')
   })
 
-  it('never routes a tooling/CI PR to the crypto reviewer — by label, path or prose (#3860)', async () => {
-    // The label asks for crypto explicitly…
+  it('does not route a tooling/CI PR to the crypto reviewer by prose (#3860), but honours an explicit label (#3868 F2)', async () => {
+    // An explicit human label asks for crypto: it is honoured next to the
+    // supply-chain reviewer, never silently dropped.
     const byLabel = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: [CRYPTO] })
     expect(byLabel.ok).toBe(true)
-    expect(byLabel.ok && byLabel.profiles).toEqual(['supply-chain-reviewer'])
-    // …and crypto prose in the description does not pull it in either.
+    expect(byLabel.ok && byLabel.profiles).toEqual([CRYPTO, 'supply-chain-reviewer'])
+    expect(byLabel.ok && byLabel.askedFor).toEqual([CRYPTO])
+    // Crypto prose in the description does not pull it in.
     const byProse = await set({
       changedFiles: ['.github/workflows/ci.yml'],
       description: 'fix: rotate the HPKE key wrap in the release workflow',
