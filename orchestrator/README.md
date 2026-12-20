@@ -931,7 +931,7 @@ No `fleet/verify` refusal depends on a PR's lane, and so none depends on its
 branch name, which is the one string the author picks. A diff that writes a
 path in `GRANT_EXCLUDED_PATHS` (less `GRANT_EXCLUSION_EXCEPTIONS`;
 `supplyChainFiles`, `config.ts`) is held by `fleet/review` instead:
-`decideReviewSet` adds `crypto-security-reviewer` to the review set, so the
+`decideReviewSet` adds `supply-chain-reviewer` to the review set, so the
 check cannot pass without that reviewer's PASS on the current head. The set is
 part of the verdict cache key, so a cached general-only PASS never satisfies
 such a diff. `fleet/verify` runs when the PR opens and reads no verdict, so it

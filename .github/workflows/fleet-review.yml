@@ -26,14 +26,28 @@
 # jobs and N required-looking contexts for one decision, and #1086 sat
 # unmergeable behind one of them with no way forward.
 #
+# THE GATE MODEL (#3868, round 2 — read this first; several invariants below
+# predate it and are kept for the bugs they record, not as the current gate):
+# `fleet/review` is NO LONGER a required status check. Ruleset 15885614 requires
+# `ci-status`, `gitleaks`, `CodeQL`, `fleet/verify`, plus a CODE-OWNER approval
+# on the last push (`require_code_owner_review` + `require_last_push_approval`,
+# owner `rhonda-rodododo`). That approval is the gate, made MECHANICAL by the
+# ONE shared predicate in `orchestrator/src/review-gate.ts` — a PASS on this
+# exact head covering the computed review set, and no outstanding blocking
+# findings — consulted by review-and-merge, scripts/fleet-approve.ts, the
+# merge-queue feed, and Dependabot auto-approve. This job always concludes
+# SUCCESS (#3861): its review is INFORMATIONAL and the source of the findings.
+# On a FAIL the approver (running locally with the code-owner identity, never in
+# a workflow) posts REQUEST_CHANGES AS the code owner so GitHub really blocks;
+# only that identity's later predicate-gated APPROVE clears it. The bot's own
+# REQUEST_CHANGES blocks nothing (it is not a collaborator with write access).
+#
 # WHERE IT REPORTS (#1187): on a PULL REQUEST it reviews, and on a
 # MERGE_GROUP it REPORTS the verdict the PR already earned — see "The merge
-# queue's own arm" step below. `fleet/review` is a required context, and a
-# required context that cannot report on the queue's synthetic
-# `gh-readonly-queue/<base>/pr-<n>-<sha>` commit does not fail the entry, it
-# leaves it at `AWAITING_CHECKS` forever. That is #1187: #1185 sat at
-# position 1 with `CI`, `Fleet Verify` and `Secret Scanning` all green and
-# this context simply absent, and the queue had to be turned off again.
+# queue's own arm" step below. The arm is kept so the check still EXISTS on the
+# queue's synthetic `gh-readonly-queue/<base>/pr-<n>-<sha>` commit (a context
+# absent there once left #1185 at `AWAITING_CHECKS` forever); it no longer
+# refuses on the bot's changes-requested review, which blocks nothing (#3868).
 #
 # ---------------------------------------------------------------------------
 # SIX THINGS THAT MUST NOT CHANGE. Each is a bug this file already shipped.
@@ -160,14 +174,14 @@
 # 4. FAIL CLOSED. Unreadable labels, an unresolvable reviewer profile, a
 #    missing agent registry, an engine that cannot run — every one of them is
 #    a red check naming the rule it broke. None may become "no review needed".
-# 5. THE CHECK NAME IS `fleet/review`, EXACTLY, ON EVERY EVENT. It is a
-#    required context in ruleset 15885614 (with `ci-status`, `gitleaks`,
-#    `CodeQL`, `fleet/verify`). Renaming it needs a ruleset change and leaves
-#    every open PR unmergeable in between. The job NAME is the check; do not
-#    rename the `name:` value — and because ONE job serves both
-#    `pull_request` and `merge_group`, there is exactly one `name:` to keep
-#    right, which is the whole reason the merge-queue arm below is a STEP in
-#    this job and not a second job of its own.
+# 5. THE CHECK NAME IS `fleet/review`, EXACTLY, ON EVERY EVENT. Since #3868 it
+#    is NOT a required status check (ruleset 15885614 requires `ci-status`,
+#    `gitleaks`, `CodeQL`, `fleet/verify` + a code-owner approval); the name is
+#    kept stable so the PR rollup and the verdict history stay readable. The
+#    job NAME is the check; do not rename the `name:` value — and because ONE
+#    job serves both `pull_request` and `merge_group`, there is exactly one
+#    `name:` to keep right, which is the whole reason the merge-queue arm below
+#    is a STEP in this job and not a second job of its own.
 # 6. THE MERGE-QUEUE ARM MUST NEVER BECOME A SKIP (#1187, and invariant 1
 #    again). `merge_group` is a trigger here, so this job is instantiated on
 #    the queue ref and MUST publish a real conclusion there. Making it skip
@@ -276,11 +290,13 @@
 # Every run's outcome — each of those, and every way the review itself can
 # end — is then NAMED on the check by the job's last step, "Name this run's
 # outcome" (#1230): `PASS:…`, `REJECTED:…` (a reviewer rejected the diff) or
-# `NO-VERDICT:…` (red because the gate fails closed; nothing judged the diff).
-# Every non-PASS outcome is `failure`, and the naming step has exactly one
-# power over the conclusion: an outcome it cannot name is red, never a pass
-# (#1588 — the `*) PASS:unclassified` default it replaced is what made four
-# Dependabot PRs green with no model call ever made).
+# `NO-VERDICT:…` (nothing judged the diff). Since #3861 the check itself always
+# concludes SUCCESS — the OUTCOME TOKEN, not the colour, carries the verdict,
+# and the gate is the code-owner approval predicate (#3868), not this check.
+# The naming step still has exactly one power over the token: an outcome it
+# cannot name is `NO-VERDICT:unclassified`, never a `PASS:` name (#1588 — the
+# `*) PASS:unclassified` default it replaced is what made four Dependabot PRs
+# green with no model call ever made).
 #
 # Workflow-file honesty: on a `pull_request` event the workflow definition is
 # read from the PR's OWN head, so a PR can edit this file and have the edited

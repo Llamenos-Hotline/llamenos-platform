@@ -534,8 +534,6 @@ interface Decision {
    * Every terminal path that did not itself arm must disarm.
    */
   armed: boolean
-  /** Set when a BLOCKED report turns out to be a routing slip (#1764 ask 3). */
-  rerouteTo?: string
   /** Sent after the terminal row is recorded; see `Notice`. */
   notices: Notice[]
 }
