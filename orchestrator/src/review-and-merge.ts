@@ -34,9 +34,10 @@ import { reviewBinding, reviewSetTag } from './review-cache.js'
 import { provenanceText, type ReviewerProvenance, type VerdictProvenance } from './review-provenance.js'
 import { describeCarrierRefresh, liveCarrierRefreshDeps, refreshFailedCarriers } from './review-carrier-refresh.js'
 import {
-  decideReviewGateAction, gateAlreadyRequestedChanges, gateApproveBody, gateChangesBody, submitGateReviewAs, defaultGateReviewIo,
-  readPrReviews, GATE_APPROVER_LOGIN, type PrReviewSummary,
+  decideReviewGateAction, planGateRequestChanges, gateApproveBody, gateChangesBody, submitGateReviewAs, defaultGateReviewIo,
+  readPrReviews, GATE_APPROVER_LOGIN, type CoverageResult, type PrReviewSummary,
 } from './review-gate.js'
+import { defaultQueueFeedDeps, reviewCoverageFor } from './queue-feed.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -835,6 +836,11 @@ export interface ReviewAndMergeDeps {
    *  #3868 gate predicate: an outstanding human objection blocks the approval.
    *  `undefined` on any failure — never "none outstanding". */
   readPrReviews(pr: string): Promise<readonly PrReviewSummary[] | undefined>
+  /** #3868 — whether a PASS covers this exact head and review set, answered by
+   *  `reviewCoverageFor` (queue-feed.ts): the artifact cache, the App-recorded
+   *  PASS, the no-review-needed greens, and a recorded FAIL for the same tree
+   *  forbidding all of them. Never `covered: true` on a read failure. */
+  reviewCoverage(pr: string, facts: PrSnapshotFacts): Promise<CoverageResult>
   /** #3868 — approve as the code owner (identity-checked) when the shared
    *  predicate holds, for a PR whose author is the fleet or a bot. Throws on
    *  failure — a PR that cannot be approved is never merged. */
@@ -1089,9 +1095,9 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
       // stays false regardless (a FAIL records no PASS). Only that identity's
       // later predicate-gated APPROVE clears this objection.
       try {
-        const standing = await deps.readPrReviews(pr)
-        if (standing !== undefined && gateAlreadyRequestedChanges(standing, facts.headSha)) {
-          deps.log(`review-and-merge: the gate already requested changes on PR ${pr} head ${facts.headSha} — not posting a second`)
+        const plan = planGateRequestChanges(await deps.readPrReviews(pr), facts.headSha)
+        if (plan.kind === 'skip') {
+          deps.log(`review-and-merge: not requesting changes on PR ${pr} head ${facts.headSha} as code owner — ${plan.reason}`)
         } else {
           await deps.requestChangesAsGate(pr, facts.headSha, gateChangesBody(composed.summary, facts.headSha))
           deps.log(`review-and-merge: requested changes on PR ${pr} head ${facts.headSha} as code owner (${GATE_APPROVER_LOGIN})`)
@@ -1141,12 +1147,14 @@ async function processPr(pr: string, deps: ReviewAndMergeDeps, opts: ReviewAndMe
   // approval clears any earlier REQUEST_CHANGES the same identity posted (no
   // stuck state, F6). The bot's informational CR blocks nothing and is not
   // consulted here.
+  // Coverage is read back through `reviewCoverageFor` — the SAME function the
+  // queue feed asks — not assumed from this run's own PASS: a CI FAIL recorded
+  // for this tree and claim forbids every green, and approving what the queue
+  // feed would refuse is exactly the disagreement the shared predicate exists
+  // to remove.
+  const coverage = await deps.reviewCoverage(pr, facts)
   const reviews = await deps.readPrReviews(pr)
-  const action = decideReviewGateAction({
-    coverage: { covered: true, via: `review-and-merge whole-set ${reused ? 'reused ' : ''}PASS on this head` },
-    reviews,
-    headSha: facts.headSha,
-  })
+  const action = decideReviewGateAction({ coverage, reviews, headSha: facts.headSha })
   if (action.kind !== 'approve') {
     return { kind: 'not-mergeable', pr, reason: `review gate refused the approval: ${action.reason}` }
   }
@@ -1229,6 +1237,18 @@ export function defaultReviewAndMergeDeps(repoRoot: string, log: (msg: string) =
     },
     requestChangesAsGate: async (pr, headSha, body) => {
       await submitGateReviewAs(defaultGateReviewIo(), Number(pr), GATE_APPROVER_LOGIN, headSha, 'REQUEST_CHANGES', body)
+    },
+    reviewCoverage: async (pr, facts) => {
+      // The queue feed's own reads, so the two paths cannot disagree about
+      // what "covered" means. Nothing here can enable auto-merge.
+      const feed = defaultQueueFeedDeps(repoRoot, async () => {
+        throw new Error('review-and-merge never arms auto-merge through the queue feed deps')
+      }, log)
+      const view = await feed.readPr(Number(pr))
+      if (view === undefined) return { covered: false, reason: `could not read PR ${pr} to compute its review coverage` }
+      const headTree = await feed.readHeadTree(facts.headSha)
+      // The head this command judged, not whatever the PR reads now.
+      return reviewCoverageFor({ ...view, headRefOid: facts.headSha }, facts.changedFiles, headTree, feed)
     },
     reviewSet: async (pr, changedFiles) => {
       const view = await ghJson<{ labels: { name: string }[]; title: string; body: string | null }>(

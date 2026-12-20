@@ -52,7 +52,7 @@ Rules:
 - Nothing follows the findings section. Out-of-scope findings (defects this diff did not introduce)
   go in their own section ABOVE the findings section, as before — they are never blocking.`
 
-export interface ReviewFinding {
+interface ReviewFinding {
   /** The finding's number in its reviewer's list (F1 → 1). */
   n: number
   label: string

@@ -91,54 +91,98 @@ export async function readPrReviews(
  *  never a login, which the operator's manual review shares. */
 export const GATE_REVIEW_PREFIX = 'fleet/review gate:'
 
+/** Whether a review is one the gate ITSELF posted: the approver's login with
+ *  the gate's body prefix. The operator and the gate share the approver login,
+ *  so the login alone cannot say who spoke — the prefix does. */
+export function isGateReview(r: PrReviewSummary): boolean {
+  return r.login === GATE_APPROVER_LOGIN && (r.body ?? '').startsWith(GATE_REVIEW_PREFIX)
+}
+
+/** The identity a review's state is tracked under. The gate's reviews and the
+ *  operator's MANUAL reviews share one login but are two reviewers: each keeps
+ *  its own latest state, so the gate's later review can never stand in for —
+ *  or clear — the operator's objection, in either order (#3868 F1). */
+function reviewerKey(r: PrReviewSummary): string {
+  return isGateReview(r) ? `${r.login}#gate` : r.login
+}
+
+const GATE_REVIEWER_KEY = `${GATE_APPROVER_LOGIN}#gate`
+
 /** Each reviewer's LATEST decisive review, by `submittedAt` (array order as
- *  the tiebreak — the REST list is chronological). A reviewer's state is
- *  their newest APPROVED / CHANGES_REQUESTED / DISMISSED review, so an APPROVE
- *  after a CHANGES_REQUESTED clears it. A COMMENTED or PENDING review is
- *  not a decision and clears nothing: GitHub does not lift a changes-requested
- *  with a comment (F6). */
-export function latestReviewPerLogin(reviews: readonly PrReviewSummary[]): Map<string, PrReviewSummary> {
+ *  the tiebreak — the REST list is chronological), keyed by `reviewerKey`: a
+ *  login, except that the gate's own reviews are a separate reviewer from the
+ *  approver's manual ones. A reviewer's state is their newest APPROVED /
+ *  CHANGES_REQUESTED / DISMISSED review, so an APPROVE after a
+ *  CHANGES_REQUESTED clears it. A COMMENTED or PENDING review is not a
+ *  decision and clears nothing: GitHub does not lift a changes-requested with
+ *  a comment (F6). */
+export function latestReviewPerReviewer(reviews: readonly PrReviewSummary[]): Map<string, PrReviewSummary> {
   const latest = new Map<string, PrReviewSummary>()
   for (const r of reviews) {
     if (r.state === 'COMMENTED' || r.state === 'PENDING') continue
-    const prev = latest.get(r.login)
-    if (prev === undefined || (r.submittedAt ?? '') >= (prev.submittedAt ?? '')) latest.set(r.login, r)
+    const key = reviewerKey(r)
+    const prev = latest.get(key)
+    if (prev === undefined || (r.submittedAt ?? '') >= (prev.submittedAt ?? '')) latest.set(key, r)
   }
   return latest
 }
 
 /**
  * The outstanding BLOCKING findings: a latest CHANGES_REQUESTED review from
- * anyone whose objection the fleet must respect. Two reviews are exempt:
+ * any reviewer whose objection the fleet must respect. Two reviewers are exempt:
  *  - the bot's (`FLEET_REVIEW_BOT_LOGIN`): informational, blocks nothing on
  *    GitHub; a PASS on the head supersedes it;
- *  - the gate's OWN REQUEST_CHANGES (a review by the approver whose body
- *    starts `GATE_REVIEW_PREFIX`): cleared BY the predicate-gated APPROVE —
- *    counting it would be the stuck state, the approval could never fire
- *    because the objection it exists to clear would refuse it. The approver's
- *    MANUAL objection (any other body) is the human code owner speaking and
- *    blocks like anyone's: the gate never approves over it (F2).
- * Everyone else — a human, another reviewer — blocks: the fleet never
- * approves over an outstanding human objection.
+ *  - the gate's OWN reviews (`isGateReview`): its REQUEST_CHANGES is cleared BY
+ *    the predicate-gated APPROVE — counting it would be the stuck state, the
+ *    approval could never fire because the objection it exists to clear would
+ *    refuse it.
+ * The approver's MANUAL objection is a different reviewer (`reviewerKey`): the
+ * human code owner speaking. It blocks whatever the gate posted before or
+ * after it, and only the operator's own manual APPROVE or a dismissal clears
+ * it — the gate's approval never does, because the gate never approves over it
+ * (F1). Everyone else — a human, another reviewer — blocks likewise.
  */
 export function outstandingBlockingReviews(reviews: readonly PrReviewSummary[]): PrReviewSummary[] {
   const blocking: PrReviewSummary[] = []
-  for (const r of latestReviewPerLogin(reviews).values()) {
+  for (const [key, r] of latestReviewPerReviewer(reviews)) {
     if (r.state !== 'CHANGES_REQUESTED') continue
-    if (r.login === FLEET_REVIEW_BOT_LOGIN) continue
-    if (r.login === GATE_APPROVER_LOGIN && (r.body ?? '').startsWith(GATE_REVIEW_PREFIX)) continue
+    if (r.login === FLEET_REVIEW_BOT_LOGIN || key === GATE_REVIEWER_KEY) continue
     blocking.push(r)
   }
   return blocking
 }
 
 /** Whether the gate's own REQUEST_CHANGES already stands on THIS head — the
- *  approver's latest decisive review is the gate's and names this head. Posting
+ *  gate's latest decisive review is a REQUEST_CHANGES naming this head. Posting
  *  it again would stack an identical review on every run. */
 export function gateAlreadyRequestedChanges(reviews: readonly PrReviewSummary[], headSha: string): boolean {
-  const own = latestReviewPerLogin(reviews).get(GATE_APPROVER_LOGIN)
-  return own !== undefined && own.state === 'CHANGES_REQUESTED' && own.commitId === headSha &&
-    (own.body ?? '').startsWith(GATE_REVIEW_PREFIX)
+  const own = latestReviewPerReviewer(reviews).get(GATE_REVIEWER_KEY)
+  return own !== undefined && own.state === 'CHANGES_REQUESTED' && own.commitId === headSha
+}
+
+/** What the FAIL path does with its REQUEST_CHANGES. The gate posts it only
+ *  when nothing blocks already and its own is not already standing on this
+ *  head: a manual objection is the human's, the gate must not layer its own
+ *  review over it, and an unreadable review list is "cannot tell", never
+ *  "nothing outstanding". */
+export type GateChangesPlan =
+  | { kind: 'post' }
+  | { kind: 'skip'; reason: string }
+
+export function planGateRequestChanges(
+  reviews: readonly PrReviewSummary[] | undefined, headSha: string,
+): GateChangesPlan {
+  if (reviews === undefined) {
+    return { kind: 'skip', reason: 'the PR\'s reviews could not be read — cannot tell whether a blocking objection already stands' }
+  }
+  const blocking = outstandingBlockingReviews(reviews)
+  if (blocking.length > 0) {
+    return { kind: 'skip', reason: `a blocking review from ${blocking.map((r) => r.login).join(', ')} already stands — not layering the gate's over it` }
+  }
+  if (gateAlreadyRequestedChanges(reviews, headSha)) {
+    return { kind: 'skip', reason: 'the gate already requested changes on this head' }
+  }
+  return { kind: 'post' }
 }
 
 /** Whether a PASS covers this exact head and review set. Produced by
@@ -183,7 +227,7 @@ export function decideReviewGateAction(input: {
   // No PASS covers this head. If the fleet reviewer's own latest review on
   // THIS head requests changes, carry its findings as the code owner so the
   // block is real (the bot's review alone blocks nothing).
-  const latest = latestReviewPerLogin(input.reviews)
+  const latest = latestReviewPerReviewer(input.reviews)
   if (gateAlreadyRequestedChanges(input.reviews, input.headSha)) {
     return { kind: 'refuse', reason: `the gate already requested changes on this head — ${input.coverage.reason}` }
   }

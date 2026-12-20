@@ -65,7 +65,10 @@ jobs:
             echo "no PR behind run ${RUN_ID:-?} — nothing to re-run"
             exit 0
           fi
-          gh api --paginate "repos/$REPO/issues/$PR/comments" --jq '.[].body' > "$RUNNER_TEMP/notices.txt"
+          # Only the review job's own notices count: anyone can comment on a PR, and
+          # a forged marker would otherwise buy one re-run (review spend) per run.
+          gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > "$RUNNER_TEMP/notices.txt"
           class="$(grep -oE "<!-- fleet-review:infra-run:${RUN_ID}:[a-z-]+ -->" "$RUNNER_TEMP/notices.txt" | head -n 1 | sed -E 's/.*:([a-z-]+) -->/\1/' || true)"
           if [ -z "$class" ]; then
             echo "run $RUN_ID posted no infrastructure notice — nothing to re-run"

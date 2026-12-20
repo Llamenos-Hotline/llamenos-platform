@@ -174,6 +174,7 @@ function baseDeps(over: Partial<ReviewAndMergeDeps> = {}): ReviewAndMergeDeps {
     readPrReviews: vi.fn(async () => []),
     approveAsGate: vi.fn(async () => {}),
     requestChangesAsGate: vi.fn(async () => {}),
+    reviewCoverage: vi.fn(async () => ({ covered: true as const, via: 'test PASS' })),
     reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [], fromLabels: [], askedFor: [], reasons: [] })),
     resolveProfile: vi.fn(async (name: string) => ({
       ok: true as const, profile: { agent: name, instructions: `you are ${name}` },
@@ -319,6 +320,58 @@ describe('runReviewAndMerge', () => {
     })
     await runReviewAndMerge('9', deps, { merge: true })
     expect(requestChangesAsGate).not.toHaveBeenCalled()
+  })
+
+  it('a FAIL never layers the gate\'s request-changes over the operator\'s standing manual objection (#3868 F1)', async () => {
+    const requestChangesAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
+    const deps = baseDeps({
+      requestChangesAsGate,
+      readPrReviews: vi.fn(async () => [{
+        login: 'rhonda-rodododo', state: 'CHANGES_REQUESTED', commitId: 'head111', body: 'I object to this design',
+      }]),
+      invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'F1 issue (blocking): x' })),
+    })
+    await runReviewAndMerge('9', deps, { merge: true })
+    expect(requestChangesAsGate).not.toHaveBeenCalled()
+  })
+
+  it('a FAIL does not post when the review list cannot be read (#3868 F1)', async () => {
+    const requestChangesAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
+    const deps = baseDeps({
+      requestChangesAsGate,
+      readPrReviews: vi.fn(async () => undefined),
+      invokeReviewer: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'FAIL', text: 'F1 issue (blocking): x' })),
+    })
+    await runReviewAndMerge('9', deps, { merge: true })
+    expect(requestChangesAsGate).not.toHaveBeenCalled()
+  })
+
+  it('operator CR, then the gate\'s FAIL CR, then a PASS on a new head: the gate does not approve over the operator (#3868 F1)', async () => {
+    const approveAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
+    const deps = baseDeps({
+      approveAsGate,
+      readPr: vi.fn(async () => facts({ authorLogin: 'llamenos-auto' })),
+      readPrReviews: vi.fn(async () => [
+        { login: 'rhonda-rodododo', state: 'CHANGES_REQUESTED', commitId: 'old', body: 'I object to this design', submittedAt: '2026-12-20T10:00:00Z' },
+        { login: 'rhonda-rodododo', state: 'CHANGES_REQUESTED', commitId: 'old', body: 'fleet/review gate: the review of this head found blocking defects', submittedAt: '2026-12-20T11:00:00Z' },
+      ]),
+    })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome.kind).toBe('not-mergeable')
+    expect(approveAsGate).not.toHaveBeenCalled()
+    expect(deps.merge).not.toHaveBeenCalled()
+  })
+
+  it('approves only on the coverage reviewCoverageFor reads back — a recorded FAIL for the tree forbids it (#3868 F3)', async () => {
+    const approveAsGate = vi.fn(async (_pr: string, _headSha: string, _body: string) => {})
+    const reviewCoverage = vi.fn(async () => ({ covered: false as const, reason: 'a FAIL is recorded for this exact tree and claim' }))
+    const deps = baseDeps({ approveAsGate, reviewCoverage, readPr: vi.fn(async () => facts({ authorLogin: 'llamenos-auto' })) })
+    const outcome = await runReviewAndMerge('9', deps, { merge: true })
+    expect(outcome.kind).toBe('not-mergeable')
+    expect(outcome.kind === 'not-mergeable' && outcome.reason).toMatch(/a FAIL is recorded/)
+    expect(reviewCoverage).toHaveBeenCalledWith('9', expect.objectContaining({ headSha: 'head111' }))
+    expect(approveAsGate).not.toHaveBeenCalled()
+    expect(deps.merge).not.toHaveBeenCalled()
   })
 
   it('a FAIL requests changes as the code owner carrying the findings (#3868)', async () => {
