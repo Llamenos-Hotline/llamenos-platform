@@ -50,6 +50,8 @@ export const WIDE_TEST_FILES: readonly string[] = [
   // Not in the #3800 audit's list, but measured the same way: it derives every
   // CI-tooling check's inputs from the repo's own tests (2000+ distinct paths).
   'ci-tooling-inputs.test.ts',
+  // Reads and executes the real protocol guard and the shared bootstrap action.
+  'ci-consolidation.test.ts',
   // Reads the real iOS-build, mobile-script and migration-runner files AND lists the
   // locale directory: declaring that listing as an input would wake the narrow group
   // on every locale edit.

@@ -847,7 +847,7 @@ silence.
 ## Cross-lane PRs: lane scope is routing, not a gate (#3056)
 
 A lane's scope is the set of paths it owns, parsed from
-`.claude/agents/fragments/<lane>-supervisor.md`. Most work fits one lane.
+`.claude/agents/fragments/<lane>-supervisor.md.source`. Most work fits one lane.
 Some genuinely does not: a permission-boundary fix spans the shared module,
 the server that enforces it, the client that consumes it and the tests that
 prove it. That is one atomic change, authored as one PR (#2979).
@@ -1547,7 +1547,7 @@ exceeded a lane's `cap`). Both are exercised only by synthetic tests today,
 not by this pass.
 
 **Scope check (rail 1) per lane**, compared against
-`.claude/agents/fragments/<lane>-supervisor.md`:
+`.claude/agents/fragments/<lane>-supervisor.md.source`:
 
 - `backend`: `apps/worker/`, `apps/sip-bridge/`, `apps/signal-notifier/`,
   `tests/features/`, `tests/steps/`. **`apps/sip-bridge/` and

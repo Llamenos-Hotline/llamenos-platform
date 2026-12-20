@@ -17,9 +17,10 @@
 export const NARROW_INPUTS: readonly string[] = [
   // Agent definitions and fragments: lane scope, supervisor briefs, specialist rosters.
   '.claude/agents/',
-  // The workflows, and the helper scripts they call.
+  // The workflows, and the helper scripts/actions they call.
   '.github/workflows/',
   '.github/scripts/',
+  '.github/actions/bootstrap-backend/action.yml',
   '.gitignore',
   'CODEOWNERS',
   'knope.toml',
@@ -36,6 +37,8 @@ export const NARROW_INPUTS: readonly string[] = [
   'apps/desktop/tauri.conf.json',
   'apps/desktop/tauri.voice.linux-x86_64.conf.json',
   'apps/desktop/tauri.voice.windows-x86_64.conf.json',
+  // The protocol corpus is copied by the ECIES guard's planted-term test.
+  'docs/protocol/',
   // Runbooks and docs whose commands and addresses the tests pin.
   'docs/REPRODUCIBLE_BUILDS.md',
   'docs/deployment/first-deploy.md',
@@ -52,6 +55,7 @@ export const NARROW_INPUTS: readonly string[] = [
   'packages/protocol/tools/trust-snapshot-cli.ts',
   'packages/protocol/tools/trust-snapshot.ts',
   // Script helpers the tests read, source, or assert on.
+  'scripts/check-ecies-active.sh',
   'scripts/dev-bun.sh',
   'scripts/verify-build.sh',
   'scripts/ci/mac-ci-work-volume.sh',

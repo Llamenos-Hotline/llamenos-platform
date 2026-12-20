@@ -1,7 +1,9 @@
-# Maintain the release PR by re-running `knope prepare-release` on every
-# push to main. Knope opens or force-updates a PR on the `release` branch
-# with the next version bump and a CHANGELOG.md entry. Merging that PR
-# triggers release.yml to cut the actual release.
+# Prepare a release PR only on explicit manual dispatch. An empty SHA selects
+# the newest first-parent main commit with green full-regression evidence; an
+# explicit SHA selects that exact main ancestor. Knope creates one version and
+# changelog commit on that selected commit. A human reviews and squash-merges
+# the release PR, then dispatches release.yml on main at the resulting squash
+# commit. Tagging that reachable main commit keeps later release baselines correct.
 #
 # Uses RELEASE_BOT_TOKEN (a classic PAT — see below for why it cannot be
 # fine-grained), NOT GITHUB_TOKEN.
@@ -33,13 +35,16 @@
 name: Knope — Prepare Release PR
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full main commit SHA to prepare (empty selects the newest green first-parent commit)"
+        required: false
+        type: string
 
-# Rapid-fire main merges collapse into a single recomputation.
 concurrency:
   group: knope-prepare
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 # GITHUB_TOKEN is only used to fetch the knope release binary; every write
 # goes through RELEASE_BOT_TOKEN.
@@ -48,21 +53,6 @@ permissions:
 
 jobs:
   prepare-release:
-    # Skip the merge commit produced by merging the release PR itself,
-    # otherwise we'd recursively try to prepare a release of the release.
-    # The head_commit.message is consumed only by the Actions expression
-    # engine, never by a shell, so this is safe from injection.
-    #
-    # `startsWith`, NOT `contains` (#2004): head_commit.message is the WHOLE
-    # message — subject AND body — and a squash merge puts the PR description
-    # in the body. With `contains`, any PR whose description merely mentions
-    # this phrase silently disabled release preparation: #1987 (589009eca)
-    # quoted it twice, the job was `skipped`, and release PR #1944 went
-    # stale. The release PR's squash commit always has the phrase at the very
-    # start of its subject (`chore: prepare release 0.19.19 (#1219)`), so
-    # anchoring at the start of the message matches it and nothing else.
-    # Do not "simplify" this back to `contains`.
-    if: "!startsWith(github.event.head_commit.message, 'chore: prepare release')"
     # knope-dev/action's entrypoint.sh shells out to `gh` to fetch the knope
     # binary from GitHub Releases. On the self-hosted runners this fails with
     # "gh: command not found" (exit 127) even after gh was installed manually
@@ -89,9 +79,10 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout
+      - name: Checkout main history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.RELEASE_BOT_TOKEN }}
 
@@ -131,6 +122,22 @@ jobs:
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
           bun-version: "1.3.5"
+
+      - name: Select the exact tested main commit
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
+          REPO: ${{ github.repository }}
+          REQUESTED_SHA: ${{ inputs.sha }}
+          MAIN_REF: origin/main
+        run: bun scripts/release/exact-release.ts select
+
+      - name: Checkout the selected tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.select.outputs.green_sha }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_BOT_TOKEN }}
 
       # The release being built on: the same tag PrepareRelease works from.
       - name: Record the last release tag
@@ -207,7 +214,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
           REPO: ${{ github.repository }}
           LAST_TAG: ${{ steps.last.outputs.tag }}
-          MAIN_SHA: ${{ github.sha }}
+          MAIN_SHA: ${{ steps.select.outputs.green_sha }}
         run: |
           set -euo pipefail
           pr=$(gh pr list --repo "$REPO" --head release --base main --state open --json number --jq '.[0].number // empty')
@@ -235,15 +242,15 @@ jobs:
       # the gate accepts on this PR is the operator's — `reviewTriggerLogins`
       # (orchestrator/src/ci.ts) returns [RELEASE_REVIEW_REQUEST_LOGIN] for
       # an llamenos-auto-authored PR. Without this step the PR carried no
-      # labels and no review request, so every `synchronize` (each merge to
-      # main force-updates the branch) republished `NO-VERDICT:unreviewed`
+      # labels and no review request, so every `synchronize` (each manual
+      # preparation can force-update the branch) republished `NO-VERDICT:unreviewed`
       # and the required context stayed red forever — the release PR could
       # never merge.
       #
       # Requested ONCE per PR, via the timeline check below: GitHub consumes
       # a pending request when the review lands, so an unconditional POST
       # would emit a fresh `review_requested` event after every earned
-      # verdict — a full model review on EVERY merge to main. After the
+      # verdict — a full model review on EVERY manual preparation. After the
       # first earned verdict the gate's own `carried` semantics (#1284)
       # republish it onto each regenerated head with no model call; if the
       # operator wants a fresh look at a changed diff they re-request by
@@ -270,7 +277,7 @@ jobs:
           already=$(gh api --paginate "repos/$REPO/issues/$pr/timeline?per_page=100" \
             --jq "[.[] | select(.event == \"review_requested\" and .requested_reviewer.login == \"$REVIEWER\")] | length")
           if [[ "$already" != "0" ]]; then
-            echo "A review from $REVIEWER was already requested on #${pr} — not re-requesting. A consumed request re-POSTed would emit a fresh event and spend a full model review on every merge to main."
+            echo "A review from $REVIEWER was already requested on #${pr} — not re-requesting. A consumed request re-POSTed would emit a fresh event and spend a full model review on every manual preparation."
             exit 0
           fi
           gh api -X POST "repos/$REPO/pulls/$pr/requested_reviewers" -f "reviewers[]=$REVIEWER" --silent

@@ -29,7 +29,7 @@ const FOREGROUND_RE = /foreground/i
 
 async function laneFragmentFiles(): Promise<string[]> {
   const files = await readdir(FRAGMENTS_DIR)
-  return files.filter((f) => f.endsWith('-supervisor.md'))
+  return files.filter((f) => f.endsWith('-supervisor.md.source'))
 }
 
 describe('shared worker-rules fragment', () => {
@@ -65,8 +65,8 @@ describe('shared worker-rules fragment', () => {
 })
 
 /**
- * The scope gate reads `.claude/agents/fragments/*.md`; the supervisor that
- * briefs the worker reads the ASSEMBLED `.claude/agents/<lane>-supervisor.md`
+ * The scope gate reads the lane sources in `.claude/agents/fragments/`; the
+ * supervisor that briefs the worker reads the ASSEMBLED `.claude/agents/<lane>-supervisor.md`
  * that `build-agents.sh` writes from it. Nothing rebuilt the assembled files
  * when a fragment changed, and five of the six had drifted: desktop's
  * assembled definition still said "Does NOT own: `tests/steps/`" long after
@@ -89,6 +89,26 @@ describe('shared worker-rules fragment', () => {
  */
 const BUILD_SCRIPT = join(FRAGMENTS_DIR, '..', 'build-agents.sh')
 
+describe('agent discovery', () => {
+  it('resolves every declared agent name to one discoverable definition', () => {
+    const agentsDir = join(FRAGMENTS_DIR, '..')
+    const definitions = new Map<string, string[]>()
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (entry.name.endsWith('.md')) {
+          const name = /^name:\s*(.+)$/m.exec(readFileSync(path, 'utf8'))?.[1]?.trim()
+          if (name) definitions.set(name, [...(definitions.get(name) ?? []), path])
+        }
+      }
+    }
+    walk(agentsDir)
+    const ambiguous = Object.fromEntries([...definitions].filter(([, paths]) => paths.length > 1))
+    expect(ambiguous).toEqual({})
+  })
+})
+
 describe('assembled agent definitions stay in sync with all of their sources', () => {
   it('build-agents.sh --check finds no drift', () => {
     const run = spawnSync('bash', [BUILD_SCRIPT, '--check'], { encoding: 'utf8' })
@@ -107,8 +127,8 @@ describe('assembled agent definitions stay in sync with all of their sources', (
       const agents = join(tmp, 'agents')
       cpSync(join(FRAGMENTS_DIR, '..'), agents, { recursive: true })
       renameSync(
-        join(agents, 'fragments', 'infra-supervisor.md'),
         join(agents, 'fragments', 'infra-supervisor.md.source'),
+        join(agents, 'fragments', 'infra-supervisor.md'),
       )
       const run = spawnSync('bash', [join(agents, 'build-agents.sh'), '--check'], { encoding: 'utf8' })
       expect(run.status, run.stderr).toBe(0)
@@ -121,7 +141,7 @@ describe('assembled agent definitions stay in sync with all of their sources', (
   it.each(['desktop', 'ios', 'android', 'backend', 'shared', 'infra', 'mac'] as const)(
     '%s-supervisor.md carries the shared worker rules, not only its lane fragment',
     async (lane) => {
-      const fragment = await readFile(join(FRAGMENTS_DIR, `${lane}-supervisor.md`), 'utf8')
+      const fragment = await readFile(join(FRAGMENTS_DIR, `${lane}-supervisor.md.source`), 'utf8')
       const shared = await readFile(join(FRAGMENTS_DIR, SHARED_FRAGMENT), 'utf8')
       const assembled = await readFile(join(FRAGMENTS_DIR, '..', `${lane}-supervisor.md`), 'utf8')
       expect(assembled.startsWith(`${fragment}\n${shared}`)).toBe(true)
@@ -145,12 +165,12 @@ describe('build-agents.sh is atomic and reports every leak at its source (#1840)
       const agents = join(tmp, 'agents')
       cpSync(join(FRAGMENTS_DIR, '..'), agents, { recursive: true })
       const before = snapshot(agents)
-      appendFileSync(join(agents, 'fragments', 'ios-supervisor.md'), '\nsee /home/operator/x\n')
+      appendFileSync(join(agents, 'fragments', 'ios-supervisor.md.source'), '\nsee /home/operator/x\n')
       appendFileSync(join(agents, 'shared', 'model-routing.md'), '\nand /media/somebody/y\n')
       const run = spawnSync('bash', [join(agents, 'build-agents.sh')], { encoding: 'utf8' })
       expect(run.status).toBe(1)
       expect(run.stderr).toContain('nothing was written')
-      expect(run.stderr).toMatch(/ios-supervisor <- fragments\/ios-supervisor\.md:\d+:see \/home\/operator\/x/)
+      expect(run.stderr).toMatch(/ios-supervisor <- fragments\/ios-supervisor\.md\.source:\d+:see \/home\/operator\/x/)
       expect(run.stderr).toMatch(/shared-supervisor <- shared\/model-routing\.md:\d+:and \/media\/somebody\/y/)
       expect(snapshot(agents)).toEqual(before)
     } finally {

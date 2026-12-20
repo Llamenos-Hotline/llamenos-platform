@@ -38,12 +38,12 @@ interface FakeJob {
   steps?: Array<{ name: string; conclusion: string | null }>
 }
 
-const failedAt = (name: string, minute: number): FakeJob => ({
+const failedAt = (name: string, minute: number, step = 'Run tests'): FakeJob => ({
   name,
   conclusion: 'failure',
   runner_name: 'r',
   completed_at: `2026-12-17T10:${String(minute).padStart(2, '0')}:00Z`,
-  steps: [{ name: 'Run tests', conclusion: 'failure' }],
+  steps: [{ name: step, conclusion: 'failure' }],
 })
 const stoppedEarly = (name: string, id: string, minute: number, phase = ''): FakeJob => ({
   name,
@@ -67,11 +67,10 @@ function runStatus(results: Record<string, string>, jobs: FakeJob[] | null): { c
   if (jobs === null) {
     writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\necho "gh: HTTP 500" >&2\nexit 1\n')
   } else {
-    writeFileSync(jobsFile, jobs.map((j) => JSON.stringify(j)).join('\n') + '\n')
-    // Only the attribution call asks for the raw `.jobs[]` stream.
+    writeFileSync(jobsFile, JSON.stringify({ jobs }))
     writeFileSync(
       join(bin, 'gh'),
-      `#!/usr/bin/env bash\ncase "$*" in *"--jq .jobs[]"*) cat "${jobsFile}" ;; *) ;; esac\n`,
+      `#!/usr/bin/env bash\nfilter=""\nwhile [[ $# -gt 0 ]]; do\n  if [[ "$1" == "--jq" ]]; then\n    filter="$2"\n    shift 2\n  else\n    shift\n  fi\ndone\njq -r "$filter" "${jobsFile}"\n`,
     )
   }
   chmodSync(join(bin, 'gh'), 0o755)
@@ -91,7 +90,7 @@ function runStatus(results: Record<string, string>, jobs: FakeJob[] | null): { c
 
 describe('ci-status and early exits', () => {
   test('the jobs that early-exit are required by ci-status', () => {
-    for (const id of ['ios-build-test', 'ios-e2e', 'android-build-test', 'android-e2e', 'desktop-e2e', 'e2e', 'backend-bdd', 'backend-bdd-opt-in']) {
+    for (const id of ['ios-build-test', 'ios-e2e', 'android-build-test', 'android-e2e', 'desktop-e2e', 'e2e', 'backend-bdd']) {
       expect(NEEDS).toContain(id)
     }
   })
@@ -161,5 +160,46 @@ describe('ci-status and early exits', () => {
     expect(r.code).toBe(1)
     expect(r.out).toContain('No-verdict jobs (infrastructure, not failures): ios-e2e(cancelled)')
     expect(r.out).not.toContain('Stopped early')
+  })
+
+  test('an iOS Boot simulator failure is infrastructure and stays red', () => {
+    const r = runStatus({ 'ios-e2e': 'failure' }, [failedAt('ios-e2e / ui (0)', 10, 'Boot simulator')])
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('No-verdict jobs (infrastructure, not failures): ios-e2e(failure)')
+    expect(r.out).not.toContain('Failed jobs:')
+    expect(r.out).not.toContain('First real failure:')
+    expect(r.out).toContain('Affected jobs:   - ios-e2e / ui (0): failure, runner=r, stopped step=Boot simulator')
+    expect(r.summary).toContain('### ci-status: INFRASTRUCTURE — no verdict, not failed')
+    expect(r.summary).toContain('Boot simulator step failure')
+    expect(r.summary).toContain('  - ios-e2e / ui (0): failure, runner=r, stopped step=Boot simulator')
+  })
+
+  test('a real failure in one shard keeps the whole matrix failed when another shard cannot boot', () => {
+    const r = runStatus({ 'ios-e2e': 'failure' }, [
+      failedAt('ios-e2e / ui (0)', 10, 'Boot simulator'),
+      failedAt('ios-e2e / ui (1)', 12, 'Run XCUITests'),
+    ])
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Failed jobs: ios-e2e(failure)')
+    expect(r.out).not.toContain('No-verdict jobs:')
+    expect(r.out).not.toContain('re-queue unchanged')
+    expect(r.summary).not.toContain('INFRASTRUCTURE')
+  })
+
+  test('a Boot simulator failure is not the first real failure when a genuine test failure also exists', () => {
+    const r = runStatus(
+      { 'ios-e2e': 'failure', 'ios-build-test': 'failure', 'desktop-e2e': 'failure' },
+      [
+        failedAt('ios-e2e / ui (0)', 10, 'Boot simulator'),
+        failedAt('ios-build-test', 12),
+        stoppedEarly('desktop-e2e', 'desktop-e2e', 14),
+      ],
+    )
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Failed jobs: ios-build-test(failure)')
+    expect(r.out).toContain('No-verdict jobs (infrastructure, not failures): ios-e2e(failure)')
+    expect(r.out).toContain('First real failure: ios-build-test')
+    const realFailures = r.summary.split('Every real failure, earliest first:\n\n')[1].split('### ci-status:')[0]
+    expect(realFailures).toBe('- ios-build-test\n')
   })
 })

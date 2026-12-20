@@ -54,7 +54,7 @@ describe('checkScope', () => {
   // --- Ruling 2: longest-match-wins overlap resolution, using REAL fragment data ---
   //
   // These scopes come straight from loadLaneScopes() against the real
-  // .claude/agents/fragments/*.md files, not synthetic fixtures — a previous
+  // .claude/agents/fragments/ sources, not synthetic fixtures — a previous
   // batch in this project shipped three bugs behind fixtures that didn't match
   // real data, and this is the guard against repeating that.
 
@@ -1363,7 +1363,7 @@ describe('operator-facing docs are infra-owned, and ONLY at the repo root (#1467
    * by a human, and the property is worth a rail of its own.
    */
   it('no lane owns the fragments that declare lane scope', () => {
-    const self = ['.claude/agents/fragments/infra-supervisor.md']
+    const self = ['.claude/agents/fragments/infra-supervisor.md.source']
     for (const [name, scope] of [['infra', infra], ['backend', backend], ['shared', shared]] as const) {
       expect(checkScope(self, scope, []).strayed, `${name} must not own the scope fragments`).toEqual(self)
     }

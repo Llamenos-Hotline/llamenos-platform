@@ -60,6 +60,7 @@ interface Step {
   run?: string
   if?: unknown
   'continue-on-error'?: unknown
+  'timeout-minutes'?: number | string
   env?: Record<string, unknown>
 }
 interface Job {
@@ -439,7 +440,6 @@ describe('the installed Playwright supports the image each Playwright job runs o
         'ci.yml:e2e',
         'ci.yml:desktop-e2e',
         'ci.yml:backend-bdd',
-        'ci.yml:backend-bdd-opt-in',
         'main-canary.yml:e2e',
       ]),
     )
@@ -548,6 +548,76 @@ describe('`ubuntu-latest` is resolved from the hosted runner the guard runs on',
       '1.64.1',
     ])
     expect([rangeFloor('latest'), rangeFloor('*'), rangeFloor('1.64.1-beta.1')]).toEqual([undefined, undefined, undefined])
+  })
+})
+
+// ── Simulator boot/launch cannot hold an iOS job for hours (#3857) ──────────
+//
+// Merge-group run 50602498345 spent ~1h43m in `Boot simulator` without running
+// an XCUITest. ci-status classifies an iOS job whose failed step is `Boot simulator`
+// as infrastructure with no verdict while keeping the run red; early-exit semantics
+// stay untouched.
+
+export const SIMULATOR_BOOT_LAUNCH_TIMEOUT_MINUTES = 10
+
+export function bootsOrLaunchesSimulator(step: Step): boolean {
+  return /(^|[^\w-])(?:xcrun\s+)?simctl\s+(?:boot|bootstatus|launch)(?:\s|$)/m.test(step.run ?? '')
+}
+
+export function simulatorBootLaunchViolations(workflows: Map<string, Workflow>): { checked: string[]; violations: Violation[] } {
+  const checked: string[] = []
+  const violations: Violation[] = []
+  for (const [file, wf] of workflows) {
+    for (const [id, job] of Object.entries(wf.jobs ?? {})) {
+      for (const step of (job.steps ?? []).filter(bootsOrLaunchesSimulator)) {
+        const where = `${file}:${id}:${step.name ?? 'unnamed step'}`
+        checked.push(where)
+        if (step['timeout-minutes'] !== SIMULATOR_BOOT_LAUNCH_TIMEOUT_MINUTES) {
+          violations.push({ job: where, problem: `simulator boot/launch must set timeout-minutes: ${SIMULATOR_BOOT_LAUNCH_TIMEOUT_MINUTES}` })
+        }
+      }
+    }
+  }
+  return { checked, violations }
+}
+
+describe('every simulator boot/launch step has its own bounded timeout (#3857)', () => {
+  const workflows = loadWorkflows()
+
+  test('finds the real boot and warm-up launch steps (an empty scan would pass vacuously)', () => {
+    const { checked } = simulatorBootLaunchViolations(workflows)
+    expect(checked).toEqual([
+      'ios-e2e.yml:ui:Boot simulator',
+      'ios-e2e.yml:ui:Warm the app (install, launch once, terminate)',
+    ])
+  })
+
+  test('every real boot/launch step has a 10-minute step timeout', () => {
+    expect(simulatorBootLaunchViolations(workflows).violations).toEqual([])
+  })
+
+  const one = (step: Step, job: Partial<Job> = {}) =>
+    simulatorBootLaunchViolations(new Map([['ios.yml', { jobs: { ui: { 'runs-on': 'macos-15', steps: [step], ...job } } }]]))
+  const boot: Step = { name: 'Boot simulator', run: 'xcrun simctl boot "$UDID"\nxcrun simctl bootstatus "$UDID" -b' }
+
+  test('a missing or non-10-minute step timeout is rejected; a job timeout is not a substitute', () => {
+    expect(one(boot).violations).toHaveLength(1)
+    expect(one(boot, { 'timeout-minutes': 10 }).violations).toHaveLength(1)
+    expect(one({ ...boot, 'timeout-minutes': 30 }).violations).toHaveLength(1)
+    expect(one({ ...boot, 'timeout-minutes': 10 }).violations).toEqual([])
+  })
+
+  test('hosted early-exit and Mac runner shapes are both scanned', () => {
+    expect(one(boot, { 'runs-on': 'ubuntu-24.04' }).violations).toHaveLength(1)
+    expect(one(boot, { 'runs-on': ['self-hosted', 'macOS', 'ARM64', 'ios-e2e'] }).violations).toHaveLength(1)
+  })
+
+  test('launch through a shell helper counts; unrelated simulator commands do not', () => {
+    const launch: Step = { name: 'Warm app', run: 'phase xcrun simctl launch "$UDID" "$BUNDLE_ID"' }
+    expect(bootsOrLaunchesSimulator(launch)).toBe(true)
+    expect(one({ ...launch, 'timeout-minutes': 10 }).violations).toEqual([])
+    expect(bootsOrLaunchesSimulator({ run: 'xcrun simctl install "$UDID" app.app\nxcrun simctl terminate "$UDID" app' })).toBe(false)
+    expect(bootsOrLaunchesSimulator({ run: 'xcrun simctl spawn "$UDID" launchctl list' })).toBe(false)
   })
 })
 
@@ -687,7 +757,6 @@ describe('every long merge-queue job stops early once a real failure has decided
       'android-build-test',
       'android-e2e',
       'backend-bdd',
-      'backend-bdd-opt-in',
       'backend-images',
       'desktop-e2e',
       'e2e',

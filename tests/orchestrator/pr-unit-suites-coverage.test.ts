@@ -21,7 +21,7 @@ type Result = 'success' | 'skipped' | 'failure'
 
 const quiet: Record<string, string> = {
   IOS: 'false', IOS_COMPILE: 'false', ANDROID: 'false', DESKTOP: 'false', BACKEND: 'false', CRYPTO: 'false',
-  R_IOS_COMPILE: 'skipped', R_ANDROID_COMPILE: 'skipped', R_IOS_BUILD: 'skipped', R_ANDROID_BUILD: 'skipped',
+  R_IOS_COMPILE: 'skipped', R_IOS_BUILD: 'skipped', R_ANDROID_BUILD: 'skipped',
   R_IOS_E2E: 'skipped', R_ANDROID_E2E: 'skipped', R_E2E: 'skipped', R_DESKTOP_E2E: 'skipped',
   R_BACKEND_BDD: 'skipped', R_CRYPTO: 'skipped',
 }
@@ -39,7 +39,7 @@ describe('platform-suite-coverage audits the two jobs moved onto pull_request (#
   })
 
   it.each([
-    ['android-build-test', { ANDROID: 'true', R_ANDROID_COMPILE: 'success' }, 'R_ANDROID_BUILD'],
+    ['android-build-test', { ANDROID: 'true' }, 'R_ANDROID_BUILD'],
     ['backend-bdd', { BACKEND: 'true' }, 'R_BACKEND_BDD'],
   ])('a pull_request with the flag set and %s SKIPPED is a gap, not a deferral', (job, flags, resultVar) => {
     const r = audit('pull_request', { ...flags, [resultVar as string]: 'skipped' })
@@ -49,7 +49,7 @@ describe('platform-suite-coverage audits the two jobs moved onto pull_request (#
   })
 
   it.each([
-    ['android-build-test', { ANDROID: 'true', R_ANDROID_COMPILE: 'success' }, 'R_ANDROID_BUILD'],
+    ['android-build-test', { ANDROID: 'true' }, 'R_ANDROID_BUILD'],
     ['backend-bdd', { BACKEND: 'true' }, 'R_BACKEND_BDD'],
   ])('a pull_request where %s RAN (success or failure) is not a coverage gap', (_job, flags, resultVar) => {
     for (const result of ['success', 'failure'] as Result[]) {
@@ -67,7 +67,7 @@ describe('platform-suite-coverage audits the two jobs moved onto pull_request (#
 
   it('the suites that stay queue-only are still only a warning on pull_request', () => {
     const r = audit('pull_request', {
-      ANDROID: 'true', R_ANDROID_COMPILE: 'success', R_ANDROID_BUILD: 'success',
+      ANDROID: 'true', R_ANDROID_BUILD: 'success',
       DESKTOP: 'true', BACKEND: 'true', R_BACKEND_BDD: 'success',
       // e2e, desktop-e2e and android-e2e are skipped by design on a PR.
     })
