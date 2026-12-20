@@ -2961,7 +2961,7 @@ jobs:
       #
       # assembleDebug/assembleDebugAndroidTest do NOT resolve everything
       # connectedDebugAndroidTest does (#2969): AGP's Unified Test Platform keeps
-      # its plugin classpath in `_internal-unified-test-platform-*` configurations
+      # its plugin classpath in `unified-test-platform-*` configurations
       # that are resolved only when that task starts. A protobuf-java miss there
       # ejected two merge groups without a Cucumber scenario having run.
       # resolveConnectedTestDependencies (the init script) resolves them to files here.

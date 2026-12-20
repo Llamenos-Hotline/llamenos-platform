@@ -7,7 +7,7 @@
 #
 # WHY: android-e2e lost merge groups to Maven Central answering 429 for
 # `protobuf-java` while the emulator step resolved AGP's Unified Test Platform
-# classpath (`_internal-unified-test-platform-*`). That configuration is resolved
+# classpath (`unified-test-platform-*`). That configuration is resolved
 # only when `connectedDebugAndroidTest` itself starts, so nothing earlier had put
 # it in the Gradle cache, and the request went to Central from a runner address
 # GitHub's hosted pool shares with every other Actions user. Retrying a per-IP
