@@ -10,14 +10,14 @@ import {
   type QueueFeedDeps, type QueueFeedPr, type MergeGroupRun,
 } from '../../orchestrator/src/queue-feed.js'
 import {
-  decideReviewGateAction, outstandingBlockingReviews, GATE_APPROVER_LOGIN,
+  decideReviewGateAction, outstandingBlockingReviews, GATE_APPROVER_LOGIN, gateChangesBody,
 } from '../../orchestrator/src/review-gate.js'
 import {
   attributeJob, ownDiffFailures, QUEUE_ONLY_JOB_FLAGS, AGGREGATE_JOB_NAMES,
   type PlatformFlags, type RunJob,
 } from '../../orchestrator/src/queue-attempt.js'
 import { cacheArtifactName, reviewSetTag } from '../../orchestrator/src/review-cache.js'
-import { claimDigest } from '../../orchestrator/src/review.js'
+import { claimDigest, SUPPLY_CHAIN_REVIEWER_AGENT } from '../../orchestrator/src/review.js'
 import { KNOPE_RELEASE_BRANCH } from '../../orchestrator/src/roles/release.js'
 import { gitThreeWayMerge } from '../../orchestrator/src/merge-sim.js'
 import { MERGE_HOLD_LABEL, MERGE_QUEUE_BOT_LOGIN, HOLD_COMMENT_MARKER, HOLD_UNEXPLAINED_MARKER, type QueueHistory } from '../../orchestrator/src/merge-hold.js'
@@ -384,16 +384,42 @@ describe('reviewCoverageFor — requirement 2, verified not inferred', () => {
     expect(coverage.covered).toBe(false)
   })
 
-  it('a dependabot PR whose commits are all the bot\'s, signed, ending at the head, needs no review', async () => {
+  const botCommits = async () => [
+    { sha: HEAD, authorLogin: 'dependabot[bot]', committerLogin: 'dependabot[bot]', verified: true },
+  ]
+
+  it('a dependabot PR whose commits are all the bot\'s, signed, ending at the head, needs no review when the diff earns none', async () => {
     const pr = mkPr({ author: 'dependabot[bot]' })
-    const deps = mkDeps({
-      readPrCommits: async () => [
-        { sha: HEAD, authorLogin: 'dependabot[bot]', committerLogin: 'dependabot[bot]', verified: true },
-      ],
-    })
-    const coverage = await reviewCoverageFor(pr, ['bun.lock'], TREE, deps)
+    const coverage = await reviewCoverageFor(pr, ['apps/worker/routes/x.ts'], TREE, mkDeps({ readPrCommits: botCommits }))
     expect(coverage.covered).toBe(true)
     expect((coverage as { via: string }).via).toMatch(/bot-authored/)
+  })
+
+  it('#3868 F3: a signed Dependabot bump of a SUPPLY-CHAIN file is NOT covered without a supply-chain-reviewer PASS', async () => {
+    const pr = mkPr({ author: 'dependabot[bot]' })
+    for (const file of ['bun.lockb', 'package.json', '.github/workflows/ci.yml']) {
+      const coverage = await reviewCoverageFor(pr, [file], TREE, mkDeps({ readPrCommits: botCommits }))
+      expect(coverage.covered, file).toBe(false)
+      expect((coverage as { reason: string }).reason, file).toMatch(/no PASS covers this head/)
+    }
+  })
+
+  it('#3868 F3: the same bump IS covered once a PASS for the supply-chain review set exists', async () => {
+    const pr = mkPr({ author: 'dependabot[bot]' })
+    const scoped = cacheArtifactName(String(pr.number), TREE, claimDigest(pr.claim), reviewSetTag([SUPPLY_CHAIN_REVIEWER_AGENT]), 'PASS')
+    const deps = mkDeps({
+      readPrCommits: botCommits,
+      verdictArtifactState: async (name) => (name === scoped ? 'present' : 'absent'),
+    })
+    const coverage = await reviewCoverageFor(pr, ['bun.lockb'], TREE, deps)
+    expect(coverage.covered).toBe(true)
+    // …and a PASS for the GENERAL-only set does not stand in for it.
+    const general = cacheArtifactName(String(pr.number), TREE, claimDigest(pr.claim), reviewSetTag([]), 'PASS')
+    const generalOnly = mkDeps({
+      readPrCommits: botCommits,
+      verdictArtifactState: async (name) => (name === general ? 'present' : 'absent'),
+    })
+    expect((await reviewCoverageFor(pr, ['bun.lockb'], TREE, generalOnly)).covered).toBe(false)
   })
 
   it('a dependabot-AUTHORED PR carrying a human\'s commit is not the bot green', async () => {
@@ -1498,10 +1524,11 @@ describe('queue-feed gates on the shared review predicate (#3868)', () => {
   const covered = { covered: true as const, via: 'review cache PASS' }
   const notCovered = { covered: false as const, reason: 'no PASS covers this head' }
 
-  it('outstandingBlockingReviews exempts the bot and the approver, but not a human', () => {
+  it('outstandingBlockingReviews exempts the bot and the gate\'s OWN review, but not a human nor the approver\'s manual objection', () => {
     expect(outstandingBlockingReviews([])).toEqual([])
     expect(outstandingBlockingReviews([{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED' }])).toEqual([])
-    expect(outstandingBlockingReviews([{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED' }])).toEqual([])
+    expect(outstandingBlockingReviews([{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', body: gateChangesBody('x', HEAD) }])).toEqual([])
+    expect(outstandingBlockingReviews([{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', body: 'my own concern' }])).toHaveLength(1)
     expect(outstandingBlockingReviews([{ login: 'a-person', state: 'CHANGES_REQUESTED' }])).toHaveLength(1)
   })
 
@@ -1519,7 +1546,7 @@ describe('queue-feed gates on the shared review predicate (#3868)', () => {
     // The bot's CR is informational: a PASS covering the head supersedes it.
     expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: FLEET_REVIEW_BOT_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD }], headSha: HEAD }).kind).toBe('approve')
     // The approver's own CR is cleared BY the approval — never a stuck state.
-    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD }], headSha: HEAD }).kind).toBe('approve')
+    expect(decideReviewGateAction({ coverage: covered, reviews: [{ login: GATE_APPROVER_LOGIN, state: 'CHANGES_REQUESTED', commitId: HEAD, body: gateChangesBody('x', HEAD) }], headSha: HEAD }).kind).toBe('approve')
   })
 
   it('no PASS + the bot\'s CR on THIS head → request-changes carrying the findings', () => {

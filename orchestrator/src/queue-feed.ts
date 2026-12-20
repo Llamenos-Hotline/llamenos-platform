@@ -609,14 +609,17 @@ export async function releasePrSkip(
 /**
  * The gate's other two no-review-needed greens: a bot-authored PR (every
  * commit a bot's, signed, the judged head present) and a Tier 0/1 diff (no
- * reviewable content), disabled by profiles exactly as in `decideReviewGate`:
- * the first by a reviewer a label or the content asked for, the second by any
- * profile at all. `undefined` when neither holds.
+ * reviewable content). Both are disabled by ANY profile in the review set —
+ * including the supply-chain-reviewer the diff itself requires (#3868 F3):
+ * the approval predicate must hold a signed Dependabot bump of a workflow,
+ * manifest or lockfile to the same supply-chain PASS as any other author's
+ * (fail closed — a bot's authorship is not a review). `undefined` when
+ * neither holds.
  */
 export async function botOrLowTierSkip(
   pr: QueueFeedPr, files: readonly string[], set: DecidedReviewSet, deps: Pick<NoReviewNeededDeps, 'readPrCommits' | 'log'>,
 ): Promise<{ covered: true; via: string } | undefined> {
-  if (set.askedFor.length !== 0) return undefined
+  if (set.profiles.length !== 0) return undefined
   const author = (pr.author ?? '').trim().toLowerCase()
   if (author.length > 0 && REVIEW_SKIP_AUTHORS.some((a) => a.toLowerCase() === author)) {
     const commits = await deps.readPrCommits(pr.number)
@@ -625,7 +628,7 @@ export async function botOrLowTierSkip(
     deps.log(`queue-feed: pr ${pr.number} is bot-authored but not bot-only: ${allBot.reason}`)
   }
   const tier = tierFor([...files])
-  if (tier.tier < 2 && set.profiles.length === 0) {
+  if (tier.tier < 2) {
     return { covered: true, via: `low-tier (tier ${tier.tier}: ${tier.reasons[0] ?? 'no reviewable content'})` }
   }
   return undefined
