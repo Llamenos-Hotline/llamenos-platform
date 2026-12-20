@@ -15,7 +15,7 @@
  *   guard, §2.7: it reads only clear columns). A client-sealed thread message
  *   may instead carry the one header of the thread's current, fresh generation.
  */
-import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, ne } from 'drizzle-orm'
 import { CryptoError, v2ServerCall, v2ServerSealFor, type HubChainInput } from '@llamenos/crypto/ffi'
 import type {
   CurrentEpochGroup,
@@ -368,6 +368,7 @@ export class GroupKeysService {
           eq(sealedDocumentHeaders.hubId, hubId),
           eq(sealedDocumentHeaders.rk, 1),
           eq(sealedDocumentHeaders.rid, g.group),
+          ne(sealedDocumentHeaders.tier, SEALED_TIER_NUMBER['thread-key']),
           lt(sealedDocumentHeaders.epoch, g.epoch),
         ))
         .limit(limit)
@@ -617,6 +618,10 @@ export class GroupKeysService {
     // by that name rather than as a missing declared reader.
     crate(() => v2ServerCall('verifyGeneration', { chain: view.chain, generation }))
     checkHeadersExactly(view, 'thread-key', generation.sealed.headers, readers)
+    const signerIsReader = readers.some(ref => resolveGroup(view.groups, ref)?.members.includes(caller))
+    if (!signerIsReader) {
+      throw new V2RejectedError('thread_mint_not_reader', 'The generation signer is not a current member of any declared reader group')
+    }
     const current = await this.currentGeneration(threadId, tx)
     if (record.gen !== (current?.gen ?? 0) + 1) {
       throw new ServiceError(409, `Generation ${record.gen} does not follow ${current?.gen ?? 0}`, 'thread_generation_conflict')

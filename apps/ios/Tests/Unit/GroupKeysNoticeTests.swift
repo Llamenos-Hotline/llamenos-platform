@@ -28,6 +28,13 @@ struct GroupKeysNoticeTests {
         #expect(GroupKeysNotice.of(alerts: [], loaded: true, held: [.init(group: "g", epoch: 1)]) == nil)
     }
 
+    @Test func anOwnGroupEpochDoesNotHideAnotherRequiredMissingGrant() {
+        let own = GroupKeysService.HeldEpoch(group: "own", epoch: 1)
+        let members = GroupKeysService.HeldEpoch(group: "members", epoch: 1)
+        #expect(GroupKeysNotice.of(alerts: [], loaded: true, held: [own], required: [own, members]) == .waitingForAdmin)
+        #expect(GroupKeysNotice.waiting(loaded: true, held: [own], required: [own, members]) == true)
+    }
+
     @Test func grantsAwaitingUploadComeAfterARefusedGrantAndBeforeWaiting() {
         let held: [GroupKeysService.HeldEpoch] = [.init(group: "g", epoch: 2)]
         #expect(GroupKeysNotice.of(alerts: [], loaded: true, held: held, awaitingGrants: ["g"]) == .grantsPending(groups: 1))

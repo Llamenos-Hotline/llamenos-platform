@@ -915,6 +915,24 @@ describe('the re-wrap queue (§2.7)', () => {
     // The stale header stays, for the re-wrap after the rotation.
     expect((await keys.staleHeaders(hubId)).map(s => [s.doc.doc, s.header.epoch])).toEqual([['second', 1]])
   })
+
+  it('excludes thread-key generations: only a fresh generation may replace one', async () => {
+    const { admin, vol, hubId } = await granted()
+    const thread = crypto.randomUUID()
+    const readers = [{ kind: 'purpose' as const, subject: 'members' }, { kind: 'purpose' as const, subject: 'admin' }]
+    const generation = await db.transaction(tx => keys.mintGeneration1(tx, hubId, thread, readers))
+    const stored = (await keys.generations(thread))[0]!
+    const generationDoc = { hub: hubId, typeRef: 'thread-key', doc: thread, schemaVersion: 1 }
+    await keys.putHeaders(db, generationDoc, [stored.sealed])
+    expect(generation.gen).toBe(1)
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol.pubkey, bundle: 'role-volunteer' })
+    await admin.load(hubId)
+    const { pending } = admin.call<{ pending: { group: string }[] }>('rotationPending', { hub: hubId })
+    await appendRotation(hubId, admin.call<V2Rotation>('rotateGroup', {
+      hub: hubId, signerUserHead: admin.head, target: { group: pending[0]!.group }, reason: 'removal',
+    }))
+    expect((await keys.staleHeaders(hubId)).filter(s => s.header.tier === 6)).toEqual([])
+  })
 })
 
 describe('the escrow key is no device key (#2961 review of #3247)', () => {

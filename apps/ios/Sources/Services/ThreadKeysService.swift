@@ -227,6 +227,17 @@ final class ThreadKeysService: ConversationThreadKeys {
         _ = try await freshGeneration(hubId: hubId, conversation: conversation, mine: false)
     }
 
+    private func openWithVerifiedHead(hubId: String, request: [String: Any], requiredSeq: Int) async throws -> Data {
+        do {
+            return try cryptoService.v2OpenTier(request)
+        } catch {
+            guard Self.rejectionCode(error) == "head_ahead" else { throw error }
+            _ = try await hubChain.load(hubId: hubId)
+            guard let verified = hubChain.verified(hubId: hubId)?.state, verified.head.seq >= requiredSeq else { throw error }
+            return try cryptoService.v2OpenTier(request)
+        }
+    }
+
     func open(hubId: String, conversationId: String, messages: [ConversationMessage]) async -> [String: ThreadOpenOutcome] {
         do {
             try await adopt(hubId: hubId, conversationId: conversationId)
@@ -238,13 +249,13 @@ final class ThreadKeysService: ConversationThreadKeys {
         var outcomes: [String: ThreadOpenOutcome] = [:]
         for message in messages {
             do {
-                let bytes = try cryptoService.v2OpenTier([
+                let bytes = try await openWithVerifiedHead(hubId: hubId, request: [
                     "format": message.cryptoFormat,
                     "doc": Self.messageDoc(hubId: hubId, conversationId: conversationId, messageId: message.id),
                     "tier": SealedConstants.tierMessageName,
                     "blob": message.encryptedContent,
                     "headers": try Self.jsonObject(message.headers),
-                ])
+                ], requiredSeq: message.headers.map(\.head.seq).max() ?? 0)
                 guard let text = String(data: bytes, encoding: .utf8) else {
                     outcomes[message.id] = .failed(code: "invalid_utf8")
                     continue

@@ -289,7 +289,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
   // chain event, not at the next unlock (#2831). A key failure is logged and
   // retried on the next verification; it never turns a verified chain into
   // a refused one.
-  await syncKeyring(hubId, { links, userChains, ...(anchor ? { anchor } : {}) }).catch((err: unknown) => {
+  await syncKeyring(hubId, { links, userChains, ...(anchor ? { anchor } : {}) }, verified.state).catch((err: unknown) => {
     console.error(`[group-keys] hub ${hubId}: the keyring did not load this verification`, err)
   })
   return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })

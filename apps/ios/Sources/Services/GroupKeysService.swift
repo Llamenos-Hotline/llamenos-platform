@@ -63,6 +63,7 @@ final class GroupKeysService: @unchecked Sendable {
     private var alerts: [String: [KeyAlert]] = [:]
     /// The hubs whose chain the keyring has loaded this session.
     private var loaded: Set<String> = []
+    private var required: [String: [HeldEpoch]] = [:]
     /// Serialises every read-modify-write of the outbox record.
     private let outboxLock = NSLock()
     /// Per hub, the groups whose grants sit in the outbox (shown by the banner).
@@ -107,6 +108,7 @@ final class GroupKeysService: @unchecked Sendable {
         lock.withLock {
             alerts.removeAll()
             loaded.removeAll()
+            required.removeAll()
             work.removeAll()
         }
     }
@@ -267,13 +269,22 @@ final class GroupKeysService: @unchecked Sendable {
         try JSONDecoder().decode(Held.self, from: try cryptoService.v2Call(["op": "heldEpochs", "hub": hubId])).held
     }
 
+    func requiredEpochs(hubId: String) -> [HeldEpoch] {
+        lock.withLock { required[hubId] ?? [] }
+    }
+
     private struct Adopted: Decodable { let alerts: [KeyAlert] }
 
     /// Load a just-verified chain into the keyring and adopt this device's grants.
     /// `chain` is exactly the input the crate verified (`links`, `userChains`,
     /// `anchor`). Called by `HubChainService` inside the hub's serialised section.
-    func sync(hubId: String, chain: [String: Any]) async throws {
+    func sync(hubId: String, chain: [String: Any], state: HubChainState? = nil) async throws {
         guard cryptoService.isUnlocked else { return }
+        let me = cryptoService.signingPubkeyHex
+        lock.withLock {
+            required[hubId] = state?.groups.filter { group in me.map { group.members.contains($0) } ?? false }
+                .map { HeldEpoch(group: $0.group, epoch: $0.epoch) } ?? []
+        }
         _ = try cryptoService.v2Call(["op": "loadHub", "chain": chain])
         let (status, body) = try await apiService.rawRequest(
             method: "GET", path: APIService.hubPath(hubId, "/api/keys/grants"), body: nil
@@ -368,6 +379,7 @@ final class GroupKeysService: @unchecked Sendable {
         let subject: String
         let departed: [String]
         let firstMembers: [String]
+        let device: Bool?
 
         /// An admin's to rotate: any group but a user group, which only its subject signs.
         var awaitsAdmin: Bool { kind != SealedConstants.userKind }
@@ -414,7 +426,7 @@ final class GroupKeysService: @unchecked Sendable {
         guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == SealedConstants.userKind && $0.subject == me }) else { return nil }
         // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
         // included. #3725's reason-matches-cause check in the crate must cover this site too.
-        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: "removal")
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: own.device == true ? "device" : "removal")
     }
 
     /// ``rotationPending(hubId:)``, kept for the admin view (``pendingWork(hubId:)``): run on
@@ -442,7 +454,7 @@ final class GroupKeysService: @unchecked Sendable {
         // removal. #3725 adds a first-member reason and has the crate check that the
         // reason matches the cause the chain derives. It must land before real data:
         // signed chains cannot be re-signed afterwards.
-        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: "removal")
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.device == true ? "device" : "removal")
     }
 
     /// Every purpose group an admin's app keeps in a hub: each reader purpose the crate's

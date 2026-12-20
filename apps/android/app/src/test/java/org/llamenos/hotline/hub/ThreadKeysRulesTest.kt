@@ -152,6 +152,16 @@ class ThreadKeysRulesTest {
     }
 
     @Test
+    fun `an own-group epoch does not hide another required missing grant`() {
+        val own = GroupKeysService.HeldEpoch("own", 1)
+        val members = GroupKeysService.HeldEpoch("members", 1)
+        val held = mapOf("h" to listOf(own))
+        val required = mapOf("h" to listOf(own, members))
+        assertEquals(GroupKeysNotice.WaitingForAdmin, GroupKeysNotice.of("h", emptyMap(), held, emptyMap(), required))
+        assertEquals(GroupKeysNotice.WaitingForAdmin, GroupKeysNotice.waiting("h", held, required))
+    }
+
+    @Test
     fun `the banner shows grants awaiting upload after a refused grant and before waiting`() {
         val held = mapOf("h" to listOf(GroupKeysService.HeldEpoch("g", 2)))
         assertEquals(GroupKeysNotice.GrantsPending(groups = 1), GroupKeysNotice.of("h", emptyMap(), held, mapOf("h" to setOf("g"))))

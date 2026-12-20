@@ -1881,6 +1881,10 @@ pub struct HubChainVerified {
     /// serialised: only a verification fills it.
     #[serde(skip)]
     pub(crate) windows: BTreeMap<String, EpochWindow>,
+    /// Hub sequence at which each user's latest link pins a user chain that
+    /// contains a device removal at or below its signed user head.
+    #[serde(skip)]
+    pub(crate) device_removals: BTreeMap<String, u64>,
 }
 
 impl HubChainVerified {
@@ -1947,6 +1951,26 @@ impl HubChainVerified {
         could_hold
             .difference(&entitled)
             .map(|(u, _)| u.clone())
+            .collect()
+    }
+
+    /// Current-epoch holders whose device removal was later pinned by one of
+    /// their hub links. An epoch after that acknowledgement is already fresh;
+    /// its own `reason: device` user-group epoch is the acknowledgement itself.
+    pub fn device_departed(&self, g: &GroupState) -> Vec<String> {
+        let Some(epoch) = self.epoch(&g.group, g.epoch) else {
+            return Vec::new();
+        };
+        self.windows
+            .get(&g.group)
+            .into_iter()
+            .flat_map(|w| w.seen.iter())
+            .filter(|user| {
+                self.device_removals.get(*user).is_some_and(|ack| {
+                    epoch.seq < *ack || (epoch.seq == *ack && g.reason != "device")
+                })
+            })
+            .cloned()
             .collect()
     }
 
@@ -2082,6 +2106,30 @@ pub(crate) fn verify_hub_chain_under(
     }
     let mut alerts = Vec::new();
     let st = replay(&input.links, &ctx, &mut alerts)?;
+    let mut device_removals = BTreeMap::new();
+    let mut acknowledged: BTreeMap<String, u64> = BTreeMap::new();
+    for link in &input.links {
+        let user = &link.signer_user;
+        let chain = ctx.user_chain(user)?;
+        let removal_seq = chain
+            .iter()
+            .take(usize::try_from(link.signer_user_head.seq).unwrap_or(usize::MAX))
+            .filter(|user_link| {
+                serde_json::from_str::<serde_json::Value>(&user_link.payload_json)
+                    .ok()
+                    .and_then(|payload| payload.get("type")?.as_str().map(str::to_string))
+                    .as_deref()
+                    == Some("device_remove")
+            })
+            .map(|user_link| user_link.seq)
+            .max()
+            .unwrap_or(0);
+        let previous = acknowledged.get(user).copied().unwrap_or(0);
+        if removal_seq > previous {
+            device_removals.insert(user.clone(), link.seq);
+            acknowledged.insert(user.clone(), removal_seq);
+        }
+    }
     let state_hash = st.state_hash()?;
     Ok(HubChainVerified {
         hub: st.hub.clone(),
@@ -2091,6 +2139,7 @@ pub(crate) fn verify_hub_chain_under(
         alerts,
         epochs: st.epochs.values().cloned().collect(),
         windows: st.windows,
+        device_removals,
     })
 }
 

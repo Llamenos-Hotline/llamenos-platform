@@ -87,6 +87,9 @@ pub struct RotationPending {
     /// [`crate::hub_chain::HubChainVerified::departed`]: users by key, `""` for an escrow key
     /// the hub has since replaced or removed.
     pub departed: Vec<String>,
+    /// The removal was pinned by a post-`device_remove` user-chain head.
+    #[serde(default)]
+    pub device: bool,
     /// [`crate::hub_chain::HubChainVerified::first_members`]: the members a
     /// memberless epoch has been given since its link. Its rotation is what
     /// grants them (#2961 ruling on empty groups).
@@ -100,7 +103,11 @@ pub struct RotationPending {
 /// `currentEpochs`) and every client agree on the set.
 fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, RotationPending)> {
     ctx.state().groups.iter().filter_map(|g| {
-        let departed = ctx.verified.departed(g);
+        let device_holders = ctx.verified.device_departed(g);
+        let mut departed = ctx.verified.departed(g);
+        departed.extend(device_holders.iter().cloned());
+        departed.sort();
+        departed.dedup();
         let first_members = ctx.verified.first_members(g);
         (!departed.is_empty() || !first_members.is_empty()).then(|| {
             let pending = RotationPending {
@@ -109,6 +116,7 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
                 subject: g.subject.clone(),
                 epoch: g.epoch,
                 departed,
+                device: !device_holders.is_empty(),
                 first_members,
             };
             (g, pending)
@@ -163,12 +171,12 @@ impl SealedGroups {
     }
 }
 
-/// The group ids among `recipients` (a thread generation's reader groups).
-fn reader_groups(recipients: &[Recipient]) -> Vec<String> {
+/// The group ids and epochs among `recipients` (a thread generation's mint-time readers).
+fn reader_groups(recipients: &[Recipient]) -> Vec<(String, u64)> {
     recipients
         .iter()
         .filter(|r| r.rk == RecipientKind::Group as u8)
-        .map(|r| r.rid.clone())
+        .map(|r| (r.rid.clone(), u64::from(r.epoch)))
         .collect()
 }
 
@@ -501,14 +509,14 @@ struct HubKeys {
 }
 
 /// A thread-key generation this device holds: its secret, and — for one this
-/// device minted — the groups it sealed the secret to, which a seal to it must
-/// not reach while any of them awaits a removal rotation
-/// ([`Keyring::seal_tier`]). An adopted generation's reader set is `None`: its
+/// device minted — the groups and epochs it sealed the secret to, which a seal
+/// to it must not reach while any of them awaits a removal rotation or after
+/// their epochs move ([`Keyring::seal_tier`]). An adopted generation's reader set is `None`: its
 /// headers are served metadata its record's signature does not cover, so a
 /// server could leave out the header of a group awaiting rotation.
 struct HeldThread {
     sk: Zeroizing<[u8; 32]>,
-    readers: Option<Vec<String>>,
+    readers: Option<Vec<(String, u64)>>,
 }
 
 /// The per-session keyring: per hub, the verified chain and every epoch and
@@ -796,12 +804,26 @@ impl Keyring {
                 ),
             )
         })?;
-        if let Some((g, _)) = stale_epochs(ctx).find(|(g, _)| readers.contains(&g.group)) {
+        if let Some((g, _)) =
+            stale_epochs(ctx).find(|(g, _)| readers.iter().any(|(r, _)| r == &g.group))
+        {
             return Err(rej(
                 "rotation_pending",
                 format!(
                     "group {} awaits rotation after a removal: nothing more is sealed to thread {} generation {} until an admin rotates it",
                     g.group, t.thread, t.gen
+                ),
+            ));
+        }
+        if let Some((group, minted_epoch)) = readers.iter().find(|(group, epoch)| {
+            ctx.group(group)
+                .is_ok_and(|current| current.epoch != *epoch)
+        }) {
+            return Err(rej(
+                "thread_stale",
+                format!(
+                    "group {group} has rotated from thread generation {}'s mint-time epoch {minted_epoch}: mint the next generation",
+                    t.gen
                 ),
             ));
         }
@@ -832,13 +854,7 @@ impl Keyring {
         check_thread_headers(doc, headers)?;
         for h in headers {
             if let Some((f, sk)) = self.secret_for(&doc.hub, doc.thread.as_deref(), h) {
-                ctx.check_head(&h.head).or_else(|e| {
-                    if e.code() == "head_ahead" {
-                        Ok(())
-                    } else {
-                        Err(e)
-                    }
-                })?;
+                ctx.check_head(&h.head)?;
                 return sealed::open_tier(
                     format,
                     doc,
@@ -865,6 +881,12 @@ impl Keyring {
         to: &GroupRef,
     ) -> Result<Header, CryptoError> {
         let ctx = self.ctx(&doc.hub)?;
+        if tier == Tier::ThreadKey {
+            return Err(rej(
+                "thread_key_rewrap",
+                "a revoked thread generation is replaced only by minting a fresh generation",
+            ));
+        }
         let (f, sk) = self
             .secret_for(&doc.hub, doc.thread.as_deref(), header)
             .ok_or_else(|| rej("no_held_epoch", "no secret for the header being re-wrapped"))?;
@@ -1159,6 +1181,19 @@ impl Keyring {
         rng: &mut R,
     ) -> Result<Generation, CryptoError> {
         let ctx = self.ctx(hub)?;
+        let mut signer_reads = false;
+        for reader in readers {
+            let group = reader.resolve(ctx)?;
+            if ctx.is_member(&group.group, signer_user)? {
+                signer_reads = true;
+            }
+        }
+        if !signer_reads {
+            return Err(rej(
+                "thread_mint_not_reader",
+                format!("{signer_user} is not a current member of any declared reader group"),
+            ));
+        }
         let sealed_groups = writable_recipients(ctx, readers)?;
         sealed_groups.require_reader(0)?;
         let recipients = sealed_groups.recipients;
@@ -1255,9 +1290,9 @@ struct SnapshotHub {
     forked: bool,
     epochs: Vec<(String, u64, String)>,
     threads: Vec<(String, u32, String)>,
-    /// The reader groups of each held generation this device minted, by `(thread, gen)`.
+    /// The reader groups and mint-time epochs of each held generation this device minted, by `(thread, gen)`.
     #[serde(default)]
-    thread_readers: Vec<(String, u32, Vec<String>)>,
+    thread_readers: Vec<(String, u32, Vec<(String, u64)>)>,
 }
 
 impl Keyring {
@@ -2492,7 +2527,7 @@ mod tests {
             grants::open_grant(&ctx, &forged, &admin.kem_seed)
                 .unwrap_err()
                 .code(),
-            "grant_pk_mismatch"
+            "decryption_failed"
         );
         // Adoption reports both refusals as alerts; neither is silently skipped (A2).
         let mut unknown = honest.clone();
@@ -2501,7 +2536,7 @@ mod tests {
         assert!(adopted.is_empty());
         assert_eq!(
             alerts.iter().map(|a| a.code.as_str()).collect::<Vec<_>>(),
-            ["grant_pk_mismatch", "unknown_format"]
+            ["decryption_failed", "unknown_format"]
         );
     }
 
@@ -2628,6 +2663,26 @@ mod tests {
             &*kr.open_tier(2, &mdoc, Tier::Message, &reply.blob, &reply.headers)
                 .unwrap(),
             b"reply"
+        );
+        let mut future = reply.headers.clone();
+        future[0].head.seq += 1;
+        assert_eq!(
+            kr.open_tier(2, &mdoc, Tier::Message, &reply.blob, &future)
+                .unwrap_err()
+                .code(),
+            "head_ahead"
+        );
+        assert_eq!(
+            kr.rewrap(
+                2,
+                &thread_key::generation_doc(HUB, &gen2.record),
+                Tier::ThreadKey,
+                &gen2.sealed.headers[0],
+                &purpose("admin"),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_key_rewrap"
         );
         // An unsigned generation after 1, and a tampered signature, are refused.
         let ctx = HubContext::verify(&w.input()).unwrap();
@@ -2759,6 +2814,223 @@ mod tests {
             schema_version: 1,
             thread: Some(thread.into()),
         }
+    }
+
+    /// A permission to list conversations is not membership in their reader
+    /// groups. The minter and the server's generation verifier both refuse it.
+    #[test]
+    fn a_read_all_only_non_reader_cannot_mint_or_upload_a_thread_generation() {
+        let (admin, resp, reader) = (device(1), device(3), device(5));
+        let r = pk(&reader);
+        let cr = user_chain(&resp);
+        let cx = user_chain(&reader);
+        let ca = user_chain(&admin);
+        let (mut w, _kr_a, _kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        w.users.push(cx.clone());
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-read-all", &["conversations:read-all"]),
+        )
+        .push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_grant", "user": r, "bundle": "role-responder"}),
+        )
+        .push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_grant", "user": r, "bundle": "role-read-all"}),
+        );
+        let mut kr_x = Keyring::new();
+        kr_x.load_hub(&w.input()).unwrap();
+        let readers = [purpose(SMS), purpose("admin")];
+        let while_responder = kr_x
+            .mint_thread(&reader, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        kr_x.load_hub(&w.input()).unwrap();
+        assert_eq!(
+            kr_x.mint_thread(&reader, &r, HUB, "conv-1", 3, &readers)
+                .unwrap_err()
+                .code(),
+            "thread_mint_not_reader"
+        );
+        assert_eq!(
+            server_call(
+                "verifyGeneration",
+                json!({"chain": w.input(), "generation": while_responder}),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_mint_not_reader"
+        );
+    }
+
+    /// A post-removal user-group epoch pins the removal into the hub chain.
+    /// Older purpose-group epochs become pending; the device rotations exclude
+    /// the removed device while its surviving device retains old history.
+    #[test]
+    fn device_revocation_rotates_every_old_reader_epoch() {
+        let (admin, r1, r2) = (device(1), device(3), device(4));
+        let r = pk(&r1);
+        let cr = with_second_device(&r1, &r2);
+        let (mut w, mut kr_a, mut kr_r2) = responder_world(&admin, &r1, &cr, &[&r2]);
+        let readers = [purpose(SMS), purpose("admin")];
+        let (grants, _) = kr_a.pending_grants(&admin, &pk(&admin), HUB, &[]).unwrap();
+        let mut kr_r1 = Keyring::new();
+        kr_r1.load_hub(&w.input()).unwrap();
+        kr_r1.adopt_grants(&r1, HUB, &grants).unwrap();
+
+        let own = kr_r1
+            .rotate_group(
+                &r1,
+                &r,
+                &head_of(&cr),
+                HUB,
+                &GroupRef {
+                    group: None,
+                    kind: Some("user".into()),
+                    subject: Some(r.clone()),
+                },
+                "create",
+                None,
+            )
+            .unwrap();
+        w.b.links.push(own.link);
+        kr_r1.load_hub(&w.input()).unwrap();
+        kr_r2.load_hub(&w.input()).unwrap();
+        let gen2 = kr_r2
+            .mint_thread(&r2, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+        let history = kr_r2
+            .seal_tier(
+                &message_doc("history"),
+                Tier::Message,
+                b"history",
+                &[],
+                std::slice::from_ref(&gen2.record),
+            )
+            .unwrap();
+
+        let cr3 = without_device(&cr, &r1, &r2);
+        w.users[1] = cr3.clone();
+        kr_r1.load_hub(&w.input()).unwrap();
+        let acknowledged = kr_r1
+            .rotate_group(
+                &r1,
+                &r,
+                &head_of(&cr3),
+                HUB,
+                &GroupRef {
+                    group: None,
+                    kind: Some("user".into()),
+                    subject: Some(r.clone()),
+                },
+                "device",
+                None,
+            )
+            .unwrap();
+        w.b.links.push(acknowledged.link);
+        kr_a.load_hub(&w.input()).unwrap();
+        kr_r1.load_hub(&w.input()).unwrap();
+        let pending = kr_a.rotation_pending(HUB).unwrap();
+        assert!(pending.iter().any(|p| p.subject == SMS && p.device));
+        let sms = pending.into_iter().find(|p| p.subject == SMS).unwrap();
+        let rotated = kr_a
+            .rotate_group(
+                &admin,
+                &pk(&admin),
+                &head_of(&user_chain(&admin)),
+                HUB,
+                &by_id(&sms.group),
+                "device",
+                None,
+            )
+            .unwrap();
+        w.b.links.push(rotated.link);
+        for kr in [&mut kr_a, &mut kr_r1, &mut kr_r2] {
+            kr.load_hub(&w.input()).unwrap();
+        }
+        kr_r1.adopt_grants(&r1, HUB, &rotated.grants).unwrap();
+        let gen3 = kr_r1
+            .mint_thread(&r1, &r, HUB, "conv-1", 3, &readers)
+            .unwrap();
+        let after = kr_r1
+            .seal_tier(
+                &message_doc("after"),
+                Tier::Message,
+                b"after",
+                &[],
+                std::slice::from_ref(&gen3.record),
+            )
+            .unwrap();
+        kr_r2.adopt_thread(HUB, &gen2).unwrap();
+        assert_eq!(
+            &*kr_r2
+                .open_tier(
+                    2,
+                    &message_doc("history"),
+                    Tier::Message,
+                    &history.blob,
+                    &history.headers
+                )
+                .unwrap(),
+            b"history"
+        );
+        assert_eq!(
+            kr_r2
+                .open_tier(
+                    2,
+                    &message_doc("after"),
+                    Tier::Message,
+                    &after.blob,
+                    &after.headers
+                )
+                .unwrap_err()
+                .code(),
+            "no_held_epoch"
+        );
+        kr_r1.adopt_thread(HUB, &gen3).unwrap();
+        assert_eq!(
+            &*kr_r1
+                .open_tier(
+                    2,
+                    &message_doc("after"),
+                    Tier::Message,
+                    &after.blob,
+                    &after.headers
+                )
+                .unwrap(),
+            b"after"
+        );
+        let later = kr_r1
+            .rotate_group(
+                &r1,
+                &r,
+                &head_of(&cr3),
+                HUB,
+                &GroupRef {
+                    group: None,
+                    kind: Some("user".into()),
+                    subject: Some(r.clone()),
+                },
+                "schedule",
+                None,
+            )
+            .unwrap();
+        w.b.links.push(later.link);
+        kr_a.load_hub(&w.input()).unwrap();
+        assert!(kr_a
+            .rotation_pending(HUB)
+            .unwrap()
+            .iter()
+            .all(|p| p.subject != SMS));
     }
 
     /// A generation is judged at the point it was signed: removing its
@@ -3038,9 +3310,8 @@ mod tests {
         // A thread none of whose groups awaits rotation still takes writes.
         seal(&restored, &admins_only.record).unwrap();
 
-        // The admin rotates the group; the client's freshness check (epochs)
-        // now calls generation 2 stale, and the seal itself is no longer
-        // refused as pending.
+        // The admin rotates the group. The mint-time reader epochs are now
+        // stale permanently: the old generation never becomes writable again.
         let link = kr_a
             .rotate_group(
                 &admin,
@@ -3056,7 +3327,10 @@ mod tests {
         w.b.links.push(link);
         restored.load_hub(&w.input()).unwrap();
         assert!(restored.rotation_pending(HUB).unwrap().is_empty());
-        seal(&restored, &gen2.record).unwrap();
+        assert_eq!(
+            seal(&restored, &gen2.record).unwrap_err().code(),
+            "thread_stale"
+        );
     }
 
     /// A grant is judged at the point it was signed: removing the device that
@@ -4559,6 +4833,7 @@ mod tests {
                 subject: "members".into(),
                 epoch: 1,
                 departed: vec![j.v.clone()],
+                device: false,
                 first_members: vec![],
             }]
         );
@@ -4730,6 +5005,7 @@ mod tests {
                 subject: "perm:calls:answer".into(),
                 epoch: 1,
                 departed: vec![],
+                device: false,
                 first_members: vec![j.v.clone()],
             }]
         );

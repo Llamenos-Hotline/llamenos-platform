@@ -344,7 +344,7 @@ class HubChainService @Inject constructor(
             // event, not at the next unlock (#2831). A key failure is logged and retried on
             // the next verification. It never turns a verified chain into a refused one.
             try {
-                groupKeys.sync(hubId, chain)
+                groupKeys.sync(hubId, chain, verified.state)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

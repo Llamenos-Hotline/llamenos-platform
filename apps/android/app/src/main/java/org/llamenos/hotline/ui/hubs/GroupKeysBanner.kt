@@ -99,6 +99,18 @@ sealed interface GroupKeysNotice {
         /** A member's pubkey as the notice names it: enough hex to tell members apart. */
         fun shortKey(pubkey: String): String = pubkey.take(8) + "…"
 
+        fun waiting(
+            hubId: String,
+            held: Map<String, List<GroupKeysService.HeldEpoch>>,
+            required: Map<String, List<GroupKeysService.HeldEpoch>>,
+        ): WaitingForAdmin? {
+            val epochs = held[hubId] ?: return null
+            val needed = required[hubId].orEmpty()
+            if (needed.isEmpty()) return if (epochs.isEmpty()) WaitingForAdmin else null
+            val heldKeys = epochs.map { it.group to it.epoch }.toSet()
+            return if (needed.any { (it.group to it.epoch) !in heldKeys }) WaitingForAdmin else null
+        }
+
         /**
          * The notice for [hubId], or null when there is nothing to say. A refused grant
          * comes first, then grants awaiting upload. "Waiting" needs the hub to have been
@@ -109,13 +121,13 @@ sealed interface GroupKeysNotice {
             alerts: Map<String, List<GroupKeysService.KeyAlert>>,
             held: Map<String, List<GroupKeysService.HeldEpoch>>,
             awaitingGrants: Map<String, Set<String>> = emptyMap(),
+            required: Map<String, List<GroupKeysService.HeldEpoch>> = emptyMap(),
         ): GroupKeysNotice? {
             val refused = alerts[hubId].orEmpty()
             if (refused.isNotEmpty()) return GrantRefused(refused.size, refused.map { it.code }.distinct())
             val ungranted = awaitingGrants[hubId].orEmpty()
             if (ungranted.isNotEmpty()) return GrantsPending(ungranted.size)
-            val epochs = held[hubId] ?: return null
-            return if (epochs.isEmpty()) WaitingForAdmin else null
+            return waiting(hubId, held, required)
         }
     }
 }
@@ -140,6 +152,7 @@ class GroupKeysViewModel @Inject constructor(
     val activeHubId: StateFlow<String?> = activeHubState.activeHubId
     val keyAlerts: StateFlow<Map<String, List<GroupKeysService.KeyAlert>>> = groupKeys.keyAlerts
     val heldEpochs: StateFlow<Map<String, List<GroupKeysService.HeldEpoch>>> = groupKeys.heldEpochs
+    val requiredEpochs: StateFlow<Map<String, List<GroupKeysService.HeldEpoch>>> = groupKeys.requiredEpochs
     val awaitingGrants: StateFlow<Map<String, Set<String>>> = groupKeys.awaitingGrants
     val erasureRevoked: StateFlow<Map<String, List<String>>> = groupKeys.erasureRevoked
     val pendingWork: StateFlow<Map<String, GroupKeysService.PendingWork>> = groupKeys.pendingWork
@@ -189,6 +202,7 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
     val hubId by viewModel.activeHubId.collectAsState()
     val alerts by viewModel.keyAlerts.collectAsState()
     val held by viewModel.heldEpochs.collectAsState()
+    val required by viewModel.requiredEpochs.collectAsState()
     val awaiting by viewModel.awaitingGrants.collectAsState()
     val revoked by viewModel.erasureRevoked.collectAsState()
     val work by viewModel.pendingWork.collectAsState()
@@ -207,7 +221,18 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
             onDismiss = { viewModel.dismissErasureRevoked(activeHub) },
         )
     }
-    when (val notice = hubId?.let { GroupKeysNotice.of(it, alerts, held, awaiting) }) {
+    if (activeHub != null && GroupKeysNotice.waiting(activeHub, held, required) != null &&
+        (alerts[activeHub].orEmpty().isNotEmpty() || awaiting[activeHub].orEmpty().isNotEmpty())
+    ) {
+        Notice(
+            tag = "waiting-for-admin",
+            background = MaterialTheme.colorScheme.tertiaryContainer,
+            foreground = MaterialTheme.colorScheme.onTertiaryContainer,
+            title = stringResource(R.string.group_keys_waiting_title),
+            body = stringResource(R.string.group_keys_waiting_body),
+        )
+    }
+    when (val notice = hubId?.let { GroupKeysNotice.of(it, alerts, held, awaiting, required) }) {
         is GroupKeysNotice.GrantRefused -> Notice(
             tag = "grant-refused",
             background = MaterialTheme.colorScheme.errorContainer,

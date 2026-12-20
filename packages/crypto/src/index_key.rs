@@ -17,7 +17,7 @@
 //!
 //! A client opens the wrap with the epoch secret it holds and **verifies the
 //! commitment before computing a single token** ([`open_index_key`] refuses a
-//! key that does not match, `index_commit_mismatch`). Tokens and
+//! key that does not match, `decryption_failed`). Tokens and
 //! `document_index_tokens` are D-A's.
 
 use hmac::{Hmac, Mac};
@@ -119,7 +119,7 @@ pub(crate) fn wrap_index_key_with_rng<R: CryptoRng>(
 /// Open an index-key wrap with the epoch secret, and verify the key against
 /// the commitment the chain carries for its version. A version the chain
 /// commits nowhere is `index_commit_missing`; a key that does not match is
-/// `index_commit_mismatch`.
+/// the opaque `decryption_failed`.
 pub fn open_index_key(
     ctx: &HubContext,
     wrap: &IndexKeyWrap,
@@ -163,10 +163,7 @@ pub fn open_index_key(
         })?;
     let actual = index_commit(&key, &wrap.hub, &wrap.group, wrap.version)?;
     if !crate::ct_hex_eq(&actual, &commit) {
-        return Err(rej(
-            "index_commit_mismatch",
-            "the index key does not match its chain commitment",
-        ));
+        return Err(CryptoError::DecryptionFailed);
     }
     Ok(key)
 }

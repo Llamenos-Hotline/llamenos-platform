@@ -24,9 +24,10 @@
 //! 3. `grant_unauthorised_granter` / `grant_bad_signature`: the granter device
 //!    is not active in its user chain, its user may not manage this group at
 //!    the head it names, or the signature does not verify.
-//! 4. `grant_pk_mismatch`: `pk_from_sk(epoch_sk)` is not the chain's `pk` for
-//!    `(group, epoch)` — what stops a server substituting a key of its own —
-//!    and `format_mismatch` when the grant's format is not the epoch's.
+//! 4. `pk_from_sk(epoch_sk)` must be the chain's `pk` for `(group, epoch)` —
+//!    what stops a server substituting a key of its own. Seal/upload verification
+//!    names `grant_pk_mismatch`; the open boundary returns `decryption_failed`.
+//!    `format_mismatch` applies when the grant's format is not the epoch's.
 //!
 //! The server runs 1–3 on every grant it accepts (#2961 Model 4, A2); every
 //! client runs all four on every grant it adopts.
@@ -430,7 +431,13 @@ pub fn open_grant(
         &d.aad,
         &env,
     )?;
-    check_pk(ctx, &grant.group, grant.epoch, grant.format, &sk)?;
+    check_pk(ctx, &grant.group, grant.epoch, grant.format, &sk).map_err(|e| {
+        if e.code() == "grant_pk_mismatch" {
+            CryptoError::DecryptionFailed
+        } else {
+            e
+        }
+    })?;
     Ok(sk)
 }
 

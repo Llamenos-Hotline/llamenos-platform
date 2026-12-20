@@ -234,6 +234,18 @@ class ThreadKeysService @Inject constructor(
         freshGeneration(hubId, conversation, mine = false)
     }
 
+    private suspend fun openWithVerifiedHead(hubId: String, request: JsonObject, requiredSeq: Int): ByteArray {
+        try {
+            return cryptoService.v2OpenTier(request.toString())
+        } catch (e: CryptoException) {
+            if (rejectionCode(e) != "head_ahead") throw e
+            hubChain.load(hubId)
+            val verified = hubChain.verified.value[hubId]?.state
+            if (verified == null || verified.head.seq < requiredSeq) throw e
+            return cryptoService.v2OpenTier(request.toString())
+        }
+    }
+
     override suspend fun open(hubId: String, conversationId: String, messages: List<Message>): Map<String, ThreadOpenOutcome> {
         try {
             adopt(hubId, conversationId)
@@ -245,14 +257,16 @@ class ThreadKeysService @Inject constructor(
         }
         return messages.associate { message ->
             message.id to try {
-                val opened = cryptoService.v2OpenTier(
+                val opened = openWithVerifiedHead(
+                    hubId,
                     buildJsonObject {
                         put("format", message.cryptoFormat)
                         put("doc", messageDoc(hubId, conversationId, message.id))
                         put("tier", SealedConstants.TIER_MESSAGE_NAME)
                         put("blob", message.encryptedContent)
                         put("headers", json.encodeToJsonElement(message.headers))
-                    }.toString(),
+                    },
+                    message.headers.maxOfOrNull { it.head.seq } ?: 0,
                 )
                 ThreadOpenOutcome.Opened(String(opened, Charsets.UTF_8))
             } catch (e: CryptoException) {

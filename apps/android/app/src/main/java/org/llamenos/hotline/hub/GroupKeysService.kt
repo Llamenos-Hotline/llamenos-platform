@@ -96,6 +96,7 @@ class GroupKeysService @Inject constructor(
         val subject: String = "",
         val departed: List<String>,
         val firstMembers: List<String> = emptyList(),
+        val device: Boolean = false,
     ) {
         /** An admin's to rotate: any group but a user group, which only its subject signs. */
         val awaitsAdmin: Boolean get() = kind != SealedConstants.USER_KIND
@@ -138,6 +139,7 @@ class GroupKeysService @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true }
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
     private val _held = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
+    private val _required = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
     private val _awaitingGrants = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val _pendingWork = MutableStateFlow<Map<String, PendingWork>>(emptyMap())
     private val _erasureRevoked = MutableStateFlow(storedErasureNotices())
@@ -153,6 +155,7 @@ class GroupKeysService @Inject constructor(
      * that is absent has not been loaded on this device yet.
      */
     val heldEpochs: StateFlow<Map<String, List<HeldEpoch>>> = _held.asStateFlow()
+    val requiredEpochs: StateFlow<Map<String, List<HeldEpoch>>> = _required.asStateFlow()
 
     /**
      * Per hub, the groups an epoch of which this device made but whose grants the
@@ -252,6 +255,7 @@ class GroupKeysService @Inject constructor(
     fun reset() {
         _alerts.value = emptyMap()
         _held.value = emptyMap()
+        _required.value = emptyMap()
         _pendingWork.value = emptyMap()
         synchronized(erasureNoticeLock) { _erasureRevoked.value = storedErasureNotices() }
     }
@@ -261,8 +265,9 @@ class GroupKeysService @Inject constructor(
      * [chain] is exactly the input the crate verified (`links`, `userChains`,
      * `anchor`). Called by [HubChainService] inside the hub's serialised section.
      */
-    suspend fun sync(hubId: String, chain: JsonObject) {
+    suspend fun sync(hubId: String, chain: JsonObject, state: HubChainState? = null) {
         if (!cryptoService.isUnlocked) return
+        _required.value = _required.value + (hubId to state?.groups.orEmpty().filter { cryptoService.signingPubkeyHex in it.members }.map { HeldEpoch(it.group, it.epoch) })
         cryptoService.v2Call(buildJsonObject { put("op", "loadHub"); put("chain", chain) }.toString())
         val response = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/grants"))
         // The outbox first: an epoch this device made before a lock or a restart, whose
@@ -330,7 +335,7 @@ class GroupKeysService @Inject constructor(
         val own = rotationPending(hubId).firstOrNull { it.kind == SealedConstants.USER_KIND && it.subject == me } ?: return null
         // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
         // included. #3725's reason-matches-cause check in the crate must cover this site too.
-        return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, "removal")
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, if (own.device) "device" else "removal")
     }
 
     /**
@@ -382,7 +387,7 @@ class GroupKeysService @Inject constructor(
         // removal. #3725 adds a first-member reason and has the crate check that the
         // reason matches the cause the chain derives. It must land before real data:
         // signed chains cannot be re-signed afterwards.
-        return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, "removal")
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, if (first.device) "device" else "removal")
     }
 
     /**

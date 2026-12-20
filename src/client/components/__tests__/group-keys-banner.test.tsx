@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   alerts: [] as { hub: string; group: string; epoch: number; code: string; detail: string }[],
   loaded: true,
   held: [] as { group: string; epoch: number }[],
+  required: [] as { group: string; epoch: number }[],
   work: undefined as undefined | GroupKeysPendingWork,
   revoked: [] as string[],
   dismissed: [] as string[],
@@ -27,6 +28,7 @@ vi.mock('@/lib/group-keys', () => ({
   groupKeyAlerts: () => state.alerts,
   keyringLoaded: () => state.loaded,
   heldEpochs: () => state.held,
+  requiredGroupEpochs: () => state.required,
   groupKeysPendingWork: () => state.work,
   erasureRevocations: () => state.revoked,
   dismissErasureRevocations: (hub: string) => { state.dismissed.push(hub) },
@@ -39,6 +41,7 @@ beforeEach(() => {
   state.alerts = []
   state.loaded = true
   state.held = [{ group: 'g', epoch: 1 }]
+  state.required = [{ group: 'g', epoch: 1 }]
   state.work = undefined
   state.revoked = []
   state.dismissed = []
@@ -65,6 +68,22 @@ describe('GroupKeysBanner', () => {
     render(<GroupKeysBanner />)
     expect(screen.getByTestId('group-keys-alert').getAttribute('data-alert-kind')).toBe('waiting-for-admin')
     expect(screen.getByText('groupKeys.waiting.title')).toBeTruthy()
+  })
+
+  it('says it is waiting when an own-group epoch exists but another required grant is missing', () => {
+    state.required = [{ group: 'own-user', epoch: 1 }, { group: 'members', epoch: 1 }]
+    state.held = [{ group: 'own-user', epoch: 1 }]
+    render(<GroupKeysBanner />)
+    expect(screen.getByTestId('group-keys-alert').getAttribute('data-alert-kind')).toBe('waiting-for-admin')
+  })
+
+  it('keeps partial coverage waiting visible beside a refused-grant alert', () => {
+    state.required = [{ group: 'own-user', epoch: 1 }, { group: 'members', epoch: 1 }]
+    state.held = [{ group: 'own-user', epoch: 1 }]
+    state.alerts = [{ hub: HUB, group: 'own-user', epoch: 1, code: 'grant_pk_mismatch', detail: '' }]
+    render(<GroupKeysBanner />)
+    expect(screen.getByTestId('group-keys-alert').getAttribute('data-alert-kind')).toBe('grant-refused')
+    expect(screen.getByTestId('group-keys-waiting').getAttribute('data-alert-kind')).toBe('waiting-for-admin')
   })
 
   it('says nothing about waiting before the keyring has loaded the hub', () => {

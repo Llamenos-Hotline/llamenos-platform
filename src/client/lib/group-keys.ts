@@ -69,6 +69,8 @@ function user(): string {
 const alerts = new Map<string, V2KeyAlert[]>()
 /** Per hub, the `(group, epoch)` pairs this device holds. */
 const held = new Map<string, { group: string; epoch: number }[]>()
+/** Per hub, the current epochs of groups the verified chain puts this user in. */
+const required = new Map<string, { group: string; epoch: number }[]>()
 /** Per hub, the admin jobs' outstanding work, as the last run left it (admin view). */
 const pendingWork = new Map<string, GroupKeysPendingWork>()
 
@@ -109,9 +111,10 @@ const listeners = new Set<(hubId: string) => void>()
 // The erasure-revoke notices are not memory: they stay in the secure store
 // until an admin dismisses them; only their mirror here is dropped.
 onLock(() => {
-  const hubs = [...held.keys(), ...alerts.keys(), ...pendingWork.keys(), ...Object.keys(erasureNotices?.notices ?? {})]
+  const hubs = [...held.keys(), ...required.keys(), ...alerts.keys(), ...pendingWork.keys(), ...Object.keys(erasureNotices?.notices ?? {})]
   alerts.clear()
   held.clear()
+  required.clear()
   pendingWork.clear()
   erasureNotices = null
   for (const hubId of new Set(hubs)) changed(hubId)
@@ -139,6 +142,11 @@ export function keyringLoaded(hubId: string): boolean {
 /** The epochs this device holds in `hubId`. Empty = "waiting for an admin to finish setup". */
 export function heldEpochs(hubId: string): readonly { group: string; epoch: number }[] {
   return held.get(hubId) ?? []
+}
+
+/** Current group epochs this user's grants must cover, from the verified chain. */
+export function requiredGroupEpochs(hubId: string): readonly { group: string; epoch: number }[] {
+  return required.get(hubId) ?? []
 }
 
 /** The admin jobs' outstanding work in `hubId`, or `undefined` before their first run. */
@@ -259,9 +267,10 @@ function describeError(err: unknown): string {
  * Called by `loadHubChain` inside the hub's serialised section, with exactly
  * the input the crate verified. Does nothing while locked.
  */
-export async function syncKeyring(hubId: string, input: HubChainInput): Promise<void> {
+export async function syncKeyring(hubId: string, input: HubChainInput, state?: HubChainState): Promise<void> {
   const pubkey = keyringUser()
   if (!pubkey) return
+  required.set(hubId, state?.groups.filter(g => g.members.includes(pubkey)).map(g => ({ group: g.group, epoch: g.epoch })) ?? [])
   await v2Call(pubkey, 'loadHub', { chain: input })
   const { grants } = await getMyGrants(hubId)
   // The outbox first: an epoch this device made before a lock or a restart,
@@ -359,7 +368,19 @@ export async function openNotesExport(file: NotesExportFile): Promise<Uint8Array
 /** Open any host-openable tier (never `thread-key`) with whichever epoch or thread secret this device holds. */
 export async function openTier(doc: DocRef, tier: HostOpenableTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
   user() // a locked keyring refuses here (KeyLockedError), before any IPC
-  return v2OpenTier({ format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers })
+  const request = { format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers }
+  try {
+    return await v2OpenTier(request)
+  } catch (err) {
+    if (!(err instanceof Error) || !err.message.startsWith('head_ahead:')) throw err
+    const required = Math.max(0, ...sealed.headers.map(h => h.head.seq))
+    const { loadHubChain } = await import('./hub-chain')
+    const status = await loadHubChain(doc.hub)
+    if (status.kind === 'verified' && status.verified.state.head.seq >= required) {
+      return v2OpenTier(request)
+    }
+    throw err
+  }
 }
 
 function hubDoc(hubId: string, typeRef: string, docId: string): DocRef {
@@ -439,7 +460,7 @@ export async function nextRemovalEpochLink(
   // reason matches the cause the chain derives. It must land before real data:
   // signed chains cannot be re-signed afterwards.
   return first
-    ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: 'removal' })
+    ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: first.device ? 'device' : 'removal' })
     : null
 }
 
@@ -500,7 +521,7 @@ export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, 
   if (!own) return null
   // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
   // included. #3725's reason-matches-cause check in the crate must cover this site too.
-  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: own.group }, reason: 'removal' })
+  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: own.group }, reason: own.device ? 'device' : 'removal' })
 }
 
 /** The rotation policies decision 4 declares, for the scheduled groups that have none yet. */

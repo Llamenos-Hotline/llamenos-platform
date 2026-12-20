@@ -300,6 +300,9 @@ export function toMessageResponse(row: MessageRow): ConversationMessage {
   if (!isOneOf(MESSAGE_DIRECTIONS, row.direction)) {
     throw new Error(`message ${row.id} has unknown direction "${row.direction}"`)
   }
+  if (row.cryptoFormat !== CRYPTO_FORMAT_V1 && row.cryptoFormat !== CRYPTO_FORMAT_V2) {
+    throw new Error(`message ${row.id} has unknown crypto format "${row.cryptoFormat}"`)
+  }
   return {
     id: row.id,
     conversationId: row.conversationId,
@@ -431,9 +434,12 @@ export class ConversationsService {
     // the secret: nothing may be sealed to it again. FOR SHARE, held by the
     // caller's transaction to commit: an assignment racing an erasure either
     // reads the status it commits, or is released by the erasure that waits.
-    const [account] = await db.select({ status: users.status }).from(users).where(eq(users.pubkey, assignee)).for('share')
+    const [account] = await db.select({ status: users.status, active: users.active }).from(users).where(eq(users.pubkey, assignee)).for('share')
     if (account?.status === 'erased') {
       throw new ServiceError(409, 'The assignee\'s account has been erased', 'assignee_erased')
+    }
+    if (account && !account.active) {
+      throw new ServiceError(409, 'The assignee\'s account is deactivated', 'assignee_deactivated')
     }
     const status = await this.keys.threadAssignee(hubId, assignee, db)
     if (status === 'not_member') {
@@ -453,12 +459,12 @@ export class ConversationsService {
    */
   async threadHolders(hubId: string, candidates: readonly string[]): Promise<string[]> {
     if (candidates.length === 0) return []
-    const erased = new Set(
+    const unavailable = new Set(
       (await this.db.select({ pubkey: users.pubkey }).from(users)
-        .where(and(inArray(users.pubkey, [...candidates]), eq(users.status, 'erased'))))
+        .where(and(inArray(users.pubkey, [...candidates]), or(eq(users.status, 'erased'), eq(users.active, false)))))
         .map(r => r.pubkey),
     )
-    const statuses = await this.keys.threadAssignees(hubId, candidates.filter(c => !erased.has(c)))
+    const statuses = await this.keys.threadAssignees(hubId, candidates.filter(c => !unavailable.has(c)))
     return candidates.filter(c => statuses.get(c) === 'ready')
   }
 

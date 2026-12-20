@@ -370,7 +370,26 @@ pub fn verify_generation_for_write(
             "a generation's secret is the thread_key tier",
         ));
     }
-    check_admin_reader(ctx, &generation.sealed.headers)
+    check_admin_reader(ctx, &generation.sealed.headers)?;
+    if let Some(sd) = signed_part(&generation.record)? {
+        let mut is_reader = false;
+        for header in &generation.sealed.headers {
+            if header.rk == RecipientKind::Group as u8 && ctx.is_member(&header.rid, sd.user)? {
+                is_reader = true;
+                break;
+            }
+        }
+        if !is_reader {
+            return Err(rej(
+                "thread_mint_not_reader",
+                format!(
+                    "{} is not a current member of any declared reader group of generation {}",
+                    sd.user, generation.record.gen
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn mint_inner<R: CryptoRng>(
@@ -480,7 +499,8 @@ pub(crate) fn mint_generation<R: CryptoRng>(
 }
 
 /// Open a generation's secret with the epoch secret of one of its readers'
-/// groups, and check it is the record's key (`thread_pk_mismatch`).
+/// groups, and check it is the record's key. Any post-decrypt inconsistency is
+/// the opaque `decryption_failed`.
 pub fn open_generation(
     hub: &str,
     generation: &Generation,
@@ -500,10 +520,7 @@ pub fn open_generation(
     // `decryption_failed`, like every other one.
     let sk = crate::hpke_envelope::to_key(&pt).map_err(|_| CryptoError::DecryptionFailed)?;
     if !crate::ct_hex_eq(&kem::pk_hex_from_sk(rec.format, &sk)?, &rec.pk) {
-        return Err(rej(
-            "thread_pk_mismatch",
-            format!("the sealed secret is not generation {}'s key", rec.gen),
-        ));
+        return Err(CryptoError::DecryptionFailed);
     }
     Ok(sk)
 }

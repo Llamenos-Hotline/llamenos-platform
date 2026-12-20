@@ -11,6 +11,7 @@ import {
   heldEpochs,
   keyringLoaded,
   onGroupKeysChange,
+  requiredGroupEpochs,
 } from '@/lib/group-keys'
 
 /**
@@ -19,7 +20,8 @@ import {
  * - **refused grants** (A2): a grant this device was handed failed one of the
  *   crate's four checks — shown by its closed code, never skipped silently;
  * - **waiting for an admin to finish setup** (Model 5, #1105): this device
- *   holds no epoch in the hub yet, so nothing sealed there opens here;
+ *   lacks any current epoch its verified chain requires, including when it
+ *   holds only its own user-group epoch;
  * - for an admin, the jobs' outstanding work: members the pending-grant job
  *   could not reach, epochs the escrow key does not cover, grants the crate
  *   refused, groups whose rotation is pending, new epochs whose grants have
@@ -47,7 +49,11 @@ export function GroupKeysBanner() {
 
   if (!currentHubId) return null
   const alerts = groupKeyAlerts(currentHubId)
-  const waiting = keyringLoaded(currentHubId) && heldEpochs(currentHubId).length === 0
+  const held = heldEpochs(currentHubId)
+  const required = requiredGroupEpochs(currentHubId)
+  const heldKeys = new Set(held.map(h => `${h.group}:${h.epoch}`))
+  const missing = required.some(h => !heldKeys.has(`${h.group}:${h.epoch}`))
+  const waiting = keyringLoaded(currentHubId) && (required.length === 0 ? held.length === 0 : missing)
   const work = groupKeysPendingWork(currentHubId)
   const ungranted = work?.unreachable ?? []
   const waitingMembers = new Set(ungranted.filter(u => u.reason === 'no_device_key').map(u => u.user))
@@ -106,6 +112,23 @@ export function GroupKeysBanner() {
       )
     : null
 
+  const waitingNotice = waiting
+    ? (
+        <div
+          role="status"
+          data-testid={alerts.length > 0 ? 'group-keys-waiting' : 'group-keys-alert'}
+          data-alert-kind="waiting-for-admin"
+          className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
+        >
+          <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-medium">{t('groupKeys.waiting.title')}</p>
+            <p>{t('groupKeys.waiting.body')}</p>
+          </div>
+        </div>
+      )
+    : null
+
   const keysNotice = alerts.length > 0
     ? (
         <div
@@ -121,33 +144,26 @@ export function GroupKeysBanner() {
           </div>
         </div>
       )
-    : waiting || adminLines.length > 0
+    : adminLines.length > 0
       ? (
           <div
             role="status"
             data-testid="group-keys-alert"
-            data-alert-kind={waiting ? 'waiting-for-admin' : 'admin-pending'}
+            data-alert-kind="admin-pending"
             className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
           >
             <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              {waiting && (
-                <>
-                  <p className="font-medium">{t('groupKeys.waiting.title')}</p>
-                  <p>{t('groupKeys.waiting.body')}</p>
-                </>
-              )}
-              {adminLines.map(line => <p key={line}>{line}</p>)}
-            </div>
+            <div>{adminLines.map(line => <p key={line}>{line}</p>)}</div>
           </div>
         )
       : null
 
-  if (!erasureNotice && !rekeyFailedNotice && !keysNotice) return null
+  if (!erasureNotice && !rekeyFailedNotice && !waitingNotice && !keysNotice) return null
   return (
     <>
       {erasureNotice}
       {rekeyFailedNotice}
+      {waitingNotice}
       {keysNotice}
     </>
   )

@@ -5,6 +5,7 @@
  * and channel type enums.
  */
 import { describe, it, expect, vi } from 'vitest'
+import { messageResponseSchema } from '@protocol/schemas/conversations'
 import conversationsRoutes from '../../routes/conversations'
 import type { AppEnv } from '../../types'
 import {
@@ -52,6 +53,17 @@ function createApp() {
     services: createWebChannelServices(),
   })
 }
+
+describe('conversation message crypto formats', () => {
+  it('accepts only formats 1 and 2', () => {
+    const message = {
+      id: 'm', conversationId: 'c', cryptoFormat: 1, encryptedContent: '', readerEnvelopes: [], headers: [], createdAt: new Date().toISOString(),
+    }
+    expect(messageResponseSchema.safeParse(message).success).toBe(true)
+    expect(messageResponseSchema.safeParse({ ...message, cryptoFormat: 2 }).success).toBe(true)
+    expect(messageResponseSchema.safeParse({ ...message, cryptoFormat: 3 }).success).toBe(false)
+  })
+})
 
 describe('conversations route validation', () => {
   // -----------------------------------------------------------------------

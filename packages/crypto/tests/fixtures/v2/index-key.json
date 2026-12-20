@@ -650,7 +650,7 @@
       }
     },
     {
-      "expectCode": "index_commit_mismatch",
+      "expectCode": "decryption_failed",
       "name": "an index key that does not match its commitment",
       "op": "openIndexKey",
       "request": {

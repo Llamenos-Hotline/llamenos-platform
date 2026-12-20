@@ -334,7 +334,7 @@ final class HubChainService: @unchecked Sendable {
             // chain event, not at the next unlock (#2831). A key failure is logged and
             // retried on the next verification; it never turns a verified chain into a
             // refused one.
-            do { try await groupKeys.sync(hubId: hubId, chain: chain) } catch {
+            do { try await groupKeys.sync(hubId: hubId, chain: chain, state: verified.state) } catch {
                 #if DEBUG
                 print("[group-keys] hub \(hubId): the keyring did not load this verification: \(error)")
                 #endif

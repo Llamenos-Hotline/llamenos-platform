@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2 } from '../crypto-format'
 import { pubkeySchema, paginationSchema, paginatedMeta, recipientEnvelopeSchema } from './common'
 import { sealedHeaderSchema, sealedTierSchema } from './sealed'
 
@@ -48,7 +49,7 @@ export const messageResponseSchema = z.object({
    * groups; wire §2.7). 1 for a report's message, opened through
    * `readerEnvelopes`, until reports are ported.
    */
-  cryptoFormat: z.number().int(),
+  cryptoFormat: z.number().int().min(CRYPTO_FORMAT_V1).max(CRYPTO_FORMAT_V2),
   encryptedContent: z.string(),
   readerEnvelopes: z.array(recipientEnvelopeSchema),
   headers: z.array(sealedHeaderSchema),

@@ -685,7 +685,7 @@ pub(crate) fn generate_group_grant() -> Value {
         "a server-substituted secret passes checks 1-3 (it is properly signed)",
     ));
     steps.push(named(
-        ok("adoptGrants", json!({"hub": HUB, "grants": [forged]}), json!({"adopted": [], "alerts": [{"hub": HUB, "group": admin_group, "epoch": 1, "code": "grant_pk_mismatch", "detail": ""}]})),
+        ok("adoptGrants", json!({"hub": HUB, "grants": [forged]}), json!({"adopted": [], "alerts": [{"hub": HUB, "group": admin_group, "epoch": 1, "code": "decryption_failed", "detail": ""}]})),
         "a server-substituted epoch secret is refused by check 4",
     ));
     let _ = secret;
@@ -893,7 +893,7 @@ pub(crate) fn generate_index_key() -> Value {
         "an index key that does not match its commitment",
         "openIndexKey",
         json!({"wrap": wrong_key}),
-        "index_commit_mismatch",
+        "decryption_failed",
     ));
     let mut v2 = wrap.clone();
     v2.version = 2;

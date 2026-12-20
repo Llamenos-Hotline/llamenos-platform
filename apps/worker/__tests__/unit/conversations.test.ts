@@ -185,7 +185,7 @@ describe('ConversationsService', () => {
     it('rejects claiming non-waiting conversation', async () => {
       const { db, service } = setup()
       // The claim's own read of the thread, the claimant's account, then the 404-vs-409 re-read.
-      db.$setSelectResults([[makeConv({ status: 'active' })], [{ status: 'active' }], [makeConv({ status: 'active' })]])
+      db.$setSelectResults([[makeConv({ status: 'active' })], [{ status: 'active', active: true }], [makeConv({ status: 'active' })]])
 
       await expect(service.claim('conv-1', 'pk1'))
         .rejects.toThrow('Conversation is not in waiting state')

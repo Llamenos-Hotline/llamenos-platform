@@ -58,6 +58,13 @@ enum GroupKeysNotice: Equatable {
         revoked.isEmpty ? nil : .erasureRevoked(members: revoked)
     }
 
+    static func waiting(loaded: Bool, held: [GroupKeysService.HeldEpoch], required: [GroupKeysService.HeldEpoch]) -> Bool {
+        guard loaded else { return false }
+        if required.isEmpty { return held.isEmpty }
+        let heldKeys = Set(held.map { "\($0.group):\($0.epoch)" })
+        return required.contains { !heldKeys.contains("\($0.group):\($0.epoch)") }
+    }
+
     /// The notice for a hub, or nil when there is nothing to say. A refused grant comes
     /// first, then grants awaiting upload. "Waiting" needs the hub to have been loaded: a
     /// hub the keyring has not seen yet is not a hub without keys.
@@ -65,7 +72,8 @@ enum GroupKeysNotice: Equatable {
         alerts: [GroupKeysService.KeyAlert],
         loaded: Bool,
         held: [GroupKeysService.HeldEpoch],
-        awaitingGrants: Set<String> = []
+        awaitingGrants: Set<String> = [],
+        required: [GroupKeysService.HeldEpoch] = []
     ) -> GroupKeysNotice? {
         if !alerts.isEmpty {
             var codes: [String] = []
@@ -73,7 +81,7 @@ enum GroupKeysNotice: Equatable {
             return .grantRefused(count: alerts.count, codes: codes)
         }
         if !awaitingGrants.isEmpty { return .grantsPending(groups: awaitingGrants.count) }
-        return loaded && held.isEmpty ? .waitingForAdmin : nil
+        return waiting(loaded: loaded, held: held, required: required) ? .waitingForAdmin : nil
     }
 }
 
@@ -100,6 +108,7 @@ struct GroupKeysBanner: View {
     @State private var notice: GroupKeysNotice?
     @State private var erasure: GroupKeysNotice?
     @State private var adminWork: GroupKeysNotice?
+    @State private var waitingBeside = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -112,6 +121,13 @@ struct GroupKeysBanner: View {
                     body: nil,
                     icon: "person.crop.circle.badge.xmark", tint: .orange, kind: "erasure-revoked",
                     dismiss: hubId.map { hub in { hubChain.groupKeys.dismissErasureRevoked(hubId: hub) } }
+                )
+            }
+            if waitingBeside {
+                row(
+                    title: NSLocalizedString("group_keys_waiting_title", comment: "Waiting for an admin"),
+                    body: NSLocalizedString("group_keys_waiting_body", comment: "Waiting for an admin"),
+                    icon: "key", tint: .orange, kind: "waiting-for-admin"
                 )
             }
             switch notice {
@@ -181,15 +197,22 @@ struct GroupKeysBanner: View {
     }
 
     private func refresh(_ hubId: String?) {
-        guard let hubId else { notice = nil; erasure = nil; adminWork = nil; return }
+        guard let hubId else { notice = nil; erasure = nil; adminWork = nil; waitingBeside = false; return }
         let keys = hubChain.groupKeys
+        let alerts = keys.keyAlerts(hubId: hubId)
+        let held = keys.heldEpochs(hubId: hubId)
+        let required = keys.requiredEpochs(hubId: hubId)
+        let awaiting = keys.awaitingGrants(hubId: hubId)
+        let waiting = GroupKeysNotice.waiting(loaded: keys.isLoaded(hubId: hubId), held: held, required: required)
+        waitingBeside = waiting && (!alerts.isEmpty || !awaiting.isEmpty)
         erasure = GroupKeysNotice.erasure(revoked: keys.erasureRevocations(hubId: hubId))
         adminWork = GroupKeysNotice.adminWork(keys.pendingWork(hubId: hubId))
         notice = GroupKeysNotice.of(
-            alerts: keys.keyAlerts(hubId: hubId),
+            alerts: alerts,
             loaded: keys.isLoaded(hubId: hubId),
-            held: keys.heldEpochs(hubId: hubId),
-            awaitingGrants: keys.awaitingGrants(hubId: hubId)
+            held: held,
+            awaitingGrants: awaiting,
+            required: required
         )
     }
 

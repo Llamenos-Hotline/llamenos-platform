@@ -29,6 +29,9 @@ const mocks = vi.hoisted(() => ({
   myGrants: [] as GroupGrant[],
   index: [{ group: 'b'.repeat(32), epoch: 1, rkeyId: 'c'.repeat(64) }] as { group: string; epoch: number; rkeyId: string }[],
   postFails: null as Error | null,
+  openResults: [] as (Uint8Array | Error)[],
+  chainLoads: 0,
+  chainHead: 4,
 }))
 
 vi.mock('./key-manager', () => ({
@@ -46,6 +49,11 @@ vi.mock('./platform', async importOriginal => ({
     if (a instanceof Error) throw a
     return typeof a === 'function' ? (a as (r: unknown) => unknown)(request) : a
   }),
+  v2OpenTier: vi.fn(async () => {
+    const next = mocks.openResults.shift() ?? new Uint8Array()
+    if (next instanceof Error) throw next
+    return next
+  }),
   getGrantOutbox: vi.fn(async (hub: string) => mocks.outbox.get(hub) ?? []),
   updateGrantOutbox: vi.fn(async (hub: string, change: (prev: GroupGrant[]) => GroupGrant[]) => {
     const next = change(mocks.outbox.get(hub) ?? [])
@@ -57,6 +65,12 @@ vi.mock('./platform', async importOriginal => ({
     const next = change(mocks.erasureStore.get(by) ?? {})
     mocks.erasureStore.set(by, next)
     return next
+  }),
+}))
+vi.mock('./hub-chain', () => ({
+  loadHubChain: vi.fn(async () => {
+    mocks.chainLoads++
+    return { kind: 'verified', verified: { state: { head: { seq: mocks.chainHead, hash: 'f'.repeat(64) } } } }
   }),
 }))
 vi.mock('./api', () => ({
@@ -84,6 +98,7 @@ function state(over: Partial<HubChainState> = {}): HubChainState {
 const purpose = (subject: string, group = GROUP) => ({ group, kind: 'purpose' as const, subject, epoch: 1, format: 2, pk: '00', reason: 'create' as const, members: [] as string[] })
 
 beforeEach(() => {
+  vi.clearAllMocks()
   mocks.unlocked = true
   mocks.calls = []
   mocks.answers = {}
@@ -95,6 +110,9 @@ beforeEach(() => {
   mocks.myGrants = []
   mocks.index = [{ group: GROUP, epoch: 1, rkeyId: 'c'.repeat(64) }]
   mocks.postFails = null
+  mocks.openResults = []
+  mocks.chainLoads = 0
+  mocks.chainHead = 4
 })
 
 describe('nextGroupEpochLink', () => {
@@ -258,6 +276,30 @@ describe('grantPendingEpochs', () => {
     expect(await gk.grantPendingEpochs('hub-2')).toBe(0)
     expect(mocks.posted).toEqual([])
     expect(gk.groupKeysPendingWork('hub-2')?.unreachable).toEqual(unreachable)
+  })
+})
+
+describe('opening at a writer head ahead of the verified chain', () => {
+  const doc = { hub: 'hub-1', typeRef: 'tag', doc: 'tag-1', schemaVersion: 1 }
+
+  it('fetches and verifies through the head, then retries the same open', async () => {
+    mocks.chainHead = 8
+    mocks.openResults = [new Error('head_ahead: fetch forward'), new TextEncoder().encode('opened')]
+    const sealed = { format: 2, blob: '00', headers: [header({ head: { seq: 8, hash: 'e'.repeat(64) } })] }
+    expect(new TextDecoder().decode(await gk.openTier(doc, 'hub', sealed))).toBe('opened')
+    expect(mocks.chainLoads).toBe(1)
+    const { v2OpenTier } = await import('./platform')
+    expect(vi.mocked(v2OpenTier)).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps refusing when the verified fetch does not reach the future head', async () => {
+    mocks.chainHead = 7
+    mocks.openResults = [new Error('head_ahead: fetch forward'), new TextEncoder().encode('must not open')]
+    const sealed = { format: 2, blob: '00', headers: [header({ head: { seq: 8, hash: 'e'.repeat(64) } })] }
+    await expect(gk.openTier(doc, 'hub', sealed)).rejects.toThrow(/^head_ahead:/)
+    expect(mocks.chainLoads).toBe(1)
+    const { v2OpenTier } = await import('./platform')
+    expect(vi.mocked(v2OpenTier)).toHaveBeenCalledTimes(1)
   })
 })
 

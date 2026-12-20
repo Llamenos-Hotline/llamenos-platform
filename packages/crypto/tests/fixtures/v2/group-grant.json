@@ -1149,7 +1149,7 @@
         "adopted": [],
         "alerts": [
           {
-            "code": "grant_pk_mismatch",
+            "code": "decryption_failed",
             "detail": "",
             "epoch": 1,
             "group": "3dd894be10e1d53a279d0ff8bc0e1e51",

@@ -461,6 +461,8 @@ export interface V2RotationPending {
   epoch: number
   /** Users by key; `''` for an escrow key since replaced or removed. */
   departed: string[]
+  /** A post-removal user-chain head pinned this device departure into the hub chain. */
+  device?: boolean
   /** The members a memberless epoch has gained since its link: its rotation is what grants them. */
   firstMembers: string[]
 }

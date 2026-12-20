@@ -35,6 +35,7 @@ import {
   hubPendingMembers,
   hubPendingInvites,
   groupGrants,
+  sigchainLinks,
 } from '../db/schema'
 import type {
   User,
@@ -1256,6 +1257,7 @@ export class IdentityService {
             }),
             'deactivate this user',
           )
+          await releaseAssignedConversations(tx, pubkey)
           return tx.update(users).set(updates).where(eq(users.pubkey, pubkey)).returning()
         })
       : await this.db.update(users).set(updates).where(eq(users.pubkey, pubkey)).returning()
@@ -2108,8 +2110,9 @@ export class IdentityService {
    * Revoke a device — atomically: append sigchain link, delete device, emit
    * security event, and return the user's hub IDs.
    *
-   * No format-2 group epoch is rotated for it and no `group_grants` row of the
-   * device is deleted (#3605).
+   * The revoke transaction deletes this device's format-2 `group_grants` rows
+   * under every affected hub's exclusive chain lock. Its post-removal hub
+   * acknowledgement makes the epochs it held rotation-pending on the clients.
    *
    * The client signs a `device_remove` sigchain link before calling this endpoint.
    * The server validates hash-chain continuity, persists the link, then deletes
@@ -2215,6 +2218,9 @@ export class IdentityService {
             prevHash: sigchainData.sigchainPrevHash ?? '',
             hash: sigchainData.sigchainHash,
           })
+          if (device.ed25519Pubkey) {
+            await deleteRevokedDeviceGrantsInTx(tx, pubkey, device.ed25519Pubkey, hubIds)
+          }
         } catch (e) {
           // Translate to ServiceError — the app-wide error handler
           // (app.ts's app.onError) only special-cases ServiceError; a raw
@@ -2988,6 +2994,36 @@ export class IdentityService {
     await this.db.transaction(async (tx) => {
       await clearTables(tx, [devices, webauthnCredentials, webauthnChallenges, sessions, users, deviceKeyClaims])
     })
+  }
+}
+
+export async function deleteRevokedDeviceGrantsInTx(
+  tx: Tx,
+  pubkey: string,
+  devicePubkey: string,
+  hubIds: readonly string[],
+): Promise<void> {
+  const links = await tx
+    .select({ payload: sigchainLinks.payload })
+    .from(sigchainLinks)
+    .where(eq(sigchainLinks.userPubkey, pubkey))
+    .orderBy(asc(sigchainLinks.seqNo))
+  const added = links.find(link => {
+    const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
+    return (payload.type === 'user_init' || payload.type === 'device_add') && payload.devicePubkey === devicePubkey
+  })?.payload as { encryptionPubkey?: unknown; format?: unknown } | undefined
+  if (typeof added?.encryptionPubkey !== 'string' || typeof added.format !== 'number') return
+  const { v2ServerCall } = await import('@llamenos/crypto/ffi')
+  const { rkeyId } = v2ServerCall('rkeyId', { format: added.format, rkey: added.encryptionPubkey })
+  const { lockHubChainExclusive } = await import('./hub-chain')
+  for (const hubId of hubIds) {
+    await lockHubChainExclusive(tx, hubId)
+    await tx.delete(groupGrants).where(and(
+      eq(groupGrants.hubId, hubId),
+      eq(groupGrants.ownerUser, pubkey),
+      eq(groupGrants.rkind, 1),
+      eq(groupGrants.rkeyId, rkeyId),
+    ))
   }
 }
 
