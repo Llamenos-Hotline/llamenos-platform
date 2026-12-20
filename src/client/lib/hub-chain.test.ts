@@ -630,7 +630,7 @@ describe('role writes are signed links built from intent (#3133)', () => {
       const v = crate()
       // The second revoke lost its race, but another admin's identical one landed:
       // the next verified state has nothing left for this run to revoke.
-      if (mocks.appended.length > 0) v.state.members = v.state.members.filter(m => m.user !== MEMBER)
+      if (mocks.appended.length > 0) v.state.members = v.state.members.filter((m: { user: string }) => m.user !== MEMBER)
       return v
     })
     mocks.unlocked = true
@@ -651,7 +651,7 @@ describe('role writes are signed links built from intent (#3133)', () => {
       const v = crate()
       // Another admin landed the second grant after this one's first succeeded.
       if (mocks.appended.length > 0) {
-        v.state.members = v.state.members.filter(m => m.user !== MEMBER)
+        v.state.members = v.state.members.filter((m: { user: string }) => m.user !== MEMBER)
         v.state.members.push({ user: MEMBER, bundles: ['role-a', 'role-b'], permissions: [] })
       }
       return v

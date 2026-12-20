@@ -658,7 +658,7 @@ describe('erasure (#2961 Model 3)', () => {
     // The chain still lists them until an admin device signs the revoke, so
     // they are the ONE difference between it and the cache, and the cache is empty.
     expect(await hubRolesDrift(db, [hubId])).toEqual([
-      { hubId, pubkey: vol.pubkey, expected: ['role-volunteer'], cached: [] },
+      { hubId, pubkey: vol.pubkey, expected: ['role-volunteer@1'], cached: [] },
     ])
   })
 
