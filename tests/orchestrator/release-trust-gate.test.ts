@@ -19,7 +19,7 @@ import { parse as parseYaml } from 'yaml'
  * workflow for a push made with GITHUB_TOKEN. That trigger would exist, read as
  * a gate, and never fire for a real release, and it would run after the tag
  * already existed. The gate is a step in release.yml's `check` job instead, on
- * the exact merge commit the tag is cut from, before any other job exists.
+ * the exact release commit the tag is cut from, before any other job exists.
  *
  * The local publish path (scripts/release/sign-artifacts.sh and
  * promote-release.sh) runs the same check on its own and is pinned in
@@ -27,7 +27,7 @@ import { parse as parseYaml } from 'yaml'
  *
  * #3189: the step runs the check FROM THE LAST RELEASE'S TREE (`trust-check.sh`),
  * so a candidate that weakens the extractor cannot run its own weakened check.
- * Nothing that installs or runs the merge commit's dependencies may precede it.
+ * Nothing that installs or runs the release commit's dependencies may precede it.
  */
 
 const RELEASE_YML = join(process.cwd(), '.github', 'workflows', 'release.yml')
@@ -64,19 +64,19 @@ function problems(doc: Doc): string[] {
   const gate = steps[idx]
   if (gate === undefined) return ['`check` has no "Release trust check" step']
   const run = gate.run ?? ''
-  // #3189: the check runs from the LAST release's tree, through the wrapper — never the merge commit's own CLI.
+  // #3189: the check runs from the LAST release's tree, through the wrapper — never the release commit's own CLI.
   if (!/scripts\/release\/trust-check\.sh\b/.test(run)) out.push('the step does not run scripts/release/trust-check.sh (the check from the last release\'s tree)')
-  if (/trust-snapshot-cli\.ts/.test(run)) out.push('the step runs the merge commit\'s own CLI, so the candidate judges itself')
+  if (/trust-snapshot-cli\.ts/.test(run)) out.push('the step runs the release commit\'s own CLI, so the candidate judges itself')
   const installed = steps.findIndex((s) => /\bbun install\b|\bnpm (ci|install)\b|\byarn install\b|setup-node|\bbunx?\s/.test(`${s.run ?? ''} ${s.uses ?? ''}`) && !TRUST_STEP.test(s.name ?? ''))
   if (installed >= 0 && installed < idx) out.push(`step "${steps[installed]?.name ?? installed}" installs or runs the candidate's dependencies before the baseline has judged it`)
-  if (!/--candidate\s+"\$MERGE_SHA"/.test(run)) out.push('the step does not judge the merge commit (--candidate "$MERGE_SHA")')
+  if (!/--candidate\s+"\$RELEASE_SHA"/.test(run)) out.push('the step does not judge the release commit (--candidate "$RELEASE_SHA")')
   if (gate.if !== undefined) out.push(`the step is conditional (if: ${gate.if}) — a skip is the default state of a conditional step`)
   if (gate['continue-on-error'] !== undefined && gate['continue-on-error'] !== false) out.push('the step has continue-on-error')
   if (!/\bexit "\$rc"|\bexit 1\b/.test(run) || !/rc=\$\?/.test(run)) out.push('the step does not propagate the CLI exit code')
   if (!/no verdict/.test(run)) out.push('the step does not fail when the CLI printed no verdict (a vacuous pass)')
   const version = steps.findIndex((s) => s.name === 'Read new version from package.json')
-  if (version < 0 || idx < version) out.push('the gate must follow the checkout of the merge commit')
-  if (check.if === undefined || !/merged == true/.test(check.if)) out.push('`check` lost its merged release-PR guard')
+  if (version < 0 || idx < version) out.push('the gate must follow the checkout of the release commit')
+  if (check.if !== undefined) out.push('`check` must run unconditionally for the manual release dispatch')
 
   // Every other job must be downstream of `check`, so none can run (and in
   // particular `draft`, which creates the tag) when the gate refuses.
@@ -126,7 +126,7 @@ describe('rail: the release trust gate runs before a tag, a draft or a build exi
     }
     expect(mutate((s) => { s.if = "github.event_name == 'never'" }).join()).toMatch(/conditional/)
     expect(mutate((s) => { s['continue-on-error'] = true }).join()).toMatch(/continue-on-error/)
-    expect(mutate((s) => { s.run = (s.run ?? '').replace('--candidate "$MERGE_SHA"', '') }).join()).toMatch(/merge commit/)
+    expect(mutate((s) => { s.run = (s.run ?? '').replace('--candidate "$RELEASE_SHA"', '') }).join()).toMatch(/release commit/)
     expect(mutate((s) => { s.run = (s.run ?? '').replace(/trust-check\.sh/g, 'trust-snapshot-cli.ts release-check') }).join()).toMatch(/trust-check\.sh/)
     expect(mutate((s) => { s.run = `bun packages/protocol/tools/trust-snapshot-cli.ts release-check\n${s.run ?? ''}` }).join()).toMatch(/candidate judges itself/)
   })

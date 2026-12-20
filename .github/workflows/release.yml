@@ -1,10 +1,12 @@
-# Release workflow — runs when the release PR (branch `release`,
-# maintained by knope-release-pr.yml) is merged to main. Knope bumps the
-# version; this workflow tags it, builds every installable artifact, signs the
-# lot and publishes ONE GitHub Release that actually contains them.
+# Release workflow — manually dispatched on the `release` ref prepared by
+# knope-release-pr.yml. The candidate is exactly one non-merge version/changelog
+# commit whose sole parent is the tested main commit. This workflow validates
+# that exact SHA, tags it, builds every installable artifact, signs the lot and
+# publishes ONE GitHub Release that actually contains them. The release PR is
+# merged back by a human after publication; merging it never triggers a release.
 #
 # Steps:
-#   1. Gate on release-PR merge (head_ref == 'release', merged == true)
+#   1. Gate the dispatched release commit and its tested parent's green run
 #   2. Read the new version from package.json (knope already bumped it)
 #   3. Build the web bundle (SLSA attestation + reproducible-build manifest)
 #   4. `draft`: create the git tag and a **draft** GitHub Release
@@ -46,9 +48,17 @@
 name: Release
 
 on:
-  pull_request:
-    types: [closed]
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      emergency_override:
+        description: "Allow missing or invalid full-regression evidence (requires a reason)"
+        required: false
+        default: false
+        type: boolean
+      override_reason:
+        description: "Nonempty emergency override reason, recorded in notes and provenance"
+        required: false
+        type: string
 
 # Never cancel a release in progress.
 concurrency:
@@ -63,20 +73,23 @@ env:
 jobs:
   # --- Gate + version read ---
   check:
-    # github.head_ref is used only in this Actions expression (not shell).
-    if: >-
-      github.event.pull_request.merged == true &&
-      github.head_ref == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      statuses: read
     outputs:
+      release_sha: ${{ steps.exact.outputs.release_sha }}
+      green_sha: ${{ steps.exact.outputs.green_sha }}
+      regression_run_url: ${{ steps.exact.outputs.regression_run_url }}
       version: ${{ steps.read.outputs.version }}
+      emergency_override: ${{ steps.exact.outputs.emergency_override }}
+      override_actor: ${{ steps.exact.outputs.override_actor }}
+      override_reason: ${{ steps.exact.outputs.override_reason }}
     steps:
-      - name: Checkout merge commit
+      - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Read new version from package.json
@@ -98,9 +111,8 @@ jobs:
       # push made with GITHUB_TOKEN. A `tags: [v*]` trigger would therefore
       # exist, read as a gate, and never fire for any real release — the same
       # shape as the dead tag branch of isReleaseCandidate() (#3094). It would
-      # also run only after the tag existed. This step judges the exact commit
-      # the tag will be cut from (the merge commit, not "whatever the release PR
-      # looked like"), before the tag is created.
+      # also run only after the tag existed. This step judges the exact release
+      # commit the tag will be cut from, before the tag is created.
       #
       # The local publish path is the other half and already refuses on its
       # own: scripts/release/sign-artifacts.sh and promote-release.sh both run
@@ -109,8 +121,8 @@ jobs:
       #
       # WHERE it runs is the point (#3189). trust-check.sh exports the LAST
       # release's tree, installs that tree's own dependencies from its own
-      # lockfile, and runs ITS copy of the check against this merge commit's git
-      # objects. Nothing from the merge commit runs, and nothing of it is
+      # lockfile, and runs ITS copy of the check against this release commit's git
+      # objects. Nothing from the release commit runs, and nothing of it is
       # installed, before the baseline has decided: a release that weakened the
       # check cannot run its own weakened check. That is why there is no
       # "Install dependencies" step before this one, and why a rail
@@ -128,11 +140,11 @@ jobs:
 
       - name: Release trust check (no tag, draft or build without it)
         env:
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          RELEASE_SHA: ${{ github.sha }}
         run: |
           set -o pipefail
           rc=0
-          bash scripts/release/trust-check.sh --candidate "$MERGE_SHA" --record trust-release-record.json 2>&1 | tee trust-release-check.log || rc=$?
+          bash scripts/release/trust-check.sh --candidate "$RELEASE_SHA" --record trust-release-record.json 2>&1 | tee trust-release-check.log || rc=$?
           verdict=$(grep -E '^trust release check against ' trust-release-check.log | tail -1 || true)
           if [ -z "$verdict" ]; then
             echo "::error::the release trust check printed no verdict, so it did not evaluate anything"
@@ -141,7 +153,7 @@ jobs:
           {
             echo "### Release trust check"
             echo ""
-            echo "- candidate: \`${MERGE_SHA}\` (version \`$(node -p "require('./package.json').version")\`)"
+            echo "- candidate: \`${RELEASE_SHA}\` (version \`$(node -p "require('./package.json').version")\`)"
             echo "- result: ${verdict}"
             echo ""
             echo "<details><summary>release record</summary>"
@@ -156,6 +168,19 @@ jobs:
             exit "$rc"
           fi
 
+      - name: Validate exact-tested release candidate
+        id: exact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+          MAIN_REF: origin/main
+          EVENT_NAME: ${{ github.event_name }}
+          EMERGENCY_OVERRIDE: ${{ inputs.emergency_override }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
+          OVERRIDE_ACTOR: ${{ github.actor }}
+        run: bun scripts/release/exact-release.ts validate
+
   # --- Web bundle build (reproducible-build manifest + attestation subject) ---
   build:
     needs: check
@@ -166,7 +191,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.check.outputs.release_sha }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -226,10 +251,10 @@ jobs:
       contents: write
 
     steps:
-      - name: Checkout merge commit
+      - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.check.outputs.release_sha }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -237,6 +262,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Download web bundle manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -246,13 +276,19 @@ jobs:
       - name: Create git tag (idempotent for retries)
         env:
           NEW_VERSION: ${{ needs.check.outputs.version }}
+          RELEASE_SHA: ${{ needs.check.outputs.release_sha }}
         run: |
-          if git rev-parse "v${NEW_VERSION}" >/dev/null 2>&1; then
-            echo "Tag v${NEW_VERSION} already exists locally — skipping"
+          if git rev-parse "refs/tags/v${NEW_VERSION}" >/dev/null 2>&1; then
+            tagged=$(git rev-parse "refs/tags/v${NEW_VERSION}^{commit}")
+            if [ "$tagged" != "$RELEASE_SHA" ]; then
+              echo "::error::Tag v${NEW_VERSION} already exists at ${tagged}, not release commit ${RELEASE_SHA}; refusing to move it"
+              exit 1
+            fi
+            echo "Tag v${NEW_VERSION} already resolves to ${RELEASE_SHA} — leaving it unchanged"
           else
-            git tag "v${NEW_VERSION}"
+            git tag "v${NEW_VERSION}" "$RELEASE_SHA"
+            git push origin "refs/tags/v${NEW_VERSION}"
           fi
-          git push origin "v${NEW_VERSION}" --force
 
       - name: Extract changelog section for this version
         id: changelog
@@ -308,10 +344,23 @@ jobs:
           echo "--- Release notes ---"
           cat release-notes.md
 
+      - name: Add exact-SHA evidence to release notes
+        env:
+          REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ needs.check.outputs.release_sha }}
+          GREEN_SHA: ${{ needs.check.outputs.green_sha }}
+          REGRESSION_RUN_URL: ${{ needs.check.outputs.regression_run_url }}
+          EVENT_NAME: ${{ github.event_name }}
+          EMERGENCY_OVERRIDE: ${{ needs.check.outputs.emergency_override }}
+          OVERRIDE_ACTOR: ${{ needs.check.outputs.override_actor }}
+          OVERRIDE_REASON: ${{ needs.check.outputs.override_reason }}
+        run: bun scripts/release/exact-release.ts evidence >> release-notes.md
+
       - name: Create draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEW_VERSION: ${{ needs.check.outputs.version }}
+          RELEASE_SHA: ${{ needs.check.outputs.release_sha }}
         # scripts/release/release-assets.sh: every call below is retried with
         # visible logging and verified by digest, and fails the step once the
         # attempts run out. A draft left by a prior failed run is replaced; a
@@ -319,7 +368,7 @@ jobs:
         run: |
           set -euo pipefail
           source scripts/release/release-assets.sh
-          ra_create_draft "v${NEW_VERSION}" "v${NEW_VERSION} API" release-notes.md "" false
+          ra_create_draft "v${NEW_VERSION}" "v${NEW_VERSION} API" release-notes.md "$RELEASE_SHA" false
           ra_upload "v${NEW_VERSION}" BUILD-MANIFEST.txt
 
   # --- Installers: built, signed and attached to the draft ---
@@ -377,10 +426,10 @@ jobs:
       contents: read
 
     steps:
-      - name: Checkout merge commit
+      - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.check.outputs.release_sha }}
           persist-credentials: false
 
       - name: Setup Bun
@@ -435,12 +484,17 @@ jobs:
       NEW_VERSION: ${{ needs.check.outputs.version }}
 
     steps:
-      - name: Checkout merge commit
+      - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.check.outputs.release_sha }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Download app build (for attestation)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -450,7 +504,13 @@ jobs:
 
       - name: Generate provenance metadata JSON
         env:
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          RELEASE_SHA: ${{ needs.check.outputs.release_sha }}
+          GREEN_SHA: ${{ needs.check.outputs.green_sha }}
+          REGRESSION_RUN_URL: ${{ needs.check.outputs.regression_run_url }}
+          EVENT_NAME: ${{ github.event_name }}
+          EMERGENCY_OVERRIDE: ${{ needs.check.outputs.emergency_override }}
+          OVERRIDE_ACTOR: ${{ needs.check.outputs.override_actor }}
+          OVERRIDE_REASON: ${{ needs.check.outputs.override_reason }}
           REPO: ${{ github.repository }}
         run: |
           cat > provenance.json <<PROVEOF
@@ -460,7 +520,7 @@ jobs:
             "invocation": {
               "configSource": {
                 "uri": "git+https://github.com/${REPO}@refs/tags/v${NEW_VERSION}",
-                "digest": { "sha1": "${MERGE_SHA}" },
+                "digest": { "sha1": "${RELEASE_SHA}" },
                 "entryPoint": ".github/workflows/release.yml"
               },
               "parameters": {
@@ -481,11 +541,12 @@ jobs:
             "materials": [
               {
                 "uri": "git+https://github.com/${REPO}@refs/tags/v${NEW_VERSION}",
-                "digest": { "sha1": "${MERGE_SHA}" }
+                "digest": { "sha1": "${RELEASE_SHA}" }
               }
             ]
           }
           PROVEOF
+          bun scripts/release/exact-release.ts provenance provenance.json
           python3 -c "
           import json
           with open('provenance.json') as f:
@@ -806,7 +867,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.check.outputs.release_sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -876,7 +937,7 @@ jobs:
           # publish the Caddy static-file server under the app image tags.
           target: app
           push: true
-          tags: ${{ env.CANDIDATE }}:${{ github.sha }}
+          tags: ${{ env.CANDIDATE }}:${{ needs.check.outputs.release_sha }}
           # Registry-backed cache, not `type=gha`. `type=gha,mode=max` was
           # the actual cause of every `docker-stable` failure on 0.19.14
           # (run 35520224670, three consecutive attempts): `mode=max`
@@ -911,7 +972,7 @@ jobs:
       - name: Load the built digest for the gates
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-          IMAGE: llamenos-release-smoke:${{ github.sha }}
+          IMAGE: llamenos-release-smoke:${{ needs.check.outputs.release_sha }}
         run: |
           set -euo pipefail
           docker pull "${CANDIDATE}@${DIGEST}"
@@ -919,7 +980,7 @@ jobs:
 
       - name: Smoke image against PostgreSQL 17 (runner CPU)
         env:
-          IMAGE: llamenos-release-smoke:${{ github.sha }}
+          IMAGE: llamenos-release-smoke:${{ needs.check.outputs.release_sha }}
         run: scripts/image-smoke.sh "$IMAGE"
 
       - name: Enable KVM for the CPUID-masked smoke
@@ -933,7 +994,7 @@ jobs:
 
       - name: Smoke image on a CPUID-masked KVM guest (-cpu kvm64)
         env:
-          IMAGE: llamenos-release-smoke:${{ github.sha }}
+          IMAGE: llamenos-release-smoke:${{ needs.check.outputs.release_sha }}
         run: scripts/image-smoke.sh --cpu kvm64 "$IMAGE"
 
       # Pre-publish vulnerability gate (#3483). Scans the exact image the two
@@ -950,7 +1011,7 @@ jobs:
       - name: Gate on fixable CRITICAL/HIGH vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: llamenos-release-smoke:${{ github.sha }}
+          image-ref: llamenos-release-smoke:${{ needs.check.outputs.release_sha }}
           format: 'table'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true

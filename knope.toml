@@ -47,7 +47,7 @@ changelog = "CHANGELOG.md"
 # THE GATE judges the type against the diff, because a wrong type is what can now
 # misplace a change. `check-pr` (release-notes-scope.yml) runs on the pull request
 # title, which becomes the squash commit; `check` (knope-release-pr.yml) runs on
-# the merged commits and FAILS, naming the commit, rather than drop a change:
+# the selected tested main commit and FAILS, naming the commit, rather than drop a change:
 #   - build, chore, ci, docs or test on a path that ships: refused on both. `docs`
 #     is documentation; the others may also move dependencies (`build`, image
 #     definitions too). `refactor`, `style` and `revert` may change anything.
@@ -138,7 +138,7 @@ base = "main"
 template = "chore: prepare release $version"
 
 [workflows.steps.body]
-template = "Merging this PR will release $version with the following changes:\n\n$changelog"
+template = "Release $version was prepared from the exact tested commit recorded by the workflow. Publish it by manually dispatching release.yml on the release ref. After publication succeeds, merge this PR to bring the version and changelog commit back to main.\n\n$changelog"
 
 [[workflows]]
 name = "release"
