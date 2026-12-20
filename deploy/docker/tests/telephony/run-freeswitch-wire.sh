@@ -22,7 +22,7 @@ KEEP=false
 # FreeSWITCH 1.11.3 and Bun, both pinned by digest. The image keeps its config under
 # /etc/freeswitch (which the harness mounts over).
 FS_IMAGE="safarov/freeswitch@sha256:f156e01a96d48944078ed7f0e24304be63ea15f6466cf607a0aeb6cb47761da7"
-BUN_IMAGE="oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18"
+BUN_IMAGE="oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8"
 
 # The ESL credential is generated for this run and never committed: the committed freeswitch.xml
 # carries a placeholder, rendered into a temp dir that is mounted over it. WIRE_PBX_PASSWORD may be set to pin it.

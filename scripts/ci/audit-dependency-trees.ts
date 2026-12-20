@@ -3,7 +3,7 @@
  * audit-dependency-trees.ts — `bun audit` over EVERY dependency tree the repo resolves (#3389).
  *
  * `bun audit` reads the lockfile of the directory it runs in, nothing else. The root
- * `workspaces` list pulls `packages/*`, `apps/worker` and `site` into the root lockfile;
+ * `workspaces` list pulls `packages/*`, `apps/worker`, `src/client` and `site` into the root lockfile;
  * `signal-notifier/` and `sip-bridge/` are NOT in it and resolve independently with their
  * own `bun.lock`. The `audit` job used to run `bun audit` once at the root, so an advisory
  * in either sidecar could never fail CI — and a hand-run audit of `signal-notifier/` found
