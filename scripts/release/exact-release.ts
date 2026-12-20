@@ -126,6 +126,14 @@ function greenRunUrl(sha: string): string {
   return status.target_url
 }
 
+function hasReleaseApprovalAuthority(repository: string, login: string): boolean {
+  const parsed = ghJson(`repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`) as { permission?: unknown }
+  if (typeof parsed.permission !== 'string') {
+    throw new GitHubApiError(`GitHub returned malformed repository permission for ${login}`)
+  }
+  return parsed.permission === 'write' || parsed.permission === 'maintain' || parsed.permission === 'admin'
+}
+
 function reviewedReleasePr(releaseSha: string): number {
   const repository = repo()
   const parsed = ghJson(`repos/${repository}/commits/${releaseSha}/pulls?per_page=100`)
@@ -149,21 +157,29 @@ function reviewedReleasePr(releaseSha: string): number {
   }
   const latest = new Map<string, PullReview>()
   for (const review of (reviewPages as PullReview[][]).flat()) {
-    if (review.commit_id !== pull.head.sha) continue
     if (typeof review.user?.login !== 'string' || typeof review.state !== 'string' || !Number.isFinite(Date.parse(review.submitted_at))) {
-      throw new GitHubApiError(`GitHub returned a malformed current-head review for release PR #${pull.number}`)
+      throw new GitHubApiError(`GitHub returned a malformed review for release PR #${pull.number}`)
     }
+    if (review.state !== 'APPROVED' && review.state !== 'CHANGES_REQUESTED' && review.state !== 'DISMISSED') continue
     const previous = latest.get(review.user.login)
     if (!previous || Date.parse(review.submitted_at) >= Date.parse(previous.submitted_at)) {
       latest.set(review.user.login, review)
     }
   }
-  const current = [...latest.values()]
-  if (current.some(review => review.state === 'CHANGES_REQUESTED')) {
-    throw new Error(`release PR #${pull.number} has unresolved changes requested on its current head`)
+  const standing = [...latest.values()]
+  if (standing.some(review => review.state === 'CHANGES_REQUESTED')) {
+    throw new Error(`release PR #${pull.number} has unresolved changes requested`)
   }
-  if (!current.some(review => review.state === 'APPROVED')) {
-    throw new Error(`release PR #${pull.number} has no approved review of its current head ${pull.head.sha}`)
+  let approved = false
+  for (const review of standing) {
+    if (review.state !== 'APPROVED' || review.commit_id !== pull.head.sha) continue
+    if (hasReleaseApprovalAuthority(repository, review.user.login)) {
+      approved = true
+      break
+    }
+  }
+  if (!approved) {
+    throw new Error(`release PR #${pull.number} has no approved review of its current head ${pull.head.sha} from a reviewer with write, maintain, or admin repository permission`)
   }
 
   const headCommit = ghJson(`repos/${repository}/git/commits/${pull.head.sha}`) as { tree?: { sha?: unknown } }

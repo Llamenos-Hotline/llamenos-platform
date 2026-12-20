@@ -96,6 +96,10 @@ function setReviews(f: Fixture, reviews: Review[]): void {
   writeFileSync(join(f.dir, 'statuses', 'reviews.json'), JSON.stringify([reviews]))
 }
 
+function setPermission(f: Fixture, login: string, permission: string): void {
+  writeFileSync(join(f.dir, 'statuses', `${login}.permission.json`), JSON.stringify({ permission }))
+}
+
 function fixture(shape: CandidateShape = 'valid'): Fixture {
   const dir = mkdtempSync(join(tmpdir(), 'exact-release-'))
   cleanups.push(dir)
@@ -170,6 +174,10 @@ case "$args" in
   *"/pulls/"*"/reviews"*)
     cat "\${STATUS_DIR}/reviews.json"
     ;;
+  *"/collaborators/"*"/permission"*)
+    login=$(printf '%s\\n' "$@" | sed -n 's#^repos/.*/collaborators/\\([^/]*\\)/permission.*$#\\1#p')
+    cat "\${STATUS_DIR}/$login.permission.json"
+    ;;
   *"/git/commits/"*)
     sha=$(printf '%s\\n' "$@" | sed -n 's#^repos/.*/git/commits/\\([0-9a-f]*\\)$#\\1#p')
     tree=$(git -C "\${FIXTURE_DIR}" rev-parse "$sha^{tree}")
@@ -202,6 +210,7 @@ esac
     submitted_at: '2026-12-20T00:00:00Z',
     user: { login: 'reviewer' },
   }])
+  setPermission(f, 'reviewer', 'write')
   return f
 }
 
@@ -267,13 +276,22 @@ function tagStep(): string {
   return run
 }
 
-function runTagStep(f: Fixture): { status: number | null; output: string } {
+function runTagStep(f: Fixture, releaseSha = f.c): { status: number | null; output: string } {
   const r = spawnSync('bash', ['-eo', 'pipefail', '-c', tagStep()], {
     cwd: f.dir,
     encoding: 'utf8',
-    env: { ...ENV, NEW_VERSION: '1.0.1', RELEASE_SHA: f.c },
+    env: { ...ENV, NEW_VERSION: '1.0.1', RELEASE_SHA: releaseSha },
   })
   return { status: r.status, output: `${r.stdout}${r.stderr}` }
+}
+
+function advanceMain(f: Fixture): string {
+  write(f.dir, { 'apps/worker/app.ts': 'export const app = 2\n' })
+  git(f.dir, 'add', '--all')
+  git(f.dir, 'commit', '--quiet', '-m', 'fix(worker): advance main')
+  git(f.dir, 'push', '--quiet', 'origin', 'main')
+  git(f.dir, 'fetch', '--quiet', 'origin', 'main')
+  return git(f.dir, 'rev-parse', 'HEAD')
 }
 
 describe('selecting the exact main commit to prepare', () => {
@@ -402,6 +420,69 @@ describe('the dispatch is the current main squash of a reviewed release PR', () 
       { state: 'CHANGES_REQUESTED', commit_id: changed.releaseHead, submitted_at: '2026-12-20T00:01:00Z', user: { login: 'reviewer' } },
     ])
     expectRefusal(changed, /changes requested|reviewed release PR/i)
+  })
+
+  test('comments preserve approvals and unresolved change requests', () => {
+    const objection = fixture()
+    setReviews(objection, [
+      { state: 'CHANGES_REQUESTED', commit_id: objection.releaseHead, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } },
+      { state: 'COMMENTED', commit_id: objection.releaseHead, submitted_at: '2026-12-20T00:01:00Z', user: { login: 'reviewer' } },
+      { state: 'APPROVED', commit_id: objection.releaseHead, submitted_at: '2026-12-20T00:02:00Z', user: { login: 'approver' } },
+    ])
+    setPermission(objection, 'approver', 'write')
+    expectRefusal(objection, /changes requested/i)
+
+    const approval = fixture()
+    setReviews(approval, [
+      { state: 'APPROVED', commit_id: approval.releaseHead, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } },
+      { state: 'COMMENTED', commit_id: approval.releaseHead, submitted_at: '2026-12-20T00:01:00Z', user: { login: 'reviewer' } },
+    ])
+    const approved = runExact(approval, 'validate')
+    expect(approved.status, approved.stderr).toBe(0)
+  })
+
+  test('only a later approval or dismissal supersedes a change request', () => {
+    const approved = fixture()
+    setReviews(approved, [
+      { state: 'CHANGES_REQUESTED', commit_id: approved.releaseHead, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } },
+      { state: 'APPROVED', commit_id: approved.releaseHead, submitted_at: '2026-12-20T00:01:00Z', user: { login: 'reviewer' } },
+    ])
+    const approvedResult = runExact(approved, 'validate')
+    expect(approvedResult.status, approvedResult.stderr).toBe(0)
+
+    const dismissed = fixture()
+    setReviews(dismissed, [
+      { state: 'CHANGES_REQUESTED', commit_id: dismissed.releaseHead, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } },
+      { state: 'DISMISSED', commit_id: dismissed.releaseHead, submitted_at: '2026-12-20T00:01:00Z', user: { login: 'reviewer' } },
+      { state: 'APPROVED', commit_id: dismissed.releaseHead, submitted_at: '2026-12-20T00:02:00Z', user: { login: 'approver' } },
+    ])
+    setPermission(dismissed, 'approver', 'admin')
+    const dismissedResult = runExact(dismissed, 'validate')
+    expect(dismissedResult.status, dismissedResult.stderr).toBe(0)
+  })
+
+  test('an unresolved change request survives a later release-head regeneration', () => {
+    const f = fixture()
+    setReviews(f, [
+      { state: 'CHANGES_REQUESTED', commit_id: f.a, submitted_at: '2026-12-20T00:00:00Z', user: { login: 'reviewer' } },
+      { state: 'COMMENTED', commit_id: f.releaseHead, submitted_at: '2026-12-20T00:01:00Z', user: { login: 'reviewer' } },
+      { state: 'APPROVED', commit_id: f.releaseHead, submitted_at: '2026-12-20T00:02:00Z', user: { login: 'approver' } },
+    ])
+    setPermission(f, 'approver', 'write')
+    expectRefusal(f, /unresolved changes requested/i)
+  })
+
+  test('an outsider approval does not satisfy the release review gate', () => {
+    const f = fixture()
+    setPermission(f, 'reviewer', 'read')
+    expectRefusal(f, /approved.*write.*maintain.*admin|approved.*authorit/i)
+  })
+
+  test.each(['write', 'maintain', 'admin'])('%s repository authority can approve a release', permission => {
+    const f = fixture()
+    setPermission(f, 'reviewer', permission)
+    const r = runExact(f, 'validate')
+    expect(r.status, r.stderr).toBe(0)
   })
 
   test('the merged tree must be the reviewed release head tree', () => {
@@ -588,12 +669,34 @@ describe('workflow wiring tags and builds the reviewed squash commit on main', (
     expect(runTagStep(good).status).toBe(0)
     expect(git(good.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(good.c)
 
+    const advanced = advanceMain(good)
+    expect(advanced).not.toBe(good.c)
+    const retry = runTagStep(good)
+    expect(retry.status, retry.output).toBe(0)
+    expect(retry.output).toContain('leaving it unchanged')
+    expect(git(good.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(good.c)
+
     const wrong = fixture()
     git(wrong.dir, 'tag', 'v1.0.1', wrong.a)
     const r = runTagStep(wrong)
     expect(r.status).toBe(1)
     expect(r.output).toMatch(/resolves to|already exists/i)
     expect(git(wrong.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(wrong.a)
+  })
+
+  test('main may advance before tagging, but an unreachable release commit is refused', () => {
+    const advanced = fixture()
+    advanceMain(advanced)
+    const r = runTagStep(advanced)
+    expect(r.status, r.output).toBe(0)
+    expect(git(advanced.dir, 'rev-parse', 'refs/tags/v1.0.1^{commit}')).toBe(advanced.c)
+    expect(git(advanced.dir, 'tag', '--merged', 'origin/main', '--list', 'v1.0.1')).toBe('v1.0.1')
+
+    const unreachable = fixture()
+    const refused = runTagStep(unreachable, unreachable.releaseHead)
+    expect(refused.status).toBe(1)
+    expect(refused.output).toMatch(/ancestor|reachable/i)
+    expect(git(unreachable.dir, 'tag', '--list', 'v1.0.1')).toBe('')
   })
 
   test('the draft names C as target_commitish and notes/provenance use check evidence', () => {

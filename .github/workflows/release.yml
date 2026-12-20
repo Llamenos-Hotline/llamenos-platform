@@ -284,18 +284,21 @@ jobs:
           NEW_VERSION: ${{ needs.check.outputs.version }}
           RELEASE_SHA: ${{ needs.check.outputs.release_sha }}
         run: |
-          # The release PR was squash-merged before dispatch. Refuse to create an
-          # unreachable tag if main moved between validation and this job.
-          if [ "$(git rev-parse origin/main)" != "$RELEASE_SHA" ]; then
-            echo "::error::Release commit ${RELEASE_SHA} is no longer current origin/main; the tag would not mark the reviewed squash commit on main"
-            exit 1
-          fi
+          # The release PR was squash-merged before dispatch. Main may advance
+          # before a first attempt or a retry, but C must remain reachable from it.
+          tagged=""
           if git rev-parse "refs/tags/v${NEW_VERSION}" >/dev/null 2>&1; then
             tagged=$(git rev-parse "refs/tags/v${NEW_VERSION}^{commit}")
             if [ "$tagged" != "$RELEASE_SHA" ]; then
               echo "::error::Tag v${NEW_VERSION} already exists at ${tagged}, not release commit ${RELEASE_SHA}; refusing to move it"
               exit 1
             fi
+          fi
+          if ! git merge-base --is-ancestor "$RELEASE_SHA" origin/main; then
+            echo "::error::Release commit ${RELEASE_SHA} is not an ancestor of origin/main; refusing an unreachable tag"
+            exit 1
+          fi
+          if [ -n "$tagged" ]; then
             echo "Tag v${NEW_VERSION} already resolves to ${RELEASE_SHA} — leaving it unchanged"
           else
             git tag "v${NEW_VERSION}" "$RELEASE_SHA"
