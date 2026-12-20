@@ -147,10 +147,21 @@ async function route(req: Request): Promise<Response> {
     if (injected === 'truncate') return new Response(a.bytes.slice(0, a.bytes.length >> 1))
     if (injected === 'cut-stream') {
       // What the v0.21.9 run saw: the peer resets the stream part-way through.
+      // The error must land AFTER the first chunk has reached the wire: Bun
+      // >= 1.5 re-invokes the fetch handler when a response stream errors
+      // before anything was flushed, which would silently heal the fault
+      // inside the server (#3865). The pause lets the half-body flush, so
+      // every pinned Bun delivers a genuinely broken transfer — a reset on
+      // 1.5.0, a short body the size check catches on 1.3.5.
+      let pulled = 0
       return new Response(
         new ReadableStream({
-          start(c) {
-            c.enqueue(a.bytes.slice(0, a.bytes.length >> 1))
+          async pull(c) {
+            if (pulled++ === 0) {
+              c.enqueue(a.bytes.slice(0, a.bytes.length >> 1))
+              return
+            }
+            await Bun.sleep(50)
             c.error(new Error('PROTOCOL_ERROR'))
           },
         }),
