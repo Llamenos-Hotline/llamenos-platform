@@ -584,9 +584,10 @@ const asList = (v: string | string[] | undefined): string[] => (v === undefined 
  * condition proves they are dispatch-only and therefore do no merge-queue work.
  */
 const MAY_PRECEDE_FIRST_CHECK = /^(Checkout|Refuse to run on a fork PR|Allocate this runner's backend ports)/
-// A dispatch-only step is false for the whole merge queue, so it cannot delay the
-// early exit there. Requiring the event check first also excludes `||` and negation.
-const WORKFLOW_DISPATCH_ONLY_RE = /^\s*github\.event_name\s*==\s*'workflow_dispatch'\s*(?:&&|$)/
+// The whole condition must be one conjunction led by dispatch-event equality:
+// its false first operand short-circuits every later && for merge_group, while
+// any || branch could make the step run there.
+const WORKFLOW_DISPATCH_ONLY_RE = /^\s*github\.event_name\s*==\s*'workflow_dispatch'(?:\s*&&\s*(?![\s\S]*\|\|)[\s\S]+)?$/
 
 export interface EarlyExitTarget {
   /** The ci.yml job id: the name every marker step carries. */
@@ -766,6 +767,7 @@ describe('every long merge-queue job stops early once a real failure has decided
     for (const condition of [
       undefined,
       "github.event_name == 'workflow_dispatch' || github.ref != 'refs/heads/main'",
+      "github.event_name == 'workflow_dispatch' && X || github.ref != 'refs/heads/main'",
       "github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main'",
     ]) {
       expect(earlyExitProblems('ios-e2e', 'ios-e2e.yml:build', job(condition))).toEqual([expect.stringContaining('real work runs before')])
