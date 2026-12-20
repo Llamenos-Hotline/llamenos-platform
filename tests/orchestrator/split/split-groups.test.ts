@@ -121,12 +121,13 @@ const CONFIG_MODULE = join(ROOT, 'tests/orchestrator/split/config.ts')
 const ROOT_CONFIG = join(ROOT, 'vitest.orchestrator.config.ts')
 const mirrorConfig = join(mkdtempSync(join(tmpdir(), 'split-config-')), 'vitest.config.mjs')
 writeFileSync(mirrorConfig, `export { default } from ${JSON.stringify(CONFIG_MODULE)}\n`)
-// Once the trusted root has the split AND every wide file this tree names, exercise
-// IT so its inline list cannot drift from the mirror. A fleet run replaces the root
-// with the base's copy, which cannot know a wide file first added by this PR.
-const rootConfigSource = read('vitest.orchestrator.config.ts')
-const rootCoversWideFiles = WIDE_TEST_FILES.every((f) => rootConfigSource.includes(`'${f}'`))
-const configUnderTest = rootConfigSource.includes("name: 'fleet-wide'") && rootCoversWideFiles ? ROOT_CONFIG : mirrorConfig
+// A fleet run replaces the root with the trusted base's copy, which can predate
+// the split. Everywhere else the executable root is the config under test.
+const headDir = process.env.FLEET_CI_HEAD_DIR
+const exportedHead = headDir !== undefined && resolve(headDir) === ROOT
+const configForSplitAudit = (isExportedHead: boolean, rootConfig: string): string =>
+  isExportedHead ? mirrorConfig : rootConfig
+const configUnderTest = configForSplitAudit(exportedHead, ROOT_CONFIG)
 
 /** A copy of the environment with the parent run's vitest state removed, so a spawned run is its own. */
 function childEnv(dropPrefixes: string[]): NodeJS.ProcessEnv {
@@ -135,12 +136,17 @@ function childEnv(dropPrefixes: string[]): NodeJS.ProcessEnv {
   return env
 }
 
-function listedFiles(project?: string): string[] {
-  const args = [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'list', '--root', ROOT, '--config', configUnderTest, '--filesOnly', '--json']
+function listedFiles(project?: string, config = configUnderTest): string[] {
+  const args = [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'list', '--root', ROOT, '--config', config, '--filesOnly', '--json']
   if (project) args.push('--project', project)
   const r = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: childEnv(['VITEST']) })
   expect(r.status, r.stderr).toBe(0)
   return (JSON.parse(r.stdout) as { file: string }[]).map((e) => e.file.slice(ROOT.length + 1)).sort()
+}
+
+const expectedWideFiles = WIDE_TEST_FILES.map((f) => `tests/orchestrator/${f}`).sort()
+function expectWideGroupMatchesManifest(config: string): void {
+  expect(listedFiles('fleet-wide', config)).toEqual(expectedWideFiles)
 }
 
 interface ProjectConfig { test: { name: string; include?: string[]; exclude?: string[]; setupFiles?: string[] } }
@@ -167,9 +173,28 @@ describe('the two groups partition the orchestrator suite (#3817)', () => {
   })
 
   it('the wide group is exactly the files groups.ts names, each of which exists', () => {
-    expect(wide).toEqual(WIDE_TEST_FILES.map((f) => `tests/orchestrator/${f}`).sort())
+    expectWideGroupMatchesManifest(configUnderTest)
     expect(new Set(WIDE_TEST_FILES).size, 'a file is named twice').toBe(WIDE_TEST_FILES.length)
     for (const f of WIDE_TEST_FILES) expect(onDisk, `${f} is named wide but does not exist`).toContain(`tests/orchestrator/${f}`)
+  })
+
+  it('a missing root entry fails the ordinary-CI assertion instead of selecting the mirror', () => {
+    const omitted = WIDE_TEST_FILES[0] as string
+    const entry = `  '${omitted}',\n`
+    const rootConfigSource = read('vitest.orchestrator.config.ts')
+    expect(rootConfigSource).toContain(entry)
+    const driftedRoot = join(mkdtempSync(join(tmpdir(), 'split-root-drift-')), 'vitest.orchestrator.config.ts')
+    const driftedSource = rootConfigSource
+      .replace(entry, '')
+      .replace("from 'vitest/config'", `from ${JSON.stringify(join(ROOT, 'node_modules/vitest/dist/config.js'))}`)
+    writeFileSync(driftedRoot, driftedSource)
+
+    const ordinaryConfig = configForSplitAudit(false, driftedRoot)
+    expect(ordinaryConfig).toBe(driftedRoot)
+    expect(listedFiles('fleet-wide', ordinaryConfig)).toEqual(
+      expectedWideFiles.filter((f) => f !== `tests/orchestrator/${omitted}`),
+    )
+    expect(() => expectWideGroupMatchesManifest(ordinaryConfig)).toThrowError()
   })
 
   it('runs the real-codegen integration test wide when its protocol inputs change', () => {
