@@ -29,9 +29,13 @@ holds roots Mozilla has dropped. The three Bun images therefore use `--use-opens
 which excludes Bun's compiled-in roots, and point `SSL_CERT_FILE` to a checksum-verified
 current Mozilla bundle with `SSL_CERT_DIR=/nonexistent` (#3543).
 `scripts/check-image-trust-sources.sh` proves on each built image that `fetch`, `WebSocket`
-and `node:tls` refuse a certificate only the distro store would vouch for. This explicit
-selection matters because Bun 1.4.5 and 1.5.0 both carry roots Mozilla removed in
-December 2026. Earlier, signal-notifier and sip-bridge kept trusting the compromised
+and `node:tls` refuse a certificate only the distro store would vouch for. It then replaces
+only `SSL_CERT_FILE` with a generated throwaway CA, preserves the image's `BUN_OPTIONS`, and
+connects all three clients to `www.swisssign.com`, whose chain reaches the compiled-in
+SwissSign Gold CA - G2. Every client must report an untrusted-issuer verification failure;
+network errors, expiry and hostname mismatches fail the probe instead of counting as proof.
+This explicit selection matters because Bun 1.4.5 and 1.5.0 both carry roots Mozilla removed
+in December 2026. Earlier, signal-notifier and sip-bridge kept trusting the compromised
 eMudhra hierarchy on Bun 1.3.5 after every Debian bundle in the repo was patched. Trivy,
 which scans packages, cannot see a runtime's selected roots.
 
