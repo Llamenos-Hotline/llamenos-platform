@@ -4149,7 +4149,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       })
 
       it('calls a skipped PR-head suite wiring drift, not a deferral (#3788)', () => {
-        for (const skipped of [{ ANDROID: 'true' }, { BACKEND: 'true' }]) {
+        const skippedPrHead: Array<Record<string, string>> = [{ ANDROID: 'true' }, { BACKEND: 'true' }]
+        for (const skipped of skippedPrHead) {
           const r = audit({ EVENT_NAME: 'pull_request', ...skipped })
           expect(r.code).toBe(1)
           expect(r.summary).not.toContain('E2E: NOT RUN on this PR')
