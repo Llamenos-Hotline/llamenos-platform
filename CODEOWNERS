@@ -143,7 +143,7 @@ knope.toml                          @rhonda-rodododo
 
 # ─── scripts/: key generation, signing, installers, updater, and gates ──
 # scripts/ as a whole is the infra lane's to write (see
-# .claude/agents/fragments/infra-supervisor.md.source) — dev, setup and build helpers
+# .claude/agents/fragments/infra-supervisor.md) — dev, setup and build helpers
 # merge on green like any other lane work. The entries below are the two
 # subsets that need a human even though a lane may author them:
 #   1. where one quiet edit compromises every install rather than one build;

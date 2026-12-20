@@ -297,10 +297,10 @@ SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'
 # the `backend` flag.
 #
 # .claude/agents/ is orchestrator INPUT, not documentation: loadLanes() and
-# loadLaneScopes() parse the lane fragment sources into lane briefs and the scope gate,
+# loadLaneScopes() parse fragments/*.md into lane briefs and the scope gate,
 # and tests/orchestrator/{scope,fragments,shared-fragment}.test.ts read the
 # real files — including the rail that fails when an assembled
-# <lane>-supervisor.md is stale against its fragment. The source files match
+# <lane>-supervisor.md is stale against its fragment. Its `.md` files match
 # DOCS_ONLY_EXEMPT_RE, so before this an agents-only PR (#981) set no flag and
 # skipped backend-unit, the one job that checks them.
 #
