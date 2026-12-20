@@ -748,17 +748,14 @@ lane parked work that was already diagnosed.
    reads the tracked tree once (`git ls-tree HEAD` of the runtime checkout,
    which is origin/main). For every item about to be dispatched, the paths its
    title and body cite are matched against the lane table:
-   - the lane owns **any** cited path → dispatched (it reaches the rest through
-     grants at PR open);
+   - the lane owns **any** cited path → dispatched (its worker may change the
+     rest too; the owning lanes review);
    - it owns **none** → `MISROUTED`: no worker is launched, no attempt is spent,
      no lane slot is taken, and the issue's `lane:` label is moved to the lane
      that owns the paths. The ledger row and the issue comment name the lane,
      the paths and the target, once per distinct verdict. When no lane owns the
      paths, that is reported as its own finding (a hole in the lane table) and
      nothing is moved;
-   - a worker that reports `BLOCKED` naming paths only another lane's own PR
-     may write (grant-excluded, owned elsewhere) is re-routed the same way,
-     instead of being parked behind `needs-human`;
    - an `agent-dispatchable` issue with **no** `lane:` label is reported every
      pass (`unrouted:` in the tick output — six `other-lane` rejections used to
      add up to silence, #2623) and labelled when one lane clearly owns its
@@ -774,8 +771,8 @@ lane parked work that was already diagnosed.
    "issue × lane". `scripts/fleet-triage.ts` uses the same router and no longer
    emits `needs-split`: three implicated lanes is one cross-lane change
    authored by one lane (the dominant one, or the contract owner), not a reason
-   to split. The grant comment at PR open names each lane as the reviewer of
-   its own files.
+   to split. The gate's `review lanes:` line names the lanes that own the
+   files outside the author's.
 5. **Labels say what is true.** `lane:` is corrected by routing. `needs-human`
    means **a human must act**, and an agent proposal is `agent-proposed` — see below.
 
@@ -837,11 +834,11 @@ silence.
 
 | Path | Owner | Why |
 |---|---|---|
-| `.claude/agents/fragments/` | **no lane**, grant-excluded | The fragments declare every lane's scope; a lane that could edit them could widen its own authority inside a branch. Written only on a non-fleet branch. The one deliberate `WITHHELD_BY_DESIGN` entry. |
+| `.claude/agents/fragments/` | **no lane**, supply chain | The fragments declare every lane's scope. Any PR may change them (#3860): the gate judges from the BASE commit's fragments, so an edit cannot widen the scope judging it. The one deliberate `WITHHELD_BY_DESIGN` entry. |
 | `docs/security/`, `docs/protocol/`, `docs/architecture/E2EE_ARCHITECTURE.md` | shared, exclusively | Authority over the wire format and the crypto architecture is not bundled with operator tooling. |
-| the rest of `.claude/` (settings, hooks, skills, rendered agents) | infra, grant-excluded | Settings and hooks execute code and skills are instructions a worker executes. #1967 proposed leaving skills unowned; the #2935 ruling gave them an owner instead, and grant exclusion plus the CODEOWNERS catch-all keep any change to them on infra's own PR with a human reviewing it. |
+| the rest of `.claude/` (settings, hooks, skills, rendered agents) | infra, supply chain | Settings and hooks execute code and skills are instructions a worker executes. #1967 proposed leaving skills unowned; the #2935 ruling gave them an owner instead. A change to them needs the security review, and the CODEOWNERS catch-all puts a human on it. |
 | `docs/deployment/`, `docs/runbooks/`, `docs/operations/` | infra (platform lanes own their surface's docs too) | #1967 recorded this grant as declined, because some of these documents are what an operator verifies a release against. The #2935 ruling granted it; the control that remains is the CODEOWNERS catch-all, which puts a human on every merge. |
-| `.github/ci/audit-allowlist.txt` | infra, grant-excluded | A grant cannot reach it, so no other lane can add a line to silence its own finding. "Removal-only" is not expressible as a path grant; #1967's suggested mechanism (a check that a new line carries a tracking issue and an expiry) is separate work. |
+| `.github/ci/audit-allowlist.txt` | infra, supply chain | A line added to silence a finding gets the security review. #1967's suggested mechanism (a check that a new line carries a tracking issue and an expiry) is separate work. |
 | Mac host files | infra authors, mac reviews | See point 2. |
 
 ## Cross-lane PRs: lane scope is routing, not a gate (#3056)
@@ -864,11 +861,11 @@ labels that changed nothing it was allowed to do. So the two halves were split:
 | Class | What `fleet/verify` does | Why |
 |---|---|---|
 | **Never-write** (`NEVER_WRITE_PATHS` — secrets, and a private key in any file) | **Refuses.** Absolute; binds even an unrestricted lane. | A security control, unchanged. |
-| **Supply chain** (`GRANT_EXCLUDED_PATHS`) outside the PR's own lane | **Refuses.** | CI, deploy and the scanner config are the one outside-the-lane class no label ever excused. Only the owning lane's own PR writes them. |
-| **Trust anchor** | Holds for a human sign-off on the exact head. | Unchanged (#2556). |
+| **Supply chain** (`GRANT_EXCLUDED_PATHS`), from any branch | **Passes.** Lists the files and why; `fleet/review` then needs a security-reviewer PASS (below). | CI, deploy, scanner and dependency files decide what builds and ships. |
+| **Trust anchor** | **Passes.** Shows the files; the release reviews them. | #3189. |
 | **Any other path outside the authoring lane** | **Passes.** Reports `reviewLanes`: the lanes that own those files. | Routing metadata — who should review — not evidence of a defect. |
 
-`checkScopeRouting` (`src/scope.ts`) makes the split; `reviewLanesFor`
+`checkScope` (`src/scope.ts`) finds the outside files; `reviewLanesFor`
 (`src/route.ts`) attributes each outside file to the one lane whose owned
 pattern matches it longest. A path several lanes own equally specifically (a
 shared-write grant such as `package.json` or the locale files) names nobody,
@@ -892,16 +889,15 @@ which is a separate decision.
 **The branch no longer decides review routing.** `reviewLanesFor` takes the
 lanes' own scopes, not the PR's lane, so a PR whose branch is not
 `fleet/<lane>/<item>` (every manually dispatched unit) gets the same routing
-as one that is. For such a PR the own lane is `UNSCOPED_LANE`, which owns
-nothing, so every non-secret path is "outside" it *for routing* — and, because
-it owns no supply-chain path either, every one of those is refused (#3308; see
-"The supply-chain refusal does not depend on the branch name" below).
+as one that is. For such a PR, and for a branch naming a lane that does not
+exist, the own lane is `UNSCOPED_LANE`, which owns nothing, so every non-secret
+path is "outside" it for routing.
 
 Details worth keeping:
 
 - **Never-write is `SECRET_PATH_PATTERNS` only.** `deploy/` and
   `.github/workflows/` are deliberately *not* in it, because lanes
-  legitimately own some of them; that is what `GRANT_EXCLUDED_PATHS` is for.
+  legitimately own some of them; they are on `GRANT_EXCLUDED_PATHS` instead.
   Committed TEMPLATES of a secret (`.env.example`, `keystore.properties.example`)
   are not secrets: the never-write comparison is `matchesSecretPath`, which
   subtracts `SECRET_TEMPLATE_SUFFIXES` from the match (#1253), only for
@@ -914,10 +910,11 @@ Details worth keeping:
   but *not* on it, because a cross-lane fix such as #1060 genuinely needs
   `scripts/bootstrap-admin.ts`. `.github/ci/` is likewise absent: lint
   baselines, already shared-write, not supply chain. The name
-  `GRANT_EXCLUDED_PATHS` is historical.
+  `GRANT_EXCLUDED_PATHS` is historical: there are no grants, and the list only
+  decides what needs the security review.
 - **A fragment can own paths without being a lane.** `mac-supervisor` owns a
-  machine, so nothing is dispatched to it and a `fleet/mac/<item>` branch stays
-  "unknown lane". `SCOPE_ONLY_LANE_IDS` in `config.ts` names the fragments that
+  machine, so nothing is dispatched to it and a `fleet/mac/<item>` branch is
+  judged as lane-less. `SCOPE_ONLY_LANE_IDS` in `config.ts` names the fragments that
   are nonetheless a *reviewer* (`reviewLanesFor` reads `loadGrantableLanes`;
   `loadLanes`, which dispatch/doctor/digest use, never contains one), narrowed
   to `SCOPE_ONLY_GRANT_PATHS` — the runbook — so the disk guard and
@@ -928,42 +925,34 @@ Details worth keeping:
   fragment is missing or unparseable, has `owned: []`; `reviewLanesFor` skips
   it, so "no ownership check" never reads as "owns this file".
 
-### The supply-chain refusal does not depend on the branch name (#3308)
+### Supply-chain changes earn a security review (#3860)
 
-The lane is read out of the branch NAME (`fleet/<lane>/<item>`), and the name is
-the one string the author picks. Until #3308 a name that parsed to no lane
-resolved to `UNSCOPED_LANE` and `checkScopeRouting` skipped the supply-chain
-comparison for a lane that owns nothing: the same five CI/deploy files were
-`scope=pass` on `unit9-1770` and `scope=fail` on `fleet/desktop/3181`. That was a
-missing default, not a grant model — nothing resolved a non-lane branch to a lane
-that legitimately owned those paths; the comparison was simply not made.
+No `fleet/verify` refusal depends on a PR's lane, and so none depends on its
+branch name, which is the one string the author picks. A diff that writes a
+path in `GRANT_EXCLUDED_PATHS` (less `GRANT_EXCLUSION_EXCEPTIONS`;
+`supplyChainFiles`, `config.ts`) is held by `fleet/review` instead:
+`decideReviewSet` adds `crypto-security-reviewer` to the review set, so the
+check cannot pass without that reviewer's PASS on the current head. The set is
+part of the verdict cache key, so a cached general-only PASS never satisfies
+such a diff. `fleet/verify` runs when the PR opens and reads no verdict, so it
+lists the files and the reason. No label and no human hand-off is involved;
+code-owner approval follows the normal flow.
 
-Now a lane that owns nothing owns no supply-chain path, so **every** branch is
-refused a path in `GRANT_EXCLUDED_PATHS` unless its resolved lane owns it. A name
-that only resembles a lane (`fleet-infra-1`, `fleet/infra`, `fleet/infra/1/x`,
-`Fleet/infra/1`) parses to no lane and is refused like any other.
+The two standing no-review rulings still hold: knope's release PR, proven by
+`releasePrShape` (the branch AND a diff that is only a version swap in
+knope-listed files), and a dependency PR whose author and every commit are a
+GitHub-verified bot's (`commitsAllBotAuthored`) with no reviewer asked for by
+label or description.
 
-Two kinds of PR are automation and have no author to give a lane: knope's release
-PR and Dependabot's bumps. `automatedProvenance` (ci.ts) admits them on evidence
-the sender cannot pick — `releasePrShape` (the branch AND a diff that is only a
-version swap in knope-listed files), or the PR author AND every commit a
-GitHub-verified bot's (`commitsAllBotAuthored`) — never on the name. It lifts the
-supply-chain refusal only; never-write still binds, an unreadable lookup is the
-strict case, and the waiver is printed in the check's output
-(`supply-chain refusal lifted: …`).
+Agent fragments may change on any branch too (`fragment-route.ts`). A head
+whose fragments break the loader's limits is refused, as is a rendered agent
+definition that differs from what the base's `build-agents.sh` renders. The
+lane-scope delta is shown, not gated: `fleet-verify.yml` judges from a trusted
+checkout of the base, so an edit cannot widen the scope judging it.
 
-In a merge group the judged head is a commit the queue built, which is in no
-PR's commit list (#3599). There the commits are checked against the PR's head
-from the live PR read, and only once the group's tree equals `git merge-tree
-<group base> <PR head>`: the group holds that PR and nothing else. A group
-carrying another change, even to a file the PR also touches, is refused, as is
-an unreadable head or a head that no longer merges onto the base.
-
-Known residual, unchanged: a `fleet/<lane>/<item>` name still *claims* that lane,
-so an author can name a branch `fleet/infra/x` to be judged as infra. CODEOWNERS
-and the required non-author review bind such a PR either way. Closing it needs a
-lane that comes from something other than the name; that is a separate decision.
-`NEVER_WRITE_PATHS` and CODEOWNERS bind universally.
+What does not protect this: `fleet/verify` and `fleet/review` run their
+workflow files from the PR's own copy on `pull_request` events, so a change to
+those files is held by code-owner approval, not by the checks themselves.
 
 ## The merge-queue guard: only the supervisor queues a fleet PR (#1894)
 
