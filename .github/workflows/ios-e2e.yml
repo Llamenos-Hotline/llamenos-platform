@@ -2,7 +2,11 @@
 #
 # Called by ci.yml's `ios-e2e` job whenever a change touches iOS paths, which
 # puts it inside the `ci-status` required aggregate: a failing UI test blocks
-# the merge. Also runnable by hand (workflow_dispatch) for a full re-run.
+# the merge. Also runnable by hand (workflow_dispatch) against main, and called
+# by ios-e2e-on-demand.yml for a same-repository PR that asks with an
+# ios-e2e-* label; that run is advisory. Every caller grants this workflow read
+# scopes only, so no job here may ask for more: GitHub would fail the caller at
+# startup, even for a job it then skips.
 #
 # History this replaces (#661, #1221): from 2026-05-04 (#168) the UI target was
 # not a member of the `Llamenos` scheme's test action, so `build-for-testing`
@@ -39,6 +43,12 @@ on:
           so an unset or unrecognised value never silently narrows the gate.
         type: string
         default: full
+      shard-matrix:
+        description: >-
+          JSON `ui` matrix entries replacing the tier's full set, to run some of
+          its shards. The shard total stays the tier's. Empty runs them all.
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       include-quarantined:
@@ -184,6 +194,19 @@ jobs:
             echo "::error::ios-e2e/build FAILED: fork-pr-guard — this job runs on a self-hosted runner and must never process a fork PR (head repo '$HEAD_REPO' != '$THIS_REPO')"
             exit 1
           fi
+
+      # A manual run of THIS workflow is main only: refuse it before checkout,
+      # rather than quietly test main and list the result under the branch that
+      # was asked for. `workflow_ref` names the top-level workflow, so a manual
+      # CI run of a branch, which calls this one, still tests that branch.
+      - name: Refuse a manual run of this workflow from any ref but main
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          contains(github.workflow_ref, '/.github/workflows/ios-e2e.yml@') &&
+          github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::ios-e2e/build FAILED: a manual run of this workflow is main only; dispatch CI (ci.yml) to test a branch"
+          exit 1
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -858,9 +881,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `--total` below is `strategy.job-total`, so the shard count follows
-        # this list automatically — the smoke tier partitions its own classes
-        # across 2 shards rather than running a fraction of the full 4.
+        # `--total` below is the TIER's shard count, not this list's length: the
+        # smoke tier partitions its own classes across 2 shards rather than
+        # running a fraction of the full 4, and `shard-matrix` can name a
+        # single shard of either. tests (scripts/ci/ios-e2e-workflows.test.ts)
+        # fail if the total and the default lists disagree.
         #
         # Every shard that runs tests does so on the Mac, and the shard count is
         # deliberately MORE than the two runners. The only Linux placement is an
@@ -904,9 +929,9 @@ jobs:
         # Wall-clock for a full-tier run is therefore two shard-lengths
         # (~60 minutes) after `build`, rather than ~30 on a good day and an
         # ejection on a bad one. The merge queue's check budget is 90 minutes.
-        include: ${{ fromJSON(inputs.tier == 'smoke'
+        include: ${{ fromJSON(inputs.shard-matrix || (inputs.tier == 'smoke'
           && '[{"shard":0,"host":"mac"},{"shard":1,"host":"mac"}]'
-          || '[{"shard":0,"host":"mac"},{"shard":1,"host":"mac"},{"shard":2,"host":"mac"},{"shard":3,"host":"mac"}]') }}
+          || '[{"shard":0,"host":"mac"},{"shard":1,"host":"mac"},{"shard":2,"host":"mac"},{"shard":3,"host":"mac"}]')) }}
 
     steps:
       # MANDATORY, and must stay the literal first step — same guard, same
@@ -1330,8 +1355,10 @@ jobs:
           # ci-mac-shards.txt on a Mac shard. That is all four now. Must match
           # the `host: mac` entries in the matrix above; guards.test.ts asserts
           # the two agree, and that no entry names a hosted host at all.
+          # One comma-separated CLI argument, not three array entries.
+          # shellcheck disable=SC2054
           extra+=(--mac-shards 0,1,2,3)
-          python3 apps/ios/scripts/ui-tests.py shard --index ${{ matrix.shard }} --total ${{ strategy.job-total }} "${extra[@]}" | tee "$RUNNER_TEMP/shard-args.txt"
+          python3 apps/ios/scripts/ui-tests.py shard --index ${{ matrix.shard }} --total ${{ inputs.tier == 'smoke' && 2 || 4 }} "${extra[@]}" | tee "$RUNNER_TEMP/shard-args.txt"
           test -s "$RUNNER_TEMP/shard-args.txt" || { echo "::error::shard ${{ matrix.shard }} selected no test classes"; exit 1; }
 
       # The app's own log, for the whole test run (#2283). Until this existed a UI

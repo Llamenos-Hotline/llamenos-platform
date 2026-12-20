@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import ts from 'typescript'
 import { parse as parseYaml } from 'yaml'
 import { evalTemplate, type ExprValue } from './helpers/github-expr'
 
@@ -655,6 +656,91 @@ const HAND_POSTED_CHECK = new RegExp([
   String.raw`actions/create-check`,
 ].join('|'))
 
+/** github-script globals that reach the API by a route the walk below does not follow. */
+const OTHER_API_ROUTES = new Set([
+  'arguments', 'eval', 'exec', 'fetch', 'Function', 'getOctokit', 'globalThis', 'octokit', 'require', '__original_require__',
+])
+
+/** The declaration `reference` reads, as a string or template literal — only
+ *  when the name is bound exactly once, by a `const` that encloses it. */
+function constLiteral(reference: ts.Identifier, bindings: readonly ts.NamedDeclaration[]): ts.Expression | undefined {
+  const [binding, second] = bindings.filter((b) => b.name !== undefined && ts.isIdentifier(b.name) && b.name.text === reference.text)
+  if (binding === undefined || second !== undefined || !ts.isVariableDeclaration(binding)) return undefined
+  const list = binding.parent
+  if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.Const) === 0 || !ts.isVariableStatement(list.parent)) return undefined
+  const scope = list.parent.parent
+  for (let node: ts.Node | undefined = reference.parent; node !== undefined; node = node.parent) {
+    if (node === scope) return binding.initializer
+  }
+  return undefined
+}
+
+/** Whether the `context` this call sends is one literal or template that no required name matches. */
+function sendsAdvisoryContext(call: ts.CallExpression, bindings: readonly ts.NamedDeclaration[], required: readonly string[]): boolean {
+  const [argument] = call.arguments
+  if (call.arguments.length !== 1 || argument === undefined || !ts.isObjectLiteralExpression(argument)) return false
+  let value: ts.Expression | undefined
+  for (const property of argument.properties) {
+    // A later spread or computed key can replace whatever `context` came before it.
+    if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name)) value = undefined
+    else if (property.name.text === 'context') value = ts.isPropertyAssignment(property) ? property.initializer : undefined
+  }
+  if (value !== undefined && ts.isIdentifier(value)) value = constLiteral(value, bindings)
+  if (value === undefined) return false
+  let literals: string[]
+  if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) literals = [value.text]
+  else if (ts.isTemplateExpression(value)) literals = [value.head.text, ...value.templateSpans.map((span) => span.literal.text)]
+  else return false
+  // Case-insensitive because GitHub's commit-status `context` is.
+  const possible = new RegExp(`^${literals.map((literal) => literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*')}$`, 'i')
+  return required.every((name) => !possible.test(name))
+}
+
+/**
+ * #3756. Whether everything a `github-script` step writes is a commit status
+ * that can never carry a required name. Judged on the parsed script, so a
+ * comment or an unrelated `context:` proves nothing, and held to an allowlist:
+ * `github` may only be called as `github.rest.<area>.<method>(…)`, where the
+ * method reads (`get…`/`list…`) or is a proven `createCommitStatus`.
+ */
+function postsOnlyAdvisoryStatuses(step: { uses?: unknown; with?: { script?: unknown } }, body: string, required: readonly string[]): boolean {
+  const script = step.with?.script
+  if (!String(step.uses).startsWith('actions/github-script@') || typeof script !== 'string') return false
+  const mentions = body.matchAll(new RegExp(HAND_POSTED_CHECK, 'g'))
+  if ([...mentions].some(([mention]) => !mention.startsWith('repos.createCommitStatus'))) return false
+
+  // github-script runs the body inside an async function; parse it as one.
+  const wrapped = `async function step() {\n${script}\n}`
+  const { diagnostics } = ts.transpileModule(wrapped, { fileName: 'step.js', reportDiagnostics: true, compilerOptions: { allowJs: true, target: ts.ScriptTarget.Latest } })
+  if (diagnostics?.length !== 0) return false
+
+  const bindings: ts.NamedDeclaration[] = []
+  const writes: ts.CallExpression[] = []
+  let followed = true
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isParameter(node) || ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) || ts.isClassDeclaration(node) || ts.isClassExpression(node)) bindings.push(node)
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) followed = false
+    if (ts.isIdentifier(node) && !((ts.isPropertyAccessExpression(node.parent) || ts.isPropertyAssignment(node.parent)) && node.parent.name === node)) {
+      if (OTHER_API_ROUTES.has(node.text)) followed = false
+      if (node.text === 'github') {
+        const rest = node.parent
+        const area = rest.parent
+        const method = area?.parent
+        const call = method?.parent
+        if (ts.isPropertyAccessExpression(rest) && rest.name.text === 'rest' && ts.isPropertyAccessExpression(area) &&
+          method !== undefined && ts.isPropertyAccessExpression(method) && call !== undefined && ts.isCallExpression(call) && call.expression === method) {
+          if (method.name.text === 'createCommitStatus') writes.push(call)
+          else if (!/^(?:get|list)/.test(method.name.text)) followed = false
+        } else followed = false
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile('step.js', wrapped, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS))
+  return followed && writes.length > 0 && writes.every((call) => sendsAdvisoryContext(call, bindings, required))
+}
+
 /**
  * #2816. The ruleset requires each context with `integration_id: any`, so a
  * check run named after one is a carrier whichever app posted it — and every
@@ -667,8 +753,10 @@ const HAND_POSTED_CHECK = new RegExp([
  *    HTTP double, never a list of strings that claims to be that;
  *  - a workflow step that creates a check run or commit status by hand.
  *
- * The second is flagged whatever its name: a hand-posted check cannot be
- * named by static analysis, and nothing in this repo has a reason to post one.
+ * The second is flagged whatever its name, with one exemption: a
+ * `github-script` step whose every write is proven to be a commit status that
+ * can never carry a required name (`postsOnlyAdvisoryStatuses`). Anything that
+ * proof cannot follow remains a violation.
  */
 export function analyseForeignCarriers(
   workflows: readonly Workflow[],
@@ -694,8 +782,8 @@ export function analyseForeignCarriers(
         const body = [typeof step.run === 'string' ? step.run : '', typeof step.uses === 'string' ? step.uses : '',
           typeof step.with?.script === 'string' ? step.with.script : ''].join('\n')
         const hit = HAND_POSTED_CHECK.exec(body)
-        if (hit !== null) {
-          violations.push(`${file}#${key}: creates a check run or commit status by hand (\`${hit[0].trim()}\`) — a carrier the workflow analysis cannot name, and the ruleset accepts it for any required context (#2816)`)
+        if (hit !== null && !postsOnlyAdvisoryStatuses(step, body, required)) {
+          violations.push(`${file}#${key}: creates a check run or commit status by hand (\`${hit[0].trim()}\`) — a carrier the workflow analysis cannot exclude from the required contexts, which the ruleset accepts (#2816)`)
         }
       }
     }
