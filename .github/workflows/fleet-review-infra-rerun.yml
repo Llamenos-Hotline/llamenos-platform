@@ -18,7 +18,8 @@
 # marker, `<!-- fleet-review:infra-run:<run id>:<class> -->`. No marker from
 # THIS run means this run reached a verdict (or an earlier run already posted
 # the notice for this head) and nothing is re-run. Only classes a re-run can
-# help are re-run; every other class names its remedy in the comment.
+# help (an explicit allowlist) are re-run; every other class names its remedy
+# in the comment.
 #
 # WHAT IT NEVER DOES. No checkout, no repository code, no secrets, no PR
 # input in a script (everything reaches the shell through `env:`). A fork's
@@ -70,8 +71,14 @@ jobs:
             echo "run $RUN_ID posted no infrastructure notice — nothing to re-run"
             exit 0
           fi
+          # An explicit ALLOWLIST of the classes a plain re-run can fix: the
+          # engine did not answer, or answered without a readable verdict.
+          # Every other class — and any class added later — is NOT re-run, and
+          # its comment names the remedy (a quota stays exhausted, a base stays
+          # stale, a partial review stays partial).
           case "$class" in
-            not-requested|unreviewed|tree-changed|review-set-unresolved|scope|budget-exhausted|review-quota-exhausted|base-stale|base-predates-gate|review-disabled|engine-auth|engine-misconfigured|unclassified)
+            engine-unavailable|engine-unreadable) ;;
+            *)
               echo "no automatic re-run for $class — the remedy is named in the comment"
               exit 0
               ;;

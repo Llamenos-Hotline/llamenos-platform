@@ -3374,7 +3374,7 @@ jobs:
       # re-run once where a re-run can help. The dedup marker is also the
       # re-run cap: the re-run finds the marker and stops, so one automatic
       # re-run is the most any head+class gets.
-      - name: Infrastructure outcome — comment, and re-run once (#3861)
+      - name: Infrastructure outcome — comment once (#3861)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -3427,7 +3427,7 @@ jobs:
           # #3868 F4: the re-run lives in fleet-review-infra-rerun.yml, not
           # here. This job holds `actions: read` (a re-run needs `actions:
           # write`) and the run is still executing while this step runs, so
-          # `gh run rerun` on it could only warn. That workflow fires on the
+          # a re-run of it could only warn. That workflow fires on the
           # run's COMPLETION, reads the run marker above, and re-runs it once.
 
   # #2813: what makes a review request reach the required context without

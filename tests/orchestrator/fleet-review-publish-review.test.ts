@@ -22,7 +22,7 @@ import { parse as parseYaml } from 'yaml'
 const FLEET_REVIEW_YML = join(process.cwd(), '.github', 'workflows', 'fleet-review.yml')
 const INFRA_RERUN_YML = join(process.cwd(), '.github', 'workflows', 'fleet-review-infra-rerun.yml')
 const REVIEW_STEP = 'Post the fleet review — REQUEST_CHANGES or COMMENT (#3861)'
-const INFRA_STEP = 'Infrastructure outcome — comment, and re-run once (#3861)'
+const INFRA_STEP = 'Infrastructure outcome — comment once (#3861)'
 
 interface WorkflowStep { name?: string; run?: string }
 interface WorkflowDoc { jobs: Record<string, { steps: WorkflowStep[] }> }
@@ -300,13 +300,14 @@ describe('rail: the capped infrastructure re-run is a SEPARATE workflow_run work
     expect(comment).toContain(RUN_MARKER('engine-unavailable'))
   })
 
-  it('a notice this run posted for a recoverable class re-runs the completed run', () => {
-    const r = rerun([`notice\n${RUN_MARKER('engine-unavailable')}`])
+  it.each(['engine-unavailable', 'engine-unreadable'])('a notice this run posted for the recoverable class %s re-runs the completed run', (cls) => {
+    const r = rerun([`notice\n${RUN_MARKER(cls)}`], cls)
     expect(r.status, r.out).toBe(0)
     expect(calls().some((c) => c.startsWith('run rerun 77'))).toBe(true)
   })
 
-  it.each(['not-requested', 'unreviewed', 'tree-changed', 'budget-exhausted', 'base-stale', 'engine-auth'])(
+  // An ALLOWLIST: every class not named above — and any class added later — is not re-run.
+  it.each(['not-requested', 'unreviewed', 'tree-changed', 'budget-exhausted', 'base-stale', 'engine-auth', 'engine-quota', 'partial-fail', 'partial-pass', 'a-class-added-later'])(
     'class %s is not re-run — the comment names the remedy', (cls) => {
       const r = rerun([`notice\n${RUN_MARKER(cls)}`], cls)
       expect(r.status, r.out).toBe(0)
