@@ -83,7 +83,7 @@ RUN bun run build:server --sourcemap
 # the build output, so none of it belongs in the image.
 #
 # Keeping the builder stage byte-identical preserves reproducibility: the
-# same pinned Bun 1.3.5 image produces dist/, we just stop publishing the
+# same pinned Bun 1.5.0 image produces dist/, we just stop publishing the
 # scaffolding around it.
 FROM scratch
 

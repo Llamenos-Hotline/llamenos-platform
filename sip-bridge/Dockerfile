@@ -3,9 +3,9 @@
 ARG TARGETARCH
 
 # Builder and runtime are the same Bun release, pinned to the same image and
-# digest as deploy/docker/Dockerfile's `deps` stage, and to the SAME Bun version
-# as .mise.toml and every workflow's bun-version pin (#3865) — see that stage;
-# scripts/ci/bun-version-pins.test.ts fails on any divergence.
+# digest as deploy/docker/Dockerfile's `deps` stage and to .mise.toml's dev/CI
+# tool pin — one Bun version everywhere (#3865), enforced by
+# scripts/ci/bun-version-pins.test.ts.
 FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS base
 WORKDIR /app
 
