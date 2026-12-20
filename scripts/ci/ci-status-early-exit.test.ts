@@ -91,7 +91,7 @@ function runStatus(results: Record<string, string>, jobs: FakeJob[] | null): { c
 
 describe('ci-status and early exits', () => {
   test('the jobs that early-exit are required by ci-status', () => {
-    for (const id of ['ios-build-test', 'ios-e2e', 'android-build-test', 'android-e2e', 'desktop-e2e', 'e2e', 'backend-bdd', 'backend-bdd-opt-in']) {
+    for (const id of ['ios-build-test', 'ios-e2e', 'android-build-test', 'android-e2e', 'desktop-e2e', 'e2e', 'backend-bdd']) {
       expect(NEEDS).toContain(id)
     }
   })

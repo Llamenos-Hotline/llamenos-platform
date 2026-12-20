@@ -125,9 +125,9 @@ describe('every consumer of the ban key also supplies the messaging key', () => 
   it('ci.yml creates both keys in each step that writes a compose .env', () => {
     const text = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8')
     const sources = text.match(/source scripts\/lib\/server-hash-keys\.sh/g) ?? []
-    expect(sources.length).toBe(2)
+    expect(sources.length).toBe(1)
     expect(text).not.toContain('ensure_ban_hash_key_file')
-    expect((text.match(/ensure_hash_key_files deploy\/docker\/secrets 0444/g) ?? []).length).toBe(2)
+    expect((text.match(/ensure_hash_key_files deploy\/docker\/secrets 0444/g) ?? []).length).toBe(1)
   })
 
   it('every compose file that declares the ban-hash-key secret declares the messaging-hash-key secret too', () => {

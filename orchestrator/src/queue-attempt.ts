@@ -130,7 +130,6 @@ export const QUEUE_ONLY_JOB_FLAGS: Record<string, readonly JobScheduleFlag[]> = 
   'e2e': ['desktop', 'backend', 'desktop_forced_full'],
   'desktop-e2e': ['desktop', 'backend', 'desktop_forced_full'],
   'backend-bdd': ['backend'],
-  'backend-bdd-opt-in': ['backend'],
   'android-build-test': ['android'],
   'android-e2e': ['android', 'backend', 'android_forced_full'],
   'ios-build-test': ['ios'],

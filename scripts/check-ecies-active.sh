@@ -20,7 +20,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROTOCOL_DIR="$SCRIPT_DIR/../docs/protocol"
+PROTOCOL_DIR="${ECIES_PROTOCOL_DIR:-$SCRIPT_DIR/../docs/protocol}"
 PROTOCOL="$PROTOCOL_DIR/PROTOCOL.md"
 
 if [ ! -f "$PROTOCOL" ]; then
@@ -45,50 +45,27 @@ if [ "${#FILES[@]}" -lt 10 ]; then
   exit 1
 fi
 
-VIOLATIONS=()
-
-IN_ALLOWED_SECTION=0
-
-while IFS= read -r line; do
-  # Enter allowed sections when hitting legacy/appendix markers
-  if echo "$line" | grep -qE "^### 2\.2\.1|^## Appendix|^> \*\*Legacy|^> \*\*Historical|^> \*\*Deprecated|^> \*\*Migration Note|^### 2\.13 Legacy"; then
-    IN_ALLOWED_SECTION=1
-  fi
-
-  # Return to active-doc mode only on non-appendix main sections (## 1. through ## 7.)
-  if echo "$line" | grep -qE "^## [1-7]\." && ! echo "$line" | grep -qE "^## Appendix"; then
-    IN_ALLOWED_SECTION=0
-  fi
-
-  # Subsections 2.3 onward exit the legacy section 2.2.1
-  if echo "$line" | grep -qE "^### 2\.[3-9]|^### 2\.(1[0-9])"; then
-    IN_ALLOWED_SECTION=0
-  fi
-
-  # Section 2.13 Transcription (not "Legacy") is outside allowed sections
-  if echo "$line" | grep -qE "^### 2\.13 Transcription"; then
-    IN_ALLOWED_SECTION=0
-  fi
-
-  if [ "$IN_ALLOWED_SECTION" -eq 1 ]; then
-    continue
-  fi
-
-  # Check for forbidden patterns (legacy ECIES function calls/names in pseudocode)
-  if echo "$line" | grep -qiE "eciesWrapKey|eciesUnwrapKey|secp256k1\.getSharedSecret|nsec_bech32|NIP-44"; then
-    VIOLATIONS+=("$line")
-  fi
-done < <(cat "${FILES[@]}")
-
-if [ ${#VIOLATIONS[@]} -gt 0 ]; then
+# One awk process preserves section state across file boundaries. The previous
+# shell loop forked several grep processes per line and took about 48 seconds.
+if ! awk '
+  /^### 2\.2\.1|^## Appendix|^> \*\*Legacy|^> \*\*Historical|^> \*\*Deprecated|^> \*\*Migration Note|^### 2\.13 Legacy/ {
+    allowed = 1
+  }
+  /^## [1-7]\./ {
+    allowed = 0
+  }
+  /^### 2\.[3-9]|^### 2\.(1[0-9])|^### 2\.13 Transcription/ {
+    allowed = 0
+  }
+  !allowed && tolower($0) ~ /ecieswrapkey|eciesunwrapkey|secp256k1\.getsharedsecret|nsec_bech32|nip-44/ {
+    print "  " $0
+    violations++
+  }
+  END { exit violations > 0 ? 1 : 0 }
+' "${FILES[@]}"; then
   echo "❌ Legacy crypto primitives found in active protocol sections:"
   echo "   Move ECIES/nsec/NIP-44 references to Appendix C or add a Legacy notice."
-  echo ""
-  for v in "${VIOLATIONS[@]}"; do
-    echo "  $v"
-  done
   exit 1
 fi
 
 echo "✅ No legacy crypto primitives in active protocol sections (${#FILES[@]} files scanned)."
-exit 0
