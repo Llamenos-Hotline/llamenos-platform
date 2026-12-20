@@ -92,6 +92,34 @@ const INFRA = '.claude/agents/fragments/infra-supervisor.md'
 const INFRA_RENDERED = '.claude/agents/infra-supervisor.md'
 const SITE_BULLET = '- `site/` — Marketing site (Cloudflare Pages)\n'
 const PROBE_BULLET = '- `tools/fleet-probe/` — a path added by the scope-delta test\n'
+const SUPERVISORS = ['desktop', 'ios', 'android', 'backend', 'shared', 'infra', 'mac'] as const
+const MIGRATION_SUPPORT_FILES = [
+  '.claude/agents/build-agents.sh',
+  '.claude/agents/shared/README.md',
+  '.github/scripts/detect-changed-platforms.sh',
+  'CODEOWNERS',
+] as const
+
+function sourceMigration(base: Files): { base: Files; head: Files; remove: string[] } {
+  const migrationBase: Files = {
+    ...base,
+    '.github/scripts/detect-changed-platforms.sh': 'legacy fragment matching\n',
+    'CODEOWNERS': '.claude/agents/ @llamenos-auto\n',
+  }
+  const head: Files = {}
+  const remove: string[] = []
+  for (const lane of SUPERVISORS) {
+    const legacy = `.claude/agents/fragments/${lane}-supervisor.md`
+    head[`${legacy}.source`] = migrationBase[legacy] as string
+    remove.push(legacy)
+  }
+  head['.claude/agents/build-agents.sh'] = (migrationBase['.claude/agents/build-agents.sh'] as string)
+    .replace('fragment="$FRAGMENTS_DIR/$name.md"', 'fragment="$FRAGMENTS_DIR/$name.md.source"')
+  head['.claude/agents/shared/README.md'] = `${migrationBase['.claude/agents/shared/README.md'] as string}\nLane sources use .md.source.\n`
+  head['.github/scripts/detect-changed-platforms.sh'] = 'migrated fragment matching\n'
+  head['CODEOWNERS'] = `${migrationBase['CODEOWNERS']}\n.claude/agents/fragments/*.source @llamenos-auto\n`
+  return { base: migrationBase, head, remove }
+}
 
 describe('the fragment route (#3537)', () => {
   let lanes: Lane[]
@@ -132,6 +160,15 @@ describe('the fragment route (#3537)', () => {
       expect(verdict.summary).toContain(INFRA)
       expect(verdict.summary).toContain(INFRA_RENDERED)
     })
+
+    it('a lane-less PR renaming every legacy source and changing only the precise migration support files', async () => {
+      const migration = sourceMigration(base)
+      const verdict = await run('unit9-3772', judged(migration.base, migration.head, migration.remove))
+      expect(verdict.ok, verdict.summary).toBe(true)
+      expect(verdict.summary).toContain('supply-chain refusal lifted: fragment route (#3537)')
+      expect(verdict.summary).toContain('.claude/agents/fragments/infra-supervisor.md.source')
+      expect(verdict.summary).toContain('lane scope change: none')
+    })
   })
 
   describe('refused', () => {
@@ -146,6 +183,35 @@ describe('the fragment route (#3537)', () => {
       expect(verdict.summary).toContain(`this PR also writes ${extra}`)
       // All-or-nothing: the fragment is refused with it, never admitted alone.
       expect(verdict.summary).toMatch(/only their owning lane's own PR may write .*infra-supervisor\.md/)
+      expect(verdict.summary).not.toContain('refusal lifted')
+    })
+
+    it('the precise migration support files without a legacy-source rename', async () => {
+      const migration = sourceMigration(base)
+      const support = Object.fromEntries(MIGRATION_SUPPORT_FILES.map((p) => [p, migration.head[p] as string]))
+      const verdict = await run('unit9-3772', judged(migration.base, { ...changed(base, edited), ...support }))
+      expect(verdict.ok, verdict.summary).toBe(false)
+      expect(verdict.summary).toContain('this PR also writes')
+      expect(verdict.summary).toContain('CODEOWNERS')
+      expect(verdict.summary).not.toContain('refusal lifted')
+    })
+
+    it('the source migration plus one unrelated grant-excluded file', async () => {
+      const migration = sourceMigration(base)
+      const verdict = await run('unit9-3772', judged(migration.base, {
+        ...migration.head, '.claude/settings.json': '{}\n',
+      }, migration.remove))
+      expect(verdict.ok, verdict.summary).toBe(false)
+      expect(verdict.summary).toContain('this PR also writes')
+      expect(verdict.summary).toContain('.claude/settings.json')
+      expect(verdict.summary).not.toContain('refusal lifted')
+    })
+
+    it('a lane branch using the source migration route', async () => {
+      const migration = sourceMigration(base)
+      const verdict = await run('fleet/infra/3772', judged(migration.base, migration.head, migration.remove))
+      expect(verdict.ok, verdict.summary).toBe(false)
+      expect(verdict.summary).toMatch(/only their owning lane's own PR may write .*fragments\/infra-supervisor\.md/)
       expect(verdict.summary).not.toContain('refusal lifted')
     })
 

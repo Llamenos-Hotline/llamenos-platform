@@ -1,5 +1,5 @@
 import { readFile, readdir } from 'node:fs/promises'
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -99,6 +99,23 @@ describe('assembled agent definitions stay in sync with all of their sources', (
     ).toBe(0)
     // A check that built nothing compared nothing; pin that every lane was assembled.
     expect(run.stdout).toContain('Check passed: 7 agent definitions match their sources.')
+  })
+
+  it('renders mixed legacy .md and migrated .md.source lane sources', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'llamenos-build-agents-migration-'))
+    try {
+      const agents = join(tmp, 'agents')
+      cpSync(join(FRAGMENTS_DIR, '..'), agents, { recursive: true })
+      renameSync(
+        join(agents, 'fragments', 'infra-supervisor.md'),
+        join(agents, 'fragments', 'infra-supervisor.md.source'),
+      )
+      const run = spawnSync('bash', [join(agents, 'build-agents.sh'), '--check'], { encoding: 'utf8' })
+      expect(run.status, run.stderr).toBe(0)
+      expect(run.stdout).toContain('Check passed: 7 agent definitions match their sources.')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 
   it.each(['desktop', 'ios', 'android', 'backend', 'shared', 'infra', 'mac'] as const)(

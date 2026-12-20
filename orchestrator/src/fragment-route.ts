@@ -20,9 +20,12 @@ const execFileAsync = promisify(execFile)
  * lane-less PR (`verifyMechanical`):
  *
  * - its ONLY grant-excluded files are fragments and the agent definitions
- *   `build-agents.sh` renders from them;
+ *   `build-agents.sh` renders from them, except that a paired legacy
+ *   `.md` → `.md.source` rename may include the exact migration support files
+ *   in `SOURCE_MIGRATION_SUPPORT_FILES` (#3772);
  * - every rendered definition at the head is byte-identical to what the BASE
- *   commit's `build-agents.sh` renders from the head's sources;
+ *   commit's `build-agents.sh` renders from the head's sources, in either the
+ *   legacy or migrated source layout;
  * - the head's fragments pass the loader's limits (`laneScopeViolations`).
  *
  * Why it is safe: `fleet-verify.yml` judges from a trusted checkout of the PR
@@ -38,6 +41,16 @@ const execFileAsync = promisify(execFile)
 export const AGENTS_DIR = '.claude/agents/'
 /** The renderer. Always run from the BASE checkout, never the head. */
 export const BUILD_AGENTS_SCRIPT = `${AGENTS_DIR}build-agents.sh`
+
+/** The exact non-fragment paths in the .md → .md.source migration (#3772).
+ *  They are admitted only alongside a paired legacy-source rename, never by an
+ *  ordinary fragment edit. */
+const SOURCE_MIGRATION_SUPPORT_FILES: readonly string[] = [
+  BUILD_AGENTS_SCRIPT,
+  `${AGENTS_DIR}shared/README.md`,
+  '.github/scripts/detect-changed-platforms.sh',
+  'CODEOWNERS',
+]
 
 /** A `.md` file directly inside `AGENTS_DIR` — where `build-agents.sh` writes.
  *  Hand-written definitions live here too; `renderedAgentsCheck` tells them apart. */
@@ -285,8 +298,10 @@ export interface FragmentJudgementInput {
  *    scope it is judged by.
  * 3. A LANE-LESS PR has its supply-chain refusal lifted only when every file
  *    in it is a fragment or an agent definition, at least one is a fragment,
- *    none is deleted, and `renderedAgentsCheck` passes. Any other
- *    grant-excluded file keeps the whole refusal.
+ *    none is deleted (a legacy source deleted together with its added
+ *    `.md.source` counterpart is a rename, not a deletion), and
+ *    `renderedAgentsCheck` passes. Any other grant-excluded file keeps the
+ *    whole refusal.
  */
 export async function judgeFragmentChange(input: FragmentJudgementInput): Promise<FragmentJudgement> {
   const fragments = input.changedFiles.filter(isFragmentPath)
@@ -313,12 +328,22 @@ export async function judgeFragmentChange(input: FragmentJudgementInput): Promis
     return judged()
   }
 
-  const onRoute = (f: string) => isFragmentPath(f) || isAgentDefinitionPath(f)
+  const renamedLegacySources = fragments.filter((f) =>
+    f.endsWith('-supervisor.md') &&
+    !input.present.includes(f) &&
+    input.changedFiles.includes(`${f}.source`) &&
+    input.present.includes(`${f}.source`),
+  )
+  const sourceMigration = renamedLegacySources.length > 0
+  const onRoute = (f: string) =>
+    isFragmentPath(f) || isAgentDefinitionPath(f) ||
+    (sourceMigration && SOURCE_MIGRATION_SUPPORT_FILES.includes(f))
   const others = supplyChain.filter((f) => !onRoute(f))
   if (others.length > 0) {
     reasons.push(
       'the fragment route (#3537) admits a lane-less PR only when its sole grant-excluded files are fragments ' +
-      `and the definitions ${BUILD_AGENTS_SCRIPT} renders from them; this PR also writes ${others.join(', ')}`,
+      `and the definitions ${BUILD_AGENTS_SCRIPT} renders from them, plus the precise support files during a ` +
+      `legacy-to-.md.source rename (#3772); this PR also writes ${others.join(', ')}`,
     )
     return judged()
   }
@@ -326,7 +351,7 @@ export async function judgeFragmentChange(input: FragmentJudgementInput): Promis
   // An automated PR's supply-chain refusal is already lifted; it never reaches
   // this route, and the route never widens what automation may do.
   if (routeFiles.length === 0) return judged()
-  const deleted = routeFiles.filter((f) => !input.present.includes(f))
+  const deleted = routeFiles.filter((f) => !input.present.includes(f) && !renamedLegacySources.includes(f))
   if (deleted.length > 0) {
     reasons.push(
       `the fragment route (#3537) refuses a deletion (${deleted.join(', ')}): ${BUILD_AGENTS_SCRIPT} skips a missing ` +
