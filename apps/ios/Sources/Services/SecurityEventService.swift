@@ -34,7 +34,7 @@ struct SecurityEventRecord: Codable, Identifiable, Sendable, Equatable {
     /// A `Date`, not an ISO 8601 string (#3850): `ISO8601DateFormatter` rounds to
     /// the millisecond and then drops the fraction, so "now" written at the end of
     /// a second read back as the next one and the first flush skipped the event.
-    var nextAttemptAt: Date?
+    var retryNotBefore: Date?
 }
 
 // MARK: - SecurityEventService
@@ -219,7 +219,7 @@ final class SecurityEventService: @unchecked Sendable {
                 pinIdentifiers: identifiers,
                 attempts: 0,
                 lastError: nil,
-                nextAttemptAt: nil
+                retryNotBefore: nil
             )
             enqueue(record)
         }
@@ -356,7 +356,7 @@ final class SecurityEventService: @unchecked Sendable {
     }
 
     private func isDue(_ record: SecurityEventRecord, at date: Date) -> Bool {
-        guard let next = record.nextAttemptAt else { return true }
+        guard let next = record.retryNotBefore else { return true }
         return next <= date
     }
 
@@ -374,7 +374,7 @@ final class SecurityEventService: @unchecked Sendable {
             queue[i].attempts += 1
             queue[i].lastError = error
             let delay = Self.backoffDelay(forAttempt: queue[i].attempts)
-            queue[i].nextAttemptAt = now().addingTimeInterval(delay)
+            queue[i].retryNotBefore = now().addingTimeInterval(delay)
         }
         // Extremely persistent failures (e.g. an endpoint that will never exist)
         // are eventually dropped too, so the queue can't grow forever.
@@ -460,7 +460,7 @@ final class SecurityEventService: @unchecked Sendable {
 
 /// The ONLY shape ever sent over the network for a security event. Deliberately
 /// narrower than `SecurityEventRecord` — `attempts`, `lastError`, and
-/// `nextAttemptAt` are local bookkeeping and must never leave the device.
+/// `retryNotBefore` are local bookkeeping and must never leave the device.
 private struct SecurityEventUploadItem: Encodable {
     let eventType: String
     let occurredAt: String

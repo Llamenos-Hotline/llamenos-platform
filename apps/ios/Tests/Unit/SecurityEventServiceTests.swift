@@ -210,7 +210,7 @@ final class SecurityEventServiceTests: XCTestCase {
 
         // Backoff must push the next attempt into the future by the whole delay.
         let delay = SecurityEventService.backoffDelay(forAttempt: 1)
-        XCTAssertEqual(record.nextAttemptAt, start.addingTimeInterval(delay))
+        XCTAssertEqual(record.retryNotBefore, start.addingTimeInterval(delay))
 
         // A flush before the backoff window elapses must not re-attempt, including
         // one made by the next launch from the persisted queue.
