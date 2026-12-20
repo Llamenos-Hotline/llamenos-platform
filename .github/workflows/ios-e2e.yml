@@ -1145,6 +1145,7 @@ jobs:
       # badly enough that the first class's hub creation took 30-49s (runs
       # 36343743065, 36348376614).
       - name: Boot simulator
+        timeout-minutes: 10
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
