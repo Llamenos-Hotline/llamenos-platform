@@ -7,9 +7,9 @@ import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { allowlistIds, introduces, planTrees } from './audit-dependency-trees'
+import { introduces, planTrees } from './audit-dependency-trees'
 import { auditLocks, LOCKFILE_RE, EXEMPT_LOCKFILES, parseCargoDeny, parseOsvJson, planLockfiles } from './audit-ecosystems'
-import { AuditUnreadableError, MANIFEST_RE, classify, decide, parseTracking } from './audit-policy'
+import { AuditUnreadableError, MANIFEST_RE, classify, decide, parseAllowlist, parseTracking } from './audit-policy'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
@@ -149,10 +149,46 @@ describe('parseOsvJson', () => {
   })
 })
 
+/** A scan that exits as the real tool would for this output: 1 when it reports something, else 0. */
+const denyRun = (output: string, status: number | null = output.includes('"severity":"error"') ? 1 : 0) => ({ status, output })
+const osvRun = (output: string, status: number | null = output.includes('"groups"') ? 1 : 0) => ({ status, output })
+
+describe('the exit code must agree with the output (a crash is not a verdict)', () => {
+  const clean = deny([])
+  const found = deny([crateError('time', 'RUSTSEC-2020-0071')])
+  const empty = '{"results":[]}'
+  const audit = (cargo: ReturnType<typeof denyRun>, gem = osvRun(empty)) =>
+    auditLocks({ cargo: ['x'], osv: ['x/Gemfile.lock'], problems: [] }, () => cargo, () => gem)
+
+  test.each([
+    ['cargo-deny panics (101) after a zero-error summary', denyRun(clean, 101)],
+    ['cargo-deny exits 1 and reports no error', denyRun(clean, 1)],
+    ['cargo-deny is killed by a signal', denyRun(clean, null)],
+    ['cargo-deny exits 0 and reports an error', denyRun(found, 0)],
+  ])('%s', (_name, cargo) => {
+    expect(() => audit(cargo)).toThrow(AuditUnreadableError)
+  })
+
+  test.each([
+    ['osv-scanner exits 1 with no finding', osvRun(empty, 1)],
+    ['osv-scanner exits 1 with a package and no advisory group', osvRun('{"results":[{"packages":[{"package":{"name":"x","version":"1"},"vulnerabilities":[],"groups":[]}]}]}', 1)],
+    ['osv-scanner fails (127) after printing an empty result', osvRun(empty, 127)],
+    ['osv-scanner is killed by a signal', osvRun(empty, null)],
+  ])('%s', (_name, gem) => {
+    expect(() => audit(denyRun(clean), gem)).toThrow(AuditUnreadableError)
+  })
+
+  test('agreeing runs pass', () => {
+    expect(audit(denyRun(clean)).all).toEqual([])
+    expect(audit(denyRun(found)).all).toHaveLength(1)
+    expect(audit(denyRun(clean), osvRun(osv('rubyzip', 'GHSA-47m2-wp7j-p9vc', '8.7'), 1)).all).toHaveLength(1)
+  })
+})
+
 describe('the verdict', () => {
   const plan = { cargo: ['x'], osv: ['x/Gemfile.lock', 'x/Package.resolved'], problems: [] }
   const run = (full: string, prod: string, depsChanged: boolean, gem = '{"results":[]}', swift = '{"results":[]}') => {
-    const a = auditLocks(plan, (_d, prodOnly) => (prodOnly ? prod : full), (f) => (f.endsWith('.resolved') ? swift : gem))
+    const a = auditLocks(plan, (_d, prodOnly) => denyRun(prodOnly ? prod : full), (f) => osvRun(f.endsWith('.resolved') ? swift : gem))
     return decide({ findings: classify(a.all, a.prod), allowlist: new Set(), depsChanged, tracking: [], now: new Date() })
   }
   const vuln = deny([crateError('time', 'RUSTSEC-2020-0071')])
@@ -177,23 +213,38 @@ describe('the verdict', () => {
   test('a RustSec id can be tracked, so its deadline is read back', () => {
     const line = JSON.stringify({ number: 1, title: 'Dependency advisory RUSTSEC-2020-0071 (tooling-only, high): fix', created_at: '2026-01-01T00:00:00Z' })
     expect(parseTracking(line)[0]?.ghsa).toBe('RUSTSEC-2020-0071')
-    expect(allowlistIds('RUSTSEC-2020-0071  # why')).toEqual(['RUSTSEC-2020-0071'])
+    expect([...parseAllowlist('RUSTSEC-2020-0071  # why [expires 2026-02-01]', new Date('2026-01-01')).ids]).toEqual(['RUSTSEC-2020-0071'])
   })
 })
 
-describe('a notice blocks only the change that introduces the crate', () => {
-  const lock = '[[package]]\nname = "basic-toml"\nversion = "0.1.10"\n'
-  const n = { tree: 'x', pkg: 'basic-toml' }
+describe('a notice blocks only the change that introduces it', () => {
+  const lock = '[[package]]\nname = "lru"\nversion = "0.16.0"\n'
+  const unmaintained = { tree: 'x', pkg: 'lru', version: '0.12.5', kind: 'unmaintained' }
+  const unsound = { ...unmaintained, kind: 'unsound' }
 
-  test('already locked before this change: no; new, or a new lockfile: yes', () => {
-    expect(introduces(n, 'git', () => lock)).toBe(false)
-    expect(introduces(n, 'git', () => '')).toBe(true)
-    expect(introduces(n, 'git', () => null)).toBe(true)
+  test('unmaintained is about the crate: any version already locked is not new', () => {
+    expect(introduces(unmaintained, 'git', () => lock)).toBe(false)
+    expect(introduces(unmaintained, 'git', () => '')).toBe(true)
+    expect(introduces(unmaintained, 'git', () => null)).toBe(true)
+  })
+
+  test('unsound is about a version: adding the affected one beside a sound one is new', () => {
+    expect(introduces(unsound, 'git', () => lock)).toBe(true)
+    expect(introduces(unsound, 'git', () => lock.replace('0.16.0', '0.12.5'))).toBe(false)
   })
 
   test('--deps-changed=false never blocks, true is the strict reading', () => {
-    expect(introduces(n, 'false', () => null)).toBe(false)
-    expect(introduces(n, 'true', () => lock)).toBe(true)
+    expect(introduces(unsound, 'false', () => null)).toBe(false)
+    expect(introduces(unsound, 'true', () => lock)).toBe(true)
+  })
+
+  test('the notice carries the version cargo-deny reports', () => {
+    const out = parseCargoDeny(deny([crateError('lru', 'RUSTSEC-2026-0253', 'unsound')]), 'x')
+    expect(out.notices).toMatchObject([{ pkg: 'lru', version: '1.0.0', kind: 'unsound' }])
+  })
+
+  test('deny.toml reports unsound crates at any depth, not only direct dependencies', () => {
+    expect(read('deny.toml')).toMatch(/^unsound = "all"$/m)
   })
 })
 

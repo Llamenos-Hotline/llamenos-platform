@@ -332,7 +332,11 @@ CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile
 # and lockfile outside the root workspaces. The root-only anchor let a PR that
 # bumped just `signal-notifier/package.json` skip the audit entirely. Also the
 # policy inputs: the allowlist and the script that reads every tree.
-AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|Gemfile(\.lock)?|Package\.(swift|resolved)|requirements\.(in|txt|yml))$|^(deny\.toml|\.github/ci/audit-allowlist\.txt|scripts/ci/audit-(dependency-trees|ecosystems|policy|tracking)\.ts)$'
+#
+# The third alternative is LOCKFILE_RE from scripts/ci/audit-ecosystems.ts, verbatim: a lockfile
+# of a type nothing audits fails the gate, so the PR adding it must run it, `site/` included
+# (audit-dependency-trees.test.ts holds the two together).
+AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|Gemfile(\.lock)?|Package\.(swift|resolved)|requirements\.(in|txt|yml))$|(\.lock|\.lockb|\.lockfile|\.lock\.(json|hcl)|-lock\.(json|ya?ml)|(^|/)(npm-shrinkwrap\.json|Package\.resolved|go\.sum|verification-metadata\.xml|[^/]*requirements[^/]*\.(txt|ya?ml)))$|^(deny\.toml|\.github/ci/audit-allowlist\.txt|scripts/ci/audit-(dependency-trees|ecosystems|policy|tracking)\.ts)$'
 # The marketing site (site/) and the one file outside it that it reads at build
 # time (CHANGELOG.md, imported raw by pages/changelog.astro and read by
 # site/src/utils/changelog.test.ts). `site-tests` builds the site and runs its

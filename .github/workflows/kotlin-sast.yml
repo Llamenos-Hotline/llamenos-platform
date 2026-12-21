@@ -63,9 +63,11 @@ jobs:
           python-version: '3.12'
 
       - name: Install mobsfscan (hash-locked)
+        # --no-deps: the lock is the whole closure and overrides.txt moves two
+        # upstream exact pins, which pip would otherwise refuse to install.
         run: |
           python -m venv "$RUNNER_TEMP/mobsfscan"
-          "$RUNNER_TEMP/mobsfscan/bin/pip" install --require-hashes --only-binary :all: \
+          "$RUNNER_TEMP/mobsfscan/bin/pip" install --require-hashes --only-binary :all: --no-deps \
             -r scripts/ci/kotlin-sast/requirements.txt
           echo "$RUNNER_TEMP/mobsfscan/bin" >> "$GITHUB_PATH"
 

@@ -365,8 +365,6 @@ describe('placeCommit — test work under a product scope', () => {
     'packages/crypto/benches/hpke.rs',
     '.gitleaks.toml',
     'eslint.config.js',
-    'apps/ios/Gemfile.lock',
-    'apps/android/Gemfile',
   ])('%s does not ship', (path) => {
     expect(touchesOnlyNonShippingPaths([path])).toBe(true)
   })

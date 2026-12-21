@@ -361,8 +361,6 @@ const TOOLING_PATHS: readonly RegExp[] = [
   /^(knope\.toml|CHANGELOG\.md|CODEOWNERS|deny\.toml|\.gitignore|\.gitleaks\.toml|eslint\.config\.js)$/,
   /^scripts\/release\/notes-scope(\.cli)?(\.test)?\.ts$/,
   /(^|\/)\.cargo\/audit\.toml$/,
-  //   - Fastlane's own gems: the operator-run store upload tool, in no app.
-  /^apps\/(ios|android)\/Gemfile(\.lock)?$/,
   //   - The operator-run release publishing scripts (they run on the operator's machine and
   //     are in no artifact; the updater manifest and build verifier are NOT here).
   /^scripts\/release\/(release-assets|promote-release|sign-artifacts|trust-check|fetch-staging|verify-live)\.sh$/,

@@ -31,7 +31,7 @@
  * critical blocks every merge; tooling-only high blocks a PR that changes a manifest or
  * lockfile and is otherwise tracked with a 7-day deadline (audit-tracking.ts), after which it
  * blocks every merge. The dated entries in `.github/ci/audit-allowlist.txt` apply to both
- * scopes. Output nothing can read — an empty or errored `bun audit`, an unreadable tracking
+ * scopes until their date passes; a lapsed or undated one fails the run. Output nothing can read — an empty or errored `bun audit`, an unreadable tracking
  * list the verdict needs — fails the run; it is never read as "no advisories".
  *
  *   bun scripts/ci/audit-dependency-trees.ts --deps-changed=git --tracking-file=<f>   gate (CI)
@@ -44,8 +44,8 @@
  * HEAD^1..HEAD, which is this change on a PR merge ref and on a merge-queue entry.
  *
  * A RustSec notice (unmaintained, unsound) is not a vulnerability and gets no deadline: it
- * blocks only the change that introduces the crate (absent from HEAD^1's lockfile), and is a
- * warning everywhere else. deny.toml's dated ignores are the way to accept one.
+ * blocks only the change that introduces it (see introduces()), and is a warning everywhere
+ * else. deny.toml's dated ignores are the way to accept one.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -55,6 +55,7 @@ import {
   changesDependencies,
   classify,
   decide,
+  parseAllowlist,
   parseAuditJson,
   parseTracking,
   renderVerdict,
@@ -144,16 +145,6 @@ export function planTrees(trackedFiles: readonly string[], readText: (path: stri
   return { trees: treeList, problems }
 }
 
-/** Advisory ids of every allowlisted advisory. The allowlist applies to both scopes. */
-export function allowlistIds(allowlistText: string): string[] {
-  const ids: string[] = []
-  for (const line of allowlistText.split('\n')) {
-    const m = /^((?:GHSA|RUSTSEC|PYSEC|CVE)-[A-Za-z0-9-]+)/.exec(line)
-    if (m?.[1]) ids.push(m[1])
-  }
-  return ids
-}
-
 /** Runs one `bun audit --json` (optionally `--prod`) in a tree and returns its stdout. */
 export type AuditExec = (tree: string, prod: boolean) => string
 
@@ -202,11 +193,15 @@ function depsChanged(mode: string): boolean {
   return changesDependencies(r.stdout.split('\0').filter(Boolean))
 }
 
-/** Whether this change brings in the crate a notice is about. `mode` is `--deps-changed`. */
-export function introduces(n: Pick<Notice, 'tree' | 'pkg'>, mode: string, baseLock: (path: string) => string | null): boolean {
+/** Whether this change brings in what a notice is about. `mode` is `--deps-changed`. */
+export function introduces(n: Pick<Notice, 'tree' | 'pkg' | 'version' | 'kind'>, mode: string, baseLock: (path: string) => string | null): boolean {
   if (mode !== 'git') return mode === 'true'
   const before = baseLock(`${n.tree}/Cargo.lock`)
-  return before === null || !lockedCrates(before).has(n.pkg)
+  if (before === null) return true
+  const locked = lockedCrates(before).get(n.pkg)
+  // RustSec marks a crate unmaintained as a whole; any other notice is about a version, and a
+  // sound copy of the same crate already in the lockfile does not make the affected one old.
+  return n.kind === 'unmaintained' ? locked === undefined : !locked?.has(n.version)
 }
 
 /** A file as it was before this change; `null` when it did not exist. depsChanged() has already proved HEAD^1 does. */
@@ -235,9 +230,11 @@ function main(): number {
     return 1
   }
 
-  const allowlist = new Set(allowlistIds(readFileSync(ALLOWLIST_PATH, 'utf8')))
+  const now = new Date()
+  const { ids: allowlist, problems: lapsed } = parseAllowlist(readFileSync(ALLOWLIST_PATH, 'utf8'), now)
   console.log(`Auditing ${audited.length} dependency tree(s): ${audited.join(', ')}`)
   console.log(`Allowlisted advisories (${ALLOWLIST_PATH}, both scopes): ${allowlist.size}`)
+  for (const p of lapsed) console.error(`::error title=audit allowlist::${ALLOWLIST_PATH}: ${p}`)
 
   let findings: Finding[]
   let notices: readonly Notice[]
@@ -252,7 +249,6 @@ function main(): number {
   }
   console.log(`${findings.length} advisory(ies): ${findings.filter((f) => f.scope === 'production').length} production, ${findings.filter((f) => f.scope === 'tooling').length} tooling-only`)
 
-  const now = new Date()
   const scheduled = process.argv.includes('--sync-tracking')
   let tracking: readonly TrackingRecord[] | null = null
   let changed = false
@@ -296,15 +292,19 @@ function main(): number {
   for (const n of notices) {
     const blocks = introduces(n, mode, gitBaseFile)
     if (blocks) introduced++
-    console.log(`::${blocks ? 'error' : 'warning'} title=audit ${blocks ? 'blocks' : 'notes'} (${n.kind})::${n.pkg} (${n.id}, tree ${n.tree}) — ${n.title}${blocks ? '; this change introduces the crate — drop it, or accept it with a dated ignore in deny.toml' : ''}`)
+    console.log(`::${blocks ? 'error' : 'warning'} title=audit ${blocks ? 'blocks' : 'notes'} (${n.kind})::${n.pkg} (${n.id}, tree ${n.tree}) — ${n.title}${blocks ? '; this change introduces it — drop or upgrade the crate, or accept it with a dated ignore in deny.toml' : ''}`)
   }
 
   const verdict = decide({ findings, allowlist, depsChanged: changed, tracking, now })
   console.log(`dependencies changed by this change: ${changed}`)
   for (const l of renderVerdict(verdict)) console.log(l)
 
-  if (verdict.blocked || introduced > 0 || problems.length > 0) {
-    console.error(`\naudit FAILED — ${verdict.blocks.length + introduced} blocking finding(s)${problems.length > 0 ? `, ${problems.length} unaudited tree problem(s)` : ''}`)
+  if (verdict.blocked || introduced > 0 || problems.length > 0 || lapsed.length > 0) {
+    const also = [
+      ...(problems.length > 0 ? [`${problems.length} unaudited tree problem(s)`] : []),
+      ...(lapsed.length > 0 ? [`${lapsed.length} invalid allowlist entry(ies)`] : []),
+    ]
+    console.error(`\naudit FAILED — ${[`${verdict.blocks.length + introduced} blocking finding(s)`, ...also].join(', ')}`)
     return 1
   }
   console.log(`\naudit passed over ${audited.length} tree(s)`)

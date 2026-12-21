@@ -12,7 +12,8 @@
  *   Package.resolved  osv-scanner, for pins that carry a version. Ships in the iOS app: production.
  *
  * Any other file that looks like a lockfile is a problem unless it is recorded below with the
- * reason nothing can audit it. Unreadable scanner output fails the run, never passes it.
+ * reason nothing can audit it. Unreadable scanner output fails the run, never passes it, and so
+ * does an exit code the output does not explain.
  */
 import { spawnSync } from 'node:child_process'
 import { posix } from 'node:path'
@@ -85,6 +86,7 @@ export function planLockfiles(trackedFiles: readonly string[], readText: (path: 
 export interface Notice {
   readonly tree: string
   readonly pkg: string
+  readonly version: string
   readonly id: string
   readonly kind: string
   readonly title: string
@@ -135,7 +137,7 @@ export function parseCargoDeny(text: string, tree: string): { advisories: Adviso
     if (!id || !krate?.name) throw new AuditUnreadableError(what, `an error that names no advisory and crate: ${fields?.code} ${fields?.message}`)
     const title = fields.advisory?.title ?? ''
     if (fields.advisory?.informational) {
-      notices.push({ tree, pkg: krate.name, id, kind: fields.advisory.informational, title })
+      notices.push({ tree, pkg: krate.name, version: krate.version ?? '', id, kind: fields.advisory.informational, title })
     } else {
       advisories.push({ tree, pkg: krate.name, ghsa: id, severity: 'high', title, url: `https://rustsec.org/advisories/${id}`, range: krate.version ?? '' })
     }
@@ -193,11 +195,26 @@ export function parseOsvJson(text: string, tree: string): Advisory[] {
   )
 }
 
-/** Crate names a Cargo.lock resolves. */
-export const lockedCrates = (lockText: string): Set<string> => new Set([...lockText.matchAll(/^name = "([^"]+)"$/gm)].map((m) => m[1] ?? ''))
+/** Every crate a Cargo.lock resolves, with the versions it resolves it at. */
+export function lockedCrates(lockText: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const [, name = '', version = ''] of lockText.matchAll(/^name = "([^"]+)"\nversion = "([^"]+)"$/gm)) {
+    out.set(name, (out.get(name) ?? new Set()).add(version))
+  }
+  return out
+}
 
-export type CargoExec = (dir: string, prodOnly: boolean) => string
-export type OsvExec = (file: string) => string
+/** A finished scanner process. `status` is `null` when a signal killed it. */
+export interface ScanRun {
+  readonly status: number | null
+  /** The stream the scanner writes its JSON report to. */
+  readonly output: string
+  /** Its other output, for the message when the run is refused. */
+  readonly log?: string
+}
+
+export type CargoExec = (dir: string, prodOnly: boolean) => ScanRun
+export type OsvExec = (file: string) => ScanRun
 
 const cargoDeny: CargoExec = (dir, prodOnly) => {
   // --locked: judge the committed lockfile, never a re-resolved one.
@@ -205,7 +222,7 @@ const cargoDeny: CargoExec = (dir, prodOnly) => {
   args.push('--manifest-path', `${dir}/Cargo.toml`, '--config', 'deny.toml', 'check', 'advisories')
   const r = spawnSync('cargo', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
   if (r.error) throw new AuditUnreadableError(`cargo deny in ${dir}`, String(r.error))
-  return r.stderr
+  return { status: r.status, output: r.stderr }
 }
 
 const osvScanner: OsvExec = (file) => {
@@ -215,11 +232,8 @@ const osvScanner: OsvExec = (file) => {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   })
-  // 0 = clean, 1 = findings. Everything else (128 = read no package, 127/129 = failed) is not an answer.
-  if (r.error || (r.status !== 0 && r.status !== 1)) {
-    throw new AuditUnreadableError(`osv-scanner on ${file}`, String(r.error ?? `exit ${r.status}: ${r.stderr.trim().slice(-300)}`))
-  }
-  return r.stdout
+  if (r.error) throw new AuditUnreadableError(`osv-scanner on ${file}`, String(r.error))
+  return { status: r.status, output: r.stdout, log: r.stderr }
 }
 
 export interface LockAudit {
@@ -229,18 +243,39 @@ export interface LockAudit {
   readonly notices: readonly Notice[]
 }
 
+/** `check advisories` exits 1 when it reports an error and 0 when it does not; a panic after the summary (101) is not an answer. */
+function readCargoDeny(run: ScanRun, dir: string): ReturnType<typeof parseCargoDeny> {
+  const report = parseCargoDeny(run.output, dir)
+  const expected = report.advisories.length + report.notices.length > 0 ? 1 : 0
+  if (run.status !== expected) {
+    throw new AuditUnreadableError(`cargo deny in ${dir}`, `exit ${run.status}, but its report calls for exit ${expected}`)
+  }
+  return report
+}
+
+/** 0 = judge what was reported; 1 = it found something, so there must be something. 128 (read no package), 127/129 (failed) and a signal are not answers. */
+function readOsv(run: ScanRun, file: string): Advisory[] {
+  const refuse = (): never => {
+    throw new AuditUnreadableError(`osv-scanner on ${file}`, `exit ${run.status}: ${(run.log ?? '').trim().slice(-300)}`)
+  }
+  if (run.status !== 0 && run.status !== 1) refuse()
+  const found = parseOsvJson(run.output, file)
+  if (run.status === 1 && found.length === 0) refuse()
+  return found
+}
+
 export function auditLocks(plan: LockPlan, cargo: CargoExec = cargoDeny, osv: OsvExec = osvScanner): LockAudit {
   const all: Advisory[] = []
   const prod: Advisory[] = []
   const notices: Notice[] = []
   for (const dir of plan.cargo) {
-    const full = parseCargoDeny(cargo(dir, false), dir)
+    const full = readCargoDeny(cargo(dir, false), dir)
     all.push(...full.advisories)
     notices.push(...full.notices)
-    prod.push(...parseCargoDeny(cargo(dir, true), dir).advisories)
+    prod.push(...readCargoDeny(cargo(dir, true), dir).advisories)
   }
   for (const file of plan.osv) {
-    const found = parseOsvJson(osv(file), file)
+    const found = readOsv(osv(file), file)
     all.push(...found)
     if (posix.basename(file) === 'Package.resolved') prod.push(...found)
   }

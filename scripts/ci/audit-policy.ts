@@ -22,7 +22,9 @@
  *   tooling    high, past its deadline  blocks every merge                 tooling-high-overdue
  *   tooling    high, tracking unreadable blocks (fail closed)              tracking-unreadable
  *
- * The dated allowlist (.github/ci/audit-allowlist.txt) applies to both scopes, by GHSA id.
+ * The dated allowlist (.github/ci/audit-allowlist.txt) applies to both scopes, by GHSA id. An
+ * entry mutes only up to its `[expires YYYY-MM-DD]` date; a lapsed, undated or unjustified
+ * entry mutes nothing and fails the run (parseAllowlist).
  * Nothing unreadable ever passes: see AuditUnreadableError.
  */
 
@@ -115,6 +117,38 @@ export function parseAuditJson(text: string, tree: string): Advisory[] {
     }
   }
   return out
+}
+
+export interface Allowlist {
+  /** Advisory ids that mute a finding today. */
+  readonly ids: ReadonlySet<string>
+  /** Entries that mute nothing: lapsed, undated or unjustified. Any one fails the run. */
+  readonly problems: readonly string[]
+}
+
+const ENTRY_RE = /^((?:GHSA|RUSTSEC|PYSEC|CVE)-[A-Za-z0-9-]+)(.*)$/
+const DATED_REASON_RE = /^\s+#(.*)\[expires (\d{4}-\d{2}-\d{2})\]\s*$/
+
+const isRealDay = (day: string): boolean => {
+  const t = Date.parse(`${day}T00:00:00Z`)
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === day
+}
+
+/** One entry per line, `<id>  # <reason> [expires YYYY-MM-DD]`, valid through that day (UTC). */
+export function parseAllowlist(text: string, now: Date): Allowlist {
+  const today = now.toISOString().slice(0, 10)
+  const ids = new Set<string>()
+  const problems: string[] = []
+  for (const line of text.split('\n')) {
+    const [, id, rest] = ENTRY_RE.exec(line) ?? []
+    if (!id) continue
+    const [, reason, day] = DATED_REASON_RE.exec(rest ?? '') ?? []
+    if (!day || !reason?.trim()) problems.push(`${id}: the entry must read \`${id}  # <reason> [expires YYYY-MM-DD]\``)
+    else if (!isRealDay(day)) problems.push(`${id}: \`${day}\` is not a real date`)
+    else if (day < today) problems.push(`${id}: expired on ${day} — upgrade and delete the entry, or re-verify and renew it with a new reason`)
+    else ids.add(id)
+  }
+  return { ids, problems }
 }
 
 const key = (a: Pick<Advisory, 'pkg' | 'ghsa'>): string => `${a.pkg}\0${a.ghsa}`

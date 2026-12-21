@@ -38,6 +38,7 @@ the release gate fails on fixable CRITICAL/HIGH. CodeQL suites and exclusions:
 | `apps/ios/Gemfile.lock`, `apps/android/Gemfile.lock` | `osv-scanner` | none: Fastlane tooling |
 | `deploy/ansible/requirements.txt` | `osv-scanner` | none: the operator's Ansible controller |
 | `apps/ios/Package.resolved` | `osv-scanner`, pins with a version only | all |
+| `scripts/ci/kotlin-sast/requirements.txt` | `osv-scanner` | none: the Kotlin SAST scanner, run in CI |
 
 Recorded as unauditable (`scripts/ci/audit-ecosystems.ts`):
 
@@ -54,24 +55,31 @@ One policy for all of them:
 - Shipped high or critical blocks **every** merge, including a PR that did not
   introduce it. Accept one with a dated ignore (`deny.toml` for crates, the
   allowlist otherwise).
+- A scanner whose exit code its report does not explain fails the run, as does
+  unreadable output.
 - Tooling-only critical blocks every merge. Tooling-only high blocks a PR that
   changes a manifest or lockfile; other PRs pass, and `audit.yml` opens a
   tracking issue with a 7-day deadline.
 - RustSec publishes no severity rating, so every crate vulnerability counts as
   high (a critical dev-only one therefore gets the 7 days). An unrated advisory
   elsewhere also counts as high.
-- A RustSec notice (unmaintained, unsound) blocks only the PR that introduces the
-  crate; elsewhere it is a warning.
-- The `[expires …]` dates on ignores are enforced by `security-audit.yml`
-  (daily, unrequired), not by this gate.
+- A RustSec notice (unmaintained, unsound; at any depth) blocks only the PR that
+  introduces it — for `unsound`, that version of the crate; elsewhere it is a
+  warning.
+- Allowlist entries are enforced by this gate: one that is past its
+  `[expires …]` date, has no date or has no reason mutes nothing and fails the
+  audit. The same dates in `deny.toml` and `audit.toml` are enforced by
+  `security-audit.yml` (daily, unrequired), not by this gate.
 
 ## Coverage gaps — recorded, not hidden
 
 - **Kotlin (`apps/android/`) is not analysed today.** No released CodeQL extracts
   Kotlin 2.5.0 (#3911); the staged job is green without analysing, deliberately —
   `CODEQL_KOTLIN_GAP` + `scripts/ci/check-codeql-kotlin-support.ts` fail on an
-  unrecorded/stale gap or a CodeQL pin move. #3917 proposes a mobsfscan stopgap;
-  it is not shipped.
+  unrecorded/stale gap or a CodeQL pin move. Until then `kotlin-sast.yml` scans
+  with mobsfscan (#3917, not required). Its hash-locked Python tools move
+  mobsfscan's and Semgrep's exact pins to reach advisory fixes
+  (`scripts/ci/kotlin-sast/overrides.txt`).
 - **Swift (`apps/ios/`) is analysed weekly at most**, on macOS, `upload: never` —
   a staged configuration present on main but absent on PRs would neutralise the
   required `CodeQL` alert gate for every PR (see `codeql.yml`'s header).
