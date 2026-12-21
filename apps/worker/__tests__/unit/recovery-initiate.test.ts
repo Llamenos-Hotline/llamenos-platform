@@ -94,6 +94,9 @@ function sidecar(registeredHash: string) {
   return delivered
 }
 
+/** Lets the work that follows the answer start: it is queued before the answer is. */
+const afterTheAnswer = () => new Promise<void>((resolve) => setImmediate(resolve))
+
 describe('POST /recovery-group/initiate', () => {
   beforeEach(() => {
     vi.unstubAllGlobals()
@@ -126,6 +129,7 @@ describe('POST /recovery-group/initiate', () => {
     const { status, body } = await start(identifier)
 
     expect({ status, sent: body.verificationSent }).toEqual({ status: 200, sent: true })
+    await afterTheAnswer()
     expect(sessions).toEqual([])
     expect(mockSafeFetch).not.toHaveBeenCalled()
   })
@@ -139,6 +143,7 @@ describe('POST /recovery-group/initiate', () => {
     const { status, body } = await start(NUMBER)
 
     expect({ status, sent: body.verificationSent }).toEqual({ status: 200, sent: true })
+    await afterTheAnswer()
     expect(sessions).toHaveLength(1)
     expect(mockSafeFetch).not.toHaveBeenCalled()
   })

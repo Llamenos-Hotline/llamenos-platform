@@ -470,9 +470,11 @@ export class RecoveryGroupService {
     ])
 
     if (group && contact) {
-      void this.startSession({
-        sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours: group.delayHours,
-      }).catch((err) => logger.error('Recovery could not be started', { err, sessionId }))
+      const session = { sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours: group.delayHours }
+      // On a later turn of the event loop, so none of it runs before the answer leaves.
+      setImmediate(() => {
+        this.startSession(session).catch((err) => logger.error('Recovery could not be started', { err, sessionId }))
+      })
     }
     return { sessionId, verificationSent: true }
   }
