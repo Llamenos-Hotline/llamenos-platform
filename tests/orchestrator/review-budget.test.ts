@@ -107,7 +107,7 @@ describe('the shared Fable ISO-week pass ledger', () => {
       observed++
       // The claimant has written its whole record but not yet published it.
       expect(existsSync(target)).toBe(false)
-      expect(JSON.parse(readFileSync(temp, 'utf8'))).toMatchObject({ version: 1, week: '2026-W51', slot: 1, pr: '42' })
+      expect(JSON.parse(readFileSync(temp, 'utf8'))).toMatchObject({ version: 2, week: '2026-W51', slot: 1, pr: '42' })
       expect(statSync(temp).mode & 0o777).toBe(0o600)
       // A second reservation reads the week right now: it must neither refuse
       // nor take a fifth slot, and it wins the slot the first one has not published.

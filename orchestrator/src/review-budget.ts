@@ -43,8 +43,16 @@ interface ReservationOptions {
   sharedStore?: boolean
 }
 
+/**
+ * Version 2 (#3866 gate F8): the record now REQUIRES a non-empty `pr` (one
+ * pass per PR per week). Version 1 predated that field, so a stale v1 record
+ * is refused as invalid rather than read as a slot with no PR — which fails
+ * SAFE: the reservation is refused and the Opus verdict stands, never a
+ * silently-refunded or anonymous Fable pass. Bumping the version makes that
+ * refusal explicit instead of relying on the `pr` shape check alone.
+ */
 interface SlotRecord {
-  version: 1
+  version: 2
   week: string
   slot: number
   timestamp: string
@@ -111,7 +119,7 @@ async function usedSlots(weekDir: string, week: string): Promise<{ ok: true; slo
     } catch (error) {
       return { ok: false, reservation: refused(`reservation ${name} is unreadable and is never refunded: ${errorText(error)}`, week) }
     }
-    if (record.version !== 1 || record.week !== week || record.slot !== slot ||
+    if (record.version !== 2 || record.week !== week || record.slot !== slot ||
         typeof record.timestamp !== 'string' || !isFableModel(record.model) ||
         typeof record.pid !== 'number' || typeof record.pr !== 'string' || record.pr === '') {
       return { ok: false, reservation: refused(`reservation ${name} is invalid and is never refunded`, week) }
@@ -179,7 +187,7 @@ export async function reserveFableReviewPass(
     if (occupied.has(slot)) continue
     const path = join(weekDir, `slot-${slot}.json`)
     const record: SlotRecord = {
-      version: 1,
+      version: 2,
       week,
       slot,
       timestamp: now.toISOString(),

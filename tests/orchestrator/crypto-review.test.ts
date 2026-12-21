@@ -49,6 +49,77 @@ describe('crypto routing through the reviewer-profile table', () => {
       expect(profileMatchedFiles(cryptoRow, [f]), f).toEqual([f])
     }
   })
+  it('selects crypto for every file the #3866 gate named (F3) — patterns, not a hand-picked list', () => {
+    // The gate review (head 090badb66) listed files the old literal CRYPTO_PATHS
+    // missed and prose no longer caught. Each must select crypto through the
+    // directory/basename patterns, and so must a same-family sibling added
+    // tomorrow (the last block) — the point of the pattern form.
+    for (const f of [
+      // shared + protocol label/shape/AAD/format files
+      'packages/shared/envelope-aad.ts',
+      'packages/shared/crypto-shapes.ts',
+      'packages/protocol/crypto-format.ts',
+      'packages/protocol/crypto-formats.json',
+      // worker services, schema and lib
+      'apps/worker/services/hub-keys.ts',
+      'apps/worker/services/hub-chain.ts',
+      'apps/worker/services/identity.ts',
+      'apps/worker/db/schema/hub-chain.ts',
+      'apps/worker/db/schema/puk-envelopes.ts',
+      'apps/worker/db/schema/role-envelopes.ts',
+      'apps/worker/lib/revoked-signing-keys.ts',
+      'apps/worker/lib/envelope-revocation-worker.ts',
+      // iOS services
+      'apps/ios/Sources/Services/KeychainService.swift',
+      'apps/ios/Sources/Services/DeviceIdentityService.swift',
+      'apps/ios/Sources/Services/WakePayloadDecryptor.swift',
+      'apps/ios/Sources/Services/HubAdminReaders.swift',
+      'apps/ios/Sources/Services/ShiftFieldReaders.swift',
+      // Android + client
+      'apps/android/app/src/main/java/org/llamenos/hotline/ui/notes/NoteEnvelopes.kt',
+      'src/client/lib/api/hub-chain.ts',
+    ]) {
+      expect(profileMatchedFiles(cryptoRow, [f]), f).toEqual([f])
+    }
+    // Siblings the patterns must also catch without a table edit.
+    for (const f of [
+      'packages/shared/envelope-aad-v2.ts',
+      'apps/worker/db/schema/device-envelopes.ts',
+      'apps/ios/Sources/Services/MessageReaders.swift',
+      'apps/worker/lib/hub-key-rotation.ts',
+      'src/client/lib/api/hub-chain-v2.ts',
+    ]) {
+      expect(profileMatchedFiles(cryptoRow, [f]), `sibling ${f}`).toEqual([f])
+    }
+  })
+  it('narrows the key-boundary mocks (F7): crypto mocks select, ban/case-record mocks do not', () => {
+    for (const f of [
+      'tests/mocks/tauri-core.ts',
+      'tests/mocks/tauri-store.ts',
+      'tests/mocks/vault-storage.ts',
+      'tests/mocks/pin-lockout.ts',
+      'tests/mocks/hpke-mock.ts',
+      'tests/mocks/shamir-mock.ts',
+      'tests/mocks/sigchain-mock.ts',
+      'tests/mocks/hub-chain-mock.ts',
+      'tests/mocks/hub-chain-bridge.ts',
+      'tests/mocks/provisioning-mock.ts',
+    ]) {
+      expect(profileMatchedFiles(cryptoRow, [f]), f).toEqual([f])
+    }
+    // A mock-only PR on these no longer selects crypto, so it cannot spend a
+    // Fable slot (the waste F7 named).
+    for (const f of [
+      'tests/mocks/ban-digest-mock.ts',
+      'tests/mocks/ban-reason-mock.ts',
+      'tests/mocks/case-record-mock.ts',
+      'tests/mocks/tauri-process.ts',
+      'tests/mocks/tauri-path.ts',
+      'tests/mocks/tauri-updater.ts',
+    ]) {
+      expect(profileMatchedFiles(cryptoRow, [f]), f).toEqual([])
+    }
+  })
   it('moves auth/session/WebAuthn paths to SECURITY, not crypto', async () => {
     for (const f of [
       'apps/worker/lib/auth.ts',

@@ -678,6 +678,19 @@ export const SUPPLY_CHAIN_PATHS: readonly string[] = [
   'settings.gradle.kts',
   'libs.versions.toml',
   'gradle-wrapper.properties',
+  // #3866 gate F6: the rest of the build's trust base the list missed. The
+  // wrapper JAR is executable code the build runs; `gradlew` (and `gradlew.bat`)
+  // is the entry point; `gradle.properties` carries JVM/build flags. Basename
+  // patterns, so they match at any depth like the manifests above.
+  'gradle-wrapper.jar',
+  'gradlew',
+  'gradle.properties',
+  // Rust toolchain pins at any depth (root, apps/desktop, packages/crypto) —
+  // they decide which compiler builds the shipped artifacts.
+  'rust-toolchain',
+  // Alternate Dockerfile spellings (`foo.Dockerfile`) the `Dockerfile*`
+  // basename prefix does not catch.
+  '*.Dockerfile',
 ]
 
 /**

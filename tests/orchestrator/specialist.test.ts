@@ -1,7 +1,6 @@
 import { planFor, partsText } from './helpers/review-diff-plan.js'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,6 +12,7 @@ import { VERDICT_CONTRACT, READ_ONLY_CONTRACT, REVIEWER_TOOLS } from '../../orch
 import { REVIEW_PROFILES, profileMatchedFiles } from '../../orchestrator/src/review-profiles.js'
 import { SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS } from '../../orchestrator/src/config.js'
 import { matchesPath } from '../../orchestrator/src/fragments.js'
+import { trackedFiles } from './codeowners.js'
 import { COMMANDS } from '../../orchestrator/src/cli.js'
 import { parse as parseYaml } from 'yaml'
 
@@ -377,7 +377,10 @@ describe('rail: the reviewer-profile table is real', () => {
   })
 
   it('every path in the table matches a tracked file', () => {
-    const tracked = execFileSync('git', ['ls-files'], { encoding: 'utf8' }).split('\n').filter((f) => f !== '')
+    // `trackedFiles` (codeowners.ts), not a bare `git ls-files`: fleet/verify
+    // judges a `.git`-less `git archive` export where no git command can run,
+    // so the helper falls back to a directory walk there (#3866 gate F1).
+    const tracked = trackedFiles()
     for (const row of REVIEW_PROFILES) {
       for (const p of row.paths) {
         expect(tracked.some((f) => matchesPath(f, p)), `${row.agent}: path "${p}" matches no tracked file`).toBe(true)

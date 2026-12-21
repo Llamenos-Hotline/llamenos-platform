@@ -576,8 +576,12 @@ export interface ReviewSetDeps {
  * fails with no review posted. None of them may become "no review needed".
  *
  * The general reviewer is not resolved here: it runs through `secondOpinion`
- * with the code-side brief (`VERIFIER_BRIEF`), so a review never depends on
- * a registry file for the one reviewer every diff gets.
+ * with `VERIFIER_BRIEF`, whose role text is loaded from the SAME
+ * `general-reviewer.md` definition in the trusted base checkout (review.ts,
+ * one source — #3866 gate F4) with the shared contracts appended in code. It
+ * is not routed through `resolveProfile` because it always runs and needs no
+ * label/path selection, but its instructions come from the registry file just
+ * as every specialist's do, and a missing definition fails the brief closed.
  */
 export async function decideReviewSet(deps: ReviewSetDeps): Promise<ReviewSetDecision> {
   if (deps.labels === undefined) {

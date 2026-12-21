@@ -97,67 +97,79 @@ const SECURITY_PATHS: readonly string[] = [
  * hub-key, hub-chain, PUK, provisioning, reader and recipient files on the
  * worker and the clients. Auth/session/WebAuthn paths are NOT here: they
  * moved to the security profile.
+ *
+ * Written as DIRECTORY and BASENAME patterns, not a hand-picked file list
+ * (#3866 gate F3): a basename pattern (no `/`) matches the file NAME at any
+ * depth and a `*` glob matches within one segment (`matchesPath`), so a
+ * sibling added tomorrow — a new `*-envelopes.ts`, another `*Readers.swift`,
+ * a second `hub-chain` module — is covered without editing this table. The
+ * old literal list missed files the plan named (the shared AAD/shape files,
+ * the worker hub-keys/hub-chain/identity services and schema, the iOS
+ * Keychain/identity/decryptor/reader services, the Android note envelopes,
+ * the client hub-chain API); patterns close that whole class, not just the
+ * instances. `crypto-review.test.ts` pins every file the plan names.
  */
 const CRYPTO_PATHS: readonly string[] = [
+  // Whole directories: the crate, the Android crypto module, and the protocol
+  // wire formats. The schemas directory stays whole on purpose: every schema
+  // defines or carries the E2EE shapes (HPKE envelopes, pubkeys, sealed
+  // fields, sigchain links), so a narrower list would be a hand-maintained
+  // copy of the protocol's crypto surface that drifts on each schema added —
+  // the exact failure the pattern form exists to prevent. A basename narrow
+  // is not available either: `notes`/`files`/`devices` would also select the
+  // non-crypto `apps/worker/routes/notes.ts` and friends.
   'packages/crypto/',
   'packages/protocol/schemas/',
-  'packages/protocol/crypto-labels.json',
-  'packages/shared/crypto-labels.ts',
-  'apps/worker/lib/crypto.ts',
-  'apps/worker/lib/crypto.test.ts',
-  'apps/worker/lib/encryption-keys.ts',
-  'apps/worker/lib/push-encryption.ts',
-  'apps/worker/lib/server-identity.ts',
-  'apps/worker/lib/agent-identity.ts',
-  'apps/worker/lib/timing-safe.ts',
-  'apps/worker/lib/blind-index-query.ts',
-  'apps/worker/lib/blind-index-query.test.ts',
-  'apps/worker/lib/messaging-contact-hash.ts',
-  'apps/worker/lib/messaging-contact-hash.test.ts',
-  'apps/worker/lib/hub-key.ts',
-  'apps/worker/lib/readers.ts',
-  'apps/worker/lib/device-key-claims.ts',
-  'apps/worker/lib/device-recipients.ts',
-  'apps/worker/lib/envelope-recipients.ts',
-  'apps/worker/lib/hpke-recipient.ts',
-  'apps/worker/lib/admin-envelopes.ts',
-  'apps/worker/lib/sealed-shift-field.ts',
-  'apps/worker/routes/sigchain.ts',
-  'apps/worker/routes/puk.ts',
-  'apps/worker/routes/hub-chain.ts',
-  'apps/worker/routes/provisioning.ts',
-  'apps/worker/routes/recovery-group.ts',
-  'apps/worker/routes/identity.ts',
-  'apps/worker/db/schema/sigchain.ts',
-  'apps/worker/services/crypto-keys.ts',
-  'src/client/lib/platform.ts',
-  'src/client/lib/hub-key-manager.ts',
-  'src/client/lib/hub-key-manager.test.ts',
-  'src/client/lib/hub-chain.ts',
-  'src/client/lib/hub-chain.test.ts',
-  'src/client/lib/user-identity.ts',
-  'src/client/lib/user-identity.test.ts',
-  'src/client/lib/key-manager.ts',
-  'src/client/lib/key-manager.test.ts',
-  'src/client/lib/record-recipients.ts',
-  'src/client/lib/admin-recipient.ts',
-  'src/client/lib/assignee-rewrap.ts',
-  'src/client/lib/assignee-rewrap.test.ts',
-  'src/client/lib/file-crypto.ts',
-  'src/client/lib/file-crypto.test.ts',
-  'src/client/lib/backup.ts',
-  'src/client/lib/backup.test.ts',
-  'src/client/lib/panic-wipe.ts',
-  'src/client/lib/panic-wipe.test.ts',
-  'apps/desktop/src/crypto.rs',
-  'apps/ios/Sources/Services/CryptoService.swift',
-  'apps/ios/Sources/Services/HubChainService.swift',
-  'apps/ios/Sources/Services/RecordReaders.swift',
   'apps/android/app/src/main/java/org/llamenos/hotline/crypto/',
-  'apps/android/app/src/main/java/org/llamenos/hotline/hub/HubChainService.kt',
-  // The Tauri IPC mock mirrors the Rust CryptoState and holds key material
-  // in JS memory — a key-boundary surface, test-build only.
-  'tests/mocks/',
+  // Basename families (matched at any depth). Lower- and upper-case spellings
+  // are separate patterns because `matchesPath` is case-sensitive.
+  '*crypto*',          // crypto.ts/.test, crypto.rs, crypto-labels, crypto-shapes, crypto-format(s), crypto-keys, file-crypto
+  '*Crypto*',          // CryptoService.swift
+  '*envelope*',        // envelope-aad, envelope-recipients, envelope-revocation-worker, admin-envelopes, puk-envelopes, role-envelopes
+  '*Envelope*',        // NoteEnvelopes.kt
+  '*recipient*',       // device-recipients, envelope-recipients, hpke-recipient, record-recipients, admin-recipient
+  '*identity*',        // server-identity, agent-identity, identity.ts, user-identity
+  '*Identity*',        // DeviceIdentityService.swift
+  '*encryption*',      // encryption-keys, push-encryption
+  '*signing-key*',     // revoked-signing-keys
+  '*contact-hash*',    // messaging-contact-hash (+test)
+  '*rewrap*',          // assignee-rewrap (+test)
+  '*Readers*',         // RecordReaders.swift, HubAdminReaders.swift, ShiftFieldReaders.swift
+  '*Decryptor*',       // WakePayloadDecryptor.swift
+  '*Pubkey*',          // AccountPubkey.swift
+  'hub-key',           // hub-key.ts, hub-keys.ts, hub-key-manager.ts (+test)
+  'hub-chain',         // every hub-chain module: worker route/service/schema, client lib + api, mocks
+  'HubChain',          // HubChainService.swift / .kt
+  'sigchain',          // worker route/schema, protocol schema, sigchain-mock
+  'puk',               // routes/puk.ts, puk-envelopes
+  'provisioning',      // worker route, protocol schema, provisioning-mock
+  'recovery-group',    // worker route/service, protocol schema
+  'hpke',              // hpke-recipient, hpke-mock
+  'shamir',            // shamir-mock (the crate's Shamir lives under packages/crypto/)
+  'readers',           // apps/worker/lib/readers.ts
+  'device-key',        // device-key-claims
+  'sealed',            // sealed-shift-field
+  'blind-index',       // blind-index-query (+test)
+  'timing-safe',
+  'key-manager',       // key-manager (+test)
+  'backup',            // encrypted backup (+test)
+  'panic-wipe',        // panic-wipe (+test)
+  'Keychain',          // KeychainService.swift
+  'WakeKey',           // WakeKeyService.swift
+  // The one client file that routes every crypto IPC to Rust — a literal
+  // because `platform` as a basename would also select platform-settings.
+  'src/client/lib/platform.ts',
+  // Key-boundary mocks, test-build only (#3866 gate F7 narrowed these from
+  // the whole `tests/mocks/` directory so a ban/case-record mock-only PR no
+  // longer selects crypto and spends a Fable slot). The Tauri IPC mock
+  // mirrors the Rust CryptoState and holds key material in JS memory; the
+  // vault/store/pin-lockout mocks keep the device-key and PIN state. The
+  // hpke/shamir/sigchain/hub-chain/provisioning mocks are already covered by
+  // the basename families above.
+  'tauri-core',
+  'tauri-store',
+  'vault-storage',
+  'pin-lockout',
 ]
 
 export const REVIEW_PROFILES: readonly ReviewProfileRow[] = [

@@ -76,12 +76,18 @@ Each learned from a live fleet failure. Full list + failures:
 - **Testid-only selectors** in any E2E test — no CSS class or text selectors.
 - **Request a review to get one.** Assigning `llamenos-auto` as reviewer — or re-requesting
   review from them — is what runs `fleet/review`. No label triggers it. The agent decides
-  which reviews to run from the PR's `-reviewer` labels and from the PR itself; they run
-  together and report one check. Add a `-reviewer` label only to ask for a review the PR's
-  own content would not already imply.
-- **Crypto changes get `crypto-security-reviewer` automatically** — any diff touching
-  HPKE/Ed25519/X25519/sigchain, Tauri IPC crypto bridges, or UniFFI/JNI crypto bindings,
-  by path or by your PR description. Say so in the description if the paths do not show it.
+  which reviews to run from the PR's CHANGED PATHS: the general reviewer always runs, and
+  the security/crypto/supply-chain reviewers join when the diff touches their paths. They
+  run together and report one check. A `review:*` label only ADDS a profile the paths
+  already agree with — it never summons one on its own (`review:crypto` on a diff with no
+  crypto path is ignored, and an unknown `review:*` label refuses the run). Prose — the
+  title, the description, a commit message — never selects a reviewer.
+- **Crypto changes get `crypto-security-reviewer` automatically, by PATH only** — any diff
+  touching the crypto crate, the protocol schemas, the label/shape/AAD files, or the
+  hub-key/hub-chain/PUK/sigchain/identity/reader/recipient code on the worker and clients
+  (the `CRYPTO_PATHS` table in `orchestrator/src/review-profiles.ts`). Your PR description
+  cannot summon it: if the paths do not show a crypto change, the crypto reviewer does not
+  run, and saying so in prose changes nothing.
 
 ## Public text: the self-hoster test
 
@@ -166,7 +172,8 @@ before anything else.
     `scripts/release/`, `scripts/ci/`, `scripts/verify-build.sh`, `bun.lock`,
     `Cargo.toml`, `Cargo.lock`, `Package.swift`, `Package.resolved`, `Gemfile`,
     `build.gradle.kts`, `settings.gradle.kts`, `libs.versions.toml`,
-    `gradle-wrapper.properties`.
+    `gradle-wrapper.properties`, `gradle-wrapper.jar`, `gradlew`,
+    `gradle.properties`, `rust-toolchain`, `*.Dockerfile`.
 - **Everything else is writable, and it is yours to take** — including public certificates and
   annotated chains used as test input. A file outside your lane that is in none of the three
   classes is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports

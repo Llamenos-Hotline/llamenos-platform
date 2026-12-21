@@ -138,39 +138,51 @@ even when the section is long.`
 export const VERDICT_CONTRACT = FINDINGS_CONTRACT
 
 /**
+ * The general reviewer's agent definition — the SINGLE SOURCE of its role
+ * text and checklist (#3866 gate F4). Resolved from this module's own URL
+ * (never cwd), the same version-boundary discipline as `REVIEWER_AGENT_FILE`:
+ * in CI this code runs from the BASE checkout, so it loads the BASE copy of
+ * the definition, never the PR head's (whose `.claude/` is stripped from the
+ * reviewer-facing export anyway). Before this, the role text lived here as a
+ * literal and `.claude/agents/general-reviewer.md` was a second, unread copy
+ * that nothing loaded and would silently drift; now the file IS the brief's
+ * body and this constant only appends the shared contracts.
+ */
+export const GENERAL_REVIEWER_AGENT_FILE = fileURLToPath(
+  new URL('../../.claude/agents/general-reviewer.md', import.meta.url))
+
+/**
+ * Loads the general reviewer's instructions (the definition body, frontmatter
+ * removed). Fail CLOSED: a missing, unreadable or empty definition throws at
+ * module load rather than producing a brief with no role text — a review
+ * whose instructions silently vanished is worse than one that errors, the
+ * same rule the specialist registry enforces.
+ */
+function loadGeneralReviewerInstructions(): string {
+  const text = readFileSync(GENERAL_REVIEWER_AGENT_FILE, 'utf8').replace(/\r\n/g, '\n')
+  const match = /^---\n[\s\S]*?\n---\n([\s\S]*)$/.exec(text)
+  const body = (match?.[1] ?? '').trim()
+  if (body === '') {
+    throw new Error(
+      `the general reviewer's instructions could not be loaded from ${GENERAL_REVIEWER_AGENT_FILE} — ` +
+      'a review whose role text is missing is not a review; refusing to run with an empty brief')
+  }
+  return body
+}
+
+/**
  * Spec rail 1, and the reason a live lane is defensible at all. This brief is
  * sent verbatim to whichever engine `verifierFor` selects, ahead of the diff
- * itself. Every sentence here corresponds to a rule this file enforces in
- * code — the brief is not decoration, it is the reviewer's only way of
- * knowing what it is being asked to do and what it must refuse to do.
+ * itself. The role text and "Check, at minimum" list are loaded from
+ * `general-reviewer.md` (one source, see `GENERAL_REVIEWER_AGENT_FILE`); the
+ * shared read-only, diff-scope and verdict contracts are appended here in
+ * code so the generalist and every specialist are bound by the SAME copies.
+ * Every sentence corresponds to a rule this file enforces in code — the brief
+ * is not decoration, it is the reviewer's only way of knowing what it is being
+ * asked to do and what it must refuse to do.
  */
-export const VERIFIER_BRIEF = `You are the non-author reviewer for a pull request opened by an autonomous \
-coding agent working on Llámenos, a secure crisis response hotline. Callers' \
-and volunteers' safety depends on this codebase; treat every diff as if a \
-mistake in it could disclose a caller's or volunteer's identity to a \
-well-funded adversary.
-
-You are running on a DIFFERENT engine from the one that wrote this diff. \
-That is deliberate: a model reviewing its own output shares its own blind \
-spots, so your job only has value because your failure modes are different \
-from the author's. Do not defer to the author's own commit messages or PR \
-description as if they settled the question — read the diff yourself.
-
-${READ_ONLY_CONTRACT}
-
-${DIFF_SCOPE_CONTRACT}
-
-Check, at minimum:
-- Does the diff do what the PR claims, and nothing else?
-- Is it confined to the files and directories the author's lane owns?
-- Does it introduce any secret, credential, or key material into the repo?
-- Does it weaken any existing test, assertion, or security check rather than
-  fixing the underlying problem?
-- For anything touching crypto, auth, sessions, or identity: does it uphold
-  the zero-knowledge and per-user encryption guarantees this project
-  requires, or does it quietly narrow them?
-
-${VERDICT_CONTRACT}`
+export const VERIFIER_BRIEF = `${loadGeneralReviewerInstructions()}\n\n` +
+  `${READ_ONLY_CONTRACT}\n\n${DIFF_SCOPE_CONTRACT}\n\n${VERDICT_CONTRACT}`
 
 /**
  * The engine every fleet review verdict comes from FIRST — KIMI, by
