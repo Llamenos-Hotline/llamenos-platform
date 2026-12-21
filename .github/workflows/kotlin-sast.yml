@@ -1,0 +1,79 @@
+# Stopgap Kotlin SAST for apps/android (#3915).
+#
+# CodeQL cannot analyse the Kotlin the app ships, which codeql.yml records as
+# the CODEQL_KOTLIN_GAP skip (#3911). Until that ends, mobsfscan covers the
+# Android code and uploads its findings to code scanning.
+#
+# Lifetime: scripts/ci/kotlin-sast/scan.test.ts fails (in `repo-tests`) once
+# CODEQL_KOTLIN_GAP is no longer set. Delete this workflow and
+# scripts/ci/kotlin-sast/ then, or state why it stays in `keepAfterCodeqlGap`
+# (scripts/ci/kotlin-sast/exclusions.json).
+#
+# No secrets, and no rule download: the rules ship inside the mobsfscan wheel,
+# which pip installs only if it matches the hashes in requirements.txt.
+# Not a required context. The job fails when the scan cannot be trusted; the
+# findings themselves are judged in code scanning.
+name: Kotlin SAST
+
+on:
+  pull_request:
+    paths:
+      - 'apps/android/**'
+      - 'scripts/ci/kotlin-sast/**'
+      - '.github/workflows/kotlin-sast.yml'
+  # Every push, with no path filter: code scanning compares a PR against the
+  # analysis of its base commit.
+  push:
+    branches: [main]
+
+concurrency:
+  # A superseded push cancels its own PR run (#2094); every other event gets a per-SHA group that nothing can cancel.
+  group: ${{ github.event_name == 'pull_request' && format('kotlin-sast-pr-{0}', github.ref) || format('kotlin-sast-{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: "1.5.0"
+
+jobs:
+  scan:
+    name: Kotlin SAST (mobsfscan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload-sarif
+      actions: read # upload-sarif reads the run's status
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install mobsfscan (hash-locked)
+        run: |
+          python -m venv "$RUNNER_TEMP/mobsfscan"
+          "$RUNNER_TEMP/mobsfscan/bin/pip" install --require-hashes --only-binary :all: \
+            -r scripts/ci/kotlin-sast/requirements.txt
+          echo "$RUNNER_TEMP/mobsfscan/bin" >> "$GITHUB_PATH"
+
+      - name: Scan apps/android
+        run: bun scripts/ci/kotlin-sast/scan.ts --sarif "$RUNNER_TEMP/kotlin-sast.sarif"
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/kotlin-sast.sarif
+          category: kotlin-sast
