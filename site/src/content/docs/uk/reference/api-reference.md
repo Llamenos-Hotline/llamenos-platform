@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**Дозвіл:** `calls:read-history`
+**Дозвіл:** `calls:read-history` (усі дзвінки хабу) або `calls:read-own-history` (лише дзвінки, на які відповіли ви, у межах вікна доступу хабу).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**Дозвіл:** `calls:answer`. Повертає `403`, якщо це не ваш дзвінок.
+**Дозвіл:** `calls:hangup`. Повертає `403`, якщо це не ваш дзвінок.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**Дозвіл:** `calls:answer`. Позначає дзвінок як спам.
+**Дозвіл:** `calls:report-spam`. Позначає дзвінок як спам.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**Дозвіл:** `calls:read-recording` або волонтер, який відповів.
+**Дозвіл:** `calls:read-active`, а також або `calls:read-recording`, або бути волонтером, який відповів на дзвінок. Після завершення дзвінка волонтеру, який відповів, також потрібен дозвіл на історію дзвінків: `calls:read-history`, або `calls:read-own-history`, поки дзвінок перебуває у вікні доступу хабу.
+
+Усі інші отримують `403`, незалежно від того, чи є запис. Користувач із дозволом отримує `404`, якщо запису немає. Кожне прослуховування записується в журнал аудиту хабу (`callRecordingPlayed`).
 
 **Відповідь:** `audio/wav` бінарні дані з `Cache-Control: private, no-store`.
 

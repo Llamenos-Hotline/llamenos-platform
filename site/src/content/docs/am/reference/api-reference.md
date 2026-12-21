@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**Permission:** `calls:read-history`
+**Permission:** `calls:read-history` (የሃቡ ሁሉም ጥሪዎች) ወይም `calls:read-own-history` (እርስዎ የመለሷቸው ጥሪዎች ብቻ፣ በሃቡ የመዳረሻ ጊዜ ገደብ ውስጥ)።
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**Permission:** `calls:answer`። የእርስዎ ጥሪ ካልሆነ `403`።
+**Permission:** `calls:hangup`። የእርስዎ ጥሪ ካልሆነ `403`።
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**Permission:** `calls:answer`። ጥሪውን እንደ spam ያመለክታል።
+**Permission:** `calls:report-spam`። ጥሪውን እንደ spam ያመለክታል።
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**Permission:** `calls:read-recording` ወይም የመለሰው በጎ ፈቃደኛ።
+**Permission:** `calls:read-active`፣ እንዲሁም `calls:read-recording` ወይም ጥሪውን የመለሰው በጎ ፈቃደኛ መሆን። ጥሪው ካበቃ በኋላ የመለሰው በጎ ፈቃደኛ የጥሪ ታሪክ ፈቃድም ያስፈልገዋል፦ `calls:read-history`፣ ወይም ጥሪው በሃቡ የመዳረሻ ጊዜ ገደብ ውስጥ እስካለ ድረስ `calls:read-own-history`።
+
+ሌላ ማንኛውም ሰው ቅጂ ቢኖርም ባይኖርም `403` ይደርሰዋል። ፈቃድ ያለው ተጠቃሚ ቅጂ ከሌለ `404` ይደርሰዋል። እያንዳንዱ መልሶ ማጫወት በሃቡ የኦዲት መዝገብ ውስጥ ይጻፋል (`callRecordingPlayed`)።
 
 **Response:** `audio/wav` binary ከ`Cache-Control: private, no-store`።
 

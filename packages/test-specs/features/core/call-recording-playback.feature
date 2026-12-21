@@ -4,8 +4,11 @@ Feature: Call recording playback
   provider's copy is fetched once and deleted there, and playback reads only the
   server's copy, under the request's hub. The volunteer who answered may play the
   recording back for as long as their own call history reaches the call (#1342),
-  as may a holder of calls:read-recording in that hub — nobody else. A call of
-  another hub reads as missing, so a foreign user cannot even tell it exists.
+  as may a holder of calls:read-recording in that hub — nobody else. Anyone else
+  gets one refusal, whether there is a recording, no recording or no such call. A
+  call of another hub reads as missing, so a foreign user cannot even tell it
+  exists. Every playback is written to the hub's audit log, which its admins
+  alone read.
 
   These play the provider: the recording arrives as a SIGNED /call-recording
   webhook from the mock, so it goes through the same signature check, handler and
@@ -53,6 +56,59 @@ Feature: Call recording playback
     Then the response status should be 200
     And the playback should be the audio the provider recorded
 
+  Scenario: A volunteer who did not take the call cannot tell whether it was recorded
+    Given volunteer 0 hangs up the call
+    When volunteer 1 plays back the recording of the call
+    Then the response status should be 403
+    And the refusal should carry the error "Forbidden"
+    Given the provider's webhook delivers the call's recording
+    When volunteer 1 plays back the recording of the call
+    Then the two refusals should be indistinguishable
+    When volunteer 1 plays back the recording of a call that does not exist
+    Then the two refusals should be indistinguishable
+
+  Scenario: Past the access window the answerer cannot tell whether the call was recorded
+    Given volunteer 0 hangs up the call
+    And the recorded call was answered 8 days ago
+    When volunteer 0 plays back the recording of the call
+    Then the response status should be 403
+    And the refusal should carry the error "Forbidden"
+    Given the provider's webhook delivers the call's recording
+    When volunteer 0 plays back the recording of the call
+    Then the two refusals should be indistinguishable
+
+  Scenario: Each playback is written to the hub's audit log, naming who played which call
+    Given the provider's webhook delivers the call's recording
+    And a hub admin of this hub
+    When volunteer 0 plays back the recording of the call
+    Then the response status should be 200
+    When the hub admin plays back the recording of the call
+    Then the response status should be 200
+    And the hub audit log should record one playback of this call by volunteer 0 and one by the hub admin
+    And each playback entry should hold only the call's keyed reference, sealed at rest
+    And the hub audit chain should verify
+
+  Scenario: Only the hub's admins can read who played a recording
+    Given the provider's webhook delivers the call's recording
+    And a hub admin of this hub
+    And an admin of a second hub only
+    When volunteer 0 plays back the recording of the call
+    Then the response status should be 200
+    And the hub admin should see the playback by volunteer 0 in the hub audit log
+    And volunteer 0 should be refused the hub audit log
+    And volunteer 1 should be refused the hub audit log
+    And the other hub's admin should be refused the hub audit log
+
+  Scenario: A refused playback and a missing recording are not recorded as playbacks
+    When volunteer 0 plays back the recording of the call
+    Then the response status should be 404
+    When volunteer 1 plays back the recording of the call
+    Then the response status should be 403
+    Given the provider's webhook delivers the call's recording
+    When volunteer 1 plays back the recording of the call
+    Then the response status should be 403
+    And the hub audit log should record no recording playback
+
   Scenario: A hub member without any call permission is refused
     Given the provider's webhook delivers the call's recording
     And a hub member with the reviewer role
@@ -98,5 +154,5 @@ Feature: Call recording playback
     Given the provider's webhook delivers the call's recording
     And a second hub the same volunteers are members of
     When volunteer 0 plays back the recording of the call via the second hub
-    Then the response status should be 404
+    Then the response status should be 403
     And the refusal should be identical to a call that does not exist in the second hub
