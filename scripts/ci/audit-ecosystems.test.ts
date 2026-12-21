@@ -105,7 +105,7 @@ describe('parseCargoDeny', () => {
 
   test('a stale lockfile says how to fix it', () => {
     const log = JSON.stringify({ type: 'log', fields: { level: 'ERROR', message: 'cannot update the lock file because --locked was passed' } })
-    expect(() => parseCargoDeny(log, 'apps/desktop')).toThrow(/commit the Cargo\.lock/)
+    expect(() => parseCargoDeny(log, 'x')).toThrow(/commit the Cargo\.lock/)
   })
 
   test.each([
