@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   CLAUDE_READ_LINE_CHARS, CLAUDE_READ_PAGE_LINES, DIFF_LINE_CONTINUATION, KIMI_READ_PAGE_CHARS, OLD_BRIEF_PAGE_LINES,
@@ -10,8 +9,11 @@ import {
 import { buildReviewPrompt, invokeVerifierEngine, toSecondOpinion } from '../../orchestrator/src/review.js'
 import { readableLineCount } from '../../orchestrator/src/brief-coverage.js'
 import { composeReviewSet } from '../../orchestrator/src/ci.js'
-import { checkRunConclusion } from '../../orchestrator/src/review-and-merge.js'
+import { buildReviewPayload } from '../../orchestrator/src/review-findings.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2726 — "the review engine cannot paginate past ~line 1702 of its brief".
@@ -179,7 +181,7 @@ describe('invokeVerifierEngine — coverage is measured on the parts, and incomp
   }
 
   beforeEach(() => {
-    scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-diff-test-'))
+    scratch = tmpDir('llamenos-review-diff-test-')
     binDir = join(scratch, 'bin')
     exportDir = join(scratch, 'export')
     mkdirSync(binDir)
@@ -234,7 +236,8 @@ describe('invokeVerifierEngine — coverage is measured on the parts, and incomp
     expect(composed.ok).toBe(false)
     expect(composed.verdict).toBe('UNREADABLE')
     expect(composed.summary).toMatch(/did not read the whole diff/)
-    expect(checkRunConclusion(composed.verdict)).toBe('failure')
+    // …and an unreadable review posts nothing: a re-request retries it.
+    expect(buildReviewPayload([{ reviewer: 'general', verdict: composed.verdict, text: composed.summary }], '')).toBeUndefined()
   })
 })
 

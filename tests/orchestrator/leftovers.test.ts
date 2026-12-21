@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, afterAll } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   classifyStack,
@@ -24,6 +23,9 @@ import {
   type StackContainer,
   type StackProbes,
 } from '../../orchestrator/src/leftovers.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // Issue #3256: what a killed worker leaves running. The pure classification is
 // tested with constructed facts; the end-to-end cases start REAL process trees
@@ -212,7 +214,7 @@ afterEach(() => {
 })
 
 function fleetDir(): string {
-  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'leftovers-')))
+  const parent = realpathSync(tmpDir('leftovers-'))
   scratch.push(parent)
   const dir = join(parent, 'llamenos-fleet-test-1')
   mkdirSync(dir)
@@ -314,7 +316,7 @@ describe('sweepLeftovers against real processes', () => {
   }, 30_000)
 
   it('sweepLeftovers touches nothing when the process table cannot be read', async () => {
-    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'leftovers-noproc-')))
+    const parent = realpathSync(tmpDir('leftovers-noproc-'))
     scratch.push(parent)
     const repo = join(parent, 'repo')
     mkdirSync(repo)
@@ -332,7 +334,7 @@ describe('sweepLeftovers against real processes', () => {
 
   it('sweepLeftovers --dry-run reports an orphan and kills nothing', async () => {
     // A real git worktree on a fleet/ branch, so the sweep's own discovery is exercised.
-    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'leftovers-git-')))
+    const parent = realpathSync(tmpDir('leftovers-git-'))
     scratch.push(parent)
     const repo = join(parent, 'repo')
     const wt = join(parent, 'llamenos-fleet-sweep-1')

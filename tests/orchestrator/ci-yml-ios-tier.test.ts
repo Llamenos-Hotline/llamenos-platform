@@ -1,8 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+import { iosIsolationFor } from '../../orchestrator/src/ios-isolation'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3131 — `.github/workflows/ci.yml` is named in SHARED_DEPS_RE, IOS_FULL_RE
@@ -34,7 +37,7 @@ interface Run { out: Outputs; stderr: string }
 function run(files: string[], sides?: { base: string | undefined; head: string | undefined }, env: NodeJS.ProcessEnv = process.env): Run {
   const extra: NodeJS.ProcessEnv = {}
   if (sides !== undefined) {
-    const dir = mkdtempSync(join(tmpdir(), 'ci-yml-tier-'))
+    const dir = tmpDir('ci-yml-tier-')
     if (sides.base !== undefined) { extra.CI_YML_BASE_FILE = join(dir, 'base.yml'); writeFileSync(extra.CI_YML_BASE_FILE, sides.base) }
     else extra.CI_YML_BASE_FILE = join(dir, 'absent-base.yml')
     if (sides.head !== undefined) { extra.CI_YML_HEAD_FILE = join(dir, 'head.yml'); writeFileSync(extra.CI_YML_HEAD_FILE, sides.head) }
@@ -273,6 +276,83 @@ describe('break it: every change that can reach the iOS gate still earns FULL', 
   })
 })
 
+// ── ios-e2e.yml (#3888) ─────────────────────────────────────────────────────
+
+describe('ios-e2e.yml earns the iOS tier only when its CONTENT changes (#3888)', () => {
+  const IOS_E2E = '.github/workflows/ios-e2e.yml'
+  const WORKFLOW = readFileSync(join(ROOT, IOS_E2E), 'utf8')
+
+  function iosDiff(base: string | undefined, head: string | undefined, files: string[] = [IOS_E2E]): Run {
+    const dir = tmpDir('ios-e2e-yml-tier-')
+    const env: NodeJS.ProcessEnv = { ...process.env, IOS_E2E_YML_BASE_FILE: join(dir, 'base.yml'), IOS_E2E_YML_HEAD_FILE: join(dir, 'head.yml') }
+    if (base !== undefined) writeFileSync(join(dir, 'base.yml'), base)
+    if (head !== undefined) writeFileSync(join(dir, 'head.yml'), head)
+    return run(files, undefined, env)
+  }
+
+  it('a comment-only edit earns no iOS tier and no platform suite — the text rails still run', () => {
+    const r = iosDiff(WORKFLOW, `# a comment\n${WORKFLOW}`)
+    expect(r.stderr).toContain('ios-e2e.yml classified as inert')
+    expect(r.out).toMatchObject({
+      docs_only: 'false', ios: 'false', ios_tier: 'none', ios_compile: 'false',
+      android: 'false', desktop: 'false', backend: 'false', crypto: 'false',
+      orchestrator: 'true', ci_tooling: 'true',
+    })
+  })
+
+  it.each(['build', 'ui'])('a step added to the %s job earns FULL', (job) => {
+    const r = iosDiff(WORKFLOW, editJob(WORKFLOW, job))
+    expect(r.stderr).toContain('ios-e2e.yml classified as ios')
+    expect(r.out).toMatchObject({ ios: 'true', ios_tier: 'full' })
+  })
+
+  it('even a job on a hosted Linux VM is part of the gate: only `inert` narrows this file', () => {
+    const extra = (run: string): string => `${WORKFLOW}\n  report:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ${run}\n`
+    const r = iosDiff(extra('echo one'), extra('echo two'))
+    expect(r.stderr).toContain('ios-e2e.yml classified as outside_ios')
+    expect(r.out.ios_tier).toBe('full')
+  })
+
+  it('an undecidable diff (no content, a missing side, broken YAML) earns FULL', () => {
+    expect(run([IOS_E2E]).out.ios_tier).toBe('full')
+    expect(iosDiff(undefined, WORKFLOW).out.ios_tier).toBe('full')
+    expect(iosDiff(WORKFLOW, undefined).out.ios_tier).toBe('full')
+    expect(iosDiff(WORKFLOW, `${WORKFLOW}\n  : : [unterminated\n`).out.ios_tier).toBe('full')
+  })
+
+  it('the narrowing never reaches another FULL file in the same diff', () => {
+    expectFull(iosDiff(WORKFLOW, `# c\n${WORKFLOW}`, [IOS_E2E, 'apps/ios/Sources/App.swift']))
+  })
+
+  // #3891: the merge-group isolation question is answered by this same
+  // classification, not by a second reading of the file.
+  it.each<[what: string, base: string | undefined, head: string | undefined, isolate: boolean]>([
+    ['a comment-only edit', WORKFLOW, `# a comment\n${WORKFLOW}`, false],
+    ['a step added to the ui job', WORKFLOW, editJob(WORKFLOW, 'ui'), true],
+    ['a side that cannot be read', undefined, WORKFLOW, true],
+    ['broken YAML', WORKFLOW, `${WORKFLOW}\n  : : [unterminated\n`, true],
+  ])('ios-isolation agrees with the classifier on %s', async (_what, base, head, isolate) => {
+    const verdict = await iosIsolationFor([IOS_E2E], { baseRefName: 'main', headRefOid: 'head' }, {
+      readMergeBase: async () => 'base',
+      readFileAt: async (_path, sha) => (sha === 'base' ? base : head),
+    })
+    expect(verdict.isolate).toBe(isolate)
+    expect(iosDiff(base, head).out.ios_tier).toBe(isolate ? 'full' : 'none')
+  })
+
+  it('an inert ios-e2e.yml beside an inert ci.yml stays at no tier; the two are classified independently', () => {
+    const dir = tmpDir('both-yml-tier-')
+    const side = (name: string, text: string): string => { const p = join(dir, name); writeFileSync(p, text); return p }
+    const env = (ciHead: string): NodeJS.ProcessEnv => ({
+      ...process.env,
+      CI_YML_BASE_FILE: side('ci.base', REAL), CI_YML_HEAD_FILE: side('ci.head', ciHead),
+      IOS_E2E_YML_BASE_FILE: side('ios.base', WORKFLOW), IOS_E2E_YML_HEAD_FILE: side('ios.head', `# c\n${WORKFLOW}`),
+    })
+    expect(run([CI, IOS_E2E], undefined, env(PR_3120(REAL))).out.ios_tier).toBe('none')
+    expectFull(run([CI, IOS_E2E], undefined, env(editJob(REAL, 'ios-build-test'))))
+  })
+})
+
 // ── Anchors and aliases: a small workflow, because the real file has none ───
 
 const ANCHORED = (stepRun: string): string => `on: { pull_request: {} }
@@ -364,7 +444,7 @@ describe('every undecidable case fails CLOSED to FULL', () => {
 
   it('python3/PyYAML unavailable — FULL, and it says so with a ::warning', () => {
     // A PATH holding every tool the script uses EXCEPT python3.
-    const bin = mkdtempSync(join(tmpdir(), 'ci-yml-nopy-'))
+    const bin = tmpDir('ci-yml-nopy-')
     mkdirSync(join(bin, 'b'))
     for (const tool of ['bash', 'cat', 'grep', 'echo']) {
       const p = spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()
@@ -389,16 +469,17 @@ describe('every undecidable case fails CLOSED to FULL', () => {
 describe('the changes job supplies the two sides from the range it diffs', () => {
   const changesStep = REAL.slice(jobSpan(REAL, 'changes').start, jobSpan(REAL, 'changes').end)
 
-  it('exports CI_YML_BASE_FILE / CI_YML_HEAD_FILE before it runs the classifier', () => {
-    const exportAt = changesStep.indexOf('export CI_YML_BASE_FILE=')
+  it('exports the two sides of both classified workflows before it runs the classifier', () => {
+    const exportAt = changesStep.indexOf('export "${var}_BASE_FILE=')
+    expect(changesStep).toContain('for side in CI_YML=.github/workflows/ci.yml IOS_E2E_YML=.github/workflows/ios-e2e.yml; do')
     const runAt = changesStep.indexOf('bash .github/scripts/detect-changed-platforms.sh')
     expect(exportAt, 'the changes job never supplies the two sides — the narrowing is dead in CI').toBeGreaterThan(0)
     expect(runAt).toBeGreaterThan(exportAt)
   })
 
   it('takes the base side from the merge base on pull_request (the three-dot range), and never under FALLBACK_ALL', () => {
-    expect(changesStep).toContain('CI_YML_BASE_REV=$(git merge-base "$BASE" "$HEAD"')
-    expect(changesStep).toMatch(/if \[\[ "\$FALLBACK_ALL" == "false" \]\] && grep -qxF "\$CI_YML" <<< "\$CHANGED"; then/)
-    expect(changesStep).toContain('git show "$HEAD:$CI_YML"')
+    expect(changesStep).toContain('WORKFLOW_BASE_REV=$(git merge-base "$BASE" "$HEAD"')
+    expect(changesStep).toMatch(/if \[\[ "\$FALLBACK_ALL" == "false" \]\]; then/)
+    expect(changesStep).toContain('git show "$HEAD:$workflow"')
   })
 })

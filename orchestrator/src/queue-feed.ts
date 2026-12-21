@@ -1,18 +1,7 @@
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { REPO, gh, ghJson, describeGhFailure, commitSha, readPrCommits } from './gh.js'
-import { claimDigest, type PrClaim } from './review.js'
-import {
-  decideReviewSet, commitsAllBotAuthored,
-  REVIEW_SKIP_AUTHORS, type PrCommitIdentity,
-} from './ci.js'
-import { cacheArtifactName, reviewSetTag, verdictArtifactState, isTreeSha } from './review-cache.js'
-import { tierFor } from './impact.js'
+import { REPO, gh, ghJson, describeGhFailure, commitSha } from './gh.js'
 import { laneIdFromBranch, QUEUE_CLEARED_LABEL } from './ci.js'
-import { releasePrShape } from './release-shape.js'
-import { KNOPE_RELEASE_BRANCH } from './roles/release.js'
-import { resolveReviewerLabel, AGENT_REGISTRY_DIR, type ReviewerResolution } from './specialist.js'
 import { checkHalt } from './killswitch.js'
 import {
   MERGE_HOLD_LABEL, decideHold, holdReason, recordHold, readQueueHistory, MergeHeldError,
@@ -44,8 +33,7 @@ import {
  * is every PR ejected from the merge queue (entering the queue consumes the
  * auto-merge request), and every PR opened by a human or a manually
  * dispatched worker. Measured 2026-10-20: the queue sat empty for 5h17m
- * with 13 open PRs CLEAN, ten carrying a `fleet/review` PASS for their
- * head's tree.
+ * with 13 open PRs CLEAN and reviewed.
  *
  * What this does, per base branch (in practice `main`):
  *
@@ -81,20 +69,9 @@ import {
  *        form's `mergeStateStatus` is stale and reports BLOCKED where the
  *        per-PR read reports CLEAN, so the list is used only to enumerate
  *        numbers, never to judge readiness.
- *     b. The `fleet/review` coverage is verified, not inferred: the review
- *        verdict cache (review-cache.ts — artifacts keyed on the head's
- *        TREE and the PR's title/body claim, per review-set scope, written
- *        only by `fleet-review.yml`) holds a PASS for this exact
- *        (pr, head tree, claim, current review set) and no FAIL. The check
- *        colour, the token's sha, and the last comment have each produced
- *        false clears on multi-scope PRs; the artifact is the honest
- *        record. The gate's three no-review-needed greens are mirrored with
- *        the gate's own rules rather than trusted from the check colour:
- *        the knope release PR (`releasePrShape` over a fresh diff), a
- *        bot-authored PR (`commitsAllBotAuthored` — every commit a bot's,
- *        signed, list ends at the judged head), and a Tier 0/1 diff
- *        (`tierFor`, impact.ts — no reviewable content). A profile in the
- *        review set disables the last two, exactly as in the gate.
+ *     b. GitHub's own `reviewDecision` is `APPROVED` (#3868): the ruleset's
+ *        required code-owner approval, given on a requested review. The
+ *        fleet keeps no verdict record of its own to second-guess it.
  *     c. It MERGES into the group it would join — under ALLGREEN one
  *        conflict fails the whole group. Every file it shares with a PR
  *        already queued or selected earlier in the same pass is rebuilt as
@@ -251,10 +228,9 @@ export interface QueueFeedPr {
   autoMergeRequest: unknown
   isDraft: boolean
   labels: string[]
-  claim: PrClaim
-  /** title + body, for `decideReviewSet`'s content-derived profiles. */
-  description: string
-  author: string | undefined
+  /** GitHub's own review verdict under the ruleset and CODEOWNERS (#3868):
+   *  `APPROVED` | `CHANGES_REQUESTED` | `REVIEW_REQUIRED` | `''` (none yet). */
+  reviewDecision: string
 }
 
 /** The `merge_queue` rule of a base branch's live ruleset, reduced. */
@@ -355,12 +331,6 @@ export interface QueueFeedDeps {
   /** The PR's full changed-file list (REST, paginated — never the 100-file
    *  truncated `files` field). `undefined` on any failure. */
   readPrFiles(pr: number): Promise<string[] | undefined>
-  /** `gh pr diff` — read only for a PR on the release branch. */
-  readPrDiff(pr: number): Promise<string | undefined>
-  /** The head commit's TREE sha (`.commit.tree.sha`). `undefined` on failure. */
-  readHeadTree(headSha: string): Promise<string | undefined>
-  /** The PR's commits — read only for a bot-authored candidate. */
-  readPrCommits(pr: number): Promise<PrCommitIdentity[] | undefined>
   /** The merge queue's current entries, in queue order. `null` when the
    *  branch HAS no merge queue; `undefined` when the read failed (cannot
    *  decide). */
@@ -375,16 +345,12 @@ export interface QueueFeedDeps {
   /** The base branch's LIVE ruleset. THROWS on failure — a failed read is
    *  never an empty rule list (missing-checks.ts's contract). */
   fetchBranchRules(branch: string): Promise<unknown>
-  /** Whether `fleet-review.yml` recorded this exact artifact name. */
-  verdictArtifactState(name: string): Promise<'present' | 'absent' | 'unreadable'>
-  /** The base checkout's agent registry (specialist.ts). */
-  resolveReviewer(name: string): Promise<ReviewerResolution>
   /** `detect-changed-platforms.sh` over the file list. `undefined` on failure. */
   platformFlags(files: readonly string[]): Promise<PlatformFlags | undefined>
   /** The PR diff's merge base — read only for an iOS-scheduling PR whose
    *  isolation turns on a file's content (ios-isolation.ts). */
   readMergeBase: IosIsolationReads['readMergeBase']
-  /** A content-checked file at a commit (ios-isolation.ts's four shapes
+  /** A content-checked file at a commit (ios-isolation.ts's content-checked shapes
    *  only). `undefined` on failure or absence. */
   readFileAt: IosIsolationReads['readFileAt']
   /** The base branch's tip commit — the merge simulation's starting point. */
@@ -394,8 +360,6 @@ export interface QueueFeedDeps {
   readBlobAt: MergeSimReads['readBlobAt']
   /** git's three-way merge of one file's content (`gitThreeWayMerge`). */
   mergeContents: MergeSimReads['mergeContents']
-  /** The base checkout's knope.toml — read only for a release-branch PR. */
-  readKnopeToml(): Promise<string | undefined>
   /** Recent COMPLETED merge_group runs for a base branch. */
   listMergeGroupRuns(branch: string): Promise<MergeGroupRun[] | undefined>
   /** A run's jobs with conclusions and timestamps. `undefined` on failure. */
@@ -565,115 +529,6 @@ export interface QueueFeedResult {
 
 const emptyBranch = (branch: string, outcome: BranchFeedResult['outcome'], queuedBefore = 0): BranchFeedResult =>
   ({ branch, outcome, queuedBefore, armed: [], rearmed: [], armFailed: [], infraRequeued: [], skipped: [], notes: [] })
-
-/** A `decideReviewSet` result that decided: the only kind a skip is judged on. */
-export type DecidedReviewSet = Extract<Awaited<ReturnType<typeof decideReviewSet>>, { ok: true }>
-
-/** The deps the no-review-needed rules read — the gate's own three greens. */
-export type NoReviewNeededDeps = Pick<QueueFeedDeps, 'readPrCommits' | 'readPrDiff' | 'readKnopeToml' | 'log'>
-
-/**
- * The knope release PR's green: the head branch is knope's AND the diff is
- * nothing but a version swap (`releasePrShape` over a FRESH diff — never the
- * check's colour). `undefined` when the rule does not apply or cannot be
- * shown to hold. Exported so the verdict recorder (`review-recorded-sweep.ts`)
- * judges a skip by the gate's own rule rather than a copy of it.
- */
-export async function releasePrSkip(
-  pr: QueueFeedPr, files: readonly string[], set: DecidedReviewSet, deps: Pick<NoReviewNeededDeps, 'readPrDiff' | 'readKnopeToml'>,
-): Promise<{ covered: true; via: string } | undefined> {
-  if (set.fromLabels.length !== 0 || pr.headRefName !== KNOPE_RELEASE_BRANCH) return undefined
-  const [diff, knopeToml] = [await deps.readPrDiff(pr.number), await deps.readKnopeToml()]
-  if (diff === undefined || knopeToml === undefined) return undefined
-  const shape = releasePrShape({ branch: pr.headRefName, diff, changedFiles: files, knopeToml })
-  return shape.ok ? { covered: true, via: `release-pr (${shape.from} → ${shape.to}, version-only diff)` } : undefined
-}
-
-/**
- * The gate's other two no-review-needed greens: a bot-authored PR (every
- * commit a bot's, signed, the judged head present) and a Tier 0/1 diff (no
- * reviewable content). Both are disabled by any profile in the set, exactly
- * as in `decideReviewGate`. `undefined` when neither holds.
- */
-export async function botOrLowTierSkip(
-  pr: QueueFeedPr, files: readonly string[], set: DecidedReviewSet, deps: Pick<NoReviewNeededDeps, 'readPrCommits' | 'log'>,
-): Promise<{ covered: true; via: string } | undefined> {
-  if (set.profiles.length !== 0) return undefined
-  const author = (pr.author ?? '').trim().toLowerCase()
-  if (author.length > 0 && REVIEW_SKIP_AUTHORS.some((a) => a.toLowerCase() === author)) {
-    const commits = await deps.readPrCommits(pr.number)
-    const allBot = commitsAllBotAuthored(commits, pr.headRefOid)
-    if (allBot.ok) return { covered: true, via: `bot-authored (${author}; every commit a bot's, signed, head present)` }
-    deps.log(`queue-feed: pr ${pr.number} is bot-authored but not bot-only: ${allBot.reason}`)
-  }
-  const tier = tierFor([...files])
-  if (tier.tier < 2) {
-    return { covered: true, via: `low-tier (tier ${tier.tier}: ${tier.reasons[0] ?? 'no reviewable content'})` }
-  }
-  return undefined
-}
-
-/**
- * The `fleet/review` coverage check — requirement 2. The artifact cache is
- * consulted FIRST (it is the honest record of a judgement of this exact
- * tree and claim by this exact review set); only when no verdict artifact
- * exists at all are the gate's three no-review-needed greens re-derived
- * from first principles. Mirrors `decideReviewGate`'s order and its rules:
- * a profile in the review set disables the bot/tier greens, and a recorded
- * FAIL forbids every green.
- */
-export async function reviewCoverageFor(
-  pr: QueueFeedPr,
-  files: readonly string[],
-  headTree: string | undefined,
-  deps: Pick<QueueFeedDeps, 'verdictArtifactState' | 'resolveReviewer' | 'readPrCommits' | 'readPrDiff' | 'readKnopeToml' | 'log'>,
-): Promise<{ covered: true; via: string } | { covered: false; reason: string }> {
-  const notCovered = (reason: string) => ({ covered: false as const, reason })
-
-  const set = await decideReviewSet({
-    labels: pr.labels,
-    changedFiles: [...files],
-    description: pr.description,
-    resolve: deps.resolveReviewer,
-  })
-  if (!set.ok) return notCovered(`review set could not be decided: ${set.reason}`)
-
-  // The knope release PR — the gate concludes it green with no review, so
-  // no artifact exists for it; re-derive the shape from a FRESH diff rather
-  // than trusting the check's colour.
-  const release = await releasePrSkip(pr, files, set, deps)
-  if (release !== undefined) return release
-
-  if (isTreeSha(headTree)) {
-    const claimDigestHex = claimDigest(pr.claim)
-    const scope = reviewSetTag(set.profiles)
-    const passName = cacheArtifactName(String(pr.number), headTree, claimDigestHex, scope, 'PASS')
-    const failName = cacheArtifactName(String(pr.number), headTree, claimDigestHex, scope, 'FAIL')
-    const pass = await deps.verdictArtifactState(passName)
-    const fail = await deps.verdictArtifactState(failName)
-    if (pass === 'unreadable' || fail === 'unreadable') {
-      return notCovered(`the review verdict cache could not be read for tree ${headTree.slice(0, 12)} — cannot verify the PASS covers this head`)
-    }
-    if (fail === 'present') {
-      return notCovered(`a FAIL is recorded for this exact tree and claim (tree ${headTree.slice(0, 12)}) — the review must be earned again`)
-    }
-    if (pass === 'present') {
-      return { covered: true, via: `review cache PASS for tree ${headTree.slice(0, 12)} (scope ${scope ?? 'general'})` }
-    }
-  } else {
-    deps.log(`queue-feed: pr ${pr.number}: head tree unreadable — artifact coverage cannot be checked, falling through to the no-review-needed rules`)
-  }
-
-  // No artifact — the gate's no-review-needed greens, re-derived. Both are
-  // disabled by any profile in the set, exactly as in `decideReviewGate`.
-  const skip = await botOrLowTierSkip(pr, files, set, deps)
-  if (skip !== undefined) return skip
-
-  return notCovered(
-    `no PASS covers this head's tree and claim (scope ${reviewSetTag(set.profiles) ?? 'general'}), ` +
-    'and the diff is not one the gate concludes green without a review — request a review to judge this tree',
-  )
-}
 
 /** Requirement 4 — an iOS-gate-risk PR forms its own group, so it may be
  *  queued only into an EMPTY queue as the pass's ONLY selection. A PR that
@@ -1008,10 +863,11 @@ async function feedBranch(
       }
     }
 
-    const headTree = await deps.readHeadTree(pr.headRefOid)
-    const coverage = await reviewCoverageFor(pr, files, headTree, deps)
-    if (!coverage.covered) {
-      result.skipped.push({ pr: pr.number, reason: `fleet/review coverage: ${coverage.reason}` })
+    // #3868: the review gate is GitHub's own — the ruleset's code-owner
+    // approval, as `reviewDecision` reports it. Anything but APPROVED (changes
+    // requested, a review still owed, or none yet) is not ready.
+    if (pr.reviewDecision !== 'APPROVED') {
+      result.skipped.push({ pr: pr.number, reason: `review: ${pr.reviewDecision || 'no review yet'}, not APPROVED` })
       continue
     }
 
@@ -1096,7 +952,7 @@ async function feedBranch(
       if (infra !== undefined) result.infraRequeued.push(infra)
       group.push({ pr: pr.number, files: new Set(files) })
       mergeCache.heads.set(pr.number, Promise.resolve(pr.headRefOid))
-      deps.log(`queue-feed: ${ejected ? 'RE-ARMED ejected' : 'armed'} pr ${pr.number} (${pr.headRefName}) for the ${branch} merge queue — ${coverage.via}`)
+      deps.log(`queue-feed: ${ejected ? 'RE-ARMED ejected' : 'armed'} pr ${pr.number} (${pr.headRefName}) for the ${branch} merge queue — review APPROVED`)
       if (isolation?.isolate === true) break // an iOS-gate-risk PR is the whole group — stop the pass here
     } catch (e) {
       // A hold the arming point found that this pass's own read did not (the
@@ -1162,7 +1018,7 @@ export function isPlainRepoPath(path: string): boolean {
 /** A workflow file path as the runs API reports it. */
 const WORKFLOW_PATH_RE = /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/
 
-const SWEEP_PR_FIELDS = 'number,headRefOid,headRefName,baseRefName,mergeStateStatus,autoMergeRequest,isDraft,labels,title,body,author'
+const SWEEP_PR_FIELDS = 'number,headRefOid,headRefName,baseRefName,mergeStateStatus,autoMergeRequest,isDraft,labels,reviewDecision'
 
 const MERGE_QUEUE_QUERY = `
 query($owner: String!, $repo: String!, $branch: String!) {
@@ -1231,7 +1087,7 @@ export function defaultQueueFeedDeps(
       const data = await ghJson<{
         number: number; headRefOid: string; headRefName: string; baseRefName: string
         mergeStateStatus: string; autoMergeRequest: unknown; isDraft: boolean
-        labels: { name: string }[]; title?: string; body?: string | null; author?: { login?: string | null } | null
+        labels: { name: string }[]; reviewDecision?: string | null
       }>(['pr', 'view', String(pr), '--json', SWEEP_PR_FIELDS], 30_000,
         (d) => log(`queue-feed: reading PR #${pr} failed: ${d}`))
       if (data === undefined) return undefined
@@ -1244,43 +1100,25 @@ export function defaultQueueFeedDeps(
         autoMergeRequest: data.autoMergeRequest,
         isDraft: data.isDraft,
         labels: (data.labels ?? []).map((l) => l.name),
-        claim: { title: data.title ?? '', body: data.body ?? '' },
-        description: `${data.title ?? ''}\n\n${data.body ?? ''}`,
-        author: data.author?.login ?? undefined,
+        reviewDecision: data.reviewDecision ?? '',
       }
     },
     readPrFiles: async (pr) => {
-      const pages = await ghJson<{ filename?: string }[][]>(
+      const pages = await ghJson<{ filename?: string; previous_filename?: string }[][]>(
         ['api', '--paginate', '--slurp', `repos/${REPO}/pulls/${pr}/files?per_page=100`], 60_000,
         (d) => log(`queue-feed: reading PR #${pr}'s files failed: ${d}`),
       )
       if (pages === undefined) return undefined
-      const files = pages.flat().flatMap((f) => (typeof f.filename === 'string' ? [f.filename] : []))
+      // A rename's OLD path too (#3868): the REST listing reports only the
+      // destination in `filename`, so a `git mv` out of a supply-chain path
+      // would hide it from `supplyChainFiles` and the tier check — the same
+      // hole `--no-renames` closes in `ciChangedFiles`.
+      const files = pages.flat().flatMap((f) => [
+        ...(typeof f.filename === 'string' ? [f.filename] : []),
+        ...(typeof f.previous_filename === 'string' ? [f.previous_filename] : []),
+      ])
       return files
     },
-    readPrDiff: async (pr) => {
-      try {
-        return await gh(['pr', 'diff', String(pr)], 60_000)
-      } catch (e) {
-        log(`queue-feed: reading PR #${pr}'s diff failed: ${describeGhFailure(e)}`)
-        return undefined
-      }
-    },
-    readHeadTree: async (headSha) => {
-      let sha: string
-      try {
-        sha = commitSha(headSha)
-      } catch {
-        return undefined
-      }
-      const data = await ghJson<{ commit?: { tree?: { sha?: string } } }>(
-        ['api', `repos/${REPO}/commits/${sha}`], 30_000,
-        (d) => log(`queue-feed: reading commit ${sha.slice(0, 8)} failed: ${d}`),
-      )
-      const tree = data?.commit?.tree?.sha
-      return isTreeSha(tree) ? tree : undefined
-    },
-    readPrCommits: (pr) => readPrCommits(String(pr), (d) => log(`queue-feed: reading PR #${pr}'s commits failed: ${d}`)),
     listQueueEntries: async (branch) => {
       const raw = await ghJson<MergeQueueResponse>([
         'api', 'graphql',
@@ -1316,8 +1154,6 @@ export function defaultQueueFeedDeps(
       ])) as unknown
       return Array.isArray(pages) ? pages.flat() : pages
     },
-    verdictArtifactState: (name) => verdictArtifactState(name, log),
-    resolveReviewer: (name) => resolveReviewerLabel(name, join(repoRoot, AGENT_REGISTRY_DIR)),
     platformFlags: async (files) => {
       try {
         return parsePlatformFlags(await runPlatformMap(repoRoot, files))
@@ -1386,13 +1222,6 @@ export function defaultQueueFeedDeps(
       }
     },
     mergeContents: gitThreeWayMerge,
-    readKnopeToml: async () => {
-      try {
-        return await readFile(join(repoRoot, 'knope.toml'), 'utf8')
-      } catch {
-        return undefined
-      }
-    },
     listMergeGroupRuns: async (_branch) => {
       const data = await ghJson<{ workflow_runs?: {
         id?: number; head_branch?: string; head_sha?: string; path?: string; conclusion?: string | null; created_at?: string

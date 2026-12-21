@@ -741,7 +741,7 @@ function selectedSourceSets(text: string): (string | null)[] {
 }
 
 /** A whole statement that is a selector chain on one literal source set, ending in a call with no trailing expression. */
-const SINGLE_LINE_CHAIN_RE = /^(?:android\.)?sourceSets(?:\.(?:getByName|named)\(\s*"([^"$]+)"\s*\)|\[\s*"([^"$]+)"\s*\])\.(?:kotlin|java|res|resources|assets|aidl|renderscript|jniLibs|shaders|mlModels|manifest)\.(?:srcDirs?|srcFile)\(\s*"[^"\\]*"(?:\s*,\s*"[^"\\]*")*\s*\)$/
+const SINGLE_LINE_CHAIN_RE = /^(?:android\.)?sourceSets(?:\.(?:getByName|named)\(\s*"([^"$]+)"\s*\)|\[\s*"([^"$]+)"\s*\])\.(?:kotlin|java|res|resources|assets|aidl|renderscript|jniLibs|shaders|mlModels|manifest)\.(?:srcDirs?|srcFile|directories\.add)\(\s*"[^"\\]*"(?:\s*,\s*"[^"\\]*")*\s*\)$/
 
 /** What a Gradle block says about itself: it is a `sourceSets { }` container, or it is one source set
  *  (`undefined` = neither, `null` = a source set whose name is not one string literal). */
@@ -798,7 +798,7 @@ function skipKotlinString(code: string, i: number): number {
  * allowlist, not a search for what is dangerous: anything else inside the block (another selector, `android`,
  * an assignment, a call on a different receiver) makes the attribution untrustworthy and nothing is dropped.
  */
-const SAFE_SOURCE_SET_STATEMENT_RE = /^(?:(?:(?:kotlin|java|res|resources|assets|aidl|renderscript|jniLibs|shaders|mlModels|manifest)\.)?(?:srcDirs?|srcFile)\(\s*"[^"\\]*"(?:\s*,\s*"[^"\\]*")*\s*\)|(?:kotlin|java|res|resources|assets|aidl|renderscript|jniLibs|shaders|mlModels)\s*\{|\})$/
+const SAFE_SOURCE_SET_STATEMENT_RE = /^(?:(?:(?:kotlin|java|res|resources|assets|aidl|renderscript|jniLibs|shaders|mlModels|manifest)\.)?(?:srcDirs?|srcFile|directories\.add)\(\s*"[^"\\]*"(?:\s*,\s*"[^"\\]*")*\s*\)|(?:kotlin|java|res|resources|assets|aidl|renderscript|jniLibs|shaders|mlModels)\s*\{|\})$/
 
 /** A second layer under the allowlist: a string template (`"${…}"`) is evaluated, so one that names a source set or
  *  the build model is refused even inside a statement of an allowed shape. */
@@ -872,7 +872,7 @@ function withoutNonShippingSourceSets(code: string): string[] | undefined {
 /**
  * The lines of a Gradle build script (comments already gone) that wire the build, minus the text that
  * sits in a source set no release build contains. The discriminator is the ENCLOSING BLOCK, which a line
- * grep cannot see: `kotlin.srcDir("src/androidTest/…")` is a test helper inside `getByName("test")` and
+ * grep cannot see: `kotlin.directories.add("src/androidTest/…")` is a test helper inside `getByName("test")` and
  * a change to what ships inside `getByName("main")`.
  *
  * Fail safe: text is dropped only when it is positively inside one source set that
@@ -885,7 +885,7 @@ function gradleWiringLines(code: string, re: RegExp): string[] {
   return kept.flatMap((raw) => {
     const line = squash(raw)
     if (line === '' || !re.test(line)) return []
-    // `sourceSets.getByName("androidTest").java.srcDir("x")` — a statement that is one selector chain on one
+    // `sourceSets.getByName("androidTest").java.directories.add("x")` — a statement that is one selector chain on one
     // source set; any other shape (a `;`, a block, a second selector, a trailing expression) stays.
     const chain = SINGLE_LINE_CHAIN_RE.exec(line)
     if (chain !== null && !line.includes(';') && selectedSourceSets(line).length === 1) {
@@ -1182,7 +1182,7 @@ export function extractTrustSnapshot(tree: TreeReader): TrustSnapshot {
   if (gradle !== undefined) {
     buildWiring[ANDROID_GRADLE] = gradleWiringLines(
       stripComments(gradle, 'kotlin'),
-      /sourceSets|srcDirs?\(|setSrcDirs|manifest\.srcFile|manifestPlaceholders|resValue\(|buildTypes|productFlavors|flavorDimensions|initWith\(|usesCleartext|networkSecurityConfig|sha256\//,
+      /sourceSets|srcDirs?\(|directories\.add\(|setSrcDirs|manifest\.srcFile|manifestPlaceholders|resValue\(|buildTypes|productFlavors|flavorDimensions|initWith\(|usesCleartext|networkSecurityConfig|sha256\//,
     )
   }
 

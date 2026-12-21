@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { runShellStep } from './helpers/workflow-shell.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #3797 (and #2628's cache path): the backend's Docker images are built ONCE per
@@ -227,7 +229,7 @@ describe('permissions: write only where the images are pushed', () => {
     const wf = yamlOf<Workflow>('.github/workflows/backend-images.yml')
     expect(wf.permissions).toEqual({})
     expect(Object.keys(wf.jobs)).toEqual(['build'])
-    expect(wf.jobs.build!.permissions).toEqual({ contents: 'read', actions: 'read', packages: 'write' })
+    expect(wf.jobs.build!.permissions).toEqual({ contents: 'read', packages: 'write' })
   })
 
   for (const f of CALLERS) {
@@ -236,7 +238,7 @@ describe('permissions: write only where the images are pushed', () => {
       expect(wf.permissions ?? {}).toEqual({})
       const writers = Object.entries(wf.jobs).filter(([, j]) => hasWrite(j.permissions)).map(([n]) => n)
       expect(writers).toEqual(['backend-images'])
-      expect(wf.jobs['backend-images']!.permissions).toEqual({ contents: 'read', actions: 'read', packages: 'write' })
+      expect(wf.jobs['backend-images']!.permissions).toEqual({ contents: 'read', packages: 'write' })
     })
   }
 
@@ -438,7 +440,7 @@ describe('registry pulls survive transient infrastructure failures (#2411)', () 
   }
 
   function fixture(kind: 'ghcr' | 'backing', failures: number) {
-    const root = mkdtempSync(join(tmpdir(), `registry-pull-${kind}-`))
+    const root = tmpDir(`registry-pull-${kind}-`)
     scratch.push(root)
     const bin = join(root, 'bin')
     const attempts = join(root, 'attempts')

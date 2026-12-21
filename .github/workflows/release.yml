@@ -69,7 +69,7 @@ concurrency:
 permissions: {}  # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   # --- Gate + version read ---
@@ -232,7 +232,7 @@ jobs:
           cd dist
           find client -type f -exec sha256sum {} \; | sort > ../BUILD-MANIFEST.txt
           cd ..
-          sha256sum bun.lockb >> BUILD-MANIFEST.txt
+          sha256sum bun.lock >> BUILD-MANIFEST.txt
           echo "$(wc -l < BUILD-MANIFEST.txt) files in the web bundle manifest"
 
       - name: Upload app build

@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * scripts/lib/ios-build-data.sh decides where an out-of-CI iOS build on the
@@ -73,7 +75,7 @@ function preflight(projectRoot: string, env: Record<string, string>) {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'ios-build-data-'))
+  dir = tmpDir('ios-build-data-')
   bin = join(dir, 'bin')
 })
 

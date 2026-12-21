@@ -1,0 +1,130 @@
+# Report a stale oven/bun image digest for the pinned Bun tag (#3885).
+#
+# Dependabot ignores oven/bun (.github/dependabot.yml) because a docker bump
+# only touches Dockerfiles and would fail scripts/ci/bun-version-pins.test.ts —
+# a Bun bump is ONE manual PR moving every pin together. That ignore also drops
+# SAME-TAG digest refreshes: when the registry rebuilds the pinned tag (a
+# security rebuild of the base image), nothing proposes the new digest, so the
+# shipped images keep the old base until someone notices.
+#
+# This scheduled check is that notice. scripts/ci/check-bun-image-digests.sh
+# compares every digest-pinned oven/bun reference in the repo against the
+# registry's current digest for the pinned tag. A stale digest (script exit 1)
+# opens (or comments on) ONE `ci`-labelled issue found by a fixed title prefix;
+# the first green run closes it. An open issue therefore always means "a pinned
+# digest is stale". A repeat of an unchanged stale set adds no comment.
+#
+# A registry failure is NOT staleness (#3904): when pull/inspect fails the
+# script exits 2 with the docker error in the report, and the run fails WITHOUT
+# filing an issue — the error is in the check step's log, not in a misleading
+# "stale digest" issue. The report tees stdout AND stderr so the error is never
+# lost.
+#
+# A detector, not a gate: it blocks nothing and is not a required check. The
+# weekly schedule exists because staleness happens without a commit — the
+# registry rebuilds the tag while the repo sits still.
+name: Bun Image Digest Check
+
+on:
+  schedule:
+    # Mondays 04:00 UTC.
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}  # deny-all; per-job permissions below
+
+# One check at a time, never cancelled: two runs racing could each find no open
+# issue and open two.
+concurrency:
+  group: bun-image-digest-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: bun-image-digest/check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the pinned oven/bun digests against the registry
+        id: check
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # stderr joins the report: a registry failure must be readable in the
+          # run log, not lost (#3904). The exit code decides the report path:
+          # 1 = stale verdict, anything else = no verdict.
+          code=0
+          bash scripts/ci/check-bun-image-digests.sh 2>&1 | tee "$RUNNER_TEMP/digest-report.txt" || code="${PIPESTATUS[0]}"
+          printf '%s\n' "$code" > "$RUNNER_TEMP/digest-exit-code"
+          exit "$code"
+
+      - name: Report a stale digest
+        if: steps.check.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          CODE="$(cat "$RUNNER_TEMP/digest-exit-code")"
+          if [ "$CODE" != "1" ]; then
+            # No staleness verdict (registry unreachable, or a repo
+            # misconfiguration): fail the run WITHOUT filing. An open
+            # [bun-image-digest] issue must always mean "a pin is stale"; the
+            # check step's report carries the actual error (#3904).
+            echo "::error::digest check gave no staleness verdict (exit $CODE) — no issue filed; see the check step's report"
+            exit 1
+          fi
+          PREFIX='[bun-image-digest]'
+          REPORT="$RUNNER_TEMP/digest-report.txt"
+          SIGNATURE="$(grep -Eo 'sha256:[0-9a-f]{64}' "$REPORT" | sort -u | sha256sum | cut -d' ' -f1)"
+          BODY="$(mktemp)"
+          {
+            echo "A pinned oven/bun image digest is stale: the registry rebuilt the pinned Bun tag, and Dependabot's oven/bun ignore never proposes a same-tag digest refresh (#3885)."
+            echo
+            echo "**Run:** $RUN_URL"
+            echo
+            echo '```'
+            cat "$REPORT"
+            echo '```'
+            echo
+            echo "Refresh: run \`scripts/update-image-digests.sh\` and paste the new digests into every site it names — ONE PR moving every pin together."
+            echo
+            echo "This is a detector, not a gate: it blocks nothing and is not a required check. It closes itself when a later scheduled run finds the pins current."
+            echo "<!-- bun-image-digest-signature: $SIGNATURE -->"
+          } > "$BODY"
+          OPEN="$(gh issue list --repo "$REPO" --state open --label ci \
+            --search "\"$PREFIX\" in:title" --json number,title \
+            -q "[.[] | select(.title | startswith(\"$PREFIX\"))][0].number // empty")"
+          if [[ -z "$OPEN" ]]; then
+            gh issue create --repo "$REPO" --label ci \
+              --title "$PREFIX stale oven/bun image digest for the pinned Bun" --body-file "$BODY"
+          else
+            LAST="$(gh issue view "$OPEN" --repo "$REPO" --json body,comments \
+              -q '[.body, (.comments[].body)] | map(select(contains("<!-- bun-image-digest-signature:"))) | last // ""' \
+              | grep -o '<!-- bun-image-digest-signature: [0-9a-f]* -->' | tail -n1 || true)"
+            if [[ "$LAST" != "<!-- bun-image-digest-signature: $SIGNATURE -->" ]]; then
+              gh issue comment "$OPEN" --repo "$REPO" --body-file "$BODY"
+            else
+              echo "Unchanged since the last report on #$OPEN; not commenting again."
+            fi
+          fi
+          # The run itself is red too, so the Actions tab shows the staleness.
+          exit 1
+
+      - name: Close the stale-digest issue when the pins are current
+        if: steps.check.outcome == 'success'
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --repo "$REPO" --state open --label ci \
+                       --search '"[bun-image-digest]" in:title' --json number,title \
+                       -q '.[] | select(.title | startswith("[bun-image-digest]")) | .number'); do
+            gh issue close "$n" --repo "$REPO" \
+              --comment "oven/bun digests current again ($RUN_URL)."
+          done

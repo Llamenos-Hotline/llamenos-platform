@@ -13,7 +13,7 @@
 #   - deploy/docker/docker-compose.dev.yml
 #   - deploy/docker/docker-compose.yml
 #   - deploy/docker/docker-compose.production.yml
-#   - signal-notifier/Dockerfile (oven/bun:1.4.4-slim), sip-bridge/Dockerfile (oven/bun:1.4.4)
+#   - signal-notifier/Dockerfile (oven/bun:1.5.0-slim), sip-bridge/Dockerfile (oven/bun:1.5.0)
 #   - the Ansible path: deploy/ansible/vars*.yml, roles/*/defaults/main.yml and the
 #     `default('repo:tag@sha256:...')` fallbacks in the role/compose templates and playbooks
 #   - the Helm chart: deploy/helm/llamenos/values.yaml (`image.tag: "<tag>@sha256:..."`)
@@ -36,8 +36,8 @@ images=(
   "ollama/ollama:latest"
   "containrrr/watchtower:1.7.1"
   "tecnativa/docker-socket-proxy:latest"
-  "oven/bun:1.4.4-slim"
-  "oven/bun:1.4.4"
+  "oven/bun:1.5.0-slim"
+  "oven/bun:1.5.0"
   # Ansible + Helm paths (#2149)
   "fedirz/faster-whisper-server:0.4.0-cpu"
   "andrius/asterisk:22.10.1_debian-trixie"

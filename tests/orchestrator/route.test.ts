@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import { loadLanes, CONTRACT_LANE_ID, type Lane } from '../../orchestrator/src/config.js'
 import {
-  attributePaths, authorFor, extractPaths, indexTree, onTree, routeBlocked, routeForDispatch, surfaceOf, type TreeIndex,
+  attributePaths, authorFor, extractPaths, indexTree, onTree, routeForDispatch, surfaceOf, type TreeIndex,
 } from '../../orchestrator/src/route.js'
 import { trackedFiles } from './codeowners.js'
 
@@ -87,8 +87,7 @@ describe('routeForDispatch — refuse to dispatch, instead of dispatching to ref
 
   it('a lane that owns ANY cited path is routed — incidental context does not misroute it', () => {
     const r = route('backend', 'fix `apps/worker/routes/notes.ts`; related: `.github/workflows/ci.yml` runs it')
-    // Still routed — but the supply-chain path it cites is named, so the tick can say so before launch (#3177).
-    expect(r).toEqual({ kind: 'routed', owned: ['apps/worker/routes/notes.ts'], lockedElsewhere: ['.github/workflows/ci.yml'] })
+    expect(r).toEqual({ kind: 'routed', owned: ['apps/worker/routes/notes.ts'] })
   })
 
   it('a carve-out is honoured: ios does not own the iOS gate workflow, infra does', () => {
@@ -145,7 +144,7 @@ describe('the contract owner authors a contract change with its consumers (#2979
     expect(routeForDispatch({ text: CONTRACT_CHANGE, lane: find('shared'), lanes: LANES, tree: TREE }).kind).toBe('routed')
   })
 
-  it('a contract change with ONE consumer stays with whoever owns it — a schema field for a route is a backend PR with a grant', () => {
+  it('a contract change with ONE consumer stays with whoever owns it — a schema field for a route is a backend PR', () => {
     const r = routeForDispatch({
       text: '`packages/protocol/schemas/notes.ts` gains a field `apps/worker/routes/notes.ts` reads',
       lane: find('backend'), lanes: LANES, tree: TREE,
@@ -183,55 +182,23 @@ describe('a root-anchored citation is a citation (#3177)', () => {
   })
 })
 
-describe('routeForDispatch — a supply-chain item is never routed away from the lane that can write it (#3177)', () => {
+describe('routeForDispatch — supply-chain paths route like any other (#3860)', () => {
   const route = (laneId: string, text: string) => routeForDispatch({ text, lane: find(laneId), lanes: LANES, tree: TREE })
-  // #3173 verbatim in shape: one supply-chain path to change, context paths the client lane owns.
-  const LIVE = 'Add the allowlist entry to `/.gitleaks.toml`. Context: the finding is in `src/client/routes/notes.tsx`.'
 
-  it('the live case: infra keeps it even though desktop owns the context it cites', () => {
-    expect(route('infra', LIVE)).toEqual({ kind: 'routed', owned: ['.gitleaks.toml'] })
+  it('a lane that owns some cited path keeps the issue, supply-chain paths of another lane included', () => {
+    const body = 'Add the allowlist entry to `/.gitleaks.toml`. Context: the finding is in `src/client/routes/notes.tsx`.'
+    expect(route('desktop', body)).toEqual({ kind: 'routed', owned: ['src/client/routes/notes.tsx'] })
+    expect(route('infra', body)).toEqual({ kind: 'routed', owned: ['.gitleaks.toml'] })
   })
 
-  it('an item that reached a client lane is sent to the owner of the supply-chain path, and says why', () => {
+  it('a lane that owns none of them is moved to the owner, like for any path', () => {
     const r = route('desktop', '`/.gitleaks.toml` only')
     expect(r.kind === 'misrouted' && r.to).toBe('infra')
-    expect(r.kind === 'misrouted' && r.why).toContain('a scope grant cannot reach it')
   })
 
-  it('a lane that owns context but not the supply-chain path stays routed, and is told what it cannot write', () => {
-    expect(route('desktop', LIVE)).toEqual({ kind: 'routed', owned: ['src/client/routes/notes.tsx'], lockedElsewhere: ['.gitleaks.toml'] })
-  })
-
-  it('the supply-chain owner is not pulled away by a contract change', () => {
-    const r = route('infra', `${CONTRACT_CHANGE} and \`/.gitleaks.toml\``)
-    expect(r.kind).toBe('routed')
-  })
-
-  it('supply-chain paths of two lanes need splitting, said out loud rather than routed by count', () => {
+  it('two lanes\' CI files are one issue: claim priority picks an author, nothing is split', () => {
     const r = route('backend', '`.github/workflows/ios-sim.yml` and `.github/workflows/ci.yml`')
-    expect(r.kind === 'misrouted' && r.to).toBeUndefined()
-    expect(r.kind === 'misrouted' && r.split).toEqual(['infra', 'ios'])
-    expect(r.kind === 'misrouted' && r.why).toContain('needs splitting')
-  })
-})
-
-describe('routeBlocked — a BLOCKED report on another lane\'s paths is a routing slip (#1764 ask 3)', () => {
-  it('a backend worker blocked on a workflow only infra\'s own PR may write is re-routed to infra', () => {
-    const r = routeBlocked({ note: 'needs .github/workflows/ci.yml, which is outside my ownership', lane: find('backend'), lanes: LANES, tree: TREE })
-    expect(r).toEqual({ kind: 'misrouted', to: 'infra', paths: ['.github/workflows/ci.yml'], why: expect.any(String) })
-  })
-
-  it('a block on a path a grant would have reached is a real BLOCKED, not a routing slip', () => {
-    expect(routeBlocked({ note: 'needs src/client/routes/notes.tsx', lane: find('backend'), lanes: LANES, tree: TREE }).kind).toBe('blocked')
-  })
-
-  it('a block naming no path, or a path no lane owns, stays BLOCKED for a human', () => {
-    expect(routeBlocked({ note: 'needs a product decision', lane: find('backend'), lanes: LANES, tree: TREE }).kind).toBe('blocked')
-    expect(routeBlocked({ note: 'needs vendor/x/y.c', lane: find('backend'), lanes: LANES, tree: TREE }).kind).toBe('blocked')
-  })
-
-  it('an unreadable tree never re-routes', () => {
-    expect(routeBlocked({ note: 'needs .github/workflows/ci.yml', lane: find('backend'), lanes: LANES, tree: undefined }).kind).toBe('blocked')
+    expect(r.kind === 'misrouted' && r.to).toBe('ios')
   })
 })
 

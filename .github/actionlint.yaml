@@ -4,6 +4,6 @@
 self-hosted-runner:
   labels:
     - ios-e2e      # macOS runners for ios-e2e build + ui shards
-    - fleet-review # the box that runs fleet/review
+    - fleet-review # the box that runs fleet-review.yml's review job
     - hetzner      # Linux runners
     - llamenos

@@ -4,10 +4,10 @@
 //   bash scripts/ci/gradle-retry.sh -I ../../scripts/ci/gradle-resolve-connected-test.init.gradle.kts \
 //     assembleDebug assembleDebugAndroidTest resolveConnectedTestDependencies
 //
-// WHY: AGP's Unified Test Platform keeps its own plugin classpath in internal
-// configurations (`_internal-unified-test-platform-*`, e.g.
-// `...-android-test-plugin-host-additional-test-output`). They are resolved only
-// when `connectedDebugAndroidTest` itself starts, i.e. INSIDE the emulator, where a
+// WHY: AGP's Unified Test Platform keeps its own plugin classpath in dedicated
+// configurations (`unified-test-platform-*`; earlier AGP releases used
+// `_internal-unified-test-platform-*`). They are resolved only when
+// `connectedDebugAndroidTest` itself starts, i.e. INSIDE the emulator, where a
 // registry miss on `protobuf-java:4.28.3` failed a merge-queue group with no
 // Cucumber scenario ever having run (#2969). Resolving them here, in a step that
 // goes through gradle-retry.sh BEFORE the emulator boots, puts that dependency set
@@ -26,10 +26,10 @@ allprojects {
             description = "Resolves the Unified Test Platform classpaths connectedDebugAndroidTest needs (#2969)."
             doLast {
                 val platform = configurations.matching {
-                    it.name.startsWith("_internal-unified-test-platform") && it.isCanBeResolved
+                    it.name.startsWith("unified-test-platform") && it.isCanBeResolved
                 }
                 check(platform.isNotEmpty()) {
-                    "no `_internal-unified-test-platform*` configuration exists in ${project.path}: AGP renamed them, " +
+                    "no `unified-test-platform*` configuration exists in ${project.path}: AGP renamed them, " +
                         "so this task no longer resolves what connectedDebugAndroidTest needs (#2969)"
                 }
                 platform.forEach { conf ->

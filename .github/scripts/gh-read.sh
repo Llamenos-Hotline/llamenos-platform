@@ -37,11 +37,9 @@
 #
 # SHARED, NOT COPIED. Consumers: fleet-verify.yml's merge_group PR-context
 # resolver and its #1894 queue guard, which source this file from a sparse
-# checkout of the merge-group head. fleet-review.yml's merge_group arm (#2482)
-# still carries these same definitions inline — it predates this file, and
-# its `run:` executes before any checkout. Until it sources this file too,
-# tests/orchestrator/gh-read-helper.test.ts pins the two byte-identical, so
-# a change to the policy in one place without the other fails CI.
+# checkout of the merge-group head. It is the policy's only home:
+# tests/orchestrator/gh-read-helper.test.ts fails if any workflow carries an
+# inline copy.
 
 lookup_retryable() {
   local code

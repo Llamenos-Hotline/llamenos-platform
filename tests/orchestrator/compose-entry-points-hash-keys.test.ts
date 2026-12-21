@@ -1,8 +1,10 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 // The base compose mounts ./secrets/ban-hash-key and ./secrets/messaging-hash-key
 // into the app and refuses to start without either (BAN_HASH_KEY and
@@ -24,7 +26,7 @@ describe('bun run test:docker:up', () => {
   const script = (JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts['test:docker:up']!
 
   function runUp(preexisting?: Record<string, string>) {
-    const root = mkdtempSync(join(tmpdir(), 'docker-up-test-'))
+    const root = tmpDir('docker-up-test-')
     scratch.push(root)
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true })
     mkdirSync(join(root, 'deploy', 'docker'), { recursive: true })

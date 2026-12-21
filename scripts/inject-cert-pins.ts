@@ -34,7 +34,7 @@
  */
 
 import { readFile, writeFile } from "node:fs/promises";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -194,26 +194,30 @@ export async function derivePinFromPem(pem: string): Promise<string> {
     throw new Error("source does not contain a PEM certificate block");
   }
   const dir = mkdtempSync(join(tmpdir(), "inject-cert-pins-"));
-  const pemPath = join(dir, "cert.pem");
-  writeFileSync(pemPath, pem);
-  const proc = Bun.spawn(
-    [
-      "bash",
-      "-c",
-      "openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64",
-    ],
-    { stdin: Bun.file(pemPath), stdout: "pipe", stderr: "pipe" },
-  );
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const pin = stdout.trim();
-  if (exitCode !== 0 || !isValidPin(pin)) {
-    throw new Error(`openssl failed to derive a pin from the certificate: ${stderr.trim()}`);
+  try {
+    const pemPath = join(dir, "cert.pem");
+    writeFileSync(pemPath, pem);
+    const proc = Bun.spawn(
+      [
+        "bash",
+        "-c",
+        "openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64",
+      ],
+      { stdin: Bun.file(pemPath), stdout: "pipe", stderr: "pipe" },
+    );
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const pin = stdout.trim();
+    if (exitCode !== 0 || !isValidPin(pin)) {
+      throw new Error(`openssl failed to derive a pin from the certificate: ${stderr.trim()}`);
+    }
+    return pin;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  return pin;
 }
 
 async function loadPem(source: string): Promise<string> {

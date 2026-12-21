@@ -8,14 +8,16 @@
  *   bun test scripts/test-repo.test.ts
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { CI_TOOLING_ROOTS, DIRECTORY_ROOTS, HEAD_LINES, discoverMarked, hasMarker, parseTier, repoTestPaths } from './test-repo'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const sandboxes: string[] = []
 function tree(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), 'test-repo-'))
+  const root = tmpDir('test-repo-')
   sandboxes.push(root)
   for (const [path, body] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true })

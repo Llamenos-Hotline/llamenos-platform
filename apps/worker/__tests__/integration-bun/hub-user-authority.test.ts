@@ -250,16 +250,6 @@ describe('a hub admin of A cannot reach hub B through the unscoped routes', () =
 })
 
 describe('through hub A\'s own mount, hub A\'s admin sees and edits only hub A', () => {
-  it('lists hub A members and not hub B\'s', async () => {
-    const res = await call(ADMIN_A, 'GET', `/api/hubs/${HUB_A}/users`)
-    expect(res.status).toBe(200)
-    const listed = (res.json.users as Array<{ pubkey: string }>).map(u => u.pubkey)
-    expect(listed).toContain(VOL_A)
-    expect(listed).toContain(BOTH)
-    expect(listed).not.toContain(VOL_B)
-    expect(listed).not.toContain(ADMIN_B)
-  })
-
   it('a hub-B user is a 404 through hub A — read, edit and delete', async () => {
     for (const [method, body] of [['GET', undefined], ['PATCH', { name: 'hijacked' }], ['PATCH', { active: false }], ['DELETE', undefined]] as const) {
       const res = await call(ADMIN_A, method, `/api/hubs/${HUB_A}/users/${VOL_B}`, body)

@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import { getJob, getStep, loadWorkflow, runShellStep, type WorkflowJob } from './helpers/workflow-shell'
+import { cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #3788: `android-build-test` (the Android unit tests and lint) and

@@ -1,6 +1,6 @@
-# fleet/review on a very large diff
+# The fleet review on a very large diff
 
-`fleet/review` reads a PR's diff as numbered **part files** (`orchestrator/src/review-diff.ts`,
+The fleet review reads a PR's diff as numbered **part files** (`orchestrator/src/review-diff.ts`,
 at most 600 lines each) and measures, from the engine's own transcript, that every line of every
 part reached the model. A session that did not read all of it is discarded however confident its
 verdict sounds. That is the right rule and it stays — but a single session has a wall clock
@@ -36,16 +36,17 @@ moves with the engine's pace. `REVIEW_CHUNK_MAX_PARTS = 30` is held to two third
 stop (`tests/orchestrator/review-chunked.test.ts` pins `MAX × 1.5 ≤ 48`). Below it a review is one
 session, exactly as before.
 
-**Recording the next data point.** Every published review of a chunked diff carries, per chunk, the
-engine, the verdict and the measured coverage (`read N of M diff parts in full (… %)`), and the
-session transcripts are uploaded with the report. When a chunked review holds with
-`NO-VERDICT:review-incomplete`, add its row here and lower `REVIEW_CHUNK_MAX_PARTS` if the chunk
-that stopped read fewer than two thirds of its parts.
+**Recording the next data point.** The `fleet-review/review` job log of a chunked diff carries, per
+chunk, the engine, the verdict and the measured coverage (`read N of M diff parts in full (… %)`).
+When a chunked review holds with `NO-VERDICT:review-incomplete`, add its row here and lower
+`REVIEW_CHUNK_MAX_PARTS` if the chunk that stopped read fewer than two thirds of its parts.
 
 ## Reading the outcome
 
-- `NO-VERDICT:review-incomplete` — nothing was found. Read the comment for which chunk stopped
-  and how far it got, then request a review again. Do not dispatch a worker to "fix a defect".
-- `NO-VERDICT:verdict-missing` — the reading is done; the comment holds the review that was
-  written. Read it: if it names a defect, fix it; if it concluded nothing, request a review again.
-- `REJECTED:*` — a session wrote a finding. Fix it.
+A hold posts no review: the `fleet-review/review` job fails and its log says why (#3868).
+
+- `NO-VERDICT:review-incomplete` — nothing was found. Read the log for which chunk stopped and
+  how far it got, then request the review again. Do not dispatch a worker to "fix a defect".
+- `NO-VERDICT:verdict-missing` — the reading is done; the log holds the review that was written.
+  Read it: if it names a defect, fix it; if it concluded nothing, request the review again.
+- A `REQUEST_CHANGES` review — a session wrote a blocking finding. Fix it, push, and re-request.

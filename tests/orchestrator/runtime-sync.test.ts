@@ -1,9 +1,11 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, afterAll } from 'vitest'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { liveRunPids, readSyncRecord, registerRun, syncRuntime } from '../../orchestrator/src/runtime-sync.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Issues #2515 / #2512 — an orchestrator change that reaches origin/main must
@@ -22,7 +24,7 @@ afterEach(() => {
 })
 
 const tmp = (prefix: string): string => {
-  const d = mkdtempSync(join(tmpdir(), prefix))
+  const d = tmpDir(prefix)
   dirs.push(d)
   return d
 }

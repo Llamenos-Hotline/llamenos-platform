@@ -37,8 +37,8 @@ describe('gh', () => {
 
   // `gh api` rejects `-R`/`--repo` outright (`unknown shorthand flag: 'R' in
   // -R`) — verified against the real binary. This was silently breaking
-  // every artifact-cache lookup in `review-cache.ts` (`gh(['api', ...])`),
-  // which always embeds the repo directly in the endpoint path
+  // every artifact-cache lookup in the (since removed) review cache, which
+  // always embeds the repo directly in the endpoint path
   // (`repos/${REPO}/...`) and never needs `-R` at all.
   it('never appends -R to an api call — gh api has no such flag', () => {
     expect(ghArgs(['api', 'repos/owner/repo/actions/artifacts?name=x'])).toEqual([

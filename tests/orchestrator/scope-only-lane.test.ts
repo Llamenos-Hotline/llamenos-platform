@@ -1,16 +1,18 @@
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
-  loadLanes, loadGrantableLanes, LANE_IDS, SCOPE_ONLY_LANE_IDS, SCOPE_ONLY_GRANT_PATHS, GRANT_EXCLUDED_PATHS, NEVER_WRITE_PATHS, type Lane,
+  loadLanes, loadGrantableLanes, LANE_IDS, SCOPE_ONLY_LANE_IDS, SCOPE_ONLY_GRANT_PATHS, NEVER_WRITE_PATHS, supplyChainFiles, type Lane,
 } from '../../orchestrator/src/config.js'
 import { loadLaneScopes } from '../../orchestrator/src/fragments.js'
-import { checkScopeRouting } from '../../orchestrator/src/scope.js'
+import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
-import { verifyMechanical } from '../../orchestrator/src/verify.js'
-import { runVerifyCi, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
+import { verifyMechanical, type VerifyInput, type VerifyReport } from '../../orchestrator/src/verify.js'
+import { runVerifyCi, UNSCOPED_LANE, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2867. A fleet-authored Mac CI fix changes a script infra owns and the
@@ -89,7 +91,7 @@ describe('a scope-only fragment is grantable but is not a lane', () => {
   })
 })
 
-const route = (files: string[], own: Lane) => checkScopeRouting(files, own.scope, NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS)
+const route = (files: string[], own: Lane) => checkScope(files, own.scope, NEVER_WRITE_PATHS)
 
 describe('PR #2863 — scripts/ci/<x>.sh + docs/runbooks/<x>.md on fleet/infra/*', () => {
   // The same fix authored on another lane: the runbook is not that lane's, so mac is who reviews it.
@@ -97,17 +99,16 @@ describe('PR #2863 — scripts/ci/<x>.sh + docs/runbooks/<x>.md on fleet/infra/*
 
   it('#2723: infra authors the whole of #2863 — nothing outside its lane, nobody to route to', () => {
     const infra = find(grantable, 'infra')
-    expect(route(PR_2863, infra)).toEqual({ forbidden: [], supplyChain: [], outside: [] })
-    expect(reviewLanesFor(route(PR_2863, infra).outside, infra.id, grantable)).toEqual([])
+    expect(route(PR_2863, infra)).toEqual({ forbidden: [], strayed: [] })
   })
 
   it('on another lane the runbook is routed to mac, and the PR passes the scope gate without a label', () => {
     const ios = find(grantable, 'ios')
     const r = route(ON_IOS, ios)
     expect(r.forbidden).toEqual([])
-    expect(r.supplyChain).toEqual([])
-    expect(r.outside).toEqual([RUNBOOK])
-    expect(reviewLanesFor(r.outside, ios.id, grantable)).toEqual([{ lane: 'mac', files: [RUNBOOK] }])
+    expect(supplyChainFiles(ON_IOS)).toEqual([])
+    expect(r.strayed).toEqual([RUNBOOK])
+    expect(reviewLanesFor(r.strayed, ios.id, grantable)).toEqual([{ lane: 'mac', files: [RUNBOOK] }])
   })
 
   it('mac reviews the runbook ONLY: any other infra doc routes to infra, never to mac', () => {
@@ -123,7 +124,7 @@ describe('PR #2863 — scripts/ci/<x>.sh + docs/runbooks/<x>.md on fleet/infra/*
 
     /** A repo whose head differs from origin/main by exactly `files`. */
     const repoWith = (files: string[]): string => {
-      const dir = mkdtempSync(join(tmpdir(), 'llamenos-scope-only-'))
+      const dir = tmpDir('llamenos-scope-only-')
       repos.push(dir)
       const git = (...a: string[]): void => { execFileSync('git', a, { cwd: dir, stdio: 'pipe' }) }
       git('init', '-q', '-b', 'main')
@@ -146,7 +147,7 @@ describe('PR #2863 — scripts/ci/<x>.sh + docs/runbooks/<x>.md on fleet/infra/*
       const report = await verifyMechanical({
         worktree: repoWith(PR_2863), branch: 'HEAD', lane: find(grantable, 'infra'), allLanes: grantable, skipTests: true,
       })
-      expect(report.reasons.filter((r) => r.includes('outside lane'))).toEqual([])
+      expect(report.reasons).toEqual([])
       expect(report.reviewLanes).toEqual([])
     })
 
@@ -154,49 +155,42 @@ describe('PR #2863 — scripts/ci/<x>.sh + docs/runbooks/<x>.md on fleet/infra/*
       const report = await verifyMechanical({
         worktree: repoWith(['apps/ios/Sources/A.swift', RUNBOOK]), branch: 'HEAD', lane: find(grantable, 'ios'), allLanes: grantable, skipTests: true,
       })
-      expect(report.reasons.filter((r) => r.includes('outside lane'))).toEqual([])
+      expect(report.reasons).toEqual([])
       expect(report.reviewLanes).toEqual([{ lane: 'mac', files: [RUNBOOK] }])
     })
   })
 })
 
 describe('what scope-only review routing must NOT widen', () => {
-  it('the Mac workflow is still refused to another lane — it is supply chain, and routing does not excuse it', () => {
+  it('the Mac workflow is supply chain — routing does not excuse its security review', () => {
     const files = ['apps/ios/Sources/A.swift', '.github/workflows/ios-e2e.yml']
-    expect(route(files, find(grantable, 'ios')).supplyChain).toEqual(['.github/workflows/ios-e2e.yml'])
+    expect(supplyChainFiles(files)).toEqual(['.github/workflows/ios-e2e.yml'])
   })
 
   // #2935: these were once `unowned` — mac owns them but its scope is narrowed
-  // to the runbook. They are supply chain, which is the true answer: only
-  // infra's own PR writes them, and no other lane's PR gets past the gate.
+  // to the runbook. They are host-executed/gate code: supply chain, routed to
+  // infra and never to mac.
   it.each(['scripts/ci/mac-runner-disk-guard.sh', 'scripts/mac-run.sh', 'tests/runner-boundary.spec.ts'])(
-    '%s is host-executed/gate code: infra\'s own PR writes it, every other lane\'s is refused',
+    '%s is security-reviewed and routed to infra',
     (file) => {
-      expect(route([...PR_2863, file], find(grantable, 'infra')).supplyChain).toEqual([])
-      expect(route(['apps/ios/Sources/A.swift', file], find(grantable, 'ios')).supplyChain).toEqual([file])
+      expect(supplyChainFiles([file])).toEqual([file])
+      expect(reviewLanesFor([file], find(grantable, 'ios').id, grantable)).toEqual([{ lane: 'infra', files: [file] }])
     },
   )
 
-  it('a branch named for the scope-only fragment is still "unknown lane", never a PR\'s own lane', async () => {
+  it('a fleet/mac/* branch is judged as naming no lane, never as mac (#3860)', async () => {
+    const judgedAs: string[] = []
     const deps = {
       ctx: { branch: 'fleet/mac/1', repoDir: '/base', headDir: '/tmp/head', baseSha: 'b', headSha: 'h', pr: '1' },
       lanes: async () => grantable,
-      verify: async () => { throw new Error('must not verify') },
+      verify: async (input: VerifyInput): Promise<VerifyReport> => {
+        judgedAs.push(input.lane.id)
+        return { passed: false, reasons: [], changedFiles: [], addedLines: 0, impact: 'low', impactReasons: [] }
+      },
       pathExists: () => false,
       log: () => {},
     }
-    const v = await runVerifyCi(deps as unknown as VerifyCiDeps)
-    expect(v.ok).toBe(false)
-  })
-
-  it('fleet/verify on a fleet/mac/* branch still fails "unknown lane" rather than resolving mac', async () => {
-    const deps = {
-      ctx: { branch: 'fleet/mac/1', repoDir: '/base', headDir: '/tmp/head', baseSha: 'b', headSha: 'h', pr: '1' },
-      lanes: async () => grantable,
-      verify: async () => { throw new Error('must not verify') },
-      pathExists: () => false,
-      log: () => {},
-    }
-    expect((await runVerifyCi(deps as unknown as VerifyCiDeps)).summary).toContain('unknown lane')
+    await runVerifyCi(deps as unknown as VerifyCiDeps)
+    expect(judgedAs).toEqual([UNSCOPED_LANE.id])
   })
 })

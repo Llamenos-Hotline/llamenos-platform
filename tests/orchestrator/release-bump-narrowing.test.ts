@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   WORKFLOWS_DIR, loadWorkflow, getJob, getStep, resolveEnv, resolveExpressions, runShellStep,
 } from './helpers/workflow-shell'
 import { evalTemplate, truthy } from './helpers/github-expr'
 import { expressionContext } from './required-context-creation'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #2094: knope rewrites the `release` PR on every merge to main
@@ -73,7 +75,7 @@ interface Scratch { dir: string; originDir: string; base: string }
 let scratch: Scratch
 
 beforeAll(() => {
-  const dir = mkdtempSync(join(tmpdir(), 'release-bump-'))
+  const dir = tmpDir('release-bump-')
   git(dir, 'init', '--quiet', '--initial-branch=main')
   // The scripts live in the base commit, so no PR diff ever contains them.
   for (const f of SCRIPTS) {

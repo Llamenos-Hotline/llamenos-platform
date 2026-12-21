@@ -379,21 +379,27 @@ export function touchesOnlyNonShippingPaths(paths: readonly string[]): boolean {
 }
 
 const DOCUMENTATION = /\.mdx?$|^docs\//
+const VERSION_CATALOG = /(^|\/)libs\.versions\.toml$/
 /** A dependency change also changes a lockfile; a manifest alone is mostly script entries. */
-const MANIFEST = /(^|\/)(package\.json|Cargo\.toml)$/
-const LOCKFILE = /(^|\/)(bun\.lockb?|Cargo\.lock)$/
+const MANIFEST = /(^|\/)(package\.json|Cargo\.toml|libs\.versions\.toml)$/
+/**
+ * What Dependabot's `gradle` ecosystem rewrites besides the version catalog: the wrapper's
+ * properties, jar and scripts move together, so a toolchain bump is one commit over all of them.
+ */
+const LOCKFILE = /(^|\/)(bun\.lockb?|Cargo\.lock|gradle-wrapper\.(properties|jar)|gradlew(\.bat)?)$/
 const DOCKERFILE = /(^|\/)Dockerfile[^/]*$/
 
 /**
  * Whether a commit changes something a user or self-hoster receives. Documentation and
  * package manifests ship on their own, but riding along with test, CI or tooling work
  * they belong to that work: a new `test:*` entry in package.json does not turn a change
- * to the fleet into a product change.
+ * to the fleet into a product change. A version catalog records dependency versions
+ * directly, so its changes ship even when tests are the only other paths.
  */
 export function shipsSomething(paths: readonly string[]): boolean {
   if (paths.length === 0) return true
   const rest = paths.filter((p) => !matches(NON_SHIPPING_PATHS, p))
-  if (rest.some((p) => !DOCUMENTATION.test(p) && !MANIFEST.test(p))) return true
+  if (rest.some((p) => VERSION_CATALOG.test(p) || (!DOCUMENTATION.test(p) && !MANIFEST.test(p)))) return true
   return rest.length === paths.length
 }
 

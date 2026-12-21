@@ -1,7 +1,10 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { describe, it, expect, afterEach, vi, afterAll } from 'vitest'
+import { rmSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * J1 fix: this box runs both this test suite and a real fleet, and
@@ -33,7 +36,7 @@ describe('FLEET_HOME — single resolution point for fleet state paths', () => {
   })
 
   it('every fleet-state path exported by paths.ts resolves under FLEET_HOME when it is set', async () => {
-    tempHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-paths-test-'))
+    tempHome = tmpDir('llamenos-fleet-paths-test-')
     process.env['FLEET_HOME'] = tempHome
     vi.resetModules()
     const paths = await import('../../orchestrator/src/paths.js')
@@ -63,7 +66,7 @@ describe('FLEET_HOME — single resolution point for fleet state paths', () => {
   })
 
   it('LANE_MODES_FILE (config.ts) also resolves under FLEET_HOME, via FLEET_DIR', async () => {
-    tempHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-paths-test-'))
+    tempHome = tmpDir('llamenos-fleet-paths-test-')
     process.env['FLEET_HOME'] = tempHome
     vi.resetModules()
     const { LANE_MODES_FILE } = await import('../../orchestrator/src/config.js')
@@ -84,7 +87,7 @@ describe('FLEET_HOME — single resolution point for fleet state paths', () => {
   // checked FLEET_DIR. This asserts the specific path the incident in J1
   // was about.
   it('HALT_FILE specifically — the path a leftover write would silently stop a live fleet through — resolves under FLEET_HOME', async () => {
-    tempHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-paths-test-'))
+    tempHome = tmpDir('llamenos-fleet-paths-test-')
     process.env['FLEET_HOME'] = tempHome
     vi.resetModules()
     const { HALT_FILE } = await import('../../orchestrator/src/paths.js')
@@ -98,7 +101,7 @@ describe('FLEET_HOME — single resolution point for fleet state paths', () => {
   // state before this fix) resolves to `<tempHome>/env`, which does NOT end
   // with `/.llamenos-fleet/env`, so that mutation fails this test.
   it('FLEET_ENV_FILE resolves under FLEET_HOME AND ends with the literal /.llamenos-fleet/env suffix the wrapper and systemd units hardcode', async () => {
-    tempHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-paths-test-'))
+    tempHome = tmpDir('llamenos-fleet-paths-test-')
     process.env['FLEET_HOME'] = tempHome
     vi.resetModules()
     const { FLEET_ENV_FILE } = await import('../../orchestrator/src/paths.js')

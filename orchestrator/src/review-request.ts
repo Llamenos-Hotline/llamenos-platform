@@ -3,15 +3,13 @@ import { reviewTriggerLogins, REVIEW_REQUEST_LOGIN, RELEASE_REVIEW_REQUEST_LOGIN
 import { isFleetOwnedBranch } from './automerge.js'
 
 /**
- * Requesting the review the `fleet/review` gate waits on — at PR open, from
- * the orchestrator, where it is version-controlled and testable (#1760).
+ * Requesting the fleet review — at PR open, from the orchestrator, where it
+ * is version-controlled and testable (#1760).
  *
- * `fleet/review` fires ONLY on a `review_requested` event (plus the
- * republish-only `opened`/`reopened`/`synchronize`, which can never START a review — see ci.ts's
- * `REVIEW_REPUBLISH_ACTIONS`). A push is not a request. Before this module
- * existed, nothing in the PR-open path ever made the request, so every PR
- * the fleet opened was born with `requested_reviewers` empty and a
- * `fleet/review` that could only ever republish `NO-VERDICT:unreviewed` —
+ * The review (`fleet-review.yml`) runs ONLY on a `review_requested` event; a
+ * push is not a request (#3868). Before this module existed, nothing in the
+ * PR-open path ever made the request, so every PR the fleet opened was born
+ * with `requested_reviewers` empty and no review could ever start —
  * permanently BLOCKED, because nothing a worker does next can start the
  * gate. Seven PRs sat dead in exactly that state on 2026-10-09, and #1749
  * then merged with no code changes at all once a review was requested by
@@ -125,7 +123,7 @@ export function isAuthorCollision(e: unknown): boolean {
  * `unsupported protocol scheme ""`. That is exactly how every at-open review
  * request failed from #1760's first live run until this fix (fleet.log
  * 2026-10-11, PR #1818): the read "failed", this module refused to guess whom
- * to ask, and the PR sat at NO-VERDICT:unreviewed with nothing ever asking.
+ * to ask, and the PR sat unreviewed with nothing ever asking.
  *
  * Accepted shapes: a bare number (`'1818'`), or a canonical github.com PR URL
  * for the PINNED repo (owner/repo compared case-folded, as GitHub itself
@@ -323,8 +321,8 @@ export async function requestReviewAtOpen(
     const reason =
       `the review request for ${candidate} did not fire: the POST returned success, the DELETE+POST recovery ` +
       'ran, and no `review_requested` event was ever emitted — the shape ci.ts documents for a CODEOWNER ' +
-      'whose request GitHub re-adds instantly (#1471). This PR will sit at NO-VERDICT:unreviewed until a ' +
-      'review is requested by hand.'
+      'whose request GitHub re-adds instantly (#1471). This PR gets no review until one is ' +
+      'requested by hand.'
     deps.log(`review-request: pr ${pr} FAILED — ${reason}`)
     return { kind: 'failed', reason }
   }

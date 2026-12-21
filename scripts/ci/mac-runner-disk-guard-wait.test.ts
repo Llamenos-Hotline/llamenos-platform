@@ -10,11 +10,13 @@
 // scripts/ci/mac-runner-disk-guard-wait.sh, and this file pins both halves:
 // the script's behaviour (driven against a stub guard and a stub `pgrep`, so it
 // runs on Linux) and that no workflow calls the bare guard again.
-import { describe, it, expect, setDefaultTimeout } from 'bun:test'
+import { describe, it, expect, setDefaultTimeout, afterAll } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..', '..')
 const WAIT = join(ROOT, 'scripts/ci/mac-runner-disk-guard-wait.sh')
@@ -31,7 +33,7 @@ interface Run { rc: number; out: string; attempts: number }
  * many other Runner.Worker processes the stub `pgrep` reports.
  */
 function run(opts: { refusals: number; cotenants: number; waitSec?: number; guardBody?: string }): Run {
-  const dir = mkdtempSync(join(tmpdir(), 'diskwait-'))
+  const dir = tmpDir('diskwait-')
   const counter = join(dir, 'calls')
   writeFileSync(counter, '0')
   const guard = join(dir, 'guard.sh')
@@ -109,7 +111,7 @@ describe('mac-runner-disk-guard-wait.sh — the admission step every iOS Mac job
   it('does not count its own runner as a co-tenant', () => {
     // Only this runner's own Runner.Worker is on the host: no teardown is
     // coming, so waiting would only delay an honest refusal.
-    const dir = mkdtempSync(join(tmpdir(), 'diskwait-self-'))
+    const dir = tmpDir('diskwait-self-')
     const bin = join(dir, 'bin')
     spawnSync('mkdir', ['-p', bin])
     writeFileSync(join(bin, 'pgrep'), `#!/usr/bin/env bash\necho "7 /Volumes/CIWork/actions-runner-ios-1/bin/Runner.Worker"\n`)

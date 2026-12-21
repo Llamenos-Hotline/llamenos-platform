@@ -16,7 +16,7 @@ import { normalizePrReference } from './gh.js'
  *    site's own comment records the hazard arming at open brought back: the
  *    ruleset is what stops an armed PR landing on ordinary CI alone, and an
  *    item the fleet REJECTED kept an armed auto-merge nothing disarmed.
- *  - `queue-feed` arms any CLEAN PR whose `fleet/review` coverage is verified
+ *  - `queue-feed` arms any CLEAN PR whose review decision is APPROVED
  *    (fleet-dispatched or not), and re-arms one the queue dropped. It is the
  *    only arming path bounded by queue depth: a queue already holding
  *    `min_entries_to_merge` entries is given no new ones.

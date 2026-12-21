@@ -1,0 +1,190 @@
+# On-demand iOS E2E for one same-repository PR (#3756), requested by adding one
+# of six labels. See docs/runbooks/ios-e2e-on-demand.md.
+#
+# This file holds the only two jobs that write a status. They must NOT live in
+# ios-e2e.yml: a called workflow may not request a permission its caller does
+# not grant, GitHub checks that for every job including skipped ones, and
+# ci.yml calls ios-e2e.yml with a read-only grant. With `statuses: write` in
+# there, ci.yml — merge groups included — failed at startup.
+
+name: iOS E2E on demand
+
+on:
+  pull_request:
+    types: [labeled]
+
+# Only the six request labels share a per-PR group, so only a new request
+# supersedes a running one. Any other label gets a group of its own and cancels
+# nothing.
+concurrency:
+  group: ${{ contains(fromJSON('["ios-e2e-full","ios-e2e-smoke","ios-e2e-shard-0","ios-e2e-shard-1","ios-e2e-shard-2","ios-e2e-shard-3"]'), github.event.label.name) && format('ios-e2e-on-demand-pr-{0}', github.event.pull_request.number) || format('ios-e2e-on-demand-unrelated-{0}', github.run_id) }}
+  cancel-in-progress: ${{ contains(fromJSON('["ios-e2e-full","ios-e2e-smoke","ios-e2e-shard-0","ios-e2e-shard-1","ios-e2e-shard-2","ios-e2e-shard-3"]'), github.event.label.name) }}
+
+permissions: {}  # deny-all; per-job permissions below
+
+jobs:
+  # Only the six explicit request labels arm preflight; unrelated PR labels skip
+  # every job here. Re-fetch the PR so a close, push, deleted head repository,
+  # or label removal between the event and this job refuses the stale request.
+  # This job has a status-writing token but never checks out or executes PR code.
+  preflight:
+    if: >-
+      contains(fromJSON('["ios-e2e-full","ios-e2e-smoke","ios-e2e-shard-0","ios-e2e-shard-1","ios-e2e-shard-2","ios-e2e-shard-3"]'), github.event.label.name)
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      actions: read
+      statuses: write
+    timeout-minutes: 5
+    outputs:
+      pr_number: ${{ steps.request.outputs.pr_number }}
+      shard_matrix: ${{ steps.request.outputs.shard_matrix }}
+      shard_label: ${{ steps.request.outputs.shard_label }}
+      tier: ${{ steps.request.outputs.tier }}
+    steps:
+      - name: Validate the one-shot label and publish its pending PR-head status
+        id: request
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REQUEST_LABEL: ${{ github.event.label.name }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const requests = {
+              'ios-e2e-full': { tier: 'full', shards: [0, 1, 2, 3], shardLabel: 'all full-tier shards (0, 1, 2, 3)' },
+              'ios-e2e-smoke': { tier: 'smoke', shards: [0, 1], shardLabel: 'all smoke-tier shards (0, 1)' },
+              'ios-e2e-shard-0': { tier: 'full', shards: [0], shardLabel: 'full-tier shard 0' },
+              'ios-e2e-shard-1': { tier: 'full', shards: [1], shardLabel: 'full-tier shard 1' },
+              'ios-e2e-shard-2': { tier: 'full', shards: [2], shardLabel: 'full-tier shard 2' },
+              'ios-e2e-shard-3': { tier: 'full', shards: [3], shardLabel: 'full-tier shard 3' },
+            }
+            const label = process.env.REQUEST_LABEL
+            const request = requests[label]
+            if (!request) throw new Error(`unsupported iOS E2E request label: ${label}`)
+            const runAttempt = process.env.RUN_ATTEMPT
+            if (runAttempt !== '1') {
+              throw new Error('re-running the same Actions attempt is refused; classify the result, then remove and re-add the request label')
+            }
+            const eventPr = context.payload.pull_request
+            const expectedHeadSha = process.env.EXPECTED_HEAD_SHA || ''
+            if (!/^[0-9a-f]{40}$/.test(expectedHeadSha)) throw new Error('event PR head SHA is malformed')
+            const { owner, repo } = context.repo
+            const repository = `${owner}/${repo}`
+            const current = (await github.rest.pulls.get({ owner, repo, pull_number: eventPr.number })).data
+            if (current.state !== 'open') throw new Error(`PR #${eventPr.number} is no longer open`)
+            if (current.head.repo?.full_name !== repository) throw new Error('PR head must be in the same repository; forks and deleted repositories are refused')
+            if (current.head.sha !== expectedHeadSha) {
+              throw new Error(`stale PR head: labeled ${expectedHeadSha}, current ${current.head.sha}; re-add the label for the new head`)
+            }
+            const activeLabels = current.labels.map((entry) => entry.name).filter((name) => requests[name])
+            if (activeLabels.length !== 1 || activeLabels[0] !== label) {
+              throw new Error(`request must have exactly its one triggering label; found ${activeLabels.join(', ') || 'none'}`)
+            }
+            const mergeGroupPrNumber = (branch) => {
+              const match = /(?:^|\/)pr-([1-9][0-9]*)-[0-9a-f]{40}$/.exec(branch)
+              return match ? Number(match[1]) : undefined
+            }
+            for (const status of ['queued', 'in_progress']) {
+              const response = (await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: 'ci.yml', event: 'merge_group', status, per_page: 100,
+              })).data
+              if (response.total_count > response.workflow_runs.length) {
+                throw new Error(`more than ${response.workflow_runs.length} ${status} merge-group CI runs; refusing an ambiguous preflight`)
+              }
+              for (const run of response.workflow_runs) {
+                if (mergeGroupPrNumber(run.head_branch) !== eventPr.number) continue
+                const jobs = (await github.rest.actions.listJobsForWorkflowRun({
+                  owner, repo, run_id: run.id, per_page: 100,
+                })).data
+                if (jobs.total_count > jobs.jobs.length) {
+                  throw new Error(`merge-group run ${run.id} has more than ${jobs.jobs.length} jobs; refusing an ambiguous preflight`)
+                }
+                const active = jobs.jobs.find((job) =>
+                  /^ios-e2e(?:$| \/ )/.test(job.name) && ['queued', 'in_progress'].includes(job.status))
+                if (active) {
+                  throw new Error(`PR #${eventPr.number} already has active merge-group iOS E2E: ${active.name} (${active.html_url})`)
+                }
+              }
+            }
+            const matrix = JSON.stringify(request.shards.map((shard) => ({ shard, host: 'mac' })))
+            core.setOutput('pr_number', String(eventPr.number))
+            core.setOutput('shard_matrix', matrix)
+            core.setOutput('shard_label', request.shardLabel)
+            core.setOutput('tier', request.tier)
+            const statusContext = `ios-e2e/on-demand/pr-${eventPr.number}`
+            await github.rest.repos.createCommitStatus({
+              owner,
+              repo,
+              sha: expectedHeadSha,
+              state: 'pending',
+              context: statusContext,
+              target_url: process.env.RUN_URL,
+              description: `PR #${eventPr.number} requested ${request.shardLabel} at ${expectedHeadSha.slice(0, 10)}; run in progress`,
+            })
+            await core.summary.addRaw([
+              '### On-demand iOS E2E',
+              '',
+              `- PR: ${process.env.GITHUB_SERVER_URL}/${repository}/pull/${eventPr.number}`,
+              `- Exact PR head: \`${expectedHeadSha}\``,
+              `- Requested: ${request.shardLabel}`,
+              `- Run: ${process.env.RUN_URL}`,
+              `- PR-head status: \`${statusContext}\``,
+            ].join('\n')).write()
+
+  # The same build, shards, artifacts and cleanup the merge gate runs, on this
+  # event's merge ref under pull_request cache scope, with the gate's own
+  # read-only grant. No status function in `if:`, so it runs only after a
+  # successful preflight. The attempt check closes "Re-run failed jobs", which
+  # would otherwise reuse preflight's success and skip its refusal.
+  ios-e2e:
+    needs: preflight
+    if: github.run_attempt == '1'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ios-e2e.yml
+    with:
+      tier: ${{ needs.preflight.outputs.tier }}
+      shard-matrix: ${{ needs.preflight.outputs.shard_matrix }}
+
+  # Bind the advisory result directly to the labeled event's PR head, not the
+  # merge commit or a value produced by code checked out from the PR. This job
+  # has a status-writing token but no checkout and no PR-code execution.
+  publish-pr-result:
+    if: always() && github.run_attempt == '1' && needs.preflight.result == 'success' && needs.preflight.outputs.pr_number != ''
+    needs: [preflight, ios-e2e]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    timeout-minutes: 5
+    steps:
+      - name: Publish the PR-head result
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SHARD_LABEL: ${{ needs.preflight.outputs.shard_label }}
+          OUTCOME: ${{ needs.ios-e2e.result == 'success' && 'success' || 'failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const number = Number(process.env.PR_NUMBER)
+            const headSha = process.env.PR_HEAD_SHA || ''
+            const outcome = process.env.OUTCOME
+            const shardLabel = process.env.SHARD_LABEL
+            if (!Number.isSafeInteger(number) || number < 1) throw new Error('event PR number is invalid')
+            if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error('event PR head SHA is malformed')
+            if (outcome !== 'success' && outcome !== 'failure') throw new Error(`invalid outcome: ${outcome}`)
+            if (!shardLabel) throw new Error('validated shard label is missing')
+            const statusContext = `ios-e2e/on-demand/pr-${number}`
+            await github.rest.repos.createCommitStatus({
+              ...context.repo,
+              sha: headSha,
+              state: outcome,
+              context: statusContext,
+              target_url: process.env.RUN_URL,
+              description: `PR #${number} ${shardLabel}: ${outcome}; see the linked run`,
+            })
+            await core.summary.addRaw(`On-demand iOS E2E ${outcome}: ${process.env.RUN_URL}\n`).write()

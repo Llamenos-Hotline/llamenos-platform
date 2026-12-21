@@ -1,8 +1,10 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 // The real watchdog runs end-to-end against PATH stubs for external fleet and
 // host measurements. Each Mac alias returns its own complete guard report so a
@@ -180,7 +182,7 @@ interface Scenario {
 }
 
 function runWatchdog(s: Scenario): RunResult {
-  const root = mkdtempSync(join(tmpdir(), 'watchdog-test-'))
+  const root = tmpDir('watchdog-test-')
   scratch.push(root)
   const bin = join(root, 'bin')
   const state = join(root, 'state')

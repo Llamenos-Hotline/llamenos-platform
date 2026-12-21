@@ -1,5 +1,5 @@
-import { CONTRACT_CONSUMER_LANE_IDS, CONTRACT_LANE_ID, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS, LANE_IDS, type Lane } from './config.js'
-import { isGrantExcluded, matchesPath, type LaneScope } from './fragments.js'
+import { CONTRACT_CONSUMER_LANE_IDS, CONTRACT_LANE_ID, LANE_IDS, type Lane } from './config.js'
+import { matchesPath, type LaneScope } from './fragments.js'
 import { checkScope } from './scope.js'
 
 /**
@@ -24,9 +24,6 @@ import { checkScope } from './scope.js'
  *   about to receive this issue own any of the files it names? If not, the
  *   item is MISROUTED: no dispatch, no attempt spent, and the outcome names
  *   the lane and the paths and says where it should go.
- * - `routeBlocked` — AFTER a worker reported BLOCKED: if the paths it said it
- *   needed are paths its lane can never write in its own PR, and one lane can,
- *   that is a routing finding, not a reason to park the item.
  *
  * Every function here is pure. The tracked tree is handed in, so a body that
  * mentions `fleet/verify` or `origin/main` (slashed, but not files) is not
@@ -34,8 +31,8 @@ import { checkScope } from './scope.js'
  */
 
 /** The dispatchable lanes, in claim priority. A scope-only fragment (`mac`)
- *  owns paths a grant may reach but can never hold a branch, so it can never
- *  author anything and is never a routing target. */
+ *  owns paths it reviews but can never hold a branch, so it can never author
+ *  anything and is never a routing target. */
 function authoringLanes(lanes: readonly Lane[]): Lane[] {
   const ids: ReadonlySet<string> = new Set(LANE_IDS)
   return lanes.filter((l) => l.scopeOnly !== true && ids.has(l.id) && l.scope.owned.length > 0)
@@ -119,7 +116,7 @@ export function surfaceOf(text: string, tree: TreeIndex | undefined): string[] {
 
 /** Does `scope` own `path` (owned and not carved out — `checkScope`'s rule)?
  *  A citation of a directory itself (`apps/ios`) also tries its trailing-slash
- *  form, so it matches the lane's `apps/ios/` grant. */
+ *  form, so it matches the lane's `apps/ios/` entry. */
 export function scopeOwns(scope: LaneScope, path: string): boolean {
   if (scope.owned.length === 0) return false
   if (checkScope([path], scope, []).strayed.length === 0) return true
@@ -137,8 +134,8 @@ export function longestOwnedMatch(scope: LaneScope, path: string): number {
 export interface PathAttribution {
   /** lane id -> cited paths attributed to that lane (each path lands in at most one lane). */
   attributed: Map<string, string[]>
-  /** Paths several lanes own equally specifically — a deliberate shared-write
-   *  grant (`packages/i18n/locales/`, `package.json`). They cannot
+  /** Paths several lanes own equally specifically — deliberately shared
+   *  (`packages/i18n/locales/`, `package.json`). They cannot
    *  discriminate lanes, so they attribute nowhere. */
   sharedWrite: string[]
   /** Paths no authoring lane owns. */
@@ -183,8 +180,8 @@ export function attributePaths(paths: readonly string[], lanes: readonly Lane[])
  * longer fails a PR for touching another lane's paths, it says who to ask.
  *
  * Each file goes to the one lane whose owned pattern matches it longest. A
- * file several lanes own equally specifically is a deliberate shared-write
- * grant (`package.json`, the locale files) and names nobody — it could be
+ * file several lanes own equally specifically is deliberately shared
+ * (`package.json`, the locale files) and names nobody — it could be
  * attributed to any of them, so attributing it to one would be a guess.
  * Scope-only fragments (`mac`) are included: they cannot author but they do
  * review the files they own. Lanes with no owned paths own nothing.
@@ -211,21 +208,6 @@ export function reviewLanesFor(
     if (only !== undefined) byLane.set(only, [...(byLane.get(only) ?? []), f])
   }
   return [...byLane.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([lane, laneFiles]) => ({ lane, files: laneFiles }))
-}
-
-/**
- * The cited paths that only their owning lane's own PR may write (CI, deploy,
- * supply chain: `GRANT_EXCLUDED_PATHS`), grouped by the one lane that owns each.
- * A grant at PR open cannot reach these, so a lane that owns none of them can
- * never land a diff that touches them — whatever else the issue cites (#3177).
- */
-export function supplyChainOwners(attribution: PathAttribution): Map<string, string[]> {
-  const out = new Map<string, string[]>()
-  for (const [lane, paths] of attribution.attributed) {
-    const locked = paths.filter((p) => isGrantExcluded(p, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS))
-    if (locked.length > 0) out.set(lane, locked)
-  }
-  return out
 }
 
 export type AuthorDecision =
@@ -257,7 +239,7 @@ export type AuthorDecision =
  *    not, because a tie on an unlabelled issue is a human's call.
  *
  * Never returns "split it". Three implicated lanes is a cross-lane change,
- * which the fleet now represents as one PR with grants, not a reason to park.
+ * which the fleet represents as one PR, not a reason to park.
  */
 export function authorFor(
   attribution: PathAttribution,
@@ -284,32 +266,16 @@ export function authorFor(
 export type DispatchRoute =
   /** The body names no tracked path: nothing to check, dispatch as labelled. */
   | { kind: 'unknown' }
-  /** The lane owns at least one cited path — it may author the issue and
-   *  reach the rest through grants at PR open. */
-  | {
-    kind: 'routed'
-    owned: string[]
-    /** Cited CI/deploy/supply-chain paths another lane's own PR must write (#3177).
-     *  The lane owns others of the cited paths, so it is not misrouted — but this
-     *  PR cannot touch these, and the tick says so before the worker launches. */
-    lockedElsewhere?: string[]
-  }
+  /** The lane owns at least one cited path — it authors the issue, the rest
+   *  included, and the other lanes review their files. */
+  | { kind: 'routed'; owned: string[] }
   /**
    * Do not dispatch. `to` is the lane that should author it (undefined when no
    * authoring lane owns any cited path — itself a finding: a hole in the
    * lane table). `paths` are the cited paths, so the outcome names both the
    * lane and what it would have needed.
    */
-  | {
-    kind: 'misrouted'
-    to: string | undefined
-    paths: string[]
-    why: string
-    /** Set when the cited supply-chain paths belong to several lanes (#3177): no
-     *  single lane can land the issue, so it needs splitting — not a hole in the
-     *  lane table, which is what `to: undefined` otherwise means. */
-    split?: string[]
-  }
+  | { kind: 'misrouted'; to: string | undefined; paths: string[]; why: string }
 
 /**
  * The pre-dispatch ownership check (#1764). Refuse to dispatch, instead of
@@ -317,8 +283,8 @@ export type DispatchRoute =
  *
  * The rule is the intersection the issue asks for, and deliberately no
  * stricter: a lane that owns ANY cited path is routed, because issue bodies
- * cite context ("related: ci.yml"), and the worker reaches another lane's
- * paths through grants anyway. Only a lane owning NONE of the cited paths is
+ * cite context ("related: ci.yml"), and a PR may touch another lane's paths
+ * anyway. Only a lane owning NONE of the cited paths is
  * misrouted — the shape of #791/#727/#649/#737/#734, each of which burned
  * three dispatches producing correct refusals.
  *
@@ -339,33 +305,6 @@ export function routeForDispatch(input: {
   if (paths.length === 0) return { kind: 'unknown' }
   const owned = paths.filter((p) => scopeOwns(input.lane.scope, p))
   const attribution = attributePaths(paths, input.lanes)
-  const locked = supplyChainOwners(attribution)
-  // A cited CI/deploy/supply-chain path (`GRANT_EXCLUDED_PATHS`) can only be
-  // written by its owning lane's own PR (#3177). So the lane that owns one is
-  // the only legal author and is never routed away — not by a contract change,
-  // not by another lane owning more of the cited context — and a lane that owns
-  // none of them, and nothing else cited, cannot land the issue at all.
-  if (locked.has(input.lane.id)) return { kind: 'routed', owned }
-  if (owned.length === 0 && locked.size > 0) {
-    const owners = [...locked.keys()].sort()
-    const lockedPaths = [...locked.values()].flat()
-    const only = owners.length === 1 ? owners[0] : undefined
-    if (only === undefined) {
-      return {
-        kind: 'misrouted', to: undefined, paths, split: owners,
-        why: `lane "${input.lane.id}" owns none of the cited paths, and the cited CI/deploy/supply-chain paths ` +
-          `(${lockedPaths.join(', ')}) belong to lanes ${owners.join(' and ')}, whose own PRs alone may write them — ` +
-          'the issue needs splitting',
-      }
-    }
-    const target = input.lanes.find((l) => l.id === only)
-    return {
-      kind: 'misrouted', to: only, paths,
-      why: `lane "${input.lane.id}" owns none of the cited paths, and ${lockedPaths.join(', ')} can only be written ` +
-        `by lane "${only}"'s own PR (a scope grant cannot reach it)` +
-        (target?.mode === 'off' ? ` (lane "${only}" is off, so it waits there until it is turned on)` : ''),
-    }
-  }
   const decision = authorFor(attribution, input.lanes, { breakTies: true })
   const contract = input.lanes.find((l) => l.id === CONTRACT_LANE_ID)
   if (
@@ -378,10 +317,7 @@ export function routeForDispatch(input: {
         `(lane "${CONTRACT_LANE_ID}") authors it as one PR and the other lanes review it`,
     }
   }
-  if (owned.length > 0) {
-    const lockedElsewhere = [...locked.values()].flat()
-    return lockedElsewhere.length > 0 ? { kind: 'routed', owned, lockedElsewhere } : { kind: 'routed', owned }
-  }
+  if (owned.length > 0) return { kind: 'routed', owned }
   if (decision.author === undefined) {
     return { kind: 'misrouted', to: undefined, paths, why: `lane "${input.lane.id}" owns none of the cited paths, and no authoring lane owns any of them` }
   }
@@ -391,41 +327,5 @@ export function routeForDispatch(input: {
     why: `lane "${input.lane.id}" owns none of the cited paths; lane "${decision.author}" owns ` +
       `${decision.counts[decision.author] ?? 0} of them` +
       (target?.mode === 'off' ? ` (lane "${decision.author}" is off, so it waits there until it is turned on)` : ''),
-  }
-}
-
-/** Can a PR on `lane` write `path`? Its own lane, or a grant at PR open — which
- *  reaches another authoring lane's path unless the path is grant-excluded. */
-function writableBy(lane: Lane, path: string, lanes: readonly Lane[]): boolean {
-  if (scopeOwns(lane.scope, path)) return true
-  if (isGrantExcluded(path, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS)) return false
-  return authoringLanes(lanes).some((l) => l.id !== lane.id && scopeOwns(l.scope, path))
-}
-
-/**
- * A worker reported BLOCKED. If the paths its note names include ones its lane
- * can never write — not its own and unreachable by a grant (CI, deploy,
- * supply chain) — and a single authoring lane owns every one of them, the item
- * was misrouted: re-route it there instead of parking it behind `needs-human`
- * (#1764 ask 3). Anything else (no paths named, paths the lane could have
- * written, paths no lane or several lanes own) stays BLOCKED: that is a real
- * decision, not a routing slip.
- */
-export function routeBlocked(input: {
-  note: string
-  lane: Lane
-  lanes: readonly Lane[]
-  tree: TreeIndex | undefined
-}): { kind: 'blocked' } | { kind: 'misrouted'; to: string; paths: string[]; why: string } {
-  if (input.tree === undefined) return { kind: 'blocked' }
-  const unwritable = surfaceOf(input.note, input.tree).filter((p) => !writableBy(input.lane, p, input.lanes))
-  if (unwritable.length === 0) return { kind: 'blocked' }
-  const owners = authoringLanes(input.lanes)
-    .filter((l) => l.id !== input.lane.id && l.mode !== 'off' && unwritable.every((p) => scopeOwns(l.scope, p)))
-  const to = owners[0]
-  if (to === undefined) return { kind: 'blocked' }
-  return {
-    kind: 'misrouted', to: to.id, paths: unwritable,
-    why: `the worker on lane "${input.lane.id}" needed paths only lane "${to.id}"'s own PR may write`,
   }
 }

@@ -8,10 +8,13 @@
  * not caught.
  */
 
+import { GITHUB_TOKEN_RE } from './scrub-secrets.js'
+
 /** A shape that is a credential wherever it appears. */
 const SHAPES: readonly (readonly [string, RegExp])[] = [
   ['an Anthropic key or OAuth token', /sk-ant-[A-Za-z0-9_-]{16,}/],
-  ['a GitHub token', /\bgh[pousr]_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{30,}/],
+  // The shared shape (#3899), non-global: `.test` on a /g regex is stateful.
+  ['a GitHub token', new RegExp(GITHUB_TOKEN_RE.source)],
   ['a Stripe key', /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/],
   ['an OpenAI key', /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/],
   ['a private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],

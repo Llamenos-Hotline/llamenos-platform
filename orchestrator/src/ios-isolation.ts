@@ -44,10 +44,12 @@
  *    A key ADDED to en.json, and any non-English locale, cannot move an
  *    English-locale UI test; the locale data's validity is proven on
  *    `pull_request` by `build`'s `i18n:codegen` + `i18n:validate:all`;
- *  - the gate's own harness: `ios-e2e.yml`, the iOS jobs of `ci.yml` (and
- *    the `changes` job that decides whether and which tier they run), and
- *    every repo script those jobs run (`IOS_GATE_HARNESS` — bound to the
- *    workflow text by tests/orchestrator/ios-isolation.test.ts, transitively);
+ *  - the gate's own harness: `ios-e2e.yml` unless the platform map's content
+ *    class says it earns no iOS tier (asked of the script itself), the iOS
+ *    jobs of `ci.yml` (and the `changes` job that decides whether and which
+ *    tier they run), and every repo script those jobs run
+ *    (`IOS_GATE_HARNESS` — bound to the workflow text by
+ *    tests/orchestrator/ios-isolation.test.ts, transitively);
  *  - the toolchain the gate bootstraps on macOS: `bun.lock`, `.mise.toml`,
  *    `tsconfig*.json`, and `package.json` unless the only top-level keys that
  *    changed are `version` and `scripts` and no changed script is one the
@@ -67,19 +69,23 @@
  * throughput, never an ejected group.
  */
 
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 /** Scripts the queue-only iOS jobs run, by repo path. Bound to the
  *  workflow text (and closed transitively over the scripts' own references)
  *  by a test, so a new step that runs a new script fails CI here rather than
  *  silently becoming batchable. `apps/ios/**` and `packages/crypto/**` are
  *  risky as whole trees and need no entry. */
 export const IOS_GATE_HARNESS: readonly string[] = [
-  '.github/workflows/ios-e2e.yml',
   '.github/scripts/classify-infra-failure.py',
   '.github/scripts/detect-changed-platforms.sh',
   'scripts/ci/mac-runner-disk-guard.sh',
   'scripts/ci/mac-runner-disk-guard-wait.sh',
-  'scripts/ci/queue-early-exit.py',
-  'scripts/ci/queue-early-exit.ts',
+  'scripts/ci/fail-fast.py',
   'scripts/lib/server-hash-keys.sh',
   'scripts/run-migrations.ts',
 ]
@@ -92,7 +98,7 @@ export const IOS_GATE_BUN_SCRIPTS: readonly string[] = ['codegen', 'i18n:codegen
  *  `ios`/`ios_compile` output or produce it. Derived from the file, never listed. */
 const IOS_JOB_MARKER = /\boutputs\.ios(?:_compile)?\b/
 
-export type ContentCheck = 'plist-version' | 'en-strings' | 'package-json' | 'ci-yml'
+export type ContentCheck = 'plist-version' | 'en-strings' | 'package-json' | 'ci-yml' | 'ios-e2e-yml'
 
 /** What one changed file means for question (2). */
 export type IosGateFileClass =
@@ -127,6 +133,8 @@ export const TRUST_TOOLING_FILES: readonly string[] = [
 ]
 
 const CI_YML = '.github/workflows/ci.yml'
+const IOS_E2E_YML = '.github/workflows/ios-e2e.yml'
+const PLATFORM_MAP = fileURLToPath(new URL('../../.github/scripts/detect-changed-platforms.sh', import.meta.url))
 const EN_STRINGS = 'packages/i18n/locales/en.json'
 
 export function classifyIosGateFile(path: string): IosGateFileClass {
@@ -147,6 +155,7 @@ export function classifyIosGateFile(path: string): IosGateFileClass {
   }
   if (path.startsWith('packages/i18n/')) return { kind: 'risky', why: 'generates the .strings compiled into the app' }
   if (path === CI_YML) return { kind: 'content', check: 'ci-yml' }
+  if (path === IOS_E2E_YML) return { kind: 'content', check: 'ios-e2e-yml' }
   if (IOS_GATE_HARNESS.includes(path)) return { kind: 'risky', why: 'run by the queue-only iOS jobs' }
   if (path === 'package.json') return { kind: 'content', check: 'package-json' }
   if (path === 'bun.lock' || path === '.mise.toml' || /^tsconfig[^/]*\.json$/.test(path)) {
@@ -296,11 +305,37 @@ export function ciYmlChangeReachingGate(base: string, head: string): string | un
   return changed.length === 0 ? undefined : `changes the iOS gate's job(s) ${changed.join(', ')}`
 }
 
+/** ios-e2e.yml: the platform map decides (#3888), handed both sides, so an edit
+ *  is inert here exactly when it earns no iOS tier there. The classification
+ *  lives only in that script. Every other answer, a failed run included, isolates. */
+export function iosE2eYmlChangeReachingGate(base: string, head: string): string | undefined {
+  const dir = mkdtempSync(join(tmpdir(), 'llamenos-ios-e2e-yml-'))
+  try {
+    const [baseFile, headFile] = [join(dir, 'base.yml'), join(dir, 'head.yml')]
+    writeFileSync(baseFile, base)
+    writeFileSync(headFile, head)
+    // cwd is the directory holding only the two sides: the script's inline
+    // Python imports from its working directory.
+    const r = spawnSync('bash', [PLATFORM_MAP], {
+      cwd: dir,
+      input: `${IOS_E2E_YML}\n`,
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, IOS_E2E_YML_BASE_FILE: baseFile, IOS_E2E_YML_HEAD_FILE: headFile },
+    })
+    if (r.status !== 0) return 'could not be classified: detect-changed-platforms.sh failed'
+    return /^ios_tier=none$/m.test(r.stdout) ? undefined : 'changes more than comments or layout'
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 const CHECKS: Record<ContentCheck, (base: string, head: string) => string | undefined> = {
   'plist-version': plistChangeBeyondVersion,
   'en-strings': enStringsChangeBeyondAdditions,
   'package-json': packageJsonChangeReachingGate,
   'ci-yml': ciYmlChangeReachingGate,
+  'ios-e2e-yml': iosE2eYmlChangeReachingGate,
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +360,7 @@ export interface IosIsolationReads {
 
 /**
  * Question (2) for a PR that answers yes to (1). Path rules first; content
- * is read only when no path alone already decides, and only for the four
+ * is read only when no path alone already decides, and only for the
  * content-checked shapes.
  */
 export async function iosIsolationFor(

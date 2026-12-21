@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * dependabot-automerge.yml enables auto-merge on exactly one signal: the PR's
@@ -36,7 +38,7 @@ let log: string
 let script: string
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'dependabot-automerge-'))
+  dir = tmpDir('dependabot-automerge-')
   log = join(dir, 'gh.log')
   script = join(dir, 'run.sh')
   writeFileSync(script, runScript())

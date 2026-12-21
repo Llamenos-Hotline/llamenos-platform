@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for the "Sign release artifacts (keyless)" step in release.yml.
@@ -182,7 +184,7 @@ let binDir: string
 let originalPath: string | undefined
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'llamenos-release-signing-'))
+  scratch = tmpDir('llamenos-release-signing-')
   binDir = join(scratch, 'bin')
   mkdirSync(binDir)
   writeFileSync(join(binDir, 'cosign'), FAKE_COSIGN)

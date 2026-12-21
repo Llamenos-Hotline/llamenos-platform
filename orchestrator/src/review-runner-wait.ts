@@ -1,10 +1,10 @@
 /**
- * How long `fleet/review` really waits for the review box (#2648).
+ * How long the fleet review really waits for the review box (#2648).
  *
  * THE TRAP THIS EXISTS FOR. `gh run list --json createdAt,startedAt` reports a
  * wait of 0m for every run, because a workflow run's `startedAt` is stamped at
  * ~creation and says nothing about when a JOB acquired a runner. Measured on
- * 2026-11-10: 21 of 21 runs read 0m at run level, while the `fleet/review`
+ * 2026-11-10: 21 of 21 runs read 0m at run level, while the review
  * jobs on the same runs had waited 6-31 minutes (48 for #2613). The box
  * (`llamenos-review-box`) is ONE machine; every dashboard built on run-level
  * timestamps reported a healthy queue over a 39-minute backlog.
@@ -25,7 +25,7 @@ export interface RunJobSample {
   branch: string
   /** The RUN's `created_at` — when the job became runnable. */
   runCreatedAt: string
-  /** The `fleet/review` JOB's `started_at`; null while it is still queued. */
+  /** The review JOB's `started_at`; null while it is still queued. */
   jobStartedAt: string | null
   /** The job's own status: queued | in_progress | completed | waiting. */
   jobStatus: string

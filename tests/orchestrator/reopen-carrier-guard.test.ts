@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getJob, getStep, loadWorkflow, runShellStep, type RunResult } from './helpers/workflow-shell'
 import { RULESET_REQUIRED_CONTEXTS } from './required-context-creation'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2816: a `reopened` PR creates NO carrier of any required context — a
@@ -24,8 +26,8 @@ const FAKE_GH = readFileSync(join(process.cwd(), 'tests', 'orchestrator', 'fixtu
 let dir: string
 let bin: string
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'reopen-guard-'))
-  bin = mkdtempSync(join(tmpdir(), 'reopen-guard-bin-'))
+  dir = tmpDir('reopen-guard-')
+  bin = tmpDir('reopen-guard-bin-')
   writeFileSync(join(bin, 'gh'), FAKE_GH)
   chmodSync(join(bin, 'gh'), 0o755)
   writeFileSync(join(dir, 'calls.log'), '')

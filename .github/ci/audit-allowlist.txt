@@ -99,7 +99,7 @@ GHSA-vfj7-8cjw-p6xm  # added 2026-10-06 by rhonda-rodododo, re-justified 2026-10
 # covers `picomatch` <= 4.0.7 with first_patched_version = null, and npm `latest`
 # IS 4.0.7 — the newest release is the vulnerable one, so no `overrides` floor
 # can be written and no parent upgrade escapes it (every parent resolves the same
-# single picomatch@4.0.4 in bun.lockb). Do NOT git-pin or fork unreleased
+# single picomatch@4.0.4 in bun.lock). Do NOT git-pin or fork unreleased
 # upstream code to silence the audit.
 # Assessed (#2836, 2026-11-17, llamenos-auto): the flaw is in how a glob PATTERN
 # compiles to a regex; the attacker must supply the pattern, not the matched

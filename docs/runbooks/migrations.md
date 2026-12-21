@@ -111,7 +111,8 @@ schema contract accepts are the widenings `varchar(n)` → `text` and
 
 ### Array columns: never `integer[]` (#3225)
 
-Bun 1.3.5, the version dev and CI pin, throws `ERR_POSTGRES_INVALID_BINARY_DATA`
+Bun 1.3.5 — the pin before #3865 moved dev, CI and every shipped image to 1.5.0 —
+throws `ERR_POSTGRES_INVALID_BINARY_DATA`
 decoding an **empty** `int4[]` in a parameterised result, `INSERT … RETURNING`
 included. The error is raised inside Bun's native driver, before Drizzle or
 `apps/worker/db/pg-array-patch.ts` see a value, so it cannot be caught and
@@ -128,8 +129,9 @@ column's type" above: add the `smallint[]` column under a new name, backfill it
 with `UPDATE … SET new = old::smallint[] WHERE cardinality(old) > 0`, stop
 declaring the old column in the same release, and drop it one release later
 (`shifts.days` → `shifts.days_of_week`, `20261130210313_shifts_days_of_week_smallint.sql`).
-The rule can be lifted when the pinned Bun moves past 1.3.5: Bun 1.3.11 no
-longer throws.
+The pinned Bun is now 1.5.0 (#3865), past the affected versions — Bun 1.3.11 no
+longer throws. Lifting the rule (and the schema guard that enforces it) is a
+backend-lane change with its own verification, not part of the version bump.
 
 ### Add a NOT NULL column to an existing table
 

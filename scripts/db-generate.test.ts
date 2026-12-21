@@ -12,11 +12,13 @@
  * MIGRATION_ORDER_ADMIN_URL, or a throwaway container (as in CI).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { scratchPostgres, type Scratch } from './check-migration-order'
 import { nextPrefix, timestampPrefix } from './db-generate'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..')
 let pg: Scratch
@@ -51,7 +53,7 @@ function bun(root: string, script: string, ...args: string[]): { code: number; o
 
 /** main: this repo's schema, migrations and scripts (with what they import), as one commit. */
 function mainRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'db-generate-'))
+  const root = tmpDir('db-generate-')
   scratch.push(root)
   for (const p of ['drizzle', 'scripts', 'orchestrator/src/gh-pr-files.ts', 'apps/worker/db', 'packages/protocol/crypto-format.ts', 'packages/protocol/crypto-formats.json', 'deploy/docker/docker-compose.dev.yml', 'package.json', 'tsconfig.json']) {
     cpSync(join(ROOT, p), join(root, p), { recursive: true })
