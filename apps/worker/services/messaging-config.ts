@@ -1,6 +1,6 @@
 import { eq, isNull } from 'drizzle-orm'
 import type { Database } from '../db'
-import { hubs, hubSettings, systemSettings, providerConfigs } from '../db/schema'
+import { systemSettings, providerConfigs } from '../db/schema'
 import type {
   MessagingConfig,
   MessagingChannelType,
@@ -18,17 +18,6 @@ import {
   openMessagingConfig,
   sealMessagingConfig,
 } from './messaging-secrets'
-
-/**
- * What a hub's `hub_settings.channels` says about one channel: `unset` when the
- * hub has never recorded any switch (the deployment-wide answer stands).
- */
-export type HubChannelSwitch = 'on' | 'off' | 'unset'
-
-function hubChannelSwitch(channels: unknown, channel: HubChannelType): HubChannelSwitch {
-  if (!channels || typeof channels !== 'object' || Object.keys(channels).length === 0) return 'unset'
-  return (channels as Partial<Record<HubChannelType, boolean>>)[channel] === true ? 'on' : 'off'
-}
 
 /**
  * Messaging channel configuration and which channels are enabled.
@@ -133,20 +122,8 @@ export class MessagingConfigService {
    */
   async isHubChannelEnabled(hubId: string, channel: HubChannelType): Promise<boolean> {
     const { channels } = await this.hubSettings.getHubSettings(hubId)
-    return hubChannelSwitch(channels, channel) !== 'off'
-  }
-
-  /** Every active hub's switch for `channel`, by hub id. */
-  async listHubChannelSwitches(channel: HubChannelType): Promise<Map<string, HubChannelSwitch>> {
-    const rows = await this.db
-      .select({ hubId: hubs.id, settings: hubSettings.settings })
-      .from(hubs)
-      .leftJoin(hubSettings, eq(hubSettings.hubId, hubs.id))
-      .where(eq(hubs.status, 'active'))
-    return new Map(rows.map(({ hubId, settings }) => [
-      hubId,
-      hubChannelSwitch((settings as Record<string, unknown> | null)?.channels, channel),
-    ]))
+    if (!channels || typeof channels !== 'object' || Object.keys(channels).length === 0) return true
+    return (channels as Partial<Record<HubChannelType, boolean>>)[channel] === true
   }
 
   async getEnabledChannels(env: {

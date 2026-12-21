@@ -1611,7 +1611,7 @@ The hub in `?hub=` is checked against the message, see [which hub a message belo
 | `403` | Not signed correctly, meant for another hub, or the hub has switched the channel off |
 | `404` | Unknown hub, or the channel is not configured |
 | `500` | Could not be stored. Nothing was kept, so a retry is processed in full |
-| `503` | Not possible yet: no administrator of the hub can read messages, or more than one hub could be meant. `Retry-After` says when to try again |
+| `503` | Not possible yet: no administrator of the hub can read messages, or no instance administrator has said which hub the message is for. `Retry-After` says when to try again |
 
 ---
 

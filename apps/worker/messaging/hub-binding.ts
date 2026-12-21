@@ -3,65 +3,44 @@
  *
  * The webhook URL names a hub in `?hub=`, but only some providers sign the URL.
  * For the rest, the same authenticated delivery would pass at any hub's URL, so
- * the hub it names has to be confirmed by something the delivery or the
- * deployment's own configuration says.
- *
- * The channel settings are deployment-wide (`messagingConfig`): one WhatsApp
- * number, one Signal number, one bot, one RCS agent. So, in order:
+ * the hub it names has to be confirmed, and only by instance authority:
  *
  * 1. A signature that covers the URL settles it.
- * 2. A receiving number that instance authority gave to a hub settles it: a number
- *    belongs to one hub (`hub_numbers`). A number only a hub's own administrator
- *    declared does not count, exactly as for a call the platform account delivers.
- * 3. Otherwise the channel's one sender belongs to the one hub that takes the
- *    channel. If more than one could, nothing says which, and the delivery is
- *    refused rather than filed under whichever hub the URL happened to name.
+ * 2. Otherwise the hub an instance administrator gave the receiving number to
+ *    (`hub_numbers`, `platform` scope, exactly as for a call the platform account
+ *    delivers).
+ * 3. Otherwise the hub an instance administrator assigned the channel to
+ *    (`channel_assignments`). The messaging settings are deployment-wide, one
+ *    sender per channel, and a Telegram bot or an RCS agent has no number.
+ * 4. Otherwise the deployment's only active hub. With several there is no
+ *    telling, and the delivery is refused until the channel is assigned.
+ *
+ * A hub's own channel switches are not read. They turn its channel off; if they
+ * also chose whose deliveries are accepted, any hub's administrator could cut
+ * off another hub's messages.
  */
 import type { MessagingChannelType } from '@shared/types'
 import type { Services } from '../services'
-import type { HubChannelSwitch } from '../services/messaging-config'
-import { ServiceError } from '../services/service-error'
 import { normalizeE164 } from '../lib/phone-number'
 import type { DeliveryTarget } from './adapter'
 
-/** `bound`: the delivery is this hub's. `other-hub`: it is not. `ambiguous`: nothing says whose it is. */
-export type HubBinding = 'bound' | 'other-hub' | 'ambiguous'
-
-/** A hub that switched the channel on outranks one that never recorded a choice. */
-const CLAIM: Record<HubChannelSwitch, number> = { on: 2, unset: 1, off: 0 }
+/** `bound`: the delivery is this hub's. `other-hub`: it is not. `unassigned`: nobody has said whose it is. */
+export type HubBinding = 'bound' | 'other-hub' | 'unassigned'
 
 export async function bindDeliveryToHub(
-  services: Pick<Services, 'hubs' | 'messagingConfig'>,
+  services: Pick<Services, 'hubs'>,
   hubId: string,
   channel: MessagingChannelType,
   target: DeliveryTarget,
 ): Promise<HubBinding> {
   if (target.proof === 'signed-url') return 'bound'
 
-  if (target.number) {
-    const owner = await numberOwner(services, target.number)
-    if (owner) return owner === hubId ? 'bound' : 'other-hub'
-  }
-
-  const switches = await services.messagingConfig.listHubChannelSwitches(channel)
-  const own = switches.get(hubId)
-  if (own === undefined) return 'other-hub'
-  // The hub's own switch refuses everything next, and records a STOP while doing so.
-  if (own === 'off') return 'bound'
-
-  const strongest = Math.max(...[...switches.values()].map((s) => CLAIM[s]))
-  if (CLAIM[own] < strongest) return 'other-hub'
-  const claimants = [...switches.values()].filter((s) => CLAIM[s] === strongest)
-  return claimants.length === 1 ? 'bound' : 'ambiguous'
-}
-
-async function numberOwner(services: Pick<Services, 'hubs'>, number: string): Promise<string | null> {
-  try {
-    return (await services.hubs.getHubByPhone(number)).hub.id
-  } catch (err) {
-    if (err instanceof ServiceError && err.status === 404) return null
-    throw err
-  }
+  const { assignedHubId, activeHubIds } = await services.hubs.getMessagingAssignment(channel, target.number)
+  if (!activeHubIds.includes(hubId)) return 'other-hub'
+  const owner = assignedHubId ?? (activeHubIds.length === 1 ? hubId : null)
+  if (owner === hubId) return 'bound'
+  // A hub that is no longer active can take nothing, so its assignment has to be moved.
+  return owner !== null && activeHubIds.includes(owner) ? 'other-hub' : 'unassigned'
 }
 
 /**

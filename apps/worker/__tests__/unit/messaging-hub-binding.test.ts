@@ -1,63 +1,41 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { bindDeliveryToHub, receivingNumber } from '../../messaging/hub-binding'
-import type { HubChannelSwitch } from '../../services/messaging-config'
-import { ServiceError } from '../../services/service-error'
 
 type BindingServices = Parameters<typeof bindDeliveryToHub>[0]
 
 const NUMBER = '+15551230001'
 
-/** Active hubs with their channel switches, and who holds {@link NUMBER} (an Error is thrown by the lookup). */
-function services(switches: Record<string, HubChannelSwitch>, owner?: string | Error): BindingServices {
-  return {
-    messagingConfig: { listHubChannelSwitches: async () => new Map(Object.entries(switches)) },
-    hubs: {
-      getHubByPhone: async () => {
-        if (owner instanceof Error) throw owner
-        if (owner === undefined) throw new ServiceError(404, 'No hub found for this phone number')
-        return { hub: { id: owner } }
-      },
-    },
-  } as unknown as BindingServices
+/** What instance authority has said: the assigned hub, if any, and the active hubs. */
+function services(assignedHubId: string | null, activeHubIds: string[]) {
+  const getMessagingAssignment = vi.fn(async () => ({ assignedHubId, activeHubIds }))
+  return { hubs: { getMessagingAssignment }, getMessagingAssignment } as unknown as BindingServices & {
+    getMessagingAssignment: typeof getMessagingAssignment
+  }
 }
 
-const byNumber = { proof: 'receiving-address', number: NUMBER } as const
 const noNumber = { proof: 'receiving-address' } as const
 
 describe('bindDeliveryToHub', () => {
   it('takes a signature that covers the URL as settling the hub', async () => {
-    expect(await bindDeliveryToHub(services({ a: 'on', b: 'on' }), 'a', 'sms', { proof: 'signed-url' })).toBe('bound')
+    expect(await bindDeliveryToHub(services('b', ['a', 'b']), 'a', 'sms', { proof: 'signed-url' })).toBe('bound')
   })
 
-  it('lets the hub holding the receiving number outrank every switch', async () => {
-    const held = services({ a: 'unset', b: 'on' }, 'a')
-    expect(await bindDeliveryToHub(held, 'a', 'whatsapp', byNumber)).toBe('bound')
-    expect(await bindDeliveryToHub(held, 'b', 'whatsapp', byNumber)).toBe('other-hub')
-  })
-
-  it('binds the only hub of a deployment that never touched the switches', async () => {
-    expect(await bindDeliveryToHub(services({ a: 'unset' }), 'a', 'telegram', noNumber)).toBe('bound')
-    expect(await bindDeliveryToHub(services({ a: 'unset' }), 'a', 'signal', byNumber)).toBe('bound')
+  it('asks about the channel and the number the message was sent to', async () => {
+    const asked = services(null, ['a'])
+    await bindDeliveryToHub(asked, 'a', 'signal', { proof: 'receiving-address', number: NUMBER })
+    expect(asked.getMessagingAssignment).toHaveBeenCalledWith('signal', NUMBER)
   })
 
   it.each([
-    ['one hub switched it on', { a: 'on', b: 'unset' }, 'bound', 'other-hub'],
-    ['every other hub switched it off', { a: 'unset', b: 'off' }, 'bound', 'bound'],
-    ['no hub chose', { a: 'unset', b: 'unset' }, 'ambiguous', 'ambiguous'],
-    ['two hubs switched it on', { a: 'on', b: 'on' }, 'ambiguous', 'ambiguous'],
-  ] as const)('without a number, when %s', async (_when, switches, a, b) => {
-    // A hub's own "off" is left to the switched-off refusal, which still records a STOP.
-    expect(await bindDeliveryToHub(services(switches), 'a', 'rcs', noNumber)).toBe(a)
-    expect(await bindDeliveryToHub(services(switches), 'b', 'rcs', noNumber)).toBe(b)
-  })
-
-  it('refuses a hub that is not active', async () => {
-    expect(await bindDeliveryToHub(services({ a: 'unset' }), 'archived', 'rcs', noNumber)).toBe('other-hub')
-  })
-
-  it('does not read a failed number lookup as an unheld number', async () => {
-    const failing = services({ a: 'on' }, new Error('connection lost'))
-    await expect(bindDeliveryToHub(failing, 'a', 'whatsapp', byNumber)).rejects.toThrow('connection lost')
+    ['the assigned hub', 'a', ['a', 'b'], 'a', 'bound'],
+    ['a hub another one is assigned instead of', 'a', ['a', 'b'], 'b', 'other-hub'],
+    ['the only hub, with nothing assigned', null, ['a'], 'a', 'bound'],
+    ['one of several hubs, with nothing assigned', null, ['a', 'b'], 'a', 'unassigned'],
+    ['a hub while the assigned one is no longer active', 'gone', ['a', 'b'], 'a', 'unassigned'],
+    ['the only hub while the assigned one is no longer active', 'gone', ['a'], 'a', 'unassigned'],
+    ['a hub that is not active', 'archived', ['b'], 'archived', 'other-hub'],
+  ] as const)('%s', async (_who, assigned, active, url, expected) => {
+    expect(await bindDeliveryToHub(services(assigned, [...active]), url, 'rcs', noNumber)).toBe(expected)
   })
 })
 

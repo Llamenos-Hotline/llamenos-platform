@@ -12,9 +12,10 @@ Feature: Inbound messaging webhooks
   "global-setting" tag.
 
   Only Twilio's signature covers the URL and so the hub it names. On the other
-  channels the hub is the one that holds the receiving number (WhatsApp, Signal)
-  or the one hub that takes the channel (Telegram, RCS). In every scenario "the
-  hub" is that hub.
+  channels only the instance administrator says which hub a message is for: by
+  giving a hub the receiving number (WhatsApp, Signal, SMS through Vonage) or by
+  assigning it the channel (Telegram, RCS). In every scenario "the hub" is that
+  hub.
 
   Scenario Outline: A signed <channel> message reaches its own hub and only that hub can read it
     Given inbound "<channel>" messaging is configured for the deployment
@@ -34,12 +35,13 @@ Feature: Inbound messaging webhooks
     And no table stores the text "Please call me back"
 
     Examples:
-      | channel  |
-      | sms      |
-      | whatsapp |
-      | signal   |
-      | telegram |
-      | rcs      |
+      | channel    |
+      | sms        |
+      | whatsapp   |
+      | signal     |
+      | telegram   |
+      | rcs        |
+      | vonage sms |
 
   Scenario Outline: A <channel> delivery with <fault> is refused and does not block the genuine one
     Given inbound "<channel>" messaging is configured for the deployment
@@ -53,19 +55,19 @@ Feature: Inbound messaging webhooks
     And the hub admin can decrypt the message "They followed me here"
 
     Examples:
-      | channel  | fault               |
-      | sms      | no signature        |
-      | sms      | the wrong secret    |
-      | sms      | an altered body     |
-      | whatsapp | no signature        |
-      | whatsapp | the wrong secret    |
-      | whatsapp | an altered body     |
-      | signal   | no signature        |
-      | signal   | the wrong secret    |
-      | telegram | no signature        |
-      | telegram | the wrong secret    |
-      | rcs      | no signature        |
-      | rcs      | the wrong secret    |
+      | channel  | fault            |
+      | sms      | no signature     |
+      | sms      | the wrong secret |
+      | sms      | an altered body  |
+      | whatsapp | no signature     |
+      | whatsapp | the wrong secret |
+      | whatsapp | an altered body  |
+      | signal   | no signature     |
+      | signal   | the wrong secret |
+      | telegram | no signature     |
+      | telegram | the wrong secret |
+      | rcs      | no signature     |
+      | rcs      | the wrong secret |
 
   Scenario Outline: A replayed <channel> delivery is acknowledged and stores nothing more
     Given inbound "<channel>" messaging is configured for the deployment
@@ -160,35 +162,63 @@ Feature: Inbound messaging webhooks
     And the second hub has no conversation and its admin cannot open the message
 
     Examples:
-      | channel  |
-      | sms      |
-      | whatsapp |
-      | signal   |
-      | telegram |
-      | rcs      |
+      | channel    |
+      | sms        |
+      | whatsapp   |
+      | signal     |
+      | telegram   |
+      | rcs        |
+      | vonage sms |
 
-  # A Telegram bot and an RCS agent have no number, so nothing says which of two
-  # hubs a message is for. It is refused recoverably rather than guessed.
-  Scenario Outline: A <channel> message is refused while two hubs take the channel, then accepted once one does
+  Scenario Outline: A hub admin's channel switches never stop another hub's <channel> messages
     Given inbound "<channel>" messaging is configured for the deployment
     And the hub has an admin who can read its messages
     And a second hub has its own admin
-    And the second hub takes the channel too
+    When the second hub's admin switches the channel on
+    And the provider delivers a signed message "Still with you"
+    Then the webhook accepts the message
+    When the second hub's admin switches the channel off
+    And the same sender delivers a signed message "And now"
+    Then the webhook accepts the message
+    And the conversation holds 2 inbound messages
+    And the second hub has no conversation and its admin cannot open the message
+
+    Examples:
+      | channel    |
+      | telegram   |
+      | rcs        |
+      | signal     |
+      | vonage sms |
+
+  # With several hubs and nothing assigned, nothing says whose a message is. It is
+  # refused recoverably rather than guessed, and only an instance admin settles it.
+  Scenario Outline: A <channel> message no hub has been given is refused until the instance admin gives it one
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    And a second hub has its own admin
+    And no hub has been given the channel
     When the provider delivers a signed message "Which of you is this"
     Then the webhook refuses it with status 503
     And the refusal tells the provider when to retry
     And the hub has no conversation
     And the second hub has no conversation
     And no table stores the text "Which of you is this"
-    When the second hub stops taking the channel
+    When the second hub's admin switches the channel on
+    And the second hub's admin claims the channel for their own hub
+    And the provider redelivers that exact message
+    Then the webhook refuses it with status 503
+    And the second hub has no conversation
+    When the instance administrator gives the channel to the hub
     And the provider redelivers that exact message
     Then the webhook accepts the message
     And the hub admin can decrypt the message "Which of you is this"
 
     Examples:
-      | channel  |
-      | telegram |
-      | rcs      |
+      | channel    |
+      | telegram   |
+      | rcs        |
+      | signal     |
+      | vonage sms |
 
   # With no admin device and no escrow key there is nobody to seal to, so the
   # message is refused recoverably: the provider is told to retry, and the retry

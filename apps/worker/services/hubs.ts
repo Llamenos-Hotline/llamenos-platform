@@ -48,7 +48,7 @@ import {
   events as hubCaseEvents,
   users,
 } from '../db/schema'
-import type { Hub } from '@shared/types'
+import type { Hub, MessagingChannelType } from '@shared/types'
 import { CATALOG_VERSION } from '@shared/permissions'
 import type { SealedRecordingEraser } from './call-recordings'
 import type { ProviderMediaEraser } from './provider-recordings'
@@ -64,6 +64,7 @@ import {
 import { HubNotFoundError, ServiceError } from './service-error'
 import { insertDefaultRetentionRows } from './retention-limits'
 import {
+  findAssignedHub,
   findRoutableNumber,
   loadHubNumbers,
   replaceDeclaredNumbers,
@@ -564,6 +565,24 @@ export class HubService {
     })
 
     return { ok: true }
+  }
+
+  /**
+   * What instance authority has said about whose an inbound message is, for
+   * `messaging/hub-binding.ts`: the hub it gave the receiving `number`, else the
+   * hub it assigned `channel` to, and the active hubs. Numbers only a hub's own
+   * administrator declared are not read.
+   */
+  async getMessagingAssignment(
+    channel: MessagingChannelType,
+    number?: string,
+  ): Promise<{ assignedHubId: string | null; activeHubIds: string[] }> {
+    const held = number ? await findRoutableNumber(this.db, number, undefined) : null
+    const active = await this.db.select({ id: hubsTable.id }).from(hubsTable).where(eq(hubsTable.status, 'active'))
+    return {
+      assignedHubId: held?.hubId ?? await findAssignedHub(this.db, channel),
+      activeHubIds: active.map((h) => h.id),
+    }
   }
 
   /**

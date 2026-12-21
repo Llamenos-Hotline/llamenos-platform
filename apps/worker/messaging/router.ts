@@ -169,7 +169,7 @@ messaging.post('/:channel/webhook',
     logger.error(`Messaging webhook for ${channel} was delivered to a hub it does not belong to — refused; check the webhook URL set at the provider`, { hubId })
     return c.json({ error: 'This delivery does not belong to the hub its URL names' }, 403)
   }
-  if (binding === 'ambiguous') return refuseAmbiguousHub(c, services, adapter, channel, hubId)
+  if (binding === 'unassigned') return refuseUnassigned(c, services, adapter, channel, hubId)
 
   // W05-H02: Replay protection — return idempotent 200 for duplicate deliveries.
   // Only read here. The slot is claimed when the delivery has been dealt with.
@@ -469,14 +469,14 @@ function refuseUnreadableInbound(c: Context<AppEnv>, channel: string, hubId: str
 }
 
 /**
- * Refuse a delivery that more than one hub could own (`hub-binding.ts`): stored
- * under the wrong hub, it would be read by people it was not sent to. 503, so the
- * provider retries while an operator settles which hub it is.
+ * Refuse a delivery no instance administrator has given a hub, on a deployment
+ * with several (`hub-binding.ts`): stored under the wrong hub, it would be read by
+ * people it was not sent to. 503, so the provider retries until it is assigned.
  *
  * A STOP is still recorded. It was sent to the deployment's one sender on this
  * channel, and the opt-out record is deployment-wide, so it needs no hub.
  */
-async function refuseAmbiguousHub(
+async function refuseUnassigned(
   c: Context<AppEnv>,
   services: Services,
   adapter: MessagingAdapter,
@@ -484,8 +484,9 @@ async function refuseAmbiguousHub(
   hubId: string,
 ): Promise<Response> {
   logger.error(
-    `Inbound ${channel} delivery REFUSED: more than one hub takes this channel and the delivery does not say which it is for. ` +
-    "Add the channel's receiving number to its hub's phone numbers, or leave the channel switched on in one hub only.",
+    `Inbound ${channel} delivery REFUSED: there are several hubs and nothing says which this channel's messages are for. ` +
+    "An instance administrator adds the channel's receiving number to its hub's phone numbers, " +
+    'or assigns the channel: PUT /api/provider-setup/numbers {"hubId": "...", "channels": ["..."]}.',
     { hubId, channel },
   )
   let refused: IncomingMessage | null = null
@@ -502,7 +503,7 @@ async function refuseAmbiguousHub(
     })
   }
   c.header('Retry-After', '300')
-  return c.json({ error: 'More than one hub takes this channel, and the delivery does not say which it is for' }, 503)
+  return c.json({ error: 'No hub has been assigned this channel, and the delivery does not say which it is for' }, 503)
 }
 
 /** The Signal envelope and what it carries besides a message, or null when the body is not one. */

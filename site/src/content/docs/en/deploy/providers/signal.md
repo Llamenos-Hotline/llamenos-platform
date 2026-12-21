@@ -65,7 +65,7 @@ curl -X PUT http://localhost:8080/v1/about \
   }'
 ```
 
-If you have more than one hub, also [give the Signal number to its hub](/docs/deploy/#which-hub-a-message-belongs-to).
+If you have more than one hub, also [give the Signal number to its hub](/docs/deploy/#which-hub-a-message-belongs-to). Until you do, messages are refused.
 
 ## 4. Enable Signal in admin settings
 

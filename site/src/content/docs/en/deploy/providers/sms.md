@@ -35,7 +35,7 @@ Point your telephony provider's SMS webhook to your server:
 POST https://your-domain.com/api/messaging/sms/webhook?hub=<hubId>
 ```
 
-With Vonage or Plivo and more than one hub, also [give the number to its hub](/docs/deploy/#which-hub-a-message-belongs-to).
+With Vonage or Plivo and more than one hub, also [give the number to its hub](/docs/deploy/#which-hub-a-message-belongs-to). Until you do, messages are refused.
 
 ### Twilio / SignalWire
 

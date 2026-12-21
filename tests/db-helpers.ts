@@ -507,6 +507,14 @@ export class TestDB {
   }
 
   /**
+   * Remove every channel-to-hub assignment. Assignments are deployment-wide, one
+   * per channel, so a @global-setting scenario clears what another left behind.
+   */
+  static async deleteChannelAssignments(): Promise<void> {
+    await (await sql())`DELETE FROM channel_assignments`
+  }
+
+  /**
    * Forget the webhook deliveries of one provider that were already seen, as the
    * server does itself once the replay window has passed.
    */

@@ -78,6 +78,8 @@ interface Actor {
 
 interface State {
   channel: MessagingChannelType
+  /** SMS is delivered by the deployment's telephony provider: Twilio signs the URL, Vonage only the body. */
+  smsProvider: 'twilio' | 'vonage'
   secrets: ChannelSecrets
   sender: Sender
   /** Appended to every message text, so a plaintext search cannot match another scenario's rows. */
@@ -113,6 +115,7 @@ After(async ({ request, world }) => {
   const cleanups = [
     ...(state.wroteGlobalProvider ? [() => TestDB.deleteGlobalProviderConfigs()] : []),
     ...(state.storeFails ? [() => TestDB.restoreMessageStore()] : []),
+    () => TestDB.deleteChannelAssignments(),
     ...state.createdHubs.map((hubId) => () => deleteHubViaApi(request, hubId)),
   ]
   const errors: unknown[] = []
@@ -121,6 +124,9 @@ After(async ({ request, world }) => {
 })
 
 // ── Provider request formats ────────────────────────────────────────
+
+/** The channel a scenario names: "vonage sms" is the SMS channel, delivered by Vonage. */
+const channelNamed = (name: string) => (name === 'vonage sms' ? 'sms' : name) as MessagingChannelType
 
 /** Twilio: base64(HMAC-SHA1(authToken, url + POST params sorted case-sensitively by name)). */
 function twilioSignature(authToken: string, url: string, body: string): string {
@@ -145,6 +151,10 @@ function messageBody(state: State, text: string): string {
   const now = Date.now()
   switch (channel) {
     case 'sms':
+      if (state.smsProvider === 'vonage') {
+        // Vonage writes numbers without a leading "+".
+        return JSON.stringify({ msisdn: sender.phone.slice(1), to: state.receivingNumber.slice(1), text, messageId: id, type: 'text' })
+      }
       return new URLSearchParams({
         MessageSid: `SM${id}`,
         SmsSid: `SM${id}`,
@@ -208,11 +218,15 @@ function messageBody(state: State, text: string): string {
 /** The headers the provider authenticates `body` with, keyed by `secret`; none when `secret` is null. */
 function providerHeaders(state: State, hubId: string, body: string, secret: string | null): Record<string, string> {
   const headers: Record<string, string> = {
-    'Content-Type': state.channel === 'sms' ? 'application/x-www-form-urlencoded' : 'application/json',
+    'Content-Type': state.channel === 'sms' && state.smsProvider === 'twilio' ? 'application/x-www-form-urlencoded' : 'application/json',
   }
   if (secret === null) return headers
   switch (state.channel) {
     case 'sms': {
+      if (state.smsProvider === 'vonage') {
+        headers['X-Vonage-Signature'] = createHmac('sha256', secret).update(body).digest('hex')
+        break
+      }
       // The server signs over WEBHOOK_BASE_URL when configured, else the request's own origin.
       const origin = process.env.WEBHOOK_BASE_URL ? new URL(process.env.WEBHOOK_BASE_URL).origin : BASE_URL
       headers['X-Twilio-Signature'] = twilioSignature(secret, origin + webhookPath('sms', hubId), body)
@@ -249,25 +263,40 @@ async function send(request: APIRequestContext, state: State, delivery: Delivery
 }
 
 /** Switch the scenario's channel on or off for a hub, as its admin does in the app. */
-async function switchChannel(request: APIRequestContext, state: State, hubId: string, enabled: boolean): Promise<void> {
-  const { status } = await apiPut(request, `/hubs/${hubId}/onboard/channels`, { channel: state.channel, enabled })
+async function switchChannel(
+  request: APIRequestContext, state: State, hubId: string, enabled: boolean, seedHex?: string,
+): Promise<void> {
+  const { status } = await apiPut(request, `/hubs/${hubId}/onboard/channels`, { channel: state.channel, enabled }, seedHex)
   expect(status).toBe(200)
 }
 
-/** Declare the numbers a hub answers on, as the operator does. */
+/** Declare the numbers a hub answers on, as the instance operator does. */
 async function declareNumbers(request: APIRequestContext, hubId: string, phoneNumbers: string[]): Promise<void> {
   const { status } = await apiPatch(request, `/hubs/${hubId}`, { phoneNumbers })
   expect(status).toBe(200)
 }
 
-/** Make `hubId` the hub this channel's messages are for: it holds the number and takes the channel. */
+/** A Telegram bot and an RCS agent have no number, so the channel itself is assigned to a hub. */
+const isNumberless = (channel: MessagingChannelType) => channel === 'telegram' || channel === 'rcs'
+
+/** As the instance administrator: give this channel's deliveries to `hubId`, or take them away again. */
+async function setInstanceAssignment(request: APIRequestContext, state: State, hubId: string, assigned: boolean): Promise<void> {
+  if (!isNumberless(state.channel)) {
+    await declareNumbers(request, hubId, assigned ? [state.receivingNumber] : [])
+    return
+  }
+  const { status } = await apiPut(request, '/provider-setup/numbers', { hubId, channels: assigned ? [state.channel] : [] })
+  expect(status).toBe(200)
+}
+
+/** Make `hubId` the hub this channel's messages are for, with the channel switched on there. */
 async function giveChannelTo(request: APIRequestContext, state: State, hubId: string): Promise<void> {
   if (hubId !== state.hubId) {
-    await declareNumbers(request, state.hubId, [])
+    await setInstanceAssignment(request, state, state.hubId, false)
     await switchChannel(request, state, state.hubId, false)
   }
   state.hubId = hubId
-  await declareNumbers(request, hubId, [state.receivingNumber])
+  await setInstanceAssignment(request, state, hubId, true)
   await switchChannel(request, state, hubId, true)
 }
 
@@ -335,7 +364,8 @@ function requireDelivery(state: State): Delivery {
 // ── Given ───────────────────────────────────────────────────────────
 
 Given('inbound {string} messaging is configured for the deployment', async ({ request, world, $tags }, channelName: string) => {
-  const channel = channelName as MessagingChannelType
+  const smsProvider = channelName === 'vonage sms' ? 'vonage' : 'twilio'
+  const channel = channelNamed(channelName)
   const secrets: ChannelSecrets = {
     signing: randomBytes(24).toString('hex'),
     whatsappVerifyToken: randomBytes(16).toString('hex'),
@@ -343,6 +373,7 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
   }
   const state: State = {
     channel,
+    smsProvider,
     secrets,
     sender: {
       phone: uniqueCallerNumber(),
@@ -357,6 +388,7 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
     storeFails: false,
   }
   setState(world, STATE_KEY, state)
+  await TestDB.deleteChannelAssignments()
 
   const channelConfig: Record<MessagingChannelType, MessagingConfig> = {
     sms: { sms: { enabled: true } },
@@ -389,8 +421,10 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
   if (channel === 'sms') {
     state.wroteGlobalProvider = true
     const { status } = await apiPost(request, '/provider-setup/configure', {
-      provider: 'twilio',
-      credentials: { accountSid: secrets.twilioAccountSid, authToken: secrets.signing },
+      provider: smsProvider,
+      credentials: smsProvider === 'vonage'
+        ? { apiKey: 'bdd-api-key', apiSecret: secrets.signing }
+        : { accountSid: secrets.twilioAccountSid, authToken: secrets.signing },
       phoneNumber: state.receivingNumber,
     })
     expect(status).toBe(200)
@@ -432,9 +466,9 @@ Given('the message is for a hub whose admin has not registered a device', async 
   expect(readers.data.recipients).toEqual([])
 })
 
-Given('the second hub takes the channel too', async ({ request, world }) => {
+Given('no hub has been given the channel', async ({ request, world }) => {
   const state = getWebhooks(world)
-  await switchChannel(request, state, state.second!.hubId, true)
+  await setInstanceAssignment(request, state, state.hubId, false)
 })
 
 // ── When ────────────────────────────────────────────────────────────
@@ -512,9 +546,27 @@ When("the hub's messages can be stored again", async () => {
   await TestDB.restoreMessageStore()
 })
 
-When('the second hub stops taking the channel', async ({ request, world }) => {
+When("the second hub's admin switches the channel {word}", async ({ request, world }, position: string) => {
   const state = getWebhooks(world)
-  await switchChannel(request, state, state.second!.hubId, false)
+  const { hubId, admin } = state.second!
+  await switchChannel(request, state, hubId, position === 'on', admin.seedHex)
+})
+
+// A hub's administrator may declare a number for their own provider account, which
+// claims nothing on the deployment's. Assigning a channel is not theirs at all.
+When("the second hub's admin claims the channel for their own hub", async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const { hubId, admin } = state.second!
+  const [claim, expected] = isNumberless(state.channel)
+    ? [{ channels: [state.channel] }, 403]
+    : [{ numbers: [state.receivingNumber] }, 200]
+  const { status } = await apiPut(request, `/hubs/${hubId}/provider-setup/numbers`, claim, admin.seedHex)
+  expect(status).toBe(expected)
+})
+
+When('the instance administrator gives the channel to the hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await setInstanceAssignment(request, state, state.hubId, true)
 })
 
 When('the server no longer remembers that delivery', async ({ world }) => {
@@ -608,7 +660,7 @@ Then('the hub has {int} conversations with one message each', async ({ request, 
 Then('the hub has one {string} conversation', async ({ request, world }, channel: string) => {
   const state = getWebhooks(world)
   const conversations = await listConversations(request, state.hubId, requireAdmin(state))
-  expect(conversations.map((c) => c.channelType)).toEqual([channel])
+  expect(conversations.map((c) => c.channelType)).toEqual([channelNamed(channel)])
 })
 
 Then('the hub admin can decrypt the message {string}', async ({ request, world }, text: string) => {

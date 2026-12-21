@@ -56,11 +56,12 @@ function baseConfig(overrides: Partial<MessagingConfig>): MessagingConfig {
 function makeServices(config: MessagingConfig) {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
-    hubs: { getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }) }, messagingConfig: {
-      getMessagingConfig: vi.fn().mockResolvedValue(config),
-      // One hub, so the channel's one sender can only be its own.
-      listHubChannelSwitches: vi.fn().mockResolvedValue(new Map([['hub-test', 'unset']])),
+    hubs: {
+      getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }),
+      // One hub and nothing assigned: the channel's one sender can only be its own.
+      getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: null, activeHubIds: ['hub-test'] }),
     },
+    messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(config) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),

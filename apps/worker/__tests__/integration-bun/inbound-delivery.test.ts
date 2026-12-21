@@ -9,7 +9,7 @@
  * services, and PostgreSQL. A store that fails is made to fail by the database
  * itself (a trigger), so the test holds whichever statement the code runs last.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
 import { createHmac, randomBytes } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
@@ -19,10 +19,10 @@ import type { MessagingChannelType, MessagingConfig, TelephonyProviderConfig } f
 import { bytesToHex } from '@shared/encoding'
 import type { AppEnv } from '../../types'
 import { createDatabase } from '../../db'
-import { conversations, devices, hubs, messages, messagingSuppressions, users, webhookNonces } from '../../db/schema'
+import { channelAssignments, conversations, devices, hubs, messages, messagingSuppressions, users, webhookNonces } from '../../db/schema'
 import messaging from '../../messaging/router'
 import { createServices } from '../../services'
-import { replaceDeclaredNumbers } from '../../services/hub-numbers'
+import { replaceAssignedChannels, replaceDeclaredNumbers } from '../../services/hub-numbers'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
@@ -201,18 +201,21 @@ async function failStore(hubId: string | null): Promise<void> {
 const TRANSPORTS = Object.keys(CHANNEL) as Transport[]
 const uniqueNumber = () => `+1555${randomDigits(7)}`
 
-/** A hub that every channel can be bound to: it holds the receiving number and is the one hub taking each channel. */
+/** A Telegram bot and an RCS agent have no number, so the channel itself is assigned to a hub. */
+const numberless = (channel: MessagingChannelType) => channel === 'telegram' || channel === 'rcs'
+
+/** A hub an instance administrator gave everything: the receiving number, and the channels that have none. */
 async function owningHub(): Promise<{ hubId: string; number: string }> {
   const number = uniqueNumber()
-  return { hubId: await makeHub({ numbers: [number], channels: { sms: true, whatsapp: true, signal: true, telegram: true, rcs: true } }), number }
+  const hubId = await makeHub({ numbers: [number], channels: { sms: true, whatsapp: true, signal: true, telegram: true, rcs: true } })
+  await replaceAssignedChannels(db, hubId, ['telegram', 'rcs'])
+  return { hubId, number }
 }
 
-beforeAll(async () => {
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(hubs).where(eq(hubs.status, 'active'))
-  // The hubs already here have recorded no channel switches; they stand for "the deployment's other hubs".
-  if (n === 0) await makeHub()
+beforeEach(async () => {
+  await failStore(null)
+  await db.delete(channelAssignments)
 })
-beforeEach(() => failStore(null))
 afterAll(async () => {
   await failStore(null)
   await removeHubs()
@@ -359,8 +362,9 @@ describe('a delivery made for one hub', () => {
 
   it("a number only the other hub's own administrator declared does not claim the delivery", async () => {
     const number = uniqueNumber()
-    const hubId = await makeHub({ channels: { whatsapp: true } })
+    const hubId = await makeHub()
     const otherHub = await makeHub()
+    await replaceAssignedChannels(db, hubId, ['whatsapp'])
     await replaceDeclaredNumbers(db, otherHub, [number], 'hub')
     expect((await send(delivery('whatsapp', { hubId, to: number }), otherHub)).status).toBe(403)
     expect((await send(delivery('whatsapp', { hubId, to: number }), hubId)).status).toBe(200)
@@ -368,11 +372,54 @@ describe('a delivery made for one hub', () => {
   })
 })
 
-describe('a delivery whose hub cannot be established', () => {
-  it.each(TRANSPORTS.filter((t) => t !== 'twilio'))('%s: is refused while two hubs take the channel, and accepted once one does', async (transport) => {
+describe("what a hub's own administrator switches", () => {
+  // The four ways a hub is established without a signature over the URL.
+  const transports: Transport[] = ['telegram', 'rcs', 'signal', 'vonage']
+
+  /** Every change `hubs:configure` can make to one hub's switches. */
+  async function throughEverySwitch(hubId: string, channel: MessagingChannelType, check: () => Promise<void>): Promise<void> {
+    await check()
+    await services.hubOnboard.enableChannel(hubId, channel)
+    await check()
+    await services.hubOnboard.disableChannel(hubId, channel)
+    await check()
+  }
+
+  it.each(transports)("%s: another hub's switches never stop a hub's deliveries, or take them", async (transport) => {
+    const channel = CHANNEL[transport]
+    const number = uniqueNumber()
+    // The assigned hub has recorded no switches at all.
+    const hubId = await makeHub({ numbers: numberless(channel) ? [] : [number] })
+    const otherHub = await makeHub()
+    if (numberless(channel)) await replaceAssignedChannels(db, hubId, [channel])
+
+    await throughEverySwitch(otherHub, channel, async () => {
+      expect((await send(delivery(transport, { hubId, to: number }), hubId)).status).toBe(200)
+      expect((await send(delivery(transport, { hubId, to: number }), otherHub)).status).toBe(403)
+    })
+    expect(await messagesOf(hubId)).toHaveLength(3)
+    expect(await conversationsOf(otherHub)).toEqual([])
+    await removeHubs()
+  })
+
+  it.each(transports)('%s: nor do they decide anything while nothing is assigned', async (transport) => {
     const channel = CHANNEL[transport]
     const hubId = await makeHub({ channels: { [channel]: true } })
-    const otherHub = await makeHub({ channels: { [channel]: true } })
+    const otherHub = await makeHub()
+    const message = delivery(transport, { hubId, to: uniqueNumber() })
+
+    await throughEverySwitch(otherHub, channel, async () => {
+      expect((await send(message, hubId)).status).toBe(503)
+    })
+    await removeHubs()
+  })
+})
+
+describe('a channel no instance administrator has assigned, with several hubs', () => {
+  it.each(TRANSPORTS.filter((t) => t !== 'twilio'))('%s: is refused until it is, and then stored once', async (transport) => {
+    const channel = CHANNEL[transport]
+    const hubId = await makeHub()
+    const otherHub = await makeHub()
     const message = delivery(transport, { hubId, to: uniqueNumber() })
 
     const refused = await send(message, hubId)
@@ -381,7 +428,7 @@ describe('a delivery whose hub cannot be established', () => {
     expect(await conversationsOf(hubId)).toEqual([])
     expect(await conversationsOf(otherHub)).toEqual([])
 
-    await services.hubSettings.updateHubSettings(otherHub, { channels: { [channel]: false } })
+    await replaceAssignedChannels(db, hubId, [channel])
     expect((await send(message, hubId)).status).toBe(200)
     expect(await messagesOf(hubId)).toHaveLength(1)
     await removeHubs()
@@ -389,7 +436,7 @@ describe('a delivery whose hub cannot be established', () => {
 
   it('still records a STOP, for the deployment-wide sender it was sent to', async () => {
     const hubId = await makeHub({ channels: { telegram: true } })
-    await makeHub({ channels: { telegram: true } })
+    await makeHub()
     const from = randomDigits(9).replace(/^0/, '1')
     expect((await send(delivery('telegram', { hubId, to: '', from, text: 'STOP' }), hubId)).status).toBe(503)
     expect(await services.messagingSuppression.isSuppressed('telegram', [from])).toBe(true)
@@ -398,10 +445,32 @@ describe('a delivery whose hub cannot be established', () => {
     await removeHubs()
   })
 
-  it('twilio: its signature covers the URL, so two hubs can both take SMS', async () => {
-    const hubId = await makeHub({ channels: { sms: true } })
-    await makeHub({ channels: { sms: true } })
+  it('twilio: its signature covers the URL, so nothing has to be assigned', async () => {
+    const hubId = await makeHub()
+    await makeHub()
     expect((await send(delivery('twilio', { hubId, to: uniqueNumber() }), hubId)).status).toBe(200)
+    await removeHubs()
+  })
+})
+
+describe('assigning a channel', () => {
+  it('to a second hub is refused, and changes nothing', async () => {
+    const hubId = await makeHub()
+    const otherHub = await makeHub()
+    await services.providerSetup.assignChannels(hubId, ['telegram'])
+
+    await expect(services.providerSetup.assignChannels(otherHub, ['rcs', 'telegram'])).rejects.toMatchObject({ status: 409 })
+
+    expect(await services.providerSetup.hubChannels(otherHub)).toEqual([])
+    expect(await services.providerSetup.hubChannels(hubId)).toEqual(['telegram'])
+    await removeHubs()
+  })
+
+  it('replaces the set the hub had', async () => {
+    const hubId = await makeHub()
+    expect(await services.providerSetup.assignChannels(hubId, ['telegram', 'rcs'])).toEqual(['rcs', 'telegram'])
+    expect(await services.providerSetup.assignChannels(hubId, ['signal', 'rcs'])).toEqual(['rcs', 'signal'])
+    expect(await services.providerSetup.assignChannels(hubId, [])).toEqual([])
     await removeHubs()
   })
 })

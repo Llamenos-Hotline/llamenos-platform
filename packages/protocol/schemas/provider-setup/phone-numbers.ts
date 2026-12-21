@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { telephonyProviderTypeSchema } from '@protocol/schemas/settings'
+import { messagingChannelTypeSchema, telephonyProviderTypeSchema } from '@protocol/schemas/settings'
 
 export const ownedNumberSchema = z.object({
   id: z.string(),
@@ -66,15 +66,23 @@ export const hubNumberSchema = z.object({
 })
 export type HubNumberResponse = z.infer<typeof hubNumberSchema>
 
-export const hubNumberListSchema = z.object({ numbers: z.array(hubNumberSchema) })
+export const hubNumberListSchema = z.object({
+  numbers: z.array(hubNumberSchema),
+  /** The messaging channels whose inbound messages an instance administrator assigned to the hub. */
+  channels: z.array(messagingChannelTypeSchema),
+})
 
 /**
- * Replace the numbers an operator declares for a hub. Each is E.164, or a
- * national-format number when the server has a default country
- * (`DEFAULT_PHONE_COUNTRY`). Numbers bought through a provider are not affected.
+ * Replace either the numbers an operator declares for a hub or the messaging
+ * channels assigned to it. Each number is E.164, or a national-format number when
+ * the server has a default country (`DEFAULT_PHONE_COUNTRY`). Numbers bought
+ * through a provider are not affected. `channels` needs instance authority.
  */
 export const declareHubNumbersRequestSchema = z.object({
   hubId: z.string().optional(),
-  numbers: z.array(z.string().min(1).max(32)).max(50),
+  numbers: z.array(z.string().min(1).max(32)).max(50).optional(),
+  channels: z.array(messagingChannelTypeSchema).optional(),
+}).refine((body) => (body.numbers === undefined) !== (body.channels === undefined), {
+  error: 'Give either numbers or channels',
 })
 export type DeclareHubNumbersRequest = z.infer<typeof declareHubNumbersRequestSchema>
