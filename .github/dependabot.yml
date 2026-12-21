@@ -53,6 +53,9 @@ updates:
       # against .mise.toml and the workflow pins. Bumping Bun is ONE manual PR
       # moving every pin together; refresh the image digests with
       # `scripts/update-image-digests.sh` and paste them into every site it names.
+      # This ignore also drops same-tag digest refreshes, so a scheduled check
+      # (bun-image-digest-check.yml, #3885) reports when the registry rebuilds
+      # the pinned tag.
       - dependency-name: "oven/bun"
     groups:
       docker-base-images:

@@ -1,0 +1,167 @@
+// @suite: repo
+// scripts/ci/check-bun-image-digests.sh (#3885) against a stub docker.
+//
+// The real script is copied into a throwaway git repo so its computed ROOT is
+// that repo, and run with a stub `docker` on PATH that answers `pull` and
+// `inspect` from a fixture tag→digest table. This tests the literal bytes the
+// scheduled workflow runs — pin collection, the exact-version gate, the
+// comment/docs exclusions and the stale comparison — with no network.
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { chmodSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
+
+const SCRIPT = join(import.meta.dir, 'check-bun-image-digests.sh')
+const REPO = 'oven/bun'
+const VERSION = '1.5.0'
+const CURRENT = '1'.repeat(64)
+const SLIM_CURRENT = '2'.repeat(64)
+const STALE = '3'.repeat(64)
+
+// The stub docker: `pull` succeeds; `inspect --format=… <image>` answers the
+// registry digest recorded for that tag in $STUB_DIGESTS ("tag digest" lines).
+const STUB_DOCKER = `#!/usr/bin/env bash
+cmd="$1"; shift
+case "$cmd" in
+  pull) exit 0 ;;
+  inspect)
+    img="\${@: -1}"
+    tag="\${img#*:}"
+    while read -r t d; do
+      if [ "$t" = "$tag" ]; then echo "oven/bun@sha256:$d"; exit 0; fi
+    done < "$STUB_DIGESTS"
+    echo "no digest for $tag" >&2; exit 1 ;;
+  *) exit 1 ;;
+esac
+`
+
+let dir: string
+let repo: string
+let stubBin: string
+let digestsFile: string
+
+beforeEach(() => {
+  dir = tmpDir('bun-digest-check-test-')
+  repo = join(dir, 'repo')
+  stubBin = join(dir, 'bin')
+  digestsFile = join(dir, 'digests')
+  mkdirSync(join(repo, 'scripts', 'ci'), { recursive: true })
+  mkdirSync(stubBin, { recursive: true })
+  copyFileSync(SCRIPT, join(repo, 'scripts', 'ci', 'check-bun-image-digests.sh'))
+  writeFileSync(join(stubBin, 'docker'), STUB_DOCKER)
+  chmodSync(join(stubBin, 'docker'), 0o755)
+  writeFileSync(digestsFile, `${VERSION} ${CURRENT}\n${VERSION}-slim ${SLIM_CURRENT}\n`)
+})
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+function git(...args: string[]): void {
+  const r = spawnSync('git', ['-c', 'user.email=test@example.com', '-c', 'user.name=test', ...args], { cwd: repo, encoding: 'utf8' })
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr}`)
+}
+
+/** Track the fixture files so `git grep` sees them. */
+function commit(): void {
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-qm', 'fixture')
+}
+
+function mise(version: string): void {
+  writeFileSync(join(repo, '.mise.toml'), `[tools]\nbun = "${version}"\n`)
+}
+
+/** A digest-pinned FROM line, assembled so this file carries no literal pin shape. */
+function from(tag: string, digest: string, file = 'Dockerfile'): void {
+  writeFileSync(join(repo, file), `FROM ${REPO}:${tag}@sha256:${digest} AS base\n`)
+}
+
+function run(): { status: number | null; output: string } {
+  const r = spawnSync('bash', [join(repo, 'scripts', 'ci', 'check-bun-image-digests.sh')], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: { PATH: `${stubBin}:/usr/bin:/bin`, STUB_DIGESTS: digestsFile, HOME: dir },
+  })
+  return { status: r.status, output: `${r.stdout}\n${r.stderr}` }
+}
+
+describe('check-bun-image-digests.sh (#3885)', () => {
+  test('current pins for both tags pass', () => {
+    mise(VERSION)
+    from(VERSION, CURRENT)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(0)
+    expect(output).toContain('digests current')
+  })
+
+  test('a stale digest fails, naming the site and both digests', () => {
+    mise(VERSION)
+    from(VERSION, STALE)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(1)
+    expect(output).toContain('Dockerfile:1')
+    expect(output).toContain(`sha256:${STALE}`)
+    expect(output).toContain(`sha256:${CURRENT}`)
+    expect(output).toContain('update-image-digests.sh')
+  })
+
+  test('only the stale site is reported when one tag is pinned to two digests', () => {
+    mise(VERSION)
+    from(VERSION, CURRENT, 'Dockerfile.good')
+    from(VERSION, STALE, 'Dockerfile.bad')
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(1)
+    expect(output).toContain('Dockerfile.bad:1')
+    expect(output).not.toContain('Dockerfile.good')
+  })
+
+  test('a floating .mise.toml version fails the exactness gate', () => {
+    mise('1.5')
+    from(VERSION, CURRENT)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(1)
+    expect(output).toContain('exact Bun version')
+  })
+
+  test('no digest-pinned reference fails rather than passing vacuously', () => {
+    mise(VERSION)
+    writeFileSync(join(repo, 'Dockerfile'), `FROM ${REPO}:${VERSION} AS base\n`)
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(1)
+    expect(output).toContain('vacuously')
+  })
+
+  test('a stale digest in a comment is prose, not a pin', () => {
+    mise(VERSION)
+    writeFileSync(join(repo, 'Dockerfile'), `# FROM ${REPO}:${VERSION}@sha256:${STALE} AS base\nFROM ${REPO}:${VERSION}@sha256:${CURRENT} AS base\n`)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(0)
+    expect(output).toContain('digests current')
+  })
+
+  test('a stale digest under docs/ is historical prose, exempt', () => {
+    mise(VERSION)
+    from(VERSION, CURRENT)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    mkdirSync(join(repo, 'docs'), { recursive: true })
+    writeFileSync(join(repo, 'docs', 'old.md'), `FROM ${REPO}:${VERSION}@sha256:${STALE} AS base\n`)
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(0)
+    expect(output).toContain('digests current')
+  })
+})

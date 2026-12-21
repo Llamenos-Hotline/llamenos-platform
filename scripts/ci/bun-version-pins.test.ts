@@ -8,7 +8,8 @@
  * the lockfile away from CI's. This rail makes the single version a checked
  * invariant instead of a convention:
  *
- *   * .mise.toml is the source of truth for the version;
+ *   * .mise.toml is the source of truth for the version — an exact x.y.z,
+ *     never a range or alias (#3885);
  *   * every `BUN_VERSION:` env and every literal `bun-version:` input in
  *     .github/workflows/ and .github/actions/ must equal it (an
  *     `${{ env.BUN_VERSION }}` reference is fine — the env it names is checked);
@@ -35,6 +36,9 @@
  * because a docker bump only touches Dockerfiles and would fail this guard:
  * bump .mise.toml and every pin in one PR, then refresh the image digests with
  * `scripts/update-image-digests.sh` and paste them into every site it names.
+ * That ignore also drops same-tag digest refreshes, so a scheduled check
+ * (scripts/ci/check-bun-image-digests.sh, run by bun-image-digest-check.yml)
+ * reports when the registry rebuilds a pinned tag (#3885).
  * It reads only the repo — no network, no registry lookups.
  */
 import { spawnSync } from 'node:child_process'
@@ -49,7 +53,12 @@ const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
 function miseBunVersion(): string {
   const m = /^bun\s*=\s*"([^"]+)"/m.exec(read('.mise.toml'))
   expect(m, '.mise.toml must pin bun = "<version>"').not.toBeNull()
-  return (m as RegExpExecArray)[1]
+  const version = (m as RegExpExecArray)[1]
+  // #3885: a floating pin ("1.5", "latest", a range) moved through every site
+  // together satisfies every equality below while CI and the shipped images
+  // drift apart. The source of truth must be an exact x.y.z.
+  expect(version, '.mise.toml must pin an EXACT Bun version (x.y.z) — no ranges or aliases (#3885)').toMatch(/^\d+\.\d+\.\d+$/)
+  return version
 }
 
 function yamlFiles(dir: string): string[] {
