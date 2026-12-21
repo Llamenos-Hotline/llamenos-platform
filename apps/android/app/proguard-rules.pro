@@ -52,6 +52,22 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# Release logcat (#3916): OkHttp can reach logcat in two ways, and each needs a rule here.
+# The `checkReleaseOkHttpLogcat` Gradle task runs R8 with this file and fails if either stops
+# working.
+#
+# 1. java.util.logging. OkHttp names its loggers after these three classes (and names a fourth
+#    after OkHttpClient's package), and AppLog switches them off by name. Renaming a class
+#    renames its logger, so the names must survive obfuscation.
+-keepnames class okhttp3.OkHttpClient
+-keepnames class okhttp3.internal.http2.Http2
+-keepnames class okhttp3.internal.concurrent.TaskRunner
+# 2. Platform.log(). Its Android implementations call android.util.Log directly, past the
+#    loggers and their levels, so remove the calls.
+-assumenosideeffects class okhttp3.internal.platform.Platform {
+    public void log(...);
+}
+
 # Hilt
 -dontwarn dagger.hilt.**
 
@@ -105,7 +121,16 @@
 
 # Strip debug and verbose log calls from release builds (L05/L06).
 # R8 treats these as side-effect-free and removes them entirely.
+# This is a second layer only: the release logcat decision (#3916) is enforced by
+# org.llamenos.hotline.logging.AppLog, the one place app log calls go through —
+# never rely on this stripping alone.
 -assumenosideeffects class android.util.Log {
     public static int d(...);
     public static int v(...);
 }
+
+# Keep exception class NAMES (#3916, F5). AppLog renders a release log's cause as its
+# class name (e.g. "[ApiException HTTP 503]"); without this, R8 renames exceptions and a
+# release log shows "[b]" — useless for diagnosis. Names only: members are still shrunk
+# and obfuscated, and a class name carries no PII. allowshrinking lets unused ones go.
+-keepnames class * extends java.lang.Throwable
