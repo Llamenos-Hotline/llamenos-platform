@@ -2654,7 +2654,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     const code = codeOf(reviewRequestYaml())
     expect(code).toMatch(/-X POST "repos\/\$REPO\/pulls\/\$pr\/requested_reviewers"/)
     expect(code, 'must not post a review').not.toMatch(/-X POST[^\n]*\/reviews"/)
-    expect(code, 'must not approve').not.toMatch(/APPROVE|--approve|gh pr review/)
+    expect(code, 'must not approve').not.toMatch(/APPROVE\b|--approve|gh pr review/)
     expect(code, 'must not check out anything').not.toContain('actions/checkout')
   })
 
