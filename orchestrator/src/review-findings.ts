@@ -90,7 +90,7 @@ const FINDING_LINE_RE = /^F(\d+)\s+([a-z]+)\s*\(([^)]*)\):\s*(\S.*)$/
  *  bullet or list number, bold text, a heading, a missing colon. A line that
  *  matches this but not `FINDING_LINE_RE` is a finding the parser would
  *  otherwise lose. */
-const FINDING_LIKE_RE = /^(?:[\W_]|\d+[.)])*F\d+(?:[\W_]+(?:issue|todo|suggestion|nitpick|question|thought|note|praise)\b|(?![a-z0-9]).*\bblocking\b)/i
+const FINDING_LIKE_RE = /^[\W\d_]*(?<!\d)F\d+(?:[\W_]+(?:issue|todo|suggestion|nitpick|question|thought|note|praise)\b|(?![a-z0-9]).*\bblocking\b)/i
 
 /** A `- path: …` / `- problem: …` / `- fix: …` detail line (dash optional,
  *  bold markdown tolerated). */

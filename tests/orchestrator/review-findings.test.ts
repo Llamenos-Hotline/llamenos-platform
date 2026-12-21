@@ -458,6 +458,7 @@ describe('#3896 F1 — a closing "## Findings / None." cannot hide what is above
     ['a bulleted finding', '- F1 issue (blocking): the key is logged'],
     ['a finding under the out-of-scope heading', `## Out-of-scope findings\n\n${blocking}`],
     ['a numbered-list finding', '1. F1 issue (blocking): the key is logged'],
+    ['a nested list-number finding', '> 1.2) F1 issue (blocking): the key is logged'],
     ['an underscore-bold finding', '__F1 issue (blocking)__: the key is logged'],
     ['a bold ID', '__F1__ (blocking): the key is logged'],
     ['a non-blocking finding, which the list would drop', finding(1, 'non-blocking')],
