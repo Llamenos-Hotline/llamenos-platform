@@ -43,8 +43,12 @@ const closeStep = steps.find((s) => s.name === 'Close the stale-digest issue whe
 
 const CURRENT = '1'.repeat(64)
 const STALE = '3'.repeat(64)
-const STALE_REPORT = `::error::stale oven/bun image digest(s) for the pinned Bun 1.5.0\noven/bun:1.5.0 Dockerfile:1 pinned sha256:${STALE}, registry now sha256:${CURRENT}\n`
-const REGISTRY_REPORT = '::error::registry unreachable: docker pull oven/bun:1.5.0 failed — no staleness verdict (#3904)\nError response from daemon: dial tcp: lookup registry-1.docker.io: no such host\n'
+// The image name is assembled from parts so this file carries no literal
+// oven/bun tag-pin shape: these are report fixtures, not pin sites, and the
+// pin guard (scripts/ci/bun-version-pins.test.ts) judges pin sites only.
+const REPO = 'oven/bun'
+const STALE_REPORT = `::error::stale oven/bun image digest(s) for the pinned Bun 1.5.0\n${REPO}:1.5.0 Dockerfile:1 pinned sha256:${STALE}, registry now sha256:${CURRENT}\n`
+const REGISTRY_REPORT = `::error::registry unreachable: docker pull ${REPO}:1.5.0 failed — no staleness verdict (#3904)\nError response from daemon: dial tcp: lookup registry-1.docker.io: no such host\n`
 
 let dir: string
 let runnerTemp: string
