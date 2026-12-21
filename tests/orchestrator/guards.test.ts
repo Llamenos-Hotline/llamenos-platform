@@ -2890,48 +2890,52 @@ export function tmpUsers(root: string, files: readonly string[]): Set<string> {
  * helper's `mkdtemp`. Maps each reached helper to one scanned file that reaches
  * it, for the offender message. Imports are read off the syntax tree, so probe
  * sources written inside string literals are not followed.
+ *
+ * Each file is parsed and its imports resolved once, and one visited set is
+ * shared across origins: the closure is the same whichever origin reaches a
+ * file first, so re-walking it per origin only re-parses the tree (#3894 N1 —
+ * the per-origin walk took ~6.5s per call and blew the 30s timeout under load).
  */
 export function reachedHelpers(root: string, files: readonly string[]): Map<string, string> {
   const scanned = new Set(files)
-  const cache = new Map<string, string>()
-  const sourceOf = (f: string): string => {
-    let s = cache.get(f)
-    if (s === undefined) { s = readFileSync(join(root, f), 'utf8'); cache.set(f, s) }
-    return s
-  }
-  const importsOf = (f: string): string[] => {
-    const tree = ts.createSourceFile(f, sourceOf(f), ts.ScriptTarget.Latest, true)
-    const out: string[] = []
+  const inToolingTree = (f: string): boolean => SUITE_TREES.some((t) => f.startsWith(`${t}/`))
+  const edgesCache = new Map<string, string[]>()
+  const edgesOf = (f: string): string[] => {
+    let edges = edgesCache.get(f)
+    if (edges !== undefined) return edges
+    const tree = ts.createSourceFile(f, readFileSync(join(root, f), 'utf8'), ts.ScriptTarget.Latest, true)
+    edges = []
     for (const st of tree.statements) {
       const spec = ts.isImportDeclaration(st) ? st.moduleSpecifier
         : ts.isExportDeclaration(st) ? st.moduleSpecifier : undefined
-      if (spec && ts.isStringLiteral(spec) && spec.text.startsWith('.')) out.push(spec.text)
+      if (!spec || !ts.isStringLiteral(spec) || !spec.text.startsWith('.')) continue
+      const stem = join(root, f, '..', spec.text).replace(/\.(js|ts)$/, '')
+      for (const cand of [`${stem}.ts`, `${stem}/index.ts`]) {
+        const rel = relative(root, cand).split(sep).join('/')
+        if (!rel.startsWith('..') && existsSync(join(root, rel))) { edges.push(rel); break }
+      }
     }
-    return out
+    edgesCache.set(f, edges)
+    return edges
   }
-  const resolve = (from: string, spec: string): string | undefined => {
-    const stem = join(root, from, '..', spec).replace(/\.(js|ts)$/, '')
-    for (const cand of [`${stem}.ts`, `${stem}/index.ts`]) {
-      const rel = relative(root, cand).split(sep).join('/')
-      if (!rel.startsWith('..') && existsSync(join(root, rel))) return rel
-    }
-    return undefined
-  }
-  const inToolingTree = (f: string): boolean => SUITE_TREES.some((t) => f.startsWith(`${t}/`))
   const out = new Map<string, string>()
-  const walk = (f: string, origin: string, seen: Set<string>): void => {
-    for (const spec of importsOf(f)) {
-      const rel = resolve(f, spec)
-      if (rel === undefined || seen.has(rel)) continue
+  const seen = new Set<string>()
+  const walk = (f: string, origin: string): void => {
+    for (const rel of edgesOf(f)) {
+      if (seen.has(rel)) continue
       seen.add(rel)
-      if (scanned.has(rel)) { walk(rel, origin, seen); continue }
+      if (scanned.has(rel)) { walk(rel, origin); continue }
       if (rel.endsWith('.ts') && inToolingTree(rel)) {
         if (!out.has(rel)) out.set(rel, origin)
-        walk(rel, origin, seen)
+        walk(rel, origin)
       }
     }
   }
-  for (const f of files) walk(f, f, new Set([f]))
+  for (const f of files) {
+    if (seen.has(f)) continue
+    seen.add(f)
+    walk(f, f)
+  }
   return out
 }
 
@@ -2986,6 +2990,9 @@ export function directCalls(file: string, source: string): DirectCall[] {
 
 describe('no test creates a temp directory it does not remove (#3893)', () => {
   const files = scannedFiles(ROOT)
+  // One closure for both closure tests (#3894 N1): it is a pure function of the
+  // tree, and computing it per test doubled the parse cost for no new evidence.
+  const helpers = reachedHelpers(ROOT, files)
 
   it('the scan reaches the suites that leaked — a vacuous rail proves nothing', () => {
     expect(files.length).toBeGreaterThan(100)
@@ -3052,7 +3059,6 @@ describe('no test creates a temp directory it does not remove (#3893)', () => {
   })
 
   it('the helper closure reaches the tooling scripts the suites import — a vacuous closure proves nothing', () => {
-    const helpers = reachedHelpers(ROOT, files)
     expect(helpers.has('scripts/check-migration-order.ts')).toBe(true)
     expect(helpers.has('scripts/inject-cert-pins.ts')).toBe(true)
     expect(helpers.has('scripts/release/check-desktop-voice-artifact.ts')).toBe(true)
@@ -3060,7 +3066,7 @@ describe('no test creates a temp directory it does not remove (#3893)', () => {
 
   it('no non-test helper a suite reaches calls mkdtemp directly outside the allowlist', () => {
     const offenders: string[] = []
-    for (const [helper, origin] of [...reachedHelpers(ROOT, files)].sort()) {
+    for (const [helper, origin] of [...helpers].sort()) {
       if (helper in ALLOWED) continue
       for (const hit of directCalls(helper, readFileSync(join(ROOT, helper), 'utf8'))) {
         offenders.push(`${hit.file}:${hit.line} calls ${hit.callee} (reached from ${origin}) — use tmpDir() from tests/helpers/tmp.ts, which registers the removal`)
