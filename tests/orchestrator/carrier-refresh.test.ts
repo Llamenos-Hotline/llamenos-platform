@@ -14,7 +14,7 @@ import { getJob, getStep, loadWorkflow, runShellStep, type RunResult } from './h
  * so `GET …/check-runs?filter=latest` still returns one run per name — from a
  * `refresh-carrier` job.
  *
- * This drives the SHIPPED `run:` block of both workflows' refresh step under
+ * This drives the SHIPPED `run:` block of each workflow's refresh step under
  * bash, against a fake `gh` that answers from fixture files and logs every
  * call, so the assertions are about what the script DOES to GitHub: which run
  * it re-runs, when it waits, what it ignores, and that it fails loudly rather
@@ -22,14 +22,10 @@ import { getJob, getStep, loadWorkflow, runShellStep, type RunResult } from './h
  */
 
 const GATES = [
-  { file: 'fleet-review.yml', job: 'refresh-carrier', step: "Re-run the head's fleet/review carrier in place", context: 'fleet/review', carrier: 'fleet-review.yml' },
   { file: 'fleet-verify.yml', job: 'refresh-carrier', step: "Re-run the head's fleet/verify carrier in place", context: 'fleet/verify', carrier: 'fleet-verify.yml' },
   // #3127: a description edit re-runs the `gitleaks` carrier (which reads the live body) the same way.
   { file: 'pr-body-recheck.yml', job: 'recheck', step: "Re-run the head's gitleaks carrier in place", context: 'gitleaks', carrier: 'secret-scan.yml' },
 ] as const
-
-/** The pair that must stay byte-identical; pr-body-recheck.yml words its operator guidance for a description edit. */
-const REVIEW_GATES = GATES.slice(0, 2)
 
 const HEAD = 'a'.repeat(40)
 const REPO = 'Llamenos-Hotline/llamenos-platform'
@@ -135,7 +131,7 @@ describe.each(GATES)('$file refresh-carrier (#2813)', (gate) => {
 
   it('touches nothing that is not this workflow\'s pull_request carrier', () => {
     fixture([
-      // the operator's review-and-merge App check run — not re-runnable, not ours
+      // an App's check run (an operator tool's) — not re-runnable, not ours
       { id: 12, app: 'llamenos-fleet', run: 0, path: '', event: '' },
       // a workflow_dispatch of the same workflow: its suite is not PR-associated (#1471)
       { id: 13, run: 103, path: wf, event: 'workflow_dispatch' },
@@ -190,13 +186,7 @@ describe.each(GATES)('$file refresh-carrier (#2813)', (gate) => {
   })
 })
 
-describe('the two refresh steps are one script (#2813)', () => {
-  it('fleet-review.yml and fleet-verify.yml ship byte-identical refresh scripts', () => {
-    const [a, b] = REVIEW_GATES.map((g) => getStep(getJob(loadWorkflow(g.file), g.job), g.step).run)
-    expect(typeof a).toBe('string')
-    expect(a).toBe(b)
-  })
-
+describe('the refresh harness (#2813)', () => {
   it('the fake gh is really on PATH — a test that reached the real one would not be hermetic', () => {
     expect(existsSync(join(bin, 'gh'))).toBe(true)
   })

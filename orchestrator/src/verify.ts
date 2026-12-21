@@ -45,7 +45,7 @@ export interface VerifyInput {
    */
   allLanes?: Lane[]
   /**
-   * Scope and impact only — used by the `fleet/review` CI job, where
+   * Scope and impact only — used by the fleet review's CI job, where
    * `fleet/verify` is the job that runs the diff-targeted tests and running
    * them a second time buys no extra signal. A report produced this way has
    * `testsRun: []` and `testsPassed: undefined`, so it can never be mistaken
@@ -1324,9 +1324,8 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   const annotations = {
     ...(supplyChain.length === 0 ? {} : { supplyChainReview: {
       files: supplyChain,
-      reason: 'CI, deploy, scanner and dependency files decide what builds and ships the app, so fleet/review needs a ' +
-        'supply-chain-reviewer PASS (Opus) on the current head (knope\'s release PR and bot-only dependency PRs keep their ' +
-        'no-review rulings)',
+      reason: 'CI, deploy, scanner and dependency files decide what builds and ships the app, so the fleet review ' +
+        'runs the supply-chain-reviewer (Opus) on the requested head, and approves only on its PASS',
     } }),
     ...(fragmentRules.laneScopeDelta === undefined ? {} : { laneScopeDelta: fragmentRules.laneScopeDelta }),
     ...(fragmentRules.validation === undefined ? {} : { fragmentValidation: fragmentRules.validation }),

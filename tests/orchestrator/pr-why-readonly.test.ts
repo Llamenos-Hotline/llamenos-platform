@@ -33,7 +33,6 @@ const { assertReadOnlyGhArgs, runPrWhy } = await import('../../orchestrator/src/
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pr-why')
 const PR = JSON.parse(readFileSync(join(FIXTURES, 'pr-2470.json'), 'utf8')) as { data: { repository: { pullRequest: { headRefOid: string; changedFiles: number } } } }
-const REVIEW_RUNS = readFileSync(join(FIXTURES, 'review-runs-2467-77962f5.json'), 'utf8')
 const HEAD = PR.data.repository.pullRequest.headRefOid
 
 /** A canned GitHub, keyed on what each read asks for. Anything it does not
@@ -49,17 +48,16 @@ function cannedGitHub(args: string[]): string {
         checkSuite: { databaseId: databaseId * 10, app: { slug: 'github-actions' }, workflowRun: { databaseId: databaseId * 100, event: 'pull_request' } },
       })
       return JSON.stringify({ data: { repository: { object: { statusCheckRollup: { state: 'SUCCESS', contexts: {
-        pageInfo: { hasNextPage: false, endCursor: null }, nodes: [node(1, 'ci-status'), node(2, 'fleet/review')],
+        pageInfo: { hasNextPage: false, endCursor: null }, nodes: [node(1, 'ci-status'), node(2, 'fleet/verify')],
       } } } } } })
     }
-    if (joined.includes('checkSuites')) return REVIEW_RUNS
     if (joined.includes('object(expression')) return JSON.stringify({ data: { repository: { github: null, root: { text: 'apps/worker/lib/ @rhonda-rodododo\n' }, docs: null } } })
   }
   if (args[0] === 'pr' && args[1] === 'view') return JSON.stringify({ headRefOid: HEAD })
   if (joined.includes('/rules/branches/main')) {
     return JSON.stringify([[
       { type: 'pull_request', parameters: { required_approving_review_count: 0, require_code_owner_review: true } },
-      { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'ci-status' }, { context: 'fleet/review' }] } },
+      { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'ci-status' }, { context: 'fleet/verify' }] } },
     ]])
   }
   if (joined.includes(`/pulls/2470/files`)) {
@@ -68,7 +66,7 @@ function cannedGitHub(args: string[]): string {
   if (joined.includes(`/commits/${HEAD}/check-runs`)) {
     return JSON.stringify([{ check_runs: [
       { id: 1, name: 'ci-status', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' }, started_at: '2026-11-05T10:00:00Z' },
-      { id: 2, name: 'fleet/review', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' }, started_at: '2026-11-05T10:00:00Z' },
+      { id: 2, name: 'fleet/verify', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' }, started_at: '2026-11-05T10:00:00Z' },
     ] }])
   }
   if (joined.includes(`/commits/${HEAD}/status`)) return JSON.stringify([{ statuses: [] }])
@@ -121,16 +119,14 @@ describe('pr-why\'s whole default path is read-only', () => {
   })
 
   it('a 502 from GitHub on any one read makes the exit 2, never 0 or 1', async () => {
-    for (const marker of ['pullRequest(number', 'statusCheckRollup', 'checkSuites', '/check-runs', 'actions/runs?head_sha=', 'actions/runs?event=merge_group', '/pulls/2470/files', '/rules/branches/main', 'object(expression']) {
+    for (const marker of ['pullRequest(number', 'statusCheckRollup', '/check-runs', 'actions/runs?head_sha=', 'actions/runs?event=merge_group', '/pulls/2470/files', '/rules/branches/main', 'object(expression']) {
       respond = (args) => {
         if (args.join(' ').includes(marker)) throw Object.assign(new Error('Command failed'), { code: 1, stderr: 'HTTP 502: Bad Gateway' })
         return cannedGitHub(args)
       }
       const code = await runPrWhy(['2470'])
-      // The review-runs read is only CONSULTED when fleet/review is red; it
-      // is green here, so its failure costs nothing and must not invent an
-      // unknown. Every other read is load-bearing on this PR.
-      expect(code, marker).toBe(marker === 'checkSuites' ? 1 : 2)
+      // Every read is load-bearing on this PR.
+      expect(code, marker).toBe(2)
     }
   })
 })

@@ -101,8 +101,8 @@ export function buildBrief(item: WorkItem, lane: Lane, branch: string): Brief {
         `involved so they review, and there is no label to apply, so do not label the PR. CI, deploy and ` +
         `supply-chain paths (\`.github/workflows/\`, \`deploy/\`, \`Dockerfile*\`, \`Caddyfile*\`, ` +
         `\`knope.toml\`, \`package.json\`, \`bun.lockb\`) are writable too: a PR touching them needs a ` +
-        `supply-chain-reviewer PASS (Opus) on its head before it can merge, which \`fleet/review\` runs for ` +
-        `you. The gate still refuses a diff holding a secret, at \`NO-VERDICT:scope\`.\n\n` +
+        `supply-chain-reviewer PASS (Opus) in the fleet review of its head before it can be approved; the ` +
+        `review runs it for you. \`fleet/verify\` still refuses a diff holding a secret.\n\n` +
         `If the only fix you can make would be WORSE than doing nothing — deleting a feature rather than ` +
         `adding a dependency, storing state in memory rather than in the schema, duplicating a shared type ` +
         `rather than changing it, weakening a guarantee to make a test pass — report BLOCKED instead, ` +

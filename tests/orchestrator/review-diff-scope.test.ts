@@ -230,11 +230,10 @@ describe('fleet/review with out-of-scope findings', () => {
   })
 })
 
-// `composeReviewSet` is the one composition BOTH producers of the
-// `fleet/review` check share — the CI gate above and
-// `review-and-merge.ts`'s operator command. Pinned directly so the operator
-// path cannot lose the hoist while the gate keeps it.
-describe('composeReviewSet carries out-of-scope findings for both producers', () => {
+// `composeReviewSet` is the one composition of the review's findings (the
+// general reviewer plus any profiles). Pinned directly so a refactor of the
+// CI path cannot lose the out-of-scope hoist.
+describe('composeReviewSet carries out-of-scope findings for the review', () => {
   const settled = (text: string, verdict: 'PASS' | 'FAIL') =>
     [{ status: 'fulfilled' as const, value: { verdict, text } }]
 

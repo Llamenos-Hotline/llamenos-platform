@@ -178,7 +178,7 @@ export interface TickDeps {
    *  clean export of exactly that commit — not from a worker's worktree,
    *  which settle() has destroyed by now. */
   verifyOpenPrHead?(input: { lane: Lane; pr: string; headSha: string; branch: string }): Promise<VerifyReport>
-  /** Re-requests the `fleet/review` gate on a head that now passes (a push
+  /** Re-requests the fleet review on a head that now passes (a push
    *  never starts a review on its own). Resolves to a one-line description of
    *  what happened, for the PR comment; throws if nothing could be asked. */
   requestReviewOnNewHead?(pr: string, branch: string): Promise<string>

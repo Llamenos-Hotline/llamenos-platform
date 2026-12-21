@@ -1589,14 +1589,12 @@ export function prClaimSection(pr: string, claim?: PrClaim): string {
 }
 
 /**
- * Exported for `review-and-merge.ts` (the `llamenos-fleet review-and-merge`
- * operator command, see its own module comment) — the ONE other caller of
- * this prompt outside `secondOpinion` below, and deliberately made to reuse
- * this exact construction rather than hand-roll a second copy of
- * `VERIFIER_BRIEF` plus the impact/file-list formatting: two prompts for "the
- * non-author reviewer" that could drift apart is exactly the kind of
- * duplication this file's own history (see the `k2p6` / `--format text`
- * comments above) argues against.
+ * The general reviewer's prompt. Exported so every caller (`secondOpinion`
+ * below, and the tests) reuses this exact construction rather than
+ * hand-rolling a second copy of `VERIFIER_BRIEF` plus the impact/file-list
+ * formatting: two prompts for "the non-author reviewer" that could drift
+ * apart is exactly the kind of duplication this file's own history (see the
+ * `k2p6` / `--format text` comments above) argues against.
  */
 export function buildReviewPrompt(
   pr: string, diff: ReviewDiffPlan, report: VerifyReport, exportDir: string, baseDir?: string, claim?: PrClaim,
@@ -2694,18 +2692,9 @@ export function salvageArgs(input: { model: string; maxTurns: number }): string[
  * never pointed at the author's real worktree either — see the V1 fix note
  * above `gitState`.
  *
- * `model`, when given, overrides the resolved claude model
- * (`reviewerInvocationFor(authorEngine).model`). Added for
- * `review-and-merge.ts`'s operator command, whose reviewer engine is kimi
- * (`reviewAndMergeEngine`) but which still pins the tier claude reviews at
- * whenever claude is what actually runs — the fallback arm, or
- * `FLEET_REVIEW_PRIMARY=claude` — deliberately different from the authoring
- * lanes' own default (`cli.ts`'s `DEFAULT_MODEL`, `'sonnet'`). The override
- * names a CLAUDE tier only; the kimi reviewer never receives it and resolves
- * `FLEET_REVIEW_KIMI_MODEL` or its own configured default (see `kimiArgs`).
- * Every other property below — the read-only posture, the env allowlist, the
- * empty project root, the export as the one readable directory — is unchanged
- * and shared by both engines.
+ * Every property below — the read-only posture, the env allowlist, the empty
+ * project root, the export as the one readable directory — is shared by both
+ * engines.
  */
 export async function invokeVerifierEngine(input: {
   authorEngine: EngineId
@@ -2722,9 +2711,8 @@ export async function invokeVerifierEngine(input: {
    *  reading each part IS the review and must never be what runs it out. */
   maxTurns: number
   timeoutMs: number
-  model?: string
   /** A model an AGENT DEFINITION pinned for this review (`ReviewerProfile.model`).
-   *  It outranks `model` and the engine's own default, and it is a claude id:
+   *  It outranks the engine's own default, and it is a claude id:
    *  the kimi arm never receives it. A run that finished on any other engine
    *  therefore says so (`EngineRun.modelPinNotice`) instead of looking like
    *  the pinned model judged the diff. */
@@ -2753,11 +2741,11 @@ export async function invokeVerifierEngine(input: {
   // inlined here, and never a value borrowed from the OTHER engine's
   // resolution (#1767: kimi's empty-by-default model handed to claude's
   // `--model`) — is what ties this call to the exact same resolution the
-  // engine resolution `verifierFor` uses. `input.model`, when given,
+  // engine resolution `verifierFor` uses. `input.modelPin`, when given,
   // overrides the resolved claude default. The primary/fallback positions
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
   // resolves) — except for a reviewer that names its own (`requiredEngine`).
-  const claudeModel = input.modelPin ?? input.model ?? reviewerInvocationForEngine('claude').model
+  const claudeModel = input.modelPin ?? reviewerInvocationForEngine('claude').model
   const primary = input.requiredEngine ?? reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
   // head, a profile review, the operator-box worktree path), so no caller can hand a reviewer a tree without its generated
@@ -3504,15 +3492,15 @@ function allowlistedEnv(): NodeJS.ProcessEnv {
   return env
 }
 
-/** Exported alongside `invokeVerifierEngine` for `review-and-merge.ts`, which
- *  calls that function directly (with its own claude model override) and
- *  needs the same EngineRun -> verdict/text mapping every other caller of
- *  this file's reviewer gets — never a second, hand-rolled copy of "no
- *  output reached = UNREADABLE, otherwise parse the final line".
+/** Exported alongside `invokeVerifierEngine` for the profile reviews, which
+ *  call that function directly and need the same EngineRun -> verdict/text
+ *  mapping every other caller of this file's reviewer gets — never a second,
+ *  hand-rolled copy of "no output reached = UNREADABLE, otherwise parse the
+ *  final line".
  *
  *  ATTRIBUTION is applied here, once, so EVERY consumer of a verdict (the CI
- *  check summary, the PR comment the review loop posts, the check-run
- *  review-and-merge writes) names the engine that produced it and which
+ *  run summary, the PR comment the review loop posts, the posted review)
+ *  names the engine that produced it and which
  *  position it ran in: a primary verdict is prefixed "reviewed by <engine>",
  *  a fallback verdict "reviewed by <engine> (<primary> unavailable)", and a
  *  double failure names both engines. The prefix goes ABOVE the reviewer's

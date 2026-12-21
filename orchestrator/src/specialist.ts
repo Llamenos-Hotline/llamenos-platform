@@ -9,13 +9,13 @@ import { reviewDiffSection, type ReviewDiffPlan } from './review-diff.js'
 import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } from './review-lessons.js'
 
 /**
- * Reviewer PROFILES — the registry half of `fleet/review` (#1158).
+ * Reviewer PROFILES — the registry half of the fleet review (#1158).
  *
- * One check, one job. `fleet-review.yml` fires when a review is REQUESTED
+ * One review, one job. `fleet-review.yml` fires when a review is REQUESTED
  * from `llamenos-auto` (or `rhonda-rodododo` on a release PR), works out
  * which reviews to run, runs them concurrently inside that one job, and
- * reports a single `fleet/review`. There is no `fleet/review/<agent>` check
- * any more and no label fires anything: #1092's per-specialist checks were
+ * posts a single GitHub review (#3868). There is no per-profile check and
+ * no label fires anything: #1092's per-specialist checks were
  * N jobs and N required-looking contexts for one decision, and a PR could
  * sit unmergeable behind `fleet/review/<agent> has no PASS for this diff`
  * with no path forward (#1086).
@@ -38,7 +38,7 @@ import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } fr
  *     until the listing has produced a matching entry, and a symlink is
  *     refused);
  *   - that file's own frontmatter `name:` must equal the name too.
- * Anything else FAILS `fleet/review` with the rule it broke — never a skip,
+ * Anything else fails the review run with the rule it broke — never a skip,
  * and never silently "no review needed". A reviewer that quietly does not
  * run is worse than one that errors, because the PR looks reviewed.
  */

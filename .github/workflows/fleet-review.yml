@@ -119,19 +119,44 @@ jobs:
             exit 1
           fi
 
+      # #1887: the review box ships Bun itself (BUN_VERSION, pinned above), and
+      # setup-bun's download used to hang the one review runner for the whole
+      # job timeout. So the box's own Bun is used when it is EXACTLY the pin
+      # (PATH first, then ~/.bun/bin/bun — a non-pinned PATH Bun never shadows
+      # a pinned one beside it, #2437); an installed Bun that is not the pin
+      # is a runner-image drift, reported loudly before setup-bun fetches the
+      # pin; setup-bun's fetch is otherwise paid only when Bun is absent.
       - name: Use the runner's own Bun when it is the pinned version
         id: host_bun
+        continue-on-error: true
         run: |
           set -euo pipefail
-          for bun_bin in "$(command -v bun || true)" "$HOME/.bun/bin/bun"; do
-            [ -n "$bun_bin" ] && [ -x "$bun_bin" ] || continue
-            if [ "$("$bun_bin" --version 2>/dev/null)" = "$BUN_VERSION" ]; then
+          candidates=()
+          path_bun="$(command -v bun || true)"
+          if [ -n "$path_bun" ]; then
+            candidates+=("$path_bun")
+          fi
+          if [ -x "$HOME/.bun/bin/bun" ] && [ "$HOME/.bun/bin/bun" != "$path_bun" ]; then
+            candidates+=("$HOME/.bun/bin/bun")
+          fi
+          if [ "${#candidates[@]}" -eq 0 ]; then
+            echo "no bun on this runner's PATH (nor at ~/.bun/bin/bun); setup-bun installs it below"
+            echo "usable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          seen=""
+          for bun_bin in "${candidates[@]}"; do
+            version="$("$bun_bin" --version 2>/dev/null || echo unknown)"
+            if [ "$version" = "$BUN_VERSION" ]; then
               dirname "$bun_bin" >> "$GITHUB_PATH"
               echo "usable=true" >> "$GITHUB_OUTPUT"
+              echo "using the runner's own bun $version at $bun_bin"
               exit 0
             fi
+            seen="$seen $bun_bin=$version"
           done
-          echo "usable=false" >> "$GITHUB_OUTPUT"
+          echo "::error::bun-version-mismatch — this runner has bun but none is the pinned $BUN_VERSION (found:$seen). Fix the runner to ship the pinned Bun."
+          exit 1
 
       - name: Setup Bun
         if: steps.host_bun.outputs.usable != 'true'

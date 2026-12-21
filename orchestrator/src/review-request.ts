@@ -3,15 +3,13 @@ import { reviewTriggerLogins, REVIEW_REQUEST_LOGIN, RELEASE_REVIEW_REQUEST_LOGIN
 import { isFleetOwnedBranch } from './automerge.js'
 
 /**
- * Requesting the review the `fleet/review` gate waits on — at PR open, from
- * the orchestrator, where it is version-controlled and testable (#1760).
+ * Requesting the fleet review — at PR open, from the orchestrator, where it
+ * is version-controlled and testable (#1760).
  *
- * `fleet/review` fires ONLY on a `review_requested` event (plus the
- * republish-only `opened`/`reopened`/`synchronize`, which can never START a review — see ci.ts's
- * `REVIEW_REPUBLISH_ACTIONS`). A push is not a request. Before this module
- * existed, nothing in the PR-open path ever made the request, so every PR
- * the fleet opened was born with `requested_reviewers` empty and a
- * `fleet/review` that could only ever republish `NO-VERDICT:unreviewed` —
+ * The review (`fleet-review.yml`) runs ONLY on a `review_requested` event; a
+ * push is not a request (#3868). Before this module existed, nothing in the
+ * PR-open path ever made the request, so every PR the fleet opened was born
+ * with `requested_reviewers` empty and no review could ever start —
  * permanently BLOCKED, because nothing a worker does next can start the
  * gate. Seven PRs sat dead in exactly that state on 2026-10-09, and #1749
  * then merged with no code changes at all once a review was requested by

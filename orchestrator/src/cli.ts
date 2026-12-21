@@ -750,7 +750,7 @@ async function realDispatch(item: WorkItem, lane: Lane): Promise<DispatchOutcome
   // later, by tick.ts after its verify and review pass or by queue-feed once
   // queue depth allows — see automerge.ts for why arming at open was removed.
 
-  // The review the `fleet/review` gate waits on, requested in the same step
+  // The fleet review, requested in the same step
   // the PR is discovered — #1760: before this, nothing in the PR-open path
   // ever made the request, and every fleet PR was born BLOCKED at
   // NO-VERDICT:unreviewed with no way to self-clear. See review-request.ts's
@@ -967,7 +967,7 @@ export async function verifyOpenPrHead(input: { lane: Lane; pr: string; headSha:
   }
 }
 
-/** #2738: re-fire `fleet/review` on a head that now passes. A push never
+/** #2738: re-request the fleet review on a head that now passes. A push never
  *  starts a review, and the previous request is still pending, so it is
  *  cycled (DELETE then POST) and confirmed by the event count. */
 async function requestReviewOnNewHead(pr: string, branch: string): Promise<string> {
@@ -980,8 +980,9 @@ async function requestReviewOnNewHead(pr: string, branch: string): Promise<strin
 /**
  * The fleet's ONE arming call, and it merges nothing itself: it asks GitHub
  * to merge later, on GitHub's terms — every required check green on that
- * exact head SHA (`ci-status`, `fleet/verify`, `fleet/review`) plus any
- * code-owner approval `CODEOWNERS` demands. A push to the branch invalidates
+ * exact head SHA (`ci-status`, `gitleaks`, `CodeQL`, `fleet/verify`) plus
+ * the code-owner approval `CODEOWNERS` demands, which the fleet review
+ * gives as a GitHub review (#3868). A push to the branch invalidates
  * the per-SHA checks, so the verified-commit pin `mergePr` used to enforce
  * with `--match-head-commit` is now a property of the platform rather than a
  * flag this process remembers to pass.
@@ -1773,7 +1774,7 @@ export interface IntegrateDeps {
   updateBranch(input: UpdateBranchInput): Promise<UpdateBranchResult>
   commentOnPr(pr: string, body: string): Promise<void>
   /** Re-request the non-author review after a successful update push
-   *  (#1842): the push moved the head, so the prior `fleet/review` verdict
+   *  (#1842): the push moved the head, so the prior review
    *  — however legitimate when it was earned — no longer describes the
    *  current diff, and a push never starts a review on its own (#1760).
    *  Best-effort: a throw is logged, never propagated. */
@@ -1791,7 +1792,7 @@ export interface IntegrateDeps {
  *
  * After a successful update+push the review is re-requested (#1842): the
  * conflicted PR's old green checks were stale by construction, and the new
- * head needs a fresh `fleet/review` verdict, which only a
+ * head needs a fresh review, which only a
  * `review_requested` event can start.
  */
 export async function runIntegrateWith(deps: IntegrateDeps): Promise<number> {
