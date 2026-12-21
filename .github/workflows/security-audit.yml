@@ -56,8 +56,9 @@ env:
 jobs:
   # ─── JavaScript/TypeScript Dependency Audit ─────────────────
   # The five PR-eligible jobs below each carry the SAME release-PR exemption
-  # (#1817) as semgrep.yml — keep the predicate byte-identical across both
-  # files. It is safe here ONLY because none of these jobs carries a required
+  # (#1817) — keep the predicate byte-identical across all five. (It used to
+  # name semgrep.yml as the other carrier; that workflow is gone, #3918.)
+  # It is safe here ONLY because none of these jobs carries a required
   # context; codeql.yml's copy was removed (#2806) because its skipped legs
   # left GHAS's required `CodeQL` carrier uncreated on every release PR —
   # tests/orchestrator/required-context-creation.test.ts. The knope release PR
