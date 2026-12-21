@@ -338,7 +338,8 @@ const SECTION_END_RE = /^(?:\s{0,3}#{1,6}\s+\S|\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$
 /**
  * The out-of-scope findings a reviewer reported under `OUT_OF_SCOPE_HEADING`
  * — the findings that, under `DIFF_SCOPE_CONTRACT`, are real but are NOT the
- * diff's fault and so may not fail the check (#1664).
+ * diff's fault and so may not fail the check (#1664). Every such section is
+ * read, not only the first (#3896).
  *
  * `[]` means the reviewer reported none. It never means "there were some and
  * we could not read them": a section that is present but whose body is not
@@ -350,27 +351,30 @@ const SECTION_END_RE = /^(?:\s{0,3}#{1,6}\s+\S|\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$
  * discarding the one signal the section exists to carry.
  */
 export function outOfScopeFindings(text: string): string[] {
-  const lines = text.split('\n')
-  const start = lines.findIndex((l) => OUT_OF_SCOPE_HEADING_RE.test(l))
-  if (start === -1) return []
-  const body: string[] = []
-  for (const line of lines.slice(start + 1)) {
-    if (SECTION_END_RE.test(line)) break
-    body.push(line)
-  }
   const findings: string[] = []
-  for (const line of body) {
+  let inSection = false
+  /** Whether plain text continues the last finding; never across sections. */
+  let continues = false
+  for (const line of text.split('\n')) {
+    if (OUT_OF_SCOPE_HEADING_RE.test(line) || SECTION_END_RE.test(line)) {
+      inSection = OUT_OF_SCOPE_HEADING_RE.test(line)
+      continues = false
+      continue
+    }
+    if (!inSection) continue
     const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line)
     if (bullet !== null) {
       findings.push((bullet[1] ?? '').trim())
+      continues = true
       continue
     }
     // A continuation of the bullet above it, not a new finding.
     const continuation = line.trim()
     if (continuation.length === 0) continue
     const last = findings.length - 1
-    if (last >= 0) findings[last] = `${findings[last] as string} ${continuation}`
+    if (continues) findings[last] = `${findings[last] as string} ${continuation}`
     else findings.push(continuation)
+    continues = true
   }
   // Prose under the heading with no bullet at all still counts as one
   // finding (the `else` branch above already collected it); an empty section

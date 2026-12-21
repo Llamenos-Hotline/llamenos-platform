@@ -55,6 +55,9 @@ Rules:
 - Write nothing else in the section: no summary, no prose between findings. A code block belongs
   inside a finding's problem or fix, and must be closed. A section that cannot be read with
   certainty posts no review at all.
+- Write exactly one findings section, last. Above it, never begin a line with a finding number
+  (F1, F2, …) and write no other findings heading: a finding outside the section posts no review
+  at all. To quote such a line, put it in a closed code block.
 - Nothing follows the findings section. Out-of-scope findings (defects this diff did not introduce)
   go in their own section ABOVE the findings section, as before — they are never blocking.`
 
@@ -84,9 +87,10 @@ const FINDINGS_HEADING_RE = /^\s{0,3}#{1,6}\s+findings\s*:?\s*$/i
 const FINDING_LINE_RE = /^F(\d+)\s+([a-z]+)\s*\(([^)]*)\):\s*(\S.*)$/
 
 /** Anything that LOOKS like a numbered finding, however it is decorated: a
- *  bullet, bold text, a heading, a missing colon. A line that matches this but
- *  not `FINDING_LINE_RE` is a finding the parser would otherwise lose. */
-const FINDING_LIKE_RE = /^\W*F\d+\W+(?:issue|todo|suggestion|nitpick|question|thought|note|praise)\b|^\W*F\d+\b.*\bblocking\b/i
+ *  bullet or list number, bold text, a heading, a missing colon. A line that
+ *  matches this but not `FINDING_LINE_RE` is a finding the parser would
+ *  otherwise lose. */
+const FINDING_LIKE_RE = /^(?:[\W_]|\d+[.)])*F\d+(?:[\W_]+(?:issue|todo|suggestion|nitpick|question|thought|note|praise)\b|(?![a-z0-9]).*\bblocking\b)/i
 
 /** A `- path: …` / `- problem: …` / `- fix: …` detail line (dash optional,
  *  bold markdown tolerated). */
@@ -137,6 +141,11 @@ type FindingsReading =
  * findings section printed by diff content mid-transcript can never outrank
  * the one the reviewer wrote last.
  *
+ * Last does not mean only: a diff can also talk the reviewer into CLOSING with
+ * an empty section. So outside code blocks a numbered finding above the
+ * section makes the reading `unreadable`, and an earlier findings section that
+ * says anything but `None.` does too, unless the last one blocks anyway.
+ *
  * The section runs to the next heading of its own level or higher, or to the
  * `VERDICT:` line. Sub-headings and rules inside it are layout, and a fenced
  * code block is part of the detail it follows: neither ends the section.
@@ -155,6 +164,8 @@ function readFindings(text: string): FindingsReading {
   let level = 0
   let inSection = false
   let lastFencedHeading = -1
+  /** Where each unfenced findings section above the last one starts and ends. */
+  const earlier: { start: number; end: number }[] = []
   lines.forEach((line, i) => {
     const heading = HEADING_RE.exec(line)?.[1]
     if (heading === undefined) return
@@ -166,6 +177,7 @@ function readFindings(text: string): FindingsReading {
     // A deeper heading inside the section is one of its sub-headings, even
     // when it is itself called "Findings".
     if (inSection && heading.length > level) return
+    if (inSection) earlier.push({ start, end: i })
     inSection = isFindings
     if (isFindings) {
       start = i
@@ -178,6 +190,18 @@ function readFindings(text: string): FindingsReading {
   if (start === -1) return { kind: 'absent' }
   if (unclosed !== undefined) return unreadable('a code block is never closed')
 
+  const contentOf = (from: number, to: number): string[] =>
+    lines.slice(from + 1, to).map((l) => l.trim()).filter((l) => l.length > 0)
+  const isNone = (content: readonly string[]): boolean => content.length === 1 && NONE_RE.test(content[0] as string)
+
+  if (lines.slice(0, start).some((l, i) => fenced[i] !== true && FINDING_LIKE_RE.test(l))) {
+    return unreadable('a numbered finding comes before the findings section')
+  }
+  const read = (findings: ReviewFinding[]): FindingsReading =>
+    findingsVerdict(findings) === 'PASS' && earlier.some((e) => e.start !== start && !isNone(contentOf(e.start, e.end)))
+      ? unreadable('an earlier findings section says something other than "None."')
+      : { kind: 'read', findings, start, end }
+
   const ends = (line: string, i: number): boolean =>
     i > start && fenced[i] !== true &&
     (VERDICT_LINE_RE.test(line) || (HEADING_RE.exec(line)?.[1]?.length ?? Infinity) <= level)
@@ -185,9 +209,9 @@ function readFindings(text: string): FindingsReading {
   const end = found === -1 ? lines.length : found
   if (lines.slice(end).some((l) => FINDING_LIKE_RE.test(l))) return unreadable('a numbered finding comes after the findings section')
 
-  const content = lines.slice(start + 1, end).map((l) => l.trim()).filter((l) => l.length > 0)
+  const content = contentOf(start, end)
   if (content.length === 0) return unreadable('the findings section is empty')
-  if (content.length === 1 && NONE_RE.test(content[0] as string)) return { kind: 'read', findings: [], start, end }
+  if (isNone(content)) return read([])
 
   const findings: ReviewFinding[] = []
   let current: ReviewFinding | undefined
@@ -279,7 +303,7 @@ function readFindings(text: string): FindingsReading {
   // canonical list the author works from.
   const bare = findings.find((f) => f.problem === '' || f.fix === '')
   if (bare !== undefined) return unreadable(`F${bare.n} has no problem or no fix`)
-  return { kind: 'read', findings, start, end }
+  return read(findings)
 }
 
 /** The findings `text` reports: `[]` only for `None.`, and `undefined` when
@@ -387,8 +411,9 @@ export function mergeChunkFindings(chunks: readonly ChunkReview[]): string {
 /**
  * A chunk's text as it may stand ABOVE the merged list, unable to hide it.
  * With `merged`, the findings that list carries are left out here. Any other
- * findings section stays in full, under a heading that is not the contract's.
- * A code block the chunk never closed is closed.
+ * findings section stays in full, under a heading that is not the contract's
+ * and with IDs that are not the merged list's (`F1` → `chunk F1`). A code block
+ * the chunk never closed is closed.
  */
 export function chunkProse(text: string, merged: boolean): string {
   const reading = readFindings(text)
@@ -398,7 +423,8 @@ export function chunkProse(text: string, merged: boolean): string {
     : lines
   const { unclosed } = scanFences(kept)
   return [
-    ...kept.map((l) => (FINDINGS_HEADING_RE.test(l) ? '#### Findings as this chunk wrote them' : l)),
+    ...kept.map((l) => (FINDINGS_HEADING_RE.test(l) ? '#### Findings as this chunk wrote them'
+      : FINDING_LIKE_RE.test(l) ? l.replace(/F(?=\d)/i, 'chunk F') : l)),
     ...(unclosed === undefined ? [] : [unclosed]),
   ].join('\n').trim()
 }

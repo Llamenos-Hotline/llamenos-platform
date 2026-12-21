@@ -604,6 +604,10 @@ heading of its own level, outside code blocks; sub-headings and rules inside it
 are layout. Every other line must belong to a numbered finding. Anything else —
 an empty section, stray prose, a finding out of format — is UNREADABLE and posts
 nothing, whatever verdict line follows it. Only `None.` alone means no findings.
+The last section is the one read, but a closing `None.` cannot hide what is above
+it: outside code blocks, a numbered finding before the section is UNREADABLE, and
+so is an earlier findings section that says anything but `None.` (unless the last
+section blocks anyway).
 A chunked review's findings are merged into one list, renumbered in chunk order.
 
 They all run **concurrently, in one job**, and compose into the one review:

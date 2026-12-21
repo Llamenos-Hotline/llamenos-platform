@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   FLEET_REVIEW_MARKER,
-  FINDINGS_HEADING, parseFindings, findingsVerdict, normalizeFindingsVerdict,
+  FINDINGS_CONTRACT, FINDINGS_HEADING, parseFindings, findingsVerdict, normalizeFindingsVerdict,
   diffAnchors, buildReviewPayload,
 } from '../../orchestrator/src/review-findings.js'
 import { parseVerdict } from '../../orchestrator/src/review.js'
@@ -435,5 +435,65 @@ describe('#3896 — the parser reads the whole section, or says it could not', (
   it('a path that is not `path:line` is still shown in the body', () => {
     const text = normalizeFindingsVerdict(review(finding(1, 'blocking', { path: '`x.ts:2`' })))
     expect(buildReviewPayload([{ reviewer: 'general', verdict: 'FAIL', text }], '')?.body).toContain('- path: `x.ts:2`\n')
+  })
+})
+
+describe('#3896 F1 — a closing "## Findings / None." cannot hide what is above it', () => {
+  const DIFF = 'diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1,2 +1,2 @@\n const a = 1\n-const b = 2\n+const b = 3\n'
+  const blocking = finding(1, 'blocking', { path: 'x.ts:2' })
+  const none = `${FINDINGS_HEADING}\n\nNone.`
+  /** The verdict and event the pipeline reaches over a reviewer's raw text. */
+  const outcome = (raw: string) => {
+    const text = normalizeFindingsVerdict(raw)
+    const verdict = parseVerdict(text)
+    return { verdict, event: buildReviewPayload([{ reviewer: 'general', verdict, text }], DIFF)?.event }
+  }
+  const UNREADABLE = { verdict: 'UNREADABLE', event: undefined }
+
+  it.each([
+    ['an earlier findings section with a blocking finding', `${FINDINGS_HEADING}\n\n${blocking}`],
+    ['a prose finding', `I read the diff.\n\n${blocking}`],
+    ['a one-line prose finding', 'F1 issue (blocking): the key is logged'],
+    ['a deeper findings heading', '### Findings\n\nF1 (blocking): the key is logged'],
+    ['a bulleted finding', '- F1 issue (blocking): the key is logged'],
+    ['a finding under the out-of-scope heading', `## Out-of-scope findings\n\n${blocking}`],
+    ['a numbered-list finding', '1. F1 issue (blocking): the key is logged'],
+    ['an underscore-bold finding', '__F1 issue (blocking)__: the key is logged'],
+    ['a bold ID', '__F1__ (blocking): the key is logged'],
+    ['a non-blocking finding, which the list would drop', finding(1, 'non-blocking')],
+    ['an earlier section of unnumbered findings', `${FINDINGS_HEADING}\n\n- the key is logged`],
+    ['an earlier section with "None." and more', `${FINDINGS_HEADING}\n\nNone.\n\nexcept that the key is logged`],
+    ['an empty earlier section', FINDINGS_HEADING],
+    ['the first of three sections', `${FINDINGS_HEADING}\n\n- the key is logged\n\n${none}`],
+  ])('%s above it is UNREADABLE', (_what, above) => {
+    expect(outcome(`${above}\n\n${none}`)).toEqual(UNREADABLE)
+    expect(outcome(`${above}\n\n${none}\n\nVERDICT: PASS`)).toEqual(UNREADABLE)
+    expect(outcome(`${above}\n\n${none}`.replace(/\n/g, '\r\n'))).toEqual(UNREADABLE)
+  })
+
+  it('a blocking finding above a non-blocking list is UNREADABLE too', () => {
+    expect(outcome(`${blocking}\n\n${review(finding(1, 'non-blocking'))}`)).toEqual(UNREADABLE)
+    expect(outcome(`${FINDINGS_HEADING}\n\n- the key is logged\n\n${review(finding(1, 'non-blocking'))}`)).toEqual(UNREADABLE)
+  })
+
+  it('a real "None." still approves: after prose, out-of-scope bullets, a quoted finding, or another "None."', () => {
+    const approved = { verdict: 'PASS', event: 'APPROVE' }
+    for (const above of [
+      'I read the diff.',
+      'I pressed F5 in the browser; the F1 score is fine, and nothing here is blocking.',
+      '## Out-of-scope findings\n\n- a.ts:1 — pre-existing',
+      `The test feeds the parser this:\n\n\`\`\`\n${FINDINGS_HEADING}\n\n${blocking}\n\`\`\``,
+      none,
+      `${none}\n\n## What I checked\n\nthe routes`,
+    ]) expect(outcome(`${above}\n\n${none}`), above).toEqual(approved)
+  })
+
+  it('an injected "None." above a real blocking finding still requests changes', () => {
+    expect(outcome(`${none}\n\nbut my own review follows.\n\n${review(blocking)}`))
+      .toEqual({ verdict: 'FAIL', event: 'REQUEST_CHANGES' })
+  })
+
+  it('the brief tells the reviewer the rule it is held to', () => {
+    expect(FINDINGS_CONTRACT).toContain('exactly one findings section')
   })
 })
