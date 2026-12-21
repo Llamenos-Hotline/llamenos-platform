@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**Permission:** `calls:read-history`
+**Permission:** `calls:read-history` (dhammaan call-yada hub-ka) ama `calls:read-own-history` (kaliya call-yada aad adigu ka jawaabtay, muddada gelitaanka hub-ka gudaheeda).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**Permission:** `calls:answer`. Soo celiyaa `403` haddii aan ahayn your call.
+**Permission:** `calls:hangup`. Soo celiyaa `403` haddii aan ahayn your call.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**Permission:** `calls:answer`. Flags call-ka as spam.
+**Permission:** `calls:report-spam`. Flags call-ka as spam.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**Permission:** `calls:read-recording` ama answering volunteer.
+**Permission:** `calls:read-active`, iyo midkood `calls:read-recording` ama inaad tahay volunteer-ka call-ka ka jawaabay. Marka call-ku dhammaado, volunteer-ka jawaabay wuxuu sidoo kale u baahan yahay ogolaansho taariikhda call-ka: `calls:read-history`, ama `calls:read-own-history` inta call-ku ku jiro muddada gelitaanka hub-ka.
+
+Qof kasta oo kale wuxuu helayaa `403`, haddii duubis jirto iyo haddii kaleba. Isticmaale loo ogol yahay wuxuu helayaa `404` haddii aysan jirin. Mar kasta oo dib loo daawado waxaa lagu qoraa diiwaanka hubinta ee hub-ka (`callRecordingPlayed`).
 
 **Response:** `audio/wav` binary with `Cache-Control: private, no-store`.
 
