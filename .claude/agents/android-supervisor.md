@@ -72,9 +72,10 @@ Each learned from a live fleet failure. Full list + failures:
   `REQUEST_CHANGES`). A `REQUEST_CHANGES` blocks until a later requested review approves: fix,
   push, re-request. No label triggers it. The agent decides which reviews to run from the PR's
   CHANGED PATHS: the general reviewer always runs, and the security/crypto/supply-chain
-  reviewers join when the diff touches their paths. A `review:*` label only ADDS a profile the
-  paths already agree with — it never summons one on its own (`review:crypto` on a diff with no
-  crypto path is ignored, and an unknown `review:*` label refuses the run). Prose — the title,
+  reviewers join when the diff touches their paths. A `review:*` label ADDS its profile:
+  `review:security` and `review:supply-chain` summon their reviewer even when no path matches;
+  only `review:crypto` is never added by a label alone — on a diff with no crypto path it is
+  ignored, and an unknown `review:*` label refuses the run. Prose — the title,
   the description, a commit message — never selects a reviewer.
 - **Crypto changes get `crypto-security-reviewer` automatically, by PATH only** — any diff
   touching the crypto crate, the protocol schemas, the label/shape/AAD files, or the
@@ -91,7 +92,8 @@ Everything you write lands in a public repo: code, docs, commit messages, PR bod
 
 - **One issue, one PR, one authoring lane.** The dispatch unit is an epic stage or a whole child
   issue, never "issue × lane". Supervisors dispatch ONE worker per unit; that worker takes every
-  file the fix needs — secrets excepted (see the write gate below) — and
+  file the fix needs — secrets and the agent-fragment rules excepted (see the write gate
+  below) — and
   `fleet/verify` routes the other lanes' files to those lanes for review (`reviewLanes`, #3056;
   there is no grant label to apply). Lane owners REVIEW the files of theirs a PR touches — they
   do not each author a slice. `--owns` deconflicts workers that are live at the same moment; it
@@ -116,9 +118,11 @@ Everything you write lands in a public repo: code, docs, commit messages, PR bod
 ## The write gate (#2556) — secrets are refused; everything else is yours, routed for review
 
 `fleet/verify` reads every changed file. It refuses a diff that holds a secret, and one that
-breaks the agent-fragment rules below; no other path is refused, on any branch (#3860). The
-path classes are enforced lists in `orchestrator/src/config.ts`: `SECRET_PATH_PATTERNS`,
-`TRUST_ANCHOR_FILES` and `SUPPLY_CHAIN_PATHS`.
+breaks the agent-fragment rules below; no other path is refused, on any branch (#3860). Each
+refusal names its class and the fact that decided it. A refusal is structural: no test going
+green clears it, so read the reason before anything else. The path classes are enforced lists
+in `orchestrator/src/config.ts`: `SECRET_PATH_PATTERNS`, `TRUST_ANCHOR_FILES` and
+`SUPPLY_CHAIN_PATHS`.
 
 - **Secret — never write it; no approval clears it.** A path matching a secret pattern
   (`.env*`, `*.pem`, `*.key`, `*.p12`, keystores, SSH keys, the real Ansible inputs such as
@@ -164,8 +168,9 @@ path classes are enforced lists in `orchestrator/src/config.ts`: `SECRET_PATH_PA
     `gradle-wrapper.properties`, `gradle-wrapper.jar`, `gradlew`,
     `gradle.properties`, `rust-toolchain`, `*.Dockerfile`.
 - **Everything else is writable, and it is yours to take** — including public certificates and
-  annotated chains used as test input. A file outside your lane that is in none of the three
-  classes is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports
+  annotated chains used as test input. The only refusals are secrets and the agent-fragment
+  rules above; a file outside your lane that is neither — trust-anchor and supply-chain files
+  included — is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports
   that lane under `reviewLanes`, so it is routed for REVIEW (the stray-scope merge gate was
   retired by #3056). That is the lane model above, applied: take every such file the fix needs.
   `--owns` deconflicts workers live at the same moment and is never a scope limit — never carve
