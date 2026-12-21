@@ -576,13 +576,18 @@ are asked for by `dependabot-review-request.yml` once their CI is green.
 **One table decides which reviews to run (#3866).** The general non-author
 review always runs. On top of it, `decideReviewSet` is a loop over the single
 reviewer-profile table (`src/review-profiles.ts`, `{ agent, idPrefix, label,
-paths }`) and nothing else:
+paths, exclude? }`) and nothing else:
 
 - **paths select** — the diff touching a profile's paths adds it: auth/session/
   WebAuthn and permission paths get `security-reviewer`; the crypto crate,
   protocol schemas, label/shape/AAD files and key/identity/sigchain code get
   `crypto-security-reviewer`; CI/deploy/dependency/orchestrator paths get
-  `supply-chain-reviewer`;
+  `supply-chain-reviewer`. The crypto row selects by directory and basename
+  patterns, so a new sibling is covered without a table edit; its `exclude`
+  list keeps prose and tooling ABOUT crypto out (docs, site guides, the fleet's
+  own orchestrator/tests, deploy, CI, scripts, the reviewer definition itself,
+  Android's auto-backup rules and the hub-chain banner UI) — none of those is
+  encryption-critical code, and each would spend a scarce review (#3866 N2);
 - **prose never selects** — the old description keyword scan is gone; a PR body
   that quotes a crypto term cannot spend the scarce reviewer;
 - a `review:<profile>` label (`review:security`, `review:supply-chain`,

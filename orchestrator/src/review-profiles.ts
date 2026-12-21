@@ -1,5 +1,5 @@
 import { GRANT_EXCLUSION_EXCEPTIONS, SUPPLY_CHAIN_PATHS } from './config.js'
-import { isGrantExcluded, type GrantException } from './fragments.js'
+import { isGrantExcluded, matchesPath, type GrantException } from './fragments.js'
 
 /**
  * The reviewer profiles (#3866) — ONE table that decides which reviews the
@@ -52,6 +52,10 @@ export interface ReviewProfileRow {
   paths: readonly string[]
   /** Carve-outs from `paths` (the supply-chain test sources, #3213). */
   except?: readonly GrantException[]
+  /** Paths that NEVER select this row, even when `paths` matches them. The
+   *  crypto row's basename families match at any depth, which also catches
+   *  prose and tooling ABOUT crypto; this list keeps those out (#3866 N2). */
+  exclude?: readonly string[]
 }
 
 /**
@@ -108,6 +112,14 @@ const SECURITY_PATHS: readonly string[] = [
  * Keychain/identity/decryptor/reader services, the Android note envelopes,
  * the client hub-chain API); patterns close that whole class, not just the
  * instances. `crypto-review.test.ts` pins every file the plan names.
+ *
+ * The families are broad ON PURPOSE, but a basename matched at any depth
+ * also catches prose and tooling ABOUT crypto — docs and site guides, the
+ * crypto benchmark workflow, this reviewer's own definition, Ansible backup
+ * playbooks, the fleet's identity modules, and UI that merely displays crypto
+ * state. `CRYPTO_EXCLUDES` below keeps those out (#3866 gate N2): they are
+ * not encryption-critical code, and each would spend a Fable slot and an
+ * Opus review on an unrelated PR.
  */
 const CRYPTO_PATHS: readonly string[] = [
   // Whole directories: the crate, the Android crypto module, and the protocol
@@ -172,10 +184,34 @@ const CRYPTO_PATHS: readonly string[] = [
   'pin-lockout',
 ]
 
+/**
+ * Never select crypto, even when a `CRYPTO_PATHS` family matches (#3866 gate
+ * N2). Directory prefixes are rooted (`matchesPath`): `docs/` is the repo's
+ * docs tree, not `apps/ios/docs/`. The basename entries are the two UI
+ * lookalikes the families caught: Android's auto-backup configuration (not
+ * the encrypted backup feature) and the hub-chain banners (UI that displays
+ * chain state, not the chain itself). Every entry is pinned against the real
+ * tracked tree in `crypto-review.test.ts` — a dead exclusion is a routing lie
+ * in the other direction.
+ */
+const CRYPTO_EXCLUDES: readonly string[] = [
+  'docs/',
+  'site/',
+  'orchestrator/',
+  'tests/orchestrator/',
+  'deploy/',
+  '.github/',
+  '.claude/',
+  'scripts/',
+  'backup_rules.xml',
+  'HubChainBanner',
+  'hub-chain-banner',
+]
+
 export const REVIEW_PROFILES: readonly ReviewProfileRow[] = [
   { agent: GENERAL_REVIEWER_AGENT, idPrefix: 'F', label: undefined, paths: [] },
   { agent: SECURITY_REVIEWER_AGENT, idPrefix: 'S', label: 'review:security', paths: SECURITY_PATHS },
-  { agent: CRYPTO_SECURITY_REVIEWER_AGENT, idPrefix: 'C', label: 'review:crypto', paths: CRYPTO_PATHS },
+  { agent: CRYPTO_SECURITY_REVIEWER_AGENT, idPrefix: 'C', label: 'review:crypto', paths: CRYPTO_PATHS, exclude: CRYPTO_EXCLUDES },
   {
     agent: SUPPLY_CHAIN_REVIEWER_AGENT, idPrefix: 'SC', label: 'review:supply-chain',
     // The same list fleet/verify names (config.ts), carve-outs included.
@@ -198,10 +234,13 @@ export function profileRowForLabel(label: string): ReviewProfileRow | undefined 
 export const REVIEW_LABEL_PREFIX = 'review:'
 
 /** The changed files a row's paths select. The general reviewer (empty
- *  paths) selects every diff; the supply-chain row honours its carve-outs. */
+ *  paths) selects every diff; the supply-chain row honours its carve-outs,
+ *  and the crypto row its `exclude` list (prose/tooling/UI about crypto). */
 export function profileMatchedFiles(row: ReviewProfileRow, changedFiles: readonly string[]): string[] {
   if (row.paths.length === 0) return [...changedFiles]
-  return changedFiles.filter((f) => isGrantExcluded(f, row.paths, row.except ?? []))
+  return changedFiles.filter((f) =>
+    isGrantExcluded(f, row.paths, row.except ?? []) &&
+    !(row.exclude ?? []).some((p) => matchesPath(f, p)))
 }
 
 /** The finding-ID prefix for a reviewer's display name in the composed

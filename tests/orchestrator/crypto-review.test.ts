@@ -153,7 +153,7 @@ describe('crypto routing through the reviewer-profile table', () => {
 // gitignore semantics GitHub applies. It covers the HIGH-IMPACT paths the
 // crypto and security profiles select (the set the retired CRYPTO_REVIEW_PATHS
 // derived from); the wider table additions are pinned as tracked-file paths
-// in specialist.test.ts, and their CODEOWNERS ownership is the owning lane's
+// by the table rail below, and their CODEOWNERS ownership is the owning lane's
 // to add.
 describe('crypto paths are owned in CODEOWNERS, not only gated in code', () => {
   it('owns every tracked high-impact file the crypto and security profiles select', () => {
@@ -168,5 +168,96 @@ describe('crypto paths are owned in CODEOWNERS, not only gated in code', () => {
         for (const f of under) expect(owner.owns(f), `${f} has no CODEOWNERS owner`).toBe(true)
       }
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The table is real (#3866): every path any row names matches a tracked file
+// — a dead entry is a routing lie. This rail lives HERE, not in
+// specialist.test.ts: it lists the whole tracked tree (`trackedFiles()` runs
+// `git ls-files`), a WIDE read, and fleet/verify splits the suite by the BASE
+// commit's groups — this file is already wide there, specialist.test.ts is
+// not (#3866 gate N1). `trackedFiles` falls back to a directory walk in the
+// `.git`-less export fleet/verify judges (#3866 gate F1).
+// ---------------------------------------------------------------------------
+describe('rail: every path in the reviewer-profile table matches a tracked file', () => {
+  it('every path in the table matches a tracked file', () => {
+    const tracked = trackedFiles()
+    for (const row of REVIEW_PROFILES) {
+      for (const p of row.paths) {
+        expect(tracked.some((f) => matchesPath(f, p)), `${row.agent}: path "${p}" matches no tracked file`).toBe(true)
+      }
+    }
+  })
+
+  it('every crypto exclusion matches a tracked file — a dead exclusion is a routing lie too', () => {
+    const tracked = trackedFiles()
+    expect(cryptoRow.exclude?.length, 'the crypto row has no exclude list').toBeGreaterThan(0)
+    for (const p of cryptoRow.exclude ?? []) {
+      expect(tracked.some((f) => matchesPath(f, p)), `crypto exclusion "${p}" matches no tracked file`).toBe(true)
+    }
+  })
+})
+
+// #3866 gate N2: the basename families match at any depth, which also caught
+// prose and tooling ABOUT crypto (453 tracked files, up from 240). Every
+// sample below is a real tracked file the unanchored families matched and
+// that must never spend a Fable slot or an Opus crypto review: docs and site
+// guides, the crypto benchmark workflow, the reviewer's own definition,
+// Ansible backup playbooks, the fleet's identity modules, Android's
+// auto-backup rules and the hub-chain banner UI.
+describe('crypto excludes: prose, tooling and UI about crypto never select it (N2)', () => {
+  const FALSE_POSITIVES = [
+    // docs/ — prose about crypto, not crypto code
+    'docs/protocol/crypto/labels-and-envelopes.md',
+    'docs/epics/epic-81-native-crypto.md',
+    'docs/operations/backup-restore.md',
+    // site/ — marketing diagrams and guides
+    'site/public/diagrams/crypto-primitives.svg',
+    'site/src/content/guides/en/encryption-keys.md',
+    // orchestrator/ and tests/orchestrator/ — the fleet's own identity code
+    'orchestrator/src/identity.ts',
+    'tests/orchestrator/repo-identity.ts',
+    'tests/orchestrator/crypto-review.test.ts',
+    // scripts/ — tooling that checks or runs crypto, not crypto itself
+    'scripts/check-db-identity.ts',
+    'scripts/test-crypto.sh',
+    // deploy/ — Ansible backup playbooks and the TLS identity check
+    'deploy/ansible/playbooks/backup.yml',
+    'deploy/ansible/roles/backup-postgres/templates/backup-postgres.sh.j2',
+    'deploy/docker/tls-identity-check.sh',
+    // .github/ and .claude/ — CI benchmark and the reviewer definition itself
+    '.github/workflows/crypto-bench.yml',
+    '.claude/agents/crypto-security-reviewer.md',
+    // UI lookalikes inside the source roots: Android auto-backup config and
+    // the hub-chain banners (display chain state, not the chain itself)
+    'apps/android/app/src/main/res/xml/backup_rules.xml',
+    'apps/android/app/src/main/java/org/llamenos/hotline/ui/hubs/HubChainBanner.kt',
+    'apps/ios/Sources/Views/Components/HubChainBanner.swift',
+    'src/client/components/hub-chain-banner.tsx',
+    'src/client/components/__tests__/hub-chain-banner.test.tsx',
+  ]
+
+  it('the gate\'s false-positive sample selects no crypto', () => {
+    const tracked = trackedFiles()
+    for (const f of FALSE_POSITIVES) {
+      expect(tracked.includes(f), `sample ${f} is not a tracked file — pin a real one`).toBe(true)
+      expect(profileMatchedFiles(cryptoRow, [f]), f).toEqual([])
+    }
+  })
+
+  it('a docs-only diff about crypto earns the general reviewer alone', async () => {
+    const r = await set([
+      'docs/protocol/crypto/labels-and-envelopes.md',
+      'docs/epics/epic-81-native-crypto.md',
+      'site/public/diagrams/crypto-primitives.svg',
+    ])
+    expect(r.ok && r.profiles).toEqual([GENERAL_REVIEWER_AGENT])
+  })
+
+  it('a review:crypto label cannot summon the reviewer on an excluded path', async () => {
+    const r = await set(['docs/protocol/crypto/labels-and-envelopes.md'], ['review:crypto'])
+    expect(r.ok && r.profiles).toEqual([GENERAL_REVIEWER_AGENT])
+    expect(r.ok && r.notes.join()).toContain('review:crypto label ignored')
   })
 })

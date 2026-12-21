@@ -58,7 +58,6 @@ const WIDE_TEST_FILES: readonly string[] = [
   'lane-coverage.test.ts',
   'route.test.ts',
   'shared-test-harness-scope.test.ts',
-  'specialist.test.ts',
   'review-generated-code.test.ts',
 ]
 

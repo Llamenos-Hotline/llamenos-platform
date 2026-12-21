@@ -11,8 +11,6 @@ import { decideReviewSet } from '../../orchestrator/src/ci.js'
 import { VERDICT_CONTRACT, READ_ONLY_CONTRACT, REVIEWER_TOOLS } from '../../orchestrator/src/review.js'
 import { REVIEW_PROFILES, profileMatchedFiles } from '../../orchestrator/src/review-profiles.js'
 import { SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS } from '../../orchestrator/src/config.js'
-import { matchesPath } from '../../orchestrator/src/fragments.js'
-import { trackedFiles } from './codeowners.js'
 import { COMMANDS } from '../../orchestrator/src/cli.js'
 import { parse as parseYaml } from 'yaml'
 
@@ -352,9 +350,11 @@ describe('decideReviewSet', () => {
 })
 
 // ---------------------------------------------------------------------------
-// The table itself (#3866): every row resolves against the real registry,
-// declares the expected model and exactly the reviewer tools, and every path
-// it names matches a tracked file — a dead entry is a routing lie.
+// The table itself (#3866): every row resolves against the real registry and
+// declares the expected model and exactly the reviewer tools. The tracked-tree
+// rail — every path the table names matches a real file — lives in
+// crypto-review.test.ts: it is a WIDE read, and fleet/verify splits by the
+// BASE commit's groups, where this file is narrow (#3866 gate N1).
 // ---------------------------------------------------------------------------
 
 describe('rail: the reviewer-profile table is real', () => {
@@ -373,18 +373,6 @@ describe('rail: the reviewer-profile table is real', () => {
       const front = readFileSync(join(REAL_REGISTRY, `${row.agent}.md`), 'utf8').split(/\n---\n/)[0] ?? ''
       const tools = /^tools:\s*(.+)$/m.exec(front)?.[1]?.split(',').map((t) => t.trim())
       expect(tools, row.agent).toEqual([...REVIEWER_TOOLS])
-    }
-  })
-
-  it('every path in the table matches a tracked file', () => {
-    // `trackedFiles` (codeowners.ts), not a bare `git ls-files`: fleet/verify
-    // judges a `.git`-less `git archive` export where no git command can run,
-    // so the helper falls back to a directory walk there (#3866 gate F1).
-    const tracked = trackedFiles()
-    for (const row of REVIEW_PROFILES) {
-      for (const p of row.paths) {
-        expect(tracked.some((f) => matchesPath(f, p)), `${row.agent}: path "${p}" matches no tracked file`).toBe(true)
-      }
     }
   })
 

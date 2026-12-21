@@ -67,9 +67,6 @@ export const WIDE_TEST_FILES: readonly string[] = [
   'lane-coverage.test.ts',
   'route.test.ts',
   'shared-test-harness-scope.test.ts',
-  // The reviewer-profile table rail lists the tracked tree to prove every
-  // path the table names is real (#3866) — the same `git ls-files` read.
-  'specialist.test.ts',
   // The real-codegen case spawns `bun run codegen` in the repo. Its child reads the
   // protocol tool and schemas, which the fs fence cannot observe; those changes set
   // backend=true and orchestrator=false, so this integration test must always run wide.

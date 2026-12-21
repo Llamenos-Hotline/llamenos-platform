@@ -211,6 +211,22 @@ describe('the shared Fable ISO-week pass ledger', () => {
     expect(slots(dir)).toEqual(['slot-2.json'])
   })
 
+  it('a stale version-1 record is refused as invalid and never refunded — the Opus verdict stands (F8)', async () => {
+    // Version 1 predated the required `pr` field. The version bump makes the
+    // refusal explicit: a v1 record is invalid, not a slot with no PR, and it
+    // is never rewritten or refunded — the reservation fails safe to Opus.
+    const weekDir = join(dir, 'fable-review-budget', '2026-W51')
+    mkdirSync(weekDir, { recursive: true })
+    const v1 = { version: 1, week: '2026-W51', slot: 1, timestamp: NOW.toISOString(), model: MODEL, pid: process.pid }
+    writeFileSync(join(weekDir, 'slot-1.json'), JSON.stringify(v1))
+    const result = await reserveFableReviewPass(input(), options(dir))
+    expect(result.status).toBe('refused')
+    expect(result.status === 'refused' && result.reason).toContain('invalid and is never refunded')
+    expect(result.status === 'refused' && result.reason).toContain('The Opus verdict stands')
+    expect(readFileSync(join(weekDir, 'slot-1.json'), 'utf8')).toBe(JSON.stringify(v1))
+    expect(slots(dir)).toEqual(['slot-1.json'])
+  })
+
   it('still refuses an unexpected entry rather than infer free slots', async () => {
     const weekDir = join(dir, 'fable-review-budget', '2026-W51')
     mkdirSync(weekDir, { recursive: true })
