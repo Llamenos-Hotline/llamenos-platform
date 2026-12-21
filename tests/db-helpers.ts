@@ -552,6 +552,36 @@ export class TestDB {
     )
   }
 
+  /**
+   * Move a WebAuthn challenge's issue time `minutes` into the past. Its lifetime is
+   * measured from `webauthn_challenges.created_at` on the server clock, and no API
+   * can make a challenge older.
+   */
+  static async backdateWebAuthnChallenge(challengeId: string, minutes: number): Promise<void> {
+    const rows = await (await sql())`
+      UPDATE webauthn_challenges
+         SET created_at = created_at - make_interval(mins => ${minutes})
+       WHERE challenge_id = ${challengeId}
+      RETURNING challenge_id`
+    if (rows.length !== 1) throw new Error(`backdateWebAuthnChallenge: no challenge ${challengeId}`)
+  }
+
+  /** Pubkeys of the active super-admins: what the server's "an admin exists" check counts. */
+  static async activeSuperAdmins(): Promise<string[]> {
+    const rows = await (await sql())<{ pubkey: string }[]>`
+      SELECT pubkey FROM users WHERE active AND roles @> ARRAY['role-super-admin']::text[]`
+    return rows.map(r => r.pubkey)
+  }
+
+  /**
+   * Activate or deactivate exactly these users. Taking every super-admin out of
+   * service is the state a fresh instance bootstraps from, and unlike
+   * `/test-reset-no-admin` it can be undone without wiping the database.
+   */
+  static async setUsersActive(pubkeys: string[], active: boolean): Promise<void> {
+    await (await sql())`UPDATE users SET active = ${active} WHERE pubkey = ANY(${pubkeys})`
+  }
+
   /** Close the database connection pool. */
   static async close(): Promise<void> {
     // Deliberately does NOT go through sql(): closing a connection that was

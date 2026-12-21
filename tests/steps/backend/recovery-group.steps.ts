@@ -44,7 +44,7 @@ const ADMIN_PUBKEY = seedHexToPubkey(ADMIN_SEED)
 
 // ── State ──────────────────────────────────────────────────────────
 
-interface RecoveryGroupState {
+export interface RecoveryGroupState {
   hubId?: string
   adminSeed: string
   limitedUserSeed?: string
@@ -105,16 +105,16 @@ interface RecoveryGroupState {
   }
 }
 
-const STATE_KEY = 'recovery_group'
+export const RECOVERY_GROUP_STATE_KEY = 'recovery_group'
 
 function getS(world: Record<string, unknown>): RecoveryGroupState {
-  return getState<RecoveryGroupState>(world, STATE_KEY)
+  return getState<RecoveryGroupState>(world, RECOVERY_GROUP_STATE_KEY)
 }
 
 const BASE_URL = process.env.TEST_HUB_URL ?? 'http://localhost:3000'
 
 Before({ tags: '@backend' }, async ({ world }) => {
-  setState<RecoveryGroupState>(world, STATE_KEY, {
+  setState<RecoveryGroupState>(world, RECOVERY_GROUP_STATE_KEY, {
     adminSeed: ADMIN_SEED,
     holderSeeds: [],
     holderPubkeys: [],
@@ -245,7 +245,7 @@ function canonicalizeJson(value: unknown): unknown {
   return value
 }
 
-function computeSigchainLinkHash(
+export function computeSigchainLinkHash(
   seqNo: number,
   prevHash: string | null,
   payload: unknown,

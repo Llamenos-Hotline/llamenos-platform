@@ -744,7 +744,7 @@ publicRoutes.post('/initiate',
       const notifierToken = c.env.SIGNAL_NOTIFIER_BEARER_TOKEN || ''
 
       try {
-        const res = await safeFetch(`${notifierUrl}/api/send`, {
+        const res = await safeFetch(`${notifierUrl.replace(/\/+$/, '')}/api/notify`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

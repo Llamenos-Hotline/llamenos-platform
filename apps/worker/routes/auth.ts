@@ -4,8 +4,8 @@ import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
 import { checkRateLimit } from '../lib/helpers'
-import { verifyAuthToken } from '../lib/auth'
-import { auth as authMiddleware } from '../middleware/auth'
+import { consumeAuthToken, verifyAuthToken } from '../lib/auth'
+import { auth as authMiddleware, authUnavailable } from '../middleware/auth'
 import { checkPermission } from '../middleware/permission-guard'
 import { loginBodySchema, bootstrapBodySchema, profileUpdateBodySchema, availabilityBodySchema, transcriptionToggleBodySchema } from '@protocol/schemas/auth'
 import { loginResponseSchema, meResponseSchema } from '@protocol/schemas/auth'
@@ -64,11 +64,22 @@ auth.post('/login',
 
     // Verify Ed25519 auth token signature before returning any user information
     const url = new URL(c.req.url)
-    const isValid = await verifyAuthToken({ pubkey: body.pubkey, timestamp: body.timestamp, token: body.token, nonce: body.nonce }, c.req.method, url.pathname)
+    const authPayload = { pubkey: body.pubkey, timestamp: body.timestamp, token: body.token, nonce: body.nonce }
+    const isValid = await verifyAuthToken(authPayload, c.req.method, url.pathname)
     if (!isValid) return c.json({ error: 'Authentication failed' }, 401)
+
+    // A signed request is single-use here as on every authenticated route, so a
+    // captured sign-in cannot be sent again while its timestamp is still fresh.
+    const consumed = await consumeAuthToken(authPayload, services.identity)
+    if (consumed === 'nonce_store_unavailable') return authUnavailable(c)
+    if (consumed !== 'consumed') return c.json({ error: 'Authentication failed' }, 401)
 
     try {
       const volunteer = await services.identity.getUser(body.pubkey)
+
+      // A deactivated account gets the same answer as an unknown key, before the
+      // role restore below can touch it.
+      if (!volunteer.active) return c.json({ error: 'Authentication failed' }, 401)
 
       // Defensive: if this pubkey matches ADMIN_PUBKEY but has lost its admin role
       // (e.g., due to a race condition during test-reset), restore it immediately.
