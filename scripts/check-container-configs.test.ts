@@ -1,6 +1,6 @@
 // @suite: repo
 /**
- * Rails for scripts/ci/scan-container-configs.ts (#3920): a scanner that skips a
+ * Rails for scripts/check-container-configs.ts (#3920): a scanner that skips a
  * file and exits 0 must fail here, and every tracked Dockerfile and compose file
  * must be one the scan lists.
  *
@@ -10,7 +10,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { spawnGit } from '../lib/git-ancestry'
+import { spawnGit } from './lib/git-ancestry'
 import {
   CannotScan,
   discover,
@@ -22,12 +22,12 @@ import {
   withDetectionMarker,
   type Finding,
   type TrivyReport,
-} from './scan-container-configs'
-import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+} from './check-container-configs'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
 
 afterAll(cleanupTmpDirs)
 
-const REPO = join(import.meta.dir, '..', '..')
+const REPO = join(import.meta.dir, '..')
 
 function repo(files: Record<string, string>): string {
   const root = tmpDir('container-configs-')

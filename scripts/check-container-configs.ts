@@ -12,14 +12,14 @@
  * Exit codes: 0 clean, 1 a CRITICAL/HIGH finding, a stale exclusion or an inline
  * mute comment, 2 a tracked file was not scanned or a scanner did not run.
  *
- *   bun scripts/ci/scan-container-configs.ts [--sarif <path>]
+ *   bun scripts/check-container-configs.ts [--sarif <path>]
  *
  * Needs `docker` and `trivy` on PATH.
  */
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { spawnGit } from '../lib/git-ancestry'
+import { spawnGit } from './lib/git-ancestry'
 
 /** Pinned by digest: the tags of this image were overwritten upstream in April 2026. */
 export const KICS_IMAGE =
@@ -283,10 +283,10 @@ export function run(root: string, sarif: string | undefined, log: (line: string)
     for (const f of verdict.reported) log(`report-only ${f.severity} ${where(f)} ${f.rule} ${f.title} ${f.at}`)
     for (const f of verdict.blocking) log(`::error file=${f.file},line=${f.line ?? 1}::${f.severity} ${f.rule} ${f.title} ${f.at}`)
     for (const e of verdict.stale) {
-      log(`::error::Stale exclusion: ${e.rule} in ${e.file} matches no finding. Remove it from scripts/ci/scan-container-configs.ts.`)
+      log(`::error::Stale exclusion: ${e.rule} in ${e.file} matches no finding. Remove it from scripts/check-container-configs.ts.`)
     }
     for (const at of mutes) {
-      log(`::error::Inline mute comment at ${at}. Accept a finding in EXCLUSIONS (scripts/ci/scan-container-configs.ts), with a reason.`)
+      log(`::error::Inline mute comment at ${at}. Accept a finding in EXCLUSIONS (scripts/check-container-configs.ts), with a reason.`)
     }
     if (verdict.blocking.length + verdict.stale.length + mutes.length > 0) return 1
     log(`No CRITICAL/HIGH findings in ${files.length} files.`)
@@ -303,5 +303,5 @@ export function run(root: string, sarif: string | undefined, log: (line: string)
 if (import.meta.main) {
   const flag = process.argv.indexOf('--sarif')
   const sarif = flag === -1 ? undefined : resolve(process.argv[flag + 1])
-  process.exit(run(join(import.meta.dir, '..', '..'), sarif))
+  process.exit(run(join(import.meta.dir, '..'), sarif))
 }

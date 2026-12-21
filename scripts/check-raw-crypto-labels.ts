@@ -12,11 +12,11 @@
  * (git failed, a required root has no tracked source, a tracked file is
  * unreadable). "Could not look" is never "clean".
  *
- *   bun scripts/ci/check-raw-crypto-labels.ts [repo-root]
+ *   bun scripts/check-raw-crypto-labels.ts [repo-root]
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { spawnGit } from '../lib/git-ancestry'
+import { spawnGit } from './lib/git-ancestry'
 
 export const REQUIRED_ROOTS: readonly string[] = [
   'apps/android/app/src/main/',
@@ -35,7 +35,7 @@ const SOURCE_FILE = /\.(ts|tsx|mts|cts|rs|swift|kt|kts)$/
 const TEST_PATH = /(^|\/)(tests|Tests|test|androidTest|__tests__)\/|\.(test|spec)\./
 
 /** Files that may spell a label out: where the constants are defined, and this checker. */
-const DEFINING_FILES = /labels\.rs$|hub-event-crypto\.ts$|^scripts\/ci\/check-raw-crypto-labels\.ts$/
+const DEFINING_FILES = /labels\.rs$|hub-event-crypto\.ts$|^scripts\/check-raw-crypto-labels\.ts$/
 
 const NEEDLE = '"llamenos:'
 
@@ -104,7 +104,7 @@ export function run(root: string, log: (line: string) => void = console.log): 0 
     for (const violation of violations) log(violation)
   }
   for (const dir of missingRoots) {
-    log(`::error::No tracked source under ${dir}: it was renamed or removed. Update REQUIRED_ROOTS in scripts/ci/check-raw-crypto-labels.ts.`)
+    log(`::error::No tracked source under ${dir}: it was renamed or removed. Update REQUIRED_ROOTS in scripts/check-raw-crypto-labels.ts.`)
   }
   if (missingRoots.length > 0) return 2
   if (violations.length > 0) return 1
@@ -112,4 +112,4 @@ export function run(root: string, log: (line: string) => void = console.log): 0 
   return 0
 }
 
-if (import.meta.main) process.exit(run(process.argv[2] ?? join(import.meta.dir, '..', '..')))
+if (import.meta.main) process.exit(run(process.argv[2] ?? join(import.meta.dir, '..')))

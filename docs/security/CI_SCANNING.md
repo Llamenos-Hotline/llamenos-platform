@@ -16,11 +16,11 @@ Ruleset `main` (15885614) requires exactly `ci-status`, `gitleaks`, `CodeQL`,
 | Dependency audit, per change | `ci.yml` `audit` | every tracked `bun.lock` tree, by scope (shipped vs tooling) | every code change; docs-only skips | via `ci-status` |
 | Dependency audit, scheduled | `audit.yml` | the same `bun.lock` trees, plus the `audit-deadline` tracking issues | daily, dispatch | no |
 | `bun audit`, `cargo audit`, `cargo deny` | `security-audit.yml` | JS and Rust dependency trees | daily; push/PR on manifests, lockfiles, Dockerfiles, Compose files, `deploy/docker/**`; dispatch; skips release PRs | no |
-| Trivy config scan | `security-audit.yml` `dockerfile-scan` | every tracked Dockerfile (`scripts/ci/scan-container-configs.ts`) | same as above | no |
+| Trivy config scan | `security-audit.yml` `dockerfile-scan` | every tracked Dockerfile (`scripts/check-container-configs.ts`) | same as above | no |
 | KICS Compose scan | the same job and script | every tracked Compose file: any YAML with a top-level `services:`, or named `docker-compose*` | same as above | no |
 | Trivy image scan | `security-audit.yml` `image-scan` | the `app`, `static` and `build` images | same as above | no |
 | Trivy release gate | `release.yml` `docker-stable` | the exact release image, before anything is published | release dispatch on main | gates publish, not merge |
-| Crypto guardrails (gate) | `ci.yml` `crypto-guardrails` | raw crypto-label literals in every tracked TS/Rust/Swift/Kotlin file that is not test code (`scripts/ci/check-raw-crypto-labels.ts`); pinned-index snapshots against the merge base | every non-docs change | via `ci-status` |
+| Crypto guardrails (gate) | `ci.yml` `crypto-guardrails` | raw crypto-label literals in every tracked TS/Rust/Swift/Kotlin file that is not test code (`scripts/check-raw-crypto-labels.ts`); pinned-index snapshots against the merge base | every non-docs change | via `ci-status` |
 | Crypto guardrails (warn) | `security-audit.yml` `crypto-guardrails` | `unwrap()`, non-`OsRng` RNG, hardcoded keys in the crypto crate | daily, dispatch | no |
 
 Gates: the config scans (Trivy and KICS) fail on CRITICAL/HIGH
@@ -40,7 +40,7 @@ A scanner that skips a file exits 0, so neither check trusts an exit code alone.
   Compose file only when an `image:` or `build:` line follows `services:`, and
   skipped 7 of 12 overlay files without it; the staged copy of each file
   therefore gets an `x-kics-detect` extension, which Compose ignores and no
-  query reads. `scan-container-configs.test.ts` fails when a tracked file does
+  query reads. `check-container-configs.test.ts` fails when a tracked file does
   not match the workflow's `paths` filter.
 - **Raw-label scan.** The job fails (exit 2) if git cannot list the tree, a
   tracked source file cannot be read, or one of the product trees named in
@@ -52,7 +52,7 @@ after checking the release.
 
 ## Accepted findings and exclusions
 
-`EXCLUSIONS` in `scripts/ci/scan-container-configs.ts` is the only place a
+`EXCLUSIONS` in `scripts/check-container-configs.ts` is the only place a
 finding is accepted. Each entry has a reason, and an entry that matches nothing
 fails the job. Inline `kics-scan` / `trivy:ignore` comments fail it too, and the
 repo's `.trivyignore` (secret rules) is not applied to this scan.
@@ -85,9 +85,9 @@ repo's `.trivyignore` (secret rules) is not applied to this scan.
   under `deploy/ansible/` are not YAML until rendered.
 - **Compose files are judged one at a time, unrendered.** An overlay is not
   merged with its base, and `${VAR}` values are not resolved.
-- **A Compose file with an unusual name starts the scan only on the daily run**,
-  if it also sits outside `deploy/docker/`. The next change to `scripts/ci/`
-  fails its path-filter test.
+- **A Compose file with an unusual name, outside `deploy/docker/`, is missed by
+  the workflow's `paths` filter.** The `ci.yml` repo tests fail the PR that adds
+  it until the filter names it.
 - **The config scan is not a required check.** A finding fails its job, not the
   merge. First-run MEDIUM findings are tracked in #3925.
 - **C/C++ has no leg and no translation unit.** The two C-family files are headers:
