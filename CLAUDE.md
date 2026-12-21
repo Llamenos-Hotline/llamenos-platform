@@ -28,7 +28,7 @@ All platforms implement the same protocol: `docs/protocol/PROTOCOL.md`
 ## Tech Stack
 
 - **Runtime/Package Manager**: Bun (monorepo with `workspaces`)
-- **Tooling**: [mise](https://mise.jdx.dev/) — polyglot version manager; pins Bun 1.3.5, JDK 17, Ruby 3.3. Rust/Swift are NOT mise-managed (handled by `rust-toolchain.toml` / Xcode). Run `mise install` once after cloning.
+- **Tooling**: [mise](https://mise.jdx.dev/) — polyglot version manager; pins Bun 1.5.0, JDK 17, Ruby 3.3. Rust/Swift are NOT mise-managed (handled by `rust-toolchain.toml` / Xcode). Run `mise install` once after cloning.
 - **Desktop**: Tauri v2 + Vite + TanStack Router + shadcn/ui — native Rust backend with webview frontend
 - **iOS**: Native SwiftUI (iOS 17+, `@Observable`, SPM)
 - **Android**: Native Kotlin 2.5/Compose (minSdk 26, Material 3, Hilt DI + KSP, AGP 9.5.3, Gradle 9.9.4)
@@ -184,7 +184,7 @@ docs/
 - **Zod `.optional().default()` pattern**: Always use `.optional().default(value)` for fields with defaults in `packages/protocol/schemas/`. Never use bare `.default(value)` — it produces wrong JSON Schema output in Zod 4, breaking Kotlin/Swift codegen defaults. The Kotlin post-processor in `codegen.ts` reads `"default"` values from JSON Schema and injects them into generated `@Serializable` data classes.
 - **…and it collides with `.partial()` (#1643)**: `.partial()` makes a field optional but does NOT strip its inner `.default()`, so a PATCH body derived as `createXBodySchema.partial()` MATERIALISES a default for every key the client omitted. `update.parse({})` on a create schema carrying `assignedTo: z.array(...).optional().default([])` returns `{"assignedTo":[]}` — and a service that writes a column only `if (input.field !== undefined)` cannot tell that apart from an explicit clear. Live consequences: `records.ts` clears assignees and wipes `blindIndexes` (client-computed HMACs the server cannot rebuild), `events.ts` wipes `blindIndexes` and resets `locationPrecision` — a privacy control — and the `platform-settings.ts` sub-schemas reset `sessionPolicy` to its default session and inactivity ceilings, silently weakening session security. `contacts-v2.ts` is the only `.partial()` schema in the repo that is safe, because its create schema declares no defaults. **Deriving a PATCH schema from a create schema requires stripping the defaults** — never `create.partial()` on a schema that has any.
 - **Schemas moved to protocol**: All Zod schemas live in `packages/protocol/schemas/` (moved from `apps/worker/schemas/`). Worker routes import from `@protocol/schemas`. Old epic docs may reference the old path — the new path is canonical.
-- **mise version management**: `.mise.toml` pins Bun 1.3.5, JDK 17, Ruby 3.3. Rust is NOT pinned in mise — `rust-toolchain.toml` files handle it via rustup. Swift is NOT pinned — managed by Xcode. Use `.mise.local.toml` for personal overrides; never edit `.mise.toml` for local preferences.
+- **mise version management**: `.mise.toml` pins Bun 1.5.0, JDK 17, Ruby 3.3. Rust is NOT pinned in mise — `rust-toolchain.toml` files handle it via rustup. Swift is NOT pinned — managed by Xcode. Use `.mise.local.toml` for personal overrides; never edit `.mise.toml` for local preferences.
 - **Run `mise install` after pulling**: Tool versions in `.mise.toml` may change between commits.
 - **Load testing**: k6-based load tests available via `bun run load:*` scripts for performance validation
 

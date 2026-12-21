@@ -22,15 +22,12 @@
 ARG TARGETARCH
 
 # Stage 1: Install runtime deps
-FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS deps
-# This runtime base is pinned independently of .mise.toml's `bun = "1.3.5"`.
-# .mise.toml pins the *developer/CI tool* version (kept in sync with
-# .github/workflows/ci.yml's bun-version input); this image is the
-# *production container* base and tracks its own Dependabot-driven minor
-# bumps on its own schedule. The two are allowed to diverge — Bun's runtime
-# compatibility across 1.3.x/1.4.x minors is not the same contract as "CI
-# uses the same tool version everywhere". Update via Dependabot or on a new
-# minor release.
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS deps
+# One Bun version everywhere (#3865): this runtime base, .mise.toml and every
+# workflow's bun-version pin the SAME version, enforced by
+# scripts/ci/bun-version-pins.test.ts. Tests run on the Bun that ships.
+# Digest pinned; refresh it with scripts/update-image-digests.sh and bump
+# every pin together in one PR.
 WORKDIR /app
 COPY package.json bun.lockb ./
 # Copy workspace package.json stubs so bun can resolve the workspace graph from the
@@ -87,13 +84,12 @@ ADD --chmod=0644 https://curl.se/ca/cacert.pem /cacert.pem
 ADD https://curl.se/ca/cacert.pem.sha256 /cacert.pem.sha256
 
 # Stage 3: Production
-FROM oven/bun:1.5-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS app-base
-# Pinned independently of .mise.toml's dev/CI `bun = "1.3.5"` — see the
-# `deps` stage comment above for why the two are allowed to diverge. Update
-# via Dependabot.
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS app-base
+# Same Bun version as .mise.toml / CI (#3865) — see the `deps` stage comment;
+# scripts/ci/bun-version-pins.test.ts fails on any divergence.
 
 # Apply outstanding Debian security updates on top of the pinned base.
-# The base digest above is the newest published for the `1.4.0-slim` tag, so a
+# The base digest above is the newest published for the `1.5.0-slim` tag, so a
 # digest bump cannot pick these up: when Debian publishes a security update the
 # upstream image lags it, and security-audit.yml's image-scan gate (fail on
 # FIXABLE CRITICAL) goes red on a base the tag can't move off. Upgrading here
@@ -244,7 +240,7 @@ FROM app-${TARGETARCH} AS app
 
 # Stage 4: Install full JS deps (incl. devDependencies) for the SPA build.
 # Separate from the `deps` stage above, which installs --production only.
-FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS frontend-deps
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS frontend-deps
 WORKDIR /app
 COPY package.json bun.lockb ./
 COPY packages/crypto/package.json packages/crypto/package.json

@@ -17,15 +17,20 @@ import { parse as parseYaml } from 'yaml'
  * The fix has three parts, all pinned below:
  *
  *   1. A probe step (`id: host_bun`) judges every Bun the runner has — the
- *      one PATH resolves, then the installer's default ~/.bun/bin/bun —
+ *      one PATH resolves, then the installer's default ~/.bun/bin/bun, then
+ *      the mise install of EXACTLY the pinned version (its fixed default
+ *      path, plus `mise where bun@$BUN_VERSION` when mise is on PATH) —
  *      and uses the first whose `bun --version` is exactly BUN_VERSION.
  *      A non-pinned PATH Bun must NOT shadow a pinned one installed beside
  *      it (the review box's PATH `bun` is a Volta shim at 1.3.11 while
  *      ~/.bun/bin/bun is 1.3.5; judging only the first candidate failed
- *      every run, #2437's own gate included). When Bun exists but none is
- *      the pin, the job fails LOUDLY (`bun-version-mismatch`): never review
- *      with an unpinned toolchain, never silently accept whatever is
- *      installed.
+ *      every run, #2437's own gate included). The mise candidate is the
+ *      #3870 half of the same rule: the box keeps its default Bun for the
+ *      reviews main still needs and installs the pin beside it through
+ *      mise, so a Bun-bump PR must be reviewable without swapping the
+ *      box's default. When Bun exists but none is the pin, the job fails
+ *      LOUDLY (`bun-version-mismatch`): never review with an unpinned
+ *      toolchain, never silently accept whatever is installed.
  *   2. `setup-bun` runs only when the probe found no Bun at all, so the
  *      stall-prone download is no longer on the self-hosted box's path.
  *      (The `synchronize` arm's ubuntu-latest runner has no Bun, so the
@@ -48,7 +53,7 @@ const FLEET_REVIEW_YML = join(process.cwd(), '.github', 'workflows', 'fleet-revi
 const JOB = 'fleet-review'
 const PROBE_NAME = "Use the runner's own Bun when it is the pinned version"
 const SETUP_NAME = 'Setup Bun'
-const PINNED_BUN = '1.3.5' // BUN_VERSION at the top of fleet-review.yml
+const PINNED_BUN = '1.5.0' // BUN_VERSION at the top of fleet-review.yml
 const FAILED_MARKER = 'fleet/review FAILED:'
 const REASON_TOKEN = 'bun-version-mismatch'
 
@@ -112,6 +117,22 @@ function plantBun(dir: string, version: string): string {
   mkdirSync(dir, { recursive: true })
   const bin = join(dir, 'bun')
   writeFileSync(bin, `#!/bin/sh\necho '${version}'\n`)
+  chmodSync(bin, 0o755)
+  return bin
+}
+
+/** A stub `mise` that answers `where <spec>` with the recorded directory and
+ *  exits non-zero for everything else (an empty record models "mise is on
+ *  PATH but the pinned version is not installed"). Returns the binary's path. */
+function plantMise(dir: string, answers: Record<string, string>): string {
+  mkdirSync(dir, { recursive: true })
+  const bin = join(dir, 'mise')
+  const lines = ['#!/bin/sh']
+  for (const [spec, target] of Object.entries(answers)) {
+    lines.push(`if [ "$1" = "where" ] && [ "$2" = "${spec}" ]; then echo '${target}'; exit 0; fi`)
+  }
+  lines.push('exit 1')
+  writeFileSync(bin, lines.join('\n') + '\n')
   chmodSync(bin, 0o755)
   return bin
 }
@@ -251,6 +272,85 @@ describe('rail: the host-Bun probe and the setup-bun fallback (#1887)', () => {
     expect(output).toContain('1.3.11')
     expect(output).toContain('1.2.0')
     expect(ghOutput).not.toContain('usable=true')
+  })
+
+  it('a non-pinned PATH bun and ~/.bun/bin/bun do not shadow the pinned mise install (#3870: the box default stays 1.3.5)', () => {
+    const shimDir = join(scratch, 'volta-bin')
+    plantBun(shimDir, '1.3.5')
+    const home = join(scratch, 'home')
+    plantBun(join(home, '.bun', 'bin'), '1.3.5')
+    const miseBinDir = join(home, '.local', 'share', 'mise', 'installs', 'bun', PINNED_BUN, 'bin')
+    plantBun(miseBinDir, PINNED_BUN)
+    const { status, ghOutput, ghPath } = runProbe({ bunDirs: [shimDir], home })
+    expect(status).toBe(0)
+    expect(ghOutput).toContain('usable=true')
+    // The pinned mise Bun's directory is what gets prepended — not the default's.
+    expect(ghPath).toContain(miseBinDir)
+    expect(ghPath).not.toContain(shimDir)
+  })
+
+  it('a runner whose only Bun is the pinned mise install (no PATH bun, no ~/.bun) is used', () => {
+    const home = join(scratch, 'home')
+    const miseBinDir = join(home, '.local', 'share', 'mise', 'installs', 'bun', PINNED_BUN, 'bin')
+    plantBun(miseBinDir, PINNED_BUN)
+    const { status, ghOutput, ghPath } = runProbe({ home })
+    expect(status).toBe(0)
+    expect(ghOutput).toContain('usable=true')
+    expect(ghPath).toContain(miseBinDir)
+  })
+
+  it('mise on PATH resolves a pinned install outside the default data dir (mise where)', () => {
+    const home = join(scratch, 'home')
+    mkdirSync(home, { recursive: true })
+    const customDir = join(scratch, 'custom-mise', 'bun', PINNED_BUN)
+    const binDir = join(customDir, 'bin')
+    plantBun(binDir, PINNED_BUN)
+    const miseStubDir = join(scratch, 'mise-bin')
+    plantMise(miseStubDir, { [`bun@${PINNED_BUN}`]: customDir })
+    const { status, ghOutput, ghPath } = runProbe({ bunDirs: [miseStubDir], home })
+    expect(status).toBe(0)
+    expect(ghOutput).toContain('usable=true')
+    expect(ghPath).toContain(binDir)
+  })
+
+  it('mise present but the pinned version not installed does not rescue a stale toolchain — still fails LOUDLY', () => {
+    const staleDir = join(scratch, 'stale-bin')
+    plantBun(staleDir, '1.3.5')
+    const home = join(scratch, 'home')
+    mkdirSync(home, { recursive: true })
+    const miseStubDir = join(scratch, 'mise-bin')
+    plantMise(miseStubDir, {})
+    const { status, output, ghOutput } = runProbe({ bunDirs: [staleDir, miseStubDir], home })
+    expect(status).toBe(1)
+    expect(output).toContain(FAILED_MARKER)
+    expect(output).toContain(REASON_TOKEN)
+    expect(ghOutput).not.toContain('usable=true')
+  })
+
+  it('no bun anywhere and mise with no pinned install still defers to setup-bun (usable=false)', () => {
+    const home = join(scratch, 'home')
+    mkdirSync(home, { recursive: true })
+    const miseStubDir = join(scratch, 'mise-bin')
+    plantMise(miseStubDir, {})
+    const { status, output, ghOutput } = runProbe({ bunDirs: [miseStubDir], home })
+    expect(status).toBe(0)
+    expect(ghOutput).toContain('usable=false')
+    expect(output).toContain('setup-bun')
+  })
+
+  it('the same mise install reached by fixed path and by mise where is judged once, not twice', () => {
+    const home = join(scratch, 'home')
+    const miseInstallDir = join(home, '.local', 'share', 'mise', 'installs', 'bun', PINNED_BUN)
+    const miseBinDir = join(miseInstallDir, 'bin')
+    // A mislabelled install: the directory names the pin, the binary is not it.
+    plantBun(miseBinDir, '1.2.0')
+    const miseStubDir = join(scratch, 'mise-bin')
+    plantMise(miseStubDir, { [`bun@${PINNED_BUN}`]: miseInstallDir })
+    const { status, output } = runProbe({ bunDirs: [miseStubDir], home })
+    expect(status).toBe(1)
+    expect(output).toContain(REASON_TOKEN)
+    const named = output.split(miseBinDir).length - 1
+    expect(named, 'the duplicate mise candidate must be deduped before judging').toBe(1)
   })
 
   // MUTATION GUARD (per "audit gates by breaking them"): reintroduce the

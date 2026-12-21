@@ -48,6 +48,12 @@ updates:
       # Dockerfile.asterisk, the compose pins, VETTED_DIGESTS in
       # asterisk-image-dtls-pin.test.ts), never a lone digest swap.
       - dependency-name: "andrius/asterisk"
+      # One Bun version everywhere (#3865): a docker bump only touches
+      # Dockerfiles, so every oven/bun PR would fail scripts/ci/bun-version-pins.test.ts
+      # against .mise.toml and the workflow pins. Bumping Bun is ONE manual PR
+      # moving every pin together; refresh the image digests with
+      # `scripts/update-image-digests.sh` and paste them into every site it names.
+      - dependency-name: "oven/bun"
     groups:
       docker-base-images:
         patterns: ["*"]

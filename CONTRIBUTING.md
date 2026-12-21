@@ -28,8 +28,14 @@ want to work on — you don't need to set up all platforms.
 After installing mise, one command installs all pinned versions:
 
 ```bash
-mise install     # installs Bun 1.3.5, JDK 17, Ruby 3.3
+mise install     # installs Bun 1.5.0, JDK 17, Ruby 3.3
 ```
+
+**Bumping Bun:** one Bun version everywhere (#3865) — `.mise.toml`, every workflow
+pin and every shipped image move together in ONE PR, enforced by
+`scripts/ci/bun-version-pins.test.ts` (Dependabot ignores the base image for this
+reason). Refresh the image digests with `scripts/update-image-digests.sh` and
+paste them into every site that script names.
 
 **Ruby / Fastlane:** both `apps/ios/fastlane` and `apps/android/fastlane` use Fastlane for
 App Store / Play Store delivery. After `mise install`, install the Fastlane gems:
