@@ -152,8 +152,6 @@ export const HIGH_IMPACT_PATHS: readonly string[] = [
   'scripts/check-bddgen-warmup.sh',
   'scripts/check-codeql-languages.ts',
   'scripts/check-consumed-env.py',
-  'scripts/check-container-configs.ts',
-  'scripts/check-container-configs.test.ts',
   'scripts/check-db-identity.ts',
   'scripts/check-ecies-active.sh',
   'scripts/check-i18n-codegen-output.sh',
@@ -169,8 +167,6 @@ export const HIGH_IMPACT_PATHS: readonly string[] = [
   'scripts/check-migration-claims.test.ts',
   'scripts/check-migration-order.ts',
   'scripts/check-migration-order.test.ts',
-  'scripts/check-raw-crypto-labels.ts',
-  'scripts/check-raw-crypto-labels.test.ts',
   'scripts/check-unique-test-names.ts',
   'scripts/typecheck-tests-gate.ts',
   'scripts/eslint-rules/',
@@ -192,6 +188,9 @@ export const HIGH_IMPACT_PATHS: readonly string[] = [
   'scripts/test-worker-integration-bun.sh',
   'scripts/android-parallel-e2e.sh',
   'scripts/lib/',
+  // Gates whose verdict was inline in ci.yml or a workflow before #3920.
+  'scripts/ci/check-container-configs.ts',
+  'scripts/ci/check-raw-crypto-labels.ts',
 
   // Deanonymization surfaces (PR #794, matching CODEOWNERS): sip-bridge/
   // routes PSTN calls and handles caller phone numbers; signal-notifier/

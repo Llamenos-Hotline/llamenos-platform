@@ -1,6 +1,6 @@
 // @suite: repo
 /**
- * Rails for scripts/check-container-configs.ts (#3920): a scanner that skips a
+ * Rails for scripts/ci/check-container-configs.ts (#3920): a scanner that skips a
  * file and exits 0 must fail here, and every tracked Dockerfile and compose file
  * must be one the scan lists.
  *
@@ -22,7 +22,7 @@ import {
   withDetectionMarker,
   type Finding,
   type TrivyReport,
-} from './check-container-configs'
+} from './ci/check-container-configs'
 import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
 
 afterAll(cleanupTmpDirs)

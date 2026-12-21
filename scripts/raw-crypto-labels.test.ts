@@ -1,6 +1,6 @@
 // @suite: repo
 /**
- * Rails for scripts/check-raw-crypto-labels.ts (#3920).
+ * Rails for scripts/ci/check-raw-crypto-labels.ts (#3920).
  *
  * The scan used to be a `grep ... 2>/dev/null || true` in ci.yml: a renamed or
  * missing source directory produced an empty result and a green step. These
@@ -10,7 +10,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawnGit } from './lib/git-ancestry'
-import { findViolations, isTestPath, REQUIRED_ROOTS, run, scan } from './check-raw-crypto-labels'
+import { findViolations, isTestPath, REQUIRED_ROOTS, run, scan } from './ci/check-raw-crypto-labels'
 import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
 
 afterAll(cleanupTmpDirs)

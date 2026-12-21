@@ -2823,7 +2823,7 @@ export const ALLOWED: Readonly<Record<string, string>> = {
     'operational tooling its self-test imports: every mkdtempSync is removed in a finally, and it also runs standalone outside any test runner',
   'scripts/inject-cert-pins.ts':
     'operational tooling its self-test imports: the mkdtempSync dir is removed in a finally, and it also runs standalone outside any test runner',
-  'scripts/check-container-configs.ts':
+  'scripts/ci/check-container-configs.ts':
     'operational tooling its self-test imports: the mkdtempSync dir is removed in a finally, and it also runs standalone outside any test runner',
   'scripts/release/check-desktop-voice-artifact.ts':
     'operational tooling its self-test imports: every mkdtempSync is removed in a finally (cleanupScratch retries on Windows), and it also runs standalone',

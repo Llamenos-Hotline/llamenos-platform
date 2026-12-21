@@ -3464,7 +3464,7 @@ jobs:
       # raw "llamenos:" literals. The script takes the files from git and exits 2
       # when a product tree it expects is gone or a file cannot be read (#3920).
       - name: Check for raw crypto label string literals
-        run: bun scripts/check-raw-crypto-labels.ts
+        run: bun scripts/ci/check-raw-crypto-labels.ts
 
       # Pinned-index snapshots are append-only AGAINST THE MERGE BASE (#3641).
       # `label_registry_indices_are_append_only` (crypto-tests) compares the

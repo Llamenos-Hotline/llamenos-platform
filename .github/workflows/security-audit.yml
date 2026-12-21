@@ -28,7 +28,7 @@ on:
       # enforcer, or a bare ignore lands without ever being checked.
       - 'deny.toml'
       - '**/audit.toml'
-      # Every file the config scan reads. check-container-configs.test.ts fails
+      # Every file the config scan reads. scripts/container-configs.test.ts fails
       # when a tracked Dockerfile or compose file matches none of these.
       - '**/Dockerfile*'
       - '**/*.Dockerfile'
@@ -36,7 +36,7 @@ on:
       - '**/*compose*.yml'
       - '**/*compose*.yaml'
       - 'deploy/docker/**'
-      - 'scripts/check-container-configs.ts'
+      - 'scripts/ci/check-container-configs.ts'
       - '.github/workflows/security-audit.yml'
   pull_request:
     paths:
@@ -46,7 +46,7 @@ on:
       - '**/Cargo.lock'
       - 'deny.toml'
       - '**/audit.toml'
-      # Every file the config scan reads. check-container-configs.test.ts fails
+      # Every file the config scan reads. scripts/container-configs.test.ts fails
       # when a tracked Dockerfile or compose file matches none of these.
       - '**/Dockerfile*'
       - '**/*.Dockerfile'
@@ -54,7 +54,7 @@ on:
       - '**/*compose*.yml'
       - '**/*compose*.yaml'
       - 'deploy/docker/**'
-      - 'scripts/check-container-configs.ts'
+      - 'scripts/ci/check-container-configs.ts'
       - '.github/workflows/security-audit.yml'
   workflow_dispatch:
 
@@ -206,7 +206,7 @@ jobs:
           version: v0.70.0
 
       - name: Scan every tracked Dockerfile and compose file
-        run: bun scripts/check-container-configs.ts --sarif dockerfile-results.sarif
+        run: bun scripts/ci/check-container-configs.ts --sarif dockerfile-results.sarif
 
       - name: Upload Dockerfile scan results
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
