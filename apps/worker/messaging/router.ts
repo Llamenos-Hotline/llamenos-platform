@@ -72,8 +72,9 @@ messaging.get('/rcs/webhook', async (c) => {
  *   /api/messaging/whatsapp/webhook?hub={hubId}
  *   /api/messaging/signal/webhook?hub={hubId}
  *
- * webhookAuth provides content-type enforcement, IP allowlisting, and replay protection.
- * Each adapter additionally validates its own provider-specific webhook signature.
+ * webhookAuth provides content-type enforcement and IP allowlisting. Each adapter
+ * validates its own provider-specific webhook signature, and only an authenticated
+ * delivery claims a replay slot.
  */
 messaging.post('/:channel/webhook',
   webhookAuth({
@@ -82,6 +83,10 @@ messaging.post('/:channel/webhook',
     // read `formData()`); JSON alone 415'd every one of those messages at a
     // URL the provider had accepted, so inbound SMS was lost silently (#2068).
     allowedContentTypes: ['application/json', 'application/x-www-form-urlencoded'],
+    // Replay is checked below, after the signature: a slot claimed here would
+    // be taken by a delivery that was then refused, and the genuine delivery of
+    // the same body would be answered as a duplicate and dropped.
+    skipReplay: true,
   }),
   async (c) => {
   const channel = c.req.param('channel') as MessagingChannelType
