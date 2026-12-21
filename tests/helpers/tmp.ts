@@ -5,8 +5,8 @@
  * directory behind: one `test:fleet` run leaked 249 directories, and the shared
  * dev/review host reached ~118,000 of them (~100 GB) and filled its root disk.
  * `tmpDir(prefix)` is the same call with the removal registered, so a test cannot
- * forget it. `tests/orchestrator/tmp-guard.test.ts` fails a test file that reaches
- * for `mkdtemp` directly instead.
+ * forget it. The temp-directory guard rail in the orchestrator suite fails a test
+ * file that reaches for `mkdtemp` directly instead.
  *
  * Cleanup is registered with the runner that loaded this module — vitest for the
  * orchestrator suite, `bun:test` for the repo tier — and, because a helper can also

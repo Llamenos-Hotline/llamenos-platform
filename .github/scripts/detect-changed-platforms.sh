@@ -264,7 +264,7 @@ CRYPTO_CRATE_RE="^(packages/crypto/|packages/protocol/(crypto-formats|crypto-lab
 # orchestrator/src/gh-pr-files.ts, apps/worker/db, the crypto-format pair,
 # docker-compose.dev.yml, package.json, tsconfig.json), and
 # check-migration-safety.test.ts reads the backup role's template.
-MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|tsconfig\.json$|$CI_DEFINITION_RE)"
+MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|tsconfig\.json$|tests/helpers/tmp\.ts$|$CI_DEFINITION_RE)"
 # `repo-tests`' CI-tooling tier (`bun scripts/test-repo.ts --tier=ci-tooling`,
 # scripts/ci/*.test.ts). What those tests read from the repo: the workflows,
 # actions and scripts they assert on (.github/), every dependency manifest and
@@ -281,7 +281,7 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # it. Each Dockerfile is named rather than matched by a bare `Dockerfile*` glob: the
 # break-it cases in ci-tooling-inputs.test.ts strike one name out and require the guard
 # to go red, which a catch-all alternative would make vacuous.
-CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.

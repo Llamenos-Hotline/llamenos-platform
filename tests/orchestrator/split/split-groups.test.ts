@@ -427,7 +427,7 @@ describe('the read fence fails a narrow test that reads further, end to end (#38
       'git-ls-files': `execFileSync('git', ['ls-files', '-z'], { cwd: ${JSON.stringify(ROOT)} })`,
       'git-ls-files-shell-line': `execSync('git ls-files', { cwd: ${JSON.stringify(ROOT)} })`,
       'git-ls-files-bash-c': `spawnSync('bash', ['-c', 'cd ${ROOT} && git ls-files | head -1'], { cwd: ${JSON.stringify(ROOT)} })`,
-      'git-in-scratch-repo': `{ const d = tmpDir('probe-repo-'); execFileSync('git', ['init', '-q', d]); execFileSync('git', ['-C', d, 'status'], { cwd: ${JSON.stringify(ROOT)} }) }`,
+      'git-in-scratch-repo': `{ const d = mkdtempSync(join(${JSON.stringify(dir)}, 'probe-repo-')); execFileSync('git', ['init', '-q', d]); execFileSync('git', ['-C', d, 'status'], { cwd: ${JSON.stringify(ROOT)} }) }`,
     }
     for (const [name, body] of Object.entries(probes)) {
       writeFileSync(join(dir, `${name}.test.ts`), [
