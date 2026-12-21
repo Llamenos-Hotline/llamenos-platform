@@ -46,14 +46,23 @@
   color: "fef2c0"
   description: "Continuous integration / GitHub Actions"
 
-# Reviewer profiles (#1158). A label ending `-reviewer` names an agent in
-# `.claude/agents/`; applying it asks `fleet/review` to run that reviewer
-# alongside the general non-author review, in the same job, under the same
-# check. The label does NOT trigger anything — requesting a review from
-# `llamenos-auto` does — and the job removes the label once that review has
-# passed, so the labels left on a PR are the reviews still owed.
+# Reviewer profiles (#3866). A `review:<profile>` label asks the fleet review
+# (fleet-review.yml) to add that profile alongside the general non-author
+# review, in the same run and the same PR review — but only when the diff's
+# paths agree: `review:crypto` on a diff with no crypto path is ignored, and
+# an unknown `review:*` label fails the run. Paths alone select the profiles
+# too; prose never does. The label does NOT trigger anything — requesting a
+# review from `llamenos-auto` does. The general reviewer always runs and has
+# no label.
 #
-# The retired `review` label is deliberately absent: nothing fires on it.
-- name: "crypto-security-reviewer"
+# The retired `review` label and the old `crypto-security-reviewer` label are
+# deliberately absent: nothing fires on them.
+- name: "review:security"
   color: "35b2c5"
-  description: "fleet/review: also run the crypto-security-reviewer on this PR"
+  description: "fleet review: also run the security-reviewer on this PR (auth/authz, validation, data exposure)"
+- name: "review:supply-chain"
+  color: "35b2c5"
+  description: "fleet review: also run the supply-chain-reviewer on this PR (CI, deploy, deps, orchestrator)"
+- name: "review:crypto"
+  color: "35b2c5"
+  description: "fleet review: also run the crypto-security-reviewer on this PR — only when the diff touches crypto paths"

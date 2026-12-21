@@ -10,8 +10,7 @@ import {
   buildReviewPrompt, buildVerdictReaskPrompt, combineChunkRuns, invokeVerifierEngine, parseVerdict, toSecondOpinion,
   type EngineRun,
 } from '../../orchestrator/src/review.js'
-import { composeReviewSet, REVIEW_OUTCOME_TOKENS } from '../../orchestrator/src/ci.js'
-import { defaultReviewAndMergeDeps, type PrSnapshotFacts } from '../../orchestrator/src/review-and-merge.js'
+import { composeReviewSet, REVIEW_CI_RESULTS } from '../../orchestrator/src/ci.js'
 import {
   AGENT_REGISTRY_DIR, buildProfileReviewPrompt, profileEngineInputs, resolveReviewerLabel, type ReviewerProfile,
 } from '../../orchestrator/src/specialist.js'
@@ -185,9 +184,9 @@ describe('the verdict re-ask brief', () => {
 })
 
 describe('the outcome vocabulary has a hold for each early stop', () => {
-  it('declares both holds, both as NO-VERDICT (a class that says nothing was found)', () => {
-    expect(REVIEW_OUTCOME_TOKENS).toContain('NO-VERDICT:review-incomplete')
-    expect(REVIEW_OUTCOME_TOKENS).toContain('NO-VERDICT:verdict-missing')
+  it('declares both holds as results of their own', () => {
+    expect(REVIEW_CI_RESULTS).toContain('incomplete')
+    expect(REVIEW_CI_RESULTS).toContain('verdict-missing')
   })
 
   it('composeReviewSet names them as their own results', () => {
@@ -404,7 +403,10 @@ describe('an unhonoured model pin announces itself', () => {
     if (!(k in saved)) saved[k] = process.env[k]
     if (v === undefined) delete process.env[k]; else process.env[k] = v
   }
-  const PIN = 'claude-fable-5-2'
+  // A non-Fable pin: these rails are about the PIN mechanism (honoured on
+  // claude, announced on kimi), not the Fable budget guard, which downgrades
+  // an unreserved Fable id to Opus (review-budget.test.ts).
+  const PIN = 'claude-opus-4-5'
 
   beforeEach(() => {
     scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-pin-test-'))
@@ -515,28 +517,10 @@ describe('an unhonoured model pin announces itself', () => {
       if (!resolved.ok) throw new Error(resolved.reason)
       return resolved.profile
     }
-    const claudeArgv = (): string[] => JSON.parse(readFileSync(join(binDir, 'claude-argv'), 'utf8')) as string[]
     const runProfile = (profile: ReviewerProfile) => invokeVerifierEngine({
       authorEngine: 'claude', exportDir, diff: diffOfParts(3), maxTurns: 1, timeoutMs: 120_000, pr: '3709',
       ...profileEngineInputs(profile),
       brief: (plan) => buildProfileReviewPrompt(profile, '3709', plan, report.changedFiles, exportDir),
-    })
-
-    it('the operator command\'s set, dial at kimi: the crypto profile runs on claude and the general reviewer stays on kimi', async () => {
-      setEnv('FLEET_REVIEW_PRIMARY', 'kimi')
-      const deps = defaultReviewAndMergeDeps(repoRoot, () => {})
-      const facts: PrSnapshotFacts = {
-        headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), changedFiles: ['apps/worker/f0.ts'], addedLines: 3,
-        authorLogin: 'someone', authorIsBot: false, headBranch: 'fleet/shared/x', claim: { title: 't', body: 'b' },
-      }
-      const general = await deps.invokeReviewer('3709', diffOfParts(3), facts, exportDir)
-      expect(general.sessions?.map((x) => x.engine)).toEqual(['kimi'])
-      const crypto = await deps.invokeProfileReviewer(
-        await profileFrom('crypto-security-reviewer'), '3709', diffOfParts(3), facts, exportDir)
-      expect(crypto.sessions?.map((x) => x.engine)).toEqual(['claude'])
-      expect(crypto.verdict).toBe('PASS')
-      expect(claudeArgv()[claudeArgv().indexOf('--model') + 1]).toBe(PIN)
-      expect(crypto.text).not.toContain('not honoured')
     })
 
     it.each(['kimi', 'claude'])('with the dial at %s the crypto profile runs on claude', async (dial) => {
@@ -562,7 +546,9 @@ describe('an unhonoured model pin announces itself', () => {
       expect(run.fallbackFor).toBe('claude')
       const result = toSecondOpinion(run)
       expect(result.verdict).toBe('PASS')
-      expect(result.text).toContain(`model pin ${PIN} not honoured on engine kimi`)
+      // The crypto profile's default pin is Opus (#3866); the Fable upgrade is
+      // a routing act with a reserved slot, not the definition's model.
+      expect(result.text).toContain('model pin opus not honoured on engine kimi')
       expect(result.text).toContain('requires claude whatever FLEET_REVIEW_PRIMARY says')
       expect(result.text).not.toContain('set FLEET_REVIEW_PRIMARY=claude')
     })
@@ -582,7 +568,9 @@ describe('an unhonoured model pin announces itself', () => {
 
     it('the CI gate takes its profiles\' engine from the same function', () => {
       const cli = readFileSync(join(repoRoot, 'orchestrator', 'src', 'cli.ts'), 'utf8')
-      expect(cli).toMatch(/profileReview: [\s\S]{0,600}?\.\.\.profileEngineInputs\(profile\),/)
+      // The ordinary profile path spreads `profileEngineInputs`; the Fable
+      // final pass (#3866) overrides the model with its reserved slot.
+      expect(cli).toMatch(/profileReview: [\s\S]{0,1200}?profileEngineInputs\(profile\)/)
     })
   })
 })

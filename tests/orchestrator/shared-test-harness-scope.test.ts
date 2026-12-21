@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { checkScopeRouting } from '../../orchestrator/src/scope.js'
+import { checkScope } from '../../orchestrator/src/scope.js'
 import { loadLaneScopes, type LaneScope } from '../../orchestrator/src/fragments.js'
-import { GRANT_EXCLUDED_PATHS, NEVER_WRITE_PATHS } from '../../orchestrator/src/config.js'
+import { SUPPLY_CHAIN_PATHS, NEVER_WRITE_PATHS, supplyChainFiles } from '../../orchestrator/src/config.js'
 import { trackedFiles } from './codeowners.js'
 
 /**
@@ -45,8 +45,7 @@ describe('shared test harness is writable by the backend lane (#2642)', () => {
   // not own. Since #3056 that is routing, not a refusal — what this class of
   // file still decides is whether the lane OWNS the harness, so that a backend
   // PR names no other lane to review it.
-  const gate = (files: string[], own: LaneScope) =>
-    checkScopeRouting(files, own, NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS)
+  const outsideOf = (files: string[], own: LaneScope) => checkScope(files, own, NEVER_WRITE_PATHS).strayed
 
   beforeAll(async () => {
     const scopes = await loadLaneScopes(process.cwd())
@@ -70,22 +69,22 @@ describe('shared test harness is writable by the backend lane (#2642)', () => {
   it.each(['tests/db-helpers.ts', 'tests/global-setup.ts'])(
     'instance %s: nothing outside the lane, so the PR names no other reviewing lane',
     (file) => {
-      expect(gate([file], backend).outside).toEqual([])
+      expect(outsideOf([file], backend)).toEqual([])
     },
   )
 
   it('every tracked shared harness file is in backend scope — a file added tomorrow is covered by the class', () => {
     const files = harnessFiles()
-    expect(gate(files, backend).outside).toEqual([])
+    expect(outsideOf(files, backend)).toEqual([])
   })
 
   it('an invented future harness module is covered too (the class, not a list)', () => {
-    expect(gate(['tests/some-harness-nobody-has-written-yet.ts'], backend).outside).toEqual([])
-    expect(gate(['tests/helpers/some-future-helper.ts'], backend).outside).toEqual([])
+    expect(outsideOf(['tests/some-harness-nobody-has-written-yet.ts'], backend)).toEqual([])
+    expect(outsideOf(['tests/helpers/some-future-helper.ts'], backend)).toEqual([])
   })
 
   it('shared-write, not a transfer: desktop still writes the same harness on its own PR', () => {
-    expect(gate(harnessFiles(), desktop).outside).toEqual([])
+    expect(outsideOf(harnessFiles(), desktop)).toEqual([])
   })
 
   describe('what stays outside the backend lane (routed to its owner, not refused)', () => {
@@ -97,11 +96,11 @@ describe('shared test harness is writable by the backend lane (#2642)', () => {
       ['desktop browser-driving step code', 'tests/steps/admin/admin.steps.ts'],
       ['the orchestrator’s own tests', 'tests/orchestrator/scope.test.ts'],
     ])('%s', (_what, file) => {
-      expect(gate([file], backend).outside).toEqual([file])
+      expect(outsideOf([file], backend)).toEqual([file])
     })
   })
 
-  describe('the supply-chain boundary this issue is explicitly NOT about (#1115, #3056)', () => {
+  describe('the supply chain this issue is explicitly NOT about (#1115, #3860)', () => {
     it.each([
       '.github/workflows/ci.yml',
       '.github/actions/setup/action.yml',
@@ -109,14 +108,14 @@ describe('shared test harness is writable by the backend lane (#2642)', () => {
       'Dockerfile',
       'Caddyfile',
       'knope.toml',
-    ])('backend still cannot write %s', (file) => {
-      expect(gate([file], backend).supplyChain).toEqual([file])
+    ])('%s is supply chain, so it earns the security review', (file) => {
+      expect(supplyChainFiles([file])).toEqual([file])
     })
 
-    it('GRANT_EXCLUDED_PATHS is unchanged in what it protects: it does not (and need not) name tests/', () => {
-      expect(GRANT_EXCLUDED_PATHS.some((p) => 'tests/db-helpers.ts'.startsWith(p))).toBe(false)
+    it('SUPPLY_CHAIN_PATHS is unchanged in what it protects: it does not (and need not) name tests/', () => {
+      expect(SUPPLY_CHAIN_PATHS.some((p) => 'tests/db-helpers.ts'.startsWith(p))).toBe(false)
       for (const p of ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lockb']) {
-        expect(GRANT_EXCLUDED_PATHS).toContain(p)
+        expect(SUPPLY_CHAIN_PATHS).toContain(p)
       }
     })
   })

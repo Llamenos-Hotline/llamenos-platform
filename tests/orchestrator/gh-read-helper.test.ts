@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HIGH_IMPACT_PATHS } from '../../orchestrator/src/impact.js'
@@ -10,18 +10,11 @@ import { HIGH_IMPACT_PATHS } from '../../orchestrator/src/impact.js'
  * gate's GitHub API reads (#2481, #2483).
  *
  * WHY THE HELPER IS A FILE. #2482 fixed a single-shot PR lookup that ejected
- * two merge groups through fleet/review, by writing `lookup_retryable` and
- * `gh_read` inline in fleet-review.yml's queue arm. fleet-verify.yml had the
- * same single-shot read (#2483) — a duplicate that existed because nobody
- * fixing one copy knew of the other. A `run:` block cannot be imported by
- * another workflow, so the policy moved here and fleet-verify.yml sources it.
- *
- * WHY THERE IS STILL A SECOND COPY, AND WHAT KEEPS IT HONEST. fleet-review.yml
- * still carries the definitions inline: #2483 was scoped not to touch that
- * workflow. Until it sources this file too, the LOCKSTEP rail below pins the
- * two byte-identical (indentation aside). A policy change made in one place
- * and not the other fails here, naming both files — which is the whole defect
- * this file exists to prevent.
+ * two merge groups, by writing `lookup_retryable` and `gh_read` inline in
+ * fleet-review.yml's queue arm. fleet-verify.yml had the same single-shot read
+ * (#2483), so the policy moved here and fleet-verify.yml sources it. The queue
+ * arm — the other copy — is deleted (#3868 round 3, F5), so this file is now
+ * the policy's only home and there is no lockstep to keep.
  *
  * The policy rails source the REAL file and drive it with a stubbed `gh` and
  * a recording `sleep`, so they test the literal bytes the workflows run.
@@ -29,7 +22,6 @@ import { HIGH_IMPACT_PATHS } from '../../orchestrator/src/impact.js'
 
 const REPO_ROOT = process.cwd()
 const GH_READ_LIB = join(REPO_ROOT, '.github', 'scripts', 'gh-read.sh')
-const FLEET_REVIEW_YML = join(REPO_ROOT, '.github', 'workflows', 'fleet-review.yml')
 
 /** The policy's definitions — `lookup_retryable() {` through the closing
  *  brace of `gh_read() {` — with each line's leading indentation stripped,
@@ -48,27 +40,18 @@ function policyBlock(text: string, where: string): string[] {
   return lines.slice(start, end + 1)
 }
 
-describe('rail: one retry policy — fleet-review.yml\'s inline copy is byte-identical to the shared helper', () => {
+describe('rail: one retry policy — the shared helper', () => {
   it('finds a non-trivial policy in the shared helper — the parser must not pass vacuously', () => {
     const block = policyBlock(readFileSync(GH_READ_LIB, 'utf8'), 'gh-read.sh')
     expect(block.length).toBeGreaterThan(30)
     expect(block).toContain('GH_READ_ATTEMPTS=5')
   })
 
-  it('fleet-review.yml (#2482) and .github/scripts/gh-read.sh (#2483) define the same policy, line for line', () => {
-    const shared = policyBlock(readFileSync(GH_READ_LIB, 'utf8'), 'gh-read.sh')
-    const inline = policyBlock(readFileSync(FLEET_REVIEW_YML, 'utf8'), 'fleet-review.yml')
-    expect(
-      inline,
-      'the retry policy drifted between fleet-review.yml and .github/scripts/gh-read.sh — change both, or (better) make fleet-review.yml source the helper and delete its inline copy',
-    ).toEqual(shared)
-  })
-
-  it('MUTATION: a one-character drift in either copy is caught', () => {
-    const shared = readFileSync(GH_READ_LIB, 'utf8')
-    const drifted = shared.replace('5??|408|429) return 0 ;;', '5??|408|429|404) return 0 ;;')
-    expect(drifted).not.toBe(shared)
-    expect(policyBlock(drifted, 'mutated helper')).not.toEqual(policyBlock(readFileSync(FLEET_REVIEW_YML, 'utf8'), 'fleet-review.yml'))
+  it('no workflow carries an inline copy of the policy — a second copy is how the first defect happened', () => {
+    const workflows = join(REPO_ROOT, '.github', 'workflows')
+    for (const f of readdirSync(workflows).filter((n) => n.endsWith('.yml'))) {
+      expect(readFileSync(join(workflows, f), 'utf8'), f).not.toMatch(/^\s*lookup_retryable\(\) \{/m)
+    }
   })
 })
 

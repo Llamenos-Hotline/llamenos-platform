@@ -176,7 +176,7 @@ function unitsOf(input: ReviewDiffInput): Unit[] {
 }
 
 const headerFor = (index: number, count: number, from: number, to: number, total: number): string =>
-  `# fleet/review diff part ${index} of ${count} — review-diff lines ${from}-${to} of ${total}`
+  `# fleet review diff part ${index} of ${count} — review-diff lines ${from}-${to} of ${total}`
 
 /**
  * Pure: lays the review diff out as parts under `dir`. Writes nothing —

@@ -841,20 +841,6 @@ describe('tick: ownership is checked BEFORE dispatch (#1764, #2623, #2979)', () 
     expect(failedAttemptsIn([...parked, ...[4, 5, 6].map((ts) => row({ ts, lane: 'infra' }))], '1', 'infra')).toBe(3)
   })
 
-  it('a worker BLOCKED on paths only another lane\'s own PR may write is MISROUTED, not parked behind needs-human', async () => {
-    const own: WorkItem = { id: '2', title: 'ios', body: `fix \`apps/ios/Sources/A.swift\`${pad}`, url: 'u', labels: [] }
-    const d = misrouteDeps({
-      listItems: async () => ({ ok: true as const, items: [own] }),
-      dispatch: vi.fn(async (): Promise<DispatchOutcome> =>
-        ({ outcome: 'BLOCKED', note: 'the fix needs .github/workflows/ci.yml, which is outside my ownership' })),
-    })
-    await tick(d)
-    const final = vi.mocked(d.record).mock.calls.map(([x]) => x).at(-1)
-    expect(final?.outcome).toBe('MISROUTED')
-    expect(d.settle).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'MISROUTED', humanAct: undefined }))
-    expect(d.relabelLane).toHaveBeenCalledWith('2', 'ios', 'infra')
-  })
-
   it('a worker BLOCKED on a decision is still BLOCKED, handed to a human with the worker\'s reason and both exits', async () => {
     const own: WorkItem = { id: '2', title: 'ios', body: `fix \`apps/ios/Sources/A.swift\`${pad}`, url: 'u', labels: [] }
     const d = misrouteDeps({

@@ -14,8 +14,7 @@
 #      runs, so any re-run of that job judges the text as it is now.
 #   2. This workflow triggers on `edited`, and when the BODY changed it
 #      re-runs the head's one `gitleaks` carrier IN PLACE (a new attempt in
-#      the same check suite), exactly as fleet-review's `refresh-carrier`
-#      does for a review request (#2813).
+#      the same check suite), so the head keeps one carrier (#2813).
 #
 # It lives in a workflow of its own, never as an `edited` trigger on
 # secret-scan.yml, for the reason invariant #2813/#2816 spells out: a run of a
@@ -87,7 +86,7 @@ jobs:
           # $CONTEXT check run and it now reflects the description as edited.
           # Never makes anything green by itself: the carrier re-judges the head.
           fail() {
-            echo "::error::refresh-carrier FAILED: $1 — the $CONTEXT carrier on $HEAD_SHA was NOT re-run, so it still shows its earlier conclusion. Re-run the failed $CONTEXT job by hand: it reads the live description."
+            echo "::error::recheck FAILED: $1 — the $CONTEXT carrier on $HEAD_SHA was NOT re-run, so it still shows its earlier conclusion. Re-run the failed $CONTEXT job by hand: it reads the live description."
             exit 1
           }
           api() {

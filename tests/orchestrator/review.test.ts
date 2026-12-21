@@ -184,8 +184,7 @@ describe('reviewerInvocationForEngine / otherReviewerEngine (#1767)', () => {
 // itself shares — kimi's own config.toml default_model (`kimi --help`:
 // "Defaults to default_model in config.toml") — never a guessed id that the
 // provider can rename out from under the gate (#1738). These fixtures pin
-// the parse; the smoke step's shell twin is pinned against the same shapes
-// in fleet-review-smoke-step.test.ts.
+// the parse.
 describe('resolveKimiReviewerModel / kimiReviewerModelProblem (#1767)', () => {
   const ENV = 'FLEET_REVIEW_KIMI_MODEL'
   let saved: string | undefined
@@ -333,9 +332,7 @@ describe('parseVerdict', () => {
   it('reads a CRLF-terminated PASS: the `$` anchor must not see the carriage return', () => {
     expect(parseVerdict('ok\r\nVERDICT: PASS\r\n')).toBe('PASS')
   })
-  // Fail closed on terminal colour codes — and the CI smoke step now judges
-  // the engine's output with this same function, so an engine that starts
-  // emitting them fails the smoke step instead of passing it.
+  // Fail closed on terminal colour codes.
   it('is UNREADABLE when the verdict line carries ANSI escape codes', () => {
     expect(parseVerdict('\x1b[32mVERDICT: PASS\x1b[0m')).toBe('UNREADABLE')
     expect(parseVerdict('VERDICT: PASS\x1b[0m')).toBe('UNREADABLE')
@@ -1215,7 +1212,7 @@ describe('postReview', () => {
   // The verdict of record is `fleet/review`, a commit status posted by CI.
   // This one is advisory, so it must never be a GitHub REVIEW: an --approve
   // from the fleet is a review GitHub counts, and is one ruleset edit away
-  // from being an approval the fleet grants itself.
+  // from being an approval this advisory loop grants itself.
   it.each(['PASS', 'FAIL', 'UNREADABLE'] as const)('posts %s as a comment, never a review', async (verdict) => {
     mockExecFileResolves('')
     const { postReview } = await import('../../orchestrator/src/review.js')
@@ -1611,9 +1608,6 @@ describe('kimiArgs: the kimi invocation (identical in either position)', () => {
     for (const tool of REVIEWER_TOOLS) expect(profile).toMatch(new RegExp(`^\\s+- ${tool}$`, 'm'))
     expect(profile).toMatch(/^tools:/m)
     expect(profile).toMatch(/Bash/)
-    // And the workflow's smoke step references this exact committed file.
-    const yml = readFileSync(join(process.cwd(), '.github', 'workflows', 'fleet-review.yml'), 'utf8')
-    expect(yml).toContain('orchestrator/reviewer-readonly.agent.md')
   })
 })
 
@@ -1739,7 +1733,10 @@ describe('secondOpinion: kimi-primary with claude fallback, end to end (mocked e
     expect(briefContent).toMatch(/llamenos-review-diff-[^/]+\/part-001\.diff/)
     expect(partContent).toContain('diff --git a/x b/x')
     expect(briefContent).toContain('non-author reviewer')
-    expect(briefContent).toContain('VERDICT: PASS')
+    // #3861: the contract is the Conventional Comments findings list; the
+    // verdict derives from its labels, never a line asked of the model.
+    expect(briefContent).toContain('## Findings')
+    expect(briefContent).toContain('(blocking)')
     expect(argv.join(' ')).not.toContain('diff --git')
     expect(argv[argv.indexOf('--agent-file') + 1]).toBe(REVIEWER_AGENT_FILE)
     expect(argv[argv.indexOf('--add-dir') + 1]).toBe(snapshotDir)

@@ -1,4 +1,4 @@
-import { isGrantExcluded, matchesPath, scopeOwns, type GrantException, type LaneScope } from './fragments.js'
+import { matchesPath, scopeOwns, type LaneScope } from './fragments.js'
 import { secretFinding, type FileContent } from './write-gate.js'
 
 /**
@@ -30,9 +30,10 @@ import { secretFinding, type FileContent } from './write-gate.js'
  * `forbidden` (neverWrite) is checked first and is absolute: it beats both
  * owned and notOwned regardless of specificity, and it binds even a lane
  * whose `owned` list is empty — an unrestricted lane still cannot touch
- * secrets. (CI and deploy config are NOT never-write — see
- * `GRANT_EXCLUDED_PATHS` and `checkScopeRouting`.) `strayed` is everything
- * else that falls outside the lane once neverWrite is out of the way.
+ * secrets. (CI and deploy config are NOT never-write: they earn a security
+ * review, `supplyChainFiles`.) `strayed` is everything else that falls outside
+ * the lane once neverWrite is out of the way. It is review routing, never a
+ * refusal (#3056, #3860).
  *
  * The neverWrite comparison is `secretFinding` (write-gate.ts), whose path
  * half is `matchesSecretPath`, not `matchesPath`: a
@@ -80,68 +81,4 @@ export function checkScope(
     if (strays) strayed.push(f)
   }
   return { forbidden, strayed }
-}
-
-/**
- * What `fleet/verify` makes of a diff's paths: which of them it REFUSES, and
- * which merely name another lane that should review (#3056).
- *
- * The old gate treated every path outside the authoring lane as a failure and
- * let a `scope:<lane>` label excuse it. That was built to stop concurrent
- * per-platform workers overwriting each other's slice of one change. Under
- * one-issue-one-PR (#2979) one worker authors the whole change, so a diff that
- * spans lanes is the intended shape of a full-stack PR and the label recorded
- * nothing the diff did not already say. The two halves are therefore split:
- *
- * - `forbidden` — never-write (secrets, private keys). A security control,
- *   ABSOLUTE, and it binds even an unrestricted lane. Unchanged.
- * - `supplyChain` — a path in `grantExcluded` (CI, deploy, supply chain) that
- *   the PR's own lane does not own. Still a refusal: the issue relaxed lane
- *   bookkeeping, not who may rewrite the build system, and it was the one
- *   outside-the-lane class no label could ever excuse. Only the owning lane's
- *   own PR writes these. An own lane that owns nothing (`UNSCOPED_LANE`, a
- *   branch that is not `fleet/<lane>/…`, or a lane whose scope is empty) owns
- *   NO supply-chain path, so every one of them is refused (#3308). Until #3308
- *   this class skipped the check, which made the refusal depend on the PR
- *   author's choice of branch NAME: the same CI/deploy diff passed on
- *   `unit9-1770` and failed on `fleet/desktop/3181`. Unknown provenance is the
- *   most restricted case, never the least.
- * - `outside` — every other path the own lane does not own. NOT a failure:
- *   routing metadata naming who should review. An unrestricted own lane owns
- *   nothing, so for routing purposes every non-secret path is outside it, which
- *   is what lets a PR whose branch is not `fleet/<lane>/…` still say which
- *   lanes to ask — and, by the same token, why it is refused the supply chain.
- *
- * `grantExceptions` are the carve-outs from `grantExcluded` (#3213): a file one
- * of them names is not a supply-chain path even though a prefix in the list
- * matches it. Omitted, nothing is carved out — the strict reading.
- *
- * Each own-lane comparison is `checkScope`'s (longest match wins, owned vs
- * notOwned), and `secretFinding` decides never-write exactly as there.
- */
-export function checkScopeRouting(
-  changed: string[],
-  ownScope: LaneScope,
-  neverWrite: readonly string[],
-  grantExcluded: readonly string[] = [],
-  contentOf?: (file: string) => FileContent | undefined,
-  grantExceptions: readonly GrantException[] = [],
-): { forbidden: string[]; supplyChain: string[]; outside: string[] } {
-  const forbidden: string[] = []
-  const supplyChain: string[] = []
-  const outside: string[] = []
-  const unrestricted = ownScope.owned.length === 0
-  for (const f of changed) {
-    if (secretFinding(f, neverWrite, contentOf?.(f)) !== undefined) {
-      forbidden.push(f)
-      continue
-    }
-    if (!unrestricted && checkScope([f], ownScope, []).strayed.length === 0) continue
-    outside.push(f)
-    // `outside` is exactly "the own lane does not own it", and a lane that owns
-    // nothing does not own the supply chain either. No branch for it here:
-    // that branch was the hole (#3308).
-    if (isGrantExcluded(f, grantExcluded, grantExceptions)) supplyChain.push(f)
-  }
-  return { forbidden, supplyChain, outside }
 }

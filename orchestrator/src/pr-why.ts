@@ -70,14 +70,8 @@
  *    named verdict: `stale-failing-carrier` when GitHub counts a failure the
  *    derived rule does not see, `rollup-disagrees` for any other split. GitHub's
  *    side is the one reported as gating; neither is ever silently preferred.
- *  - `fleet/review`'s outcome token (`NO-VERDICT:tree-changed`, …) is NOT in
- *    the check run's `output.title` — the job has no `checks: write`. Where
- *    it IS lives in exactly one place, ci.ts's `reviewOutcomeFromAnnotations`,
- *    which `board` reads through too (#2490): this module fetches the
- *    annotations (GraphQL — the REST annotations path is barred by the
- *    forgery rail in forgery-rails.ts) and holds no knowledge of the token's location
- *    of its own. That reader's `read: false` — an annotation list it could
- *    not finish — is `unknown` here, never "no outcome".
+ *  - Review is GitHub's own (#3868): each writer's latest opinionated review
+ *    against CODEOWNERS, given on a requested review. There is no review check.
  */
 
 import { REPO, gh, describeGhFailure } from './gh.js'
@@ -89,7 +83,7 @@ import {
   carrierFromCheckRun, carrierFromCommitStatus, defaultMissingChecksDeps, diagnosePrHead, verdictFor,
   type Carrier, type HeadDiagnosis, type MissingChecksDeps, type RequiredContextDiagnosis, type RequiredVerdict,
 } from './missing-checks.js'
-import { QUEUE_CLEARED_LABEL, REVIEW_JOB, REVIEW_REQUEST_LOGIN, laneIdFromBranch, reviewTriggerLogins, reviewOutcomeFromAnnotations, reviewOutcomeToken, type CheckRunAnnotation, type ReviewOutcomeRead } from './ci.js'
+import { QUEUE_CLEARED_LABEL, REVIEW_REQUEST_LOGIN, laneIdFromBranch, reviewTriggerLogins } from './ci.js'
 import { parseQueueBranch } from './queue-sweep.js'
 
 // ---------------------------------------------------------------------------
@@ -188,18 +182,6 @@ export interface PrState {
   changedFiles: number
 }
 
-/** One `fleet/review` check run on the head, with its outcome annotation. */
-export interface ReviewRun {
-  id: number
-  status: string
-  conclusion: string | null
-  startedAt: string
-  /** The run's recorded outcome, through ci.ts's one reader — including its
-   *  third state, `read: false`, when the annotation page was cut off before
-   *  an outcome was found. */
-  outcome: ReviewOutcomeRead
-}
-
 /** A non-terminal `merge_group` workflow run — a merge group being built. */
 export interface LiveQueueRun {
   id: number
@@ -225,7 +207,6 @@ export interface PrWhyFacts {
   files: Observed<string[]>
   /** `missing-checks`'s diagnosis of the head. */
   checks: Observed<HeadDiagnosis>
-  reviewRuns: Observed<ReviewRun[]>
   /** The second membership probe: live `merge_group` runs on this PR's
    *  `gh-readonly-queue/<base>/pr-<N>-<sha>` branch. Empty = none live. */
   queueRuns: Observed<LiveQueueRun[]>
@@ -271,7 +252,7 @@ export const VERDICT_NAMES = [
   'unknown', 'head-moved', 'merged', 'closed', 'conflicted', 'draft',
   'queued-unmergeable', 'queued-ok',
   'rollup-disagrees', 'stale-failing-carrier',
-  'required-check-failing', 'review-verdict-stale-by-tree', 'review-never-requested',
+  'required-check-failing',
   'required-context-absent',
   'changes-requested', 'codeowner-approval-missing', 'codeowner-approval-vacuous', 'approvals-missing', 'behind',
   'automerge-stale', 'not-queued', 'fleet-queue-guard-unsatisfied', 'required-check-pending', 'blocked-unexplained', 'check-carrier-ambiguous',
@@ -321,16 +302,6 @@ const renderQueueRun = (r: LiveQueueRun): string => `run ${r.id} (${r.name}) ${r
 function renderCarrierBrief(c: Carrier): string {
   const when = c.startedAt === '' ? 'no started_at' : c.startedAt
   return `${c.kind === 'check-run' ? '' : 'status:'}${c.app}=${c.raw}@${when}#${c.id}${c.superseded === true ? ' (superseded)' : ' (counted)'}`
-}
-
-/** Pure. The newest `fleet/review` run — latest `startedAt`, `id` as the
- *  tiebreaker, the same ordering `missing-checks` uses to pick a carrier. */
-export function latestReviewRun(runs: readonly ReviewRun[]): ReviewRun | undefined {
-  let best: ReviewRun | undefined
-  for (const r of runs) {
-    if (best === undefined || r.startedAt > best.startedAt || (r.startedAt === best.startedAt && r.id > best.id)) best = r
-  }
-  return best
 }
 
 /** Pure. GitHub's verdict for one required name from its rollup alone: the
@@ -438,14 +409,11 @@ function rollupDisagreement(s: PrState, ctx: RequiredContextDiagnosis, rollup: C
     const inPlace = reruns.length === 0
       ? `re-run the app that posted ${failing.map((c) => `#${c.id}`).join(', ')} so it replaces its own carrier`
       : `${reruns.map((id) => `gh run rerun ${id}`).join(' and ')} re-runs the counted carrier in place — a new attempt inside the SAME suite, which is the only thing that replaces it`
-    const review = ctx.name === REVIEW_JOB
-      ? `; for ${REVIEW_JOB} the usual route is a genuine review_requested event (${requestReviewRemedy(s)}), whose refresh-carrier step re-runs that carrier in place (#2813)`
-      : ''
     return {
       name: 'stale-failing-carrier',
       severity: 'blocker',
       evidence: [...evidence, `${ctx.name} is FAILING for the merge — do not arm: GitHub will not admit this PR to the queue while the rollup counts it red`],
-      remedy: `refresh the counted carrier IN PLACE, not with a newer suite: ${inPlace}${review}; then re-run pr-why ${s.number}`,
+      remedy: `refresh the counted carrier IN PLACE, not with a newer suite: ${inPlace}; then re-run pr-why ${s.number}`,
     }
   }
   return {
@@ -659,43 +627,18 @@ export function diagnosePrWhy(facts: PrWhyFacts): PrWhyReport {
  * authored by `llamenos-auto` that is the NORMAL case, not an edge. A remedy
  * naming `llamenos-auto` there cannot be executed, and pr-why's whole value is
  * that its output is trusted without checking.
- *
- * When the stand-in is the operator, the request may be un-re-emittable: they
- * are a CODEOWNER of most paths, so GitHub re-adds a removed request instantly
- * and no `review_requested` event fires (#1471). The fallback that works is a
- * `workflow_dispatch` of the review workflow on the PR's head branch — its
- * check run never reaches the PR's rollup, but its cache write does (#2884),
- * so re-running the `pull_request` carrier afterwards republishes the verdict.
  */
 export function reviewAsker(s: Pick<PrState, 'authorLogin' | 'headRefName'>): { login: string; authorIsReviewer: boolean } {
   const [login] = reviewTriggerLogins({ prAuthor: s.authorLogin, branch: s.headRefName })
   return { login, authorIsReviewer: login !== REVIEW_REQUEST_LOGIN }
 }
 
-/** The fallback for a request GitHub will not re-emit — see `reviewAsker`. */
-function dispatchFallback(s: Pick<PrState, 'number' | 'headRefName'>): string {
-  return `gh workflow run fleet-review.yml --ref ${s.headRefName} -f pr_number=${s.number}, then re-run the pull_request ` +
-    `${REVIEW_JOB} carrier so it republishes the verdict that run cached (the dispatch's own check run never reaches the PR's rollup)`
-}
-
 /** "request a review" — from whoever may actually be asked on this PR. */
 function requestReviewRemedy(s: Pick<PrState, 'number' | 'authorLogin' | 'headRefName'>): string {
   const { login, authorIsReviewer } = reviewAsker(s)
-  if (!authorIsReviewer) return `request a review from ${login} on #${s.number}`
-  return `request a review from ${login} on #${s.number} (${s.authorLogin} authored this PR, and GitHub refuses a review request from ` +
-    `the author, so ${REVIEW_REQUEST_LOGIN} cannot be asked); if ${login} is already a requested reviewer the request cannot be ` +
-    `re-emitted (#1471) — run ${dispatchFallback(s)}`
-}
-
-/** Re-triggering the review of a head whose last verdict covers another tree. */
-function cycleReviewRemedy(s: Pick<PrState, 'number' | 'authorLogin' | 'headRefName'>): string {
-  const { login, authorIsReviewer } = reviewAsker(s)
-  if (!authorIsReviewer) {
-    return `cycle the review REQUEST (remove and re-request ${login} on #${s.number}); gh run rerun only re-executes the cache lookup and stamps the red carrier as the newest`
-  }
-  return `${s.authorLogin} authored #${s.number}, and GitHub refuses a review request from a PR's author, so ${REVIEW_REQUEST_LOGIN} cannot be ` +
-    `re-requested — run ${dispatchFallback(s)}; or cycle the request for ${login} (remove and re-request), which GitHub undoes ` +
-    `at once when ${login} is a CODEOWNER of a touched path (#1471). gh run rerun alone only re-executes the cache lookup and stamps the red carrier as the newest`
+  const ask = `request a review from ${login} on #${s.number}; if ${login} is already requested, remove and re-request to fire a new review`
+  if (!authorIsReviewer) return ask
+  return `${ask} (${s.authorLogin} authored this PR, and GitHub refuses a review request from the author, so ${REVIEW_REQUEST_LOGIN} cannot be asked)`
 }
 
 function checkVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
@@ -723,26 +666,11 @@ function checkVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
     }
     const counted = ctx.carriers.filter((c) => c.superseded !== true)
     if (ctx.verdict === 'FAIL') {
-      if (ctx.name === REVIEW_JOB) {
-        reviewCheckVerdict(facts, s, counted, v)
-      } else {
-        failing.push(`${ctx.name} (${counted.filter((c) => c.state === 'FAIL').map((c) => `${c.app}=${c.raw}`).join(', ')})`)
-      }
+      failing.push(`${ctx.name} (${counted.filter((c) => c.state === 'FAIL').map((c) => `${c.app}=${c.raw}`).join(', ')})`)
     } else if (ctx.verdict === 'PENDING' || ctx.verdict === 'ABSENT_PENDING') {
       pending.push(`${ctx.name} (${ctx.verdict === 'PENDING' ? 'in flight' : 'not posted yet; a run is still going'})`)
     } else if (ctx.verdict === 'ABSENT_SETTLED') {
-      if (ctx.name === REVIEW_JOB && s.reviewRequests.length === 0) {
-        // #1760's born-dead shape: no verdict AND nobody asked. A re-run of
-        // anything cannot post it — only a review request starts one.
-        v.push({
-          name: 'review-never-requested',
-          severity: 'blocker',
-          evidence: [`no ${REVIEW_JOB} carrier on the head and every run on it has finished`, 'requested_reviewers is empty — a push never starts a review'],
-          remedy: requestReviewRemedy(s),
-        })
-      } else {
-        absent.push(ctx.name)
-      }
+      absent.push(ctx.name)
     }
   }
   if (failing.length > 0) {
@@ -773,58 +701,6 @@ function checkVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
   }
 }
 
-function reviewCheckVerdict(facts: PrWhyFacts, s: PrState, counted: Carrier[], v: Verdict[]): void {
-  if (!facts.reviewRuns.ok) {
-    v.push(unknown(`the ${REVIEW_JOB} outcome annotation`, facts.reviewRuns.reason))
-    return
-  }
-  const latest = latestReviewRun(facts.reviewRuns.value)
-  const countedIds = counted.filter((c) => c.kind === 'check-run').map((c) => c.id)
-  if (latest === undefined || !countedIds.includes(latest.id)) {
-    v.push(unknown(
-      `the ${REVIEW_JOB} carrier`,
-      `the check read counted run(s) ${countedIds.join(', ') || '(none)'} but the annotation read's newest is ${latest?.id ?? '(none)'} — the head is still changing`,
-    ))
-    return
-  }
-  if (!latest.outcome.read) {
-    v.push(unknown(`the ${REVIEW_JOB} outcome annotation`, `run ${latest.id}: ${latest.outcome.detail}`))
-    return
-  }
-  const message = latest.outcome.message
-  const token = reviewOutcomeToken(message)
-  const evidence = [
-    `${REVIEW_JOB} run ${latest.id} concluded ${latest.conclusion ?? latest.status} at ${latest.startedAt}`,
-    `outcome annotation: ${message ?? '(none)'}`,
-  ]
-  if (token === 'NO-VERDICT:tree-changed') {
-    v.push({
-      name: 'review-verdict-stale-by-tree',
-      severity: 'blocker',
-      evidence: [...evidence, 'the last PASS judged another tree; only a requested review earns a verdict for this one'],
-      remedy: cycleReviewRemedy(s),
-    })
-    return
-  }
-  if ((token === 'NO-VERDICT:unreviewed' || token === 'NO-VERDICT:not-requested') && s.reviewRequests.length === 0) {
-    v.push({
-      name: 'review-never-requested',
-      severity: 'blocker',
-      evidence: [...evidence, 'requested_reviewers is empty — a push never starts a review, and a re-run republishes the same no-verdict'],
-      remedy: requestReviewRemedy(s),
-    })
-    return
-  }
-  v.push({
-    name: 'required-check-failing',
-    severity: 'blocker',
-    evidence: [...evidence, token === undefined ? 'no outcome token — the run never named its outcome; read its log' : `outcome token ${token}`],
-    remedy: token?.startsWith('REJECTED:') === true
-      ? 'a reviewer rejected this diff — read the review report and fix the code'
-      : 'act on the named cause in the run\'s summary; a NO-VERDICT is not a rejection',
-  })
-}
-
 function reviewVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
   if (!facts.ruleset.ok) {
     v.push(unknown(`the ${s.baseRefName} ruleset`, facts.ruleset.reason))
@@ -842,7 +718,7 @@ function reviewVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
       name: 'changes-requested',
       severity: 'blocker',
       evidence: changesBy.map((r) => `@${r.login} requested changes at ${r.submittedAt}`),
-      remedy: 'address the requested changes; the same reviewer must approve or dismiss',
+      remedy: `address the requested changes, push, then ${requestReviewRemedy(s)} — the same reviewer's later approval clears it`,
     })
   }
 
@@ -904,9 +780,12 @@ function reviewVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
       `${s.baseRefName} requires code-owner review; ${unapproved.length} owned path(s) have no APPROVED review from an owner: ${shown.join('; ')}`,
       `latest reviews: ${approvalsSeen}`,
       ...(teamOnly ? ['a team owner cannot be resolved to its members here, so a team-owned path is never assumed approved'] : []),
-      'derived from CODEOWNERS + changed paths + latest reviews — reviewDecision is never consulted (it is permanently "" under this ruleset)',
+      'derived from CODEOWNERS + changed paths + latest reviews',
+      ...(s.reviewRequests.length === 0 ? ['nobody is requested — a review runs only when one is requested, and a push never requests one'] : []),
     ],
-    remedy: `a code owner approves #${s.number}`,
+    remedy: s.reviewRequests.length > 0
+      ? `wait for the requested review (${s.reviewRequests.join(', ')}) — it posts APPROVE, COMMENT or REQUEST_CHANGES`
+      : requestReviewRemedy(s),
   })
 }
 
@@ -973,8 +852,6 @@ export interface PrWhyDeps {
   readHead(pr: number): Promise<string>
   /** THROWS on failure. Every changed path (paginated). */
   readFiles(pr: number): Promise<string[]>
-  /** THROWS on failure. Every `fleet/review` run on `sha`. */
-  readReviewRuns(sha: string): Promise<ReviewRun[]>
   /** THROWS on failure. GitHub's `statusCheckRollup` for `sha`, every page. */
   readRollup(sha: string): Promise<CheckRollup>
   /** THROWS on failure. EVERY non-terminal `merge_group` run in the repo —
@@ -1016,19 +893,18 @@ export async function gatherPrWhyFacts(deps: PrWhyDeps, pr: number): Promise<PrW
     return {
       pr, state,
       ruleset: notRead(skipped), codeOwners: notRead(skipped), files: notRead(skipped),
-      checks: notRead(skipped), reviewRuns: notRead(skipped), queueRuns: notRead(skipped), rollup: notRead(skipped), headAfter: notRead(skipped),
+      checks: notRead(skipped), queueRuns: notRead(skipped), rollup: notRead(skipped), headAfter: notRead(skipped),
     }
   }
   const s = state.value
 
-  const [rulesetRead, files, reviewRuns, queueRuns, rollup] = await Promise.all([
+  const [rulesetRead, files, queueRuns, rollup] = await Promise.all([
     observe(async () => {
       const fact = deriveBranchRuleset(s.baseRefName, await deps.checks.fetchBranchRules(s.baseRefName))
       if (!fact.ok) throw new Error(fact.reason)
       return fact.rules
     }),
     observe(() => deps.readFiles(pr)),
-    observe(() => deps.readReviewRuns(s.headRefOid)),
     observe(async () => queueRunsNaming(await deps.readLiveQueueRuns(), s.baseRefName, pr)),
     observe(() => deps.readRollup(s.headRefOid)),
   ])
@@ -1050,7 +926,7 @@ export async function gatherPrWhyFacts(deps: PrWhyDeps, pr: number): Promise<PrW
   const checks: Observed<HeadDiagnosis> = diagnosis.ok ? { ok: true, value: diagnosis.diagnosis } : { ok: false, reason: diagnosis.reason }
 
   const headAfter = await observe(() => deps.readHead(pr))
-  return { pr, state, ruleset: rulesetRead, codeOwners, files, checks, reviewRuns, queueRuns, rollup, headAfter }
+  return { pr, state, ruleset: rulesetRead, codeOwners, files, checks, queueRuns, rollup, headAfter }
 }
 
 const PR_QUERY = `
@@ -1133,70 +1009,6 @@ export function prStateFrom(raw: unknown, pr: number): PrState {
     }),
     changedFiles: p.changedFiles,
   }
-}
-
-/** Every check suite on the commit, each suite's `fleet/review` runs, each
- *  run's annotations. `pageInfo` is read at every level so a cut-off page is
- *  reported as such, never as "no such run". */
-const REVIEW_RUNS_QUERY = `
-query($owner: String!, $name: String!, $sha: GitObjectID!, $check: String!) {
-  repository(owner: $owner, name: $name) {
-    object(oid: $sha) {
-      ... on Commit {
-        checkSuites(first: 100) {
-          pageInfo { hasNextPage }
-          nodes {
-            checkRuns(first: 10, filterBy: { checkName: $check }) {
-              pageInfo { hasNextPage }
-              nodes {
-                databaseId
-                status
-                conclusion
-                startedAt
-                annotations(first: 50) { pageInfo { hasNextPage } nodes { title message } }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}`.trim()
-
-interface GqlReviewRuns {
-  data?: { repository?: { object?: { checkSuites?: {
-    pageInfo: { hasNextPage: boolean }
-    nodes: { checkRuns: {
-      pageInfo: { hasNextPage: boolean }
-      nodes: { databaseId: number; status: string; conclusion: string | null; startedAt: string | null
-        annotations: { pageInfo: { hasNextPage: boolean }; nodes: CheckRunAnnotation[] } }[]
-    } }[]
-  } } | null } | null } | null
-  errors?: unknown
-}
-
-/** Pure. THROWS on a truncated suite/run page — a `fleet/review` run on a
- *  page this did not read would make "the newest" a guess. */
-export function reviewRunsFrom(raw: unknown): ReviewRun[] {
-  const body = raw as GqlReviewRuns
-  if (Array.isArray(body.errors) && body.errors.length > 0) throw new Error(`GraphQL errors: ${JSON.stringify(body.errors).slice(0, 300)}`)
-  const suites = body.data?.repository?.object?.checkSuites
-  if (suites === undefined) throw new Error('the commit came back without checkSuites')
-  if (suites.pageInfo.hasNextPage) throw new Error('more than 100 check suites on the head — the newest review run may be on an unread page')
-  const out: ReviewRun[] = []
-  for (const suite of suites.nodes) {
-    if (suite.checkRuns.pageInfo.hasNextPage) throw new Error('a check suite holds more review runs than one page')
-    for (const r of suite.checkRuns.nodes) {
-      out.push({
-        id: r.databaseId,
-        status: r.status.toLowerCase(),
-        conclusion: r.conclusion === null ? null : r.conclusion.toLowerCase(),
-        startedAt: r.startedAt ?? '',
-        outcome: reviewOutcomeFromAnnotations(r.annotations.nodes, { complete: !r.annotations.pageInfo.hasNextPage }),
-      })
-    }
-  }
-  return out
 }
 
 /** GitHub's own rollup for one commit — the carriers the merge box gates on
@@ -1360,9 +1172,6 @@ export function defaultPrWhyDeps(): PrWhyDeps {
       if (!Array.isArray(pages)) throw new Error(`GET pulls/${pr}/files did not return a page list`)
       return (pages as GhPrFile[][]).flat().map((f) => f.filename ?? '')
     },
-    readReviewRuns: async (sha) => reviewRunsFrom(JSON.parse(await ghRead([
-      'api', 'graphql', '-f', `query=${REVIEW_RUNS_QUERY}`, ...vars, '-f', `sha=${sha}`, '-f', `check=${REVIEW_JOB}`,
-    ]))),
     readRollup: async (sha) => readRollupWith(async (after) => JSON.parse(await ghRead([
       'api', 'graphql', '-f', `query=${ROLLUP_QUERY}`, ...vars, '-f', `sha=${sha}`, ...(after === null ? [] : ['-f', `after=${after}`]),
     ]))),

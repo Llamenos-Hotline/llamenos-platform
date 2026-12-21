@@ -151,7 +151,7 @@ jobs:
       # MANDATORY, and must stay the literal first step: this job now runs on
       # a machine the operator owns, so a fork PR's code must never reach it
       # — before the checkout, before anything else. Same guard, same
-      # reasoning, as the one fronting `fleet/review` (see fleet-review.yml).
+      # reasoning, as the fleet review's own guard (fleet-review.yml).
       # The repo's fork-PR approval policy (`all_external_contributors`) is
       # the first layer; this is the second, because a policy is a setting
       # someone can change and this is not.
@@ -176,7 +176,7 @@ jobs:
       # since before these runners existed (`case "$EVENT_NAME" in`), and would
       # have been misclassifying every PR if it did not hold.
       #
-      # A `fleet/review` pass rejected this guard as dead code on exactly that
+      # A fleet review pass rejected this guard as dead code on exactly that
       # assumption. The comment is here so the next reader does not have to
       # re-derive it — and if you are about to "fix" this by removing the
       # event_name check, read the log above first.
@@ -880,7 +880,7 @@ jobs:
 
     steps:
       # MANDATORY, and must stay the literal first step — same guard, same
-      # reasoning, as `build` and `fleet/review`: a fork PR's code must never
+      # reasoning, as `build`: a fork PR's code must never
       # execute on a machine the operator owns.
       - name: Refuse to run on a fork PR (self-hosted runner guard)
         env:

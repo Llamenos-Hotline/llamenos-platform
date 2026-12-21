@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   isFleetOwnedBranch,
@@ -6,7 +7,21 @@ import {
   type ArmAutoMergeDeps,
 } from '../../orchestrator/src/automerge.js'
 import { KNOPE_RELEASE_BRANCH } from '../../orchestrator/src/roles/release.js'
-import { orchestratorSources } from './forgery-rails.js'
+
+/** Every orchestrator source file, path and text, for the rails below. */
+function orchestratorSources(): { file: string; text: string }[] {
+  const src = join(process.cwd(), 'orchestrator', 'src')
+  const out: { file: string; text: string }[] = []
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, e.name)
+      if (e.isDirectory()) walk(full)
+      else if (e.name.endsWith('.ts')) out.push({ file: full, text: readFileSync(full, 'utf8') })
+    }
+  }
+  walk(src)
+  return out
+}
 
 describe('isFleetOwnedBranch — scope fence for fleet-initiated writes at PR open', () => {
   it('admits a fleet-dispatched branch', () => {

@@ -409,11 +409,9 @@ function ciDeps(secondOpinionImpl: ReviewCiDeps['secondOpinion']): ReviewCiDeps 
     log: () => {},
     prDiff: async () => 'diff --git a/x b/x',
     secondOpinion: secondOpinionImpl,
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], notes: [] }),
     resolveProfile: async (n: string) => ({ ok: true as const, profile: { agent: n, instructions: `be a ${n}` } }),
     stripExport: async () => {},
-    publishReport: async () => {},
     profileReview: async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS' }),
-    recordResult: async () => {},
   }
 }

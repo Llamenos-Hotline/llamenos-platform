@@ -1,16 +1,15 @@
 #!/usr/bin/env bun
 /**
- * Report how long `fleet/review` jobs wait for a runner, measured on the JOB
+ * Report how long fleet review jobs wait for a runner, measured on the JOB
  * (`job.started_at - run.created_at`), not the run — run-level timestamps read
  * 0m for every run and hid a 31-48 minute queue (#2648). Also lists queued runs
  * older than a day, which are stuck rather than queueing.
  *
- *   bun run scripts/fleet-review-wait.ts            # last 40 runs of each review workflow
+ *   bun run scripts/fleet-review-wait.ts            # last 40 review runs
  *   bun run scripts/fleet-review-wait.ts --limit 100
  *
- * Two workflows run the review job (#2815): fleet-review-re-evaluate.yml for
- * every review request — the self-hosted engine runs, the waits that matter —
- * and fleet-review.yml for the carriers, the merge-queue arm and dispatches.
+ * One workflow runs the review (#3868): fleet-review.yml, on a review request
+ * alone. Its `review` job is the self-hosted engine run whose wait matters.
  *
  * Read-only: it cancels and deletes nothing.
  */
@@ -19,11 +18,9 @@ import { isZombie, runnerWait, summarizeWaits, type RunJobSample, type RunnerWai
 
 interface RunRow { id: number; event: string; head_branch: string; created_at: string; status: string }
 
-/** Each workflow that runs the review job, and the check-run name it has there
- *  (a called workflow's job is named `<caller job> / <job>`). */
+/** The workflow that runs the review, and its engine job's name there. */
 const REVIEW_JOBS: ReadonlyArray<{ workflow: string; job: string }> = [
-  { workflow: 'fleet-review-re-evaluate.yml', job: 're-evaluate / fleet/review/re-evaluate' },
-  { workflow: 'fleet-review.yml', job: 'fleet/review' },
+  { workflow: 'fleet-review.yml', job: 'fleet-review/review' },
 ]
 interface JobRow { name: string; status: string; started_at: string | null; runner_name: string | null }
 
