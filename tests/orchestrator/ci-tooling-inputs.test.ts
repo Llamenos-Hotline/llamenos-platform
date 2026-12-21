@@ -2,9 +2,18 @@ import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { repoTestPaths } from '../../scripts/test-repo'
+import { evalExpression, truthy, type ExprValue } from './helpers/github-expr'
+import { makeConsumerWalker, type JobConsumption } from './helpers/script-consumers'
+import playwrightConfig from '../../playwright.config'
+
+/** A BDD project's spec files are generated, so what it runs of the repo is its
+ *  step globs — which `defineBddProject` does not hand back. Keep them. */
+vi.mock('playwright-bdd', () => ({
+  defineBddProject: (options: { name: string; steps: string | string[] }) => ({ name: options.name, bddSteps: options.steps }),
+}))
 
 /**
  * Rail for #3800: five merge-queue steps check CI tooling or deployment config
@@ -656,5 +665,206 @@ describe('break-it: the guards go red when an input is dropped from the classifi
     const used = new Set([...bogus.matchAll(/needs\.changes\.outputs\.(\w+)/g)].map((m) => m[1] as string))
     const outputs = (parseYaml(bogus) as { jobs: { changes: { outputs: Record<string, string> } } }).jobs.changes.outputs
     expect([...used].filter((f) => !(f in outputs))).toEqual(['deploy_confg'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #3888: `scripts/` is shared with every platform unless the classifier names a
+// file. A named (carved-out) file must still schedule every job that runs it.
+// The consumers are derived from the build (helpers/script-consumers.ts), and
+// each one is judged by the job's and step's own `if:` — so this needs no table
+// of which job reads which flag.
+// ---------------------------------------------------------------------------
+
+const PLATFORM_FLAGS = ['ios', 'android', 'desktop', 'backend', 'crypto'] as const
+
+/** The two events CI runs on, as the `changes` job describes them. */
+const EVENTS: readonly { event: string; revalidate: string; pr_gate: string }[] = [
+  { event: 'pull_request', revalidate: 'false', pr_gate: 'true' },
+  { event: 'merge_group', revalidate: 'true', pr_gate: 'false' },
+]
+
+/** Every flag on, the FULL tiers: what a job would do if nothing were filtered. */
+function everythingOn(flags: Flags): Flags {
+  return Object.fromEntries(Object.keys(flags).map((k) =>
+    [k, k === 'docs_only' ? 'false' : k.endsWith('_tier') ? 'full' : 'true']))
+}
+
+/** A job or step `if:` as GitHub evaluates it on a run where nothing has failed. */
+function runs(condition: string | undefined, flags: Flags, e: (typeof EVENTS)[number]): boolean {
+  if (condition === undefined) return true
+  const source = condition.trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1')
+    .replace(/\b(?:always|success)\(\)/g, 'true')
+    .replace(/\b(?:failure|cancelled)\(\)/g, 'false')
+  const outputs: Record<string, ExprValue> = {
+    ...flags, revalidate: e.revalidate, pr_gate: e.pr_gate, release_only: 'false',
+    ios_forced_full: '', android_forced_full: '', desktop_forced_full: '',
+  }
+  const needs = new Proxy({} as Record<string, ExprValue>, {
+    get: (_t, job) => (job === 'changes' ? { result: 'success', outputs } : { result: 'success', outputs: {} }),
+  })
+  return truthy(evalExpression(source, { needs, github: { event_name: e.event } }))
+}
+
+/** Each file's classification, one classifier process per distinct file, run together. */
+async function classifyEach(files: readonly string[], script = join(ROOT, SCRIPT)): Promise<Map<string, Flags>> {
+  return new Map(await Promise.all([...new Set(files)].map(async (f) => [f, await classifyAsync([f], script)] as const)))
+}
+
+/** `<script>: <step>` for each consumption a change to the script would not schedule. */
+async function unscheduled(consumptions: readonly JobConsumption[], script = join(ROOT, SCRIPT)): Promise<string[]> {
+  const flagsFor = await classifyEach(consumptions.map((c) => c.script), script)
+  const out = new Set<string>()
+  for (const c of consumptions) {
+    const flags = flagsFor.get(c.script) as Flags
+    for (const e of EVENTS) {
+      const all = everythingOn(flags)
+      if (!runs(c.jobIf, all, e) || !runs(c.stepIf, all, e)) continue
+      // A command that switches on a tier runs less below `full`, so the file
+      // must earn the full tier: smoke does not promise to reach it.
+      if (!runs(c.jobIf, flags, e) || !runs(c.stepIf, flags, e) || c.tiers.some((t) => flags[t] !== 'full')) out.add(`${c.script}: ${c.step} on ${e.event} (via ${c.via})`)
+    }
+  }
+  return [...out].sort()
+}
+
+describe('a change under scripts/ schedules every job that consumes the file (#3888)', () => {
+  const walker = makeConsumerWalker(ROOT, playwrightConfig)
+  const consumed = walker.jobConsumptions()
+  const consumersOf = (script: string): string[] => [...new Set(consumed.filter((c) => c.script === script).map((c) => c.job))]
+
+  it('the derivation finds the real consumers — it is not vacuously empty', () => {
+    // One per way a job can reach a script.
+    expect(consumersOf('scripts/ci/playwright-deps.sh'), 'a run: step').toContain('e2e')
+    expect(consumersOf('scripts/ci/bun-install-bounded.sh'), 'a composite action').toContain('site-tests')
+    expect(consumersOf('scripts/check-migration-order.ts'), 'a `bun run` package script').toContain('migration-drift')
+    expect(consumersOf('scripts/run-migrations.ts'), 'a reusable workflow and the script it runs').toContain('ios-e2e')
+    expect(consumersOf('scripts/verify-runtime.ts'), 'the server image\'s COPY lines').toContain('production-smoke')
+    expect(consumersOf('scripts/ci/gradle-resolution.patterns'), 'a data file beside a script').toContain('android-build-test')
+    expect(consumersOf('scripts/ci/mac-rustup-init.pins'), 'an iOS gate script\'s data').toContain('ios-compile-check')
+    expect(consumersOf('scripts/lib/migration-graph.ts'), 'a TypeScript import').toContain('migration-drift')
+    expect(consumersOf('scripts/lib/worktree-db.sh'), 'a spec a Playwright project runs').toContain('desktop-e2e')
+    expect(consumersOf('scripts/check-consumed-env.py'), 'a ci-guards manifest the guard runner lists').toContain('ansible-validate')
+    expect(consumersOf('scripts/update-image-digests.sh'), 'a guard that only names it in a message does not run it').toEqual([])
+    expect(walker.treeConsumptions().map((c) => `${c.flag}:${c.script}`)).toEqual(expect.arrayContaining([
+      'android:scripts/ci/gradle-resolve-connected-test.init.gradle.kts',
+      'backend:scripts/bootstrap-admin.ts',
+    ]))
+  })
+
+  it('EVERY job and step that consumes a script runs when that script changes', async () => {
+    expect(await unscheduled(consumed), 'consumed scripts left unrouted — fix the SCRIPTS_*_RE groups in the classifier').toEqual([])
+  })
+
+  it('EVERY platform source tree that names a script gets that platform\'s flag', async () => {
+    const named = walker.treeConsumptions()
+    const flags = await classifyEach(named.map((c) => c.script))
+    const missed = named
+      .filter((c) => flags.get(c.script)?.[c.flag] !== 'true')
+      .map((c) => `${c.script} does not set ${c.flag} (named by ${c.via})`)
+    expect(missed).toEqual([])
+  })
+
+  it('main-canary runs when a script one of its jobs consumes changes', async () => {
+    const flags = await classifyEach(walker.jobConsumptions('.github/workflows/main-canary.yml').map((c) => c.script))
+    expect(flags.size, 'the derivation found nothing in main-canary').toBeGreaterThan(5)
+    // The canary's `gate` job: any of these four scopes.
+    const skipped = [...flags].filter(([, f]) => !['desktop', 'backend', 'android', 'ios'].some((k) => f[k] === 'true'))
+    expect(skipped.map(([file]) => file)).toEqual([])
+  })
+
+  it.each([
+    'scripts/fleet-triage.ts',
+    'scripts/fleet-review-wait.ts',
+    'scripts/supervisors.sh',
+    'scripts/docs-sweep/inventory.ts',
+    'scripts/ci/audit-policy.test.ts',
+    'scripts/release/notes-scope.ts',
+    'scripts/test-ios.sh',
+  ])('%s is tooling: orchestrator and ci_tooling, and no platform', (file) => {
+    const out = classify([file])
+    expect(Object.fromEntries(PLATFORM_FLAGS.map((k) => [k, out[k]]))).toEqual({
+      ios: 'false', android: 'false', desktop: 'false', backend: 'false', crypto: 'false',
+    })
+    expect(out).toMatchObject({ ios_tier: 'none', orchestrator: 'true', ci_tooling: 'true' })
+  })
+
+  it.each([
+    'scripts/a-new-script.sh',
+    'scripts/lib/a-new-helper.ts',
+    'scripts/ci/a-new-step.sh',
+    'scripts/a-new-dir/tool.py',
+  ])('%s is unclassified, so it still runs every platform', (file) => {
+    const out = classify([file])
+    for (const k of PLATFORM_FLAGS) expect(out[k], `${k} for ${file}`).toBe('true')
+  })
+
+  describe('the rail can fail', () => {
+    // Each case judges only the consumptions of the one file it is about.
+    const of = (script: string, all: readonly JobConsumption[] = consumed): JobConsumption[] =>
+      all.filter((c) => c.script === script)
+
+    /** ci.yml with a step running `script` added at the top of `job`. */
+    const withConsumer = (job: string, script: string): JobConsumption[] => {
+      const lines = read(CI).split('\n')
+      const at = lines.indexOf(`  ${job}:`)
+      expect(at, `job ${job}`).toBeGreaterThanOrEqual(0)
+      const steps = lines.indexOf('    steps:', at)
+      lines.splice(steps + 1, 0, `      - run: bash ${script}`)
+      return makeConsumerWalker(ROOT, playwrightConfig, { [CI]: lines.join('\n') }).jobConsumptions()
+    }
+
+    it.each([
+      ['android-build-test', 'scripts/supervisors.sh'],
+      ['desktop-rust', 'scripts/test-ios.sh'],
+      ['ios-compile-check', 'scripts/ci/gradle-retry.sh'],
+      ['crypto-tests', 'scripts/db-migrate.sh'],
+    ])('a job (%s) that starts running an unrouted script (%s) is reported', async (job, script) => {
+      const reported = await unscheduled(of(script, withConsumer(job, script)))
+      expect(reported.some((r) => r.startsWith(`${script}: ${job} >`)), reported.join('\n')).toBe(true)
+    })
+
+    /** `file`'s reports after `needle` is struck from the one line containing `marker`. */
+    const reportedWithout = (marker: string, needle: string, file: string): Promise<string[]> => {
+      const lines = read(SCRIPT).split('\n')
+      const hits = lines.flatMap((l, n) => (l.includes(marker) && l.includes(needle) ? [n] : []))
+      expect(hits, `one line has both ${marker} and ${needle}`).toHaveLength(1)
+      lines[hits[0] as number] = (lines[hits[0] as number] as string).replace(needle, '')
+      const path = join(mkdtempSync(join(tmpdir(), 'scripts-guard-')), 'detect-changed-platforms.sh')
+      writeFileSync(path, lines.join('\n'))
+      return unscheduled(of(file), path)
+    }
+
+    // A name dropped from a group that is its file's only one falls back to the
+    // shared set, which is safe. The losses that matter are a group that stops
+    // setting its flag, and a flag one consumer alone needs.
+    it.each([
+      ['$SCRIPTS_ANDROID_RE', ' android=true;', 'scripts/ci/gradle-retry.sh'],
+      ['$SCRIPTS_BACKEND_RE', ' backend=true;', 'scripts/check-migration-order.ts'],
+      ['$SCRIPTS_ANSIBLE_RE', ' ansible=true;', 'scripts/ci/apt-install-bounded.sh'],
+      ['$SCRIPTS_ANSIBLE_RE', ' ansible=true;', 'scripts/check-consumed-env.py'],
+      ['SITE_RE=', 'bun-install-bounded|', 'scripts/ci/bun-install-bounded.sh'],
+    ])('striking the flag from the %s line reports %s', async (marker, needle, script) => {
+      const reported = await reportedWithout(marker, needle, script)
+      expect(reported.some((r) => r.startsWith(`${script}:`)), reported.join('\n')).toBe(true)
+    })
+
+    // The identity rail spec reads these, and only the full `chromium` project
+    // runs it: `backend` alone schedules the desktop jobs at the smoke tier.
+    it.each([
+      ['check-db-identity|', 'scripts/check-db-identity.ts'],
+      ['test-backend-bdd|', 'scripts/test-backend-bdd.sh'],
+      ['|lib/worktree-db', 'scripts/lib/worktree-db.sh'],
+    ])('dropping %s from the desktop group reports %s', async (needle, script) => {
+      const reported = await reportedWithout('SCRIPTS_DESKTOP_RE=', needle, script)
+      expect(reported.some((r) => r.startsWith(`${script}: desktop-e2e >`)), reported.join('\n')).toBe(true)
+    })
+
+    it('a consumed script moved into the no-platform group is reported', async () => {
+      const lines = read(SCRIPT).replace("SCRIPTS_NO_PLATFORM_RE='^scripts/(", "SCRIPTS_NO_PLATFORM_RE='^scripts/(run-migrations\\.ts$|")
+      const path = join(mkdtempSync(join(tmpdir(), 'scripts-guard-')), 'detect-changed-platforms.sh')
+      writeFileSync(path, lines)
+      expect(await unscheduled(of('scripts/run-migrations.ts'), path)).not.toEqual([])
+    })
   })
 })
