@@ -20,6 +20,7 @@ import type { APIRequestContext } from '@playwright/test'
 import { After, getState, setState } from './fixtures'
 import { apiPatch } from '../../api-helpers'
 import { TestDB } from '../../db-helpers'
+import type { MessagingConfig } from '@protocol/schemas/settings'
 
 const KEY = 'global-messaging-config'
 
@@ -38,6 +39,32 @@ After(async ({ world }) => {
 })
 
 /**
+ * Write the instance-wide messaging channel config, undone after the scenario.
+ * Throws unless the scenario is tagged @global-setting.
+ */
+export async function writeGlobalMessagingConfig(
+  request: APIRequestContext,
+  world: Record<string, unknown>,
+  tags: readonly string[],
+  config: MessagingConfig,
+): Promise<void> {
+  if (!tags.includes('@global-setting')) {
+    throw new Error(
+      'This step configures the instance-wide messaging channel, which every hub without its own '
+      + 'config falls back to. Tag the scenario @global-setting so it runs in the serial project '
+      + 'and cannot reach the concurrent messaging scenarios.',
+    )
+  }
+  // Recorded BEFORE the first write, so a failed PATCH is still undone and a second
+  // write in the same scenario cannot overwrite the snapshot with its own first one.
+  if (getGMC(world).before === undefined) {
+    setState(world, KEY, { before: await TestDB.snapshotGlobalMessagingConfig() } satisfies GlobalMessagingConfigState)
+  }
+  const { status } = await apiPatch(request, '/settings/messaging', config)
+  expect(status).toBe(200)
+}
+
+/**
  * Configure the instance-wide Signal channel with a bridge at `bridgeUrl`.
  * Throws unless the scenario is tagged @global-setting.
  */
@@ -47,19 +74,7 @@ export async function configureGlobalSignalBridge(
   tags: readonly string[],
   bridgeUrl: string,
 ): Promise<void> {
-  if (!tags.includes('@global-setting')) {
-    throw new Error(
-      'This step configures the instance-wide messaging channel, which every hub without its own '
-      + 'config falls back to. Tag the scenario @global-setting so it runs in the serial project '
-      + 'and cannot reach the concurrent Signal scenarios.',
-    )
-  }
-  // Recorded BEFORE the first write, so a failed PATCH is still undone and a second
-  // write in the same scenario cannot overwrite the snapshot with its own first one.
-  if (getGMC(world).before === undefined) {
-    setState(world, KEY, { before: await TestDB.snapshotGlobalMessagingConfig() } satisfies GlobalMessagingConfigState)
-  }
-  const { status } = await apiPatch(request, '/settings/messaging', {
+  await writeGlobalMessagingConfig(request, world, tags, {
     signal: {
       bridgeUrl,
       bridgeApiKey: 'test',
@@ -67,5 +82,4 @@ export async function configureGlobalSignalBridge(
       registeredNumber: '+15550000000',
     },
   })
-  expect(status).toBe(200)
 }

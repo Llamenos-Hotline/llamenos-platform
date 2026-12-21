@@ -129,7 +129,7 @@ describe('getMessagingAdapterFromService', () => {
         enabledChannels: ['sms'], // whatsapp not in list
         sms: { enabled: true },
       }),
-      getTelephonyProvider: vi.fn(),
+      getPlatformTelephonyCredentials: vi.fn(),
     }
 
     await expect(
@@ -143,7 +143,7 @@ describe('getMessagingAdapterFromService', () => {
         enabledChannels: ['sms'],
         sms: { enabled: true },
       }),
-      getTelephonyProvider: vi.fn().mockResolvedValue(null),
+      getPlatformTelephonyCredentials: vi.fn().mockResolvedValue(null),
     }
 
     await expect(
@@ -156,7 +156,7 @@ describe('getMessagingAdapterFromService', () => {
       getMessagingConfig: vi.fn().mockResolvedValue({
         enabledChannels: ['carrier_pigeon' as string],
       }),
-      getTelephonyProvider: vi.fn(),
+      getPlatformTelephonyCredentials: vi.fn(),
     }
 
     await expect(
@@ -170,7 +170,7 @@ describe('getMessagingAdapterFromService', () => {
         enabledChannels: ['sms'],
         sms: { enabled: false },
       }),
-      getTelephonyProvider: vi.fn(),
+      getPlatformTelephonyCredentials: vi.fn(),
     }
 
     await expect(
@@ -184,7 +184,7 @@ describe('getMessagingAdapterFromService', () => {
         enabledChannels: ['whatsapp'],
         // no whatsapp key
       }),
-      getTelephonyProvider: vi.fn(),
+      getPlatformTelephonyCredentials: vi.fn(),
     }
 
     await expect(
@@ -197,7 +197,7 @@ describe('getMessagingAdapterFromService', () => {
       getMessagingConfig: vi.fn().mockResolvedValue({
         enabledChannels: ['signal'],
       }),
-      getTelephonyProvider: vi.fn(),
+      getPlatformTelephonyCredentials: vi.fn(),
     }
 
     await expect(
@@ -210,7 +210,7 @@ describe('getMessagingAdapterFromService', () => {
       getMessagingConfig: vi.fn().mockResolvedValue({
         enabledChannels: ['telegram'],
       }),
-      getTelephonyProvider: vi.fn(),
+      getPlatformTelephonyCredentials: vi.fn(),
     }
 
     await expect(
@@ -223,7 +223,7 @@ describe('getMessagingAdapterFromService', () => {
       getMessagingConfig: vi.fn().mockResolvedValue({
         enabledChannels: ['rcs'],
       }),
-      getTelephonyProvider: vi.fn(),
+      getPlatformTelephonyCredentials: vi.fn(),
     }
 
     await expect(

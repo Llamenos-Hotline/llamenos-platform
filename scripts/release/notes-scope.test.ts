@@ -365,6 +365,8 @@ describe('placeCommit — test work under a product scope', () => {
     'packages/crypto/benches/hpke.rs',
     '.gitleaks.toml',
     'eslint.config.js',
+    'apps/ios/Gemfile.lock',
+    'apps/android/Gemfile',
   ])('%s does not ship', (path) => {
     expect(touchesOnlyNonShippingPaths([path])).toBe(true)
   })
@@ -374,6 +376,9 @@ describe('placeCommit — test work under a product scope', () => {
     'apps/worker/routes/test-reset-helpers.ts',
     'apps/ios/Sources/Services/CryptoService.swift',
     'apps/ios/Sources/App/Info.plist',
+    // A near-miss of the Fastlane Gemfile exemption: the pattern is anchored to the
+    // exact four paths, so a file that merely starts like one still ships.
+    'apps/ios/Gemfile.lock.swift',
     'apps/android/app/src/main/java/org/llamenos/ApiService.kt',
     'apps/desktop/src/crypto.rs',
     'src/client/routes/notes.tsx',
@@ -825,6 +830,40 @@ describe('fail closed: the type must fit what changed', () => {
     expect(refused('build(docker): bump the base images', ['deploy/docker/Dockerfile', 'signal-notifier/Dockerfile'])).toEqual([])
     expect(refused('ci: bump the base images', ['deploy/docker/Dockerfile'])).toEqual(['drops-shipped-change'])
     expect(refused('build(docker): x', ['deploy/docker/docker-compose.yml'])).toEqual(['drops-shipped-change'])
+  })
+
+  // #3921: Fastlane's Gemfile/Gemfile.lock are the operator-run store upload tool, in no
+  // app — but the exemption is exactly those four paths and nothing beside them.
+  test('ci and chore pass over the four Fastlane Gemfile paths, at both stages', () => {
+    const gemfiles = ['apps/ios/Gemfile', 'apps/ios/Gemfile.lock', 'apps/android/Gemfile', 'apps/android/Gemfile.lock']
+    expect(touchesOnlyNonShippingPaths(gemfiles)).toBe(true)
+    for (const type of ['ci', 'chore']) {
+      expect(refused(`${type}(ios): bump fastlane`, gemfiles)).toEqual([])
+      expect(refused(`${type}(ios): bump fastlane`, gemfiles, 'merged')).toEqual([])
+    }
+  })
+
+  test.each(['ci', 'chore'])('%s over iOS/Android app source is still refused, Gemfile exemption or not', (type) => {
+    expect(refused(`${type}(ios): x`, CLIENT)).toEqual(['drops-shipped-change'])
+    expect(refused(`${type}(ios): x`, CLIENT, 'merged')).toEqual(['drops-shipped-change'])
+    expect(refused(`${type}(ios): x`, ['apps/ios/Sources/Services/CryptoService.swift'])).toEqual(['drops-shipped-change'])
+    expect(refused(`${type}(android): x`, ['apps/android/app/src/main/java/org/llamenos/ApiService.kt'])).toEqual(['drops-shipped-change'])
+  })
+
+  test('a near-miss of the Fastlane Gemfile paths ships, and ci/chore over it is refused', () => {
+    const nearMisses = [
+      'apps/ios/Gemfile.lock.swift',
+      'apps/android/Gemfile.lock.kt',
+      'apps/ios/fastlane/Gemfile',
+      'apps/desktop/Gemfile',
+    ]
+    for (const path of nearMisses) {
+      expect(touchesOnlyNonShippingPaths([path])).toBe(false)
+      for (const type of ['ci', 'chore']) {
+        expect(refused(`${type}: x`, [path])).toEqual(['drops-shipped-change'])
+        expect(refused(`${type}: x`, [path], 'merged')).toEqual(['drops-shipped-change'])
+      }
+    }
   })
 
   // `.github/dependabot.yml` writes these titles, so the gate must accept what they change.

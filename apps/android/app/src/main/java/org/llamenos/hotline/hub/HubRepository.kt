@@ -1,6 +1,5 @@
 package org.llamenos.hotline.hub
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -14,6 +13,7 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.Hub
 import org.llamenos.protocol.HubKeyEnvelopeResponse
 import java.io.IOException
@@ -81,11 +81,11 @@ class HubRepository @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "hub list unavailable; not switching to a notification's hub: ${e.message}")
+            AppLog.w(TAG, "hub list unavailable; not switching to a notification's hub", cause = e)
             return false
         }
         if (hubs.none { it.id == hubId }) {
-            Log.w(TAG, "notification named a hub the user is not a member of; not switching")
+            AppLog.w(TAG, "notification named a hub the user is not a member of; not switching")
             return false
         }
         switchHub(hubId)
@@ -126,17 +126,17 @@ class HubRepository @Inject constructor(
             } catch (e: ApiException) {
                 // 5xx/429 were already retried by RetryInterceptor.
                 if (e.code == 403 || e.code == 404) {
-                    Log.w(TAG, "hub key for $hubId revoked (HTTP ${e.code})")
+                    AppLog.w(TAG, "hub key revoked", detail = "hub=$hubId", cause = e)
                     return KeyFetch.Revoked
                 }
-                Log.w(TAG, "hub key for $hubId unavailable (HTTP ${e.code})")
+                AppLog.w(TAG, "hub key unavailable", detail = "hub=$hubId", cause = e)
                 return KeyFetch.Unavailable
             } catch (e: SerializationException) {
-                Log.w(TAG, "hub key for $hubId unreadable: ${e.message}")
+                AppLog.w(TAG, "hub key unreadable", detail = "hub=$hubId", cause = e)
                 return KeyFetch.Unavailable
             } catch (e: IOException) {
                 if (attempt >= KEY_FETCH_RETRIES) {
-                    Log.w(TAG, "hub key for $hubId unavailable (${e.message})")
+                    AppLog.w(TAG, "hub key unavailable", detail = "hub=$hubId", cause = e)
                     return KeyFetch.Unavailable
                 }
             }
@@ -169,7 +169,7 @@ class HubRepository @Inject constructor(
             true
         } catch (e: CryptoException) {
             // Locked, or an envelope this device cannot open.
-            Log.w(TAG, "hub key for $hubId not loaded: ${e.message}")
+            AppLog.w(TAG, "hub key not loaded", detail = "hub=$hubId", cause = e)
             false
         }
 
@@ -218,7 +218,7 @@ class HubRepository @Inject constructor(
         } catch (e: Exception) {
             // Unreachable, refused, unregistered, or an unreadable answer: either way the
             // server has not said which hubs the user belongs to.
-            Log.w(TAG, "hub list unavailable (${e.message}); active hub unchanged")
+            AppLog.w(TAG, "hub list unavailable; active hub unchanged", cause = e)
             activeHubState.recordMembershipFailed(e)
             return
         }
