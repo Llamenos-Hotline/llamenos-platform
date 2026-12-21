@@ -8,9 +8,8 @@ import { REPO, gh, ghJson, describeGhFailure } from './gh.js'
  *
  * Same principle as `status.ts` (G1, see its own module comment): every fact
  * is derived live from `gh` at read time, nothing is cached, nothing is a
- * label. This module adds two things `status.ts` does not need for a single
- * item: a total classification of EVERY open PR into exactly one action, and
- * the infrastructure-vs-substantive split for a failed `fleet/review`.
+ * label. This module adds what `status.ts` does not need for a single item:
+ * a total classification of EVERY open PR into exactly one action.
  *
  * Split the same way `ci.ts`/`status.ts` are: a pure decision function
  * (`buildBoard`) that takes an already-gathered `BoardFacts` and returns a
@@ -30,16 +29,16 @@ export type CheckState = 'PASS' | 'FAIL' | 'PENDING'
 
 /**
  * One GraphQL `CheckRun` or `StatusContext` off a PR's `commits(last:1)`
- * rollup. Today every one of `ci-status`/`fleet/verify`/`fleet/review` is a
- * genuine GitHub Actions job — see `ci.ts`'s own comment ("An Actions job
+ * rollup. Today every one of `ci-status`/`fleet/verify` is a genuine GitHub
+ * Actions job — see `ci.ts`'s own comment ("An Actions job
  * already IS a check run... posting a same-named status on top would be a
  * second copy") — so all three currently surface as `CheckRun`, never
  * `StatusContext`. Both shapes are still fetched and normalized here: a
  * commit status (`StatusContext`) is how an external tool (a third-party CI,
  * a status-API-only GitHub App) would post instead, and a query that only
  * read one shape would silently never see a required context implemented
- * that way — the asymmetry that let the by-hand version of this command trip
- * on `fleet/review` before this command existed. This type carries both so
+ * that way — the asymmetry that let the by-hand version of this command miss a
+ * required context before this command existed. This type carries both so
  * `buildBoard` does not have to care which one any given context turns out
  * to be.
  *
@@ -49,7 +48,7 @@ export type CheckState = 'PASS' | 'FAIL' | 'PENDING'
  * field exists so `buildBoard` can — and does — enforce the head-binding
  * rule ITSELF (see `checksOnHead` below) rather than trusting that whatever
  * gathered these facts already filtered correctly. That is what makes the
- * #862 regression (a `fleet/review` SUCCESS read off a stale SHA) a case
+ * #862 regression (a SUCCESS read off a stale SHA) a case
  * `buildBoard`'s own tests can pin down with nothing but a `BoardFacts`
  * literal — no mocked `gh` calls involved.
  */
@@ -112,10 +111,9 @@ export interface PrFact {
    *  StatusContext both, unfiltered by SHA (see `PrCheckContext.sha`). */
   checks: PrCheckContext[]
   /** The PR's live `requested_reviewers` logins (user logins; team slugs).
-   *  What makes the #1760 dead state decidable from facts alone: a PR whose
-   *  `fleet/review` is ABSENT or `NO-VERDICT:unreviewed` and whose list is
-   *  EMPTY has never had a review requested, and a push never starts one —
-   *  it stays BLOCKED until somebody asks. */
+   *  What makes the #1760 dead state decidable from facts alone: a PR still
+   *  owed an approval whose list is EMPTY has nobody to give it, and a push
+   *  never starts a review — it stays BLOCKED until somebody asks. */
   reviewRequests: string[]
 }
 
@@ -212,9 +210,8 @@ export interface BoardFacts {
  * GitHub runs no `pull_request` workflows for a conflicted PR — there is no
  * merge commit to run them against — so every check on it is frozen at
  * whatever it earned BEFORE the conflict appeared, and no review action can
- * ever clear the state: a `review_requested` event fires and no workflow
- * run is created (measured live on #1373, 2026-10-12). The one remedy is
- * updating the branch from the base — never a re-review, never a rerun.
+ * clear the state. The one remedy is updating the branch from the base —
+ * never a re-review, never a rerun.
  * This bucket is named BEFORE any check or review bucket, exactly because
  * the checks on such a PR are stale by construction and classifying off
  * them would report a diff from days ago as ready.
@@ -380,8 +377,7 @@ export function codeOwnersOf(rules: CodeOwnerRule[], path: string): string[] {
  * ones bound to the PR's CURRENT `headRefOid` first. A context recorded
  * against any other commit does not exist as far as classification is
  * concerned — it is never "helpfully" reused, which is exactly the #862
- * regression (a `fleet/review` SUCCESS read off a stale SHA very nearly
- * green-lit a merge).
+ * regression (a SUCCESS read off a stale SHA very nearly green-lit a merge).
  */
 function checksOnHead(pr: PrFact): PrCheckContext[] {
   return pr.checks.filter((c) => c.sha === pr.headRefOid)
@@ -806,12 +802,10 @@ query($owner: String!, $repo: String!, $count: Int!, $after: String) {
                   nodes {
                     __typename
                     ... on CheckRun {
-                      id
                       name
                       status
                       conclusion
                       startedAt
-                      checkSuite { workflowRun { databaseId } }
                     }
                     ... on StatusContext {
                       context
@@ -831,14 +825,10 @@ query($owner: String!, $repo: String!, $count: Int!, $after: String) {
 
 interface GqlCheckRunNode {
   __typename: 'CheckRun'
-  /** The check run's GraphQL node id — what `fetchCheckRunAnnotations`
-   *  reads its annotations by. */
-  id?: string | null
   name: string
   status: string
   conclusion: string | null
   startedAt?: string | null
-  checkSuite?: { workflowRun?: { databaseId: number } | null } | null
 }
 interface GqlStatusContextNode {
   __typename: 'StatusContext'
@@ -961,12 +951,8 @@ function toCheckState(node: GqlContextNode): { name: string; kind: 'CheckRun' | 
   return { name: node.context, kind: 'StatusContext', state: normalizeStatusContextState(node.state) }
 }
 
-/**
- * Turns every page of `gh api graphql` open-PR results plus, for any FAILed
- * `fleet/review` CheckRun found in them, one
- * `gh api .../actions/runs/{id}/jobs` lookup and one
- * `CHECK_RUN_ANNOTATIONS_QUERY` read each, into `BoardFacts`.
- */
+/** The merge gate of one base branch: its live ruleset and, where that
+ *  requires code-owner review, its CODEOWNERS. */
 async function gatherGate(deps: BoardFetchDeps, branch: string): Promise<BranchGate> {
   let ruleset: RulesetFact
   try {

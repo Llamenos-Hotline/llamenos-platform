@@ -6,20 +6,18 @@
 # Policy (#2825, superseding #615's "only these paths need review"): EVERY
 # path has an owner. A path no rule matches gets no auto-requested reviewer,
 # and on a PR `llamenos-auto` authors — the intended model, with
-# `rhonda-rodododo` reviewing as code owner — that auto-request is the ONLY
-# thing that starts `fleet/review` (`reviewTriggerLogins`,
-# orchestrator/src/ci.ts: GitHub refuses to request a PR's own author). The
-# context was still created on such a PR (#2806) and could then never go
-# green: #2805 (`deploy/docker/`) and #2824 (root `CLAUDE.md`, zero pending
-# reviewers) sat BLOCKED that way. #615's opposite rule — "no catch-all, or
+# `rhonda-rodododo` reviewing as code owner — that auto-request is what asks
+# for the fleet review (`reviewTriggerLogins`, orchestrator/src/ci.ts: GitHub
+# refuses to request a PR's own author). #2805 (`deploy/docker/`) and #2824
+# (root `CLAUDE.md`, zero pending reviewers) sat BLOCKED on unowned paths.
+# #615's opposite rule — "no catch-all, or
 # every PR is gated again" — dates from when PRs merged on green checks alone;
 # under the code-owner model every PR is reviewed anyway, and an unowned path
 # was simply one that could not be.
 #
-# What the catch-all does NOT do: make anything optional. `fleet/review`
-# still judges every PR (a Tier 0/1 diff still concludes `low-tier` on its
-# own terms), and a code-owner approval is now required for every path, not
-# only the named ones. The consequence is for PRs `rhonda-rodododo` authors
+# What the catch-all does NOT do: make anything optional. A code-owner
+# approval is now required for every path, not only the named ones. The
+# consequence is for PRs `rhonda-rodododo` authors
 # herself: GitHub forbids self-approval and she is the only owner, so such a
 # PR is mergeable only through her ruleset bypass. That was already true of
 # any of her PRs touching a named path below, which is nearly all of them.

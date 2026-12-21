@@ -131,11 +131,11 @@ export function isCryptoDescription(description: string): boolean {
  * never an AND: either signal alone puts the reviewer in the set. Defaulted
  * so a caller that has only a file list (the pre-PR loop) is unchanged.
  *
- * Under #1158 this is one of the two inputs to the review set `fleet/review`
- * actually runs, alongside the PR's `-reviewer` labels — so a crypto review
- * is no longer "advisory": its FAIL fails the required check. Code-owner
- * review still applies on top; this only means the human who approves starts
- * from a security review instead of from scratch.
+ * Under #1158 this is one of the two inputs to the review set the fleet review
+ * runs, alongside the PR's `-reviewer` labels — so a crypto review is not
+ * "advisory": its FAIL requests changes. Code-owner review still applies on
+ * top; this only means the human who approves starts from a security review
+ * instead of from scratch.
  */
 export function requiredAdditionalReviewers(changedFiles: string[], description = ''): readonly string[] {
   return isCryptoDiff(changedFiles) || isCryptoDescription(description) ? [CRYPTO_SECURITY_REVIEWER_AGENT] : []
@@ -164,13 +164,13 @@ export const OUT_OF_SCOPE_HEADING = '## Out-of-scope findings'
 /**
  * The ATTRIBUTION half of every reviewer's contract — #1664.
  *
- * `fleet/review` rejected #1653, a pure type-rename, for two findings sitting
+ * The fleet review rejected #1653, a pure type-rename, for two findings sitting
  * on lines that are byte-identical at base and at head
  * (`CaseManagementViewModel.swift:406`, `EventsViewModel.swift:271` — one
  * outside every hunk, one a CONTEXT line inside a hunk). The findings were
  * substantively right. The verdict was still wrong, because the author cannot
  * act on it inside the PR's scope: the only ways out are to widen a rename
- * PR into an E2EE fix or to argue with a required check, and both are churn.
+ * PR into an E2EE fix or to argue with the reviewer, and both are churn.
  * A merge gate whose red light has no in-scope remedy is not a gate, it is a
  * stall.
  *
@@ -186,10 +186,9 @@ export const OUT_OF_SCOPE_HEADING = '## Out-of-scope findings'
  * `SharedAdminEnvelope` name" — the name the PR had just introduced).
  *
  * Such a finding is not discarded: it goes under `OUT_OF_SCOPE_HEADING`, and
- * ci.ts hoists it into the check's own summary so a green `fleet/review`
- * cannot read as clean when one exists. See that call site for why the
- * out-of-scope channel is a PR comment plus the check summary rather than an
- * auto-filed issue.
+ * ci.ts hoists it to the top of the run's summary so an approval cannot read
+ * as clean when one exists. See `outOfScopeSummary` for why nothing auto-files
+ * an issue.
  *
  * Deliberately NOT enforced by downgrading a FAIL in code. A rule that turned
  * "this FAIL's reason names an unchanged line" into a PASS would be a new way
@@ -272,7 +271,7 @@ Check, at minimum:
 ${VERDICT_CONTRACT}`
 
 /**
- * The engine every `fleet/review` verdict comes from FIRST — KIMI, by
+ * The engine every fleet review verdict comes from FIRST — KIMI, by
  * operator decision (2026-10-04), regardless of `authorEngine`. Claude is
  * the FALLBACK engine (see `invokeVerifierEngine`). The order is an
  * availability-first choice, and the measurement behind it is blunt:
@@ -1116,20 +1115,17 @@ export const SALVAGE_TIMEOUT_MS = 3 * 60_000
  * It is NOT a review, and nothing here may treat it as one. `verdict` covers
  * ONLY the part of the diff the exhausted session managed to read;
  * `notReviewed` is that session's own account of what it never reached. Both
- * are published — a reader of the red check gets a finding and a scope
- * instead of "a reviewer used its whole turn budget" and nothing — and
- * neither satisfies the gate:
+ * are reported in the job log — a reader of the red run gets a finding and a
+ * scope instead of "a reviewer used its whole turn budget" and nothing — and
+ * neither posts a review:
  *
- *   - `verdict: 'FAIL'` FAILS the check (`partial-fail` ->
- *     `REJECTED:partial`). A reviewer that found a real problem before
- *     running out is trustworthy on that point; the problem does not become
- *     less real because the session ended early.
- *   - `verdict: 'PASS'` ALSO leaves the check red (`partial-pass` ->
- *     `NO-VERDICT:partial-pass`). "I found nothing in the part I managed to
- *     read" is a different claim from "I reviewed this and it is fine", and
- *     a gate reporting the first as success would be the fail-open shape of
- *     #1584/#1587/#1588: a green check with no substance behind it. It is
- *     published so a human can act on it, not so a machine can merge on it.
+ *   - `verdict: 'FAIL'` (`partial-fail`). A reviewer that found a real
+ *     problem before running out is trustworthy on that point; the problem
+ *     does not become less real because the session ended early.
+ *   - `verdict: 'PASS'` (`partial-pass`). "I found nothing in the part I
+ *     managed to read" is a different claim from "I reviewed this and it is
+ *     fine", and approving on the first would be the fail-open shape of
+ *     #1584/#1587/#1588: an approval with no substance behind it.
  */
 export interface PartialReview {
   /** The verdict on the part that WAS read. `PASS` here means "I found
@@ -1813,8 +1809,8 @@ export function compactReviewDiff(diff: string, headDir?: string, baseDir?: stri
  * is no longer in this repo's code at all — it is GitHub's. Every fleet gate
  * is a commit status attached to ONE head SHA (ci.ts), and the repo ruleset
  * requires them; a push to the branch moves the head, and the new one
- * carries no green `fleet/verify` or `fleet/review` of its own, so
- * auto-merge simply does not fire. A verifier that pushes a modified branch,
+ * carries no green `fleet/verify` of its own and no code-owner approval of
+ * the last push, so auto-merge simply does not fire. A verifier that pushes a modified branch,
  * by whatever path, invalidates its own approval rather than getting it
  * merged — and no process in this repo has to notice for that to hold.
  */
@@ -2166,8 +2162,8 @@ function verifierEnv(home: string): NodeJS.ProcessEnv {
  * refreshes it in place, rewriting that file. Against a COPY the refresh
  * lands in a directory this function deletes, so the refreshed (and
  * possibly rotated) token is discarded while the operator's own store keeps
- * a superseded one — a slow walk towards a login that stops working, which
- * on a required check means every merge in the repo stops with it. A HARD
+ * a superseded one — a slow walk towards a login that stops working, and
+ * with it every fleet review. A HARD
  * LINK is the same inode: the engine's refresh writes through to the single
  * authoritative store, and the box's login state can never fork from the
  * gate's view of it.
@@ -3796,14 +3792,13 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
  * REVIEW of any kind.
  *
  * It used to approve or request changes, back when this verdict fed the
- * orchestrator's own merge decision. It no longer does: `fleet/review`
- * (ci.ts), computed on GitHub's runner against the exact head SHA, is the
+ * orchestrator's own merge decision. It no longer does: the review
+ * fleet-review.yml posts on the exact head it was requested for is the
  * verdict of record, and this loop's only remaining job is revising the work
  * before the PR is final. An approving review from the fleet would now be a
  * review GitHub COUNTS — today harmlessly (`required_approving_review_count`
  * is 0), but it is one ruleset edit away from being an approval this advisory
- * loop grants itself. (The one review the fleet does post is fleet-review.yml's,
- * on a review request.) A comment records the same text in the same thread and can
+ * loop grants itself. A comment records the same text in the same thread and can
  * never be that. The flags are deliberately not written anywhere under
  * `orchestrator/` — see the rail in tests/orchestrator/guards.test.ts.
  */
@@ -3819,8 +3814,7 @@ export async function postReview(pr: string, verdict: 'PASS' | 'FAIL' | 'UNREADA
  * not "there was no reviewer". Root-caused live
  * against issue #660/PR #662: this box has no opencode/`ZHIPU_API_KEY`
  * configured, so `invokeVerifierEngine` could not even start the non-author
- * engine — the fail-safe worked (UNREADABLE is posted as `fleet/review` =
- * `error`, which GitHub will not merge on), but nothing told the human reviewing the PR that they were
+ * engine — the fail-safe worked (UNREADABLE is never a pass), but nothing told the human reviewing the PR that they were
  * the ONLY review it had gotten. This is that explicit comment, posted in
  * ADDITION to the review above, in plain language a human skimming the PR
  * will actually notice.

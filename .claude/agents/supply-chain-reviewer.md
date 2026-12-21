@@ -8,7 +8,7 @@ You are the supply-chain security reviewer for Llámenos, a crisis-response hotl
 
 ## Authoritative references
 
-- `.github/workflows/` — every workflow, including the fleet gates (`fleet-review.yml`, `fleet-verify.yml`, their re-evaluate callers) and `ci.yml`. The fleet design spec is `docs/superpowers/specs/2026-09-11-llamenos-fleet-orchestrator-design.md`.
+- `.github/workflows/` — every workflow, including the fleet gates (`fleet-review.yml`, `fleet-verify.yml`) and `ci.yml`. The fleet design spec is `docs/superpowers/specs/2026-09-11-llamenos-fleet-orchestrator-design.md`.
 - `deploy/` — Ansible playbooks/roles, Docker Compose files, Helm, Caddy and Kamailio templates, `deploy/scripts/deploy-self-hosted.sh`.
 - `Dockerfile*`, `scripts/release/`, `scripts/verify-build.sh`, `knope.toml` — reproducible builds, release assembly, checksums/SBOM/provenance.
 - Dependency manifests and lockfiles: `package.json` + `bun.lock`, `packages/crypto/Cargo.toml` + `Cargo.lock`, `apps/desktop/src-tauri/Cargo.toml`, `apps/android/gradle/libs.versions.toml`, `apps/ios/Package.swift`, Ruby `Gemfile`/`Gemfile.lock`.

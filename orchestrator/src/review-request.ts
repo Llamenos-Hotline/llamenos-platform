@@ -123,7 +123,7 @@ export function isAuthorCollision(e: unknown): boolean {
  * `unsupported protocol scheme ""`. That is exactly how every at-open review
  * request failed from #1760's first live run until this fix (fleet.log
  * 2026-10-11, PR #1818): the read "failed", this module refused to guess whom
- * to ask, and the PR sat at NO-VERDICT:unreviewed with nothing ever asking.
+ * to ask, and the PR sat unreviewed with nothing ever asking.
  *
  * Accepted shapes: a bare number (`'1818'`), or a canonical github.com PR URL
  * for the PINNED repo (owner/repo compared case-folded, as GitHub itself
@@ -321,8 +321,8 @@ export async function requestReviewAtOpen(
     const reason =
       `the review request for ${candidate} did not fire: the POST returned success, the DELETE+POST recovery ` +
       'ran, and no `review_requested` event was ever emitted — the shape ci.ts documents for a CODEOWNER ' +
-      'whose request GitHub re-adds instantly (#1471). This PR will sit at NO-VERDICT:unreviewed until a ' +
-      'review is requested by hand.'
+      'whose request GitHub re-adds instantly (#1471). This PR gets no review until one is ' +
+      'requested by hand.'
     deps.log(`review-request: pr ${pr} FAILED — ${reason}`)
     return { kind: 'failed', reason }
   }

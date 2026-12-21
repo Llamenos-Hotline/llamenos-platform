@@ -252,17 +252,11 @@ export const UNSCOPED_LANE: Lane = {
  *   1. it is still the operator's explicit "review is enabled for this
  *      repo" toggle — the same UX as before #812, so absence still FAILS
  *      the job rather than skipping or passing it;
- *   2. `fleet-review.yml`'s job needing an explicit `secrets.*` reference is
- *      what keeps CodeQL's cache-poisoning query treating this job as
- *      privileged (`isPrivileged()`) and therefore out of scope for that
- *      specific query — see the "the job that executes the judged commit's
- *      code cannot be reached by a cache-write event" rail in
- *      guards.test.ts for the mechanism. Dropping this secret reference
- *      would put `fleet/review` back in scope for that query, since its
- *      trigger includes `workflow_dispatch` (one of the events with
- *      default-branch cache-write access) and its steps run `bun`
- *      (a poisonable command by CodeQL's own model) — an unrelated
- *      regression this secret reference exists to keep closed.
+ *   2. `fleet-review.yml`'s job naming an explicit `secrets.*` reference is
+ *      what keeps CodeQL's cache-poisoning query treating that job as
+ *      privileged (`isPrivileged()`) and therefore out of its scope — see
+ *      the "the job that executes the judged commit's code cannot be reached
+ *      by a cache-write event" rail in guards.test.ts for the mechanism.
  */
 export const REVIEW_KEY_ENV = 'FLEET_REVIEW_API_KEY'
 
@@ -299,15 +293,12 @@ export interface CiVerdict { ok: boolean; summary: string }
  *    (`REVIEW_CHUNK_MAX_PARTS`, review-diff.ts).
  *  - `verdict-missing` (#3226): a reviewer read the WHOLE diff and wrote a
  *    review that ended without a `VERDICT:` line, and a re-ask for it gave
- *    none. Also a hold, and the reading is done — the check says so.
+ *    none. Also a hold, and the reading is done — the summary says so.
  *  - `partial-fail` / `partial-pass`: a reviewer ran out of turns, and the
  *    salvage call recovered what it HAD concluded (review.ts's
- *    `PartialReview`). `partial-fail` is a real finding on a real part of
- *    the diff and fails the check as a rejection would. `partial-pass` is
- *    "nothing wrong in the part I read" — published, and still red: it is
- *    not the claim a PASS makes, and reporting it as success would be the
- *    fail-open shape of #1584/#1587/#1588. Neither is ever cached: both
- *    carry `verdict: 'UNREADABLE'`, which the cache already excludes.
+ *    `PartialReview`). Both are printed and neither posts a review: both
+ *    carry `verdict: 'UNREADABLE'`. `partial-pass` is "nothing wrong in the
+ *    part I read", which is not the claim a PASS makes.
  *  - `scope`: the mechanical pre-check refused the diff — secret material, a
  *    fragment that fails its checks, or a check that could not run — so no
  *    reviewer was asked. (A trust-anchor change is not among them since #3189:
@@ -403,7 +394,7 @@ export function outOfScopeSummary(
   const lines = withFindings.flatMap((e) => e.findings.map((f) => `- ${e.reviewer}: ${f}`))
   return `${total} OUT-OF-SCOPE FINDING${total === 1 ? '' : 'S'} — present at the base commit, not introduced ` +
     'by this diff, and so NOT grounds for rejecting it (#1664). This PR cannot fix them in scope; ' +
-    'file each one as its own issue so it does not die with this check.\n\n' +
+    'file each one as its own issue so it does not die with this run.\n\n' +
     `${lines.join('\n')}`
 }
 
@@ -461,8 +452,7 @@ export interface ReviewCiDeps extends CiDeps {
    * a fail-open: on a `pull_request` event the workflow file is the PR's
    * OWN copy, so a PR could set that variable to the empty string and the
    * crypto reviewer would silently never run — and the resulting
-   * general-only PASS would be recorded as a reusable cache entry for a set
-   * nobody approved. Base code decides what to review, or the decision is
+   * general-only PASS would approve a PR whose review set nobody ran. Base code decides what to review, or the decision is
    * the defendant's to make.
    */
   reviewSet(changedFiles: readonly string[]): Promise<ReviewSetDecision>
@@ -531,7 +521,7 @@ export interface ReviewCiDeps extends CiDeps {
 }
 
 // ---------------------------------------------------------------------------
-// The review SET — which reviews `fleet/review` runs for this PR (#1158).
+// The review SET — which reviews the fleet review runs for this PR (#1158).
 // ---------------------------------------------------------------------------
 
 export type ReviewSetDecision =
@@ -560,8 +550,7 @@ export interface ReviewSetDeps {
 /**
  * The reviews to run, from the PR's LABELS and from the PR ITSELF.
  *
- * A label ending `-reviewer` names a profile explicitly — the ask, and the
- * thing the job clears once that review has passed. The PR's own content
+ * A label ending `-reviewer` names a profile explicitly. The PR's own content
  * names profiles nobody remembered to ask for: `requiredAdditionalReviewers`
  * (review.ts) puts the crypto reviewer on any crypto diff, by changed path
  * OR by the PR's own prose. Labels are a hint and an override, never the
@@ -569,9 +558,8 @@ export interface ReviewSetDeps {
  *
  * Fail CLOSED, every direction, because the alternative is a PR that looks
  * reviewed and was not: unreadable labels, a malformed `-reviewer` label, an
- * unknown profile, an unreadable agent registry — each REFUSES, and the
- * refusal fails the required check. None of them may become "no review
- * needed".
+ * unknown profile, an unreadable agent registry — each REFUSES, and the run
+ * fails with no review posted. None of them may become "no review needed".
  *
  * The general non-author review is not in `profiles`: it is mandatory for
  * every diff and is never something a label or a path can add or remove.
@@ -1047,12 +1035,8 @@ export function ciContextFromEnv(env: NodeJS.ProcessEnv, repoDir: string): CiCon
  * `--full-index` is the one that was live. Without it the `index a1b2c3d..`
  * line carries blob ids abbreviated to `core.abbrev=auto`, whose width
  * grows with the clone's OBJECT COUNT: 8 hex digits below 65,536 objects, 9
- * above. The review box's persistent clone held 61,899 objects on
- * 2026-09-30, so every cached verdict was one width change from missing at
- * once — and a hosted runner's fresh clone and the box's grown one could
- * disagree about the same diff. #1170's PASS was recorded under the 8-digit
- * text; the same two commits in a clone with 101k objects hashed to a
- * different key and missed.
+ * above, so a hosted runner's fresh clone and the review box's grown one
+ * could disagree about the same diff (#1170).
  *
  * The rest pin the output against a runner's own git config — prefixes,
  * colour, an external or textconv diff driver — which the operator's `HOME`

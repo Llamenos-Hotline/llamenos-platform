@@ -101,9 +101,8 @@
  * report is therefore conservative in the strict direction only — it counts
  * a carrier GitHub might disregard, so it can call a context present that
  * GitHub considers absent. It cannot do the reverse. On this repo's `main`
- * ruleset the two names carried by more than one app (`CodeQL`,
- * `fleet/review`) are the two with no pin at all, so every carrier genuinely
- * counts there.
+ * ruleset `CodeQL`, carried by more than one app, has no pin at all, so every
+ * carrier genuinely counts there.
  *
  * **`neutral` is reported as what it is.** GitHub accepts `neutral` (and
  * `skipped`) as satisfying a required check, so this module scores it PASS —
@@ -434,8 +433,8 @@ export function diagnoseHead(input: DiagnoseHeadInput): HeadDiagnosis {
 
 /** `app=conclusion@when`. The timestamp is not decoration: it is the ONLY
  *  thing that distinguishes a counted carrier from a superseded one when both
- *  carry the same conclusion (live case: PR #1653's `fleet/review`, two
- *  `github-actions` failures 2m46s apart), and it is what lets a reader check
+ *  carry the same conclusion (live case: PR #1653, two `github-actions`
+ *  failures of one context 2m46s apart), and it is what lets a reader check
  *  the tool's choice instead of taking it on faith. */
 function renderCarrier(c: Carrier): string {
   return `${c.app}=${c.raw}@${c.startedAt === '' ? 'unknown-time' : c.startedAt}`

@@ -401,7 +401,7 @@ export async function loadGrantableLanes(
  * `apps/ios/fastlane/.env.example`, `deploy/docker/.env.example`,
  * `apps/android/keystore.properties.example` — and without that subtraction
  * every one of them is unwritable by every lane forever, which is how a
- * deploy-enabling PR came to fail `fleet/review` for "touched never-write
+ * deploy-enabling PR came to fail the review gate for "touched never-write
  * paths: deploy/docker/.env.example". A template is exempt from the WRITE
  * gate only; `classifyImpact` below still rates it high-impact, so it can
  * never auto-merge unreviewed, and `gitleaks` (a required status check)

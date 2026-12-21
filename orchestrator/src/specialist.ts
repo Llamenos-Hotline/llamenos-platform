@@ -17,13 +17,12 @@ import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } fr
  * posts a single GitHub review (#3868). There is no per-profile check and
  * no label fires anything: #1092's per-specialist checks were
  * N jobs and N required-looking contexts for one decision, and a PR could
- * sit unmergeable behind `fleet/review/<agent> has no PASS for this diff`
- * with no path forward (#1086).
+ * sit unmergeable behind one missing per-specialist PASS with no path
+ * forward (#1086).
  *
  * This module resolves a PROFILE NAME to the agent definition that gives it
  * its expertise. A profile gets into the review set two ways:
- *   - a PR label naming it (`crypto-security-reviewer`) — the explicit ask,
- *     and the thing the job clears once that review has passed;
+ *   - a PR label naming it (`crypto-security-reviewer`) — the explicit ask;
  *   - the PR's own content — a crypto diff gets the crypto review whether or
  *     not anyone remembered the label (`profilesFromContent`, ci.ts).
  *

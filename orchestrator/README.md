@@ -536,6 +536,11 @@ job turns an `APPROVE` into a `COMMENT` (saying why) when:
   `<!-- fleet-review -->` marker) is a `REQUEST_CHANGES`, whatever fleet
   reviews came after it; a person lifts it by approving by hand.
 
+**Expect to approve by hand once anyone else has touched the branch.** The
+push record is the branch's whole history, so the downgrade is permanent for
+that PR: one "Update branch" click, or a push made while another account was
+the active `gh` login, turns every later fleet review of it into a `COMMENT`.
+
 **Two jobs, split by what each may hold** (`.github/workflows/fleet-review.yml`,
 `pull_request_target`, so the file always runs from the default branch):
 

@@ -253,7 +253,7 @@ export interface TickDeps {
    *
    * This used to be armed immediately at PR open, "so a fleet that crashes
    * mid-pass still leaves a fully-gated PR". That reasoning silently assumed
-   * the repo ruleset already required `fleet/verify` and `fleet/review` — and
+   * the repo ruleset already required the fleet's own gates — and
    * until it does, an armed PR merges on ordinary CI alone. Worse, nothing
    * disarmed it: an item the fleet REJECTED, whose own reviewer returned
    * VERDICT: FAIL, kept its armed auto-merge and would land the moment CI
@@ -465,7 +465,7 @@ async function reenterFailedOpenPr(deps: TickDeps, lane: Lane, item: WorkItem, r
       }
     }
     // UNVERIFIED, not SUCCESS: the fleet's own non-author review loop did not
-    // run on this head (the `fleet/review` gate will), so the ledger must not
+    // run on this head (the requested PR review will), so the ledger must not
     // claim "verified, reviewed, armed". It is also not REJECTED, so it ends
     // the re-entry for this head and feeds no failure breaker.
     deps.record({ ...base, outcome: 'UNVERIFIED', branch: head.branch, pr, note: truncateNote(`${REENTRY_NOTE_PREFIX} ${trace}`) })
@@ -569,8 +569,8 @@ async function sendNotices(deps: TickDeps, item: WorkItem, notices: readonly Not
  * 5. No merge decision at all. Auto-merge is ARMED HERE, and only here —
  *    after step 3 and step 4 have both passed, never at PR open. Whatever
  *    holds the PR after that is GitHub's: the required checks
- *    (`fleet/verify`, `fleet/review` — see ci.ts) plus GitHub's own
- *    code-owner rule, all enforced by the repo ruleset on the head SHA.
+ *    (`fleet/verify` among them — see ci.ts) plus GitHub's own code-owner
+ *    rule, all enforced by the repo ruleset on the head SHA.
  * 6. Exactly one terminal ledger row, whatever the outcome.
  * 7. The decision's notices (#3044) — comments explaining the outcome, sent
  *    only once that row exists, each guarded, so none can change it.

@@ -4,7 +4,7 @@
  * THE TRAP THIS EXISTS FOR. `gh run list --json createdAt,startedAt` reports a
  * wait of 0m for every run, because a workflow run's `startedAt` is stamped at
  * ~creation and says nothing about when a JOB acquired a runner. Measured on
- * 2026-11-10: 21 of 21 runs read 0m at run level, while the `fleet/review`
+ * 2026-11-10: 21 of 21 runs read 0m at run level, while the review
  * jobs on the same runs had waited 6-31 minutes (48 for #2613). The box
  * (`llamenos-review-box`) is ONE machine; every dashboard built on run-level
  * timestamps reported a healthy queue over a 39-minute backlog.

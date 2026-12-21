@@ -9,7 +9,7 @@ import { acquireInFlight, nestedInVerification, recordAttempt } from './verifica
  * pull request (#2738).
  *
  * `runReviewLoop` ends the moment mechanical verification fails, and on that
- * round it is right not to spend the single `fleet/review` runner on a red PR.
+ * round it is right not to spend the single fleet-review runner on a red PR.
  * But the PR then exists, so `tick` reads the item as `pr-already-open` on
  * every later pass and never looks at it again: a PR whose verification failed
  * and which nobody is working on was abandoned in place — never re-verified,

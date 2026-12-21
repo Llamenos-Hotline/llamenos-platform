@@ -752,8 +752,8 @@ async function realDispatch(item: WorkItem, lane: Lane): Promise<DispatchOutcome
 
   // The fleet review, requested in the same step
   // the PR is discovered — #1760: before this, nothing in the PR-open path
-  // ever made the request, and every fleet PR was born BLOCKED at
-  // NO-VERDICT:unreviewed with no way to self-clear. See review-request.ts's
+  // ever made the request, and every fleet PR was born BLOCKED,
+  // unreviewed, with no way to self-clear. See review-request.ts's
   // module comment for the three rules this honours (event-count
   // confirmation, pending-is-success at open, never ask the author).
   //
@@ -1869,10 +1869,10 @@ async function runIntegrate(): Promise<number> {
  * A missing one is a non-zero exit — an entry point that does not know what
  * it is judging must refuse, not guess, and a red job is the right direction.
  *
- * The verdict becomes the EXIT CODE and nothing else. The job's own result is
- * already a check run named `fleet/verify` / `fleet/review`, which is what
- * the ruleset requires; the summary goes to the job log, where a reader
- * follows the red check anyway.
+ * `verify-ci`'s verdict becomes the EXIT CODE and nothing else: the job's own
+ * result is already the `fleet/verify` check run the ruleset requires, and the
+ * summary goes to the job log. `review-ci`'s verdict is the review it writes
+ * (`runReviewCommand`).
  */
 /** Plain stdout, not the fleet log: a CI runner has no fleet state directory
  *  worth writing to, and the job log IS the durable record there. */
