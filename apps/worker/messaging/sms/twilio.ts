@@ -2,6 +2,7 @@ import { safeFetch } from '../../lib/safe-fetch'
 import { buildWebhookUrl } from '../../lib/webhook-url'
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -98,6 +99,11 @@ export class TwilioSMSAdapter implements MessagingAdapter {
       result |= aBuf[i] ^ bBuf[i]
     }
     return result === 0
+  }
+
+  /** The signature covers the full webhook URL. */
+  async deliveryTarget(): Promise<DeliveryTarget> {
+    return { proof: 'signed-url' }
   }
 
   async sendMessage(params: SendMessageParams): Promise<SendResult> {

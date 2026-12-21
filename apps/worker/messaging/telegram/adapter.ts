@@ -1,6 +1,7 @@
 import type { TelegramConfig } from '@shared/types'
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -90,7 +91,8 @@ export class TelegramAdapter implements MessagingAdapter {
 
     return {
       channelType: 'telegram',
-      externalId: String(message.message_id),
+      // An edit keeps the message's id; its update id tells it from the original.
+      externalId: raw.edited_message ? `${message.message_id}:edit:${raw.update_id}` : String(message.message_id),
       senderIdentifier,
       body,
       mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
@@ -117,6 +119,11 @@ export class TelegramAdapter implements MessagingAdapter {
     if (!token) return false
 
     return constantTimeEqual(token, this.webhookSecret)
+  }
+
+  /** Telegram proves only that it knows the bot's secret, and an update does not name the bot. */
+  async deliveryTarget(): Promise<DeliveryTarget> {
+    return { proof: 'receiving-address' }
   }
 
   /**

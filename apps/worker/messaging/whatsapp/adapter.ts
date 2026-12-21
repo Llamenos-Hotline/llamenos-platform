@@ -1,5 +1,6 @@
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -14,6 +15,7 @@ import type {
   MetaInboundMessage,
   TwilioWhatsAppInbound,
 } from './types'
+import { receivingNumber } from '../hub-binding'
 import { MetaDirectClient } from './meta-client'
 import { TwilioWhatsAppClient } from './twilio-client'
 
@@ -92,6 +94,14 @@ export class WhatsAppAdapter implements MessagingAdapter {
    */
   async validateWebhook(request: Request): Promise<boolean> {
     return this.client.validateSignature(request)
+  }
+
+  /** Twilio signs the full webhook URL. Meta signs the body, which names the business number. */
+  async deliveryTarget(request: Request): Promise<DeliveryTarget> {
+    if (this.integrationMode === 'twilio') return { proof: 'signed-url' }
+    const payload = await request.clone().json() as MetaWebhookPayload
+    const number = payload.entry?.[0]?.changes?.[0]?.value?.metadata?.display_phone_number
+    return { proof: 'receiving-address', number: receivingNumber(number) }
   }
 
   /**

@@ -29,7 +29,7 @@ vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-cryp
 vi.mock('../../lib/service-factories')
 vi.mock('../../services/webhook-replay', () => ({
   checkWebhookReplay: vi.fn(async () => true),
-  releaseWebhookReplay: vi.fn(async () => undefined),
+  isWebhookReplay: vi.fn(async () => false),
 }))
 vi.mock('../../db', () => ({ getDb: vi.fn(() => ({})) }))
 vi.mock('../../lib/ws-events', () => ({ publishEvent: vi.fn() }))
@@ -37,7 +37,7 @@ import { contentOpen, shapeOpen } from '@llamenos/crypto/ffi'
 import { freshHubDb } from './hub-shred-helpers'
 import { createServices, type Services } from '../../services'
 import { getMessagingAdapterFromService } from '../../lib/service-factories'
-import { releaseWebhookReplay } from '../../services/webhook-replay'
+import { checkWebhookReplay } from '../../services/webhook-replay'
 import { founding, newFounder, storeUserChain } from '../helpers/founder'
 
 const fresh = freshHubDb('wizard_hub_admin_reader')
@@ -124,6 +124,7 @@ async function inboundSms(hubId: string, body: string) {
   }
   vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
     validateWebhook: vi.fn(async () => true),
+    deliveryTarget: vi.fn(async () => ({ proof: 'signed-url' })),
     parseIncomingMessage: vi.fn(async () => incoming),
   } as unknown as MessagingAdapter)
   const { default: messaging } = await import('../../messaging/router')
@@ -223,7 +224,7 @@ describe('the setup wizard provisions a hub admin who reads inbound messages (#1
 })
 
 describe('an inbound message no hub admin can read is refused, never dropped (#1034)', () => {
-  it('answers 503, writes nothing, and hands back the replay slot so a redelivery is processed', async () => {
+  it('answers 503, writes nothing, and leaves the replay slot unclaimed so a redelivery is processed', async () => {
     // A hub whose only admin has never registered a device, and no escrow key.
     const id = `hub-no-reader-${Math.random().toString(36).slice(2, 8)}`
     const founder = await insertHubFounder(fresh.db)
@@ -240,6 +241,6 @@ describe('an inbound message no hub admin can read is refused, never dropped (#1
     expect(res.headers.get('Retry-After')).toBe('60')
     // Not a contentless record behind a 200: no conversation stub, no row.
     expect(await fresh.db.select().from(schema.conversations).where(eq(schema.conversations.hubId, id))).toEqual([])
-    expect(releaseWebhookReplay).toHaveBeenCalledTimes(1)
+    expect(checkWebhookReplay).not.toHaveBeenCalled()
   })
 })

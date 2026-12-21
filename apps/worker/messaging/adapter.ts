@@ -15,6 +15,9 @@ export interface MessagingAdapter {
   // Validate webhook signature (each provider has its own scheme)
   validateWebhook(request: Request): Promise<boolean>
 
+  // What an authenticated delivery proves about the hub it is for (see hub-binding.ts)
+  deliveryTarget(request: Request): Promise<DeliveryTarget>
+
   // Outbound: send a text message
   sendMessage(params: SendMessageParams): Promise<SendResult>
 
@@ -28,6 +31,19 @@ export interface MessagingAdapter {
   // May return a single update, an array (Signal batches), or null
   parseStatusWebhook?(request: Request): Promise<MessageStatusUpdate | MessageStatusUpdate[] | null>
 }
+
+/**
+ * What a delivery that passed {@link MessagingAdapter.validateWebhook} proves
+ * about the hub it was made for.
+ *
+ * - `signed-url`: the signature covers the whole webhook URL, `?hub=` included.
+ * - `receiving-address`: it does not, so the hub has to come from the address the
+ *   message was sent to. `number` is that address in E.164 form when it is a
+ *   telephone number the delivery names; a bot or an agent has none.
+ */
+export type DeliveryTarget =
+  | { proof: 'signed-url' }
+  | { proof: 'receiving-address'; number?: string }
 
 export interface IncomingMessage {
   channelType: MessagingChannelType
