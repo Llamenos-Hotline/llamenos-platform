@@ -181,6 +181,24 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
     expect(await readersOf(hubId, 'admin')).not.toContain(coordinator.deviceKey)
   })
 
+  it('shift-availability = holders of shifts:read-availability, and no other shift permission (#2821)', async () => {
+    const founder = await makePerson('rs-sav-founder')
+    const hubId = await makeHub('rs-sav', founder)
+    const readerRole = await makeRole([...READER_PURPOSE_PERMISSIONS['shift-availability']])
+    const reader = await makePerson('rs-sav-reader', { hubRoles: [{ hubId, roleIds: [readerRole], catalogVersions: { [readerRole]: CATALOG_VERSION } }] })
+    const managerRole = await makeRole(['shifts:manage', 'shifts:manage-overrides', 'shifts:read'])
+    const manager = await makePerson('rs-sav-manager', { hubRoles: [{ hubId, roleIds: [managerRole], catalogVersions: { [managerRole]: CATALOG_VERSION } }] })
+    const volunteer = await makePerson('rs-sav-vol', { hubRoles: [{ hubId, roleIds: ['role-volunteer'] }] })
+    const legacyAdmin = await makePerson('rs-sav-legacy-admin', { hubRoles: [{ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': 1 } }] })
+
+    const readers = await readersOf(hubId, 'shift-availability')
+    expect(readers).toContain(reader.deviceKey)
+    expect(readers).toContain(founder.deviceKey) // role-hub-admin grants shifts:*
+    expect(readers).toContain(legacyAdmin.deviceKey) // v1 shifts:* already granted this capability
+    expect(readers).not.toContain(manager.deviceKey)
+    expect(readers).not.toContain(volunteer.deviceKey)
+  })
+
   it('holds a role only for the hub it is held in', async () => {
     const founderA = await makePerson('rs-a')
     const hubA = await makeHub('rs-a', founderA)
@@ -293,7 +311,7 @@ describe('the hub escrow key (D1, A7)', () => {
     it('a hub admin of THAT hub may', async () => {
       const founder = await makePerson('esc-who')
       const hubId = await makeHub('esc-who', founder)
-      assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] }, hubId, await catalog(), CATALOG_VERSION)
+      assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } }] }, hubId, await catalog(), CATALOG_VERSION)
     })
 
     it('a global super-admin with no role in the hub may NOT (D1)', async () => {
@@ -312,7 +330,7 @@ describe('the hub escrow key (D1, A7)', () => {
       const err = await refusal(() => assertMayManageHubEscrow({ active: true, hubRoles: [{ hubId, roleIds: [keysOnly] }] }, hubId, roleCatalog, CATALOG_VERSION))
       expect(err.status).toBe(403)
       expect(HUB_ESCROW_MANAGE_PERMISSIONS).toEqual(expect.arrayContaining([
-        'hubs:manage-keys', ...READER_PURPOSE_PERMISSIONS.admin, ...READER_PURPOSE_PERMISSIONS['call-history'],
+        'hubs:manage-keys', ...Object.values(READER_PURPOSE_PERMISSIONS).flat(),
       ]))
     })
 
@@ -331,7 +349,7 @@ describe('the hub escrow key (D1, A7)', () => {
 describe('the routes, end to end', () => {
   const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({ ...r, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }))
 
-  function appAs(pubkey: string, user: { roles: string[]; hubRoles: { hubId: string; roleIds: string[] }[] }) {
+  function appAs(pubkey: string, user: { roles: string[]; hubRoles: { hubId: string; roleIds: string[]; catalogVersions?: Record<string, number> }[] }) {
     const app = new Hono<AppEnv>()
     app.use('*', async (c, next) => {
       c.set('pubkey', pubkey)
@@ -381,7 +399,7 @@ describe('the routes, end to end', () => {
     expect(saRes.status).toBe(403)
     expect(await identity.getHubEscrowKey(hubId)).toBeUndefined()
 
-    const adminApp = appAs(founder.pubkey, { roles: [], hubRoles: [{ hubId, roleIds: ['role-hub-admin'] }] })
+    const adminApp = appAs(founder.pubkey, { roles: [], hubRoles: [{ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': CATALOG_VERSION } }] })
     expect((await put(adminApp, INSTANCE_KEY)).status).toBe(409)
     expect((await put(adminApp, escrow)).status).toBe(200)
 
