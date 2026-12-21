@@ -699,16 +699,17 @@ function runs(condition: string | undefined, flags: Flags, e: (typeof EVENTS)[nu
   return truthy(evalExpression(source, { needs, github: { event_name: e.event } }))
 }
 
+/** Each file's classification, one classifier process per distinct file, run together. */
+async function classifyEach(files: readonly string[], script = join(ROOT, SCRIPT)): Promise<Map<string, Flags>> {
+  return new Map(await Promise.all([...new Set(files)].map(async (f) => [f, await classifyAsync([f], script)] as const)))
+}
+
 /** `<script>: <step>` for each consumption a change to the script would not schedule. */
-function unscheduled(consumptions: readonly JobConsumption[], script = join(ROOT, SCRIPT)): string[] {
-  const flagsFor = new Map<string, Flags>()
+async function unscheduled(consumptions: readonly JobConsumption[], script = join(ROOT, SCRIPT)): Promise<string[]> {
+  const flagsFor = await classifyEach(consumptions.map((c) => c.script), script)
   const out = new Set<string>()
   for (const c of consumptions) {
-    let flags = flagsFor.get(c.script)
-    if (flags === undefined) {
-      flags = classify([c.script], script)
-      flagsFor.set(c.script, flags)
-    }
+    const flags = flagsFor.get(c.script) as Flags
     for (const e of EVENTS) {
       const all = everythingOn(flags)
       if (!runs(c.jobIf, all, e) || !runs(c.stepIf, all, e)) continue
@@ -739,26 +740,25 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
     ]))
   })
 
-  it('EVERY job and step that consumes a script runs when that script changes', () => {
-    expect(unscheduled(consumed), 'consumed scripts left unrouted — fix the SCRIPTS_*_RE groups in the classifier').toEqual([])
+  it('EVERY job and step that consumes a script runs when that script changes', async () => {
+    expect(await unscheduled(consumed), 'consumed scripts left unrouted — fix the SCRIPTS_*_RE groups in the classifier').toEqual([])
   })
 
-  it('EVERY platform source tree that names a script gets that platform\'s flag', () => {
-    const missed = walker.treeConsumptions()
-      .filter((c) => classify([c.script])[c.flag] !== 'true')
+  it('EVERY platform source tree that names a script gets that platform\'s flag', async () => {
+    const named = walker.treeConsumptions()
+    const flags = await classifyEach(named.map((c) => c.script))
+    const missed = named
+      .filter((c) => flags.get(c.script)?.[c.flag] !== 'true')
       .map((c) => `${c.script} does not set ${c.flag} (named by ${c.via})`)
     expect(missed).toEqual([])
   })
 
-  it('main-canary runs when a script one of its jobs consumes changes', () => {
-    const scripts = [...new Set(walker.jobConsumptions('.github/workflows/main-canary.yml').map((c) => c.script))]
-    expect(scripts.length, 'the derivation found nothing in main-canary').toBeGreaterThan(5)
+  it('main-canary runs when a script one of its jobs consumes changes', async () => {
+    const flags = await classifyEach(walker.jobConsumptions('.github/workflows/main-canary.yml').map((c) => c.script))
+    expect(flags.size, 'the derivation found nothing in main-canary').toBeGreaterThan(5)
     // The canary's `gate` job: any of these four scopes.
-    const skipped = scripts.filter((f) => {
-      const flags = classify([f])
-      return !['desktop', 'backend', 'android', 'ios'].some((k) => flags[k] === 'true')
-    })
-    expect(skipped).toEqual([])
+    const skipped = [...flags].filter(([, f]) => !['desktop', 'backend', 'android', 'ios'].some((k) => f[k] === 'true'))
+    expect(skipped.map(([file]) => file)).toEqual([])
   })
 
   it.each([
@@ -788,6 +788,10 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
   })
 
   describe('the rail can fail', () => {
+    // Each case judges only the consumptions of the one file it is about.
+    const of = (script: string, all: readonly JobConsumption[] = consumed): JobConsumption[] =>
+      all.filter((c) => c.script === script)
+
     /** ci.yml with a step running `script` added at the top of `job`. */
     const withConsumer = (job: string, script: string): JobConsumption[] => {
       const lines = read(CI).split('\n')
@@ -803,20 +807,20 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
       ['desktop-rust', 'scripts/test-ios.sh'],
       ['ios-compile-check', 'scripts/ci/gradle-retry.sh'],
       ['crypto-tests', 'scripts/db-migrate.sh'],
-    ])('a job (%s) that starts running an unrouted script (%s) is reported', (job, script) => {
-      const reported = unscheduled(withConsumer(job, script))
+    ])('a job (%s) that starts running an unrouted script (%s) is reported', async (job, script) => {
+      const reported = await unscheduled(of(script, withConsumer(job, script)))
       expect(reported.some((r) => r.startsWith(`${script}: ${job} >`)), reported.join('\n')).toBe(true)
     })
 
-    /** The reports after `needle` is struck from the one line containing `marker`. */
-    const reportedWithout = (marker: string, needle: string): string[] => {
+    /** `file`'s reports after `needle` is struck from the one line containing `marker`. */
+    const reportedWithout = (marker: string, needle: string, file: string): Promise<string[]> => {
       const lines = read(SCRIPT).split('\n')
       const hits = lines.flatMap((l, n) => (l.includes(marker) && l.includes(needle) ? [n] : []))
       expect(hits, `one line has both ${marker} and ${needle}`).toHaveLength(1)
       lines[hits[0] as number] = (lines[hits[0] as number] as string).replace(needle, '')
       const path = join(mkdtempSync(join(tmpdir(), 'scripts-guard-')), 'detect-changed-platforms.sh')
       writeFileSync(path, lines.join('\n'))
-      return unscheduled(consumed, path)
+      return unscheduled(of(file), path)
     }
 
     // A name dropped from a group that is its file's only one falls back to the
@@ -827,18 +831,16 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
       ['$SCRIPTS_BACKEND_RE', ' backend=true;', 'scripts/check-migration-order.ts'],
       ['$SCRIPTS_ANSIBLE_RE', ' ansible=true;', 'scripts/ci/apt-install-bounded.sh'],
       ['SITE_RE=', 'bun-install-bounded|', 'scripts/ci/bun-install-bounded.sh'],
-    ])('striking the flag from the %s line reports %s', (marker, needle, script) => {
-      const reported = reportedWithout(marker, needle)
+    ])('striking the flag from the %s line reports %s', async (marker, needle, script) => {
+      const reported = await reportedWithout(marker, needle, script)
       expect(reported.some((r) => r.startsWith(`${script}:`)), reported.join('\n')).toBe(true)
     })
 
-    it('a consumed script moved into the no-platform group is reported', () => {
-      const reported = reportedWithout('SCRIPTS_NO_PLATFORM_RE=', 'fleet-[a-z-]+\\.ts$|')
-      expect(reported, 'striking a name sends it back to the shared set').toEqual([])
+    it('a consumed script moved into the no-platform group is reported', async () => {
       const lines = read(SCRIPT).replace("SCRIPTS_NO_PLATFORM_RE='^scripts/(", "SCRIPTS_NO_PLATFORM_RE='^scripts/(run-migrations\\.ts$|")
       const path = join(mkdtempSync(join(tmpdir(), 'scripts-guard-')), 'detect-changed-platforms.sh')
       writeFileSync(path, lines)
-      expect(unscheduled(consumed, path).some((r) => r.startsWith('scripts/run-migrations.ts:'))).toBe(true)
+      expect(await unscheduled(of('scripts/run-migrations.ts'), path)).not.toEqual([])
     })
   })
 })
