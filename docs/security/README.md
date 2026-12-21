@@ -16,7 +16,7 @@ This directory contains security documentation for Llamenos, a crisis response h
 | [Data Classification](DATA_CLASSIFICATION.md) | Complete data inventory with encryption status per field | Auditors, operators, legal |
 | [Protocol Specification](../protocol/PROTOCOL.md) | Wire formats, API contracts, cryptographic algorithms | Auditors, developers |
 | [Deployment Hardening](DEPLOYMENT_HARDENING.md) | Docker Compose, Kubernetes Helm, Ansible, Caddy, WebSocket configuration | Operators, DevOps |
-| [CI Security Scanning](CI_SCANNING.md) | Every scanner CI runs, what it covers, what is required, and how each fails when it cannot scan | Auditors, operators, DevOps |
+| [CI Security Scanning](CI_SCANNING.md) | Every scanner CI runs, what it covers, what is required, and the recorded coverage gaps | Auditors, operators, DevOps |
 | [Key Revocation Runbook](KEY_REVOCATION_RUNBOOK.md) | Device deauthorization via sigchain, hub key rotation, PUK rotation | Operators |
 | [Incident Response](INCIDENT_RESPONSE.md) | Server compromise, CI/CD compromise, account compromise, GDPR notification | Operators |
 | [Certificate Pins](CERTIFICATE_PINS.md) | iOS/Android certificate pinning (scaffolding — pins pending first deployment) | Mobile developers |
