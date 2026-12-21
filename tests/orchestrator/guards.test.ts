@@ -2562,7 +2562,11 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     ['.github/workflows/ci.yml', 'full'],
     ['.github/workflows/ios-e2e.yml', 'full'],
     ['.github/scripts/detect-changed-platforms.sh', 'full'],
-    ['scripts/dev-bun.sh', 'smoke'],
+    // Shared scripts/ files (the server image's migrator, and anything the
+    // classifier has not been told about) reach iOS; tooling does not (#3888).
+    ['scripts/run-migrations.ts', 'smoke'],
+    ['scripts/a-new-script.sh', 'smoke'],
+    ['scripts/supervisors.sh', 'none'],
     ['package.json', 'smoke'],
     ['tsconfig.json', 'smoke'],
     ['vitest.newsuite.config.ts', 'smoke'],
@@ -2577,8 +2581,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   })
 
   it('a full-tier file anywhere in the diff wins over smoke-tier files', () => {
-    expect(classify(['scripts/dev-bun.sh', 'apps/ios/Sources/App.swift'])['ios_tier']).toBe('full')
-    expect(classify(['apps/ios/Sources/App.swift', 'scripts/dev-bun.sh'])['ios_tier']).toBe('full')
+    expect(classify(['scripts/run-migrations.ts', 'apps/ios/Sources/App.swift'])['ios_tier']).toBe('full')
+    expect(classify(['apps/ios/Sources/App.swift', 'scripts/run-migrations.ts'])['ios_tier']).toBe('full')
   })
 
   it('ci.yml hands ios-e2e.yml the tier the script chose, and gates on `ios`, not on the tier', () => {
