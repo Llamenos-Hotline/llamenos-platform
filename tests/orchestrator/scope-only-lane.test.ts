@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   loadLanes, loadGrantableLanes, LANE_IDS, SCOPE_ONLY_LANE_IDS, SCOPE_ONLY_GRANT_PATHS, NEVER_WRITE_PATHS, supplyChainFiles, type Lane,
@@ -11,6 +10,9 @@ import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
 import { verifyMechanical, type VerifyInput, type VerifyReport } from '../../orchestrator/src/verify.js'
 import { runVerifyCi, UNSCOPED_LANE, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2867. A fleet-authored Mac CI fix changes a script infra owns and the
@@ -122,7 +124,7 @@ describe('PR #2863 — scripts/ci/<x>.sh + docs/runbooks/<x>.md on fleet/infra/*
 
     /** A repo whose head differs from origin/main by exactly `files`. */
     const repoWith = (files: string[]): string => {
-      const dir = mkdtempSync(join(tmpdir(), 'llamenos-scope-only-'))
+      const dir = tmpDir('llamenos-scope-only-')
       repos.push(dir)
       const git = (...a: string[]): void => { execFileSync('git', a, { cwd: dir, stdio: 'pipe' }) }
       git('init', '-q', '-b', 'main')

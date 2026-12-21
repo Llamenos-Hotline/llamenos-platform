@@ -1,7 +1,6 @@
 import { planFor, partsText } from './helpers/review-diff-plan.js'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   resolveReviewerLabel, isReviewerLabel, buildProfileReviewPrompt, AGENT_REGISTRY_DIR,
@@ -13,6 +12,9 @@ import { REVIEW_PROFILES, profileMatchedFiles } from '../../orchestrator/src/rev
 import { SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS } from '../../orchestrator/src/config.js'
 import { COMMANDS } from '../../orchestrator/src/cli.js'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const REAL_REGISTRY = join(process.cwd(), AGENT_REGISTRY_DIR)
 const CRYPTO = 'crypto-security-reviewer'
@@ -105,7 +107,7 @@ describe('resolveReviewerLabel against the real agent registry', () => {
 describe('resolveReviewerLabel against a hostile registry', () => {
   let dir: string
   beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'reviewer-registry-'))
+    dir = tmpDir('reviewer-registry-')
     writeFileSync(join(dir, 'good-reviewer.md'), '---\nname: good-reviewer\ndescription: x\n---\n\nReview well.\n')
     writeFileSync(join(dir, 'liar-reviewer.md'), '---\nname: crypto-security-reviewer\n---\n\nI claim to be someone else.\n')
     writeFileSync(join(dir, 'bare-reviewer.md'), 'no frontmatter at all\n')
@@ -192,8 +194,8 @@ describe('buildProfileReviewPrompt', () => {
   })
 
   it('omits locale patches and shows the base-to-head value changes for profile reviewers', () => {
-    const baseDir = mkdtempSync(join(tmpdir(), 'llamenos-profile-locale-base-'))
-    const headDir = mkdtempSync(join(tmpdir(), 'llamenos-profile-locale-head-'))
+    const baseDir = tmpDir('llamenos-profile-locale-base-')
+    const headDir = tmpDir('llamenos-profile-locale-head-')
     const localePath = 'packages/i18n/locales/en.json'
     mkdirSync(join(baseDir, 'packages/i18n/locales'), { recursive: true })
     mkdirSync(join(headDir, 'packages/i18n/locales'), { recursive: true })

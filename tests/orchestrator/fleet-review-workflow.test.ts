@@ -1,12 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { buildReviewPayload, FINDINGS_HEADING, FLEET_REVIEW_MARKER, type ReviewPayload } from '../../orchestrator/src/review-findings.js'
 import { HIGH_IMPACT_TIMEOUT_MS } from '../../orchestrator/src/review.js'
 import { REVIEW_REQUEST_LOGIN } from '../../orchestrator/src/ci.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * The fleet review is a plain GitHub pull-request review (#3868):
@@ -174,7 +176,7 @@ esac
 let scratch: string
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'llamenos-fleet-review-post-'))
+  scratch = tmpDir('llamenos-fleet-review-post-')
   writeFileSync(join(scratch, 'gh'), FAKE_GH)
   chmodSync(join(scratch, 'gh'), 0o755)
   spawnSync('mkdir', ['-p', join(scratch, 'posts'), join(scratch, 'tmp')])

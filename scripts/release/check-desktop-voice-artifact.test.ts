@@ -15,12 +15,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, probeMediaFilter, PRODUCT } from './check-desktop-voice-artifact'
 import { APPIMAGE_NESTED_RUNPATH, MANIFEST, parseManifest, PLUGIN_MANIFEST, stageAppImageNestedPlugin } from './stage-linphone-runtime'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const VERSION = '5.5.39'
 let scratch: string
@@ -236,9 +238,21 @@ function persistentWindowsLock() {
 }
 
 beforeAll(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'voice-artifact-test-'))
+  scratch = tmpDir('voice-artifact-test-')
 })
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+/**
+ * The cases below inject a cleanup that always fails, so `checkInstaller` leaves its
+ * own scratch directory behind by design. The lock is simulated; the directory is
+ * real, and the warning names it — remove it here so the case does not leak (#3893).
+ */
+function removeReportedScratch(lines: readonly string[]): void {
+  for (const line of lines) {
+    const named = /temporary artifact directory (\S+):/.exec(line)
+    if (named) rmSync(named[1] as string, { recursive: true, force: true })
+  }
+}
 
 describe('check-desktop-voice-artifact: judges the installer, not the build (#1770)', () => {
   test('passes an installer whose binary links the bundled liblinphone', () => {
@@ -279,6 +293,7 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
   test('warns about persistent cleanup failure without failing a passing artifact', () => {
     const cleanup = persistentWindowsLock()
     const r = checkInstaller(buildDeb(), VERSION, cleanup.options)
+    removeReportedScratch(r.lines)
     const out = r.lines.join('\n')
     expect(r.ok).toBe(true)
     expect(out).toContain('WARN')
@@ -293,6 +308,7 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
   test('keeps a real artifact failure as FAIL despite persistent cleanup failure', () => {
     const cleanup = persistentWindowsLock()
     const r = checkInstaller(buildDeb({ linked: false }), VERSION, cleanup.options)
+    removeReportedScratch(r.lines)
     const out = r.lines.join('\n')
     expect(r.ok).toBe(false)
     expect(out).toContain('built WITHOUT the voice feature')

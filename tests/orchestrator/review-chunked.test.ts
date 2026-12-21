@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   REVIEW_CHUNK_CONCURRENCY, REVIEW_CHUNK_MAX_PARTS, chunkReviewDiff, planReviewDiff, reviewDiffSection,
@@ -15,6 +14,9 @@ import {
   AGENT_REGISTRY_DIR, buildProfileReviewPrompt, profileEngineInputs, resolveReviewerLabel, type ReviewerProfile,
 } from '../../orchestrator/src/specialist.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3226 — the crypto aspect could not verdict #3133 (96-99 parts, ~52k part
@@ -265,7 +267,7 @@ describe('a chunked review, end to end', () => {
   }
 
   beforeEach(() => {
-    scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-chunked-test-'))
+    scratch = tmpDir('llamenos-review-chunked-test-')
     binDir = join(scratch, 'bin')
     exportDir = join(scratch, 'export')
     mkdirSync(binDir)
@@ -409,7 +411,7 @@ describe('an unhonoured model pin announces itself', () => {
   const PIN = 'claude-opus-4-5'
 
   beforeEach(() => {
-    scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-pin-test-'))
+    scratch = tmpDir('llamenos-review-pin-test-')
     binDir = join(scratch, 'bin')
     exportDir = join(scratch, 'export')
     mkdirSync(binDir)

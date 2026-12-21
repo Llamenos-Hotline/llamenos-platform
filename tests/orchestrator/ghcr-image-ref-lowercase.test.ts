@@ -1,8 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import {
   loadWorkflow, getJob, getStep, resolveEnv, runShellStep,
   type WorkflowJob, type WorkflowDoc,
 } from './helpers/workflow-shell.js'
+import { cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail: no workflow may put a mixed-case repository path into a container

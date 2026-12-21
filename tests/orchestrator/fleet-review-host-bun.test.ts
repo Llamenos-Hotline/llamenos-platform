@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #1887 / #3870: the self-hosted review box — the one runner every
@@ -90,7 +92,7 @@ function probeScript(): string {
 let scratch: string
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'llamenos-fleet-review-host-bun-'))
+  scratch = tmpDir('llamenos-fleet-review-host-bun-')
 })
 
 afterEach(() => {

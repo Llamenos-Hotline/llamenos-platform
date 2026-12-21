@@ -4,9 +4,8 @@
  * Git port and temp-dir fixtures; the one test of the real git adapter builds
  * its own throwaway repository inside the test, never at module scope.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, describe, expect, test, afterAll } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { CONFIG, type SweepConfig } from './config'
 import {
@@ -33,6 +32,9 @@ import {
   type SweepState,
 } from './inventory'
 import { anchorsOf, extractLinks, extractRefs, normalizeRoute, slugify } from './markdown'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const TOP = new Set(['docs', 'scripts', 'deploy', '.github', 'apps', 'site'])
 
@@ -73,7 +75,7 @@ afterEach(() => {
 
 /** A temp directory holding `files`; returns its path. */
 function fixture(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), 'docs-sweep-'))
+  const root = tmpDir('docs-sweep-')
   temps.push(root)
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true })

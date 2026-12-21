@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, afterAll } from 'vitest'
 import {
   LANES, NEVER_WRITE_PATHS, SECRET_PATH_PATTERNS, TRUST_ANCHOR_APPROVERS, TRUST_ANCHOR_FILES, loadLanes, readLaneModes,
   assertLiveLanesHaveScope,
@@ -13,9 +13,8 @@ import {
   namedCodeownersMatcherOf, trackedFiles, trackedFilesUnder,
 } from './codeowners.js'
 import { codeOwnersOf, parseCodeOwners } from '../../orchestrator/src/board.js'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, posix } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, posix, relative, sep } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import ts from 'typescript'
 import {
@@ -27,7 +26,10 @@ import { REVIEW_REQUEST_LOGIN } from '../../orchestrator/src/ci.js'
 import { asksForSelfHostedMac, firstStepIsForkGuard, isSchedulableOnMacs, jobMergeGatingEvents, loadWorkflows as loadRunnerWorkflows, MAC_RUNNER_LABELS, needsClosure, resolveAll, resolveJob, type RawJob } from './workflow-runners.js'
 import { DEFAULT_MAX_TURNS, HIGH_IMPACT_MAX_TURNS, DEFAULT_TIMEOUT_MS, HIGH_IMPACT_TIMEOUT_MS } from '../../orchestrator/src/review.js'
 import { workspaceAliases } from '../../orchestrator/src/verify.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
 import './client-smoke-tier.js'
+
+afterAll(cleanupTmpDirs)
 
 describe('rail: a live lane must have a write scope', () => {
   // Asserted against a synthetic lane, not the live config: every configured
@@ -931,7 +933,7 @@ describe('rail: lane modes are runtime state, not source', () => {
   })
 
   function tempModesFile(modes: Record<string, unknown>): string {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-guards-lane-modes-'))
+    const dir = tmpDir('fleet-guards-lane-modes-')
     dirs.push(dir)
     const file = join(dir, 'lanes.json')
     writeFileSync(file, JSON.stringify(modes))
@@ -987,7 +989,7 @@ describe('rail: lane modes are runtime state, not source', () => {
   // set the fixture object's own prototype and JSON.stringify would drop the
   // key, silently neutering the test.
   it('loadLanes fails closed on a poisoned __proto__ entry: every lane except backend stays off', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-guards-lane-modes-'))
+    const dir = tmpDir('fleet-guards-lane-modes-')
     dirs.push(dir)
     const file = join(dir, 'lanes.json')
     writeFileSync(file, '{"__proto__":{"mode":"live"},"backend":"shadow"}')
@@ -1759,7 +1761,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
         return block.slice(at + '        run: |\n'.length).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n')
       }
       const audit = (env: Record<string, string>): { notRun: string; summary: string; code: number | null } => {
-        const dir = mkdtempSync(join(tmpdir(), 'psc-'))
+        const dir = tmpDir('psc-')
         try {
           const out = join(dir, 'out'), summary = join(dir, 'summary')
           writeFileSync(out, ''); writeFileSync(summary, '')
@@ -2759,5 +2761,332 @@ describe('rail: a platform mock derives from the real module (#3029)', () => {
     expect(tests.length, 'found no test files to scan').toBeGreaterThan(50)
     const bad = tests.flatMap((f) => handWrittenPlatformMocks(f, readFileSync(f, 'utf8')))
     expect(bad, 'derive these from `importOriginal`, overriding only what the test stubs (#3029)').toEqual([])
+  })
+})
+
+/**
+ * Rail for #3893: a test may not create a temp directory it does not remove.
+ *
+ * The suites used to call `mkdtempSync(join(tmpdir(), 'prefix-'))` and leave the
+ * directory behind. One `test:fleet` run leaked 249 directories; the shared
+ * dev/review host reached ~118,000 of them (~100 GB) and filled its root disk,
+ * which broke every worker and CI job on the box. The fix is one helper,
+ * `tests/helpers/tmp.ts`, whose `tmpDir()` registers the removal with whichever
+ * runner loaded it. This rail is what stops the next test from reaching for
+ * `mkdtemp` directly instead.
+ *
+ * It lives HERE because `guards.test.ts` is already in `WIDE_TEST_FILES` on main
+ * (#3894 F1): fleet/verify runs the PR's tests under the trusted base's config,
+ * so a brand-new wide file would land in the fenced narrow group and its tree
+ * walk would be refused before any test ran. A rail that walks the whole tree
+ * belongs in a file the base already runs wide.
+ *
+ * It reads the SYNTAX TREE, not the text: `split/split-groups.test.ts` writes probe
+ * sources that call `mkdtempSync` inside string literals, and a grep would fail a
+ * file that creates nothing. Aliased imports (`import { mkdtempSync as mk }`) are
+ * resolved to the name they bind (#3894 F2), and the scan follows a suite's
+ * relative imports into the NON-test helpers of the tooling trees, so a scratch
+ * dir created one level down is still seen (#3894 F2).
+ *
+ * Scope is the trees whose suites leaked and whose tests this repo can run
+ * end-to-end: `tests/`, the self-tests of `scripts/` and the package tools, and the
+ * root vitest config. The platform suites (`apps/worker`, `deploy/`, `sip-bridge`,
+ * `.github/scripts`) each already remove their own directories and run inside their
+ * own containers or fixtures; they are not scanned here.
+ */
+const ROOT = join(__dirname, '..', '..')
+
+/** Trees every file of which is test-side code. */
+const TEST_TREES = ['tests']
+/** Trees where only the suites themselves are test-side code. */
+const SUITE_TREES = ['scripts', 'packages/protocol/tools', 'packages/test-specs/tools', 'packages/i18n/tools', 'packages/shared/__tests__']
+/** Root configs that build a scratch directory before any test loads. */
+const ROOT_CONFIGS = ['vitest.orchestrator.config.ts']
+
+const SKIP_DIRS: ReadonlySet<string> = new Set([
+  'node_modules', '.git', 'target', 'dist', 'build', '.gradle', 'Pods', 'DerivedData',
+  'generated', 'test-results', 'playwright-report',
+])
+
+/**
+ * The only files allowed to call `mkdtemp` themselves, each for a stated reason.
+ * An entry is a deliberate exception, not a place to park a leaking test.
+ */
+export const ALLOWED: Readonly<Record<string, string>> = {
+  'tests/helpers/tmp.ts': 'the helper itself — it is the one place that calls mkdtemp and registers the removal',
+  'tests/orchestrator/reviewer-home-isolation.test.ts':
+    'mkdtempSync(join(scratch, ...)) makes a unique subdirectory of a scratch dir the helper already owns; it is removed with it',
+  'vitest.orchestrator.config.ts':
+    'vitest config: removes its FLEET_HOME on process exit. A repo-relative import here would execute PR-controlled code outside the trusted bytes fleet/verify installs',
+  'scripts/check-migration-order.ts':
+    'operational tooling its self-test imports: every mkdtempSync is removed in a finally, and it also runs standalone outside any test runner',
+  'scripts/inject-cert-pins.ts':
+    'operational tooling its self-test imports: the mkdtempSync dir is removed in a finally, and it also runs standalone outside any test runner',
+  'scripts/release/check-desktop-voice-artifact.ts':
+    'operational tooling its self-test imports: every mkdtempSync is removed in a finally (cleanupScratch retries on Windows), and it also runs standalone',
+  'packages/protocol/tools/trust-release.test.ts':
+    'trust anchor: it leaks, but converting it changes a trust anchor and needs the human release sign-off — #3895 does that conversion; drop this entry when it lands',
+  'packages/protocol/tools/trust-snapshot.test.ts':
+    'trust anchor: it leaks, but converting it changes a trust anchor and needs the human release sign-off — #3895 does that conversion; drop this entry when it lands',
+}
+
+/**
+ * Suites with no test-runner hook to register with. Playwright drives these in a
+ * plain node process, which does run `process.on('exit')` — the helper's exit hook
+ * is their cleanup.
+ */
+const NO_RUNNER: Readonly<Record<string, string>> = {
+  'tests/tauri-macos-signing-skip.spec.ts': 'a Playwright spec: no vitest/bun:test hooks exist there, so the helper removes its dirs on process exit',
+}
+
+/** Every `.ts` file the rail judges, repo-relative and `/`-separated. */
+export function scannedFiles(root: string): string[] {
+  const found = new Set<string>()
+  const rel = (p: string): string => relative(root, p).split(sep).join('/')
+  const walk = (dir: string, keep: (file: string) => boolean): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (!SKIP_DIRS.has(entry.name)) walk(path, keep)
+      } else if (entry.isFile() && entry.name.endsWith('.ts') && keep(rel(path))) {
+        found.add(rel(path))
+      }
+    }
+  }
+  for (const tree of TEST_TREES) walk(join(root, tree), () => true)
+  for (const tree of SUITE_TREES) walk(join(root, tree), (f) => /\.(test|spec)\.ts$/.test(f))
+  for (const config of ROOT_CONFIGS) found.add(config)
+  return [...found].sort()
+}
+
+/** The helper, and every source file that creates a temp dir through it, transitively. */
+export function tmpUsers(root: string, files: readonly string[]): Set<string> {
+  const source = new Map(files.map((f) => [f, readFileSync(join(root, f), 'utf8')]))
+  const importsOf = (f: string): string[] => {
+    const out: string[] = []
+    for (const m of (source.get(f) ?? '').matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+      const stem = join(root, f, '..', m[1] as string).replace(/\.(js|ts)$/, '')
+      for (const cand of [`${stem}.ts`, `${stem}/index.ts`]) {
+        const rel = relative(root, cand).split(sep).join('/')
+        if (source.has(rel)) { out.push(rel); break }
+      }
+    }
+    return out
+  }
+  const users = new Set<string>()
+  const visiting = new Set<string>()
+  const mark = (f: string): boolean => {
+    if (users.has(f)) return true
+    if (visiting.has(f)) return false
+    visiting.add(f)
+    const hit = /\btmpDir\(/.test(source.get(f) ?? '') || importsOf(f).some(mark)
+    if (hit) users.add(f)
+    return hit
+  }
+  for (const f of files) mark(f)
+  return users
+}
+
+/**
+ * The NON-test helpers under the tooling trees that a scanned file reaches
+ * through relative imports (#3894 F2). A suite that makes its scratch dir through
+ * a helper is still making one, and a scan of suites alone never sees the
+ * helper's `mkdtemp`. Maps each reached helper to one scanned file that reaches
+ * it, for the offender message. Imports are read off the syntax tree, so probe
+ * sources written inside string literals are not followed.
+ *
+ * Each file is parsed and its imports resolved once, and one visited set is
+ * shared across origins: the closure is the same whichever origin reaches a
+ * file first, so re-walking it per origin only re-parses the tree (#3894 N1 —
+ * the per-origin walk took ~6.5s per call and blew the 30s timeout under load).
+ */
+export function reachedHelpers(root: string, files: readonly string[]): Map<string, string> {
+  const scanned = new Set(files)
+  const inToolingTree = (f: string): boolean => SUITE_TREES.some((t) => f.startsWith(`${t}/`))
+  const edgesCache = new Map<string, string[]>()
+  const edgesOf = (f: string): string[] => {
+    let edges = edgesCache.get(f)
+    if (edges !== undefined) return edges
+    const tree = ts.createSourceFile(f, readFileSync(join(root, f), 'utf8'), ts.ScriptTarget.Latest, true)
+    edges = []
+    for (const st of tree.statements) {
+      const spec = ts.isImportDeclaration(st) ? st.moduleSpecifier
+        : ts.isExportDeclaration(st) ? st.moduleSpecifier : undefined
+      if (!spec || !ts.isStringLiteral(spec) || !spec.text.startsWith('.')) continue
+      const stem = join(root, f, '..', spec.text).replace(/\.(js|ts)$/, '')
+      for (const cand of [`${stem}.ts`, `${stem}/index.ts`]) {
+        const rel = relative(root, cand).split(sep).join('/')
+        if (!rel.startsWith('..') && existsSync(join(root, rel))) { edges.push(rel); break }
+      }
+    }
+    edgesCache.set(f, edges)
+    return edges
+  }
+  const out = new Map<string, string>()
+  const seen = new Set<string>()
+  const walk = (f: string, origin: string): void => {
+    for (const rel of edgesOf(f)) {
+      if (seen.has(rel)) continue
+      seen.add(rel)
+      if (scanned.has(rel)) { walk(rel, origin); continue }
+      if (rel.endsWith('.ts') && inToolingTree(rel)) {
+        if (!out.has(rel)) out.set(rel, origin)
+        walk(rel, origin)
+      }
+    }
+  }
+  for (const f of files) {
+    if (seen.has(f)) continue
+    seen.add(f)
+    walk(f, f)
+  }
+  return out
+}
+
+/** Does this source register the cleanup with its runner at module scope? */
+export function registersCleanup(source: string): boolean {
+  const tree = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true)
+  return tree.statements.some((st) => {
+    if (!ts.isExpressionStatement(st) || !ts.isCallExpression(st.expression)) return false
+    const call = st.expression
+    return ts.isIdentifier(call.expression) && call.expression.text === 'afterAll'
+      && call.arguments.some((a) => ts.isIdentifier(a) && a.text === 'cleanupTmpDirs')
+  })
+}
+
+export interface DirectCall {
+  file: string
+  line: number
+  callee: string
+}
+
+/** `mkdtemp` / `mkdtempSync` call expressions in one source, read off its syntax tree. */
+export function directCalls(file: string, source: string): DirectCall[] {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+  // `import { mkdtempSync as mk } from 'node:fs'` binds `mk` to the same call (#3894 F2).
+  const bound = new Map<string, string>()
+  for (const st of tree.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue
+    if (!/^(node:)?fs(\/promises)?$/.test(st.moduleSpecifier.text)) continue
+    const bindings = st.importClause?.namedBindings
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const el of bindings.elements) {
+        const imported = (el.propertyName ?? el.name).text
+        if (imported === 'mkdtemp' || imported === 'mkdtempSync') bound.set(el.name.text, imported)
+      }
+    }
+  }
+  const hits: DirectCall[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const name = ts.isIdentifier(node.expression)
+        ? bound.get(node.expression.text) ?? node.expression.text
+        : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : ''
+      if (name === 'mkdtemp' || name === 'mkdtempSync') {
+        hits.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1, callee: name })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(tree)
+  return hits
+}
+
+describe('no test creates a temp directory it does not remove (#3893)', () => {
+  const files = scannedFiles(ROOT)
+  // One closure for both closure tests (#3894 N1): it is a pure function of the
+  // tree, and computing it per test doubled the parse cost for no new evidence.
+  const helpers = reachedHelpers(ROOT, files)
+
+  it('the scan reaches the suites that leaked — a vacuous rail proves nothing', () => {
+    expect(files.length).toBeGreaterThan(100)
+    expect(files).toContain('tests/helpers/tmp.ts')
+    expect(files).toContain('tests/orchestrator/verify.test.ts')
+    expect(files).toContain('scripts/worktree-db.test.ts')
+    expect(files).toContain('vitest.orchestrator.config.ts')
+  })
+
+  it('the detector fires on a direct call, in both the sync and async spelling, and through an import alias', () => {
+    const probe = [
+      "import { mkdtemp, mkdtempSync } from 'node:fs'",
+      "const a = mkdtempSync(join(tmpdir(), 'leak-'))",
+      "const b = await mkdtemp(join(tmpdir(), 'leak-'))",
+      "const c = fs.mkdtempSync(join(tmpdir(), 'leak-'))",
+      "const text = \"mkdtempSync(join(tmpdir(), 'not-a-call-'))\"",
+      "import { mkdtempSync as mk, mkdtemp as mkt } from 'node:fs'",
+      "const d = mk(join(tmpdir(), 'leak-'))",
+      "const e = await mkt(join(tmpdir(), 'leak-'))",
+      "import { readFileSync as notMkdtemp } from 'node:fs'",
+      "notMkdtemp('x')",
+    ].join('\n')
+    expect(directCalls('probe.ts', probe).map((h) => h.callee)).toEqual(['mkdtempSync', 'mkdtemp', 'mkdtempSync', 'mkdtempSync', 'mkdtemp'])
+  })
+
+  it('every allowlisted file exists and really does call mkdtemp itself', () => {
+    for (const [file, reason] of Object.entries(ALLOWED)) {
+      expect(reason.length, `${file}: an exception needs a reason`).toBeGreaterThan(20)
+      expect(directCalls(file, readFileSync(join(ROOT, file), 'utf8')).length, `${file} no longer calls mkdtemp — drop the exception`)
+        .toBeGreaterThan(0)
+    }
+  })
+
+  it('every suite that creates a temp dir registers the cleanup at module scope', () => {
+    const users = tmpUsers(ROOT, files)
+    expect(users.size, 'no suite uses the helper — the walk is broken').toBeGreaterThan(50)
+    const unregistered: string[] = []
+    for (const file of [...users].sort()) {
+      if (!/\.(test|spec)\.ts$/.test(file)) continue
+      if (file in NO_RUNNER) continue
+      if (!registersCleanup(readFileSync(join(ROOT, file), 'utf8'))) {
+        unregistered.push(`${file} creates temp dirs but never calls afterAll(cleanupTmpDirs) at module scope`)
+      }
+    }
+    expect(unregistered).toEqual([])
+  })
+
+  it('the registration detector does not credit a cleanup that is never registered', () => {
+    expect(registersCleanup("import { afterAll } from 'bun:test'\nafterAll(cleanupTmpDirs)\n")).toBe(true)
+    expect(registersCleanup("afterAll(() => rmSync(dir))\n")).toBe(false)
+    expect(registersCleanup("describe('x', () => { afterAll(cleanupTmpDirs) })\n")).toBe(false)
+    expect(registersCleanup("// afterAll(cleanupTmpDirs)\n")).toBe(false)
+  })
+
+  it('no test file outside the allowlist calls mkdtemp directly', () => {
+    const offenders: string[] = []
+    for (const file of files) {
+      if (file in ALLOWED) continue
+      for (const hit of directCalls(file, readFileSync(join(ROOT, file), 'utf8'))) {
+        offenders.push(`${hit.file}:${hit.line} calls ${hit.callee} — use tmpDir() from tests/helpers/tmp.ts, which registers the removal`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('the helper closure reaches the tooling scripts the suites import — a vacuous closure proves nothing', () => {
+    expect(helpers.has('scripts/check-migration-order.ts')).toBe(true)
+    expect(helpers.has('scripts/inject-cert-pins.ts')).toBe(true)
+    expect(helpers.has('scripts/release/check-desktop-voice-artifact.ts')).toBe(true)
+  })
+
+  it('no non-test helper a suite reaches calls mkdtemp directly outside the allowlist', () => {
+    const offenders: string[] = []
+    for (const [helper, origin] of [...helpers].sort()) {
+      if (helper in ALLOWED) continue
+      for (const hit of directCalls(helper, readFileSync(join(ROOT, helper), 'utf8'))) {
+        offenders.push(`${hit.file}:${hit.line} calls ${hit.callee} (reached from ${origin}) — use tmpDir() from tests/helpers/tmp.ts, which registers the removal`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('the helper closure can fail — mkdtemp behind a non-test helper is caught', () => {
+    const root = tmpDir('tmp-guard-closure-')
+    mkdirSync(join(root, 'scripts'), { recursive: true })
+    writeFileSync(join(root, 'scripts', 'leaky.test.ts'), "import { scratch } from './helper.js'\nscratch()\n")
+    writeFileSync(join(root, 'scripts', 'helper.ts'), "import { mkdtempSync } from 'node:fs'\nexport const scratch = () => mkdtempSync('/tmp/leak-')\n")
+    const helpers = reachedHelpers(root, ['scripts/leaky.test.ts'])
+    expect([...helpers.keys()]).toEqual(['scripts/helper.ts'])
+    expect(helpers.get('scripts/helper.ts')).toBe('scripts/leaky.test.ts')
+    expect(directCalls('scripts/helper.ts', readFileSync(join(root, 'scripts/helper.ts'), 'utf8')).map((h) => h.callee)).toEqual(['mkdtempSync'])
   })
 })

@@ -4,11 +4,13 @@
 // The real `timeout` is used, so every stall below is a genuine wall-clock
 // budget expiring, not a simulated exit code. Budgets are shrunk to 2 s through
 // the script's own env knobs; the stub apt-get sleeps far past them.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'apt-install-bounded.sh')
 const PACKAGES = ['libwebkit2gtk-4.1-dev', 'libgtk-3-dev']
@@ -135,7 +137,7 @@ let calls: string
 let summary: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'apt-bounded-test-'))
+  dir = tmpDir('apt-bounded-test-')
   calls = join(dir, 'calls.log')
   summary = join(dir, 'summary.md')
   writeFileSync(join(dir, 'apt-get'), STUB_APT)

@@ -1,8 +1,10 @@
-import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test, afterAll } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkAmendmentPointers, loadSpecs, SPECS_DIR, type SpecFile } from './check-amendment-pointers'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const POINTER = '**Amended by #3033 (releases §6), effective once #2977 stage 3 lands.**'
 
@@ -91,7 +93,7 @@ describe('scope follows content, not the date (#3509)', () => {
   const decAmender = dec('2026-12-05-v2-amender.md', '# A\n\n### 2.1 One boundary (amends C11)\n')
 
   function onDisk(files: SpecFile[]): SpecFile[] {
-    const root = mkdtempSync(join(tmpdir(), 'amend-pointers-'))
+    const root = tmpDir('amend-pointers-')
     try {
       mkdirSync(join(root, SPECS_DIR), { recursive: true })
       for (const f of files) writeFileSync(join(root, f.path), f.text)

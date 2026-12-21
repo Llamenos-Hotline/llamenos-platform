@@ -1,9 +1,11 @@
 // @suite: repo
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test, afterAll } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..', '..')
 const GUARD = join(ROOT, 'scripts/ci/check-server-production-deps.ts')
@@ -62,7 +64,7 @@ const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
 const manifest = (path: string): Manifest => JSON.parse(read(path)) as Manifest
 
 function installFixture(packages: readonly string[] = [], inviteDeps: readonly string[] = INVITE_DEPS): string {
-  const dir = mkdtempSync(join(tmpdir(), 'server-production-deps-'))
+  const dir = tmpDir('server-production-deps-')
   for (const name of [...inviteDeps, ...packages]) {
     const packageDir = join(dir, ...name.split('/'))
     mkdirSync(packageDir, { recursive: true })

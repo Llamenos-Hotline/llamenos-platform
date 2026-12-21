@@ -8,10 +8,12 @@
  * PATH, serving a device set from a JSON file and recording `simctl create`.
  * No simulator is touched, so this runs on Linux.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
+import { chmodSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const LIBRARY = resolve(import.meta.dir, 'ios-simulator.sh')
 const RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
@@ -25,7 +27,7 @@ interface Device {
 let tmp: string
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'ios-simulator-rail-'))
+  tmp = tmpDir('ios-simulator-rail-')
   const fake = join(tmp, 'xcrun')
   writeFileSync(
     fake,

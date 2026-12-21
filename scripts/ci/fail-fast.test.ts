@@ -17,9 +17,11 @@
 // cancelled, which jobs concluded cancelled, which were left alone, the exit
 // code, and the structured `cause` / `cancelled` outputs written to $GITHUB_OUTPUT.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'fail-fast.py')
 
@@ -120,7 +122,7 @@ function isVisible(j: FakeJob, poll: number): boolean {
 }
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'fail-fast-'))
+  dir = tmpDir('fail-fast-')
   server = Bun.serve({
     port: 0,
     fetch(req) {

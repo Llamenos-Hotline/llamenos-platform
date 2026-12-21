@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, afterAll } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { doctor } from '../../orchestrator/src/cli.js'
 import { launchWorker } from '../../orchestrator/src/engines.js'
@@ -10,6 +9,9 @@ import {
   ISOLATE_SCRIPT, classifyTmuxOwner, dispatchGuard, isolatedLaunch, ownershipWarning,
   parseSessionProbeFailure, probeTmuxOwnership, readCgroup, tmuxSessionAlive, type OwnershipFacts, type TmuxOwnership,
 } from '../../orchestrator/src/tmux-isolation.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Issue #2655 — a clean fleet-tick exit killed every other worker on the box.
@@ -132,7 +134,7 @@ describe('every dispatch path launches through llamenos-isolate (#2655)', () => 
 
 const scratch: string[] = []
 afterEach(() => { for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true }) })
-const tmp = (p: string): string => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d }
+const tmp = (p: string): string => { const d = tmpDir(p); scratch.push(d); return d }
 const stub = (dir: string, name: string, body: string): void => { writeFileSync(join(dir, name), body); chmodSync(join(dir, name), 0o755) }
 
 describe('bin/llamenos-isolate', () => {

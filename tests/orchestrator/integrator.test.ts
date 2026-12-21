@@ -1,7 +1,6 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { execSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 // Same reasoning as worktree.test.ts: `git` passes through to the real
@@ -38,6 +37,9 @@ import {
   revertMerge, evaluatePostMerge, PROTECTED_BRANCHES,
 } from '../../orchestrator/src/roles/integrator.js'
 import { halt } from '../../orchestrator/src/killswitch.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>
 const mockHalt = halt as unknown as ReturnType<typeof vi.fn>
@@ -52,7 +54,7 @@ beforeEach(() => {
 
 const createdDirs: string[] = []
 function tmp(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const dir = tmpDir(prefix)
   createdDirs.push(dir)
   return dir
 }

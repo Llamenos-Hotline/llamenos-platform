@@ -7,11 +7,13 @@
  * (scripts/docs-sweep/sweep-tool.sh), exercised in throwaway repositories.
  * Git runs only inside tests, never at module scope.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, describe, expect, test, afterAll } from 'bun:test'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROTECTED, WRITE_ROOTS, editRules, refused } from './write-bound'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const REPO = join(import.meta.dir, '..', '..')
 const LAUNCHER = readFileSync(join(REPO, 'orchestrator/bin/llamenos-docs-sweep'), 'utf8')
@@ -91,7 +93,7 @@ describe('launcher grants', () => {
 
 describe('launcher invocation', () => {
   test('passes the prompt after an option terminator', () => {
-    const root = mkdtempSync(join(tmpdir(), 'sweep-launcher-'))
+    const root = tmpDir('sweep-launcher-')
     try {
       const repo = join(root, 'repo')
       const home = join(root, 'home')
@@ -178,7 +180,7 @@ describe('the write bound (refused paths)', () => {
 describe('the sandbox fails closed', () => {
   /** Runs a snippet of bash with the sandbox lib sourced and no bwrap on PATH. */
   function withoutBwrap(snippet: string, extra: Record<string, string> = {}) {
-    const empty = mkdtempSync(join(tmpdir(), 'no-bwrap-'))
+    const empty = tmpDir('no-bwrap-')
     try {
       const r = Bun.spawnSync(['/bin/bash', '-c', `. "${SANDBOX_LIB}"; ${snippet}`], {
         stdout: 'pipe',
@@ -223,7 +225,7 @@ describe.skipIf(!HAS_BWRAP)('sandbox reachability (needs a working bwrap)', () =
 
   /** Runs the launcher's real sandbox and env argv (the sourced lib) around a probe script. */
   function inSandbox(probe: string, setup?: (dirs: { home: string; wt: string; gitCommon: string; root: string }) => void) {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'sweep-sandbox-')))
+    const root = realpathSync(tmpDir('sweep-sandbox-'))
     temps.push(root)
     const home = join(root, 'home')
     for (const d of ['.claude', '.bun', '.local/bin', '.local/share/claude']) mkdirSync(join(home, d), { recursive: true })
@@ -346,7 +348,7 @@ describe('sweep-tool.sh', () => {
 
   /** A throwaway repo with the tool at its own path, one commit, and an output dir. */
   function repo(): { root: string; out: string; run: (...args: string[]) => { code: number; out: string } } {
-    const root = mkdtempSync(join(tmpdir(), 'sweep-tool-'))
+    const root = tmpDir('sweep-tool-')
     temps.push(root)
     const out = join(root, '.out')
     mkdirSync(join(root, 'scripts/docs-sweep'), { recursive: true })

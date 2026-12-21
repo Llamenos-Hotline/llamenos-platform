@@ -7,13 +7,15 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'fetch-linphone-sdk.sh')
 const PINS = join(import.meta.dir, '..', 'apps', 'desktop', 'linphone-sdk-checksums.txt')
-const tmp = mkdtempSync(join(tmpdir(), 'fetch-linphone-sdk-'))
+const tmp = tmpDir('fetch-linphone-sdk-')
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
 /** A zip shaped like the upstream win64 SDK, optionally missing one file. */

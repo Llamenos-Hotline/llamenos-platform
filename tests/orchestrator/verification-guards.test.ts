@@ -1,12 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import {
   IN_VERIFICATION_ENV, acquireInFlight, nestedInVerification, recordAttempt,
   withVerificationMarker,
 } from '../../orchestrator/src/verification-guards.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2742 — the primitives behind the verification runaway guards, against
@@ -23,7 +25,7 @@ import {
 const CEILING = 5
 
 let dir: string
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'llamenos-ram-guards-')) })
+beforeEach(() => { dir = tmpDir('llamenos-ram-guards-') })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
 describe('nestedInVerification', () => {

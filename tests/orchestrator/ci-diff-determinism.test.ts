@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ciDiff, type CiContext } from '../../orchestrator/src/ci.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * `ciDiff`'s text must be a function of the two commits alone — never of the
@@ -37,7 +39,7 @@ const git = (...args: string[]): string =>
   }).trim()
 
 beforeAll(() => {
-  repo = mkdtempSync(join(tmpdir(), 'ci-diff-determinism-'))
+  repo = tmpDir('ci-diff-determinism-')
   git('init', '-q', '-b', 'main')
   git('config', 'user.email', 'test@localhost')
   git('config', 'user.name', 'test')

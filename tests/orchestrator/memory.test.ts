@@ -1,6 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, afterEach, afterAll } from 'vitest'
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   loadContracts, contractsFor, augmentBrief, buildMemoryContext,
@@ -10,10 +9,13 @@ import { buildBrief, renderBrief, type Brief } from '../../orchestrator/src/brie
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { WorkItem } from '../../orchestrator/src/source.js'
 import type { RunRecord } from '../../orchestrator/src/ledger.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const dirs: string[] = []
 function tempRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'fleet-memory-test-'))
+  const dir = tmpDir('fleet-memory-test-')
   dirs.push(dir)
   return dir
 }

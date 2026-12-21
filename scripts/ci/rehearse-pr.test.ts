@@ -1,10 +1,12 @@
 // @suite: repo
 // scripts/ci/rehearse-pr.sh (#3688): the tree it would rehearse is the PR head
 // MERGED with the base, built in a throwaway repo; nothing is pushed or dispatched.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
+import { chmodSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'rehearse-pr.sh')
 
@@ -31,7 +33,7 @@ const run = (args: string[], env: Record<string, string> = {}) => {
 }
 
 beforeEach(() => {
-  repo = mkdtempSync(join(tmpdir(), 'rehearse-pr-'))
+  repo = tmpDir('rehearse-pr-')
   git('init', '-q', '-b', 'main')
   commit('a.txt', 'a\n', 'root')
   git('checkout', '-q', '-b', 'pr')
@@ -78,7 +80,7 @@ describe('rehearse-pr.sh', () => {
     ['a closed PR', 'MERGED main false', 'only an open PR'],
     ['a fork PR', 'OPEN main true', 'comes from a fork'],
   ])('refuses %s before fetching, pushing or dispatching', async (_n, ghAnswer, message) => {
-    const bin = mkdtempSync(join(tmpdir(), 'rehearse-bin-'))
+    const bin = tmpDir('rehearse-bin-')
     const calls = join(bin, 'calls')
     writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash\necho "gh $*" >> "${calls}"\necho "${ghAnswer}"\n`)
     chmodSync(join(bin, 'gh'), 0o755)

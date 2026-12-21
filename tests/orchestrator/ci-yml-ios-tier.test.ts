@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3131 — `.github/workflows/ci.yml` is named in SHARED_DEPS_RE, IOS_FULL_RE
@@ -34,7 +36,7 @@ interface Run { out: Outputs; stderr: string }
 function run(files: string[], sides?: { base: string | undefined; head: string | undefined }, env: NodeJS.ProcessEnv = process.env): Run {
   const extra: NodeJS.ProcessEnv = {}
   if (sides !== undefined) {
-    const dir = mkdtempSync(join(tmpdir(), 'ci-yml-tier-'))
+    const dir = tmpDir('ci-yml-tier-')
     if (sides.base !== undefined) { extra.CI_YML_BASE_FILE = join(dir, 'base.yml'); writeFileSync(extra.CI_YML_BASE_FILE, sides.base) }
     else extra.CI_YML_BASE_FILE = join(dir, 'absent-base.yml')
     if (sides.head !== undefined) { extra.CI_YML_HEAD_FILE = join(dir, 'head.yml'); writeFileSync(extra.CI_YML_HEAD_FILE, sides.head) }
@@ -280,7 +282,7 @@ describe('ios-e2e.yml earns the iOS tier only when its CONTENT changes (#3888)',
   const WORKFLOW = readFileSync(join(ROOT, IOS_E2E), 'utf8')
 
   function iosDiff(base: string | undefined, head: string | undefined, files: string[] = [IOS_E2E]): Run {
-    const dir = mkdtempSync(join(tmpdir(), 'ios-e2e-yml-tier-'))
+    const dir = tmpDir('ios-e2e-yml-tier-')
     const env: NodeJS.ProcessEnv = { ...process.env, IOS_E2E_YML_BASE_FILE: join(dir, 'base.yml'), IOS_E2E_YML_HEAD_FILE: join(dir, 'head.yml') }
     if (base !== undefined) writeFileSync(join(dir, 'base.yml'), base)
     if (head !== undefined) writeFileSync(join(dir, 'head.yml'), head)
@@ -322,7 +324,7 @@ describe('ios-e2e.yml earns the iOS tier only when its CONTENT changes (#3888)',
   })
 
   it('an inert ios-e2e.yml beside an inert ci.yml stays at no tier; the two are classified independently', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'both-yml-tier-'))
+    const dir = tmpDir('both-yml-tier-')
     const side = (name: string, text: string): string => { const p = join(dir, name); writeFileSync(p, text); return p }
     const env = (ciHead: string): NodeJS.ProcessEnv => ({
       ...process.env,
@@ -425,7 +427,7 @@ describe('every undecidable case fails CLOSED to FULL', () => {
 
   it('python3/PyYAML unavailable — FULL, and it says so with a ::warning', () => {
     // A PATH holding every tool the script uses EXCEPT python3.
-    const bin = mkdtempSync(join(tmpdir(), 'ci-yml-nopy-'))
+    const bin = tmpDir('ci-yml-nopy-')
     mkdirSync(join(bin, 'b'))
     for (const tool of ['bash', 'cat', 'grep', 'echo']) {
       const p = spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()

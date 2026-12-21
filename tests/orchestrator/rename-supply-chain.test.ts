@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ciChangedFiles, decideReviewSet, type CiContext } from '../../orchestrator/src/ci.js'
 import { supplyChainFiles } from '../../orchestrator/src/config.js'
 import { defaultQueueFeedDeps } from '../../orchestrator/src/queue-feed.js'
 import { ghJson } from '../../orchestrator/src/gh.js'
 import type { ReviewerResolution } from '../../orchestrator/src/specialist.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3868 — a `git mv` OUT of a supply-chain path (a workflow into `docs/`)
@@ -50,7 +52,7 @@ let head: string
 let docsHead: string
 
 beforeAll(() => {
-  repo = mkdtempSync(join(tmpdir(), 'rename-supply-chain-'))
+  repo = tmpDir('rename-supply-chain-')
   git(repo, 'init', '-q', '-b', 'main')
   put(repo, OLD_PATH, 'name: some-check\non: [pull_request]\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo gate\n')
   git(repo, 'add', '-A')

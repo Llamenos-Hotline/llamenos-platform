@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from '../helpers/tmp'
 
 const ROOT = join(__dirname, '..', '..')
 const FEATURES = join(ROOT, 'packages/test-specs/features')
@@ -173,7 +173,7 @@ describe('stage 2 workflow execution and wall-time ceiling (#3802)', () => {
       ['e2e', 'Run E2E tests', tier === 'smoke' ? 'bdd-smoke' : 'bdd'],
       ['desktop-e2e', 'Run desktop E2E tests', tier === 'smoke' ? 'chromium-smoke' : 'chromium'],
     ] as const) {
-      const dir = mkdtempSync(join(tmpdir(), 'desktop-smoke-command-'))
+      const dir = tmpDir('desktop-smoke-command-')
       const calls = join(dir, 'calls')
       const summary = join(dir, 'summary')
       writeFileSync(calls, '')
@@ -216,7 +216,7 @@ describe('stage 2 workflow execution and wall-time ceiling (#3802)', () => {
     const smokeFiles = new Set<string>()
     for (const tier of ['smoke', 'full', 'unexpected']) {
       for (let shard = 0; shard < 4; shard++) {
-        const dir = mkdtempSync(join(tmpdir(), 'android-smoke-selector-'))
+        const dir = tmpDir('android-smoke-selector-')
         const output = join(dir, 'output')
         const summary = join(dir, 'summary')
         writeFileSync(output, '')

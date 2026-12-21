@@ -12,9 +12,11 @@
  */
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..')
 const scratch: string[] = []
@@ -66,7 +68,7 @@ const IDENTITY_KEYS = ['id', 'prevId', 'prevIds'] as const
 let template: { root: string; base: string } | undefined
 
 function buildTemplate(): { root: string; base: string } {
-  const root = mkdtempSync(join(tmpdir(), 'migration-claims-template-'))
+  const root = tmpDir('migration-claims-template-')
   cpSync(join(ROOT, 'drizzle'), join(root, 'drizzle'), { recursive: true })
   for (const dir of [join(root, 'drizzle', 'migrations'), join(root, 'drizzle', 'migrations', 'meta')]) {
     for (const f of readdirSync(dir)) {
@@ -91,7 +93,7 @@ function buildTemplate(): { root: string; base: string } {
 /** A repo whose only commit, `base`, is this tree's drizzle/ up to CUTOVER_BASE. */
 function repo(): Repo {
   template ??= buildTemplate()
-  const root = mkdtempSync(join(tmpdir(), 'migration-claims-'))
+  const root = tmpDir('migration-claims-')
   scratch.push(root)
   cpSync(template.root, root, { recursive: true })
   const migrations = join(root, 'drizzle', 'migrations')

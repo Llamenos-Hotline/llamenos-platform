@@ -1,8 +1,7 @@
-import { readFileSync, chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { readFileSync, chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, afterAll } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import {
   CLIENTS,
@@ -19,6 +18,9 @@ import {
   type TrackingIssue,
 } from '../../.github/scripts/main-regression.js'
 import { injectCanaryJob } from '../../.github/scripts/gen-android-nightly.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(__dirname, '..', '..')
 const SHA_A = 'a'.repeat(40)
@@ -270,7 +272,7 @@ describe('merge-group forced-FULL routing', () => {
   })
 
   it('emits forced FULL for every client when the route command cannot read evidence', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'main-regression-route-'))
+    const dir = tmpDir('main-regression-route-')
     const bin = join(dir, 'bin')
     mkdirSync(bin)
     writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "HTTP 503" >&2\nexit 1\n')

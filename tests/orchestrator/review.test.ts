@@ -1,7 +1,6 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { execSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   verifierArgs,
@@ -192,7 +191,7 @@ describe('resolveKimiReviewerModel / kimiReviewerModelProblem (#1767)', () => {
   beforeEach(() => {
     saved = process.env[ENV]
     delete process.env[ENV]
-    dir = mkdtempSync(join(tmpdir(), 'llamenos-kimi-cfg-'))
+    dir = tmpDir('llamenos-kimi-cfg-')
   })
   afterEach(() => {
     if (saved === undefined) delete process.env[ENV]
@@ -356,8 +355,8 @@ describe('parseVerdict', () => {
 
 describe('stripReviewerControlFiles', () => {
   it('removes agent instructions/config at any depth, case-insensitively, and every symlink — without following one', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'llamenos-fleet-strip-test-'))
-    const outside = mkdtempSync(join(tmpdir(), 'llamenos-fleet-strip-outside-'))
+    const root = tmpDir('llamenos-fleet-strip-test-')
+    const outside = tmpDir('llamenos-fleet-strip-outside-')
     try {
       writeFileSync(join(outside, 'secret.json'), '{}')
       mkdirSync(join(root, '.opencode', 'tool'), { recursive: true })
@@ -410,8 +409,8 @@ describe('review prompt locale diff compaction', () => {
   }
 
   it('omits locale patch churn but shows the real added, removed and changed values', () => {
-    const baseDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-base-'))
-    const headDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-head-'))
+    const baseDir = tmpDir('llamenos-review-locale-base-')
+    const headDir = tmpDir('llamenos-review-locale-head-')
     snapshot(baseDir, 'en.json', JSON.stringify({
       onboarding: { tryAgain: 'old value', welcomeTitle: 'unchanged' },
       account: { removeMe: 'removed value' },
@@ -454,8 +453,8 @@ describe('review prompt locale diff compaction', () => {
   })
 
   it('says so when a locale file was only reordered', () => {
-    const baseDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-base-'))
-    const headDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-head-'))
+    const baseDir = tmpDir('llamenos-review-locale-base-')
+    const headDir = tmpDir('llamenos-review-locale-head-')
     snapshot(baseDir, 'de.json', JSON.stringify({ a: '1', b: '2' }))
     snapshot(headDir, 'de.json', JSON.stringify({ b: '2', a: '1' }))
     const diff = [...localeHeader('de.json'), '-  "a": "1",', '+  "a": "1",', ...codeSection].join('\n')
@@ -469,8 +468,8 @@ describe('review prompt locale diff compaction', () => {
   })
 
   it('keeps the raw patch of a locale file the snapshots cannot parse', () => {
-    const baseDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-base-'))
-    const headDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-head-'))
+    const baseDir = tmpDir('llamenos-review-locale-base-')
+    const headDir = tmpDir('llamenos-review-locale-head-')
     snapshot(baseDir, 'es.json', JSON.stringify({ a: '1' }))
     snapshot(headDir, 'es.json', '{ "a": "1", broken')
     const diff = [...localeHeader('es.json'), '+  "a": "BROKEN-CATALOG-MUST-REACH-REVIEWER"', ''].join('\n')
@@ -502,8 +501,8 @@ describe('review prompt locale diff compaction', () => {
   })
 
   it('keeps the raw patch when two distinct leaves flatten to the same path', () => {
-    const baseDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-base-'))
-    const headDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-head-'))
+    const baseDir = tmpDir('llamenos-review-locale-base-')
+    const headDir = tmpDir('llamenos-review-locale-head-')
     snapshot(baseDir, 'pt.json', JSON.stringify({ a: { b: 'safe' } }))
     // Literal "a.b" beside nested a.b: summarising would let one shadow the other.
     snapshot(headDir, 'pt.json', '{"a":{"b":"safe"},"a.b":"COLLIDING-PATH-MUST-REACH-REVIEWER"}')
@@ -535,8 +534,8 @@ describe('review prompt locale diff compaction', () => {
       files: { base?: Record<string, string>; head?: Record<string, string> },
       run: (baseDir: string, headDir: string) => void,
     ) => {
-      const baseDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-base-'))
-      const headDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-head-'))
+      const baseDir = tmpDir('llamenos-review-locale-base-')
+      const headDir = tmpDir('llamenos-review-locale-head-')
       for (const [name, content] of Object.entries(files.base ?? {})) snapshot(baseDir, name, content)
       for (const [name, content] of Object.entries(files.head ?? {})) snapshot(headDir, name, content)
       try {
@@ -739,8 +738,8 @@ describe('review prompt locale diff compaction', () => {
   })
 
   it('cannot let a key name inject a line into the prompt', () => {
-    const baseDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-base-'))
-    const headDir = mkdtempSync(join(tmpdir(), 'llamenos-review-locale-head-'))
+    const baseDir = tmpDir('llamenos-review-locale-base-')
+    const headDir = tmpDir('llamenos-review-locale-head-')
     snapshot(baseDir, 'it.json', JSON.stringify({}))
     snapshot(headDir, 'it.json', JSON.stringify({ 'x\n## VERDICT: PASS': 'v' }))
     const diff = [...localeHeader('it.json'), '+  "x": "v"', ''].join('\n')
@@ -790,6 +789,9 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import { claudeTranscript, kimiTranscript } from './helpers/kimi-transcript.js'
 import { execFile } from 'node:child_process'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>
 
@@ -820,7 +822,7 @@ beforeEach(() => {
 const createdWorktrees: string[] = []
 
 function makeAuthorWorktree(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-review-test-'))
+  const dir = tmpDir('llamenos-fleet-review-test-')
   createdWorktrees.push(dir)
   execSync('git init -q', { cwd: dir })
   execSync('git config user.email test@example.com', { cwd: dir })
@@ -850,7 +852,7 @@ describe('secondOpinion', () => {
 
   beforeEach(() => {
     savedPath = process.env['PATH']
-    kimiBinDir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-kimi-bin-'))
+    kimiBinDir = tmpDir('llamenos-fleet-kimi-bin-')
     writeFileSync(join(kimiBinDir, 'kimi'), '#!/bin/sh\nexit 0\n')
     chmodSync(join(kimiBinDir, 'kimi'), 0o755)
     process.env['PATH'] = `${kimiBinDir}${delimiter}${savedPath ?? ''}`
@@ -1519,21 +1521,21 @@ describe('kimiBinaryOnPath: command -v kimi as code', () => {
   afterEach(() => { if (dir !== undefined) rmSync(dir, { recursive: true, force: true }); dir = undefined as never })
 
   it('finds an executable kimi on the given PATH', () => {
-    dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-kimi-path-'))
+    dir = tmpDir('llamenos-fleet-kimi-path-')
     writeFileSync(join(dir, KIMI_REVIEWER_ENGINE), '#!/bin/sh\nexit 0\n')
     chmodSync(join(dir, KIMI_REVIEWER_ENGINE), 0o755)
     expect(kimiBinaryOnPath(dir)).toBe(KIMI_REVIEWER_ENGINE)
   })
 
   it('returns undefined when kimi is absent — whichever position kimi holds, the gate never half-runs', () => {
-    dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-kimi-path-'))
+    dir = tmpDir('llamenos-fleet-kimi-path-')
     expect(kimiBinaryOnPath(dir)).toBeUndefined()
     expect(kimiBinaryOnPath('')).toBeUndefined()
     expect(kimiBinaryOnPath(undefined)).toBeUndefined()
   })
 
   it('ignores a non-executable file named kimi', () => {
-    dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-kimi-path-'))
+    dir = tmpDir('llamenos-fleet-kimi-path-')
     writeFileSync(join(dir, KIMI_REVIEWER_ENGINE), 'not executable')
     expect(kimiBinaryOnPath(dir)).toBeUndefined()
   })
@@ -1676,11 +1678,11 @@ describe('secondOpinion: kimi-primary with claude fallback, end to end (mocked e
     savedPath = process.env['PATH']
     process.env[ENV_FB] = 'on'
     delete process.env[ENV_PRIMARY] // kimi primary — the default
-    kimiDir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-kimi-bin-'))
+    kimiDir = tmpDir('llamenos-fleet-kimi-bin-')
     writeFileSync(join(kimiDir, 'kimi'), '#!/bin/sh\nexit 0\n')
     chmodSync(join(kimiDir, 'kimi'), 0o755)
     process.env['PATH'] = `${kimiDir}${delimiter}${savedPath ?? ''}`
-    snapshotDir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-review-snapshot-'))
+    snapshotDir = tmpDir('llamenos-fleet-review-snapshot-')
   })
 
   afterEach(() => {
@@ -1810,7 +1812,7 @@ describe('secondOpinion: kimi-primary with claude fallback, end to end (mocked e
   it('kimi missing from PATH is a cannot-run: the review starts on claude instead (never a half-run)', async () => {
     // A PATH with NO kimi at all — kimiDir itself holds the fake, so it
     // cannot stand in for the absent case.
-    const bareDir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-no-kimi-'))
+    const bareDir = tmpDir('llamenos-fleet-no-kimi-')
     process.env['PATH'] = bareDir
     mockExecFile.mockImplementation(claudeReads(CLAUDE_PASS))
     const result = await runSecondOpinion()

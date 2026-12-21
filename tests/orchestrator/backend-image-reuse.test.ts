@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { runShellStep } from './helpers/workflow-shell.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #3797 (and #2628's cache path): the backend's Docker images are built ONCE per
@@ -438,7 +440,7 @@ describe('registry pulls survive transient infrastructure failures (#2411)', () 
   }
 
   function fixture(kind: 'ghcr' | 'backing', failures: number) {
-    const root = mkdtempSync(join(tmpdir(), `registry-pull-${kind}-`))
+    const root = tmpDir(`registry-pull-${kind}-`)
     scratch.push(root)
     const bin = join(root, 'bin')
     const attempts = join(root, 'attempts')

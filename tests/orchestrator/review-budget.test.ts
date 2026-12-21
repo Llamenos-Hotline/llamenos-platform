@@ -1,12 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, it, vi, afterAll } from 'vitest'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   FABLE_REVIEW_WEEKLY_LIMIT, isoWeekKey, reserveFableReviewPass,
 } from '../../orchestrator/src/review-budget.js'
 import { buildReviewPrompt, invokeVerifierEngine } from '../../orchestrator/src/review.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // A passthrough over the real module whose only job is to give the publication
 // tests a seam at the two steps a concurrent reader or a crash can interleave
@@ -43,7 +45,7 @@ const slots = (fleetDir: string, week = '2026-W51'): string[] => {
 
 describe('the shared Fable ISO-week pass ledger', () => {
   let dir: string
-  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'llamenos-fable-budget-')) })
+  beforeEach(() => { dir = tmpDir('llamenos-fable-budget-') })
   afterEach(() => {
     hooks.beforeLink = undefined
     hooks.unlinkError = undefined
@@ -311,7 +313,7 @@ describe('the budget guard: a Fable id runs only with a reserved pass slot', () 
   const setEnv = (key: string, value: string) => { process.env[key] = value }
 
   beforeEach(() => {
-    scratch = mkdtempSync(join(tmpdir(), 'llamenos-fable-invocations-'))
+    scratch = tmpDir('llamenos-fable-invocations-')
     bin = join(scratch, 'bin')
     fleetDir = join(scratch, 'home', '.llamenos-fleet')
     exportDir = join(scratch, 'export')

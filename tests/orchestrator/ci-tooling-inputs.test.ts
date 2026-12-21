@@ -1,13 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, afterAll, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { repoTestPaths } from '../../scripts/test-repo'
 import { evalExpression, truthy, type ExprValue } from './helpers/github-expr'
 import { makeConsumerWalker, type JobConsumption } from './helpers/script-consumers'
 import playwrightConfig from '../../playwright.config'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /** A BDD project's spec files are generated, so what it runs of the repo is its
  *  step globs — which `defineBddProject` does not hand back. Keep them. */
@@ -100,7 +102,7 @@ function classifierWithout(varName: string, needle: string): string {
   const line = lines[idx] as string
   expect(line, `${varName} contains ${needle}`).toContain(needle)
   lines[idx] = line.replace(needle, '')
-  const path = join(mkdtempSync(join(tmpdir(), 'ci-tooling-guard-')), 'detect-changed-platforms.sh')
+  const path = join(tmpDir('ci-tooling-guard-'), 'detect-changed-platforms.sh')
   writeFileSync(path, lines.join('\n'))
   chmodSync(path, 0o755)
   return path
@@ -516,7 +518,7 @@ describe('an unmatched skip fails closed (#3800)', () => {
 
   /** Runs a step's real `run:` with stand-in tools on PATH; returns what the tools were called with. */
   function runStep(job: string, step: string, env: Record<string, string>, tools: Record<string, string>): { status: number | null; calls: string; out: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'ci-step-'))
+    const dir = tmpDir('ci-step-')
     const log = join(dir, 'calls.log')
     for (const [name, body] of Object.entries(tools)) {
       writeFileSync(join(dir, name), `#!/bin/bash\necho "${name} $*" >> "${log}"\n${body}\n`)
@@ -830,7 +832,7 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
       const hits = lines.flatMap((l, n) => (l.includes(marker) && l.includes(needle) ? [n] : []))
       expect(hits, `one line has both ${marker} and ${needle}`).toHaveLength(1)
       lines[hits[0] as number] = (lines[hits[0] as number] as string).replace(needle, '')
-      const path = join(mkdtempSync(join(tmpdir(), 'scripts-guard-')), 'detect-changed-platforms.sh')
+      const path = join(tmpDir('scripts-guard-'), 'detect-changed-platforms.sh')
       writeFileSync(path, lines.join('\n'))
       return unscheduled(of(file), path)
     }
@@ -862,7 +864,7 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
 
     it('a consumed script moved into the no-platform group is reported', async () => {
       const lines = read(SCRIPT).replace("SCRIPTS_NO_PLATFORM_RE='^scripts/(", "SCRIPTS_NO_PLATFORM_RE='^scripts/(run-migrations\\.ts$|")
-      const path = join(mkdtempSync(join(tmpdir(), 'scripts-guard-')), 'detect-changed-platforms.sh')
+      const path = join(tmpDir('scripts-guard-'), 'detect-changed-platforms.sh')
       writeFileSync(path, lines)
       expect(await unscheduled(of('scripts/run-migrations.ts'), path)).not.toEqual([])
     })
