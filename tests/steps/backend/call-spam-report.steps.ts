@@ -41,6 +41,9 @@ export interface CallSpamState {
   secondHubId?: string
   outsider?: CreateUserResult
   reviewer?: CreateUserResult
+  /** role-hub-admin in the scenario's hub, and in a second hub only. */
+  hubAdmin?: CreateUserResult
+  otherAdmin?: CreateUserResult
   /** Ban count read immediately before the most recent report attempt. */
   banCountBefore?: number
   /** The two most recent cross-hub responses, for indistinguishability checks. */
@@ -82,6 +85,22 @@ Given('a volunteer who belongs only to a second hub', async ({ request, world })
   const res = await apiPatch(request, `/users/${outsider.pubkey}`, { roles: [] })
   expect(res.status, `stripping the global role failed: ${JSON.stringify(res.data)}`).toBe(200)
   s.outsider = outsider
+})
+
+Given('a hub admin of this hub', async ({ request, world }) => {
+  const { hubId } = getScenarioState(world)
+  getCallSpamState(world).hubAdmin = await createVolunteerViaApi(request, {
+    name: uniqueName('Hub Admin'),
+    hubId,
+    roleIds: ['role-hub-admin'],
+  })
+})
+
+Given('an admin of a second hub only', async ({ request, world }) => {
+  const s = getCallSpamState(world)
+  const hubId = await createHubViaApi(request, uniqueName('bdd-spam-other-admin'))
+  s.secondHubId = hubId
+  s.otherAdmin = await createVolunteerViaApi(request, { name: uniqueName('Other-Hub Admin'), hubId, roleIds: ['role-hub-admin'] })
 })
 
 Given('a second hub the same volunteers are members of', async ({ request, world }) => {
@@ -141,6 +160,24 @@ When('the reviewer reports the call as spam', async ({ request, world }) => {
   expect(reviewer).toBeDefined()
   expect(state.callId).toBeTruthy()
   await reportSpam(request, world, state.hubId, state.callId!, reviewer!.deviceKey)
+})
+
+When("the other hub's admin reports the call as spam in the first hub", async ({ request, world }) => {
+  const { hubId, callId } = getScenarioState(world)
+  await reportSpam(request, world, hubId, callId!, getCallSpamState(world).otherAdmin!.deviceKey)
+})
+
+When("the other hub's admin reports the call as spam via the second hub", async ({ request, world }) => {
+  const s = getCallSpamState(world)
+  await reportSpam(request, world, s.secondHubId!, getScenarioState(world).callId!, s.otherAdmin!.deviceKey)
+})
+
+When('someone without credentials reports the call as spam', async ({ request, world }) => {
+  const { hubId, callId } = getScenarioState(world)
+  const res = await request.post(`/api/hubs/${hubId}/calls/${callId}/spam`, { data: {} })
+  const outcome = { status: res.status(), data: await res.json() }
+  getScenarioState(world).lastApiResponse = outcome
+  setLastResponse(world, outcome)
 })
 
 When('volunteer {int} reports the call as spam via the second hub', async ({ request, world }, index: number) => {

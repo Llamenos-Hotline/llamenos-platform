@@ -706,7 +706,6 @@ calls.get('/:callId/recording',
     const activeCall = await services.calls.getActiveCallById(hubId, callId)
     const historyRecord = activeCall ? null : await services.calls.getCallRecord(hubId, callId)
     const hasRecording = activeCall?.hasRecording ?? historyRecord?.hasRecording
-    const answeredBy = activeCall?.answeredBy ?? null
 
     if (!hasRecording) {
       return c.json({ error: 'No recording available for this call' }, 404)
@@ -714,9 +713,15 @@ calls.get('/:callId/recording',
 
     // Permission check: admin (calls:read-recording) or the volunteer who answered
     const isAdmin = checkPermission(permissions, 'calls:read-recording')
-    const isAnsweringVolunteer = answeredBy === pubkey
-    if (!isAdmin && !isAnsweringVolunteer) {
-      return c.json({ error: 'Forbidden' }, 403)
+    if (!isAdmin) {
+      // The recording webhook ends the call, so the answerer is normally asking about
+      // history: they hear it while their own history still reaches it (#1342).
+      let answeredBy = activeCall?.answeredBy
+      if (!activeCall) {
+        const scope = await historyReadScope(c)
+        answeredBy = scope ? (await services.calls.getCallRecord(hubId, callId, scope.own))?.answeredBy : null
+      }
+      if (answeredBy !== pubkey) return c.json({ error: 'Forbidden' }, 403)
     }
 
     // #2309: played back from the server's own sealed copy. The provider's

@@ -74,22 +74,6 @@ export const simulateVoicemailResponseSchema = z.object({
 })
 export type SimulateVoicemailResponse = z.infer<typeof simulateVoicemailResponseSchema>
 
-export const simulateCallRecordingBodySchema = z.object({
-  callId: z.string().min(1),
-  /** The handle the (mock) provider holds the completed call recording under. */
-  recordingSid: z.string().min(1).max(200),
-})
-export type SimulateCallRecordingBody = z.infer<typeof simulateCallRecordingBodySchema>
-
-export const simulateCallRecordingResponseSchema = z.object({
-  ok: z.literal(true),
-  callId: z.string(),
-  /** Whether the provider confirmed deleting its copy once the server held its own sealed one (#2309). */
-  providerCopy: z.enum(['deleted', 'kept']),
-  error: z.string().optional(),
-})
-export type SimulateCallRecordingResponse = z.infer<typeof simulateCallRecordingResponseSchema>
-
 export const simulateProviderRecoversBodySchema = z.object({ recordingSid: z.string().min(1).max(200) })
 export const simulateProviderRecoversResponseSchema = z.object({ ok: z.literal(true) })
 

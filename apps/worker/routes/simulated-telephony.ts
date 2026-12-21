@@ -25,8 +25,6 @@ import {
   simulateCallerHangupResponseSchema as hangupResponseSchema,
   simulateVoicemailBodySchema,
   simulateVoicemailResponseSchema,
-  simulateCallRecordingBodySchema,
-  simulateCallRecordingResponseSchema,
   simulateProviderRecoversBodySchema as providerRecoversBodySchema,
   simulateProviderRecoversResponseSchema as providerRecoversResponseSchema,
   simulatedProviderTraceResponseSchema as providerTraceResponseSchema,
@@ -37,7 +35,7 @@ import { audit } from '../services/audit'
 import { authErrors } from '../openapi/helpers'
 import { isValidE164 } from '../lib/helpers'
 import { isMockTelephonyAllowed, recoverMockRecording, mockCallTrace } from '../telephony/mock'
-import { simulateIncomingCall, simulateCallerHangup, simulateVoicemail, simulateCallRecording, randomFictionalCallerNumber } from '../services/call-simulation'
+import { simulateIncomingCall, simulateCallerHangup, simulateVoicemail, randomFictionalCallerNumber } from '../services/call-simulation'
 import { ServiceError, serviceErrorBody } from '../services/service-error'
 
 /** Fictional hotline number the mock answers for (555-01xx is reserved for fiction). */
@@ -194,29 +192,6 @@ simulatedTelephony.post('/simulate/voicemail',
     const result = await simulateVoicemail({ env: c.env, services, hubId, callId, recordingSid })
     if (!result.ok) return c.json({ error: result.code }, result.status)
     await audit(services.audit, 'voicemailReceived', c.get('pubkey'), { callSid: callId }, undefined, hubId)
-    return c.json(result)
-  },
-)
-
-simulatedTelephony.post('/simulate/call-recording',
-  describeRoute({
-    tags: ['Simulated Telephony'],
-    summary: 'Simulate the provider completing a recording of a simulated call',
-    description: 'The mock provider holds audio under the recording handle, then the real #2309 processing runs: the recording is tracked, fetched once, sealed into the server\'s own storage, the call marked hasRecording, and the provider copy deleted. The call is NOT ended — the recording completes while the bridge is still up; hang-up stays the ordinary calls endpoint. Playback then uses GET /hubs/:hubId/calls/:callId/recording.',
-    responses: {
-      200: { description: 'Recording processed; providerCopy says whether the provider confirmed deleting its copy', content: { 'application/json': { schema: resolver(simulateCallRecordingResponseSchema) } } },
-      ...authErrors,
-      404: { description: 'Call not found' },
-      409: { description: 'Not a simulated call, or mock telephony is not enabled for this hub' },
-    },
-  }),
-  validator('json', simulateCallRecordingBodySchema),
-  async (c) => {
-    const { callId, recordingSid } = c.req.valid('json')
-    const services = c.get('services')
-    const hubId = c.get('hubId') ?? ''
-    const result = await simulateCallRecording({ env: c.env, services, hubId, callId, recordingSid })
-    if (!result.ok) return c.json({ error: result.code }, result.status)
     return c.json(result)
   },
 )
