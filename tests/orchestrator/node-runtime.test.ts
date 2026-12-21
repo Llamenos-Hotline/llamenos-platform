@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   candidateNodeBinaries, nodeSatisfies, resolveVitestNode, vitestNodeRange, withNodeOnPath,
 } from '../../orchestrator/src/node-runtime.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 // The range vitest 4.1.x declares. The gate read `tests=orchestrator:crash` on
 // every orchestrator PR because the fleet's systemd PATH found Node 18.19 (#2889).
@@ -38,7 +38,7 @@ describe('nodeSatisfies (#2889)', () => {
 describe('resolving the Node the test runner runs on (#2889)', () => {
   const cleanup: string[] = []
   const worktreeWithVitest = (engines: unknown): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'node-runtime-'))
+    const dir = tmpDir('node-runtime-')
     cleanup.push(dir)
     mkdirSync(join(dir, 'node_modules', 'vitest'), { recursive: true })
     writeFileSync(join(dir, 'node_modules', 'vitest', 'package.json'), JSON.stringify({ name: 'vitest', version: '4.1.12', engines }))
@@ -98,7 +98,7 @@ describe('resolving the Node the test runner runs on (#2889)', () => {
   })
 
   it('looks at PATH first, then the version managers under the REAL home — not the scrubbed HOME', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'node-runtime-home-'))
+    const home = tmpDir('node-runtime-home-')
     cleanup.push(home)
     mkdirSync(join(home, '.nvm', 'versions', 'node', 'v20.5.0', 'bin'), { recursive: true })
     mkdirSync(join(home, '.nvm', 'versions', 'node', 'v22.1.0', 'bin'), { recursive: true })

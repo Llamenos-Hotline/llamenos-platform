@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * Rail for verify-release-live keeping "the check could not run" apart from
@@ -54,7 +54,7 @@ interface SurfaceNeed {
 
 /** Runs the real Summary script against `needs` built from `surfaces`. */
 function runSummary(surfaces: Record<string, SurfaceNeed>): { status: number | null; out: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'vrl-summary-'))
+  const dir = tmpDir('vrl-summary-')
   mkdirSync(join(dir, '.github', 'workflows'), { recursive: true })
   copyFileSync(SURFACES_JSON, join(dir, '.github', 'workflows', 'verify-release-live.surfaces.json'))
   const script = join(dir, 'report.sh')

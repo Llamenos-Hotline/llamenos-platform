@@ -7,9 +7,9 @@
 // sha256sum and tar are the real binaries, so a 504 here exercises curl's
 // actual retry flags. The `gitleaks` inside the fixture tarball is a stub.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const WORKFLOW = join(import.meta.dir, '..', '..', '.github', 'workflows', 'secret-scan.yml')
 const RELEASE_HOST = 'https://github.com/gitleaks/gitleaks/releases/download'
@@ -50,7 +50,7 @@ const gatewayTimeout = () => new Response('gateway timeout', { status: 504 })
 const servesTarball = () => new Response(tarball)
 
 beforeEach(() => {
-  work = mkdtempSync(join(tmpdir(), 'secret-scan-download-'))
+  work = tmpDir('secret-scan-download-')
 
   const fixture = join(work, 'fixture')
   mkdirSync(fixture)

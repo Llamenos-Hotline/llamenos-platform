@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import {
   REVIEWER_CREDENTIALS_RELPATH,
@@ -11,6 +10,7 @@ import {
   prepareReviewerHome,
   verifierArgs,
 } from '../../orchestrator/src/review.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * Rail for #1460 / #1511: the reviewer session must load NO configuration
@@ -155,7 +155,7 @@ function plantPoisonedHome(): string {
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'llamenos-reviewer-home-'))
+  scratch = tmpDir('llamenos-reviewer-home-')
   binDir = join(scratch, 'bin')
   exportDir = join(scratch, 'export')
   mkdirSync(binDir)

@@ -15,9 +15,9 @@
  * never share a log, and reads the JSON summary the library writes.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const LIBRARY = resolve(import.meta.dir, 'test-reporter.sh')
 
@@ -42,7 +42,7 @@ interface Run {
 let tmp: string
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'test-reporter-rail-'))
+  tmp = tmpDir('test-reporter-rail-')
 })
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })

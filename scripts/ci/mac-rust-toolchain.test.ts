@@ -14,11 +14,11 @@
 //   - no Mac job installs Rust through the shared path any more.
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const ROOT = resolve(import.meta.dir, '../..')
 const SCRIPT = join(ROOT, 'scripts/ci/mac-rust-toolchain.sh')
@@ -37,7 +37,7 @@ function realPins() {
 }
 
 function sandbox() {
-  const dir = mkdtempSync(join(tmpdir(), 'mac-rust-'))
+  const dir = tmpDir('mac-rust-')
   return { dir, root: join(dir, 'ci-rust'), env: join(dir, 'github_env'), path: join(dir, 'github_path') }
 }
 

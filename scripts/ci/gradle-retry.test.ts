@@ -7,9 +7,9 @@
 // failure, and `connected-test-fail` / `probe-fail` are test results whose own text looks like
 // a transport error.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const SCRIPT = join(import.meta.dir, 'gradle-retry.sh')
 
@@ -90,7 +90,7 @@ let plan: string
 let summary: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'gradle-retry-test-'))
+  dir = tmpDir('gradle-retry-test-')
   calls = join(dir, 'calls.log')
   plan = join(dir, 'plan.txt')
   summary = join(dir, 'summary.md')

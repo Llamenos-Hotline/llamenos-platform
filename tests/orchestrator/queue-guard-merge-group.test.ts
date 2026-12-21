@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { QUEUE_CLEARED_LABEL } from '../../orchestrator/src/ci.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * Rails for the queue guard in fleet-verify.yml (#1894).
@@ -158,7 +158,7 @@ interface PrFactsFixture {
 let scratch: string
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'llamenos-queue-guard-'))
+  scratch = tmpDir('llamenos-queue-guard-')
 })
 
 afterEach(() => {

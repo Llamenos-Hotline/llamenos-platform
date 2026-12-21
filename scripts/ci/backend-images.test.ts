@@ -6,10 +6,10 @@
 // pulled, loaded and refused, and that a consumer never issued a build at all.
 // The real `zstd` is used, so the artifact round trip is real.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const SCRIPT = join(import.meta.dir, 'backend-images.sh')
 const SHA = 'a'.repeat(40)
@@ -77,7 +77,7 @@ let out: string
 let work: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'backend-images-'))
+  dir = tmpDir('backend-images-')
   state = join(dir, 'state')
   out = join(dir, 'out')
   work = join(dir, 'work')

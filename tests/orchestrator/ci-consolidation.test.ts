@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { getJob, getStep, loadWorkflow, runShellStep, type WorkflowJob, type WorkflowStep } from './helpers/workflow-shell.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 interface Step extends WorkflowStep { if?: string }
 interface Job extends Omit<WorkflowJob, 'steps'> { if?: string; needs?: string[]; steps: Step[] }
@@ -141,7 +141,7 @@ describe('#3801 verify-ci trace records selected suites and their ci.yml owners'
   it('executes the real trace against a real orchestrator diff', () => {
     const verify = parseYaml(readFileSync('.github/workflows/fleet-verify.yml', 'utf8')) as { jobs: Record<string, Job> }
     const trace = step(verify.jobs['fleet-verify']!, 'Trace verify-ci suite selection and ci.yml coverage')
-    const dir = mkdtempSync(join(tmpdir(), 'verify-ci-trace-'))
+    const dir = tmpDir('verify-ci-trace-')
     try {
       cpSync('orchestrator', join(dir, 'orchestrator'), { recursive: true })
       symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'dir')
@@ -176,7 +176,7 @@ describe('#3801 ECIES regression guard is single-pass and still rejects active p
   })
 
   it('fails on a planted forbidden term in an active section of a real protocol copy', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ecies-guard-'))
+    const dir = tmpDir('ecies-guard-')
     try {
       const protocol = join(dir, 'protocol')
       cpSync('docs/protocol', protocol, { recursive: true })

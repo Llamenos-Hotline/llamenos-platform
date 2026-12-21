@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import ts from 'typescript'
@@ -9,6 +9,7 @@ import { orchestratorConfig } from './config'
 import { WIDE_TEST_FILES } from './groups'
 import { NARROW_INPUTS, NARROW_UNTRACKED_INPUTS } from './narrow-inputs'
 import { covered, gitCallsOf, ReadFence } from './read-fence'
+import { tmpDir } from '../../helpers/tmp.js'
 
 /**
  * Rail for #3817: the orchestrator tests run in two groups, and the narrow one is
@@ -55,7 +56,7 @@ function classifierWithout(varName: string, needle: string): string {
   const line = lines[idx] as string
   expect(line, `${varName} contains ${needle}`).toContain(needle)
   lines[idx] = line.replace(needle, '')
-  const path = join(mkdtempSync(join(tmpdir(), 'split-groups-')), 'detect-changed-platforms.sh')
+  const path = join(tmpDir('split-groups-'), 'detect-changed-platforms.sh')
   writeFileSync(path, lines.join('\n'))
   chmodSync(path, 0o755)
   return path
@@ -119,7 +120,7 @@ describe('the trusted orchestrator config is self-contained (#3820)', () => {
  */
 const CONFIG_MODULE = join(ROOT, 'tests/orchestrator/split/config.ts')
 const ROOT_CONFIG = join(ROOT, 'vitest.orchestrator.config.ts')
-const mirrorConfig = join(mkdtempSync(join(tmpdir(), 'split-config-')), 'vitest.config.mjs')
+const mirrorConfig = join(tmpDir('split-config-'), 'vitest.config.mjs')
 writeFileSync(mirrorConfig, `export { default } from ${JSON.stringify(CONFIG_MODULE)}\n`)
 // A fleet run replaces the root with the trusted base's copy, which can predate
 // the split. Everywhere else the executable root is the config under test.
@@ -183,7 +184,7 @@ describe('the two groups partition the orchestrator suite (#3817)', () => {
     const entry = `  '${omitted}',\n`
     const rootConfigSource = read('vitest.orchestrator.config.ts')
     expect(rootConfigSource).toContain(entry)
-    const driftedRoot = join(mkdtempSync(join(tmpdir(), 'split-root-drift-')), 'vitest.orchestrator.config.ts')
+    const driftedRoot = join(tmpDir('split-root-drift-'), 'vitest.orchestrator.config.ts')
     const driftedSource = rootConfigSource
       .replace(entry, '')
       .replace("from 'vitest/config'", `from ${JSON.stringify(join(ROOT, 'node_modules/vitest/dist/config.js'))}`)
@@ -357,7 +358,7 @@ describe('the read fence (#3817)', () => {
       f.checkSpawn('child_process.test', opts.cwd ?? ROOT, [...line, ...argv], { program: file, argv, shell })
       return f.violations.map((v) => `${v.kind} ${v.path}`)
     }
-    const scratch = mkdtempSync(join(tmpdir(), 'fence-git-'))
+    const scratch = tmpDir('fence-git-')
 
     it('fails `git ls-files`, however it is spawned, and even over declared paths', () => {
       expect(spawn('git', ['ls-files', '-z'])).toEqual(['tree git ls-files (in .)'])
@@ -411,7 +412,7 @@ describe('the read fence (#3817)', () => {
 
 describe('the read fence fails a narrow test that reads further, end to end (#3817)', () => {
   it('fails each probe that reads an undeclared path, and passes the ones that stay inside', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fence-probe-'))
+    const dir = tmpDir('fence-probe-')
     const probes: Record<string, string> = {
       'declared-file': `readFileSync(${JSON.stringify(join(ROOT, 'CODEOWNERS'))})`,
       'declared-listing': `readdirSync(${JSON.stringify(join(ROOT, '.github/scripts'))})`,
@@ -426,7 +427,7 @@ describe('the read fence fails a narrow test that reads further, end to end (#38
       'git-ls-files': `execFileSync('git', ['ls-files', '-z'], { cwd: ${JSON.stringify(ROOT)} })`,
       'git-ls-files-shell-line': `execSync('git ls-files', { cwd: ${JSON.stringify(ROOT)} })`,
       'git-ls-files-bash-c': `spawnSync('bash', ['-c', 'cd ${ROOT} && git ls-files | head -1'], { cwd: ${JSON.stringify(ROOT)} })`,
-      'git-in-scratch-repo': `{ const d = mkdtempSync(join(tmpdir(), 'probe-repo-')); execFileSync('git', ['init', '-q', d]); execFileSync('git', ['-C', d, 'status'], { cwd: ${JSON.stringify(ROOT)} }) }`,
+      'git-in-scratch-repo': `{ const d = tmpDir('probe-repo-'); execFileSync('git', ['init', '-q', d]); execFileSync('git', ['-C', d, 'status'], { cwd: ${JSON.stringify(ROOT)} }) }`,
     }
     for (const [name, body] of Object.entries(probes)) {
       writeFileSync(join(dir, `${name}.test.ts`), [
@@ -538,7 +539,7 @@ describe('the narrow group imports only declared source (#3817)', () => {
 
   describe('the rail can fail', () => {
     it('finds an import that walks out of the group, through a file the group owns', () => {
-      const root = mkdtempSync(join(tmpdir(), 'closure-'))
+      const root = tmpDir('closure-')
       mkdirSync(join(root, 'tests/orchestrator'), { recursive: true })
       mkdirSync(join(root, 'orchestrator/src'), { recursive: true })
       mkdirSync(join(root, 'apps/worker/lib'), { recursive: true })
@@ -550,7 +551,7 @@ describe('the narrow group imports only declared source (#3817)', () => {
     })
 
     it('finds a whole-tree reader a test reaches through a helper it imports', () => {
-      const root = mkdtempSync(join(tmpdir(), 'closure-'))
+      const root = tmpDir('closure-')
       mkdirSync(join(root, 'tests/orchestrator'), { recursive: true })
       writeFileSync(join(root, 'tests/orchestrator/a.test.ts'), "import { all } from './helper.js'\n")
       writeFileSync(join(root, 'tests/orchestrator/helper.ts'), "import { trackedFiles } from './codeowners.js'\nexport const all = () => trackedFiles()\n")

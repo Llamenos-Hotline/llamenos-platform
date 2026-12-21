@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
@@ -14,6 +14,7 @@ import {
 } from '../../orchestrator/src/fragments.js'
 import { readFileSync } from 'node:fs'
 import { SECRET_PATH_PATTERNS } from '../../orchestrator/src/config.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /** Content of a tracked file, or `undefined` for anything unreadable or not
  *  a regular text file. Mirrors what `verifyMechanical` hands the gate, and
@@ -280,7 +281,7 @@ describe('readLaneModes', () => {
   })
 
   function modesFile(content: unknown): string {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-lane-modes-'))
+    const dir = tmpDir('fleet-lane-modes-')
     dirs.push(dir)
     const file = join(dir, 'lanes.json')
     writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content))

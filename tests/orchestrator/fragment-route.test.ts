@@ -1,13 +1,13 @@
 import { describe, it, expect, afterEach, beforeAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { runVerifyCi, UNSCOPED_LANE, type CiContext } from '../../orchestrator/src/ci.js'
 import { verifyMechanical } from '../../orchestrator/src/verify.js'
 import { laneScopeDelta } from '../../orchestrator/src/fragment-route.js'
 import { laneScopeViolations, parseOwnedPaths, type FragmentSource } from '../../orchestrator/src/fragments.js'
 import { loadGrantableLanes, loadLanes, LANE_MODES_FILE, NEVER_WRITE_PATHS, type Lane } from '../../orchestrator/src/config.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * #3537 / #3860 — the checks on a change to the lane-scope fragments. Any
@@ -26,7 +26,7 @@ type Files = Record<string, string>
 const repos: string[] = []
 afterEach(() => { for (const d of repos.splice(0)) rmSync(d, { recursive: true, force: true }) })
 const scratch = (prefix: string): string => {
-  const d = mkdtempSync(join(tmpdir(), prefix))
+  const d = tmpDir(prefix)
   repos.push(d)
   return d
 }
@@ -349,7 +349,7 @@ describe('the loader refuses a fragment that grants what no lane may own (#3537)
     // Longer than infra's own "Does NOT own" `.claude/agents/fragments/`, so it wins the longest match.
     ['a fragment path', '- `.claude/agents/fragments/infra-supervisor.md.source` — my own scope\n', /grants the fragment/],
   ])('loadLanes throws on a fragment granting %s — fail closed, never run with it', async (_what, bullet, message) => {
-    const root = mkdtempSync(join(tmpdir(), 'llamenos-loader-'))
+    const root = tmpDir('llamenos-loader-')
     repos.push(root)
     const src = join(process.cwd(), '.claude/agents/fragments')
     for (const f of readdirSync(src)) {

@@ -27,6 +27,8 @@ export const NARROW_INPUTS: readonly string[] = [
   'package.json',
   'vitest.orchestrator.config.ts',
   'vitest.unit.config.ts',
+  // The shared temp-directory helper every suite creates its scratch dirs through (#3893).
+  'tests/helpers/tmp.ts',
   // The compose files the CI-ports and dev-server tests assert on.
   'deploy/docker/docker-compose.yml',
   'deploy/docker/docker-compose.dev.yml',

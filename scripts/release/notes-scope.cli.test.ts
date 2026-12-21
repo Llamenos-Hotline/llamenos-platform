@@ -10,9 +10,9 @@
  * how. Every one of them fails against the scope-based gate this replaced.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const repos: string[] = []
@@ -35,7 +35,7 @@ interface Verdict {
 
 /** One commit titled `title`, changing `paths`, on top of release v0.1.0. */
 function judge(title: string, paths: readonly string[], body = ''): Verdict {
-  const dir = mkdtempSync(join(tmpdir(), 'notes-gate-'))
+  const dir = tmpDir('notes-gate-')
   repos.push(dir)
   const run = (cmd: string[], env: Record<string, string> = {}) => {
     const r = Bun.spawnSync(cmd, { cwd: dir, env: { ...ENV, ...env }, stderr: 'pipe' })
@@ -188,7 +188,7 @@ describe('the pull request workflow step judges a change of any size, and says w
   }
 
   function runStep(pull: Pull): { code: number; output: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'notes-gate-workflow-'))
+    const dir = tmpDir('notes-gate-workflow-')
     repos.push(dir)
     const [origin, work, bin, temp] = ['origin', 'work', 'bin', 'temp'].map((name) => join(dir, name))
     for (const d of [origin, bin, temp]) mkdirSync(d)
@@ -308,7 +308,7 @@ describe('the checker comes from the base, never from the branch it judges', () 
    * on to the current script. Judged the way the workflow does: from main's checkout, the branch by ref.
    */
   function judgeBranch(branchChecker: string, title: string, paths: readonly string[]): { passed: boolean; output: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'notes-gate-base-'))
+    const dir = tmpDir('notes-gate-base-')
     repos.push(dir)
     const run = (cmd: string[], env: Record<string, string> = {}) => {
       const r = Bun.spawnSync(cmd, { cwd: dir, env: { ...ENV, ...env }, stderr: 'pipe' })

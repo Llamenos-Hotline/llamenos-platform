@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { RULESET_REQUIRED_CONTEXTS } from './required-context-creation'
 import { evalTemplate, truthy, type ExprValue } from './helpers/github-expr'
 import { getJob, getStep, loadWorkflow, runShellStep, type RunResult } from './helpers/workflow-shell'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * #2813: re-judging a head must update its ONE carrier of a required context,
@@ -40,8 +40,8 @@ const FAKE_GH = readFileSync(join(process.cwd(), 'tests', 'orchestrator', 'fixtu
 let dir: string
 let bin: string
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'carrier-refresh-'))
-  bin = mkdtempSync(join(tmpdir(), 'carrier-refresh-bin-'))
+  dir = tmpDir('carrier-refresh-')
+  bin = tmpDir('carrier-refresh-bin-')
   writeFileSync(join(bin, 'gh'), FAKE_GH)
   chmodSync(join(bin, 'gh'), 0o755)
   writeFileSync(join(dir, 'calls.log'), '')

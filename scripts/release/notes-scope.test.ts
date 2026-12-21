@@ -11,8 +11,7 @@
  * (#2472, #2481, #2482, #2477, #2487, #2473, #2488).
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   type AttributedEntry,
@@ -56,6 +55,7 @@ import {
   touchesOnlyNonShippingPaths,
   verifyEntries,
 } from './notes-scope'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const sections = loadNoteSections()
 const gate = { noteSections: sections, releaseFiles: loadReleaseFiles() }
@@ -214,7 +214,7 @@ describe('placeCommit — the type allowlist', () => {
  * hardcoded anywhere in the script fails one of the two directions.
  */
 describe('the extra types are configuration', () => {
-  const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+  const toml = join(tmpDir('notes-scope-'), 'knope.toml')
   writeFileSync(toml, '[package]\nextra_changelog_sections = [{ name = "Accessibility", types = ["a11y"] }]\n')
   const customSections = loadNoteSections(toml)
   const place = (subject: string) => placeCommit(commit(subject), customSections)
@@ -950,7 +950,7 @@ describe('retitled_commits — correcting a commit that already merged', () => {
   // #3601 merged as `fix(docker): …` with no `!` and no footer, so only a retitle can say it breaks.
   test.each(['security(docker)!', 'security!'])('%s adds the bang a merged commit was missing', (to) => {
     const merged = commit('fix(docker): drop the distro store (#3601)', ['deploy/docker/Dockerfile'], sha)
-    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+    const toml = join(tmpDir('notes-scope-'), 'knope.toml')
     writeFileSync(toml, `[package]\nextra_changelog_sections = [{ name = "Security", types = ["security"] }]\n[package.retitled_commits]\n"${sha.slice(0, 12)}" = "${to}"\n`)
     const [retitled] = applyRetitles([merged], loadRetitles(toml))
     expect(retitled.message).toBe(`${to}: drop the distro store (#3601)`)
@@ -992,7 +992,7 @@ describe('retitled_commits — correcting a commit that already merged', () => {
     ['aaaaaaaaaaaa = "deploy!"'],
     ['aaaaaaaaaaaa = ""'],
   ])('a malformed entry is refused: %s', (entry) => {
-    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+    const toml = join(tmpDir('notes-scope-'), 'knope.toml')
     writeFileSync(toml, `[package]\nextra_changelog_sections = [{ name = "Security", types = ["security"] }]\n[package.retitled_commits]\n${entry}\n`)
     expect(() => loadRetitles(toml)).toThrow('at least 12 hex digits')
   })
@@ -1067,7 +1067,7 @@ describe('release boundaries must be reachable from main', () => {
    *   stale: c1 ── s1 ── s2     (never merged; origin/main is not built on it)
    */
   function fixture() {
-    const dir = mkdtempSync(join(tmpdir(), 'notes-scope-main-'))
+    const dir = tmpDir('notes-scope-main-')
     repos.push(dir)
     const git = (...args: string[]): string => {
       const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd: dir, stderr: 'pipe' })
@@ -1188,7 +1188,7 @@ describe('check-pr — the same gate, before the merge', () => {
 
   /** main (origin/main) with one commit, and a branch that adds `files`, one commit each. */
   function pr(files: Record<string, string>, messages: readonly string[] = ['wip']) {
-    const dir = mkdtempSync(join(tmpdir(), 'notes-scope-pr-'))
+    const dir = tmpDir('notes-scope-pr-')
     repos.push(dir)
     const git = (...args: string[]): string => {
       const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, stderr: 'pipe' })

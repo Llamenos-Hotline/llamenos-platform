@@ -1,9 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { problemsWith, rulesReferenceDeadCommands, gitFactsFor } from '../../orchestrator/src/dependency.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 // The three checks that used to live here — the script exists and is
 // executable, its rules avoid dead commands, and its directory is a real
@@ -57,7 +56,7 @@ describe('gitFactsFor', () => {
    * gitFactsFor/checkDispatchDependency instead of being reported.
    */
   it('reports unreadable (not throw) for a git repo with zero commits', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-dep-zero-commit-'))
+    const dir = tmpDir('fleet-dep-zero-commit-')
     dirs.push(dir)
     execFileSync('git', ['-C', dir, 'init', '--quiet'])
     execFileSync('git', ['-C', dir, 'config', 'user.email', 'test@example.com'])
@@ -71,7 +70,7 @@ describe('gitFactsFor', () => {
   })
 
   it('reports a normal, committed, clean repo as fully readable', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-dep-clean-'))
+    const dir = tmpDir('fleet-dep-clean-')
     dirs.push(dir)
     execFileSync('git', ['-C', dir, 'init', '--quiet'])
     execFileSync('git', ['-C', dir, 'config', 'user.email', 'test@example.com'])
@@ -86,7 +85,7 @@ describe('gitFactsFor', () => {
   })
 
   it('reports a non-git directory as not a git repo, not as unreadable', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-dep-notgit-'))
+    const dir = tmpDir('fleet-dep-notgit-')
     dirs.push(dir)
     const facts = gitFactsFor(dir)
     expect(facts.isGitRepo).toBe(false)

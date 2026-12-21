@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { compareOutputs, type OutputRoot } from './output-check'
+import { tmpDir } from '../../../tests/helpers/tmp'
 
 let dir: string
 let roots: OutputRoot[]
@@ -15,7 +15,7 @@ function put(rel: string, content: string) {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'i18n-output-check-'))
+  dir = tmpDir('i18n-output-check-')
   roots = [
     { dir: join(dir, 'ios'), owns: rel => /^[^/]+\.lproj\/Localizable\.strings$/.test(rel) },
     { dir: join(dir, 'res'), owns: rel => /^values[^/]*\/strings\.xml$/.test(rel) },

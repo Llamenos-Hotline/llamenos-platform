@@ -13,8 +13,7 @@ import {
   namedCodeownersMatcherOf, trackedFiles, trackedFilesUnder,
 } from './codeowners.js'
 import { codeOwnersOf, parseCodeOwners } from '../../orchestrator/src/board.js'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import ts from 'typescript'
@@ -931,7 +930,7 @@ describe('rail: lane modes are runtime state, not source', () => {
   })
 
   function tempModesFile(modes: Record<string, unknown>): string {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-guards-lane-modes-'))
+    const dir = tmpDir('fleet-guards-lane-modes-')
     dirs.push(dir)
     const file = join(dir, 'lanes.json')
     writeFileSync(file, JSON.stringify(modes))
@@ -987,7 +986,7 @@ describe('rail: lane modes are runtime state, not source', () => {
   // set the fixture object's own prototype and JSON.stringify would drop the
   // key, silently neutering the test.
   it('loadLanes fails closed on a poisoned __proto__ entry: every lane except backend stays off', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-guards-lane-modes-'))
+    const dir = tmpDir('fleet-guards-lane-modes-')
     dirs.push(dir)
     const file = join(dir, 'lanes.json')
     writeFileSync(file, '{"__proto__":{"mode":"live"},"backend":"shadow"}')
@@ -1759,7 +1758,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
         return block.slice(at + '        run: |\n'.length).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n')
       }
       const audit = (env: Record<string, string>): { notRun: string; summary: string; code: number | null } => {
-        const dir = mkdtempSync(join(tmpdir(), 'psc-'))
+        const dir = tmpDir('psc-')
         try {
           const out = join(dir, 'out'), summary = join(dir, 'summary')
           writeFileSync(out, ''); writeFileSync(summary, '')
@@ -2757,3 +2756,5 @@ describe('rail: a platform mock derives from the real module (#3029)', () => {
     expect(bad, 'derive these from `importOriginal`, overriding only what the test stubs (#3029)').toEqual([])
   })
 })
+
+import { tmpDir } from '../helpers/tmp.js'

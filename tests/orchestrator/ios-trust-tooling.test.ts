@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { TRUST_ANCHOR_FILES } from '../../orchestrator/src/config.js'
 import { TRUST_TOOLING_FILES, classifyIosGateFile, iosIsolationFor, type IosIsolationReads } from '../../orchestrator/src/ios-isolation.js'
 import { SNAPSHOT_PATH } from '../../packages/protocol/tools/trust-snapshot'
 import { trackedFiles } from './codeowners.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * #3108 — the trust snapshot tooling shares `packages/protocol/` with the
@@ -208,7 +208,7 @@ describe('the exclusion list in the classifier is proven, not trusted (#3129)', 
     const needle = 'packages/protocol/trust\\.snapshot\\.json|'
     expect(text, 'the exclusion entry this rail mutates moved').toContain(needle)
     const mutatedText = text.replace(needle, `${needle}packages/protocol/tools/codegen\\.ts|`)
-    const dir = mkdtempSync(join(tmpdir(), 'ios-trust-tooling-'))
+    const dir = tmpDir('ios-trust-tooling-')
     const mutated = join(dir, 'detect-changed-platforms.sh')
     writeFileSync(mutated, mutatedText, { mode: 0o755 })
     // The mutation is live: codegen.ts no longer schedules the FULL tier...
@@ -321,7 +321,7 @@ describe('the tier a diff earns (what arm-batch.sh reads out of the same regexes
     let mutatedText = text
     for (const e of entries) mutatedText = mutatedText.replace(`|${e}`, '')
     expect(protocolExclusions(mutatedText), 'the mutation struck every protocol entry').toEqual([])
-    const dir = mkdtempSync(join(tmpdir(), 'ios-trust-tooling-'))
+    const dir = tmpDir('ios-trust-tooling-')
     const mutated = join(dir, 'detect-changed-platforms.sh')
     writeFileSync(mutated, mutatedText, { mode: 0o755 })
     expect(classifyWith(mutated, [SNAPSHOT_PATH])).toMatchObject({ ios: 'true', ios_tier: 'full', ios_compile: 'true' })

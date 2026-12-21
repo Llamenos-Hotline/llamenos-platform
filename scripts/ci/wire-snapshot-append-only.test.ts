@@ -9,8 +9,7 @@
  * cannot quietly turn a named failure into a bare "snapshot differs".
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawnGit } from '../lib/git-ancestry'
 import {
@@ -22,6 +21,7 @@ import {
   WIRE_SNAPSHOTS,
   type WireSnapshot,
 } from './wire-snapshot-append-only'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const REPO = join(import.meta.dir, '..', '..')
 const FIXTURES = join(import.meta.dir, 'fixtures', 'wire-snapshot')
@@ -207,7 +207,7 @@ describe('the cases a regenerate-and-renumber could hide behind', () => {
 // label_registry_indices_are_append_only lets through, because it compares the
 // registry with that very file.
 describe('through git, on the real label-registry snapshot', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'wire-snapshot-'))
+  const dir = tmpDir('wire-snapshot-')
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
   const git = spawnGit(dir)
   const must = (args: string[]) => {

@@ -1,13 +1,13 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   assessRuntimeCurrency, checkoutProvenance, provenanceProblems,
   type CheckoutProvenance,
 } from '../../orchestrator/src/provenance.js'
 import { doctor } from '../../orchestrator/src/cli.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * Issue #1801 — the acceptance shape is reproduced here against REAL temp
@@ -25,7 +25,7 @@ afterEach(() => {
 })
 
 function tmp(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const dir = tmpDir(prefix)
   createdDirs.push(dir)
   return dir
 }

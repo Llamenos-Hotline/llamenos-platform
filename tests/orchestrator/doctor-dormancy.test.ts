@@ -1,11 +1,11 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { doctor } from '../../orchestrator/src/cli.js'
 import { registerRun, syncRuntime } from '../../orchestrator/src/runtime-sync.js'
 import { expectedUnits, unitProblems, type ExpectedUnit, type UnitFacts, type UnitProbe } from '../../orchestrator/src/systemd-units.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * Issues #2515 / #2512 — "make dormancy visible". The fleet can be inert in
@@ -22,7 +22,7 @@ afterEach(() => {
   for (const c of children.splice(0)) c.kill('SIGKILL')
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-const tmp = (p: string): string => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d }
+const tmp = (p: string): string => { const d = tmpDir(p); dirs.push(d); return d }
 const git = (dir: string, args: string[]): string => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
 
 const healthy = (over: Partial<UnitFacts> = {}): UnitFacts => ({

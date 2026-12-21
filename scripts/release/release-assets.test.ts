@@ -11,9 +11,9 @@
 // rejected with 422 `already_exists`, and asset bytes are served behind a 302.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { Socket } from 'bun'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const HELPER = join(import.meta.dir, 'release-assets.sh')
 const REPO = 'acme/hotline'
@@ -216,7 +216,7 @@ async function route(req: Request): Promise<Response> {
 }
 
 beforeEach(() => {
-  work = mkdtempSync(join(tmpdir(), 'release-assets-'))
+  work = tmpDir('release-assets-')
   releases = []
   nextId = 1000
   log = []

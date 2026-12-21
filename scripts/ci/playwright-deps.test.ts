@@ -5,9 +5,9 @@
 // mirrors unreachable (the install command fails), a job whose chromium is cached and
 // whose libraries resolve must still proceed — and must not even try the network.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const SCRIPT = join(import.meta.dir, 'playwright-deps.sh')
 
@@ -15,7 +15,7 @@ let dir: string
 let calls: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'pw-deps-test-'))
+  dir = tmpDir('pw-deps-test-')
   calls = join(dir, 'install-calls.log')
   // ldd: reports whatever STUB_LDD_MISSING lists (space separated) as "not found".
   writeFileSync(

@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   loadWorkflow, getJob, getStep, resolveEnv, resolveExpressions, runShellStep,
 } from './helpers/workflow-shell'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * Rail for #1396: on `pull_request`, every "which files did this change
@@ -98,7 +98,7 @@ function commitAll(dir: string, message: string): string {
 }
 
 function buildRepo(): Repo {
-  const dir = mkdtempSync(join(tmpdir(), 'changed-files-diff-'))
+  const dir = tmpDir('changed-files-diff-')
   git(dir, 'init', '--quiet', '--initial-branch=main')
   for (const f of [PR_LINTABLE, PR_PLATFORM_FILE, MAIN_LINTABLE, MAIN_PLATFORM_FILE]) write(dir, f, 'v1\n')
   const fork = commitAll(dir, 'fork point')
@@ -389,7 +389,7 @@ describe('workflow_dispatch judges the whole branch, not HEAD^ (#3052)', () => {
  */
 describe('ci.yml lint on a very large change (#3730)', () => {
   let dir: string
-  beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'changed-files-large-')) })
+  beforeAll(() => { dir = tmpDir('changed-files-large-') })
   afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
 
   it('4,000 changed files, far past one environment string, all reach ESLint with their names intact', () => {

@@ -6,10 +6,10 @@
  *   bun test scripts/ci/migration-base.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { decideBase, NoBase } from './migration-base'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const SCRIPT = join(import.meta.dir, 'migration-base.ts')
 const A = 'a'.repeat(40)
@@ -76,7 +76,7 @@ function runScript(cwd: string, env: Record<string, string>) {
 }
 
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'migration-base-'))
+  tmp = tmpDir('migration-base-')
   origin = join(tmp, 'origin.git')
   git(tmp, 'init', '-q', '--bare', '-b', 'main', origin)
   git(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true')

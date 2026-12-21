@@ -15,12 +15,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, probeMediaFilter, PRODUCT } from './check-desktop-voice-artifact'
 import { APPIMAGE_NESTED_RUNPATH, MANIFEST, parseManifest, PLUGIN_MANIFEST, stageAppImageNestedPlugin } from './stage-linphone-runtime'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const VERSION = '5.5.39'
 let scratch: string
@@ -236,7 +236,7 @@ function persistentWindowsLock() {
 }
 
 beforeAll(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'voice-artifact-test-'))
+  scratch = tmpDir('voice-artifact-test-')
 })
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
@@ -24,13 +24,15 @@ import { configDefaults, defineConfig } from 'vitest/config'
  * breaker-halt tests, which write a real halt file by design — can reach
  * `$HOME/.llamenos-fleet-disabled` or `$HOME/.llamenos-fleet/`.
  *
- * Left on disk after the run rather than torn down with a global teardown:
- * it is an empty-or-small, gitignored temp directory, a fresh one is made on
- * every run, and the OS reclaims `TMPDIR` on its own schedule — the failure
- * mode this exists to prevent is state leaking OUT to the real fleet, not a
- * few stray bytes left IN `/tmp`.
+ * Removed when this process exits (#3893). It used to be left behind on the
+ * theory that the OS would reclaim it; on the shared dev/review host it did not,
+ * and this prefix alone reached thousands of directories. The cleanup is inline
+ * rather than `tests/helpers/tmp.ts` for the same reason the rest of this file is
+ * inline: a repo-relative import here would execute PR-controlled code outside
+ * the trusted bytes. Every process that loads this config removes its own.
  */
 const testFleetHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-test-home-'))
+process.on('exit', () => { rmSync(testFleetHome, { recursive: true, force: true }) })
 
 /** Keep in sync with `tests/orchestrator/split/groups.ts`, which records why each is wide. */
 const WIDE_TEST_FILES: readonly string[] = [

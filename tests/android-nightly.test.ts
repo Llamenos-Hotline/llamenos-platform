@@ -8,10 +8,10 @@
 //      broken test. So simulated failure evidence goes through the shard's `record` step, and
 //      its verdicts go through the reporter workflow's own `run:` block against a fake `gh`.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ANCHOR_STEP, CI_PATH, NIGHTLY_PATH, ROOT, render } from '../.github/scripts/gen-android-nightly'
+import { tmpDir } from './helpers/tmp'
 
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
 
@@ -52,7 +52,7 @@ afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 function scratch(): string {
-  const d = mkdtempSync(join(tmpdir(), 'android-nightly-'))
+  const d = tmpDir('android-nightly-')
   dirs.push(d)
   return d
 }

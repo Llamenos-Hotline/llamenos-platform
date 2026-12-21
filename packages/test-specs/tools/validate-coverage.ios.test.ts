@@ -8,8 +8,7 @@
  * a validator that cannot fail is not a gate.
  */
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
-import { tmpdir } from "os";
+import { mkdirSync, writeFileSync, rmSync } from "fs";
 import { join, dirname } from "path";
 import { __testing, iosTargetsGatedByCi, type Scenario } from "./validate-coverage";
 
@@ -89,7 +88,7 @@ describe("checkIosCoverage", () => {
   };
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), "ios-coverage-"));
+    root = tmpDir("ios-coverage-");
     paths = {
       iosRoot: join(root, "apps/ios"),
       projectYml: join(root, "apps/ios/project.yml"),
@@ -266,7 +265,7 @@ describe("checkIosCoverage", () => {
 describe("iosTargetsGatedByCi", () => {
   let dir: string;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "ios-gate-"));
+    dir = tmpDir("ios-gate-");
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -284,3 +283,5 @@ describe("iosTargetsGatedByCi", () => {
     expect(gated.has("LlamenosUITests")).toBe(true);
   });
 });
+
+import { tmpDir } from "../../../tests/helpers/tmp";

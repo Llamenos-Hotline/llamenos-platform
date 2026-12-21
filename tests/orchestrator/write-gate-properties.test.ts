@@ -1,7 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { generateKeyPairSync } from 'node:crypto'
 import { verifyMechanical, type VerifyReport } from '../../orchestrator/src/verify.js'
@@ -17,6 +16,7 @@ import { REVIEW_REQUEST_LOGIN } from '../../orchestrator/src/ci.js'
 import { SECRET_REASON_PREFIX } from '../../orchestrator/src/write-gate.js'
 import { ISRG_ROOT_X1, ISRG_ROOT_X2, SHOWCERTS_CHAIN, throwawayPrivateKeyPem } from './pem-fixtures.js'
 import { trackedFiles } from './codeowners.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * #2556 — the six properties the write gate must have, each proven by
@@ -52,7 +52,7 @@ type Files = Record<string, string | Buffer | null>
 /** A repo with `base` committed, then `head` applied (`null` deletes, an
  *  `{ from, to }` rename moves) — left parked on the base. */
 function judged(base: Files, head: Files, renames: Array<[string, string]> = []): { dir: string; base: string; head: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'llamenos-write-gate-'))
+  const dir = tmpDir('llamenos-write-gate-')
   repos.push(dir)
   git(dir, 'init', '-q', '-b', 'main')
   git(dir, 'config', 'user.email', 'test@example.com')
@@ -302,7 +302,7 @@ describe('#3155 — the digest shown for a trust-anchor change is keyed to the a
 
   /** A repo with a `main` history and a PR branch, rebased by real git. */
   function history() {
-    const dir = mkdtempSync(join(tmpdir(), 'llamenos-signoff-'))
+    const dir = tmpDir('llamenos-signoff-')
     repos.push(dir)
     const run = (...args: string[]) => git(dir, ...args)
     run('init', '-q', '-b', 'main')

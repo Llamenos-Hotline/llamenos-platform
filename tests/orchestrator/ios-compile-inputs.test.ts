@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync, chmodSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, statSync, writeFileSync, chmodSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { ciJobBlocks } from '../../orchestrator/src/ios-isolation'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * Rail for #3012: `ios-compile-check` runs on one of the only two self-hosted
@@ -301,7 +301,7 @@ function classifierWithout(needle: string): string {
   const line = lines[idx] as string
   expect(line, `IOS_COMPILE_RE contains ${needle}`).toContain(needle)
   lines[idx] = line.replace(needle, '')
-  const dir = mkdtempSync(join(tmpdir(), 'ios-compile-guard-'))
+  const dir = tmpDir('ios-compile-guard-')
   const path = join(dir, 'detect-changed-platforms.sh')
   writeFileSync(path, lines.join('\n'))
   chmodSync(path, 0o755)
@@ -450,7 +450,7 @@ describe('break-it: the guard FAILS when a dependency is dropped from the filter
     const idx = lines.findIndex((l) => l.startsWith("SHARED_DEPS_EXCLUDE_RE='^("))
     expect(idx, 'SHARED_DEPS_EXCLUDE_RE line exists').toBeGreaterThanOrEqual(0)
     lines[idx] = (lines[idx] as string).replace("SHARED_DEPS_EXCLUDE_RE='^(", `SHARED_DEPS_EXCLUDE_RE='^(${entry}|`)
-    const dir = mkdtempSync(join(tmpdir(), 'ios-compile-guard-'))
+    const dir = tmpDir('ios-compile-guard-')
     const path = join(dir, 'detect-changed-platforms.sh')
     writeFileSync(path, lines.join('\n'))
     chmodSync(path, 0o755)

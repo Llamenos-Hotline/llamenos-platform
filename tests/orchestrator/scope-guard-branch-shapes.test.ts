@@ -1,7 +1,6 @@
 import { describe, it, expect, afterEach, beforeAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   runVerifyCi, laneIdFromBranch, UNSCOPED_LANE,
@@ -9,6 +8,7 @@ import {
 } from '../../orchestrator/src/ci.js'
 import { verifyMechanical } from '../../orchestrator/src/verify.js'
 import { loadGrantableLanes, LANE_MODES_FILE, type Lane } from '../../orchestrator/src/config.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /** Every branch shape gets the same mechanical verdict (#3860). */
 const repos: string[] = []
@@ -19,7 +19,7 @@ type Files = Record<string, string>
 type Judged = { dir: string; baseSha: string; headSha: string }
 
 function tempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'llamenos-scope-shapes-'))
+  const dir = tmpDir('llamenos-scope-shapes-')
   repos.push(dir)
   return dir
 }

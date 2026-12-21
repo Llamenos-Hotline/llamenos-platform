@@ -10,10 +10,10 @@
  * block and reading `$GITHUB_OUTPUT`.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from '../../helpers/tmp'
 
 export interface WorkflowStep {
   name?: string
@@ -103,7 +103,7 @@ export function runShellStep(
   env: Record<string, string>,
   cwd: string = process.cwd(),
 ): RunResult {
-  const dir = mkdtempSync(join(tmpdir(), 'workflow-shell-'))
+  const dir = tmpDir('workflow-shell-')
   const outputFile = join(dir, 'github_output')
   writeFileSync(outputFile, '')
 

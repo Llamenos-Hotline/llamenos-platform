@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * Rail for #1229: v0.19.17 .. v0.19.19 each published exactly eight assets —
@@ -111,7 +111,7 @@ function runGuard(): { status: number | null; output: string } {
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'llamenos-release-guard-'))
+  scratch = tmpDir('llamenos-release-guard-')
   dir = join(scratch, 'release')
   mkdirSync(dir)
 })
@@ -181,7 +181,7 @@ describe('rail: a release that ships no installable artifact must fail (#1229)',
   it('MUTATION: removing any single required file fails the release and names it', () => {
     for (const victim of requiredNames()) {
       rmSync(scratch, { recursive: true, force: true })
-      scratch = mkdtempSync(join(tmpdir(), 'llamenos-release-guard-'))
+      scratch = tmpDir('llamenos-release-guard-')
       dir = join(scratch, 'release')
       mkdirSync(dir)
       const files = writeCompleteRelease()

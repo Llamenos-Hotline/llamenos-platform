@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { testTargetsFor, routedConfigs, verifyMechanical } from '../../orchestrator/src/verify.js'
 import type { Lane } from '../../orchestrator/src/config.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * Rail for #1587: when `fleet/verify` decides to run a suite, it runs the
@@ -60,7 +60,7 @@ const GREEN = JSON.stringify({
 /** A repo whose diff touches `orchestrator/`, with a stand-in `vitest` that
  *  records its own argv and then writes a green result. */
 function repoRecordingArgv(): { dir: string; argvFile: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'verify-whole-suite-'))
+  const dir = tmpDir('verify-whole-suite-')
   cleanup.push(dir)
   const git = (...args: string[]): void => { execFileSync('git', args, { cwd: dir }) }
   git('init', '-q', '-b', 'main')

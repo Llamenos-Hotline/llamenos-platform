@@ -6,9 +6,9 @@
 // resolving an unprimed configuration (the #2971 failure, in Gradle's offline wording), or fail
 // for a reason this check cannot attribute.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const SCRIPT = join(import.meta.dir, 'assert-connected-test-offline.sh')
 
@@ -42,7 +42,7 @@ let calls: string
 let buildDir: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'assert-offline-test-'))
+  dir = tmpDir('assert-offline-test-')
   calls = join(dir, 'calls.log')
   buildDir = join(dir, 'build')
   writeFileSync(calls, '')

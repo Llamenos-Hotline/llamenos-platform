@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   secondOpinion,
@@ -23,6 +22,7 @@ import {
 import { runReviewCi, type CiContext, type ReviewCiDeps } from '../../orchestrator/src/ci.js'
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * Rail for #1485: a reviewer that runs out of turns must still leave
@@ -66,7 +66,7 @@ let savedPath: string | undefined
 const temps: string[] = []
 
 function temp(prefix: string): string {
-  const d = mkdtempSync(join(tmpdir(), prefix))
+  const d = tmpDir(prefix)
   temps.push(d)
   return d
 }

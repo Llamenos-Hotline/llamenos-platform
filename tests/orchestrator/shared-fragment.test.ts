@@ -1,9 +1,9 @@
 import { readFile, readdir } from 'node:fs/promises'
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { appendFileSync, cpSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { describe, it, expect } from 'vitest'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * Guard for the fold done in `.claude/agents/fragments/_worker-rules.md`:
@@ -122,7 +122,7 @@ describe('assembled agent definitions stay in sync with all of their sources', (
   })
 
   it('renders mixed legacy .md and migrated .md.source lane sources', () => {
-    const tmp = mkdtempSync(join(tmpdir(), 'llamenos-build-agents-migration-'))
+    const tmp = tmpDir('llamenos-build-agents-migration-')
     try {
       const agents = join(tmp, 'agents')
       cpSync(join(FRAGMENTS_DIR, '..'), agents, { recursive: true })
@@ -160,7 +160,7 @@ describe('build-agents.sh is atomic and reports every leak at its source (#1840)
     Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => [f, readFileSync(join(dir, f), 'utf8')]))
 
   it('two planted leaks: exit 1, both named by source file:line, and no output rewritten', () => {
-    const tmp = mkdtempSync(join(tmpdir(), 'llamenos-build-agents-'))
+    const tmp = tmpDir('llamenos-build-agents-')
     try {
       const agents = join(tmp, 'agents')
       cpSync(join(FRAGMENTS_DIR, '..'), agents, { recursive: true })

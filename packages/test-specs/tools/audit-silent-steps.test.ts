@@ -38,10 +38,10 @@ import {
   __testing,
 } from "./audit-silent-steps";
 import { readFileSync, readdirSync, statSync } from "fs";
-import { mkdtempSync, mkdirSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { parseFeatureFile } from "./validate-coverage";
+import { tmpDir } from "../../../tests/helpers/tmp";
 
 const { hasAssertion, TS_ASSERTION_RE, KOTLIN_ASSERTION_RE, findSwallow } = __testing;
 
@@ -338,7 +338,7 @@ describe("findSwallow", () => {
 
 describe("androidScenariosThroughSwallow", () => {
   test("lists only scenarios that run on a device and bind to a swallowing step of the requested keyword", () => {
-    const dir = mkdtempSync(join(tmpdir(), "swallow-"));
+    const dir = tmpDir("swallow-");
     const features = join(dir, "features");
     mkdirSync(join(features, "platform/mobile"), { recursive: true });
     mkdirSync(join(features, "core"), { recursive: true });
@@ -393,7 +393,7 @@ describe("androidScenariosThroughSwallow", () => {
 describe("androidSilentStepsOnDevice (#3673)", () => {
   /** A device-run feature (platform/mobile, shipped) and an unshipped one (core), bound by one steps file. */
   function fixture(stepsKt: string, mobile: string, core: string) {
-    const dir = mkdtempSync(join(tmpdir(), "silent-device-"));
+    const dir = tmpDir("silent-device-");
     const features = join(dir, "features");
     mkdirSync(join(features, "platform/mobile"), { recursive: true });
     mkdirSync(join(features, "core"), { recursive: true });

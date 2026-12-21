@@ -1,9 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { execFileSync, execSync } from 'node:child_process'
-import {
-  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, mkdtempSync, rmSync, symlinkSync, writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -16,6 +13,7 @@ import { reviewLanesFor } from '../../orchestrator/src/route.js'
 import type { TargetOutcome, TestRunResult } from '../../orchestrator/src/verify.js'
 import type { Lane } from '../../orchestrator/src/config.js'
 import { ISRG_ROOT_X1, throwawayPrivateKeyPem } from './pem-fixtures.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 describe('changedFilesFrom', () => {
   it('splits git diff --name-only output', () => {
@@ -92,7 +90,7 @@ describe('addedLinesFromNumstat', () => {
   // The text parser this replaced could be forged: a removed line `-- x` then
   // an added line `++ y` render as a `--- `/`+++ ` pair. Real git, real hunk.
   it('cannot be made to skip a file by forging a snapshot header inside a hunk', () => {
-    const repo = mkdtempSync(join(tmpdir(), 'numstat-forge-'))
+    const repo = tmpDir('numstat-forge-')
     try {
       const git = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' })
       git('init', '-q')
@@ -206,7 +204,7 @@ describe('verifyMechanical', () => {
   })
 
   function makeRepoWithDivergedMain(file = 'notes.md'): { dir: string; headSha: string; originMainSha: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-verify-test-'))
+    const dir = tmpDir('llamenos-fleet-verify-test-')
     createdRepos.push(dir)
     // `-b main` explicitly: without it the default branch name comes from the
     // AMBIENT ~/.gitconfig (`init.defaultBranch`), so on a machine without
@@ -465,7 +463,7 @@ const fleetLane: Lane = {
 
 /** A repo whose diff touches `orchestrator/`, so it routes to one suite. */
 function orchestratorDiffRepo(cleanup: string[], extraFiles: Record<string, string> = {}): string {
-  const dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-verify-811-'))
+  const dir = tmpDir('llamenos-fleet-verify-811-')
   cleanup.push(dir)
   const git = (...args: string[]): void => { execFileSync('git', args, { cwd: dir }) }
   git('init', '-q', '-b', 'main')
@@ -507,7 +505,7 @@ function installRunner(root: string, body: string): string {
 /** CI's shape: a `git archive`-style export of the head with the trusted
  *  install linked in, exactly as the workflow does. */
 function headExport(cleanup: string[], worktree: string, files: Record<string, string> = {}): string {
-  const head = mkdtempSync(join(tmpdir(), 'llamenos-fleet-head-export-'))
+  const head = tmpDir('llamenos-fleet-head-export-')
   cleanup.push(head)
   writeFiles(head, files)
   symlinkSync(join(worktree, 'node_modules'), join(head, 'node_modules'))
@@ -648,7 +646,7 @@ describe('verifyMechanical test verdict (#811)', () => {
     const invoked = join(dir, 'invoked-as.log')
     const runner = installRunner(dir, `printf '%s' "$0" > '${invoked}'; exit 137`)
     // A `bunx` that would forge a green result, first on PATH.
-    const decoy = mkdtempSync(join(tmpdir(), 'llamenos-fleet-decoy-bunx-'))
+    const decoy = tmpDir('llamenos-fleet-decoy-bunx-')
     cleanup.push(decoy)
     installRunner(decoy, `printf '%s' '${vitestJson()}' > "$OUT"; exit 0`)
     symlinkSync(join(decoy, 'node_modules', '.bin', 'vitest'), join(decoy, 'bunx'))
@@ -665,7 +663,7 @@ describe('verifyMechanical test verdict (#811)', () => {
     const baseRan = join(dir, 'base-runner-ran')
     // The trusted runner would report green: without the refusal this is a PASS.
     installRunner(dir, `touch '${baseRan}'; printf '%s' '${vitestJson()}' > "$OUT"; exit 0`)
-    const head = mkdtempSync(join(tmpdir(), 'llamenos-fleet-head-export-'))
+    const head = tmpDir('llamenos-fleet-head-export-')
     cleanup.push(head)
     const headRan = join(head, 'head-runner-ran')
     installRunner(head, `touch '${headRan}'; printf '%s' '${vitestJson()}' > "$OUT"; exit 0`)
@@ -681,10 +679,10 @@ describe('verifyMechanical test verdict (#811)', () => {
   it('refuses a head export whose node_modules is a symlink to anything but the trusted install', async () => {
     const dir = orchestratorDiffRepo(cleanup)
     installRunner(dir, `printf '%s' '${vitestJson()}' > "$OUT"; exit 0`)
-    const elsewhere = mkdtempSync(join(tmpdir(), 'llamenos-fleet-elsewhere-'))
+    const elsewhere = tmpDir('llamenos-fleet-elsewhere-')
     cleanup.push(elsewhere)
     installRunner(elsewhere, `printf '%s' '${vitestJson()}' > "$OUT"; exit 0`)
-    const head = mkdtempSync(join(tmpdir(), 'llamenos-fleet-head-export-'))
+    const head = tmpDir('llamenos-fleet-head-export-')
     cleanup.push(head)
     symlinkSync(join(elsewhere, 'node_modules'), join(head, 'node_modules'))
 
@@ -1020,7 +1018,7 @@ describe('phase 2 runs nothing the commit under judgement controls in vitest mai
   }
 
   const marker = (): string => {
-    const d = mkdtempSync(join(tmpdir(), 'llamenos-fleet-marker-'))
+    const d = tmpDir('llamenos-fleet-marker-')
     cleanup.push(d)
     return join(d, 'executed')
   }
@@ -1282,7 +1280,7 @@ describe('workspaceAliases (#1525)', () => {
   /** A checkout whose `node_modules` holds the three shapes that matter: a
    *  scoped workspace link, an unscoped one, and a published dependency. */
   function fixture(): string {
-    const dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-ws-'))
+    const dir = tmpDir('llamenos-fleet-ws-')
     cleanup.push(dir)
     const nm = join(dir, 'node_modules')
     mkdirSync(join(nm, '@scope'), { recursive: true })
@@ -1313,7 +1311,7 @@ describe('workspaceAliases (#1525)', () => {
   })
 
   it('returns [] when there is no install to read', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-ws-empty-'))
+    const dir = tmpDir('llamenos-fleet-ws-empty-')
     cleanup.push(dir)
     expect(await workspaceAliases(dir, '/export')).toEqual([])
   })
@@ -1352,7 +1350,7 @@ describe('verifyMechanical reads certificate content from the head object (#1610
    *  nothing of the judged commit is on disk. Returns what `rangeFor`
    *  (ci.ts) passes: the base checkout, the base sha, the head sha. */
   function repoAddingPem(content: string, baseContent?: string): { dir: string; base: string; head: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-verify-pem-'))
+    const dir = tmpDir('llamenos-fleet-verify-pem-')
     createdRepos.push(dir)
     execSync('git init -q -b main', { cwd: dir })
     execSync('git config user.email test@example.com', { cwd: dir })
@@ -1571,7 +1569,7 @@ describe('addedManifestDependencies against real git objects (#3078)', () => {
     execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore' })
   }
   const repoWith = (baseDeps: Record<string, string>, headDeps: Record<string, string>): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'added-deps-'))
+    const dir = tmpDir('added-deps-')
     dirs.push(dir)
     git(dir, 'init', '-q', '-b', 'main')
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: baseDeps }))

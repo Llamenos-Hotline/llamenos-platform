@@ -1,9 +1,9 @@
 // @suite: repo
 import { afterAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const SCRIPT = join(ROOT, 'scripts/release/exact-release.ts')
@@ -101,7 +101,7 @@ function setPermission(f: Fixture, login: string, permission: string): void {
 }
 
 function fixture(shape: CandidateShape = 'valid'): Fixture {
-  const dir = mkdtempSync(join(tmpdir(), 'exact-release-'))
+  const dir = tmpDir('exact-release-')
   cleanups.push(dir)
   write(dir, BASE_FILES)
   for (const path of ['knope.toml', '.github/scripts/is-release-bump.sh', 'scripts/release/notes-scope.ts']) {

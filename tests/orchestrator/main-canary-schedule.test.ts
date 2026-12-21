@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * #3799 — `main-canary.yml` used to run on EVERY push to `main` (325 runs in 30
@@ -123,7 +123,7 @@ describe('main-canary shards and repeats (#3799)', () => {
   // and fails the passes named in FAIL_PASSES. This is what proves the repeats
   // are repeats and that a red pass is not forgotten by a later green one.
   function runShard(failPasses: number[]): { status: number | null; calls: string[]; out: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'canary-shard-'))
+    const dir = tmpDir('canary-shard-')
     const bin = join(dir, 'bin')
     mkdirSync(bin)
     const log = join(dir, 'calls.log')
@@ -196,7 +196,7 @@ describe('main-canary skip decision (#3799)', () => {
     green: 'none' | 'head' | 'first' | 'unknown-sha' | 'gh-error'
     changed: string[]
   }): { run: string; out: string; status: number | null } {
-    const dir = mkdtempSync(join(tmpdir(), 'canary-gate-'))
+    const dir = tmpDir('canary-gate-')
     const git = (...a: string[]) => {
       const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
       if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`)

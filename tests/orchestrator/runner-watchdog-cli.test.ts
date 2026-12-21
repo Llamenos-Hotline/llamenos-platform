@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { tmpDir } from '../helpers/tmp'
 
 const ROOT = process.cwd()
 const WATCHDOG = join(ROOT, 'orchestrator/bin/llamenos-runner-watchdog')
@@ -71,7 +71,7 @@ function runCli(input: {
   receiver?: string
   extraEnv?: Record<string, string>
 }): CliResult {
-  const root = mkdtempSync(join(tmpdir(), 'runner-watchdog-cli-'))
+  const root = tmpDir('runner-watchdog-cli-')
   scratch.push(root)
   const bin = join(root, 'bin')
   const stateDir = join(root, 'state')
@@ -155,7 +155,7 @@ describe('runner watchdog CLI (#3794)', () => {
   })
 
   it('supports a configured command receiver without creating a GitHub issue', () => {
-    const root = mkdtempSync(join(tmpdir(), 'runner-watchdog-receiver-'))
+    const root = tmpDir('runner-watchdog-receiver-')
     scratch.push(root)
     const eventLog = join(root, 'event.json')
     const receiver = join(root, 'receiver')

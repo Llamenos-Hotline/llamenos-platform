@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   briefReadCoverage,
@@ -8,6 +7,7 @@ import {
   readableLineCount,
 } from '../../orchestrator/src/brief-coverage.js'
 import { canFallbackAfterFailure, invokeVerifierEngine } from '../../orchestrator/src/review.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * #2726 — "the review engine cannot read past line 1702 of its brief".
@@ -229,7 +229,7 @@ function setEnv(k: string, v: string | undefined): void {
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'llamenos-brief-coverage-'))
+  scratch = tmpDir('llamenos-brief-coverage-')
   binDir = join(scratch, 'bin')
   exportDir = join(scratch, 'export')
   mkdirSync(binDir)

@@ -8,9 +8,9 @@
 // and the merge group ejects — while only the job that really failed is reported
 // as a failure, and the cause is named.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir } from '../../tests/helpers/tmp'
 
 interface Step {
   name?: string
@@ -27,7 +27,7 @@ const SCRIPT = statusJob.steps!.find((s) => s.name === 'Check all required jobs'
 
 let dir: string
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'ci-status-fail-fast-'))
+  dir = tmpDir('ci-status-fail-fast-')
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 

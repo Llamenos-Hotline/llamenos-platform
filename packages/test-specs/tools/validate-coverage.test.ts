@@ -15,8 +15,7 @@
  * catch it before it shipped.
  */
 import { describe, test, expect } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync } from "fs";
-import { tmpdir } from "os";
+import { writeFileSync, rmSync } from "fs";
 import { join } from "path";
 import {
   __testing,
@@ -37,7 +36,7 @@ const {
 } = __testing;
 
 function withTempFeatureFile(content: string, fn: (path: string) => void) {
-  const dir = mkdtempSync(join(tmpdir(), "coverage-validator-test-"));
+  const dir = tmpDir("coverage-validator-test-");
   const path = join(dir, "temp.feature");
   writeFileSync(path, content, "utf-8");
   try {
@@ -48,7 +47,7 @@ function withTempFeatureFile(content: string, fn: (path: string) => void) {
 }
 
 function withTempStepFile(content: string, fn: (path: string) => void) {
-  const dir = mkdtempSync(join(tmpdir(), "coverage-validator-steps-"));
+  const dir = tmpDir("coverage-validator-steps-");
   const path = join(dir, "temp.steps.ts");
   writeFileSync(path, content, "utf-8");
   try {
@@ -184,8 +183,8 @@ Feature: Demo Feature
   Scenario: Uncovered scenario
     Given a step nobody has implemented
 `;
-    const featuresDir = mkdtempSync(join(tmpdir(), "coverage-validator-features-"));
-    const stepsDir = mkdtempSync(join(tmpdir(), "coverage-validator-stepsdir-"));
+    const featuresDir = tmpDir("coverage-validator-features-");
+    const stepsDir = tmpDir("coverage-validator-stepsdir-");
     try {
       const featurePath = join(featuresDir, "demo.feature");
       writeFileSync(featurePath, featureContent, "utf-8");
@@ -221,8 +220,8 @@ Feature: Regression Demo
   Scenario: Nothing implements this
     Given a scenario step nobody wrote a definition for
 `;
-    const featuresDir = mkdtempSync(join(tmpdir(), "coverage-validator-features-"));
-    const stepsDir = mkdtempSync(join(tmpdir(), "coverage-validator-stepsdir-"));
+    const featuresDir = tmpDir("coverage-validator-features-");
+    const stepsDir = tmpDir("coverage-validator-stepsdir-");
     try {
       const featurePath = join(featuresDir, "regression.feature");
       writeFileSync(featurePath, featureContent, "utf-8");
@@ -395,6 +394,7 @@ import {
   type AndroidPaths,
   type Scenario,
 } from "./validate-coverage";
+import { tmpDir } from "../../../tests/helpers/tmp";
 
 const RUNNER = `@CucumberOptions(features = ["features"], glue = ["x"], tags = "@android and not @wip")\nclass R`;
 const GRADLE = (from: string) => `
@@ -424,7 +424,7 @@ function withAndroidRepo(
   files: { shipped?: Record<string, string>; unshipped?: Record<string, string>; steps?: string; shippedDir?: string },
   fn: (paths: AndroidPaths, scenarios: Scenario[]) => void
 ) {
-  const root = mkdtempSync(join(tmpdir(), "android-funnel-"));
+  const root = tmpDir("android-funnel-");
   try {
     const shippedDir = files.shippedDir ?? "platform/mobile";
     const featuresDir = join(root, "features");
@@ -689,7 +689,7 @@ describe("findWidenedPlatformClaims / evaluateWideningGate", () => {
   });
 
   test("the gate FAILS when a file gains a widened scenario beyond its baseline, and names it", () => {
-    const dir = mkdtempSync(join(tmpdir(), "widening-gate-"));
+    const dir = tmpDir("widening-gate-");
     try {
       const widened = findWidenedPlatformClaims(scenarios(FEATURE));
       const file = widened[0].scenario.featureFile;
@@ -709,7 +709,7 @@ describe("findWidenedPlatformClaims / evaluateWideningGate", () => {
   });
 
   test("the gate reports a baseline that is higher than reality as stale, without failing", () => {
-    const dir = mkdtempSync(join(tmpdir(), "widening-gate-"));
+    const dir = tmpDir("widening-gate-");
     try {
       const baseline = join(dir, "baseline.json");
       writeFileSync(baseline, JSON.stringify({ widenedScenariosByFeature: { "gone.feature": 3 } }));

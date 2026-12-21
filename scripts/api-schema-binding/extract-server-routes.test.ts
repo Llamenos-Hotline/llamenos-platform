@@ -12,12 +12,12 @@
  * paths in extract-server-routes.ts makes both tests fail.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseRouteFile } from './extract-server-routes'
+import { tmpDir } from '../../tests/helpers/tmp'
 
-const dir = mkdtempSync(join(tmpdir(), 'extract-server-routes-'))
+const dir = tmpDir('extract-server-routes-')
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 function routesOf(name: string, source: string) {

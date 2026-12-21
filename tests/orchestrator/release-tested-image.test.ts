@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   loadWorkflow, getJob, getStep, runShellStep,
   type WorkflowJob, type WorkflowStep,
 } from './helpers/workflow-shell.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * Rail for #3602: the image `docker-stable` publishes is the image it tested.
@@ -89,7 +89,7 @@ const TAGS = ['ghcr.io/o/r:1.2.3', 'ghcr.io/o/r:1.2', 'ghcr.io/o/r:latest']
  * answers `imagetools inspect <tag>` with DIGEST, or OTHER for `driftedTag`.
  */
 function runWithStubDocker(script: string, driftedTag = '') {
-  const dir = mkdtempSync(join(tmpdir(), 'stub-docker-'))
+  const dir = tmpDir('stub-docker-')
   const log = join(dir, 'calls')
   writeFileSync(log, '')
   writeFileSync(

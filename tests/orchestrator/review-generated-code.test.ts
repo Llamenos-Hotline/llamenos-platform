@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { provisionGeneratedCode, generatedCodeNote } from '../../orchestrator/src/review.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 // Its own file, not review.test.ts: that file mocks `node:child_process`
 // wholesale, which would turn the real-codegen test below into a no-op that
@@ -18,8 +18,8 @@ describe('provisionGeneratedCode', () => {
   let trusted: string
 
   beforeEach(() => {
-    exportDir = mkdtempSync(join(tmpdir(), 'llamenos-export-'))
-    trusted = mkdtempSync(join(tmpdir(), 'llamenos-trusted-'))
+    exportDir = tmpDir('llamenos-export-')
+    trusted = tmpDir('llamenos-trusted-')
   })
   afterEach(() => {
     rmSync(exportDir, { recursive: true, force: true })

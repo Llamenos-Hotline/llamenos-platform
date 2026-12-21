@@ -10,12 +10,12 @@
  * started, exactly as the CLI does in CI.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { proveOrders, scratchPostgres, upgradePlans, type Scratch } from './check-migration-order'
 import { prefixOf, TIMESTAMP_PREFIX } from './lib/migration-graph'
 import { listMigrationFiles } from './lib/migration-statements'
+import { tmpDir } from '../tests/helpers/tmp'
 
 const ROOT = join(import.meta.dir, '..')
 const REAL = join(ROOT, 'drizzle', 'migrations')
@@ -75,7 +75,7 @@ describe('proveOrders, in Postgres', () => {
    * and turn "main" into a deployment they invert against.
    */
   function tree(extra: Record<string, string>, withReal = true): { dir: string; files: string[] } {
-    const dir = mkdtempSync(join(tmpdir(), 'migration-order-test-'))
+    const dir = tmpDir('migration-order-test-')
     dirs.push(dir)
     if (withReal) {
       cpSync(REAL, dir, { recursive: true, filter: (src) => !TIMESTAMP_PREFIX.test(prefixOf(basename(src)) ?? '') })

@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, chmodSync, readFileSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync, writeFileSync, chmodSync, readFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { FLEET_BOT_LOGIN } from '../../orchestrator/src/config.js'
 import type { LoginResolution, LoginResolver } from '../../orchestrator/src/identity.js'
 import { fakeOperatorPat } from './fake-credentials.js'
+import { tmpDir } from '../helpers/tmp.js'
 
 /**
  * `checkFleetEnvFile` reads `FLEET_ENV_FILE`, which (see paths.ts) resolves
@@ -47,7 +47,7 @@ describe('checkFleetEnvFile — the states doctor surfaces', () => {
   }
 
   function freshTempHome(): string {
-    const dir = mkdtempSync(join(tmpdir(), 'llamenos-fleet-env-test-'))
+    const dir = tmpDir('llamenos-fleet-env-test-')
     tempHome = dir
     process.env['FLEET_HOME'] = dir
     return dir
@@ -145,7 +145,7 @@ describe('checkFleetEnvFile — whose token is it (#2966)', () => {
   })
 
   async function withEnvFile(content: string) {
-    tempHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-identity-test-'))
+    tempHome = tmpDir('llamenos-fleet-identity-test-')
     process.env['FLEET_HOME'] = tempHome
     vi.resetModules()
     const paths = await import('../../orchestrator/src/paths.js')

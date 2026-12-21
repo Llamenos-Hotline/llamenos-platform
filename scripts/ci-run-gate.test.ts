@@ -5,12 +5,12 @@
  *   bun test scripts/ci-run-gate.test.ts
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir } from '../tests/helpers/tmp'
 
 const SCRIPT = join(import.meta.dir, 'ci-run-gate.sh')
-const tmp = mkdtempSync(join(tmpdir(), 'ci-run-gate-'))
+const tmp = tmpDir('ci-run-gate-')
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
 function gate(code: number) {

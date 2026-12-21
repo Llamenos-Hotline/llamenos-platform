@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { repoTestPaths } from '../../scripts/test-repo'
+import { tmpDir } from '../helpers/tmp'
 
 /**
  * Rail for #3800: five merge-queue steps check CI tooling or deployment config
@@ -91,7 +91,7 @@ function classifierWithout(varName: string, needle: string): string {
   const line = lines[idx] as string
   expect(line, `${varName} contains ${needle}`).toContain(needle)
   lines[idx] = line.replace(needle, '')
-  const path = join(mkdtempSync(join(tmpdir(), 'ci-tooling-guard-')), 'detect-changed-platforms.sh')
+  const path = join(tmpDir('ci-tooling-guard-'), 'detect-changed-platforms.sh')
   writeFileSync(path, lines.join('\n'))
   chmodSync(path, 0o755)
   return path
@@ -507,7 +507,7 @@ describe('an unmatched skip fails closed (#3800)', () => {
 
   /** Runs a step's real `run:` with stand-in tools on PATH; returns what the tools were called with. */
   function runStep(job: string, step: string, env: Record<string, string>, tools: Record<string, string>): { status: number | null; calls: string; out: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'ci-step-'))
+    const dir = tmpDir('ci-step-')
     const log = join(dir, 'calls.log')
     for (const [name, body] of Object.entries(tools)) {
       writeFileSync(join(dir, name), `#!/bin/bash\necho "${name} $*" >> "${log}"\n${body}\n`)
