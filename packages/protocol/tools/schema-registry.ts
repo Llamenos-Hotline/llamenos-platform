@@ -100,6 +100,8 @@ const EXCLUDED_SCHEMAS = new Set([
   'simulateCallerHangupResponseSchema',
   'simulateVoicemailBodySchema',
   'simulateVoicemailResponseSchema',
+  'simulateCallRecordingBodySchema',
+  'simulateCallRecordingResponseSchema',
   'simulateProviderRecoversBodySchema',
   'simulateProviderRecoversResponseSchema',
   'simulatedProviderTraceResponseSchema',

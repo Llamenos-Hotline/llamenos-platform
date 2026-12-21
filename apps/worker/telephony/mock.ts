@@ -99,6 +99,49 @@ export function recoverMockRecording(recordingSid: string): void {
   recoveredRecordings.add(recordingSid)
 }
 
+/**
+ * Recording audio the mock "holds" for a handle. The mock has no media path, so a
+ * test that needs the server to fetch a recording (the #2309 copy path) registers
+ * one here first — `simulate/call-recording` does, exactly as a real provider would
+ * hold the audio before its webhook says the recording is complete. Process-wide
+ * for the same reason as `recoveredRecordings`: the adapter is rebuilt on every resolve.
+ */
+const heldRecordingAudio = new Map<string, Uint8Array>()
+
+/**
+ * A deterministic, valid WAV (PCM 8-bit mono 8 kHz) whose samples derive from the
+ * handle, so two recordings never hold the same audio and a playback can be checked
+ * against what the provider recorded.
+ */
+function mockWavAudio(recordingSid: string): Uint8Array {
+  const dataLen = 800
+  const out = new Uint8Array(44 + dataLen)
+  const view = new DataView(out.buffer)
+  const ascii = (offset: number, s: string) => { for (let i = 0; i < s.length; i++) out[offset + i] = s.charCodeAt(i) }
+  ascii(0, 'RIFF')
+  view.setUint32(4, 36 + dataLen, true)
+  ascii(8, 'WAVE')
+  ascii(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true) // PCM
+  view.setUint16(22, 1, true) // mono
+  view.setUint32(24, 8000, true) // sample rate
+  view.setUint32(28, 8000, true) // byte rate
+  view.setUint16(32, 1, true) // block align
+  view.setUint16(34, 8, true) // bits per sample
+  ascii(36, 'data')
+  view.setUint32(40, dataLen, true)
+  for (let i = 0; i < dataLen; i++) {
+    out[44 + i] = (recordingSid.charCodeAt(i % recordingSid.length) + i) & 0xff
+  }
+  return out
+}
+
+/** The simulated provider now holds a recording under this handle, with audio to fetch. */
+export function holdMockRecordingAudio(recordingSid: string): void {
+  heldRecordingAudio.set(recordingSid, mockWavAudio(recordingSid))
+}
+
 /** Prefix of every call SID minted by the mock — lets routes refuse to touch real calls. */
 export const MOCK_CALL_SID_PREFIX = 'mock-call-'
 
@@ -343,8 +386,9 @@ export class MockTelephonyAdapter implements TelephonyAdapter {
     return null
   }
 
-  async getRecordingAudio(_recordingSid: string): Promise<ArrayBuffer | null> {
-    return null
+  async getRecordingAudio(recordingSid: string): Promise<ArrayBuffer | null> {
+    const audio = heldRecordingAudio.get(recordingSid)
+    return audio ? audio.slice().buffer : null
   }
 
   providerAccountId(): string {
@@ -355,6 +399,7 @@ export class MockTelephonyAdapter implements TelephonyAdapter {
     if (recordingSid.startsWith(MOCK_UNDELETABLE_RECORDING_PREFIX) && !recoveredRecordings.delete(recordingSid)) {
       throw new ProviderRecordingDeleteError('mock', 503, 'the mock provider refuses to delete this recording')
     }
+    heldRecordingAudio.delete(recordingSid)
     this.record({ type: 'delete-recording', recordingSid })
   }
 

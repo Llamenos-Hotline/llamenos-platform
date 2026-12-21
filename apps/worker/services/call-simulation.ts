@@ -12,13 +12,14 @@
 import type { Env } from '../types'
 import type { Services } from './index'
 import { getHubTelephonyFromService } from '../lib/service-factories'
-import { MockTelephonyAdapter, MOCK_CALL_SID_PREFIX } from '../telephony/mock'
+import { MockTelephonyAdapter, MOCK_CALL_SID_PREFIX, holdMockRecordingAudio } from '../telephony/mock'
 import { startParallelRinging } from './ringing'
 import { callBanLookup } from '../lib/crypto'
 import { publishEvent } from '../lib/ws-events'
 import { KIND_CALL_UPDATE, KIND_CALL_VOICEMAIL } from '@shared/event-kinds'
 import { ServiceError } from './service-error'
 import { processVoicemailRecording, type VoicemailRecordingOutcome } from './voicemail'
+import { processCallRecording, type CallRecordingOutcome } from './call-recordings'
 import { createLogger } from '../lib/logger'
 
 const logger = createLogger('call-simulation')
@@ -137,5 +138,46 @@ export async function simulateVoicemail(params: {
   publishEvent(env, KIND_CALL_VOICEMAIL, { type: 'voicemail:new', callId }, hubId)
 
   const outcome = await processVoicemailRecording({ env, services, adapter, hubId, callSid: callId, recordingSid })
+  return { ok: true, callId, ...outcome }
+}
+
+export type SimulateCallRecordingResult =
+  | ({ ok: true; callId: string } & CallRecordingOutcome)
+  | { ok: false; status: 404 | 409; code: 'call-not-found' | 'not-a-simulated-call' | 'mock-not-enabled' }
+
+/**
+ * The simulated provider finishes a recording of the bridged call and hands it over.
+ * The mock now holds audio under `recordingSid`, and the REAL #2309 processing runs:
+ * track the provider copy, fetch it once, seal it into the server's own storage, mark
+ * the call `hasRecording`, then delete the provider copy through the fail-loud ledger.
+ *
+ * Unlike the `/call-recording` webhook this does NOT end the call: the webhook's
+ * `endCall` is a safety net for a missed `/call-status`, a call-lifecycle concern.
+ * Here the recording completes while the bridge is still up, which is the state the
+ * playback route's answering-volunteer branch reads (`active_calls.answeredBy`).
+ * Ending the call is the ordinary hang-up endpoint's job, as in every other call feature.
+ */
+export async function simulateCallRecording(params: {
+  env: Env
+  services: Services
+  hubId: string
+  callId: string
+  recordingSid: string
+}): Promise<SimulateCallRecordingResult> {
+  const { env, services, hubId, callId, recordingSid } = params
+  if (!callId.startsWith(MOCK_CALL_SID_PREFIX)) {
+    return { ok: false, status: 409, code: 'not-a-simulated-call' }
+  }
+  const adapter = await getHubTelephonyFromService(env, services.providerConfig, hubId)
+  if (!(adapter instanceof MockTelephonyAdapter)) {
+    return { ok: false, status: 409, code: 'mock-not-enabled' }
+  }
+  const call = await services.calls.getActiveCallById(hubId, callId)
+  if (!call) return { ok: false, status: 404, code: 'call-not-found' }
+  holdMockRecordingAudio(recordingSid)
+  const outcome = await processCallRecording({
+    env, services, adapter, hubId, callSid: callId, recordingSid,
+    answeredBy: call.answeredBy ?? '',
+  })
   return { ok: true, callId, ...outcome }
 }
