@@ -27,7 +27,7 @@ import { REVIEW_REQUEST_LOGIN } from '../../orchestrator/src/ci.js'
 
 const WORKFLOWS = join(process.cwd(), '.github', 'workflows')
 const FLEET_REVIEW = 'fleet-review.yml'
-const TOKEN = 'FLEET_REVIEWER_TOKEN'
+const TOKEN = 'FLEET_REVIEW_TOKEN'
 const ENVIRONMENT = 'fleet-review'
 
 interface Step { name?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> }
