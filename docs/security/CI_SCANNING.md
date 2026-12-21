@@ -116,10 +116,10 @@ have:
   rules load or no files are scanned. That is a new scanner to maintain for
   rules that duplicate CodeQL's.
 - **Registry scans send pseudonymous metrics** unless `--metrics=off`, and the
-  workflow as written depended on a `SEMGREP_APP_TOKEN` and a semgrep.dev
-  account. For a crisis-response hotline whose threat model includes well-funded
-  adversaries, an external SaaS dependency in the scanning path is a cost with
-  no matching benefit.
+  workflow as written depended on a Semgrep AppSec Platform publish token and a
+  semgrep.dev account. For a crisis-response hotline whose threat model includes
+  well-funded adversaries, an external SaaS dependency in the scanning path is a
+  cost with no matching benefit.
 - **Nothing required it.** The ruleset requires `ci-status`, `gitleaks`,
   `CodeQL` and `fleet/verify`; `Semgrep` was never a required context, so
   removing it cannot strand a PR or a merge-queue entry.
