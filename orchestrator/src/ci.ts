@@ -9,7 +9,7 @@ import {
   buildGateTrace, fragmentValidationLines, laneScopeDeltaLines, reviewLanesLines, trustSnapshotLines,
 } from './trace.js'
 import { type ReviewerProfile, type ReviewerResolution } from './specialist.js'
-import { buildReviewPayload, type ReviewPayload } from './review-findings.js'
+import { approves, buildReviewPayload, type ReviewPayload } from './review-findings.js'
 import {
   CRYPTO_SECURITY_REVIEWER_AGENT, FABLE_PASS_REVIEWER, FABLE_REVIEW_MODEL, GENERAL_REVIEWER_AGENT,
   REVIEW_LABEL_PREFIX, REVIEW_PROFILES, profileMatchedFiles, profileRowForLabel,
@@ -1035,7 +1035,7 @@ async function reviewCiVerdict(deps: ReviewCiDeps): Promise<ReviewCiVerdict> {
   // re-request finishes on Opus. Accepted cost: fixes to Fable's findings
   // are checked by Opus only.
   const cryptoProfile = profiles.find((p) => p.agent === CRYPTO_SECURITY_REVIEWER_AGENT)
-  if (payload !== undefined && payload.event === 'APPROVE' && cryptoProfile !== undefined) {
+  if (approves(payload) && cryptoProfile !== undefined) {
     const reserve = deps.reserveFableSlot ?? ((pr: string) => reserveFableReviewPass({ model: FABLE_REVIEW_MODEL, pr }))
     const reservation = await reserve(deps.ctx.pr)
     if (reservation.status === 'reserved') {

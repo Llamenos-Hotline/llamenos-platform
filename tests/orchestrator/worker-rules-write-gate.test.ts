@@ -81,7 +81,10 @@ describe('#3214 — the worker rules name every class the write gate refuses', (
     const own = { owned: ['apps/worker/'], notOwned: [] }
     expect(checkScope(['apps/android/app/build.gradle.kts'], own, []))
       .toEqual({ forbidden: [], strayed: ['apps/android/app/build.gradle.kts'] })
-    expect(supplyChainFiles(['apps/android/app/build.gradle.kts', 'deploy/ansible/site.yml'])).toEqual(['deploy/ansible/site.yml'])
+    // #3866: the Gradle manifest is supply chain now too — both files earn the
+    // supply-chain review, and neither is refused (strayed, routed for review).
+    expect(supplyChainFiles(['apps/android/app/build.gradle.kts', 'deploy/ansible/site.yml']))
+      .toEqual(['apps/android/app/build.gradle.kts', 'deploy/ansible/site.yml'])
 
     expect(section).toContain('`reviewLanes`')
     expect(section).toMatch(/Everything else is writable, and it is yours to take/)

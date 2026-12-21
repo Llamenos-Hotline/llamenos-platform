@@ -260,6 +260,14 @@ export interface ReviewPayload {
   comments: ReviewInlineComment[]
 }
 
+/** Whether the composed review approves. The APPROVE decision is made HERE
+ *  (`buildReviewPayload`); a caller that branches on it — the crypto profile's
+ *  Fable final pass (ci.ts) — asks this predicate rather than naming the event
+ *  itself, so the one-file rail (guards.test.ts) keeps its meaning. */
+export function approves(payload: ReviewPayload | undefined): boolean {
+  return payload?.event === 'APPROVE'
+}
+
 /** One reviewer's contribution to the composed review. */
 export interface ReviewPayloadInput {
   reviewer: string

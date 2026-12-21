@@ -382,13 +382,19 @@ export function outOfScopeFindings(text: string): string[] {
  * model-TIER mitigation for reviewing-your-own-vendor (see `verifierFor`'s
  * doc comment) left as an operator dial, not baked in here. The model is
  * read from `FLEET_REVIEW_MODEL` (env), falling back to `sonnet` when unset
- * (e.g. a local `bun orchestrator/src/cli.ts` run outside CI).
+ * (e.g. a local `bun orchestrator/src/cli.ts` run outside CI). Read PER CALL,
+ * like `kimiReviewModel`, so a test — or an operator exporting it for one
+ * local run — sees it take effect without a process restart; the budget guard
+ * (`invokeVerifierEngine`) re-reads it on every review, so a dial naming Fable
+ * is guarded on every run, not just the first.
  * `.github/workflows/fleet-review.yml`'s `fleet-review` job sets this from
  * `vars.FLEET_REVIEW_MODEL` with the same default — so raising the
  * reviewer's tier (e.g. to `opus`) is one repo variable, never a code
  * change here.
  */
-const REVIEWER_MODEL = process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
+function reviewerModel(): string {
+  return process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
+}
 
 /**
  * Distinguishes WHY an engine run did not `reach` a verdict. Before this
@@ -895,7 +901,7 @@ export function reviewerInvocationForEngine(engine: ReviewRunEngine): ReviewerIn
   return {
     engine,
     binary: reviewerBinaryFor(engine),
-    model: engine === 'claude' ? REVIEWER_MODEL : kimiReviewModel(),
+    model: engine === 'claude' ? reviewerModel() : kimiReviewModel(),
   }
 }
 
@@ -2696,7 +2702,11 @@ export async function invokeVerifierEngine(input: {
 function withModelPinNotice(
   run: EngineRun, pin: string | undefined, required: ReviewRunEngine | undefined, budgetNotice?: string,
 ): EngineRun {
-  const notices: string[] = budgetNotice === undefined ? [] : [budgetNotice]
+  const notices: string[] = []
+  // The budget downgrade only mattered if claude actually ran: a review kimi
+  // answered never spent the claude model, and the pin notice (below) already
+  // says the pin was not honoured there.
+  if (budgetNotice !== undefined && (run.sessions ?? []).some((s) => s.engine === 'claude')) notices.push(budgetNotice)
   if (pin !== undefined) {
     const engines = [...new Set((run.sessions ?? []).map((s) => s.engine).filter((e) => e !== 'claude'))]
     if (engines.length > 0) {

@@ -624,10 +624,9 @@ export const SUPPLY_CHAIN_PATHS: readonly string[] = [
   '/.mcp.json',
   // The human gate itself — in every location GitHub reads it from. `.github/`
   // is searched BEFORE the root, so a new `.github/CODEOWNERS` would silently
-  // replace the one in force.
-  '/CODEOWNERS',
-  '.github/CODEOWNERS',
-  'docs/CODEOWNERS',
+  // replace the one in force. The basename pattern covers all three locations
+  // (root, `.github/`, `docs/`) at any depth, including ones not yet tracked.
+  'CODEOWNERS',
   // Agent configuration, as a whole (#2935). Settings and hooks execute code and
   // the agent definitions steer every worker. This is also what makes the
   // fragments that DECLARE lane scope unreachable by a grant: they are owned by
