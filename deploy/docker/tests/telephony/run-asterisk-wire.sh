@@ -18,7 +18,7 @@ KEEP=false
 
 AST_IMAGE="$(sed -n 's/^FROM \(andrius\/asterisk@sha256:[0-9a-f]\{64\}\).*/\1/p' "$ROOT/deploy/docker/Dockerfile.asterisk")"
 [[ -n "$AST_IMAGE" ]] || { echo "FAIL: no andrius/asterisk pin found in Dockerfile.asterisk" >&2; exit 2; }
-BUN_IMAGE="oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8"
+BUN_IMAGE="oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8"
 
 # The ARI credential is generated for this run and never committed: the committed ari.conf carries a
 # placeholder, rendered into a temp dir that is mounted over it. WIRE_PBX_PASSWORD may be set to pin it.

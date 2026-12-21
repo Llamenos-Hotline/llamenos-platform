@@ -16,7 +16,7 @@ import { codeOwnersOf, parseCodeOwners } from '../../orchestrator/src/board.js'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import ts from 'typescript'
 import {
   approvalSources, approveEventViolations, checkRunsViolations, orchestratorSources, statusesViolations,
@@ -1725,6 +1725,120 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // A path-derived revalidate would make it a second, redundant copy of the
       // platform map — the thing detect-changed-platforms.sh exists to prevent.
       expect(line).not.toContain('steps.filter.outputs')
+    })
+
+    // #3688: the on-demand rehearsal is a `workflow_dispatch` of this same
+    // workflow, so "limited to the platforms the change detection selects" holds
+    // only if no heavy suite can be selected any other way. A dispatch input, or
+    // an event-name term in a suite's own gate, would be a second selector that
+    // could drift from the queue's. Pinned so nobody "simplifies" the rehearsal
+    // into running everything, or into choosing platforms by hand.
+    it.each(HEAVY)('"%s" is selected by the change outputs alone: the dispatch run and the queue judge it identically', (job) => {
+      const gate = jobLevelIf(jobBlock(ciYaml(), job))
+      expect(gate, `"${job}" must not branch on the event in its own gate`).not.toContain('github.event_name')
+      expect(gate, `"${job}" must not be selectable by a dispatch input`).not.toContain('inputs.')
+      expect(evalJobIf(gate, { ...allPathsTrue('merge_group'), ios: 'false', android: 'false', desktop: 'false', backend: 'false' }),
+        `"${job}" runs on a dispatch/queue that selected no platform`).toBe(false)
+    })
+
+    it('the dispatch trigger carries no inputs, so the platforms cannot be chosen by hand', () => {
+      const on = ciYaml().slice(ciYaml().indexOf('\non:'), ciYaml().indexOf('\nconcurrency:'))
+      expect(on).toMatch(/\n {2}workflow_dispatch:\n/)
+      expect(on).not.toMatch(/\n {4}inputs:/)
+    })
+
+    // #3688: on a pull_request a skipped E2E job reads as green. The PR must say
+    // it did NOT run, in both the coverage audit and ci-status, and a rehearsal
+    // dispatch must not be reported as a deferral. Run the audit step's own
+    // script rather than reading its text.
+    describe('a PR says E2E did not run (#3688)', () => {
+      const auditScript = (): string => {
+        const block = jobBlock(ciYaml(), 'platform-suite-coverage')
+        const at = block.indexOf('        run: |\n')
+        if (at === -1) throw new Error('platform-suite-coverage audit step has no run block')
+        return block.slice(at + '        run: |\n'.length).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n')
+      }
+      const audit = (env: Record<string, string>): { notRun: string; summary: string; code: number | null } => {
+        const dir = mkdtempSync(join(tmpdir(), 'psc-'))
+        try {
+          const out = join(dir, 'out'), summary = join(dir, 'summary')
+          writeFileSync(out, ''); writeFileSync(summary, '')
+          const base = {
+            IOS: 'false', IOS_COMPILE: 'false', ANDROID: 'false', DESKTOP: 'false', BACKEND: 'false', CRYPTO: 'false',
+            DESKTOP_FORCED_FULL: 'false', ANDROID_FORCED_FULL: 'false', IOS_FORCED_FULL: 'false',
+            R_IOS_COMPILE: 'skipped', R_IOS_BUILD: 'skipped', R_ANDROID_BUILD: 'skipped',
+            R_IOS_E2E: 'skipped', R_ANDROID_E2E: 'skipped', R_E2E: 'skipped', R_DESKTOP_E2E: 'skipped', R_BACKEND_BDD: 'skipped', R_CRYPTO: 'skipped',
+          }
+          const r = spawnSync('bash', ['-c', auditScript()], {
+            env: { PATH: process.env.PATH ?? '', ...base, ...env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary },
+            encoding: 'utf8',
+          })
+          const m = readFileSync(out, 'utf8').match(/^not_run=(.*)$/m)
+          return { notRun: m?.[1] ?? '<no output>', summary: readFileSync(summary, 'utf8'), code: r.status }
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      }
+
+      it('names every skipped E2E suite for the selected platforms and says NOT RUN, never passed', () => {
+        // android-build-test and backend-bdd report on the PR head too (#3788),
+        // so they are successes here, not deferrals: naming them as NOT RUN
+        // would be a lie in the other direction.
+        const r = audit({
+          EVENT_NAME: 'pull_request', IOS: 'true', IOS_COMPILE: 'true', ANDROID: 'true', DESKTOP: 'true', BACKEND: 'true',
+          R_IOS_COMPILE: 'success', R_ANDROID_BUILD: 'success', R_BACKEND_BDD: 'success',
+        })
+        expect(r.code).toBe(0)
+        for (const suite of ['ios-e2e', 'android-e2e', 'e2e', 'desktop-e2e']) expect(r.notRun.split(' ')).toContain(suite)
+        for (const ran of ['android-build-test', 'backend-bdd']) expect(r.notRun.split(' ')).not.toContain(ran)
+        expect(r.summary).toContain('E2E: NOT RUN on this PR')
+        expect(r.summary).toContain('merge queue')
+        expect(r.summary).not.toMatch(/E2E: (passed|green)/i)
+      })
+
+      it('calls a skipped PR-head suite wiring drift, not a deferral (#3788)', () => {
+        const skippedPrHead: Array<Record<string, string>> = [{ ANDROID: 'true' }, { BACKEND: 'true' }]
+        for (const skipped of skippedPrHead) {
+          const r = audit({ EVENT_NAME: 'pull_request', ...skipped })
+          expect(r.code).toBe(1)
+          expect(r.summary).not.toContain('E2E: NOT RUN on this PR')
+        }
+      })
+
+      it('states "not applicable" rather than staying silent when no platform with a queue-only suite is selected', () => {
+        const r = audit({ EVENT_NAME: 'pull_request' })
+        expect(r.code).toBe(0)
+        expect(r.notRun).toBe('')
+        expect(r.summary).toContain('E2E: not applicable')
+      })
+
+      it.each(['merge_group', 'workflow_dispatch'])('reports nothing as not run on %s, where the suites ran', (event) => {
+        const r = audit({
+          EVENT_NAME: event, IOS: 'true', ANDROID: 'true', DESKTOP: 'true', BACKEND: 'true',
+          R_IOS_BUILD: 'success', R_IOS_E2E: 'success', R_ANDROID_BUILD: 'success', R_ANDROID_E2E: 'success',
+          R_E2E: 'success', R_DESKTOP_E2E: 'success', R_BACKEND_BDD: 'success',
+        })
+        expect(r.code).toBe(0)
+        expect(r.notRun).toBe('')
+        expect(r.summary).not.toContain('NOT RUN')
+      })
+
+      it('still fails, rather than calling it a deferral, when a suite is skipped on the queue or a dispatch', () => {
+        for (const event of ['merge_group', 'workflow_dispatch']) {
+          expect(audit({ EVENT_NAME: event, ANDROID: 'true' }).code, event).toBe(1)
+          // A forced-full platform is a gap even when its own flag is false (#3840).
+          expect(audit({ EVENT_NAME: event, DESKTOP_FORCED_FULL: 'true' }).code, `${event} forced-full`).toBe(1)
+        }
+      })
+
+      it('hands the list to ci-status, whose last line then cannot read as a bare pass', () => {
+        expect(jobBlock(ciYaml(), 'platform-suite-coverage')).toMatch(/outputs:\n\s+not_run: \$\{\{ steps\.audit\.outputs\.not_run \}\}/)
+        const status = jobBlock(ciYaml(), 'ci-status')
+        expect(status).toContain('SUITES_NOT_RUN: ${{ needs.platform-suite-coverage.outputs.not_run }}')
+        const notRunBranch = status.slice(status.indexOf('if [[ -n "$SUITES_NOT_RUN" ]]'))
+        expect(notRunBranch).toContain('NOT RUN (they run in the merge queue)')
+        expect(notRunBranch.indexOf('exit 0')).toBeLessThan(notRunBranch.indexOf('echo "All checks passed!"'))
+      })
     })
 
     it('`ci-status` treats a skipped job as success, so suppressing these does not fail main', () => {

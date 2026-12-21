@@ -1,14 +1,16 @@
 /**
  * No `integer[]` column in the schema (#3225).
  *
- * Bun 1.3.5 — the version dev and CI pin — throws ERR_POSTGRES_INVALID_BINARY_DATA
- * when it decodes an EMPTY `int4[]` in a parameterised result. It is raised by
- * Bun's native driver before Drizzle sees a value, so `db/pg-array-patch.ts`
- * (which runs after the driver) cannot intercept it, and a column that can hold
- * `{}` makes every parameterised read of that row throw, INSERT … RETURNING
- * included. `shifts.days` was exactly that, and `files.received_chunks` before
- * it (#3202). `smallint[]`, `bigint[]`, `text[]` and the rest decode empty
- * arrays fine, so the rule is: an array column of small integers is `smallint[]`.
+ * Bun 1.3.5 — the version dev and CI pinned when this rule was made — threw
+ * ERR_POSTGRES_INVALID_BINARY_DATA when it decoded an EMPTY `int4[]` in a
+ * parameterised result. It is raised by Bun's native driver before Drizzle sees
+ * a value, so `db/pg-array-patch.ts` (which runs after the driver) cannot
+ * intercept it, and a column that can hold `{}` makes every parameterised read
+ * of that row throw, INSERT … RETURNING included. `shifts.days` was exactly
+ * that, and `files.received_chunks` before it (#3202). `smallint[]`, `bigint[]`,
+ * `text[]` and the rest decode empty arrays fine, so the rule is: an array
+ * column of small integers is `smallint[]`. The repo now pins one Bun version
+ * everywhere (#3865); the rule holds regardless of which Bun that is.
  *
  * This guard is the rule's one home. It walks every table the schema declares,
  * so a column added later is judged without anyone remembering the rule.

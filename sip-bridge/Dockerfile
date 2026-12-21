@@ -3,9 +3,10 @@
 ARG TARGETARCH
 
 # Builder and runtime are the same Bun release, pinned to the same image and
-# digest as deploy/docker/Dockerfile's `deps` stage and independently of
-# .mise.toml's dev/CI tool pin (see that stage for why the two may diverge).
-FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS base
+# digest as deploy/docker/Dockerfile's `deps` stage and to .mise.toml's dev/CI
+# tool pin — one Bun version everywhere (#3865), enforced by
+# scripts/ci/bun-version-pins.test.ts.
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS base
 WORKDIR /app
 
 # Install dependencies
@@ -44,7 +45,7 @@ ADD https://curl.se/ca/cacert.pem.sha256 /cacert.pem.sha256
 # trusted emSign ECC Root CA - G3 and accepted chains through the eMudhra intermediates
 # whose private keys were disclosed on 2026-10-20 (#2582); 1.4.5 drops that root.
 # Dependabot watches this directory; both trust-store scripts verify the result.
-FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS runtime-base
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS runtime-base
 WORKDIR /app
 
 # Outstanding Debian security updates on top of the pinned base, as in

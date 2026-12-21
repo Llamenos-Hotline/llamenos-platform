@@ -85,7 +85,7 @@ on:
 permissions: {}  # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   # The same classification as ci.yml's `changes` job — the one shared path map

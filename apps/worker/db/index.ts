@@ -62,7 +62,7 @@ function nonNegativeInt(name: string, raw: string | undefined, fallback: number)
  * a local database. (The server's background pollers keep about one connection warm.)
  *
  * The 0 this replaced (2e305c822) worked around a Bun SQL idle timer that crashed the
- * server; the Bun this repo pins (1.3.5) closes idle connections cleanly, and
+ * server; the Bun this repo pins (1.5.0, #3865) closes idle connections cleanly, and
  * __tests__/integration-bun/pool-idle-reclaim.test.ts holds it to that.
  */
 export const DEV_IDLE_TIMEOUT_SECONDS = 30
