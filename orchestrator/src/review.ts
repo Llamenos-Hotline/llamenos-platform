@@ -12,7 +12,6 @@ import type { VerifyInput, VerifyReport } from './verify.js'
 import { gh } from './gh.js'
 import { IN_VERIFICATION_ENV } from './verification-guards.js'
 import { fleetRuntimeRoot } from './provenance.js'
-import { HIGH_IMPACT_PATHS } from './impact.js'
 import { briefReadCoverage, describeIncompleteRead } from './brief-coverage.js'
 import {
   chunkReviewDiff, describeDiffCoverage, diffReadCoverage, reviewDiffSection, writeReviewDiff,
@@ -20,11 +19,8 @@ import {
   type DiffCoverage, type ReviewDiffInput, type ReviewDiffPlan,
 } from './review-diff.js'
 import { sessionInputDigests, type ReviewSession } from './review-provenance.js'
-import {
-  reserveFableReviewInvocation,
-  type FableReviewInvocationKind,
-} from './review-budget.js'
-import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } from './review-lessons.js'
+import { isFableModel, type FablePassSlot } from './review-budget.js'
+import { FABLE_GUARD_MODEL } from './review-profiles.js'
 import { FINDINGS_CONTRACT, normalizeFindingsVerdict } from './review-findings.js'
 
 const execFileAsync = promisify(execFile)
@@ -45,100 +41,6 @@ export class VerifierTamperedWorktreeError extends Error {
     super(message)
     this.name = 'VerifierTamperedWorktreeError'
   }
-}
-
-/** The Claude Code subagent that reviews cryptographic diffs against the
- *  current HPKE/Ed25519/X25519 architecture — see
- *  `.claude/agents/crypto-security-reviewer.md`. */
-export const CRYPTO_SECURITY_REVIEWER_AGENT = 'crypto-security-reviewer'
-
-/**
- * The reviewer profile every supply-chain diff earns (#3860, corrected):
- * CI, workflow, deploy, dependency/lockfile and image changes need a PASS
- * from THIS reviewer — pinned to Opus in its definition — before approval.
- * Never `crypto-security-reviewer`, which is reserved for crypto, keys,
- * identity and protocol paths (#3866): a tooling or CI PR does not trigger
- * the scarce encryption-critical specialist by label, path or prose.
- */
-export const SUPPLY_CHAIN_REVIEWER_AGENT = 'supply-chain-reviewer'
-
-/**
- * Keywords that pick the crypto/auth/session/sigchain subset OUT of
- * `HIGH_IMPACT_PATHS` (impact.ts) rather than retyping those paths as a
- * second literal list here. `HIGH_IMPACT_PATHS` is the single source of
- * truth for "this path is sensitive"; this file only needs to know WHICH
- * of those sensitive paths are specifically cryptographic — a path added to
- * `HIGH_IMPACT_PATHS` that matches one of these keywords is automatically
- * covered here too, so the two lists cannot drift apart the way two
- * independently-maintained lists inevitably do.
- */
-const CRYPTO_PATH_KEYWORDS: readonly string[] = [
-  'crypto', 'auth', 'session', 'webauthn', 'sigchain',
-  'server-identity', 'agent-identity', 'timing-safe', 'blind-index',
-  'platform.ts', 'CryptoService', 'protocol/schemas',
-]
-
-export const CRYPTO_REVIEW_PATHS: readonly string[] = HIGH_IMPACT_PATHS.filter((p) =>
-  CRYPTO_PATH_KEYWORDS.some((k) => p.toLowerCase().includes(k.toLowerCase())))
-
-/**
- * Any diff touching `packages/crypto/`, `packages/protocol/schemas/`,
- * `crypto-labels.json`, or auth/session/sigchain code needs the
- * crypto-security-reviewer's eyes on it — a mistake in any of those is not
- * a bug, it is an identity disclosure, which is this project's entire
- * threat model.
- */
-export function isCryptoDiff(changedFiles: string[]): boolean {
-  return changedFiles.some((f) => CRYPTO_REVIEW_PATHS.some((p) => f.startsWith(p) || f.includes(`/${p}`)))
-}
-
-/**
- * Distinctive crypto vocabulary, matched case-insensitively against the PR's
- * TITLE AND DESCRIPTION — the "and from the PR itself" half of the review-set
- * decision (#1158): a PR that is plainly a crypto change gets the crypto
- * review whether or not anyone remembered the label, and whether or not the
- * paths it touches happen to be on `CRYPTO_REVIEW_PATHS`.
- *
- * Deliberately narrow, and deliberately NOT `CRYPTO_PATH_KEYWORDS`: that
- * list is matched against PATHS, where `auth` or `session` is a strong
- * signal. Matched against free prose it is noise — "authorisation",
- * "session timeout", "the crypto lane" would each pull in a review nobody
- * needs, and a review set that fires on everything is one nobody trusts.
- * Every entry here is a term that is hard to write by accident.
- */
-const CRYPTO_TEXT_KEYWORDS: readonly string[] = [
-  'hpke', 'ed25519', 'x25519', 'xchacha20', 'chacha20', 'aes-gcm', 'sframe',
-  'sigchain', 'openmls', 'uniffi', 'e2ee', 'end-to-end encrypt',
-  'envelope encrypt', 'key wrap', 'crypto label', 'domain separation',
-  'per-user key', 'forward secrecy', 'keystore', 'keychain',
-]
-
-/** Whether a PR's own prose says it is a cryptographic change. Case
- *  insensitive; `''` (no description available) is never a match. */
-export function isCryptoDescription(description: string): boolean {
-  const text = description.toLowerCase()
-  return CRYPTO_TEXT_KEYWORDS.some((k) => text.includes(k))
-}
-
-/**
- * The reviewers a diff requires ON TOP of the general non-author review
- * (`secondOpinion` below), which is mandatory for every diff and is never
- * listed here. For a crypto change that is exactly one thing: the
- * crypto-security-reviewer agent, as an ADDITIONAL mandatory reviewer, never
- * a substitute for the general opinion.
- *
- * `description` is the PR's title and body. It is an OR with the path check,
- * never an AND: either signal alone puts the reviewer in the set. Defaulted
- * so a caller that has only a file list (the pre-PR loop) is unchanged.
- *
- * Under #1158 this is one of the two inputs to the review set the fleet review
- * runs, alongside the PR's `-reviewer` labels — so a crypto review is not
- * "advisory": its FAIL requests changes. Code-owner review still applies on
- * top; this only means the human who approves starts from a security review
- * instead of from scratch.
- */
-export function requiredAdditionalReviewers(changedFiles: string[], description = ''): readonly string[] {
-  return isCryptoDiff(changedFiles) || isCryptoDescription(description) ? [CRYPTO_SECURITY_REVIEWER_AGENT] : []
 }
 
 /**
@@ -236,39 +138,51 @@ even when the section is long.`
 export const VERDICT_CONTRACT = FINDINGS_CONTRACT
 
 /**
+ * The general reviewer's agent definition — the SINGLE SOURCE of its role
+ * text and checklist (#3866 gate F4). Resolved from this module's own URL
+ * (never cwd), the same version-boundary discipline as `REVIEWER_AGENT_FILE`:
+ * in CI this code runs from the BASE checkout, so it loads the BASE copy of
+ * the definition, never the PR head's (whose `.claude/` is stripped from the
+ * reviewer-facing export anyway). Before this, the role text lived here as a
+ * literal and `.claude/agents/general-reviewer.md` was a second, unread copy
+ * that nothing loaded and would silently drift; now the file IS the brief's
+ * body and this constant only appends the shared contracts.
+ */
+export const GENERAL_REVIEWER_AGENT_FILE = fileURLToPath(
+  new URL('../../.claude/agents/general-reviewer.md', import.meta.url))
+
+/**
+ * Loads the general reviewer's instructions (the definition body, frontmatter
+ * removed). Fail CLOSED: a missing, unreadable or empty definition throws at
+ * module load rather than producing a brief with no role text — a review
+ * whose instructions silently vanished is worse than one that errors, the
+ * same rule the specialist registry enforces.
+ */
+function loadGeneralReviewerInstructions(): string {
+  const text = readFileSync(GENERAL_REVIEWER_AGENT_FILE, 'utf8').replace(/\r\n/g, '\n')
+  const match = /^---\n[\s\S]*?\n---\n([\s\S]*)$/.exec(text)
+  const body = (match?.[1] ?? '').trim()
+  if (body === '') {
+    throw new Error(
+      `the general reviewer's instructions could not be loaded from ${GENERAL_REVIEWER_AGENT_FILE} — ` +
+      'a review whose role text is missing is not a review; refusing to run with an empty brief')
+  }
+  return body
+}
+
+/**
  * Spec rail 1, and the reason a live lane is defensible at all. This brief is
  * sent verbatim to whichever engine `verifierFor` selects, ahead of the diff
- * itself. Every sentence here corresponds to a rule this file enforces in
- * code — the brief is not decoration, it is the reviewer's only way of
- * knowing what it is being asked to do and what it must refuse to do.
+ * itself. The role text and "Check, at minimum" list are loaded from
+ * `general-reviewer.md` (one source, see `GENERAL_REVIEWER_AGENT_FILE`); the
+ * shared read-only, diff-scope and verdict contracts are appended here in
+ * code so the generalist and every specialist are bound by the SAME copies.
+ * Every sentence corresponds to a rule this file enforces in code — the brief
+ * is not decoration, it is the reviewer's only way of knowing what it is being
+ * asked to do and what it must refuse to do.
  */
-export const VERIFIER_BRIEF = `You are the non-author reviewer for a pull request opened by an autonomous \
-coding agent working on Llámenos, a secure crisis response hotline. Callers' \
-and volunteers' safety depends on this codebase; treat every diff as if a \
-mistake in it could disclose a caller's or volunteer's identity to a \
-well-funded adversary.
-
-You are running on a DIFFERENT engine from the one that wrote this diff. \
-That is deliberate: a model reviewing its own output shares its own blind \
-spots, so your job only has value because your failure modes are different \
-from the author's. Do not defer to the author's own commit messages or PR \
-description as if they settled the question — read the diff yourself.
-
-${READ_ONLY_CONTRACT}
-
-${DIFF_SCOPE_CONTRACT}
-
-Check, at minimum:
-- Does the diff do what the PR claims, and nothing else?
-- Is it confined to the files and directories the author's lane owns?
-- Does it introduce any secret, credential, or key material into the repo?
-- Does it weaken any existing test, assertion, or security check rather than
-  fixing the underlying problem?
-- For anything touching crypto, auth, sessions, or identity: does it uphold
-  the zero-knowledge and per-user encryption guarantees this project
-  requires, or does it quietly narrow them?
-
-${VERDICT_CONTRACT}`
+export const VERIFIER_BRIEF = `${loadGeneralReviewerInstructions()}\n\n` +
+  `${READ_ONLY_CONTRACT}\n\n${DIFF_SCOPE_CONTRACT}\n\n${VERDICT_CONTRACT}`
 
 /**
  * The engine every fleet review verdict comes from FIRST — KIMI, by
@@ -480,13 +394,19 @@ export function outOfScopeFindings(text: string): string[] {
  * model-TIER mitigation for reviewing-your-own-vendor (see `verifierFor`'s
  * doc comment) left as an operator dial, not baked in here. The model is
  * read from `FLEET_REVIEW_MODEL` (env), falling back to `sonnet` when unset
- * (e.g. a local `bun orchestrator/src/cli.ts` run outside CI).
+ * (e.g. a local `bun orchestrator/src/cli.ts` run outside CI). Read PER CALL,
+ * like `kimiReviewModel`, so a test — or an operator exporting it for one
+ * local run — sees it take effect without a process restart; the budget guard
+ * (`invokeVerifierEngine`) re-reads it on every review, so a dial naming Fable
+ * is guarded on every run, not just the first.
  * `.github/workflows/fleet-review.yml`'s `fleet-review` job sets this from
  * `vars.FLEET_REVIEW_MODEL` with the same default — so raising the
  * reviewer's tier (e.g. to `opus`) is one repo variable, never a code
  * change here.
  */
-const REVIEWER_MODEL = process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
+function reviewerModel(): string {
+  return process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
+}
 
 /**
  * Distinguishes WHY an engine run did not `reach` a verdict. Before this
@@ -544,9 +464,6 @@ const REVIEWER_MODEL = process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
  *     whole review for it. Never crosses to the other engine for the same
  *     reason `'budget-exhausted'` does — a second vendor would repeat the
  *     full read to reach the same missing line.
- *   - `'review-quota-exhausted'`: the shared four-invocation Fable ISO-week
- *     budget refused the spawn, or its state could not be verified. No Claude
- *     process started; the non-Fable engine may still carry the review.
  */
 export type EngineFailureKind =
   | 'engine-misconfigured'
@@ -556,7 +473,6 @@ export type EngineFailureKind =
   | 'brief-unread'
   | 'diff-unread'
   | 'verdict-missing'
-  | 'review-quota-exhausted'
 
 /**
  * `claude`'s own, stable error text for a `--model` id its build does not
@@ -734,9 +650,6 @@ export function kimiReviewerModelProblem(resolution: KimiModelResolution | undef
  *     own configuration (it never receives `FLEET_REVIEW_MODEL`, a claude
  *     model id), claude from `FLEET_REVIEW_MODEL` — so a model-id rejection
  *     on one side genuinely says nothing about whether the other can run.
- *   - `'review-quota-exhausted'` DOES cross: the capped Fable process never
- *     started, and the kimi fallback spends no Fable slot. The refusal itself
- *     is never retried as an unreadable model response.
  *   - `'budget-exhausted'` does NOT cross: the engine answered, ran a full
  *     session, and spent its whole budget without a verdict. That is not
  *     "the engine cannot run" — it is "this brief under this budget cannot
@@ -1000,7 +913,7 @@ export function reviewerInvocationForEngine(engine: ReviewRunEngine): ReviewerIn
   return {
     engine,
     binary: reviewerBinaryFor(engine),
-    model: engine === 'claude' ? REVIEWER_MODEL : kimiReviewModel(),
+    model: engine === 'claude' ? reviewerModel() : kimiReviewModel(),
   }
 }
 
@@ -1355,9 +1268,9 @@ export function reviewFilesSection(
  * and nothing else?" and the `## Pull request` section used to carry the PR
  * NUMBER and nothing else (`FLEET_CI_PR`, ci.ts), so that question had no
  * answerable form: the claim was never in the prompt (#1696). The pipeline
- * already read the description — `decideReviewSet` passes it to
- * `requiredAdditionalReviewers` to decide whether the crypto reviewer joins
- * the set — and then discarded it before any prompt was built.
+ * already read the title and body — and then discarded them before any prompt
+ * was built. (Prose no longer selects profiles, #3866; the claim is shown to
+ * the reviewers, not scanned for keywords.)
  *
  * Optional everywhere it travels. A caller with no PR (the pre-PR review
  * loop, `runReviewLoop`) or an unreadable PR read passes nothing and gets
@@ -1594,15 +1507,13 @@ export function prClaimSection(pr: string, claim?: PrClaim): string {
  */
 export function buildReviewPrompt(
   pr: string, diff: ReviewDiffPlan, report: VerifyReport, exportDir: string, baseDir?: string, claim?: PrClaim,
-  lessons?: readonly ReviewLesson[],
 ): string {
   const impactNote = report.impact === 'high'
     ? `\n\nThis diff was classified HIGH IMPACT for:\n${report.impactReasons.map((r) => `- ${r}`).join('\n')}\n\n` +
       `Give it a slower, more careful pass than a routine diff would get.`
     : ''
   const files = reviewFilesSection(report.changedFiles, exportDir, baseDir)
-  const lessonText = reviewLessonSection(lessons ?? readValidatedReviewLessons(), report.changedFiles)
-  return `${VERIFIER_BRIEF}${impactNote}\n\n${lessonText === '' ? '' : `${lessonText}\n`}` +
+  return `${VERIFIER_BRIEF}${impactNote}\n\n` +
     `${prClaimSection(pr, claim)}\n\n${files}\n\n${reviewDiffSection(diff)}\n`
 }
 
@@ -2732,6 +2643,13 @@ export async function invokeVerifierEngine(input: {
    *  list to. */
   pr?: string
   changedFiles?: readonly string[]
+  /** The weekly ledger slot reserved for this Fable PASS (review-budget.ts,
+   *  ci.ts). Present only when the run that would otherwise approve reserved
+   *  one. The budget guard below honours a Fable model id only with a slot:
+   *  without one, ANY Fable id — a definition's pin or the operator's dial —
+   *  runs on Opus, so no config can bypass the ledger. Every process of the
+   *  pass (chunks, salvage, verdict re-ask) rides this one reservation. */
+  fableSlot?: FablePassSlot
 }): Promise<EngineRun> {
   // `reviewerInvocationForEngine` — never a literal engine/model pair
   // inlined here, and never a value borrowed from the OTHER engine's
@@ -2741,7 +2659,16 @@ export async function invokeVerifierEngine(input: {
   // overrides the resolved claude default. The primary/fallback positions
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
   // resolves) — except for a reviewer that names its own (`requiredEngine`).
-  const claudeModel = input.modelPin ?? reviewerInvocationForEngine('claude').model
+  const requestedModel = input.modelPin ?? reviewerInvocationForEngine('claude').model
+  // THE BUDGET GUARD (#3866): a Fable id without a reserved weekly slot runs
+  // on Opus. This is the one choke point every claude session passes through,
+  // so neither a definition's `model:` line nor `FLEET_REVIEW_MODEL` can
+  // spend the scarce model outside the ledger.
+  const budgetNotice = isFableModel(requestedModel) && input.fableSlot === undefined
+    ? `Fable model id "${requestedModel}" arrived without a reserved weekly slot — the budget guard ran this review on ` +
+      `${FABLE_GUARD_MODEL} instead; no dial or definition may bypass the Fable ledger`
+    : undefined
+  const claudeModel = budgetNotice === undefined ? requestedModel : FABLE_GUARD_MODEL
   const primary = input.requiredEngine ?? reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
   // head, a profile review, the operator-box worktree path), so no caller can hand a reviewer a tree without its generated
@@ -2765,14 +2692,15 @@ export async function invokeVerifierEngine(input: {
     const run = plans.length === 1
       ? runs[0] as EngineRun
       : { ...combineChunkRuns(runs, plans), sessions: runs.flatMap((r) => r.sessions ?? []) }
-    return withModelPinNotice(run, input.modelPin, input.requiredEngine)
+    return withModelPinNotice(run, input.modelPin, input.requiredEngine, budgetNotice)
   } finally {
     await diffParts.cleanup()
   }
 }
 
 /**
- * The notice an unhonoured model pin leaves on the run (see `modelPin`).
+ * The notice an unhonoured model pin leaves on the run (see `modelPin`), and
+ * the budget guard's downgrade notice (see `fableSlot`).
  *
  * A pin is a claude model id, so it is honoured exactly where claude ran. When
  * any session of the run was answered by another engine, the review was NOT
@@ -2783,15 +2711,26 @@ export async function invokeVerifierEngine(input: {
  * a bad diff, and failing the review for it would block a merge for a reason
  * its author cannot fix.
  */
-function withModelPinNotice(run: EngineRun, pin: string | undefined, required: ReviewRunEngine | undefined): EngineRun {
-  if (pin === undefined) return run
-  const engines = [...new Set((run.sessions ?? []).map((s) => s.engine).filter((e) => e !== 'claude'))]
-  if (engines.length === 0) return run
-  const notice = `model pin ${pin} not honoured on engine ${engines.join(', ')}: a pin is a claude model id and ` +
-    `${engines.join(', ')} resolves its own model, so the pinned model did not review this diff ` +
-    (required === 'claude'
-      ? '(this reviewer requires claude whatever FLEET_REVIEW_PRIMARY says: claude could not run, so fix the claude engine)'
-      : '(set FLEET_REVIEW_PRIMARY=claude for the pin to apply)')
+function withModelPinNotice(
+  run: EngineRun, pin: string | undefined, required: ReviewRunEngine | undefined, budgetNotice?: string,
+): EngineRun {
+  const notices: string[] = []
+  // The budget downgrade only mattered if claude actually ran: a review kimi
+  // answered never spent the claude model, and the pin notice (below) already
+  // says the pin was not honoured there.
+  if (budgetNotice !== undefined && (run.sessions ?? []).some((s) => s.engine === 'claude')) notices.push(budgetNotice)
+  if (pin !== undefined) {
+    const engines = [...new Set((run.sessions ?? []).map((s) => s.engine).filter((e) => e !== 'claude'))]
+    if (engines.length > 0) {
+      notices.push(`model pin ${pin} not honoured on engine ${engines.join(', ')}: a pin is a claude model id and ` +
+        `${engines.join(', ')} resolves its own model, so the pinned model did not review this diff ` +
+        (required === 'claude'
+          ? '(this reviewer requires claude whatever FLEET_REVIEW_PRIMARY says: claude could not run, so fix the claude engine)'
+          : '(set FLEET_REVIEW_PRIMARY=claude for the pin to apply)'))
+    }
+  }
+  if (notices.length === 0) return run
+  const notice = notices.join('\n')
   process.stderr.write(`warning: ${notice}\n`)
   return { ...run, modelPinNotice: notice }
 }
@@ -2977,7 +2916,7 @@ async function runReviewerEngines(
     // ── Position 1: the PRIMARY engine ──
     const primaryRun = primary === 'kimi'
       ? await runKimiOnce({ prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: kimiEnv, timeoutMs: input.timeoutMs })
-      : await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs, kind: diffPlan.chunk === undefined ? 'review' : 'chunk', pr: input.pr })
+      : await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs })
     if (primaryRun.reached) return produced(await recoverMissingVerdict(primaryRun, salvage), primaryRun)
 
     // ── An exhausted budget: salvage, never cross ──
@@ -3004,7 +2943,7 @@ async function runReviewerEngines(
       `${primaryRun.assistantText}\n${primaryRun.diagnostics}`)) return produced(primaryRun, primaryRun)
 
     const fallbackRun = primary === 'kimi'
-      ? await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs, kind: diffPlan.chunk === undefined ? 'review' : 'chunk', pr: input.pr })
+      ? await runClaudeOnce({ model: claudeModel, prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: claudeEnv, maxTurns, timeoutMs: input.timeoutMs })
       : await runKimiOnce({ prompt, exportDir: input.exportDir, baseDir: input.baseDir, diffPlan, projectRoot, env: kimiEnv, timeoutMs: input.timeoutMs })
     if (fallbackRun.reached) {
       return produced({ ...(await recoverMissingVerdict(fallbackRun, salvage)), fallbackFor: primary }, fallbackRun)
@@ -3108,9 +3047,7 @@ interface SalvageContext {
  * with anything to salvage, and the call is a couple of turns, not a review.
  *
  * A salvage call that crashes, times out, or answers without a readable verdict
- * returns the exhausted run UNCHANGED. A Fable reservation refusal instead
- * returns `review-quota-exhausted`, because no salvage process ran; that quota
- * outcome must not be disguised as an unreadable answer. A reviewer's
+ * returns the exhausted run UNCHANGED. A reviewer's
  * budget running out must never become a SECOND way for the review to fail
  * noisily.
  */
@@ -3122,13 +3059,7 @@ async function salvagePartialVerdict(run: EngineRun, ctx: SalvageContext): Promi
     lastWords: run.assistantText,
     diagnostics: run.diagnostics,
   })
-  let text: string
-  try {
-    text = await runSalvageOnce({ engine, prompt, ctx, kind: 'salvage' })
-  } catch (error) {
-    if (error instanceof ReviewQuotaRefusal) return reviewQuotaRefusalRun(run, error.message)
-    throw error
-  }
+  const text = await runSalvageOnce({ engine, prompt, ctx })
   const verdict = parseVerdict(text)
   // UNREADABLE means the salvage call produced no verdict line of its own.
   // Nothing to publish, so nothing changes.
@@ -3183,15 +3114,9 @@ export function buildVerdictReaskPrompt(input: { pr: string; review: string }): 
 async function recoverMissingVerdict(run: EngineRun, ctx: SalvageContext): Promise<EngineRun> {
   if (!run.reached || parseVerdict(run.assistantText) !== 'UNREADABLE') return run
   const engine = run.engine ?? 'claude'
-  let answer: string
-  try {
-    answer = await runSalvageOnce({
-      engine, ctx, kind: 'verdict-reask', prompt: buildVerdictReaskPrompt({ pr: ctx.pr, review: run.assistantText }),
-    })
-  } catch (error) {
-    if (error instanceof ReviewQuotaRefusal) return reviewQuotaRefusalRun(run, error.message)
-    throw error
-  }
+  const answer = await runSalvageOnce({
+    engine, ctx, prompt: buildVerdictReaskPrompt({ pr: ctx.pr, review: run.assistantText }),
+  })
   const reply = finalLine(answer)
   const verdict = reply === undefined ? 'UNREADABLE' : parseVerdict(reply)
   // A recovered PASS enables a merge, so it is the one outcome held to more
@@ -3229,27 +3154,15 @@ async function recoverMissingVerdict(run: EngineRun, ctx: SalvageContext): Promi
  * for a budget, and NO read grant at all (`salvageArgs`).
  *
  * Returns the assistant text, or `''` when the engine failed. Engine failures
- * are swallowed on purpose; a reservation refusal throws the internal
- * ReviewQuotaRefusal so the caller can publish the quota outcome instead.
+ * are swallowed on purpose. The claude model here is the one
+ * `invokeVerifierEngine` already resolved — budget guard included — so a
+ * salvage call inside a Fable pass rides that pass's one reservation and no
+ * second ledger entry is ever made for it.
  */
-class ReviewQuotaRefusal extends Error {}
-
-function reviewQuotaRefusalRun(run: EngineRun, reason: string): EngineRun {
-  return {
-    reached: false,
-    engine: run.engine,
-    ...(run.fallbackFor === undefined ? {} : { fallbackFor: run.fallbackFor }),
-    assistantText: '',
-    failureKind: 'review-quota-exhausted',
-    diagnostics: [run.diagnostics, reason].filter((text) => text.trim() !== '').join('\n'),
-  }
-}
-
 async function runSalvageOnce(input: {
   engine: ReviewRunEngine
   prompt: string
   ctx: SalvageContext
-  kind: Extract<FableReviewInvocationKind, 'salvage' | 'verdict-reask'>
 }): Promise<string> {
   const { ctx } = input
   if (input.engine === 'kimi') {
@@ -3282,10 +3195,6 @@ async function runSalvageOnce(input: {
       await rm(briefPath, { force: true })
     }
   }
-  const reservation = await reserveFableReviewInvocation({
-    model: ctx.claudeModel, kind: input.kind, pr: ctx.pr,
-  })
-  if (reservation.status === 'refused') throw new ReviewQuotaRefusal(reservation.reason)
   try {
     const call = execFileAsync('claude',
       salvageArgs({ model: ctx.claudeModel, maxTurns: SALVAGE_MAX_TURNS }), {
@@ -3432,16 +3341,7 @@ async function runClaudeOnce(input: {
   env: NodeJS.ProcessEnv
   maxTurns: number
   timeoutMs: number
-  kind: Extract<FableReviewInvocationKind, 'review' | 'chunk'>
-  pr?: string
 }): Promise<EngineRun> {
-  const reservation = await reserveFableReviewInvocation({ model: input.model, kind: input.kind, pr: input.pr })
-  if (reservation.status === 'refused') {
-    return {
-      reached: false, engine: 'claude', assistantText: '',
-      failureKind: 'review-quota-exhausted', diagnostics: reservation.reason,
-    }
-  }
   try {
     // execFile (unlike execFileSync) has no `input` option — the prompt must
     // be written to the child's own stdin instead. `promisify(execFile)`

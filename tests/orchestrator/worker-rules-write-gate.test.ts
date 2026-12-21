@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { GRANT_EXCLUDED_PATHS, supplyChainFiles } from '../../orchestrator/src/config.js'
+import { SUPPLY_CHAIN_PATHS, supplyChainFiles } from '../../orchestrator/src/config.js'
 import { checkScope } from '../../orchestrator/src/scope.js'
 
 /**
  * #3214 — `_worker-rules.md` is folded into every worker prompt, and its
  * write-gate section told every worker that `fleet/verify` refuses two lists
  * and that "everything else is writable". The gate refuses a third:
- * `GRANT_EXCLUDED_PATHS`, the supply chain (`checkScopeRouting`'s
+ * `SUPPLY_CHAIN_PATHS`, the supply chain (`checkScopeRouting`'s
  * `supplyChain`), which no grant clears. #3133 was refused on
  * `.github/workflows/ci.yml` and the cause went unread for hours; it then had
  * to discover `deploy/` empirically, and became a stacked PR.
@@ -63,15 +63,15 @@ describe('#3214 — the worker rules name every class the write gate refuses', (
   })
 
   it('names all three enforced lists, including the supply chain', () => {
-    for (const name of ['SECRET_PATH_PATTERNS', 'TRUST_ANCHOR_FILES', 'GRANT_EXCLUDED_PATHS']) {
+    for (const name of ['SECRET_PATH_PATTERNS', 'TRUST_ANCHOR_FILES', 'SUPPLY_CHAIN_PATHS']) {
       expect(section, `the write-gate section does not name \`${name}\``).toContain(`\`${name}\``)
     }
   })
 
-  it('lists exactly the GRANT_EXCLUDED_PATHS entries — no more, no fewer', () => {
+  it('lists exactly the SUPPLY_CHAIN_PATHS entries — no more, no fewer', () => {
     const listed = supplyChainListIn(section)
     expect(listed, `no "${PATHS_MARKER.trim()}" list in the write-gate section of ${RULES_PATH}`).toBeDefined()
-    expect(sorted(listed ?? [])).toEqual(sorted(GRANT_EXCLUDED_PATHS))
+    expect(sorted(listed ?? [])).toEqual(sorted(SUPPLY_CHAIN_PATHS))
   })
 
   it('says a file outside the lane is routed for review, not refused', () => {
@@ -81,7 +81,10 @@ describe('#3214 — the worker rules name every class the write gate refuses', (
     const own = { owned: ['apps/worker/'], notOwned: [] }
     expect(checkScope(['apps/android/app/build.gradle.kts'], own, []))
       .toEqual({ forbidden: [], strayed: ['apps/android/app/build.gradle.kts'] })
-    expect(supplyChainFiles(['apps/android/app/build.gradle.kts', 'deploy/ansible/site.yml'])).toEqual(['deploy/ansible/site.yml'])
+    // #3866: the Gradle manifest is supply chain now too — both files earn the
+    // supply-chain review, and neither is refused (strayed, routed for review).
+    expect(supplyChainFiles(['apps/android/app/build.gradle.kts', 'deploy/ansible/site.yml']))
+      .toEqual(['apps/android/app/build.gradle.kts', 'deploy/ansible/site.yml'])
 
     expect(section).toContain('`reviewLanes`')
     expect(section).toMatch(/Everything else is writable, and it is yours to take/)
@@ -101,14 +104,14 @@ describe('#3214 — the rail itself detects drift (mutation)', () => {
   })
 
   it('an entry added to the config but not the fragment fails the comparison', () => {
-    const grown = [...GRANT_EXCLUDED_PATHS, 'some/new-supply-chain-path/']
+    const grown = [...SUPPLY_CHAIN_PATHS, 'some/new-supply-chain-path/']
     expect(sorted(listed)).not.toEqual(sorted(grown))
   })
 
   it('an entry dropped from the fragment fails the comparison', () => {
     const dropped = section.replace('`deploy/`, ', '')
     expect(dropped).not.toBe(section)
-    expect(sorted(supplyChainListIn(dropped) ?? [])).not.toEqual(sorted(GRANT_EXCLUDED_PATHS))
+    expect(sorted(supplyChainListIn(dropped) ?? [])).not.toEqual(sorted(SUPPLY_CHAIN_PATHS))
   })
 
   it('a deleted list is reported as absent, never as an empty match', () => {

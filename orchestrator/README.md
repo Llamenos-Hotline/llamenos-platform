@@ -573,15 +573,31 @@ count does not advance the reviewer is DELETEd and re-POSTed. Whom to ask is
 requested is named `REQUEST_REVIEW` on `llamenos-fleet board`. Dependabot PRs
 are asked for by `dependabot-review-request.yml` once their CI is green.
 
-**The agent decides which reviews to run from the labels and from the PR
-itself.** The general non-author review always runs. On top of it:
+**One table decides which reviews to run (#3866).** The general non-author
+review always runs. On top of it, `decideReviewSet` is a loop over the single
+reviewer-profile table (`src/review-profiles.ts`, `{ agent, idPrefix, label,
+paths, exclude? }`) and nothing else:
 
-- a label ending `-reviewer` names an agent in `.claude/agents/` — e.g.
-  `crypto-security-reviewer`; the label stays on the PR and the profile runs
-  on every requested review;
-- the PR's own content adds what nobody asked for — a crypto diff (by changed
-  path or by the PR's own description) gets the crypto review either way, and
-  a supply-chain path gets `supply-chain-reviewer`.
+- **paths select** — the diff touching a profile's paths adds it: auth/session/
+  WebAuthn and permission paths get `security-reviewer`; the crypto crate,
+  protocol schemas, label/shape/AAD files and key/identity/sigchain code get
+  `crypto-security-reviewer`; CI/deploy/dependency/orchestrator paths get
+  `supply-chain-reviewer`. The crypto row selects by directory and basename
+  patterns, so a new sibling is covered without a table edit; its `exclude`
+  list keeps prose and tooling ABOUT crypto out (docs, site guides, the fleet's
+  own orchestrator/tests, deploy, CI, scripts, the reviewer definition itself,
+  Android's auto-backup rules and the hub-chain banner UI) — none of those is
+  encryption-critical code, and each would spend a scarce review (#3866 N2);
+- **prose never selects** — the old description keyword scan is gone; a PR body
+  that quotes a crypto term cannot spend the scarce reviewer;
+- a `review:<profile>` label (`review:security`, `review:supply-chain`,
+  `review:crypto`) adds its profile, except `review:crypto` on a diff with no
+  crypto path, which is ignored with a note. An unknown `review:*` label fails
+  the run.
+
+Each profile's findings are numbered with its own prefix in the one composed
+review — general `F`, security `S`, supply-chain `SC`, crypto `C`, the Fable
+pass `CF` — and the body lists one line per profile saying why it ran.
 
 They all run **concurrently, in one job**, and compose into the one review:
 any blocking finding or `FAIL` requests changes, and a reviewer that could
@@ -594,19 +610,30 @@ a call site stale or a guard the diff removed. A defect that is equally
 present at the base commit is **reported, not rejected**, under
 `## Out-of-scope findings`, for a human to file as its own issue.
 
-**Fable has a hard cap of four actual invocations per ISO week.** Every Claude
-spawn whose model contains `fable` (case-insensitive) reserves a slot first:
-full and chunked reviews, profiles, fallbacks, turn-budget salvage, and
-verdict re-asks all count. Slots are JSON records under
-`$FLEET_HOME/.llamenos-fleet/fable-review-budget/<ISO-week>/`, published
-atomically: the claimant writes its complete record to a private `0600`
-`.slot-<n>.<pid>.<uuid>.tmp` file and hard-links it to `slot-<n>.json`, so
-exactly one claimant owns a slot and a concurrent reader never sees a
+**Fable has a hard cap of four review PASSES per ISO week (#3866).** One slot
+is one pass, not one process: the crypto profile's single Fable pass runs on
+the run that would otherwise APPROVE ("final" = the approving run, since fleet
+PRs open ready), after the Opus batch. The pass reserves one slot before its
+first process; every process of that pass — chunks, turn-budget salvage,
+verdict re-asks — rides the one reservation, and a PR gets at most one pass per
+week (a re-request after the Fable pass finishes on Opus). Slots are JSON
+records under `$FLEET_HOME/.llamenos-fleet/fable-review-budget/<ISO-week>/`,
+published atomically: the claimant writes its complete record to a private
+`0600` `.slot-<n>.<pid>.<uuid>.tmp` file and hard-links it to `slot-<n>.json`,
+so exactly one claimant owns a slot and a concurrent reader never sees a
 half-written one. A claimant that fails before publishing spends nothing and
 removes only its own temp file; once published, a crash, failed call,
-unreadable answer, or unreadable record is never refunded. The fifth call
-is a `review-quota-exhausted` cannot-run outcome before process spawn.
-Non-Fable models do not touch the ledger.
+unreadable answer, or unreadable record is never refunded.
+
+**The budget guard.** `invokeVerifierEngine` runs any Fable model id that
+arrives WITHOUT a reserved slot on Opus instead, and says so — so neither a
+definition's `model:` line nor the `FLEET_REVIEW_MODEL` dial can spend the
+scarce model outside the ledger. The crypto definition's default is Opus; the
+Fable upgrade is a routing act with a reserved slot. When the week's four
+passes are spent (or this PR already used one), the Opus verdict stands and
+posts with a "Fable budget spent, ran on Opus" note — never an unreadable run.
+A Fable pass that starts but gives no verdict follows the normal rule: nothing
+posted, a red run; the slot is spent. Non-Fable models do not touch the ledger.
 
 There is **one designated shared store**, currently the persistent `FLEET_HOME`
 on the `fleet-review` runner. The workflow sets `FLEET_REVIEW_BUDGET_SHARED=1`
@@ -614,13 +641,15 @@ to acknowledge that `FLEET_HOME` names that store. A host without it refuses
 Fable. Mount the same store on any additional review host; independent
 per-host directories would not be a global cap.
 
-**Reusable lessons require human promotion.** `orchestrator/review-lessons.json`
-is the versioned, trusted input shared by general and specialist prompts. A
-model finding is only a candidate: a human must add or promote it through the
-normal reviewed-change process with `validated: true` and a `sourceReview`
-locator. Entries are deduplicated and deterministically ordered, may carry
-repository `paths` scopes, and are bounded to 8 entries, 500 characters each,
-and 4,000 characters overall. Model output never writes this file.
+**The crypto reviewer carries the #3867 lessons.** Its definition
+(`.claude/agents/crypto-security-reviewer.md`) names five defect classes a
+stronger model caught that a diff-only review missed — equivalence proven one
+layer too low, sampled tests that cannot see the risky set, code unreachable
+from the real entry point, lossy normalisation merging distinct identities,
+and PR-body claims taken as evidence — phrased as enumerate-with-Grep,
+trace-from-entry-points, require-tests-over-the-whole-risky-set checks. The
+old `review-lessons.json` promotion machinery is deleted: the lessons live in
+the definition, reviewed like any other change.
 
 **What produced a verdict (#3575).** Each engine session records its engine,
 `fallbackFor` when the other engine could not run, the model id, a sha256 of
@@ -628,19 +657,22 @@ the brief it was handed (after truncation, with the run's temp directories
 replaced by placeholders) and a sha256 of its diff parts
 (`src/review-provenance.ts`). Hashes only.
 
-**Fail closed.** Unreadable labels, an unknown or malformed `-reviewer`
-label, an unreadable agent registry: each fails the run with the rule it
-broke and posts nothing. None of them is ever "no review needed".
+**Fail closed.** Unreadable labels, an unknown `review:*` label, an
+unreadable agent registry: each fails the run with the rule it broke and
+posts nothing. None of them is ever "no review needed".
 
-**Adding a reviewer profile:** write an agent definition whose frontmatter
-`name:` equals the profile name and ends `-reviewer`, merge it to `main`
-first (the registry is read from the default branch), then create a label of
-the same name if you want to request it by hand. The workflow needs no change.
+**Adding a reviewer profile:** add a row to the table
+(`src/review-profiles.ts`) and write an agent definition whose frontmatter
+`name:` equals the row's `agent` and ends `-reviewer`, with `tools: Read,
+Grep, Glob`; merge it to `main` first (the registry is read from the default
+branch), then add a `review:<profile>` label to `.github/labels.yml` if you
+want to request it by hand. The workflow needs no change.
 
 Workflow `.github/workflows/fleet-review.yml`; CLI `review-ci`; code
-`src/ci.ts` (`decideReviewSet`, `reviewRequestFor`, `runReviewCi`),
-`src/review-findings.ts` (`buildReviewPayload`) and `src/specialist.ts` (the
-agent registry).
+`src/review-profiles.ts` (the table), `src/ci.ts` (`decideReviewSet`,
+`reviewRequestFor`, `runReviewCi`), `src/review-findings.ts`
+(`buildReviewPayload`), `src/review-budget.ts` (the pass ledger and guard) and
+`src/specialist.ts` (the agent registry).
 
 ## The lane model (#2979): lanes route review, not PR boundaries
 
@@ -783,7 +815,7 @@ labels that changed nothing it was allowed to do. So the two halves were split:
 | Class | What `fleet/verify` does | Why |
 |---|---|---|
 | **Never-write** (`NEVER_WRITE_PATHS` — secrets, and a private key in any file) | **Refuses.** Absolute; binds even an unrestricted lane. | A security control, unchanged. |
-| **Supply chain** (`GRANT_EXCLUDED_PATHS`), from any branch | **Passes.** Lists the files and why; the review then needs a security-reviewer PASS (below). | CI, deploy, scanner and dependency files decide what builds and ships. |
+| **Supply chain** (`SUPPLY_CHAIN_PATHS`), from any branch | **Passes.** Lists the files and why; the review then needs a supply-chain-reviewer PASS (below). | CI, deploy, scanner, dependency and orchestrator files decide what builds and ships. |
 | **Trust anchor** | **Passes.** Shows the files; the release reviews them. | #3189. |
 | **Any other path outside the authoring lane** | **Passes.** Reports `reviewLanes`: the lanes that own those files. | Routing metadata — who should review — not evidence of a defect. |
 
@@ -819,7 +851,7 @@ Details worth keeping:
 
 - **Never-write is `SECRET_PATH_PATTERNS` only.** `deploy/` and
   `.github/workflows/` are deliberately *not* in it, because lanes
-  legitimately own some of them; they are on `GRANT_EXCLUDED_PATHS` instead.
+  legitimately own some of them; they are on `SUPPLY_CHAIN_PATHS` instead.
   Committed TEMPLATES of a secret (`.env.example`, `keystore.properties.example`)
   are not secrets: the never-write comparison is `matchesSecretPath`, which
   subtracts `SECRET_TEMPLATE_SUFFIXES` from the match (#1253), only for
@@ -828,12 +860,16 @@ Details worth keeping:
   so `.npmrc.example` and `id_rsa.example` remain forbidden. A template is
   exempt from the WRITE gate only: `classifyImpact` still rates it high-impact
   and `gitleaks` still reads its contents.
-- **The supply-chain list is narrow on purpose.** `scripts/` is infra-owned
-  but *not* on it, because a cross-lane fix such as #1060 genuinely needs
-  `scripts/bootstrap-admin.ts`. `.github/ci/` is likewise absent: lint
-  baselines, already shared-write, not supply chain. The name
-  `GRANT_EXCLUDED_PATHS` is historical: there are no grants, and the list only
-  decides what needs the security review.
+- **The supply-chain list is scoped on purpose.** Most of `scripts/` is
+  infra-owned but *not* on it, because a cross-lane fix such as #1060 genuinely
+  needs `scripts/bootstrap-admin.ts`; the release/CI helpers that decide what
+  ships (`scripts/release/`, `scripts/ci/`, `scripts/verify-build.sh`) ARE on it
+  (#3866), as are the orchestrator and the toolchain manifests/lockfiles
+  (`Cargo.*`, Gradle, SwiftPM, Gemfile, `bun.lock`). `.github/ci/` is likewise
+  absent: lint baselines, already shared-write, not supply chain. The name
+  `SUPPLY_CHAIN_PATHS` (formerly `GRANT_EXCLUDED_PATHS`) says what it does:
+  there are no grants, and the list only decides what needs the supply-chain
+  review.
 - **A fragment can own paths without being a lane.** `mac-supervisor` owns a
   machine, so nothing is dispatched to it and a `fleet/mac/<item>` branch is
   judged as lane-less. `SCOPE_ONLY_LANE_IDS` in `config.ts` names the fragments that
@@ -851,10 +887,11 @@ Details worth keeping:
 
 No `fleet/verify` refusal depends on a PR's lane, and so none depends on its
 branch name, which is the one string the author picks. A diff that writes a
-path in `GRANT_EXCLUDED_PATHS` (less `GRANT_EXCLUSION_EXCEPTIONS`;
+path in `SUPPLY_CHAIN_PATHS` (less `GRANT_EXCLUSION_EXCEPTIONS`;
 `supplyChainFiles`, `config.ts`) is held by the review instead:
-`decideReviewSet` adds `supply-chain-reviewer` to the review set, so the
-review cannot approve without that reviewer's PASS on the head it judged.
+the review-profile table's supply-chain row adds `supply-chain-reviewer` to
+the review set, so the review cannot approve without that reviewer's PASS on
+the head it judged.
 `fleet/verify` runs when the PR opens and reads no review, so it lists the
 files and the reason. No label and no human hand-off is involved; code-owner
 approval follows the normal flow. A Dependabot bump gets the same review

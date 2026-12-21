@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml'
 import { runVerifyCi, decideReviewSet, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
 import { NEVER_WRITE_PATHS, supplyChainFiles, type Lane } from '../../orchestrator/src/config.js'
 import { classifyImpact, tierFor } from '../../orchestrator/src/impact.js'
-import { requiredAdditionalReviewers } from '../../orchestrator/src/review.js'
+import { resolveReviewerLabel, AGENT_REGISTRY_DIR } from '../../orchestrator/src/specialist.js'
 import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
 import type { VerifyInput, VerifyReport } from '../../orchestrator/src/verify.js'
@@ -267,19 +267,20 @@ describe('behaviour: an unreadable PR read never turns either fleet gate green',
   it('precondition: the fixture diff is what the rails below claim it is', () => {
     expect(classifyImpact([HIGH_IMPACT], 1).impact).toBe('high')
     expect(tierFor([HIGH_IMPACT]).tier).toBe(2)
-    // No content-derived reviewer profile: otherwise an unresolvable profile
-    // would refuse the review set on its own, and the review rail below
-    // could pass without the unreadable-labels branch ever deciding it.
-    expect(requiredAdditionalReviewers([HIGH_IMPACT, NEEDS_GRANT], '')).toEqual([])
+    // The diff selects the supply-chain profile by path (#3866), and that
+    // profile RESOLVES against the real registry — so the review rail below
+    // cannot pass on an unresolvable profile instead of the unreadable-labels
+    // branch deciding it.
+    expect(supplyChainFiles([HIGH_IMPACT, NEEDS_GRANT])).toContain(HIGH_IMPACT)
   })
 
   describe('the fleet review — no review set from an unreadable read', () => {
     // Wired exactly as `reviewCiDeps` (cli.ts) wires it: `facts?.labels`,
     // where `facts` is `readPrFacts`'s result — `undefined` when the read
-    // failed.
+    // failed. Profiles resolve against the real registry, as in CI.
     const setWith = (labels: string[] | undefined) => decideReviewSet({
-      labels, changedFiles: [HIGH_IMPACT], description: '',
-      resolve: async (name) => ({ ok: false, reason: `no profile "${name}" in this test` }),
+      labels, changedFiles: [HIGH_IMPACT],
+      resolve: (name) => resolveReviewerLabel(name, join(process.cwd(), AGENT_REGISTRY_DIR)),
     })
 
     it('unreadable labels on a high-impact diff decide no review set, so nothing is reviewed or posted', async () => {
@@ -287,7 +288,9 @@ describe('behaviour: an unreadable PR read never turns either fleet gate green',
     })
 
     it('the same diff with its labels READ decides a set — the failed read alone decides the rail above', async () => {
-      expect((await setWith([])).ok).toBe(true)
+      const r = await setWith([])
+      expect(r.ok).toBe(true)
+      expect(r.ok && r.profiles).toContain('supply-chain-reviewer')
     })
   })
 

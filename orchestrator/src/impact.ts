@@ -48,8 +48,9 @@ export function isGeneratedArtifactPath(path: string): boolean {
  * suite.
  *
  * What survives here is DESCRIPTION, not decision: the gate trace, the
- * digest, the reviewer's turn and timeout budget (review.ts), and the subset
- * `CRYPTO_REVIEW_PATHS` derives for the crypto-security-reviewer.
+ * digest, the reviewer's turn and timeout budget (review.ts), and the
+ * high-impact subset the reviewer-profile table's crypto/security rows select
+ * (review-profiles.ts) for the CODEOWNERS ownership rail.
  *
  * NOT the full secrets list: every path `checkScope` refuses to write
  * (`SECRET_PATH_PATTERNS` in config.ts, the never-write source of truth) is
@@ -579,7 +580,8 @@ function agentInstructionHit(f: string): string | undefined {
  *    Reused wholesale from `classifyImpact` above rather than re-curated:
  *    two lists of "which paths are sensitive" that could drift apart is
  *    exactly the failure mode this project's own comments warn against
- *    elsewhere (see `CRYPTO_REVIEW_PATHS` in review.ts).
+ *    elsewhere (the reviewer-profile table in review-profiles.ts selects by
+ *    path rather than re-curating a second sensitive-path list).
  * 4. `TIER0_DOC_DIR`/`.md` — prose.
  * 5. Otherwise Tier 2: the default, for anything unmatched above — an
  *    unknown or unrecognized path defaults to the HIGHEST tier, not the

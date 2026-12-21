@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import { checkScope } from '../../orchestrator/src/scope.js'
 import { loadLaneScopes, type LaneScope } from '../../orchestrator/src/fragments.js'
-import { GRANT_EXCLUDED_PATHS, NEVER_WRITE_PATHS, supplyChainFiles } from '../../orchestrator/src/config.js'
+import { SUPPLY_CHAIN_PATHS, NEVER_WRITE_PATHS, supplyChainFiles } from '../../orchestrator/src/config.js'
 import { trackedFiles } from './codeowners.js'
 
 /**
@@ -112,10 +112,10 @@ describe('shared test harness is writable by the backend lane (#2642)', () => {
       expect(supplyChainFiles([file])).toEqual([file])
     })
 
-    it('GRANT_EXCLUDED_PATHS is unchanged in what it protects: it does not (and need not) name tests/', () => {
-      expect(GRANT_EXCLUDED_PATHS.some((p) => 'tests/db-helpers.ts'.startsWith(p))).toBe(false)
+    it('SUPPLY_CHAIN_PATHS is unchanged in what it protects: it does not (and need not) name tests/', () => {
+      expect(SUPPLY_CHAIN_PATHS.some((p) => 'tests/db-helpers.ts'.startsWith(p))).toBe(false)
       for (const p of ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lockb']) {
-        expect(GRANT_EXCLUDED_PATHS).toContain(p)
+        expect(SUPPLY_CHAIN_PATHS).toContain(p)
       }
     })
   })

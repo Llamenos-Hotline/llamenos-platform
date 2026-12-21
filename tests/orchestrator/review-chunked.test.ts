@@ -403,7 +403,10 @@ describe('an unhonoured model pin announces itself', () => {
     if (!(k in saved)) saved[k] = process.env[k]
     if (v === undefined) delete process.env[k]; else process.env[k] = v
   }
-  const PIN = 'claude-fable-5-2'
+  // A non-Fable pin: these rails are about the PIN mechanism (honoured on
+  // claude, announced on kimi), not the Fable budget guard, which downgrades
+  // an unreserved Fable id to Opus (review-budget.test.ts).
+  const PIN = 'claude-opus-4-5'
 
   beforeEach(() => {
     scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-pin-test-'))
@@ -543,7 +546,9 @@ describe('an unhonoured model pin announces itself', () => {
       expect(run.fallbackFor).toBe('claude')
       const result = toSecondOpinion(run)
       expect(result.verdict).toBe('PASS')
-      expect(result.text).toContain(`model pin ${PIN} not honoured on engine kimi`)
+      // The crypto profile's default pin is Opus (#3866); the Fable upgrade is
+      // a routing act with a reserved slot, not the definition's model.
+      expect(result.text).toContain('model pin opus not honoured on engine kimi')
       expect(result.text).toContain('requires claude whatever FLEET_REVIEW_PRIMARY says')
       expect(result.text).not.toContain('set FLEET_REVIEW_PRIMARY=claude')
     })
@@ -563,7 +568,9 @@ describe('an unhonoured model pin announces itself', () => {
 
     it('the CI gate takes its profiles\' engine from the same function', () => {
       const cli = readFileSync(join(repoRoot, 'orchestrator', 'src', 'cli.ts'), 'utf8')
-      expect(cli).toMatch(/profileReview: [\s\S]{0,600}?\.\.\.profileEngineInputs\(profile\),/)
+      // The ordinary profile path spreads `profileEngineInputs`; the Fable
+      // final pass (#3866) overrides the model with its reserved slot.
+      expect(cli).toMatch(/profileReview: [\s\S]{0,1200}?profileEngineInputs\(profile\)/)
     })
   })
 })
