@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { allowlistIds, introduces, planTrees } from './audit-dependency-trees'
 import { auditLocks, LOCKFILE_RE, EXEMPT_LOCKFILES, parseCargoDeny, parseOsvJson, planLockfiles } from './audit-ecosystems'
 import { AuditUnreadableError, MANIFEST_RE, classify, decide, parseTracking } from './audit-policy'
@@ -25,8 +25,11 @@ describe('every tracked lockfile is audited or has a recorded reason', () => {
 
   test('the real repo plan is sound', () => {
     expect(locks.problems).toEqual([])
-    expect(locks.cargo).toEqual(['apps/desktop', 'packages/crypto'])
-    expect(locks.osv).toEqual(['apps/android/Gemfile.lock', 'apps/ios/Gemfile.lock', 'apps/ios/Package.resolved', 'deploy/ansible/requirements.txt'])
+    const named = (re: RegExp) => files.filter((f) => re.test(f)).sort()
+    expect(locks.cargo).toEqual(named(/(^|\/)Cargo\.lock$/).map((f) => dirname(f)))
+    expect(locks.cargo.length).toBeGreaterThan(0)
+    expect(locks.osv).toEqual(named(/(^|\/)(Gemfile\.lock|Package\.resolved|requirements\.txt)$/))
+    expect(locks.osv.length).toBeGreaterThan(0)
   })
 
   test('nothing that looks like a lockfile falls between the two plans', () => {
@@ -46,7 +49,7 @@ describe('every tracked lockfile is audited or has a recorded reason', () => {
     'tools/uv.lock',
     'tools/poetry.lock',
     'tools/composer.lock',
-    'tools/bun.lockb',
+    'tools/other.lockb',
     'tools/deno.lock',
     'tools/flake.lock',
     'tools/gradle.lockfile',
@@ -62,7 +65,7 @@ describe('every tracked lockfile is audited or has a recorded reason', () => {
   })
 
   test('manifests and prose are not lockfiles', () => {
-    expect(planLockfiles(['deploy/ansible/requirements.in', 'docs/m1-user-testing-requirements.md', 'apps/desktop/Cargo.toml'], () => '').problems).toEqual([])
+    expect(planLockfiles(['x/requirements.in', 'docs/m1-user-testing-requirements.md', 'x/Cargo.toml'], () => '').problems).toEqual([])
   })
 
   test('a Swift pin with no version needs a recorded reason; a versioned one is scanned', () => {
@@ -90,8 +93,8 @@ const crateError = (name: string, id: string, informational: string | null = nul
 
 describe('parseCargoDeny', () => {
   test('a vulnerability is `high`; an informational advisory is a notice', () => {
-    const out = parseCargoDeny(deny([crateError('time', 'RUSTSEC-2020-0071'), crateError('basic-toml', 'RUSTSEC-2026-0374', 'unmaintained')]), 'packages/crypto')
-    expect(out.advisories).toMatchObject([{ pkg: 'time', ghsa: 'RUSTSEC-2020-0071', severity: 'high', range: '1.0.0', tree: 'packages/crypto' }])
+    const out = parseCargoDeny(deny([crateError('time', 'RUSTSEC-2020-0071'), crateError('basic-toml', 'RUSTSEC-2026-0374', 'unmaintained')]), 'x')
+    expect(out.advisories).toMatchObject([{ pkg: 'time', ghsa: 'RUSTSEC-2020-0071', severity: 'high', range: '1.0.0', tree: 'x' }])
     expect(out.notices).toMatchObject([{ pkg: 'basic-toml', id: 'RUSTSEC-2026-0374', kind: 'unmaintained' }])
   })
 
@@ -142,7 +145,7 @@ describe('parseOsvJson', () => {
 })
 
 describe('the verdict', () => {
-  const plan = { cargo: ['packages/crypto'], osv: ['apps/ios/Gemfile.lock', 'apps/ios/Package.resolved'], problems: [] }
+  const plan = { cargo: ['x'], osv: ['x/Gemfile.lock', 'x/Package.resolved'], problems: [] }
   const run = (full: string, prod: string, depsChanged: boolean, gem = '{"results":[]}', swift = '{"results":[]}') => {
     const a = auditLocks(plan, (_d, prodOnly) => (prodOnly ? prod : full), (f) => (f.endsWith('.resolved') ? swift : gem))
     return decide({ findings: classify(a.all, a.prod), allowlist: new Set(), depsChanged, tracking: [], now: new Date() })
@@ -175,7 +178,7 @@ describe('the verdict', () => {
 
 describe('a notice blocks only the change that introduces the crate', () => {
   const lock = '[[package]]\nname = "basic-toml"\nversion = "0.1.10"\n'
-  const n = { tree: 'packages/crypto', pkg: 'basic-toml' }
+  const n = { tree: 'x', pkg: 'basic-toml' }
 
   test('already locked before this change: no; new, or a new lockfile: yes', () => {
     expect(introduces(n, 'git', () => lock)).toBe(false)
@@ -199,7 +202,7 @@ describe('CI wiring', () => {
     expect(read('.github/workflows/security-audit.yml')).toContain(`tool: ${pins('ci.yml')[0]}`)
   })
 
-  test.each(['apps/desktop/Cargo.lock', 'packages/crypto/Cargo.toml', 'apps/ios/Gemfile.lock', 'apps/android/Gemfile', 'apps/ios/Package.resolved', 'deploy/ansible/requirements.txt'])(
+  test.each(['x/Cargo.lock', 'x/Cargo.toml', 'x/Gemfile.lock', 'x/Gemfile', 'x/Package.resolved', 'x/requirements.txt'])(
     'a change to %s is a dependency change',
     (file) => {
       expect(MANIFEST_RE.test(file)).toBe(true)
