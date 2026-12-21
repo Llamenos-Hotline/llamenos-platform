@@ -198,6 +198,9 @@ jobs:
 
       - name: Setup Bun
         if: steps.host_bun.outputs.usable != 'true'
+        # #1887: a stalled download must free the one review runner in minutes,
+        # never hold it for the job's whole timeout (#3887 restored this).
+        timeout-minutes: 3
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
           bun-version: ${{ env.BUN_VERSION }}

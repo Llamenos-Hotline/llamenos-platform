@@ -27,7 +27,11 @@ afterAll(cleanupTmpDirs)
  *      (`bun-version-mismatch`). It is `continue-on-error` (#3868): the job
  *      goes on to `setup-bun`, which fetches exactly the pin, so a review
  *      never runs on an unpinned toolchain.
- *   3. `setup-bun` runs only when the probe did not report a usable Bun.
+ *   3. `setup-bun` runs only when the probe did not report a usable Bun, and
+ *      carries its own short `timeout-minutes`: a stalled download frees the
+ *      single review runner in minutes, never the job's whole timeout
+ *      (#1887; the assertion was dropped by the #3868 merge and restored
+ *      by #3887).
  *
  * The behavioural half is a real functional test, not a regex over the
  * YAML: it extracts the probe step's ACTUAL `run:` script with a YAML
@@ -51,6 +55,7 @@ interface WorkflowStep {
   run?: string
   uses?: string
   'continue-on-error'?: boolean
+  'timeout-minutes'?: number
   with?: Record<string, unknown>
 }
 interface WorkflowJob {
@@ -173,6 +178,10 @@ describe('rail: the host-Bun probe and the setup-bun fallback (#1887)', () => {
     expect(setup.if).toBe("steps.host_bun.outputs.usable != 'true'")
     expect(setup.uses).toContain('oven-sh/setup-bun@')
     expect(setup.with?.['bun-version']).toBe('${{ env.BUN_VERSION }}')
+    // The whole point of #1887's second half: a stalled download frees the
+    // single review runner in minutes, never the job's whole timeout. The
+    // merge of #3870 into #3868 dropped this assertion; #3887 restores it.
+    expect(setup['timeout-minutes'], 'setup-bun must carry its own short timeout').toBeLessThanOrEqual(3)
   })
 
   it('BUN_VERSION is still declared once, at workflow level, so the probe and setup-bun can never disagree about the pin', () => {
