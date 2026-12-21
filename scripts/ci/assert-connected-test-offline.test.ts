@@ -5,10 +5,12 @@
 // device attached: stop at "No connected devices!" (everything resolved from the cache), fail
 // resolving an unprimed configuration (the #2971 failure, in Gradle's offline wording), or fail
 // for a reason this check cannot attribute.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'assert-connected-test-offline.sh')
 

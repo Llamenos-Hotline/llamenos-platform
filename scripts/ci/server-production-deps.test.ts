@@ -1,9 +1,11 @@
 // @suite: repo
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test, afterAll } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..', '..')
 const GUARD = join(ROOT, 'scripts/ci/check-server-production-deps.ts')

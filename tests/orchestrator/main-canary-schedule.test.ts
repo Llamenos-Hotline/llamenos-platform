@@ -1,9 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import { parse as parseYaml } from 'yaml'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3799 — `main-canary.yml` used to run on EVERY push to `main` (325 runs in 30

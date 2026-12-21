@@ -1,8 +1,10 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { provisionGeneratedCode, generatedCodeNote } from '../../orchestrator/src/review.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // Its own file, not review.test.ts: that file mocks `node:child_process`
 // wholesale, which would turn the real-codegen test below into a no-op that

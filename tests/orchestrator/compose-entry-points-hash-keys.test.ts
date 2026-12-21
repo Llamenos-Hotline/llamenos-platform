@@ -2,7 +2,9 @@ import { describe, it, expect, afterAll } from 'vitest'
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 // The base compose mounts ./secrets/ban-hash-key and ./secrets/messaging-hash-key
 // into the app and refuses to start without either (BAN_HASH_KEY and

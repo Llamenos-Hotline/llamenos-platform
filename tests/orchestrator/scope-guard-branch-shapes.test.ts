@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeAll } from 'vitest'
+import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -8,7 +8,9 @@ import {
 } from '../../orchestrator/src/ci.js'
 import { verifyMechanical } from '../../orchestrator/src/verify.js'
 import { loadGrantableLanes, LANE_MODES_FILE, type Lane } from '../../orchestrator/src/config.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /** Every branch shape gets the same mechanical verdict (#3860). */
 const repos: string[] = []

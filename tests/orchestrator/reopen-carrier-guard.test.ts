@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getJob, getStep, loadWorkflow, runShellStep, type RunResult } from './helpers/workflow-shell'
 import { RULESET_REQUIRED_CONTEXTS } from './required-context-creation'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2816: a `reopened` PR creates NO carrier of any required context — a

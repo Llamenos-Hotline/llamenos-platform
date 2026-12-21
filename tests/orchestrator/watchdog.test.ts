@@ -2,7 +2,9 @@ import { describe, it, expect, afterAll } from 'vitest'
 import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 // The real watchdog runs end-to-end against PATH stubs for external fleet and
 // host measurements. Each Mac alias returns its own complete guard report so a

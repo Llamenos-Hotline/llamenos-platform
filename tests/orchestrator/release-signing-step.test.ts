@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for the "Sign release artifacts (keyless)" step in release.yml.

@@ -5,7 +5,9 @@ import { dirname, join } from 'node:path'
 import {
   loadWorkflow, getJob, getStep, resolveEnv, resolveExpressions, runShellStep,
 } from './helpers/workflow-shell'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #1396: on `pull_request`, every "which files did this change

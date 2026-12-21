@@ -9,11 +9,13 @@
 // for them that matter here: drafts are invisible except through the list,
 // assets carry GitHub's sha256 `digest`, an asset name already attached is
 // rejected with 422 `already_exists`, and asset bytes are served behind a 302.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import type { Socket } from 'bun'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const HELPER = join(import.meta.dir, 'release-assets.sh')
 const REPO = 'acme/hotline'

@@ -12,13 +12,15 @@
 //   - `verify` goes RED when the isolation did not hold (the asdf home, a shim
 //     rustc, a missing target) - the control that proves the gate can still fail;
 //   - no Mac job installs Rust through the shared path any more.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test, afterAll } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = resolve(import.meta.dir, '../..')
 const SCRIPT = join(ROOT, 'scripts/ci/mac-rust-toolchain.sh')

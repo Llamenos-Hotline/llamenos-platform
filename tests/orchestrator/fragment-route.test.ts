@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeAll } from 'vitest'
+import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -7,7 +7,9 @@ import { verifyMechanical } from '../../orchestrator/src/verify.js'
 import { laneScopeDelta } from '../../orchestrator/src/fragment-route.js'
 import { laneScopeViolations, parseOwnedPaths, type FragmentSource } from '../../orchestrator/src/fragments.js'
 import { loadGrantableLanes, loadLanes, LANE_MODES_FILE, NEVER_WRITE_PATHS, type Lane } from '../../orchestrator/src/config.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3537 / #3860 — the checks on a change to the lane-scope fragments. Any

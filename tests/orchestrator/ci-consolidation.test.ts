@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, afterAll } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { getJob, getStep, loadWorkflow, runShellStep, type WorkflowJob, type WorkflowStep } from './helpers/workflow-shell.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 interface Step extends WorkflowStep { if?: string }
 interface Job extends Omit<WorkflowJob, 'steps'> { if?: string; needs?: string[]; steps: Step[] }

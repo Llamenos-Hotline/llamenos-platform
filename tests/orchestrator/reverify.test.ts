@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterAll } from 'vitest'
 import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -13,7 +13,9 @@ import type { VerifyReport } from '../../orchestrator/src/verify.js'
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { RunRecord } from '../../orchestrator/src/ledger.js'
 import type { WorkItem } from '../../orchestrator/src/source.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const OLD = 'a'.repeat(40)
 const NEW = 'b'.repeat(40)

@@ -15,7 +15,7 @@
  * instead of the function body, which made every single step in the repo
  * look empty. `findArrowBodyFindsRealBody` below is that regression test.
  */
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, afterAll } from "bun:test";
 import {
   findSilentTsSteps,
   findSilentKotlinSteps,
@@ -41,7 +41,9 @@ import { readFileSync, readdirSync, statSync } from "fs";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { parseFeatureFile } from "./validate-coverage";
-import { tmpDir } from "../../../tests/helpers/tmp";
+import { tmpDir, cleanupTmpDirs } from "../../../tests/helpers/tmp";
+
+afterAll(cleanupTmpDirs);
 
 const { hasAssertion, TS_ASSERTION_RE, KOTLIN_ASSERTION_RE, findSwallow } = __testing;
 

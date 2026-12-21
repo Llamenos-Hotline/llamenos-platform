@@ -4,10 +4,12 @@
 // The property under test is the acceptance criterion of the issue: with the Ubuntu
 // mirrors unreachable (the install command fails), a job whose chromium is cached and
 // whose libraries resolve must still proceed — and must not even try the network.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'playwright-deps.sh')
 

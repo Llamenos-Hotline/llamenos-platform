@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, afterAll } from 'vitest'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -9,7 +9,9 @@ import { buildBrief, renderBrief, type Brief } from '../../orchestrator/src/brie
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { WorkItem } from '../../orchestrator/src/source.js'
 import type { RunRecord } from '../../orchestrator/src/ledger.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const dirs: string[] = []
 function tempRepo(): string {

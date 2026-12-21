@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { execSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,7 +37,9 @@ import {
   revertMerge, evaluatePostMerge, PROTECTED_BRANCHES,
 } from '../../orchestrator/src/roles/integrator.js'
 import { halt } from '../../orchestrator/src/killswitch.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>
 const mockHalt = halt as unknown as ReturnType<typeof vi.fn>

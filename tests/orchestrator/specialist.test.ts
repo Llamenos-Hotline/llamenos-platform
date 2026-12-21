@@ -10,7 +10,9 @@ import { decideReviewSet } from '../../orchestrator/src/ci.js'
 import { VERDICT_CONTRACT, READ_ONLY_CONTRACT } from '../../orchestrator/src/review.js'
 import { COMMANDS } from '../../orchestrator/src/cli.js'
 import { parse as parseYaml } from 'yaml'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const REAL_REGISTRY = join(process.cwd(), AGENT_REGISTRY_DIR)
 const CRYPTO = 'crypto-security-reviewer'

@@ -1,10 +1,12 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, vi, afterAll } from 'vitest'
 import { rmSync, writeFileSync, chmodSync, readFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { FLEET_BOT_LOGIN } from '../../orchestrator/src/config.js'
 import type { LoginResolution, LoginResolver } from '../../orchestrator/src/identity.js'
 import { fakeOperatorPat } from './fake-credentials.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * `checkFleetEnvFile` reads `FLEET_ENV_FILE`, which (see paths.ts) resolves

@@ -14,7 +14,7 @@
  * refactor could reintroduce the "always covered" bug and nothing would
  * catch it before it shipped.
  */
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, afterAll } from "bun:test";
 import { writeFileSync, rmSync } from "fs";
 import { join } from "path";
 import {
@@ -394,7 +394,9 @@ import {
   type AndroidPaths,
   type Scenario,
 } from "./validate-coverage";
-import { tmpDir } from "../../../tests/helpers/tmp";
+import { tmpDir, cleanupTmpDirs } from "../../../tests/helpers/tmp";
+
+afterAll(cleanupTmpDirs);
 
 const RUNNER = `@CucumberOptions(features = ["features"], glue = ["x"], tags = "@android and not @wip")\nclass R`;
 const GRADLE = (from: string) => `

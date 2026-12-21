@@ -4,22 +4,21 @@
  * The suites used to call `mkdtempSync(join(tmpdir(), 'prefix-'))` and leave the
  * directory behind: one `test:fleet` run leaked 249 directories, and the shared
  * dev/review host reached ~118,000 of them (~100 GB) and filled its root disk.
- * `tmpDir(prefix)` is the same call with the removal registered, so a test cannot
- * forget it. The temp-directory guard rail in the orchestrator suite fails a test
- * file that reaches for `mkdtemp` directly instead.
+ * `tmpDir(prefix)` is the same call with the directory recorded; a suite pairs it
+ * with `afterAll(cleanupTmpDirs)` at module scope. The temp-directory guard rail in
+ * the orchestrator suite fails a suite that creates one without registering the
+ * cleanup, and fails a test that reaches for `mkdtemp` directly instead.
  *
- * Cleanup is registered with the runner that loaded this module — vitest for the
- * orchestrator suite, `bun:test` for the repo tier. Registering once at import is
- * not enough for `bun test`: it runs every file in ONE process and caches this
- * module, so an import-time hook belongs to the first file that imported it and
- * every later file would leak. Bun also does not run `process.on('exit')`
- * handlers. So the hook is re-armed by `tmpDir()` itself whenever no hook is
- * pending, which under bun happens inside the file that is creating the directory.
+ * The registration is explicit because it cannot be implicit. `bun test` runs every
+ * file in ONE process and caches this module, so a hook registered here at import
+ * belongs to the first file that imported it and every later file would leak; and a
+ * hook registered later, from inside `beforeAll`/`beforeEach`, is run by bun as soon
+ * as that hook phase ends — before the tests that need the directory. Registering at
+ * each suite's own module scope is the only placement both runners honour.
  *
- * The directory set lives on the process and the exit hook is installed once, so
- * a runner that reuses a process across files neither leaks a listener per file
- * nor loses a directory created by an earlier module instance. The exit hook is
- * the boundary for a plain script or a Playwright step, which has no runner hooks.
+ * `process.on('exit')` is the boundary for a caller with no runner at all (a plain
+ * script, a Playwright step). Bun does not run exit handlers, which is why the
+ * runner registration is not optional there.
  *
  * Removal is `force: true`: a test that removes its own directory mid-run is still
  * correct, and the registered cleanup must not then fail the file.
@@ -28,57 +27,31 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-interface Registry {
-  dirs: Set<string>
-  exitHooked: boolean
-  /** A runner hook is armed and has not run yet. */
-  armed: boolean
-  afterAll?: (fn: () => void) => void
-}
-
-const REGISTRY_KEY = Symbol.for('llamenos.tests.tmpDirs')
-const globals = globalThis as unknown as Record<symbol, Registry | undefined>
-const registry: Registry = (globals[REGISTRY_KEY] ??= { dirs: new Set<string>(), exitHooked: false, armed: false })
+const DIRS_KEY = Symbol.for('llamenos.tests.tmpDirs')
+const globals = globalThis as unknown as Record<symbol, Set<string> | undefined>
+const dirs: Set<string> = (globals[DIRS_KEY] ??= new Set<string>())
 
 /** Removes every directory this process created through {@link tmpDir}. */
 export function cleanupTmpDirs(): void {
-  for (const dir of registry.dirs) rmSync(dir, { recursive: true, force: true })
-  registry.dirs.clear()
-}
-
-function arm(): void {
-  if (registry.armed || registry.afterAll === undefined) return
-  registry.armed = true
-  registry.afterAll(() => {
-    registry.armed = false
-    cleanupTmpDirs()
-  })
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  dirs.clear()
 }
 
 /**
- * A fresh temp directory under `os.tmpdir()`, removed when the test file finishes.
- * `prefix` is the same name prefix `mkdtemp` takes — keep the trailing `-`.
+ * A fresh temp directory under `os.tmpdir()`. `prefix` is the same name prefix
+ * `mkdtemp` takes — keep the trailing `-`. Register `afterAll(cleanupTmpDirs)` in
+ * the suite that calls this.
  */
 export function tmpDir(prefix: string): string {
-  arm()
   const dir = mkdtempSync(join(tmpdir(), prefix))
-  registry.dirs.add(dir)
+  dirs.add(dir)
   return dir
 }
 
-if (!registry.exitHooked) {
-  registry.exitHooked = true
+// One listener per process: vitest re-evaluates this module for every test file.
+const EXIT_KEY = Symbol.for('llamenos.tests.tmpDirs.exitHooked')
+const exitGlobals = globalThis as unknown as Record<symbol, boolean | undefined>
+if (!exitGlobals[EXIT_KEY]) {
+  exitGlobals[EXIT_KEY] = true
   process.on('exit', cleanupTmpDirs)
-}
-
-// The specifier is a variable so neither bundler tries to resolve the runner this
-// file is NOT running under: `bun:test` does not exist for vite, and `vitest` is not
-// importable from a plain `bun test` process.
-const runner = process.env['VITEST'] ? 'vitest' : 'bun:test'
-try {
-  const { afterAll } = (await import(/* @vite-ignore */ runner)) as { afterAll: (fn: () => void) => void }
-  registry.afterAll = afterAll
-  arm()
-} catch {
-  // No runner hooks here (a script, a config module, a Playwright step): the exit hook above is the boundary.
 }

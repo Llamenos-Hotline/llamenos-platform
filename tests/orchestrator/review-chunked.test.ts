@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
@@ -14,7 +14,9 @@ import {
   AGENT_REGISTRY_DIR, buildProfileReviewPrompt, profileEngineInputs, resolveReviewerLabel, type ReviewerProfile,
 } from '../../orchestrator/src/specialist.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3226 — the crypto aspect could not verdict #3133 (96-99 parts, ~52k part

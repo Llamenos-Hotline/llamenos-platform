@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { execSync, spawn, type ChildProcess } from 'node:child_process'
 import { rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,7 +34,9 @@ import {
 } from '../../orchestrator/src/worktree.js'
 import { findOrphans, isWorkerProcess, liveWorktrees, readProcesses, type ProcFacts } from '../../orchestrator/src/leftovers.js'
 import { HUMAN_ACT_HEADER } from '../../orchestrator/src/hold-labels.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>
 

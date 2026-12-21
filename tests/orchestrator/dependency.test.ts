@@ -1,8 +1,10 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { problemsWith, rulesReferenceDeadCommands, gitFactsFor } from '../../orchestrator/src/dependency.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // The three checks that used to live here — the script exists and is
 // executable, its rules avoid dead commands, and its directory is a real

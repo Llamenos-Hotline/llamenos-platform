@@ -1,10 +1,12 @@
 // @suite: repo
 // scripts/ci/rehearse-pr.sh (#3688): the tree it would rehearse is the PR head
 // MERGED with the base, built in a throwaway repo; nothing is pushed or dispatched.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import { chmodSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'rehearse-pr.sh')
 

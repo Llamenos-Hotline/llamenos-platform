@@ -1,10 +1,12 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   candidateNodeBinaries, nodeSatisfies, resolveVitestNode, vitestNodeRange, withNodeOnPath,
 } from '../../orchestrator/src/node-runtime.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // The range vitest 4.1.x declares. The gate read `tests=orchestrator:crash` on
 // every orchestrator PR because the fleet's systemd PATH found Node 18.19 (#2889).

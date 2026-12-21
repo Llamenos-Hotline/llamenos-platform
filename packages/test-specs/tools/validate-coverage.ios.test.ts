@@ -7,7 +7,7 @@
  * validator a case the old matcher credited and asserts it now refuses it —
  * a validator that cannot fail is not a gate.
  */
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach, afterAll } from "bun:test";
 import { mkdirSync, writeFileSync, rmSync } from "fs";
 import { join, dirname } from "path";
 import { __testing, iosTargetsGatedByCi, type Scenario } from "./validate-coverage";
@@ -284,4 +284,6 @@ describe("iosTargetsGatedByCi", () => {
   });
 });
 
-import { tmpDir } from "../../../tests/helpers/tmp";
+import { tmpDir, cleanupTmpDirs } from "../../../tests/helpers/tmp";
+
+afterAll(cleanupTmpDirs);

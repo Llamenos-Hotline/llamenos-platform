@@ -2,8 +2,10 @@ import { readFile, readdir } from 'node:fs/promises'
 import { appendFileSync, cpSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { describe, it, expect } from 'vitest'
-import { tmpDir } from '../helpers/tmp'
+import { describe, it, expect, afterAll } from 'vitest'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Guard for the fold done in `.claude/agents/fragments/_worker-rules.md`:

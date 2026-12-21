@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
@@ -7,7 +7,9 @@ import {
   readableLineCount,
 } from '../../orchestrator/src/brief-coverage.js'
 import { canFallbackAfterFailure, invokeVerifierEngine } from '../../orchestrator/src/review.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2726 — "the review engine cannot read past line 1702 of its brief".

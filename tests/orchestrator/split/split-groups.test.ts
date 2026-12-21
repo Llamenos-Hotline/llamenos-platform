@@ -3,13 +3,15 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import ts from 'typescript'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, afterAll } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { orchestratorConfig } from './config'
 import { WIDE_TEST_FILES } from './groups'
 import { NARROW_INPUTS, NARROW_UNTRACKED_INPUTS } from './narrow-inputs'
 import { covered, gitCallsOf, ReadFence } from './read-fence'
-import { tmpDir } from '../../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #3817: the orchestrator tests run in two groups, and the narrow one is

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
@@ -789,7 +789,9 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import { claudeTranscript, kimiTranscript } from './helpers/kimi-transcript.js'
 import { execFile } from 'node:child_process'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>
 

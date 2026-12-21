@@ -11,7 +11,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ANCHOR_STEP, CI_PATH, NIGHTLY_PATH, ROOT, render } from '../.github/scripts/gen-android-nightly'
-import { tmpDir } from './helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from './helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
 

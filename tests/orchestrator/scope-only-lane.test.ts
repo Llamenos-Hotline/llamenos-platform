@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -10,7 +10,9 @@ import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
 import { verifyMechanical, type VerifyInput, type VerifyReport } from '../../orchestrator/src/verify.js'
 import { runVerifyCi, UNSCOPED_LANE, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2867. A fleet-authored Mac CI fix changes a script infra owns and the

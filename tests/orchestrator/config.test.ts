@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, vi, afterAll } from 'vitest'
 import { writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -14,7 +14,9 @@ import {
 } from '../../orchestrator/src/fragments.js'
 import { readFileSync } from 'node:fs'
 import { SECRET_PATH_PATTERNS } from '../../orchestrator/src/config.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /** Content of a tracked file, or `undefined` for anything unreadable or not
  *  a regular text file. Mirrors what `verifyMechanical` hands the gate, and

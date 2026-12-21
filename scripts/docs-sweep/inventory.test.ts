@@ -4,7 +4,7 @@
  * Git port and temp-dir fixtures; the one test of the real git adapter builds
  * its own throwaway repository inside the test, never at module scope.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test, afterAll } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { CONFIG, type SweepConfig } from './config'
@@ -32,7 +32,9 @@ import {
   type SweepState,
 } from './inventory'
 import { anchorsOf, extractLinks, extractRefs, normalizeRoute, slugify } from './markdown'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const TOP = new Set(['docs', 'scripts', 'deploy', '.github', 'apps', 'site'])
 

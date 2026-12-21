@@ -2,7 +2,9 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = process.cwd()
 const WATCHDOG = join(ROOT, 'orchestrator/bin/llamenos-runner-watchdog')

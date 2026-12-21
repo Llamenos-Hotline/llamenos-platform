@@ -21,7 +21,7 @@
  * shallow with no tags. The tag lookup is proven in repositories this file
  * builds, with exactly the tags each assertion is about.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test, afterAll } from 'bun:test'
 import { isReleaseCandidate, previousReleaseTag, runReleaseCheck } from './trust-snapshot-cli'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -32,7 +32,9 @@ import {
   RELEASE_CONTROL_FILES, TRUST_INPUT_PREFIXES, TrustExtractionError, controlDelta, fsReader, extractTrustSnapshot, gitReader, readLedger,
   snapshotDigest, SIGNOFF_LEDGER_PATH,
 } from './trust-snapshot'
-import { tmpDir } from '../../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const REAL = resolve(import.meta.dir, '..', '..', '..')
 

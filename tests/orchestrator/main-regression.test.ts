@@ -1,7 +1,7 @@
 import { readFileSync, chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, afterAll } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import {
   CLIENTS,
@@ -18,7 +18,9 @@ import {
   type TrackingIssue,
 } from '../../.github/scripts/main-regression.js'
 import { injectCanaryJob } from '../../.github/scripts/gen-android-nightly.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(__dirname, '..', '..')
 const SHA_A = 'a'.repeat(40)

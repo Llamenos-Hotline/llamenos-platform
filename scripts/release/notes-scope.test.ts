@@ -55,7 +55,9 @@ import {
   touchesOnlyNonShippingPaths,
   verifyEntries,
 } from './notes-scope'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const sections = loadNoteSections()
 const gate = { noteSections: sections, releaseFiles: loadReleaseFiles() }

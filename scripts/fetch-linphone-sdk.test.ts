@@ -9,7 +9,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'fetch-linphone-sdk.sh')
 const PINS = join(import.meta.dir, '..', 'apps', 'desktop', 'linphone-sdk-checksums.txt')

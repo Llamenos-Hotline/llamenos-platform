@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it, expect } from 'vitest'
-import { tmpDir } from '../helpers/tmp'
+import { describe, it, expect, afterAll } from 'vitest'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3131 — `.github/workflows/ci.yml` is named in SHARED_DEPS_RE, IOS_FULL_RE

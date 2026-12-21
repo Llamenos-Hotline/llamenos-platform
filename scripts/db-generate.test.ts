@@ -16,7 +16,9 @@ import { cpSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync }
 import { join } from 'node:path'
 import { scratchPostgres, type Scratch } from './check-migration-order'
 import { nextPrefix, timestampPrefix } from './db-generate'
-import { tmpDir } from '../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..')
 let pg: Scratch

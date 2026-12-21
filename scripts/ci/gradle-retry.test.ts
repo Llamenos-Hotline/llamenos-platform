@@ -6,10 +6,12 @@
 // merge group 44432600870), `timeout`, `test-fail` or `compile-fail`; `utp-miss` is the #2969
 // failure, and `connected-test-fail` / `probe-fail` are test results whose own text looks like
 // a transport error.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'gradle-retry.sh')
 

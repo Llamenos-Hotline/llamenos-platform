@@ -29,7 +29,9 @@ import {
   type SweepProbes,
   type WorktreeProvenance,
 } from './worktree-db'
-import { tmpDir } from '../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const PG_IDENTIFIER_MAX_BYTES = 63
 

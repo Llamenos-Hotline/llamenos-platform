@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
@@ -11,7 +11,9 @@ import { readableLineCount } from '../../orchestrator/src/brief-coverage.js'
 import { composeReviewSet } from '../../orchestrator/src/ci.js'
 import { buildReviewPayload } from '../../orchestrator/src/review-findings.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #2726 — "the review engine cannot paginate past ~line 1702 of its brief".

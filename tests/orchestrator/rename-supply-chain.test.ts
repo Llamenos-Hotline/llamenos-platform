@@ -7,7 +7,9 @@ import { supplyChainFiles } from '../../orchestrator/src/config.js'
 import { defaultQueueFeedDeps } from '../../orchestrator/src/queue-feed.js'
 import { ghJson } from '../../orchestrator/src/gh.js'
 import type { ReviewerResolution } from '../../orchestrator/src/specialist.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3868 — a `git mv` OUT of a supply-chain path (a workflow into `docs/`)

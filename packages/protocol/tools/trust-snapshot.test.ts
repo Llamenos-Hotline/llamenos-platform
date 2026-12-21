@@ -16,7 +16,7 @@
  *
  *   bun test packages/protocol/tools/trust-snapshot.test.ts
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test, afterAll } from 'bun:test'
 import { X509Certificate, createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -27,7 +27,9 @@ import {
   controlDelta, parsePlist, parseXml, readSignoffs, releaseVerdict, RELEASE_CONTROL_FILES, resolveMode, readLedger, serializeSnapshot, snapshotDigest, stripComments, stripRustTests,
   type TreeReader, type TrustSnapshot,
 } from './trust-snapshot'
-import { tmpDir } from '../../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = resolve(import.meta.dir, '..', '..', '..')
 const real = fsReader(ROOT)

@@ -10,11 +10,13 @@
 // scripts/ci/mac-runner-disk-guard-wait.sh, and this file pins both halves:
 // the script's behaviour (driven against a stub guard and a stub `pgrep`, so it
 // runs on Linux) and that no workflow calls the bare guard again.
-import { describe, it, expect, setDefaultTimeout } from 'bun:test'
+import { describe, it, expect, setDefaultTimeout, afterAll } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..', '..')
 const WAIT = join(ROOT, 'scripts/ci/mac-runner-disk-guard-wait.sh')

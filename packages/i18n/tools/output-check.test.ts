@@ -1,8 +1,10 @@
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
 import { compareOutputs, type OutputRoot } from './output-check'
-import { tmpDir } from '../../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 let dir: string
 let roots: OutputRoot[]

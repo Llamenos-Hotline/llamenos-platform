@@ -1,7 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, afterAll } from 'vitest'
 import ts from 'typescript'
+import { cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #3893: a test may not create a temp directory it does not remove.
@@ -52,6 +55,15 @@ export const ALLOWED: Readonly<Record<string, string>> = {
     'vitest config: removes its FLEET_HOME on process exit. A repo-relative import here would execute PR-controlled code outside the trusted bytes fleet/verify installs',
 }
 
+/**
+ * Suites with no test-runner hook to register with. Playwright drives these in a
+ * plain node process, which does run `process.on('exit')` — the helper's exit hook
+ * is their cleanup.
+ */
+const NO_RUNNER: Readonly<Record<string, string>> = {
+  'tests/tauri-macos-signing-skip.spec.ts': 'a Playwright spec: no vitest/bun:test hooks exist there, so the helper removes its dirs on process exit',
+}
+
 /** Every `.ts` file the rail judges, repo-relative and `/`-separated. */
 export function scannedFiles(root: string): string[] {
   const found = new Set<string>()
@@ -70,6 +82,45 @@ export function scannedFiles(root: string): string[] {
   for (const tree of SUITE_TREES) walk(join(root, tree), (f) => /\.(test|spec)\.ts$/.test(f))
   for (const config of ROOT_CONFIGS) found.add(config)
   return [...found].sort()
+}
+
+/** The helper, and every source file that creates a temp dir through it, transitively. */
+export function tmpUsers(root: string, files: readonly string[]): Set<string> {
+  const source = new Map(files.map((f) => [f, readFileSync(join(root, f), 'utf8')]))
+  const importsOf = (f: string): string[] => {
+    const out: string[] = []
+    for (const m of (source.get(f) ?? '').matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+      const stem = join(root, f, '..', m[1] as string).replace(/\.(js|ts)$/, '')
+      for (const cand of [`${stem}.ts`, `${stem}/index.ts`]) {
+        const rel = relative(root, cand).split(sep).join('/')
+        if (source.has(rel)) { out.push(rel); break }
+      }
+    }
+    return out
+  }
+  const users = new Set<string>()
+  const visiting = new Set<string>()
+  const mark = (f: string): boolean => {
+    if (users.has(f)) return true
+    if (visiting.has(f)) return false
+    visiting.add(f)
+    const hit = /\btmpDir\(/.test(source.get(f) ?? '') || importsOf(f).some(mark)
+    if (hit) users.add(f)
+    return hit
+  }
+  for (const f of files) mark(f)
+  return users
+}
+
+/** Does this source register the cleanup with its runner at module scope? */
+export function registersCleanup(source: string): boolean {
+  const tree = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true)
+  return tree.statements.some((st) => {
+    if (!ts.isExpressionStatement(st) || !ts.isCallExpression(st.expression)) return false
+    const call = st.expression
+    return ts.isIdentifier(call.expression) && call.expression.text === 'afterAll'
+      && call.arguments.some((a) => ts.isIdentifier(a) && a.text === 'cleanupTmpDirs')
+  })
 }
 
 export interface DirectCall {
@@ -125,6 +176,27 @@ describe('no test creates a temp directory it does not remove (#3893)', () => {
       expect(directCalls(file, readFileSync(join(ROOT, file), 'utf8')).length, `${file} no longer calls mkdtemp — drop the exception`)
         .toBeGreaterThan(0)
     }
+  })
+
+  it('every suite that creates a temp dir registers the cleanup at module scope', () => {
+    const users = tmpUsers(ROOT, files)
+    expect(users.size, 'no suite uses the helper — the walk is broken').toBeGreaterThan(50)
+    const unregistered: string[] = []
+    for (const file of [...users].sort()) {
+      if (!/\.(test|spec)\.ts$/.test(file)) continue
+      if (file in NO_RUNNER) continue
+      if (!registersCleanup(readFileSync(join(ROOT, file), 'utf8'))) {
+        unregistered.push(`${file} creates temp dirs but never calls afterAll(cleanupTmpDirs) at module scope`)
+      }
+    }
+    expect(unregistered).toEqual([])
+  })
+
+  it('the registration detector does not credit a cleanup that is never registered', () => {
+    expect(registersCleanup("import { afterAll } from 'bun:test'\nafterAll(cleanupTmpDirs)\n")).toBe(true)
+    expect(registersCleanup("afterAll(() => rmSync(dir))\n")).toBe(false)
+    expect(registersCleanup("describe('x', () => { afterAll(cleanupTmpDirs) })\n")).toBe(false)
+    expect(registersCleanup("// afterAll(cleanupTmpDirs)\n")).toBe(false)
   })
 
   it('no test file outside the allowlist calls mkdtemp directly', () => {

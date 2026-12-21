@@ -14,10 +14,12 @@
  * Each test drives the real library through bash with its own TMPDIR, so runs
  * never share a log, and reads the JSON summary the library writes.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const LIBRARY = resolve(import.meta.dir, 'test-reporter.sh')
 

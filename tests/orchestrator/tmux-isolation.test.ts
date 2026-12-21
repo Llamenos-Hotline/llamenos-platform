@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, afterAll } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +9,9 @@ import {
   ISOLATE_SCRIPT, classifyTmuxOwner, dispatchGuard, isolatedLaunch, ownershipWarning,
   parseSessionProbeFailure, probeTmuxOwnership, readCgroup, tmuxSessionAlive, type OwnershipFacts, type TmuxOwnership,
 } from '../../orchestrator/src/tmux-isolation.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Issue #2655 — a clean fleet-tick exit killed every other worker on the box.

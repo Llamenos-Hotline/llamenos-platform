@@ -21,7 +21,9 @@ import {
   WIRE_SNAPSHOTS,
   type WireSnapshot,
 } from './wire-snapshot-append-only'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const REPO = join(import.meta.dir, '..', '..')
 const FIXTURES = join(import.meta.dir, 'fixtures', 'wire-snapshot')

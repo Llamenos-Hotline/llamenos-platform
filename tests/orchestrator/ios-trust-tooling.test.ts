@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import { TRUST_ANCHOR_FILES } from '../../orchestrator/src/config.js'
 import { TRUST_TOOLING_FILES, classifyIosGateFile, iosIsolationFor, type IosIsolationReads } from '../../orchestrator/src/ios-isolation.js'
 import { SNAPSHOT_PATH } from '../../packages/protocol/tools/trust-snapshot'
 import { trackedFiles } from './codeowners.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3108 — the trust snapshot tooling shares `packages/protocol/` with the

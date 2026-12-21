@@ -16,7 +16,7 @@
  *     the gate is shown to reject the defect it exists for (a DROP COLUMN the
  *     previous release still reads) and to reject an annotation claimed for it.
  */
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test, afterAll } from 'bun:test'
 import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
@@ -42,7 +42,9 @@ import {
 } from './check-migration-safety'
 import { MigrationGraph, prefixOf, TIMESTAMP_PREFIX } from './lib/migration-graph'
 import { listMigrationFiles } from './lib/migration-statements'
-import { tmpDir } from '../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..')
 

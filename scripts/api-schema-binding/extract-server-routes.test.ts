@@ -15,7 +15,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseRouteFile } from './extract-server-routes'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const dir = tmpDir('extract-server-routes-')
 afterAll(() => rmSync(dir, { recursive: true, force: true }))

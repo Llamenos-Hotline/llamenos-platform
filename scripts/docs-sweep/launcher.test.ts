@@ -7,11 +7,13 @@
  * (scripts/docs-sweep/sweep-tool.sh), exercised in throwaway repositories.
  * Git runs only inside tests, never at module scope.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test, afterAll } from 'bun:test'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROTECTED, WRITE_ROOTS, editRules, refused } from './write-bound'
-import { tmpDir } from '../../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const REPO = join(import.meta.dir, '..', '..')
 const LAUNCHER = readFileSync(join(REPO, 'orchestrator/bin/llamenos-docs-sweep'), 'utf8')

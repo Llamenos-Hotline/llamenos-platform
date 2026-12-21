@@ -7,7 +7,9 @@ import {
 } from './helpers/workflow-shell'
 import { evalTemplate, truthy } from './helpers/github-expr'
 import { expressionContext } from './required-context-creation'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #2094: knope rewrites the `release` PR on every merge to main

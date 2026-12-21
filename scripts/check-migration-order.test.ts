@@ -15,7 +15,9 @@ import { basename, join } from 'node:path'
 import { proveOrders, scratchPostgres, upgradePlans, type Scratch } from './check-migration-order'
 import { prefixOf, TIMESTAMP_PREFIX } from './lib/migration-graph'
 import { listMigrationFiles } from './lib/migration-statements'
-import { tmpDir } from '../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..')
 const REAL = join(ROOT, 'drizzle', 'migrations')

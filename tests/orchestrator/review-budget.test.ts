@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, afterAll } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
@@ -6,7 +6,9 @@ import {
 } from '../../orchestrator/src/review-budget.js'
 import { buildReviewPrompt, invokeVerifierEngine } from '../../orchestrator/src/review.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // A passthrough over the real module whose only job is to give the publication
 // tests a seam at the two steps a concurrent reader or a crash can interleave

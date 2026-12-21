@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, afterAll } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,7 +23,9 @@ import {
   type StackContainer,
   type StackProbes,
 } from '../../orchestrator/src/leftovers.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // Issue #3256: what a killed worker leaves running. The pure classification is
 // tested with constructed facts; the end-to-end cases start REAL process trees

@@ -3,7 +3,9 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { runShellStep } from './helpers/workflow-shell.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #3797 (and #2628's cache path): the backend's Docker images are built ONCE per

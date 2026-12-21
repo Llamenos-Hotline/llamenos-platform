@@ -1,8 +1,10 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test, afterAll } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkAmendmentPointers, loadSpecs, SPECS_DIR, type SpecFile } from './check-amendment-pointers'
-import { tmpDir } from '../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const POINTER = '**Amended by #3033 (releases §6), effective once #2977 stage 3 lands.**'
 

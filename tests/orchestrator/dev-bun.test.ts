@@ -2,7 +2,9 @@ import { describe, it, expect, afterAll } from 'vitest'
 import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { tmpDir } from '../helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 // scripts/dev-bun.sh drives ONE shared dev stack (deploy/docker/docker-compose.dev.yml:
 // fixed host ports 5432/9000, `name: llamenos-dev`) with a database per worktree

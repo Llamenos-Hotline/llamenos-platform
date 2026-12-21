@@ -1,11 +1,13 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, vi, afterAll } from 'vitest'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { doctor } from '../../orchestrator/src/cli.js'
 import { registerRun, syncRuntime } from '../../orchestrator/src/runtime-sync.js'
 import { expectedUnits, unitProblems, type ExpectedUnit, type UnitFacts, type UnitProbe } from '../../orchestrator/src/systemd-units.js'
-import { tmpDir } from '../helpers/tmp.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Issues #2515 / #2512 — "make dormancy visible". The fleet can be inert in

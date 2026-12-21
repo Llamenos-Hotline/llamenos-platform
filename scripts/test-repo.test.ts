@@ -11,7 +11,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { CI_TOOLING_ROOTS, DIRECTORY_ROOTS, HEAD_LINES, discoverMarked, hasMarker, parseTier, repoTestPaths } from './test-repo'
-import { tmpDir } from '../tests/helpers/tmp'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const sandboxes: string[] = []
 function tree(files: Record<string, string>): string {
