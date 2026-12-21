@@ -141,6 +141,13 @@ pure-growth shipped work may run unattended, while custom bundles and authority 
 changes require admin review. An interrupted upgrade resumes on a later client run. Old `escrow_set`
 links remain valid; the added `shifts:read-availability` requirement applies to new v2 links.
 
+**Listing availability is its own permission.** `GET /hubs/:hubId/shifts/availability` asks for
+`shifts:read-availability` and nothing else. It used to ask for `shifts:manage`. A platform role in
+a version-1 hub that names only `shifts:manage` therefore no longer lists availability blocks. This
+is intended: the reasons are sealed to the holders of `shifts:read-availability`, so listing them is
+granted by that name. To give a role both, name both and sign its bundle again. A role that holds
+`shifts:*` keeps both.
+
 #### Bans
 
 | Permission | Description |
@@ -336,7 +343,7 @@ used to break when the catalogue grew:
 - Each bundle records the version it was signed under. The server caches a role from a bundle with
   that version (`users.hub_roles[].catalogVersions`), checks the bundle against the role **expanded
   at that version**, and **resolves the role bounded to it** (`boundToCatalog`):
-  - an explicit id survives if that version had it;
+  - an explicit id survives if that version had it (or a version-1 bundle may name it, see below);
   - a wildcard survives unchanged when nothing under it is newer than that version;
   - otherwise the wildcard is replaced by the ids under it that the version had.
 
@@ -349,10 +356,17 @@ used to break when the catalogue grew:
   (`chain_permission_after_catalog`). The version adopted is always the newest **this client
   ships**, never one a server names.
 
-  `shifts:manage` and `shifts:read-availability` are a narrow compatibility exception: both were
-  valid opaque ids in signed v1 bundles before version 2 catalogued them. Historical v1 bundles
-  containing either id still verify, and an existing v1 `shifts:*` grant keeps their capabilities.
-  They remain version-2 ids for new bundle expansion and for every other version-bound decision.
+  `shifts:manage` and `shifts:read-availability` are a narrow compatibility exception
+  (`v1CompatibilityPermissions`): both were valid opaque ids in signed v1 bundles before version 2
+  catalogued them, so a v1 bundle may still declare them.
+  - **A role that names one is held to its bundle, like any other named id.** The set offered for
+    signing at version 1 shows it, and it counts only if the signed bundle declares it. A role whose
+    bundle omits it is dropped whole, and an empty bundle confers nothing. There is no exception for
+    roles that predate this rule: sign the role's bundle again to restore it.
+  - **A version-1 `shifts:*` keeps both** without its bundle listing them, and is offered for signing
+    without them.
+
+  Everywhere else they are version-2 ids.
 - **What a device signs with nobody looking, and what waits for an admin.** No signature may cover
   permissions nobody saw, so the desktop admin job `adopt-catalog`, which runs unattended every
   minute, signs an upgrade only when **all** of it is content the client computed itself and would

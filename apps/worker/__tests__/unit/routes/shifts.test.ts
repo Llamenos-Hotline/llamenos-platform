@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import shiftRoutes from '@worker/routes/shifts'
 import { ServiceError } from '@worker/services/service-error'
+import { hubGrantableRoleIds } from '@worker/lib/hub-admin'
 import { boundToCatalog, DEFAULT_ROLES, expandPermissions, permissionGranted, resolveHubPermissions } from '@shared/permissions'
 
 // ---------------------------------------------------------------------------
@@ -89,27 +90,20 @@ describe('a version-1 hub admin keeps the shift capabilities shifts:* already gr
     expect(expandPermissions(['shifts:*'], 1)).not.toContain('shifts:read-availability')
   })
 
-  it('retains both ids when an existing custom v1 role names them explicitly', () => {
+  it('offers both ids for signing when a custom v1 role names them, so the bundle must declare what it confers', () => {
     const explicit = ['shifts:manage', 'shifts:read-availability']
+    expect(expandPermissions(explicit, 1)).toEqual(explicit)
     expect(boundToCatalog(explicit, 1)).toEqual(explicit)
 
-    const customRoles = [...allRoles, {
-      id: 'role-custom-shift-coordinator',
-      name: null,
-      slug: 'role-custom-shift-coordinator',
-      permissions: explicit,
-      isDefault: false,
-      isSystem: false,
-      description: '',
-      createdAt: '',
-      updatedAt: '',
-    }]
-    const customPermissions = resolveHubPermissions([], [{
-      hubId: 'hub-1',
-      roleIds: ['role-custom-shift-coordinator'],
-      catalogVersions: { 'role-custom-shift-coordinator': 1 },
-    }], customRoles, 'hub-1')
-    expect(customPermissions).toEqual(explicit)
+    const customRole = { id: 'role-custom-shift-coordinator', permissions: explicit, hubId: null }
+    const grantable = (permissions: string[]) => hubGrantableRoleIds(
+      [customRole.id], [customRole], 'hub-1', new Map([[customRole.id, { permissions, catalogVersion: 1 }]]),
+    )
+    expect(grantable(explicit)).toEqual([customRole.id])
+    // A bundle that omits either, or declares nothing, drops the role.
+    expect(grantable(['shifts:manage'])).toEqual([])
+    expect(grantable(['shifts:read-availability'])).toEqual([])
+    expect(grantable([])).toEqual([])
   })
 
   it('lists who is clocked in', async () => {

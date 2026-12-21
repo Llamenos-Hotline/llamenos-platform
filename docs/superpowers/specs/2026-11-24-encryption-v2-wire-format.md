@@ -901,6 +901,9 @@ force at its position:
   (`chain_purpose_after_catalog`).
 - A `policy {kind: bundle}` may not name a permission a later version introduced
   (`chain_permission_after_catalog`). Ids no later version introduces stay opaque, as before.
+  *Amended by #2821:* a version-1 bundle may name `shifts:manage` and `shifts:read-availability`,
+  which such bundles could already commit before version 2 catalogued them
+  (`v1CompatibilityPermissions`).
 - Each bundle records the version it was defined under (`bundles[].catalogVersion` in the state); the
   state carries the chain's (`catalogVersion`). Both are omitted at version 1, so a pre-versioning
   state hashes as it did and its `checkpoint` links still verify.

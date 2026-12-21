@@ -309,6 +309,50 @@ pub(crate) fn generate_hub_chain() -> Value {
         "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
     }));
 
+    // #2821: the version-1 rules for the links a later catalogue changes. The
+    // signer's bundle has no `shifts:read-availability`, which `escrow_set`
+    // needs from version 2 on: at version 1 it is not asked for, and the
+    // checkpoint over that state still matches. New cases reuse the keys drawn
+    // above, so no existing vector's bytes move.
+    let mut v1 = Builder::new(HUB);
+    v1.push(&alice, ca.head(), genesis_body(&pk(&alice)))
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-hub-admin", PRE_GROWTH_ADMIN_PERMS),
+        )
+        .push(
+            &alice,
+            ca.head(),
+            json!({"type": "escrow_set", "format": 2, "pk": escrow_pk}),
+        );
+    let v1_with_escrow = Builder {
+        hub: HUB.into(),
+        links: v1.links.clone(),
+    };
+    v1.push(
+        &alice,
+        ca.head(),
+        json!({"type": "group_epoch", "group": admins_group, "kind": "purpose", "subject": "admin",
+               "epoch": 1, "format": 2, "pk": epoch1_pk, "escrow": escrow_hash, "reason": "create"}),
+    );
+    let v1_state = verify(&v1.links, &users, None).unwrap().state_hash;
+    v1.push(
+        &alice,
+        ca.head(),
+        json!({"type": "checkpoint", "state": v1_state}),
+    );
+    for n in 3..=v1.links.len() {
+        let v = verify(&v1.links[..n], &users, None).unwrap();
+        assert_eq!(v.state.catalog_version, 1);
+        positives.push(json!({
+            "name": format!("catalog-1-{}", v1.links[n - 1].body["type"].as_str().unwrap()),
+            "prefix": 0,
+            "append": v1.links[..n],
+            "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+        }));
+    }
+
     let mut negatives: Vec<Value> = Vec::new();
     let mut neg = |name: &str, links: Vec<HubChainLink>, anchor: Option<ChainHead>, code: &str| {
         let got = verify(&links, &users, anchor.clone())
@@ -613,6 +657,23 @@ pub(crate) fn generate_hub_chain() -> Value {
         vec![sign_hub_link(&alice, &gb.unsigned(&alice, ca.head(), g)).unwrap()],
         None,
         "chain_catalog_unknown",
+    );
+    // #2821: `shift-availability` is a version-2 purpose, and this chain is at
+    // version 1. There is no such vector for `chain_permission_after_catalog`:
+    // the shipped catalogue cannot produce that code (see
+    // `no_shipped_permission_can_be_named_too_early_yet` in hub_chain.rs).
+    let mut early = v1_with_escrow;
+    early.push(
+        &alice,
+        ca.head(),
+        json!({"type": "group_epoch", "group": admins_group, "kind": "purpose", "subject": "shift-availability",
+               "epoch": 1, "format": 2, "pk": epoch1_pk, "escrow": escrow_hash, "reason": "create"}),
+    );
+    neg(
+        "purpose-group-before-its-catalog",
+        early.links,
+        None,
+        "chain_purpose_after_catalog",
     );
 
     json!({
@@ -1058,7 +1119,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 16);
+    assert_eq!(positives.len(), 19);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(
@@ -1087,7 +1148,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 23);
+    assert_eq!(negatives.len(), 24);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());

@@ -144,8 +144,9 @@ const CATALOGUE: &[CatalogueVersion] = &[
 ];
 
 /// Formerly uncatalogued ids that a signed v1 bundle could already contain.
-/// They keep their v2 introduction everywhere except historical bundle replay
-/// and the host's existing-v1-wildcard resolution.
+/// They keep their v2 introduction everywhere except in a v1 bundle, which may
+/// name them, and in the host's resolution of a v1 role: one that names either
+/// id must have it declared by its bundle, and a v1 wildcard keeps granting both.
 const V1_COMPATIBILITY_PERMISSIONS: &[&str] = &["shifts:manage", "shifts:read-availability"];
 
 /// The rules a chain is evaluated under, indexed from a [`CatalogueVersion`] table.
@@ -3424,6 +3425,23 @@ pub(crate) mod tests {
                 .contains(&permission.to_string()));
             assert_eq!(v.state.bundles[0].catalog_version, 1);
         }
+    }
+
+    /// Every id the shipped catalogue adds after version 1 is one a v1 bundle
+    /// may already name, so no chain can make this crate answer
+    /// `chain_permission_after_catalog`, and `hub-chain.json` has no negative
+    /// for it. The synthetic id in the next test covers the rule until then.
+    /// When this fails, a new version has made the code reachable: add that
+    /// negative to `hub_chain_vectors.rs`, then delete this test.
+    #[test]
+    fn no_shipped_permission_can_be_named_too_early_yet() {
+        let gated: Vec<&str> = CATALOGUE
+            .iter()
+            .flat_map(|v| v.permissions.iter().copied())
+            .filter(|p| !V1_COMPATIBILITY_PERMISSIONS.contains(p))
+            .collect();
+        assert_eq!(gated, Vec::<&str>::new());
+        assert_eq!(catalogue_version(), 2);
     }
 
     #[test]
