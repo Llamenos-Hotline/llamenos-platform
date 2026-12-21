@@ -2,11 +2,18 @@ import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { repoTestPaths } from '../../scripts/test-repo'
 import { evalExpression, truthy, type ExprValue } from './helpers/github-expr'
 import { makeConsumerWalker, type JobConsumption } from './helpers/script-consumers'
+import playwrightConfig from '../../playwright.config'
+
+/** A BDD project's spec files are generated, so what it runs of the repo is its
+ *  step globs — which `defineBddProject` does not hand back. Keep them. */
+vi.mock('playwright-bdd', () => ({
+  defineBddProject: (options: { name: string; steps: string | string[] }) => ({ name: options.name, bddSteps: options.steps }),
+}))
 
 /**
  * Rail for #3800: five merge-queue steps check CI tooling or deployment config
@@ -713,14 +720,16 @@ async function unscheduled(consumptions: readonly JobConsumption[], script = joi
     for (const e of EVENTS) {
       const all = everythingOn(flags)
       if (!runs(c.jobIf, all, e) || !runs(c.stepIf, all, e)) continue
-      if (!runs(c.jobIf, flags, e) || !runs(c.stepIf, flags, e)) out.add(`${c.script}: ${c.step} on ${e.event} (via ${c.via})`)
+      // A command that switches on a tier runs less below `full`, so the file
+      // must earn the full tier: smoke does not promise to reach it.
+      if (!runs(c.jobIf, flags, e) || !runs(c.stepIf, flags, e) || c.tiers.some((t) => flags[t] !== 'full')) out.add(`${c.script}: ${c.step} on ${e.event} (via ${c.via})`)
     }
   }
   return [...out].sort()
 }
 
 describe('a change under scripts/ schedules every job that consumes the file (#3888)', () => {
-  const walker = makeConsumerWalker(ROOT)
+  const walker = makeConsumerWalker(ROOT, playwrightConfig)
   const consumed = walker.jobConsumptions()
   const consumersOf = (script: string): string[] => [...new Set(consumed.filter((c) => c.script === script).map((c) => c.job))]
 
@@ -734,6 +743,7 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
     expect(consumersOf('scripts/ci/gradle-resolution.patterns'), 'a data file beside a script').toContain('android-build-test')
     expect(consumersOf('scripts/ci/mac-rustup-init.pins'), 'an iOS gate script\'s data').toContain('ios-compile-check')
     expect(consumersOf('scripts/lib/migration-graph.ts'), 'a TypeScript import').toContain('migration-drift')
+    expect(consumersOf('scripts/lib/worktree-db.sh'), 'a spec a Playwright project runs').toContain('desktop-e2e')
     expect(walker.treeConsumptions().map((c) => `${c.flag}:${c.script}`)).toEqual(expect.arrayContaining([
       'android:scripts/ci/gradle-resolve-connected-test.init.gradle.kts',
       'backend:scripts/bootstrap-admin.ts',
@@ -799,7 +809,7 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
       expect(at, `job ${job}`).toBeGreaterThanOrEqual(0)
       const steps = lines.indexOf('    steps:', at)
       lines.splice(steps + 1, 0, `      - run: bash ${script}`)
-      return makeConsumerWalker(ROOT, { [CI]: lines.join('\n') }).jobConsumptions()
+      return makeConsumerWalker(ROOT, playwrightConfig, { [CI]: lines.join('\n') }).jobConsumptions()
     }
 
     it.each([
@@ -834,6 +844,17 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
     ])('striking the flag from the %s line reports %s', async (marker, needle, script) => {
       const reported = await reportedWithout(marker, needle, script)
       expect(reported.some((r) => r.startsWith(`${script}:`)), reported.join('\n')).toBe(true)
+    })
+
+    // The identity rail spec reads these, and only the full `chromium` project
+    // runs it: `backend` alone schedules the desktop jobs at the smoke tier.
+    it.each([
+      ['check-db-identity|', 'scripts/check-db-identity.ts'],
+      ['test-backend-bdd|', 'scripts/test-backend-bdd.sh'],
+      ['|lib/worktree-db', 'scripts/lib/worktree-db.sh'],
+    ])('dropping %s from the desktop group reports %s', async (needle, script) => {
+      const reported = await reportedWithout('SCRIPTS_DESKTOP_RE=', needle, script)
+      expect(reported.some((r) => r.startsWith(`${script}: desktop-e2e >`)), reported.join('\n')).toBe(true)
     })
 
     it('a consumed script moved into the no-platform group is reported', async () => {

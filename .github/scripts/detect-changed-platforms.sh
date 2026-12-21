@@ -120,8 +120,10 @@ SCRIPTS_ANDROID_RE='^scripts/ci/((gradle-retry|assert-connected-test-offline)\.s
 # The Mac guards and toolchain. IOS_COMPILE_RE names the same files and is what
 # sets `ios` for them; this entry only takes them out of the shared set.
 SCRIPTS_IOS_RE='^scripts/ci/((mac-runner-disk-guard(-wait)?|mac-rust-toolchain)\.sh|mac-rustup-init\.pins)$'
-# What the desktop build itself fetches (`tauri:build`, the voice crate).
-SCRIPTS_DESKTOP_RE='^scripts/((fetch-linphone-sdk|ci/apt-install-bounded|ci/apt-reuse-cached-debs|ci/playwright-deps)\.sh|whisper-models\.ts)$'
+# What the desktop build itself fetches (`tauri:build`, the voice crate), and the
+# three backend scripts tests/db-helpers-identity-rail.spec.ts reads: that spec
+# runs only in the full desktop tier, which `backend` alone does not earn.
+SCRIPTS_DESKTOP_RE='^scripts/((check-db-identity|whisper-models)\.ts|(fetch-linphone-sdk|test-backend-bdd|ci/apt-install-bounded|ci/apt-reuse-cached-debs|ci/playwright-deps|lib/worktree-db)\.sh)$'
 # Installers that jobs outside the platform matrix also run: the backup
 # round-trip (`ansible`) and, for Playwright's OS packages, the backend e2e
 # tiers. SITE_RE carries the two that `site-tests` runs.
