@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { credentialLeak } from '../../orchestrator/src/credential-scan.js'
-import { fakeJwt } from './fake-credentials.js'
+import { fakeJwt, fakeOperatorPat } from './fake-credentials.js'
 import { throwawayPrivateKeyPem, throwawayPublicKeyPem } from './pem-fixtures.js'
 
 /**
@@ -53,5 +53,23 @@ describe('credentialLeak', () => {
       `key: ${'0123456789abcdef'.repeat(2)}01234567`,
       'The API key rotation path in `crypto-keys.ts` never zeroizes the old key.',
     ]) expect(credentialLeak(text, ['short'])).toBeUndefined()
+  })
+})
+
+describe('credentialLeak — the shared GitHub-token shape (#3899)', () => {
+  // ghp_<36>, assembled at runtime (fake-credentials.ts): a literal in this
+  // shape is a gitleaks finding whatever it is worth.
+  const pat = fakeOperatorPat()
+
+  it.each([
+    ['glued to a word', `TOKEN_${pat}`],
+    ['JSON-escaped after a newline', JSON.stringify({ body: `\n${pat}` })],
+    ['with a trailing suffix', `${pat}_x`],
+  ])('refuses a token %s', (_n, text) => {
+    expect(credentialLeak(text)).toBe('it contains a GitHub token')
+  })
+
+  it.each(['aghast_', 'sghx_'])('passes the ordinary identifier "%s" even with a long body', (prefix) => {
+    expect(credentialLeak(`${prefix}${'A1b2C3d4E5'.repeat(4)} end`)).toBeUndefined()
   })
 })

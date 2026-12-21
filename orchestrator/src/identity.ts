@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { FLEET_BOT_LOGIN, TRUST_ANCHOR_APPROVERS } from './config.js'
 import { describeGhFailure } from './gh.js'
+import { GITHUB_TOKEN_RE } from './scrub-secrets.js'
 import type { TmuxGlobalEnv } from './tmux-isolation.js'
 
 const execFileAsync = promisify(execFile)
@@ -67,17 +68,15 @@ const RESOLVE_TIMEOUT_MS = 20_000
 
 /**
  * Removes the credential from a `gh` failure before it becomes a message: its
- * literal value, and anything token-shaped (`gh*_…`, `github_pat_…`) in case
- * gh echoed a different one. Local on purpose — `scrub-secrets.ts`'s scrubber is
- * the GitHub App minting module's, and the set of modules allowed to import it
- * is pinned exactly (credential-boundary.test.ts, #1867); a resolver of logins
- * has no business being on that list.
+ * literal value, and anything token-shaped in case gh echoed a different one.
+ * The literal pass is local (it needs the actual token); the token shape is
+ * `scrub-secrets.ts`'s one exported pattern, shared so the copies cannot drift
+ * (#3899). That module is pure text with no credential handling, so importing
+ * its pattern adds no credential path to this resolver of logins.
  */
 function scrubCredential(text: string, token: string | undefined): string {
   const literal = token !== undefined && token.length >= 8 ? text.split(token).join('[redacted]') : text
-  return literal
-    .replace(/\bgh[a-z]_[A-Za-z0-9_]{16,}/g, '[redacted]')
-    .replace(/\bgithub_pat_[A-Za-z0-9_]{16,}/g, '[redacted]')
+  return literal.replace(GITHUB_TOKEN_RE, '[redacted]')
 }
 
 /**
