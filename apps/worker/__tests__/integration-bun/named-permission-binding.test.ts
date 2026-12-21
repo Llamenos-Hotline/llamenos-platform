@@ -14,7 +14,7 @@
  *   bun run test:worker:integration-bun -- named-permission-binding
  * Requires DATABASE_URL with migrations applied (#2912).
  */
-import { afterAll, afterEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
@@ -64,7 +64,10 @@ scoped.route('/shifts', shiftsRoutes)
 app.route('/api/hubs/:hubId', scoped)
 const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: req => app.fetch(req, { ENVIRONMENT: 'test' }) })
 
-afterEach(async () => { await expectHubRolesMatchChain(db, createdHubs) })
+// The hub_roles invariant (#3185), for the hubs each test created.
+let hubsBefore = 0
+beforeEach(() => { hubsBefore = createdHubs.length })
+afterEach(async () => { await expectHubRolesMatchChain(db, createdHubs.slice(hubsBefore)) })
 afterAll(async () => {
   await server.stop(true)
   if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
@@ -176,14 +179,14 @@ class SignedHub {
   /** What `member` gets from the routes the shift permissions gate, and whether they are an availability reader. */
   async answers(member: TestUser): Promise<{ shifts: number; clockedIn: number; availability: number; reader: boolean }> {
     const status = async (path: string) => (await http(member, 'GET', `/${this.id}/shifts${path}`)).status
-    const readers = await http(this.founder, 'GET', `/${this.id}/readers?purpose=shift-availability`)
+    const [readers, shifts, clockedIn, availability] = await Promise.all([
+      http(this.founder, 'GET', `/${this.id}/readers?purpose=shift-availability`),
+      status(''),
+      status('/active'),
+      status('/availability?from=2026-01-01&to=2026-12-31'),
+    ])
     expect(readers.status, JSON.stringify(readers.json)).toBe(200)
-    return {
-      shifts: await status(''),
-      clockedIn: await status('/active'),
-      availability: await status('/availability?from=2026-01-01&to=2026-12-31'),
-      reader: (readers.json as { recipients: string[] }).recipients.includes(member.deviceKey),
-    }
+    return { shifts, clockedIn, availability, reader: (readers.json as { recipients: string[] }).recipients.includes(member.deviceKey) }
   }
 }
 
@@ -216,21 +219,21 @@ describe('a role that names shift permissions, over HTTP', () => {
         expect(await hub.answers(await hub.memberWith(id, offered!))).toEqual(ALL)
       })
 
-      it('is dropped whole when its signed bundle omits any one of them', async () => {
+      it.each(NAMED)('is dropped whole when its signed bundle omits %s', async omitted => {
         const hub = await SignedHub.found(version)
-        for (const omitted of NAMED) {
-          const id = await make(hub.id, NAMED)
-          const member = await hub.memberWith(id, NAMED.filter(p => p !== omitted))
-          expect({ omitted, ...await hub.answers(member) }).toEqual({ omitted, ...NOTHING })
-        }
+        const member = await hub.memberWith(await make(hub.id, NAMED), NAMED.filter(p => p !== omitted))
+        expect(await hub.answers(member)).toEqual(NOTHING)
       })
 
-      it('confers nothing on an empty signed bundle', async () => {
+      it.each([
+        ['all three', NAMED],
+        ['shifts:manage', ['shifts:manage']],
+        ['shifts:read-availability', ['shifts:read-availability']],
+        ['shifts:*', ['shifts:*']],
+      ])('naming %s, confers nothing on an empty signed bundle', async (_label, permissions) => {
         const hub = await SignedHub.found(version)
-        for (const permissions of [NAMED, ['shifts:manage'], ['shifts:read-availability'], ['shifts:*']]) {
-          const member = await hub.memberWith(await make(hub.id, permissions), [])
-          expect({ permissions, ...await hub.answers(member) }).toEqual({ permissions, ...NOTHING })
-        }
+        const member = await hub.memberWith(await make(hub.id, permissions), [])
+        expect(await hub.answers(member)).toEqual(NOTHING)
       })
     })
   }
