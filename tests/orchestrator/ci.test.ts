@@ -282,7 +282,7 @@ describe('fleet/review in CI', () => {
     secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'looks fine\nVERDICT: PASS' })),
     // #1158: the review SET. Empty is the ordinary case — the general
     // non-author review alone, which is mandatory and never listed here.
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], notes: [] }),
     resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
     stripExport: vi.fn(async () => {}),
     profileReview: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'nothing in my scope\nVERDICT: PASS' })),
@@ -453,7 +453,7 @@ describe('fleet/review in CI', () => {
     const d = deps({
       verify: vi.fn(async () => supplyChainReport),
       reviewSet: (files) => decideReviewSet({
-        labels: [], changedFiles: files, description: '',
+        labels: [], changedFiles: files,
         resolve: async (name) => ({ ok: true, profile: { agent: name, instructions: 'review supply-chain security' } }),
       }),
     })
@@ -488,7 +488,7 @@ describe('the commit under judgement is data, never a checkout', () => {
       ctx: ctx(), apiKey: 'a-key', lanes: async () => [lane()], verify: vi.fn(async () => passing),
       pathExists: hasGitInHead, log: () => {},
       prDiff: vi.fn(async () => ''), secondOpinion,
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [], notes: [] }),
       resolveProfile: async (n) => ({ ok: true, profile: { agent: n, instructions: 'x' } }),
       stripExport: async () => {},
       profileReview: async () => ({ verdict: 'PASS', text: 'VERDICT: PASS' }),
@@ -556,7 +556,7 @@ describe('fleet/review runs the whole review set in one job', () => {
     log: () => {},
     prDiff: vi.fn(async () => 'diff --git a/x b/x'),
     secondOpinion: vi.fn(async () => PASS('general')),
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], notes: [] }),
     resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
     stripExport: vi.fn(async () => {}),
     profileReview: vi.fn(async () => PASS(CRYPTO)),
@@ -565,7 +565,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   })
 
   it('runs the general review and every profile, in one call, and passes when all pass', async () => {
-    const d = deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], fromLabels: [], askedFor: [CRYPTO, 'a-reviewer'], reasons: [] }) })
+    const d = deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], notes: [] }) })
     const v = await runReviewCi(d)
     expect(v.ok).toBe(true)
     expect(d.secondOpinion).toHaveBeenCalledTimes(1)
@@ -584,7 +584,7 @@ describe('fleet/review runs the whole review set in one job', () => {
       live -= 1
       return PASS('x')
     }
-    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], fromLabels: [], askedFor: [CRYPTO, 'a-reviewer'], reasons: [] }), secondOpinion: hold, profileReview: hold }))
+    await runReviewCi(deps({ reviewSet: async () => ({ ok: true, profiles: [CRYPTO, 'a-reviewer'], notes: [] }), secondOpinion: hold, profileReview: hold }))
     expect(peak).toBe(3)
   })
 
@@ -595,7 +595,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   it('strips the export exactly once, before any reviewer starts reading it', async () => {
     const order: string[] = []
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       stripExport: vi.fn(async () => { order.push('strip') }),
       secondOpinion: async () => { order.push('general'); return PASS('general') },
       profileReview: async () => { order.push('profile'); return PASS(CRYPTO) },
@@ -608,7 +608,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('fails the check, reviewing nothing, when the export cannot be stripped', async () => {
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       stripExport: async () => { throw new Error('EACCES') },
     })
     const v = await runReviewCi(d)
@@ -620,7 +620,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('ANY FAIL FAILS — a profile FAIL fails the check even when the general review passed', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       profileReview: async () => ({ verdict: 'FAIL', text: 'raw string label\nVERDICT: FAIL — raw crypto context' }),
     }))
     expect(v.ok).toBe(false)
@@ -630,7 +630,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('a profile that could not be RUN fails, named as unavailable rather than as a finding', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       profileReview: async () => ({ verdict: 'UNREADABLE', text: 'engine died', failureKind: 'engine-unavailable' }),
     }))
     expect(v.ok).toBe(false)
@@ -639,7 +639,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('a profile that THROWS fails only itself — the other verdicts survive', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       profileReview: async () => { throw new Error('spawn ENOENT') },
     }))
     expect(v.ok).toBe(false)
@@ -654,7 +654,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   // run, leaving a reusable general-only PASS for a set nobody approved.
   it('decides the review set ITSELF, from the changed files, never from what invoked it', async () => {
     const d = deps({
-      reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] })),
+      reviewSet: vi.fn(async () => ({ ok: true as const, profiles: [CRYPTO], notes: [] })),
     })
     await runReviewCi(d)
     expect(d.reviewSet).toHaveBeenCalledWith(passing.changedFiles)
@@ -671,7 +671,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('fails CLOSED, before any review runs, when a profile does not resolve in the BASE registry', async () => {
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: ['bogus-reviewer'], fromLabels: [], askedFor: ['bogus-reviewer'], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['bogus-reviewer'], notes: [] }),
       resolveProfile: async () => ({ ok: false, reason: 'no agent definition "bogus-reviewer.md"' }),
     })
     const v = await runReviewCi(d)
@@ -686,7 +686,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   it('writes one review payload carrying every reviewer\'s findings, REQUEST_CHANGES on a FAIL', async () => {
     const payloads: ReviewPayload[] = []
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       secondOpinion: async () => ({ verdict: 'PASS', text: 'nothing to report\nVERDICT: PASS' }),
       profileReview: async () => ({ verdict: 'FAIL', text: 'the HKDF info is a raw string\nVERDICT: FAIL — raw label' }),
       publishPayload: async (p) => { payloads.push(p) },
@@ -719,7 +719,7 @@ describe('fleet/review runs the whole review set in one job', () => {
   it('writes NO payload when any reviewer produced no verdict — nothing honest to post', async () => {
     const payloads: ReviewPayload[] = []
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       profileReview: async () => ({ verdict: 'UNREADABLE', text: 'the engine timed out' }),
       publishPayload: async (p) => { payloads.push(p) },
     }))
@@ -731,7 +731,7 @@ describe('fleet/review runs the whole review set in one job', () => {
     const claim = { title: 'fix(x): rename a type', body: 'a pure rename, nothing else' }
     const cleanupBase = vi.fn(async () => {})
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       prClaim: async () => claim,
       exportBase: async () => ({ dir: '/tmp/base', cleanup: cleanupBase }),
     })
@@ -753,7 +753,7 @@ describe('fleet/review runs the whole review set in one job', () => {
 
   it('an unreadable PR read hands every reviewer no claim at all — never an invented one', async () => {
     const d = deps({
-      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], fromLabels: [], askedFor: [CRYPTO], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
       prClaim: async () => undefined,
     })
     const v = await runReviewCi(d)
@@ -777,5 +777,138 @@ describe('fleet/review runs the whole review set in one job', () => {
   it('a set of exactly one keeps the pre-#1158 summary shape byte for byte', async () => {
     const v = await runReviewCi(deps({ secondOpinion: async () => ({ verdict: 'PASS', text: 'looks fine\nVERDICT: PASS' }) }))
     expect(v.summary).toBe('VERDICT: PASS\n\nlooks fine\nVERDICT: PASS')
+  })
+
+  // -------------------------------------------------------------------------
+  // #3866 — the crypto profile's ONE Fable final pass: "final" = the run that
+  // would otherwise APPROVE. One weekly slot per PR; no slot → Opus stands.
+  // -------------------------------------------------------------------------
+  describe('the Fable final pass', () => {
+    const clean = { verdict: 'PASS' as const, text: 'Read the diff.\n\n## Findings\n\nNone.' }
+    const fableFinding = {
+      verdict: 'PASS' as const,
+      text: 'checked\n\n## Findings\n\nF1 note (non-blocking): tidy\n- path: packages/crypto/src/x.rs:1\n- problem: p\n- fix: f',
+    }
+    const reserved = { status: 'reserved' as const, week: '2026-W51', slot: 1, path: '/ledger/slot-1.json' }
+
+    it('runs Fable once, after an approving Opus batch, with the reserved slot, and adds its findings as CF', async () => {
+      const payloads: ReviewPayload[] = []
+      const profileReview = vi.fn(async (_p: unknown, _d: unknown, _f: unknown, _c: unknown, _b: unknown, fable?: { model: string; slot: { week: string; slot: number } }) =>
+        fable === undefined ? clean : fableFinding)
+      const reserveFableSlot = vi.fn(async () => reserved)
+      const v = await runReviewCi(deps({
+        reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
+        secondOpinion: async () => clean,
+        profileReview,
+        reserveFableSlot,
+        publishPayload: async (p) => { payloads.push(p) },
+      }))
+      expect(v.ok, v.summary).toBe(true)
+      expect(reserveFableSlot).toHaveBeenCalledWith('42')
+      expect(profileReview).toHaveBeenCalledTimes(2)
+      // The second call is the Fable pass: the routing model and the reserved
+      // slot travel with it (the budget guard honours the Fable id only so).
+      expect(profileReview.mock.calls[1]?.[5]).toEqual({ model: 'claude-fable-5-2', slot: { week: '2026-W51', slot: 1 } })
+      expect(payloads).toHaveLength(1)
+      expect(payloads[0]?.event).toBe('APPROVE')
+      expect(payloads[0]?.body).toContain('CF1 note (non-blocking): tidy')
+      expect(payloads[0]?.body).toContain('crypto-security-reviewer (Fable)')
+      expect(v.summary).toContain('crypto-security-reviewer (Fable): PASS')
+    })
+
+    it('does not spend a slot when the batch would not approve', async () => {
+      const reserveFableSlot = vi.fn(async () => reserved)
+      const profileReview = vi.fn(async () => ({ verdict: 'FAIL' as const, text: 'bad\nVERDICT: FAIL — raw label' }))
+      const v = await runReviewCi(deps({
+        reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
+        profileReview, reserveFableSlot,
+      }))
+      expect(v.ok).toBe(false)
+      expect(reserveFableSlot).not.toHaveBeenCalled()
+      expect(profileReview).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not spend a slot when the crypto profile was not selected', async () => {
+      const reserveFableSlot = vi.fn(async () => reserved)
+      const payloads: ReviewPayload[] = []
+      await runReviewCi(deps({
+        secondOpinion: async () => clean,
+        reserveFableSlot,
+        publishPayload: async (p) => { payloads.push(p) },
+      }))
+      expect(reserveFableSlot).not.toHaveBeenCalled()
+      expect(payloads.map((p) => p.event)).toEqual(['APPROVE'])
+    })
+
+    it('budget spent: the Opus verdict stands and posts, with a note — never UNREADABLE', async () => {
+      const payloads: ReviewPayload[] = []
+      const profileReview = vi.fn(async () => clean)
+      const v = await runReviewCi(deps({
+        reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
+        secondOpinion: async () => clean,
+        profileReview,
+        reserveFableSlot: async () => ({ status: 'refused', reason: 'the ISO-week budget is exhausted (4/4 passes)' }),
+        publishPayload: async (p) => { payloads.push(p) },
+      }))
+      expect(v.ok, v.summary).toBe(true)
+      expect(profileReview).toHaveBeenCalledTimes(1)
+      expect(payloads).toHaveLength(1)
+      expect(payloads[0]?.event).toBe('APPROVE')
+      expect(payloads[0]?.body).toContain('Fable budget spent, ran on Opus')
+    })
+
+    it('Fable starts but gives no verdict: nothing posted, a red run — the slot is spent', async () => {
+      const payloads: ReviewPayload[] = []
+      const profileReview = vi.fn(async (_p: unknown, _d: unknown, _f: unknown, _c: unknown, _b: unknown, fable?: unknown) =>
+        fable === undefined ? clean : { verdict: 'UNREADABLE' as const, text: 'the engine timed out' })
+      const v = await runReviewCi(deps({
+        reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
+        secondOpinion: async () => clean,
+        profileReview,
+        reserveFableSlot: async () => reserved,
+        publishPayload: async (p) => { payloads.push(p) },
+      }))
+      expect(v.ok).toBe(false)
+      expect(payloads).toEqual([])
+      expect(profileReview).toHaveBeenCalledTimes(2)
+    })
+
+    it('a Fable pass that THROWS fails only itself — the Opus verdicts survive in the summary', async () => {
+      const profileReview = vi.fn(async (_p: unknown, _d: unknown, _f: unknown, _c: unknown, _b: unknown, fable?: unknown) => {
+        if (fable !== undefined) throw new Error('spawn ENOENT')
+        return clean
+      })
+      const v = await runReviewCi(deps({
+        reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
+        secondOpinion: async () => clean,
+        profileReview,
+        reserveFableSlot: async () => reserved,
+      }))
+      expect(v.ok).toBe(false)
+      expect(v.summary).toContain('crypto-security-reviewer (Fable) unavailable: spawn ENOENT')
+      expect(v.summary).toContain('general: PASS')
+    })
+
+    it('a Fable FAIL requests changes with a CF finding — the approving Opus batch is overruled', async () => {
+      const payloads: ReviewPayload[] = []
+      const fableFail = {
+        verdict: 'FAIL' as const,
+        text: 'checked\n\n## Findings\n\nF1 issue (blocking): raw label\n- path: packages/crypto/src/x.rs:1\n- problem: p\n- fix: f',
+      }
+      const profileReview = vi.fn(async (_p: unknown, _d: unknown, _f: unknown, _c: unknown, _b: unknown, fable?: unknown) =>
+        fable === undefined ? clean : fableFail)
+      const v = await runReviewCi(deps({
+        reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
+        secondOpinion: async () => clean,
+        profileReview,
+        reserveFableSlot: async () => reserved,
+        publishPayload: async (p) => { payloads.push(p) },
+      }))
+      expect(v.ok).toBe(false)
+      expect(payloads).toHaveLength(1)
+      expect(payloads[0]?.event).toBe('REQUEST_CHANGES')
+      expect(payloads[0]?.body).toContain('CF1 issue (blocking): raw label')
+      expect(v.summary).toContain('crypto-security-reviewer (Fable): FAIL')
+    })
   })
 })

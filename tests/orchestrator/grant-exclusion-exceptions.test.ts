@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { isGrantExcluded } from '../../orchestrator/src/fragments.js'
-import { GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS, supplyChainFiles } from '../../orchestrator/src/config.js'
+import { SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS, supplyChainFiles } from '../../orchestrator/src/config.js'
 import { trackedFiles } from './codeowners.js'
 
 /**
@@ -66,12 +66,12 @@ describe('the supply-chain carve-out for deploy test sources (#3213)', () => {
   })
 
   it('fails closed: without the exceptions list the strict reading applies', () => {
-    for (const f of TEST_SOURCES) expect(isGrantExcluded(f, GRANT_EXCLUDED_PATHS), f).toBe(true)
+    for (const f of TEST_SOURCES) expect(isGrantExcluded(f, SUPPLY_CHAIN_PATHS), f).toBe(true)
   })
 
   it('still lists deploy/ itself: the carve-out is a hole in it, not a removal', () => {
-    expect(GRANT_EXCLUDED_PATHS).toContain('deploy/')
-    expect(isGrantExcluded('deploy/ansible/x.yml', GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS)).toBe(true)
+    expect(SUPPLY_CHAIN_PATHS).toContain('deploy/')
+    expect(isGrantExcluded('deploy/ansible/x.yml', SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS)).toBe(true)
   })
 
   it('every carve-out names a reason and a directory that exists', () => {
@@ -88,7 +88,7 @@ describe('the supply-chain carve-out for deploy test sources (#3213)', () => {
 
   it('every tracked file the carve-out frees is a test source under deploy/docker/tests/', () => {
     const freed = trackedFiles().filter(
-      (f) => GRANT_EXCLUDED_PATHS.some((p) => isGrantExcluded(f, [p])) && !isGrantExcluded(f, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS),
+      (f) => SUPPLY_CHAIN_PATHS.some((p) => isGrantExcluded(f, [p])) && !isGrantExcluded(f, SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS),
     )
     expect(freed.length).toBeGreaterThan(0)
     for (const f of freed) expect(f.startsWith('deploy/docker/tests/') && f.endsWith('.ts'), f).toBe(true)

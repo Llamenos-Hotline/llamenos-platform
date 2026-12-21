@@ -208,12 +208,52 @@ describe('buildReviewPayload — the ONE GitHub review fleet-review.yml posts', 
     expect(buildReviewPayload([pass, { reviewer: 'x', verdict: 'UNREADABLE', text: 'timed out' }], DIFF)).toBeUndefined()
   })
 
-  it('multiple reviewers compose one numbered list, each finding naming its reviewer', () => {
+  it('multiple reviewers compose one list, each finding ID prefixed by its profile (#3866)', () => {
     const p = buildReviewPayload([blocking, { ...blocking, reviewer: 'supply-chain-reviewer' }], DIFF)
     expect(p?.event).toBe('REQUEST_CHANGES')
-    expect(p?.body).toContain('F1 issue (blocking): [general]')
-    expect(p?.body).toContain('F2 issue (blocking): [supply-chain-reviewer]')
+    // The prefix replaces the old [reviewer] tag: general F, supply-chain SC,
+    // each numbered from 1 within its own profile.
+    expect(p?.body).toContain('F1 issue (blocking): a defect')
+    expect(p?.body).toContain('SC1 issue (blocking): a defect')
+    expect(p?.body).not.toContain('[general]')
+    expect(p?.body).not.toContain('[supply-chain-reviewer]')
     expect(p?.comments).toHaveLength(2)
+    expect(p?.comments[0]?.body).toMatch(/^F1 issue \(blocking\):/)
+    expect(p?.comments[1]?.body).toMatch(/^SC1 issue \(blocking\):/)
+  })
+
+  it('every profile has its own prefix and numbering: S, C, and the Fable pass CF (#3866)', () => {
+    const mk = (reviewer: string) => ({ reviewer, verdict: 'FAIL' as const, text: review(finding(1, 'blocking', { path: 'x.ts:2' })) })
+    const p = buildReviewPayload([
+      mk('security-reviewer'), mk('crypto-security-reviewer'), mk('crypto-security-reviewer (Fable)'),
+    ], DIFF)
+    expect(p?.body).toContain('S1 issue (blocking)')
+    expect(p?.body).toContain('C1 issue (blocking)')
+    expect(p?.body).toContain('CF1 issue (blocking)')
+    expect(p?.comments.map((c) => c.body.split(' ')[0])).toEqual(['S1', 'C1', 'CF1'])
+  })
+
+  it('F1 + SC1 + SC2 in one body, with matching inline IDs — numbering increments within a profile (#3866)', () => {
+    const twoSc = {
+      reviewer: 'supply-chain-reviewer', verdict: 'FAIL' as const,
+      text: review(`${finding(1, 'blocking', { path: 'x.ts:2' })}\n\n${finding(2, 'blocking', { path: 'x.ts:2', problem: 'a second defect', fix: 'fix it too' })}`),
+    }
+    const p = buildReviewPayload([blocking, twoSc], DIFF)
+    expect(p?.event).toBe('REQUEST_CHANGES')
+    expect(p?.body).toContain('F1 issue (blocking)')
+    expect(p?.body).toContain('SC1 issue (blocking)')
+    expect(p?.body).toContain('SC2 issue (blocking)')
+    expect(p?.comments.map((c) => c.body.split(' ')[0])).toEqual(['F1', 'SC1', 'SC2'])
+  })
+
+  it('the notes list says which profiles ran and why (#3866)', () => {
+    const notes = [
+      'general-reviewer (engine dial): always runs — the non-author general review',
+      'crypto-security-reviewer (opus): required by changed paths: packages/crypto/src/x.rs',
+    ]
+    const p = buildReviewPayload([pass], DIFF, notes)
+    expect(p?.body).toContain('Reviewers:')
+    for (const n of notes) expect(p?.body).toContain(`- ${n}`)
   })
 
   it('an UNREADABLE-only set composes no payload — infrastructure, never a review', () => {

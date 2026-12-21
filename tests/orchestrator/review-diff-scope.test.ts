@@ -22,8 +22,10 @@
  */
 import { planFor } from './helpers/review-diff-plan.js'
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import {
   DIFF_SCOPE_CONTRACT, OUT_OF_SCOPE_HEADING, VERIFIER_BRIEF, outOfScopeFindings,
+  READ_ONLY_CONTRACT, VERDICT_CONTRACT, GENERAL_REVIEWER_AGENT_FILE,
 } from '../../orchestrator/src/review.js'
 import { buildProfileReviewPrompt } from '../../orchestrator/src/specialist.js'
 import type { ReviewPayload } from '../../orchestrator/src/review-findings.js'
@@ -57,7 +59,7 @@ const deps = (over: Partial<ReviewCiDeps> = {}): ReviewCiDeps => ({
   log: () => {},
   prDiff: vi.fn(async () => 'diff --git a/x b/x'),
   secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'the rename is consistent\nVERDICT: PASS' })),
-  reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
+  reviewSet: async () => ({ ok: true, profiles: [], notes: [] }),
   resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
   stripExport: vi.fn(async () => {}),
   publishPayload: vi.fn(async () => {}),
@@ -82,6 +84,25 @@ const PASS_WITH_FINDING = [
 describe('the diff-scope contract reaches every reviewer', () => {
   it('is in the general reviewer brief', () => {
     expect(VERIFIER_BRIEF).toContain(DIFF_SCOPE_CONTRACT)
+  })
+
+  // #3866 gate F4 — the general reviewer's role text and checklist live in
+  // general-reviewer.md and are LOADED into VERIFIER_BRIEF (one source). Before
+  // this, the file was a second, unread copy that nothing loaded and would
+  // drift. This pins that the brief's body IS the file's body, and that the
+  // shared contracts are appended in code, so the checks the file names are
+  // exactly the ones the model is asked to run.
+  it('loads the general reviewer brief from general-reviewer.md — one source, contracts appended', () => {
+    const text = readFileSync(GENERAL_REVIEWER_AGENT_FILE, 'utf8').replace(/\r\n/g, '\n')
+    const body = (/^---\n[\s\S]*?\n---\n([\s\S]*)$/.exec(text)?.[1] ?? '').trim()
+    expect(body.length, 'general-reviewer.md has no body to load').toBeGreaterThan(0)
+    expect(VERIFIER_BRIEF).toContain(body)
+    expect(VERIFIER_BRIEF).toContain(READ_ONLY_CONTRACT)
+    expect(VERIFIER_BRIEF).toContain(DIFF_SCOPE_CONTRACT)
+    expect(VERIFIER_BRIEF).toContain(VERDICT_CONTRACT)
+    // The file's own checklist reaches the model — not a stale literal here.
+    expect(VERIFIER_BRIEF).toContain('Does the diff do what the PR claims, and nothing else?')
+    expect(VERIFIER_BRIEF).toContain('Tests assert behavior, not existence')
   })
 
   // The reviewer that rejected #1653 was `crypto-security-reviewer`, a
@@ -219,7 +240,7 @@ describe('fleet/review with out-of-scope findings', () => {
   // really did introduce.
   it('still FAILS on a profile FAIL beside a passing generalist', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], notes: [] }),
       profileReview: vi.fn(async () => ({
         verdict: 'FAIL' as const,
         text: 'the renamed envelope drops the admin copy\nVERDICT: FAIL — admin envelope missing',

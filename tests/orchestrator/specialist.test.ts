@@ -7,7 +7,9 @@ import {
   type ReviewerResolution,
 } from '../../orchestrator/src/specialist.js'
 import { decideReviewSet } from '../../orchestrator/src/ci.js'
-import { VERDICT_CONTRACT, READ_ONLY_CONTRACT } from '../../orchestrator/src/review.js'
+import { VERDICT_CONTRACT, READ_ONLY_CONTRACT, REVIEWER_TOOLS } from '../../orchestrator/src/review.js'
+import { REVIEW_PROFILES, profileMatchedFiles } from '../../orchestrator/src/review-profiles.js'
+import { SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS } from '../../orchestrator/src/config.js'
 import { COMMANDS } from '../../orchestrator/src/cli.js'
 import { parse as parseYaml } from 'yaml'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
@@ -33,18 +35,26 @@ describe('resolveReviewerLabel against the real agent registry', () => {
     expect(r.profile.instructions.startsWith('---')).toBe(false)
   })
 
-  it('pins crypto-security-reviewer to Fable through its definition\'s model: line', async () => {
+  it('pins crypto-security-reviewer to Opus — its default; routing upgrades ONE final pass to Fable (#3866)', async () => {
     const r = await resolveReviewerLabel(CRYPTO, REAL_REGISTRY)
-    expect(r.ok && r.profile.model).toBe('claude-fable-5-2')
+    expect(r.ok && r.profile.model).toBe('opus')
   })
 
-  it('pins exactly the two scarce-model reviewers: crypto to Fable, supply-chain to Opus (#3860)', () => {
-    const pinned = readdirSync(REAL_REGISTRY, { withFileTypes: true })
-      .filter((e) => e.isFile() && e.name.endsWith('.md'))
-      .filter((e) => /^model:/m.test(readFileSync(join(REAL_REGISTRY, e.name), 'utf8').split(/\n---\n/)[0] ?? ''))
-      .map((e) => e.name)
-      .sort()
-    expect(pinned).toEqual([`${CRYPTO}.md`, 'supply-chain-reviewer.md'])
+  it('every reviewer profile declares its model: general inherits, the three specialists pin Opus (#3866)', () => {
+    const withModel = readdirSync(REAL_REGISTRY, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith('-reviewer.md'))
+      .map((e) => ({
+        name: e.name,
+        model: /^model:\s*(.+)$/m.exec(readFileSync(join(REAL_REGISTRY, e.name), 'utf8').split(/\n---\n/)[0] ?? '')?.[1]?.trim(),
+      }))
+      .filter((e) => e.model !== undefined)
+      .sort((a, b) => a.name.localeCompare(b.name))
+    expect(withModel).toEqual([
+      { name: 'crypto-security-reviewer.md', model: 'opus' },
+      { name: 'general-reviewer.md', model: 'inherit' },
+      { name: 'security-reviewer.md', model: 'opus' },
+      { name: 'supply-chain-reviewer.md', model: 'opus' },
+    ])
   })
 
   it('pins supply-chain-reviewer to Opus through its definition\'s model: line (#3860)', async () => {
@@ -214,52 +224,95 @@ describe('buildProfileReviewPrompt', () => {
 })
 
 // ---------------------------------------------------------------------------
-// The review SET — labels AND the PR itself (#1158).
+// The review SET — ONE loop over the reviewer-profile table (#3866). Paths
+// select; prose never does; a `review:*` label adds only when paths agree.
 // ---------------------------------------------------------------------------
 
 const resolveReal = (name: string): Promise<ReviewerResolution> => resolveReviewerLabel(name, REAL_REGISTRY)
 
+const GENERAL = 'general-reviewer'
+const SECURITY = 'security-reviewer'
+const SUPPLY = 'supply-chain-reviewer'
+
 const set = (over: Partial<Parameters<typeof decideReviewSet>[0]> = {}) => decideReviewSet({
-  labels: [], changedFiles: ['apps/worker/routes/notes.ts'], description: '', resolve: resolveReal, ...over,
+  labels: [], changedFiles: ['apps/worker/routes/notes.ts'], resolve: resolveReal, ...over,
 })
 
 describe('decideReviewSet', () => {
   it('is the general reviewer alone for an ordinary diff with no labels', async () => {
     const r = await set()
-    expect(r.ok && r.profiles).toEqual([])
-    expect(r.ok && r.fromLabels).toEqual([])
+    expect(r.ok && r.profiles).toEqual([GENERAL])
+    expect(r.ok && r.notes.join()).toContain('always runs')
   })
 
-  it('adds a profile a LABEL names', async () => {
-    const r = await set({ labels: [CRYPTO, 'lane:infra'] })
-    expect(r.ok && r.profiles).toEqual([CRYPTO])
-    expect(r.ok && r.fromLabels).toEqual([CRYPTO])
-    expect(r.ok && r.reasons.join()).toContain('requested by label')
+  it('CI-only diff → general + supply-chain', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, SUPPLY])
+    expect(r.ok && r.notes.join()).toContain('required by changed paths')
   })
 
-  it('adds the crypto reviewer from the PR\'s own CHANGED PATHS with no label at all', async () => {
+  it('auth route → general + security (the auth paths moved here from crypto, #3866)', async () => {
+    const r = await set({ changedFiles: ['apps/worker/routes/auth.ts'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, SECURITY])
+  })
+
+  it('packages/crypto → general + crypto', async () => {
     const r = await set({ changedFiles: ['packages/crypto/src/hpke_envelope.rs'] })
-    expect(r.ok && r.profiles).toEqual([CRYPTO])
-    expect(r.ok && r.fromLabels).toEqual([])
-    expect(r.ok && r.reasons.join()).toContain('required by the PR\'s own content')
+    expect(r.ok && r.profiles).toEqual([GENERAL, CRYPTO])
   })
 
-  it('adds the crypto reviewer from the PR\'s own DESCRIPTION with no label and no crypto path', async () => {
-    const r = await set({ description: 'Rotate the HPKE envelope label for notes' })
-    expect(r.ok && r.profiles).toEqual([CRYPTO])
-    expect(r.ok && r.fromLabels).toEqual([])
+  it('a diff touching BOTH crypto and supply-chain paths earns both reviewers', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml', 'packages/crypto/src/x.rs'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, CRYPTO, SUPPLY])
   })
 
-  it('does not invent a review from ordinary prose', async () => {
-    const r = await set({ description: 'fix(ci): retry the flaky upload step; the session was reused' })
-    expect(r.ok && r.profiles).toEqual([])
+  it('a Cargo.lock bump in the crate earns crypto + supply-chain (#3866)', async () => {
+    const r = await set({ changedFiles: ['packages/crypto/Cargo.lock'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, CRYPTO, SUPPLY])
   })
 
-  it('names a profile once when BOTH the label and the content ask for it, and still clears the label', async () => {
-    const r = await set({ labels: [CRYPTO], changedFiles: ['packages/crypto/src/x.rs'] })
-    expect(r.ok && r.profiles).toEqual([CRYPTO])
-    expect(r.ok && r.fromLabels).toEqual([CRYPTO])
-    expect(r.ok && r.reasons[0]).toContain('requested by label; required by the PR\'s own content')
+  it('#3735\'s test-only file list earns no crypto review — prose stopped selecting', async () => {
+    // The real #3735 diff: iOS/Android UI tests, a native-backend script and
+    // test warm-up tooling. Its Evidence section quoted "admin sigchain head
+    // sequence 2"; under the old prose scan that spent two crypto reviews.
+    const r = await set({ changedFiles: [
+      'apps/ios/Tests/UI/ActiveCallUITests.swift',
+      'apps/android/app/src/androidTest/java/org/llamenos/hotline/CallScreenTest.kt',
+      'apps/ios/scripts/native-backend.sh',
+      'tests/tools/warm-up-backend.ts',
+    ] })
+    expect(r.ok && r.profiles).toEqual([GENERAL])
+  })
+
+  it('prose never selects: there is no description input at all', async () => {
+    // The decision takes labels and paths only — a crypto-worded PR body has
+    // no channel into the set (#3866, the #3735 misfire).
+    const r = await set({ changedFiles: ['apps/worker/routes/notes.ts'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL])
+  })
+
+  it('a review:crypto label on a diff with no crypto path is IGNORED, with a note', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: ['review:crypto'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, SUPPLY])
+    expect(r.ok && r.notes.join()).toContain('review:crypto label ignored')
+  })
+
+  it('a review:* label adds its profile when the paths agree, and names it once', async () => {
+    const r = await set({ changedFiles: ['packages/crypto/src/x.rs'], labels: ['review:crypto'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, CRYPTO])
+    expect(r.ok && r.notes.filter((n) => n.startsWith(CRYPTO)).length).toBe(1)
+    expect(r.ok && r.notes.join()).toContain('requested by label review:crypto')
+    expect(r.ok && r.notes.join()).toContain('required by changed paths')
+  })
+
+  it('a review:security label adds security even without a security path', async () => {
+    const r = await set({ labels: ['review:security'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, SECURITY])
+  })
+
+  it('the old -reviewer labels are ordinary labels now — they select nothing', async () => {
+    const r = await set({ labels: [CRYPTO, 'supply-chain-reviewer', 'lane:infra'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL])
   })
 
   it('fails CLOSED when the labels could not be read — never an empty set', async () => {
@@ -268,76 +321,80 @@ describe('decideReviewSet', () => {
     expect(!r.ok && r.reason).toMatch(/labels could not be read/)
   })
 
-  it('fails CLOSED on an unknown -reviewer label', async () => {
-    const r = await set({ labels: ['bogus-reviewer'] })
+  it('fails CLOSED on an unknown review:* label', async () => {
+    const r = await set({ labels: ['review:bogus'] })
     expect(r.ok).toBe(false)
-    expect(!r.ok && r.reason).toMatch(/the "bogus-reviewer" label asks for a review that cannot be run/)
-  })
-
-  it('fails CLOSED on a malformed -reviewer label rather than ignoring it', async () => {
-    for (const bad of ['../x-reviewer', 'Crypto-Security-REVIEWER', '$(id)-reviewer']) {
-      const r = await set({ labels: [bad] })
-      expect(r.ok, bad).toBe(false)
-    }
+    expect(!r.ok && r.reason).toMatch(/the "review:bogus" label names no reviewer profile/)
   })
 
   it('fails CLOSED when the agent registry itself is unreadable', async () => {
     const r = await set({
-      labels: [CRYPTO],
+      changedFiles: ['packages/crypto/src/x.rs'],
       resolve: (n) => resolveReviewerLabel(n, join(REAL_REGISTRY, 'nope')),
     })
     expect(r.ok).toBe(false)
     expect(!r.ok && r.reason).toMatch(/could not be read/)
   })
 
-  it('fails CLOSED when a CONTENT-derived profile has no agent definition', async () => {
+  it('fails CLOSED when a path-selected profile has no agent definition', async () => {
     const r = await set({
       changedFiles: ['packages/crypto/src/x.rs'],
       resolve: async () => ({ ok: false, reason: 'gone' }),
     })
     expect(r.ok).toBe(false)
-    expect(!r.ok && r.reason).toMatch(/this PR's own content asks for the "crypto-security-reviewer" review/)
-  })
-
-  it('requires the SUPPLY-CHAIN reviewer on a supply-chain diff, with no label and no human hand-off (#3860)', async () => {
-    const r = await set({ changedFiles: ['.github/workflows/ci.yml'] })
-    expect(r.ok).toBe(true)
-    expect(r.ok && r.profiles).toEqual(['supply-chain-reviewer'])
-    expect(r.ok && r.askedFor).toEqual([])
-    expect(r.ok && r.reasons.join()).toContain('required by the supply-chain diff')
-  })
-
-  it('does not route a tooling/CI PR to the crypto reviewer by prose (#3860), but honours an explicit label (#3868 F2)', async () => {
-    // An explicit human label asks for crypto: it is honoured next to the
-    // supply-chain reviewer, never silently dropped.
-    const byLabel = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: [CRYPTO] })
-    expect(byLabel.ok).toBe(true)
-    expect(byLabel.ok && byLabel.profiles).toEqual([CRYPTO, 'supply-chain-reviewer'])
-    expect(byLabel.ok && byLabel.askedFor).toEqual([CRYPTO])
-    // Crypto prose in the description does not pull it in.
-    const byProse = await set({
-      changedFiles: ['.github/workflows/ci.yml'],
-      description: 'fix: rotate the HPKE key wrap in the release workflow',
-    })
-    expect(byProse.ok).toBe(true)
-    expect(byProse.ok && byProse.profiles).toEqual(['supply-chain-reviewer'])
-  })
-
-  it('a diff touching BOTH crypto and supply-chain paths earns both reviewers', async () => {
-    const r = await set({ changedFiles: ['.github/workflows/ci.yml', 'packages/crypto/src/x.rs'] })
-    expect(r.ok).toBe(true)
-    expect(r.ok && r.profiles).toEqual([CRYPTO, 'supply-chain-reviewer'])
-  })
-
-  it('counts a supply-chain reviewer a label also named as asked for', async () => {
-    const r = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: ['supply-chain-reviewer'] })
-    expect(r.ok && r.askedFor).toEqual(['supply-chain-reviewer'])
+    expect(!r.ok && r.reason).toMatch(/changed paths ask for the "crypto-security-reviewer" review/)
   })
 
   it('does not impose the supply-chain controls on an ordinary diff', async () => {
     const r = await set({ changedFiles: ['apps/worker/routes/notes.ts'] })
-    expect(r.ok).toBe(true)
-    expect(r.ok && r.profiles).toEqual([])
+    expect(r.ok && r.profiles).toEqual([GENERAL])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The table itself (#3866): every row resolves against the real registry and
+// declares the expected model and exactly the reviewer tools. The tracked-tree
+// rail — every path the table names matches a real file — lives in
+// crypto-review.test.ts: it is a WIDE read, and fleet/verify splits by the
+// BASE commit's groups, where this file is narrow (#3866 gate N1).
+// ---------------------------------------------------------------------------
+
+describe('rail: the reviewer-profile table is real', () => {
+  it('every agent resolves, has the expected model, and lists exactly REVIEWER_TOOLS', async () => {
+    const expectedModel: Record<string, string | undefined> = {
+      [GENERAL]: undefined, // inherit
+      [SECURITY]: 'opus',
+      [CRYPTO]: 'opus',
+      [SUPPLY]: 'opus',
+    }
+    for (const row of REVIEW_PROFILES) {
+      const r = await resolveReviewerLabel(row.agent, REAL_REGISTRY)
+      expect(r.ok, row.agent).toBe(true)
+      if (!r.ok) continue
+      expect(r.profile.model, row.agent).toBe(expectedModel[row.agent])
+      const front = readFileSync(join(REAL_REGISTRY, `${row.agent}.md`), 'utf8').split(/\n---\n/)[0] ?? ''
+      const tools = /^tools:\s*(.+)$/m.exec(front)?.[1]?.split(',').map((t) => t.trim())
+      expect(tools, row.agent).toEqual([...REVIEWER_TOOLS])
+    }
+  })
+
+  it('the supply-chain row is the shared SUPPLY_CHAIN_PATHS list, carve-outs included', () => {
+    const row = REVIEW_PROFILES.find((r) => r.agent === SUPPLY)
+    expect(row?.paths).toBe(SUPPLY_CHAIN_PATHS)
+    expect(row?.except).toBe(GRANT_EXCLUSION_EXCEPTIONS)
+    // A test source under an excluded directory is carved out, exactly as
+    // fleet/verify's supplyChainFiles carves it.
+    expect(profileMatchedFiles(row!, ['deploy/docker/tests/x.test.ts'])).toEqual([])
+    expect(profileMatchedFiles(row!, ['deploy/ansible/site.yml'])).toEqual(['deploy/ansible/site.yml'])
+  })
+
+  it('the general reviewer selects every diff; the others select by path', () => {
+    const files = ['apps/worker/routes/notes.ts']
+    for (const row of REVIEW_PROFILES) {
+      const matched = profileMatchedFiles(row, files)
+      if (row.agent === GENERAL) expect(matched).toEqual(files)
+      else expect(matched, row.agent).toEqual([])
+    }
   })
 })
 

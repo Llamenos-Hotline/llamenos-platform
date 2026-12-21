@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { loadLanes, loadGrantableLanes, GRANT_EXCLUDED_PATHS, NEVER_WRITE_PATHS, supplyChainFiles, type Lane } from '../../orchestrator/src/config.js'
+import { loadLanes, loadGrantableLanes, SUPPLY_CHAIN_PATHS, NEVER_WRITE_PATHS, supplyChainFiles, type Lane } from '../../orchestrator/src/config.js'
 import { loadLaneScopes, type LaneScope } from '../../orchestrator/src/fragments.js'
 import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
@@ -51,7 +51,7 @@ import { trackedFiles } from './codeowners.js'
 /**
  * Paths that NO lane owns, on purpose, each with the reason a reviewer can
  * disagree with. Adding one is a deliberate act. The entry must stay unowned
- * (a dead entry fails below) and must be in `GRANT_EXCLUDED_PATHS`, so a change
+ * (a dead entry fails below) and must be in `SUPPLY_CHAIN_PATHS`, so a change
  * to it earns the security review rather than merely being routed to nobody.
  */
 const WITHHELD_BY_DESIGN: ReadonlyArray<{ path: string; why: string }> = [
@@ -313,7 +313,7 @@ describe('.github/scripts/ — assigned to infra, and supply chain (#2875 option
   })
 
   it('a change to one earns the security review, like .github/workflows/', () => {
-    expect(GRANT_EXCLUDED_PATHS).toContain('.github/scripts/')
+    expect(SUPPLY_CHAIN_PATHS).toContain('.github/scripts/')
     expect(supplyChainFiles(SCRIPTS)).toEqual(SCRIPTS)
   })
 
