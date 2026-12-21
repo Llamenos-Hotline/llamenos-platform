@@ -3923,6 +3923,17 @@ jobs:
       - name: Check CodeQL language coverage
         run: bun scripts/check-codeql-languages.ts
 
+      # The Kotlin ↔ CodeQL support relationship (#3911). The staged
+      # java-kotlin job only runs on push/schedule/dispatch, so a Kotlin bump
+      # used to merge without ever exercising it — #3843 shipped Kotlin 2.5.0,
+      # which no released CodeQL extracts, and main went red invisibly. This is
+      # the PR-time equivalent check: it fails on an unrecorded/stale coverage
+      # gap, a stale skip, or a codeql-action pin move that must be re-verified,
+      # so the next toolchain bump cannot break main analysis invisibly. It is
+      # the same guard the staged job runs to decide skip-vs-analyse.
+      - name: Check Kotlin / CodeQL support gap
+        run: bun scripts/ci/check-codeql-kotlin-support.ts
+
       # A job that can sign, attest or publish must not fetch a program from a registry at
       # run time without a lockfile (#3693): `npx --yes @cyclonedx/cdxgen` in the release
       # job meant whatever npm served that day ran with the signing identity. Lists the
