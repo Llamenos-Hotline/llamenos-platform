@@ -19,9 +19,10 @@
  *  - the own-history bound (answered_by = self, answered_at inside the window)
  *    is part of the one query, so count and page agree, and another hub's call
  *    never appears (multi-hub);
- *  - access retention is not data retention: a call past the volunteer's
- *    window is still served, whole, to a reader of the full history;
  *  - a PATCH of the window that names nothing changes nothing (#1643).
+ *
+ * The user-visible window behaviour (withheld past the window, kept for the
+ * admin, widened again) lives in packages/test-specs/features/core/call-history-own.feature.
  */
 import { describe, it, expect, afterAll } from 'bun:test'
 import { eq, inArray } from 'drizzle-orm'
@@ -242,23 +243,6 @@ describe('listCallHistory with the own bound', () => {
     // Hub B is browsed under hub B, whichever hub the client has active.
     const inB = await calls.listCallHistory(hubB, { limit: 100 }, own)
     expect(inB.calls.map(c => c.callId)).toEqual([mineInB])
-  })
-
-  it('access retention is not data retention: past the window, the full-history reader still has the record, whole', async () => {
-    const founder = await makePerson('keep-founder')
-    const hubId = await makeHub('keep', founder)
-    const vol = await makePerson('keep-vol', { hubRoles: [{ hubId, roleIds: ['role-volunteer'] }] })
-    const callId = await answeredCall(hubId, vol)
-    await db.update(callRecords).set({ answeredAt: new Date(Date.now() - 30 * DAY_MS) }).where(eq(callRecords.callId, callId))
-
-    const own = await calls.listCallHistory(hubId, { limit: 100 }, { answeredBy: vol.pubkey, answeredSince: windowOf(7) })
-    expect(own.calls).toEqual([])
-
-    const full = await calls.listCallHistory(hubId, { limit: 100 })
-    const record = full.calls.find(c => c.callId === callId)
-    expect(record, 'the admin system of record keeps the call').toBeTruthy()
-    expect(record!.encryptedContent).not.toBe('')
-    expect((record!.adminEnvelopes as Array<{ pubkey: string }>).map(e => e.pubkey)).toContain(founder.deviceKey)
   })
 })
 
