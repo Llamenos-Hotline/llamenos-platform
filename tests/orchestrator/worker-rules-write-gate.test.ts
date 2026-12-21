@@ -6,14 +6,11 @@ import { checkScope } from '../../orchestrator/src/scope.js'
 
 /**
  * #3214 — `_worker-rules.md` is folded into every worker prompt, and its
- * write-gate section told every worker that `fleet/verify` refuses two lists
- * and that "everything else is writable". The gate refuses a third:
- * `GRANT_EXCLUDED_PATHS`, the supply chain (`checkScopeRouting`'s
- * `supplyChain`), which no grant clears. #3133 was refused on
- * `.github/workflows/ci.yml` and the cause went unread for hours; it then had
- * to discover `deploy/` empirically, and became a stacked PR.
+ * write-gate section once omitted the supply-chain class altogether: workers
+ * discovered `deploy/` and `.github/workflows/` empirically, one refusal or
+ * stacked PR at a time.
  *
- * The section now lists the supply-chain entries verbatim. A list copied into
+ * The section lists the supply-chain entries verbatim. A list copied into
  * prose drifts silently — that is how the class went missing — so this pins
  * the copy to the constant in both directions: an entry added to the config
  * and not to the fragment fails, and so does one the fragment names that the
@@ -55,14 +52,14 @@ function supplyChainListIn(section: string): string[] | undefined {
 
 const sorted = (xs: readonly string[]): string[] => [...xs].sort()
 
-describe('#3214 — the worker rules name every class the write gate refuses', () => {
+describe('#3214 — the worker rules name every path class of the write gate', () => {
   const section = writeGateSection(readRules())
 
   it('the write-gate section exists', () => {
     expect(section.length, `${RULES_PATH} has no "## The write gate" section`).toBeGreaterThan(20)
   })
 
-  it('names all three enforced lists, including the supply chain', () => {
+  it('names all three path lists, including the supply chain', () => {
     for (const name of ['SECRET_PATH_PATTERNS', 'TRUST_ANCHOR_FILES', 'GRANT_EXCLUDED_PATHS']) {
       expect(section, `the write-gate section does not name \`${name}\``).toContain(`\`${name}\``)
     }
