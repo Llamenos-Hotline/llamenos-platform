@@ -3,12 +3,15 @@
 //
 // The steps' own `run:` scripts are extracted from the workflow and executed:
 // the check step against a stub checker script (controlled stdout/stderr/exit
-// code), the report step against a stub `gh` that records every call. The
-// properties that matter:
+// code), the report AND close steps against a stub `gh` that records every
+// call and applies the step's real jq -q filter to canned JSON — so the
+// title-prefix select and signature extraction are exercised, not bypassed.
+// The properties that matter:
 //   - the report carries the checker's stderr, not only its stdout;
 //   - a registry failure (exit 2) fails the run and files NO issue — an open
 //     [bun-image-digest] issue must always mean "a pinned digest is stale";
 //   - a stale verdict (exit 1) keeps the exact issue idempotency it had;
+//   - a green check closes every open prefix-matching issue and nothing else;
 //   - permissions, concurrency and step conditions are unchanged.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -77,17 +80,28 @@ function stubChecker(body: string): void {
   chmodSync(p, 0o755)
 }
 
-/** A stub gh: list/view answer from canned files; create/comment/close are recorded with their body. */
-function stubGh(listOut: string, viewOut: string): void {
-  writeFileSync(join(dir, 'gh-list'), listOut)
-  writeFileSync(join(dir, 'gh-view'), viewOut)
+/** A stub gh: list/view answer canned JSON through the REAL jq -q filter the
+ * step passes, so the title-prefix select and the signature extraction are
+ * exercised rather than bypassed; create/comment/close are recorded with
+ * their body. Requires jq on PATH (present on ubuntu-latest runners). */
+function stubGh(listJson: string, viewJson: string): void {
+  writeFileSync(join(dir, 'gh-list'), listJson)
+  writeFileSync(join(dir, 'gh-view'), viewJson)
   writeFileSync(
     join(bin, 'gh'),
     `#!/usr/bin/env bash
 printf 'CALL %s\\n' "$*" >> "${ghCalls}"
+filter=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-q" ] || [ "$prev" = "--jq" ]; then filter="$a"; fi
+  prev="$a"
+done
 case "$1/$2" in
-  issue/list) cat "${join(dir, 'gh-list')}" ;;
-  issue/view) cat "${join(dir, 'gh-view')}" ;;
+  issue/list)
+    if [ -n "$filter" ]; then jq -r "$filter" "${join(dir, 'gh-list')}"; else cat "${join(dir, 'gh-list')}"; fi ;;
+  issue/view)
+    if [ -n "$filter" ]; then jq -r "$filter" "${join(dir, 'gh-view')}"; else cat "${join(dir, 'gh-view')}"; fi ;;
   issue/create|issue/comment|issue/close)
     prev=""
     for a in "$@"; do
@@ -133,7 +147,7 @@ describe('bun-image-digest-check.yml reporting (#3904)', () => {
   test('a registry failure (exit 2) fails the run and files NO issue', () => {
     writeReport(REGISTRY_REPORT)
     writeExitCode('2')
-    stubGh('', '')
+    stubGh('[]', '{}')
     const { code, out } = runStep(reportStep.run!, fixture)
     expect(code).toBe(1)
     expect(out).toContain('no staleness verdict')
@@ -144,7 +158,7 @@ describe('bun-image-digest-check.yml reporting (#3904)', () => {
   test('a stale verdict (exit 1) files the issue with the report in its body', () => {
     writeReport(STALE_REPORT)
     writeExitCode('1')
-    stubGh('', '')
+    stubGh('[]', '{}')
     const { code } = runStep(reportStep.run!, fixture)
     expect(code).toBe(1) // the run itself is red too
     expect(calls()).toContain('issue create')
@@ -156,14 +170,23 @@ describe('bun-image-digest-check.yml reporting (#3904)', () => {
   test('an unchanged stale set adds no comment (idempotency preserved)', () => {
     writeReport(STALE_REPORT)
     writeExitCode('1')
-    stubGh('', '')
+    stubGh('[]', '{}')
     runStep(reportStep.run!, fixture)
     const signature = calls().match(/<!-- bun-image-digest-signature: [0-9a-f]+ -->/)![0]
-    // Second run: the issue is open and its last signature matches.
+    // Second run: the issue is open and its last signature matches. The
+    // signature lives in a COMMENT, so the view filter's `.comments[].body`
+    // extraction is exercised; the decoy issue proves the title-prefix select.
     writeFileSync(ghCalls, '')
-    stubGh('7', signature)
+    stubGh(
+      JSON.stringify([
+        { number: 8, title: 'unrelated ci issue' },
+        { number: 7, title: '[bun-image-digest] stale oven/bun image digest for the pinned Bun' },
+      ]),
+      JSON.stringify({ body: 'opening report', comments: [{ body: 'no signature here' }, { body: `repeat report\n${signature}` }] }),
+    )
     const { code, out } = runStep(reportStep.run!, fixture)
     expect(code).toBe(1)
+    expect(calls()).toContain('issue view 7')
     expect(out).toContain('not commenting again')
     expect(calls()).not.toContain('issue comment')
     expect(calls()).not.toContain('issue create')
@@ -172,11 +195,43 @@ describe('bun-image-digest-check.yml reporting (#3904)', () => {
   test('a changed stale set comments on the open issue instead of opening a second', () => {
     writeReport(STALE_REPORT)
     writeExitCode('1')
-    stubGh('7', '<!-- bun-image-digest-signature: deadbeef -->')
+    stubGh(
+      JSON.stringify([
+        { number: 8, title: 'unrelated ci issue' },
+        { number: 7, title: '[bun-image-digest] stale oven/bun image digest for the pinned Bun' },
+      ]),
+      JSON.stringify({ body: '<!-- bun-image-digest-signature: deadbeef -->', comments: [] }),
+    )
     const { code } = runStep(reportStep.run!, fixture)
     expect(code).toBe(1)
+    expect(calls()).toContain('issue view 7')
+    expect(calls()).not.toContain('issue view 8')
     expect(calls()).toContain('issue comment 7')
     expect(calls()).not.toContain('issue create')
+  })
+
+  test('the close step closes every open prefix-matching issue with the run link, and nothing else', () => {
+    stubGh(
+      JSON.stringify([
+        { number: 7, title: '[bun-image-digest] stale oven/bun image digest for the pinned Bun' },
+        { number: 8, title: 'unrelated ci issue' },
+        { number: 9, title: '[bun-image-digest] a second stale report' },
+      ]),
+      '{}',
+    )
+    const { code } = runStep(closeStep.run!, fixture)
+    expect(code).toBe(0)
+    expect(calls()).toContain('issue close 7')
+    expect(calls()).toContain('issue close 9')
+    expect(calls()).not.toContain('issue close 8')
+    expect(calls()).toContain('oven/bun digests current again (https://example.test/run/1).')
+  })
+
+  test('the close step with no open prefix-matching issue closes nothing and succeeds', () => {
+    stubGh(JSON.stringify([{ number: 8, title: 'unrelated ci issue' }]), '{}')
+    const { code } = runStep(closeStep.run!, fixture)
+    expect(code).toBe(0)
+    expect(calls()).not.toContain('issue close')
   })
 
   test('permissions, concurrency and step conditions are unchanged', () => {

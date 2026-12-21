@@ -20,14 +20,21 @@
 #
 # Exit codes (#3904): 0 = every pin current; 1 = a STALE verdict (the only
 # case that files an issue); 2 = NO verdict — the registry was unreachable
-# (pull/inspect failed) or the repo is misconfigured. A registry failure is
-# reported as a registry failure, never as staleness; its docker error goes
-# to stdout so it lands in the workflow's tee'd report.
+# (pull/inspect failed), inspect returned malformed output, the repo is
+# misconfigured, or an unexpected error fired the ERR trap. A registry
+# failure is reported as a registry failure, never as staleness; its docker
+# error goes to stdout so it lands in the workflow's tee'd report.
 #
 # The image name is assembled from parts so this file carries no literal
 # `oven/bun:` pin shape: it is a checker, not a pin site, and the pin guard
 # (scripts/ci/bun-version-pins.test.ts) judges pin sites only.
-set -euo pipefail
+set -Eeuo pipefail
+
+# An unexpected failure is NO verdict, never staleness: without this trap a
+# failing command such as mktemp exits the script with its own code, and a 1
+# would be filed as a "stale digest" issue (#3904). Stale is the only exit-1
+# path, reached solely by the explicit verdict below.
+trap 'echo "::error::unexpected failure at line $LINENO — no staleness verdict (#3904)"; exit 2' ERR
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
@@ -84,6 +91,16 @@ for tag in "$version" "${version}-slim"; do
   fi
   rm -f "$inspect_err"
   current="${current#*@}"
+  # Malformed inspect output with exit 0 (empty, `<no value>`, a non-hex
+  # digest, a digest followed by junk) is NO verdict, never staleness: it
+  # would compare unequal to every pin and file a false "registry now <junk>"
+  # issue (#3904). Bash =~ anchors the whole string, so trailing junk on a
+  # second line cannot slip past the way a per-line grep would let it.
+  if [[ ! "$current" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "::error::malformed docker inspect output for $REPO:$tag — no staleness verdict (#3904)"
+    printf 'inspect returned: %s\n' "$current"
+    exit 2
+  fi
 
   for site in "${sites[@]}"; do
     checked=$((checked + 1))

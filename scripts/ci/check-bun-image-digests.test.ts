@@ -26,6 +26,9 @@ const STALE = '3'.repeat(64)
 // registry digest recorded for that tag in $STUB_DIGESTS ("tag digest" lines).
 // STUB_PULL_FAIL / STUB_INSPECT_FAIL, when set, make that command fail with the
 // given message on stderr — a registry outage, not a staleness signal (#3904).
+// STUB_INSPECT_RAW, when set (even to the empty string), makes inspect SUCCEED
+// with that exact stdout — malformed output with exit 0, which must also be
+// no verdict (#3904 review F1).
 const STUB_DOCKER = `#!/usr/bin/env bash
 cmd="$1"; shift
 case "$cmd" in
@@ -34,6 +37,7 @@ case "$cmd" in
     exit 0 ;;
   inspect)
     if [ -n "\${STUB_INSPECT_FAIL:-}" ]; then printf '%s\\n' "\$STUB_INSPECT_FAIL" >&2; exit 1; fi
+    if [ -n "\${STUB_INSPECT_RAW+x}" ]; then printf '%s\\n' "\$STUB_INSPECT_RAW"; exit 0; fi
     img="\${@: -1}"
     tag="\${img#*:}"
     while read -r t d; do
@@ -59,6 +63,17 @@ beforeEach(() => {
   copyFileSync(SCRIPT, join(repo, 'scripts', 'ci', 'check-bun-image-digests.sh'))
   writeFileSync(join(stubBin, 'docker'), STUB_DOCKER)
   chmodSync(join(stubBin, 'docker'), 0o755)
+  // STUB_MKTEMP_FAIL forces an unexpected mid-script failure: set -e alone
+  // would exit with mktemp's own code (1), which the workflow reads as a
+  // stale verdict. The ERR trap must turn it into exit 2 (#3904 review F1).
+  writeFileSync(
+    join(stubBin, 'mktemp'),
+    `#!/usr/bin/env bash
+if [ -n "\${STUB_MKTEMP_FAIL:-}" ]; then echo 'mktemp: stub forced failure' >&2; exit 1; fi
+exec /usr/bin/mktemp "$@"
+`,
+  )
+  chmodSync(join(stubBin, 'mktemp'), 0o755)
   writeFileSync(digestsFile, `${VERSION} ${CURRENT}\n${VERSION}-slim ${SLIM_CURRENT}\n`)
 })
 
@@ -173,6 +188,41 @@ describe('check-bun-image-digests.sh (#3885)', () => {
     expect(stdout).toContain('registry unreachable')
     expect(stdout).toContain('docker inspect')
     expect(stdout).toContain('registry timeout')
+    expect(stdout).not.toContain('stale oven/bun image digest(s)')
+  })
+
+  // Malformed inspect output with exit status 0 is NO verdict (exit 2), never
+  // a stale verdict (#3904 review F1): each of these compares unequal to the
+  // pin, and without the digest-shape gate files a false "registry now <junk>"
+  // issue — the same false-stale outcome #3904 fixes.
+  for (const [label, raw] of [
+    ['empty string', ''],
+    ['docker template placeholder', '<no value>'],
+    ['non-hex digest', 'sha256:zzz'],
+    ['valid digest followed by junk on the same line', `${REPO}@sha256:${CURRENT} junk`],
+    ['valid digest followed by junk on the next line', `${REPO}@sha256:${CURRENT}\ntrailing junk`],
+  ] as const) {
+    test(`malformed inspect output (${label}) is no verdict (exit 2), never stale`, () => {
+      mise(VERSION)
+      from(VERSION, STALE)
+      from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+      commit()
+      const { status, stdout } = run({ STUB_INSPECT_RAW: raw })
+      expect(status).toBe(2)
+      expect(stdout).toContain('malformed')
+      expect(stdout).toContain('no staleness verdict')
+      expect(stdout).not.toContain('stale oven/bun image digest(s)')
+    })
+  }
+
+  test('an unexpected failure (mktemp) is no verdict (exit 2) via the ERR trap, never stale', () => {
+    mise(VERSION)
+    from(VERSION, STALE)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    commit()
+    const { status, stdout } = run({ STUB_MKTEMP_FAIL: '1' })
+    expect(status).toBe(2)
+    expect(stdout).toContain('no staleness verdict')
     expect(stdout).not.toContain('stale oven/bun image digest(s)')
   })
 
