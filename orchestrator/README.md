@@ -599,6 +599,13 @@ Each profile's findings are numbered with its own prefix in the one composed
 review — general `F`, security `S`, supply-chain `SC`, crypto `C`, the Fable
 pass `CF` — and the body lists one line per profile saying why it ran.
 
+**A findings section is read whole or not at all (#3896).** It runs to the next
+heading of its own level, outside code blocks; sub-headings and rules inside it
+are layout. Every other line must belong to a numbered finding. Anything else —
+an empty section, stray prose, a finding out of format — is UNREADABLE and posts
+nothing, whatever verdict line follows it. Only `None.` alone means no findings.
+A chunked review's findings are merged into one list, renumbered in chunk order.
+
 They all run **concurrently, in one job**, and compose into the one review:
 any blocking finding or `FAIL` requests changes, and a reviewer that could
 not run means no review at all.
