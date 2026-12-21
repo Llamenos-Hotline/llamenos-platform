@@ -8,7 +8,11 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
@@ -25,10 +29,13 @@ import org.llamenos.hotline.logging.AppLog;
 
 /**
  * Run by the checkReleaseOkHttpLogcat Gradle task against R8's output: the release build's
- * AppLog and OkHttp, minified with the app's ProGuard rules (#3916). Exits non-zero when
- * OkHttp can still reach logcat.
+ * AppLog and OkHttp, minified with the app's ProGuard rules (#3916). Throws, naming every
+ * failure, when OkHttp can still reach logcat; otherwise writes its result to the file named
+ * by the first argument.
  */
 public final class ReleaseLogcatProbe {
+
+    private static final List<String> FAILURES = new ArrayList<>();
 
     public static void main(String[] args) throws Exception {
         AppLog.INSTANCE.init();
@@ -48,22 +55,24 @@ public final class ReleaseLogcatProbe {
             if (handled && !off) loud.add(name + "=" + logger.getLevel());
             if (!handled && off) stale.add(name);
         }
-        boolean ok = check(!routed.isEmpty(), "OkHttp configured no logger: the probe is not running its Android platform");
-        ok &= check(loud.isEmpty(), "OkHttp loggers still reach logcat: " + loud + " (of " + routed.size() + ")");
-        ok &= check(stale.isEmpty(), "AppLog silences loggers OkHttp does not use: " + stale);
+        check(!routed.isEmpty(), "OkHttp configured no logger: the probe is not running its Android platform");
+        check(loud.isEmpty(), "OkHttp loggers still reach logcat: " + loud + " (of " + routed.size() + ")");
+        check(stale.isEmpty(), "AppLog silences loggers OkHttp does not use: " + stale);
 
-        ok &= failAsyncCall();
-        ok &= check(Log.WRITES.isEmpty(), "OkHttp wrote to logcat " + Log.WRITES.size() + " time(s) past its loggers");
+        failAsyncCall();
+        check(Log.WRITES.isEmpty(), "OkHttp wrote to logcat " + Log.WRITES.size() + " time(s) past its loggers");
 
-        if (!ok) System.exit(1);
-        System.out.println("release logcat: " + routed.size() + " OkHttp loggers off, a failed async call logged nothing");
+        if (!FAILURES.isEmpty()) throw new AssertionError(String.join("\n", FAILURES));
+        Files.writeString(
+            Path.of(args[0]),
+            "release logcat: " + routed.size() + " OkHttp loggers off, a failed async call logged nothing");
     }
 
     /**
      * An async call whose response callback fails: OkHttp reports that through Platform.log(),
      * which on Android writes to logcat directly, whatever the loggers' levels are.
      */
-    private static boolean failAsyncCall() throws Exception {
+    private static void failAsyncCall() throws Exception {
         OkHttpClient client = new OkHttpClient();
         AtomicBoolean failedInCallback = new AtomicBoolean();
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
@@ -89,13 +98,12 @@ public final class ReleaseLogcatProbe {
                 // Terminates only after the call's runnable, and so its error handling, is done.
                 client.dispatcher().executorService().shutdown();
                 boolean done = client.dispatcher().executorService().awaitTermination(30, TimeUnit.SECONDS);
-                return check(done && failedInCallback.get(), "the probe's async call did not reach its failing callback");
+                check(done && failedInCallback.get(), "the probe's async call did not reach its failing callback");
             }
         }
     }
 
-    private static boolean check(boolean condition, String failure) {
-        if (!condition) System.err.println("release logcat: " + failure);
-        return condition;
+    private static void check(boolean condition, String failure) {
+        if (!condition) FAILURES.add("release logcat: " + failure);
     }
 }

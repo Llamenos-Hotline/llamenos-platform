@@ -734,18 +734,19 @@ abstract class CheckReleaseOkHttpLogcat @Inject constructor(
         if (r8Result.exitValue != 0) throw GradleException("release logcat: R8 failed\n$r8Log")
 
         // java.vm.name makes OkHttp build the Android platform it builds on a device.
+        val report = work.resolve("result.txt")
         val probeLog = ByteArrayOutputStream()
         val probeResult = execOps.exec {
             commandLine(
                 java, "-Djava.vm.name=Dalvik", "-cp", listOf(minified, stubs).joinToString(File.pathSeparator),
-                "org.llamenos.hotline.releaselogcat.ReleaseLogcatProbe",
+                "org.llamenos.hotline.releaselogcat.ReleaseLogcatProbe", report.path,
             )
             standardOutput = probeLog
             errorOutput = probeLog
             isIgnoreExitValue = true
         }
         if (probeResult.exitValue != 0) throw GradleException("release logcat check failed (#3916)\n$probeLog")
-        logger.lifecycle(probeLog.toString().trim())
+        logger.lifecycle(report.readText())
     }
 }
 
