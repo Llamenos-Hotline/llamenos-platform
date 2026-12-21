@@ -60,7 +60,7 @@ describe('the real tree', () => {
     expect(stats.warmCallers[0]).toContain(WARM_WORKFLOW)
     expect(stats.installSites).toBeGreaterThanOrEqual(38)
     // The four jobs on the self-hosted Macs and the self-hosted review box are all seen.
-    for (const j of ['ci.yml:ios-build-test', 'ci.yml:ios-compile-check', 'ios-e2e.yml:build', 'ios-e2e.yml:ui', 'fleet-review.yml:fleet-review']) {
+    for (const j of ['ci.yml:ios-build-test', 'ci.yml:ios-compile-check', 'ios-e2e.yml:build', 'ios-e2e.yml:ui', 'fleet-review.yml:review']) {
       expect(stats.selfHostedWriters.some((w) => w.includes(j))).toBe(true)
     }
   })
@@ -295,11 +295,11 @@ describe('R6: a runner that keeps state between jobs never uses a cache that out
   })
   test('the self-hosted review box calling the wrapper without the isolation switch', () => {
     const d = clone()
-    const s = job(d, '.github/workflows/fleet-review.yml', 'fleet-review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
+    const s = job(d, '.github/workflows/fleet-review.yml', 'review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
     delete s.env!.BUN_INSTALL_ISOLATED_CACHE
     expect(rules(d)).toContain('R6')
     const d2 = clone()
-    const s2 = job(d2, '.github/workflows/fleet-review.yml', 'fleet-review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
+    const s2 = job(d2, '.github/workflows/fleet-review.yml', 'review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
     s2.env!.BUN_INSTALL_CACHE_DIR = '~/.bun/install/cache'
     expect(rules(d2)).toContain('R6')
   })

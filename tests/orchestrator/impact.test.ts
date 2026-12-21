@@ -401,7 +401,7 @@ describe('tierFor', () => {
   it.each([
     '.claude/agents/backend-supervisor.md',
     '.claude/agents/fragments/_worker-rules.md',
-    '.claude/skills/fleet-review-and-merge/SKILL.md',
+    '.claude/skills/docs-sweep/SKILL.md',
     '.claude/coordination/contracts/README.md',
     '.claude/settings.json',
     '.claude/hookify.i18n-camelcase-keys.local.md',

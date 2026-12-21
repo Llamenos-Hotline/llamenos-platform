@@ -2,17 +2,15 @@
 #
 # Operator ruling (2026-10-30): "dependabot PRs should not need any LLM review
 # and should be merged immediately when they are opened, as long as they pass."
-# This replaces the earlier policy in dependabot-auto-approve.yml of leaving the
-# Merge press to a human. The fast `fleet/review` pass on these PRs is correct
-# and intended; this workflow does not touch it.
+# The code-owner review these PRs still need is requested by
+# dependabot-review-request.yml; this workflow does not touch it.
 #
 # WHAT THIS DOES. `gh pr merge --auto --squash` and nothing more. Auto-merge is
-# a request, not a merge: the merge queue and the five required contexts
-# (`ci-status`, `gitleaks`, `CodeQL`, `fleet/verify`, `fleet/review`) still
-# decide, and a PR whose checks fail simply sits there. No `--admin`, no direct
-# merge, no check bypass. The approving review that
-# `require_extra_approval_for_unattributed_changes` demands still comes from
-# dependabot-auto-approve.yml.
+# a request, not a merge: the merge queue, the required contexts (`ci-status`,
+# `gitleaks`, `CodeQL`, `fleet/verify`) and the required code-owner approval
+# still decide, and a PR whose checks fail simply sits there. No `--admin`, no
+# direct merge, no check bypass. The approving review comes from the fleet
+# reviewer, requested by dependabot-review-request.yml.
 #
 # WHY IT KEYS ON THE AUTHOR AND NOTHING ELSE. `pulls/{n}.user.login` is set by
 # GitHub and cannot be forged. Title text, branch name (`dependabot/**`) and
@@ -28,7 +26,7 @@
 #      secrets, so RELEASE_BOT_TOKEN is not reachable from a Dependabot-actor
 #      `pull_request` run.
 # `workflow_run` runs the BASE branch's copy of this file with Actions secrets
-# — the path dependabot-auto-approve.yml already relies on — and means a bump
+# — the path dependabot-review-request.yml also relies on — and means a bump
 # that edits `.github/workflows/` cannot rewrite its own auto-merge step.
 # Enabling happens when CI first completes on the PR (minutes after open), not
 # at the instant of open; auto-merge would not merge before then anyway.
@@ -61,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Resolve the PR by head SHA, as dependabot-auto-approve.yml does, so
+          # Resolve the PR by head SHA, as dependabot-review-request.yml does, so
           # this stays correct when several PRs share a branch name.
           pr=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
                  --jq '[.[] | select(.state == "open")][0].number // empty')

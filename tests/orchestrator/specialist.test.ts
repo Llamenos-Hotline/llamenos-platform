@@ -7,11 +7,8 @@ import {
   resolveReviewerLabel, isReviewerLabel, buildProfileReviewPrompt, AGENT_REGISTRY_DIR,
   type ReviewerResolution,
 } from '../../orchestrator/src/specialist.js'
-import {
-  decideReviewSet, reviewIsRequested, REVIEW_REQUEST_LOGIN, RELEASE_REVIEW_REQUEST_LOGIN,
-} from '../../orchestrator/src/ci.js'
-import { claimDigest, VERDICT_CONTRACT, READ_ONLY_CONTRACT } from '../../orchestrator/src/review.js'
-import { cacheArtifactName, reviewSetTag } from '../../orchestrator/src/review-cache.js'
+import { decideReviewSet } from '../../orchestrator/src/ci.js'
+import { VERDICT_CONTRACT, READ_ONLY_CONTRACT } from '../../orchestrator/src/review.js'
 import { COMMANDS } from '../../orchestrator/src/cli.js'
 import { parse as parseYaml } from 'yaml'
 
@@ -39,12 +36,19 @@ describe('resolveReviewerLabel against the real agent registry', () => {
     expect(r.ok && r.profile.model).toBe('claude-fable-5-2')
   })
 
-  it('pins no other agent: only the crypto reviewer declares a model', () => {
+  it('pins exactly the two scarce-model reviewers: crypto to Fable, supply-chain to Opus (#3860)', () => {
     const pinned = readdirSync(REAL_REGISTRY, { withFileTypes: true })
       .filter((e) => e.isFile() && e.name.endsWith('.md'))
       .filter((e) => /^model:/m.test(readFileSync(join(REAL_REGISTRY, e.name), 'utf8').split(/\n---\n/)[0] ?? ''))
       .map((e) => e.name)
-    expect(pinned).toEqual([`${CRYPTO}.md`])
+      .sort()
+    expect(pinned).toEqual([`${CRYPTO}.md`, 'supply-chain-reviewer.md'])
+  })
+
+  it('pins supply-chain-reviewer to Opus through its definition\'s model: line (#3860)', async () => {
+    const r = await resolveReviewerLabel('supply-chain-reviewer', REAL_REGISTRY)
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profile.model).toBe('opus')
   })
 
   it('FAILS an unknown -reviewer name instead of skipping it', async () => {
@@ -292,77 +296,46 @@ describe('decideReviewSet', () => {
     expect(r.ok).toBe(false)
     expect(!r.ok && r.reason).toMatch(/this PR's own content asks for the "crypto-security-reviewer" review/)
   })
-})
 
-// ---------------------------------------------------------------------------
-// Who asked. The trigger gate — never a job-level `if:` (#848).
-// ---------------------------------------------------------------------------
-
-describe('reviewIsRequested', () => {
-  const ev = (over: Partial<Parameters<typeof reviewIsRequested>[0]> = {}) => reviewIsRequested({
-    eventName: 'pull_request', requestedReviewer: REVIEW_REQUEST_LOGIN, branch: 'fleet/infra/1', ...over,
+  it('requires the SUPPLY-CHAIN reviewer on a supply-chain diff, with no label and no human hand-off (#3860)', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml'] })
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profiles).toEqual(['supply-chain-reviewer'])
+    expect(r.ok && r.askedFor).toEqual([])
+    expect(r.ok && r.reasons.join()).toContain('required by the supply-chain diff')
   })
 
-  it('accepts a review requested from llamenos-auto', () => {
-    expect(ev()).toBe(true)
-  })
-  it('accepts it case-insensitively, as GitHub logins are', () => {
-    expect(ev({ requestedReviewer: 'Llamenos-Auto' })).toBe(true)
-  })
-  it('accepts rhonda-rodododo ONLY on the release PR', () => {
-    expect(ev({ requestedReviewer: RELEASE_REVIEW_REQUEST_LOGIN, branch: 'release' })).toBe(true)
-    expect(ev({ requestedReviewer: RELEASE_REVIEW_REQUEST_LOGIN, branch: 'fleet/infra/1' })).toBe(false)
-  })
-  it('refuses a review requested from anybody else', () => {
-    expect(ev({ requestedReviewer: 'some-colleague' })).toBe(false)
-  })
-  it('refuses a TEAM request, which carries no requested_reviewer at all', () => {
-    expect(ev({ requestedReviewer: undefined })).toBe(false)
-    expect(ev({ requestedReviewer: '' })).toBe(false)
-  })
-  it('accepts a manual workflow_dispatch, which has no reviewer of its own', () => {
-    expect(ev({ eventName: 'workflow_dispatch', requestedReviewer: undefined })).toBe(true)
-  })
-  it('refuses every other event name — a push can never be a review request', () => {
-    for (const name of ['push', 'merge_group', 'schedule', '']) {
-      expect(ev({ eventName: name }), name).toBe(false)
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Cache namespacing — a general-reviewer PASS must never stand in for a set
-// that also included a profile that never ran.
-// ---------------------------------------------------------------------------
-
-describe('reviewSetTag / cacheArtifactName namespacing', () => {
-  // A head tree — the cache key since #2014.
-  const h = 'f3655875dd861eb24ebf01708a07f4caa0995b43'
-  // …and the claim it was judged against, part of the key since #2336.
-  const c = claimDigest({ title: 'fix: a change', body: 'Changes one thing.' })
-  it('gives the general reviewer\'s own name no set prefix at all', () => {
-    expect(reviewSetTag([])).toBeUndefined()
-    expect(cacheArtifactName('42', h, c, reviewSetTag([]))).toBe(`fleet-review-pass-pr42-tree-${h}-claim-${c.slice(0, 32)}`)
-  })
-  it('gives a set with a profile a different name from the general reviewer\'s', () => {
-    expect(cacheArtifactName('42', h, c, reviewSetTag([CRYPTO]))).not.toBe(cacheArtifactName('42', h, c))
-  })
-  it('gives different sets different names, and the same set one name regardless of order', () => {
-    expect(reviewSetTag([CRYPTO, 'a-reviewer'])).toBe(reviewSetTag(['a-reviewer', CRYPTO]))
-    expect(reviewSetTag([CRYPTO])).not.toBe(reviewSetTag([CRYPTO, 'a-reviewer']))
-  })
-  it('produces a name inside the safe subset (no separators, no escaping needed)', () => {
-    const name = cacheArtifactName('42', h, c, reviewSetTag([CRYPTO, 'a-reviewer']))
-    expect(name).toMatch(/^[A-Za-z0-9-]+$/)
+  it('does not route a tooling/CI PR to the crypto reviewer by prose (#3860), but honours an explicit label (#3868 F2)', async () => {
+    // An explicit human label asks for crypto: it is honoured next to the
+    // supply-chain reviewer, never silently dropped.
+    const byLabel = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: [CRYPTO] })
+    expect(byLabel.ok).toBe(true)
+    expect(byLabel.ok && byLabel.profiles).toEqual([CRYPTO, 'supply-chain-reviewer'])
+    expect(byLabel.ok && byLabel.askedFor).toEqual([CRYPTO])
+    // Crypto prose in the description does not pull it in.
+    const byProse = await set({
+      changedFiles: ['.github/workflows/ci.yml'],
+      description: 'fix: rotate the HPKE key wrap in the release workflow',
+    })
+    expect(byProse.ok).toBe(true)
+    expect(byProse.ok && byProse.profiles).toEqual(['supply-chain-reviewer'])
   })
 
-  // #1158: the VERDICT is in the name too, so a PASS lookup can never find a
-  // FAIL record or the reverse.
-  it('encodes the verdict', () => {
-    expect(cacheArtifactName('42', h, c)).toBe(`fleet-review-pass-pr42-tree-${h}-claim-${c.slice(0, 32)}`)
-    expect(cacheArtifactName('42', h, c, undefined, 'PASS')).toBe(cacheArtifactName('42', h, c))
-    expect(cacheArtifactName('42', h, c, undefined, 'FAIL')).toBe(`fleet-review-fail-pr42-tree-${h}-claim-${c.slice(0, 32)}`)
-    expect(cacheArtifactName('42', h, c, undefined, 'FAIL')).not.toBe(cacheArtifactName('42', h, c, undefined, 'PASS'))
+  it('a diff touching BOTH crypto and supply-chain paths earns both reviewers', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml', 'packages/crypto/src/x.rs'] })
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profiles).toEqual([CRYPTO, 'supply-chain-reviewer'])
+  })
+
+  it('counts a supply-chain reviewer a label also named as asked for', async () => {
+    const r = await set({ changedFiles: ['.github/workflows/ci.yml'], labels: ['supply-chain-reviewer'] })
+    expect(r.ok && r.askedFor).toEqual(['supply-chain-reviewer'])
+  })
+
+  it('does not impose the supply-chain controls on an ordinary diff', async () => {
+    const r = await set({ changedFiles: ['apps/worker/routes/notes.ts'] })
+    expect(r.ok).toBe(true)
+    expect(r.ok && r.profiles).toEqual([])
   })
 })
 
@@ -390,105 +363,5 @@ describe('rail: #1092\'s per-specialist checks are deleted (#1158)', () => {
   it('the specialist-review-ci command is gone from the CLI', () => {
     expect(COMMANDS).not.toContain('specialist-review-ci')
     expect(COMMANDS).toContain('review-ci')
-    expect(COMMANDS).toContain('review-gate')
-  })
-
-  it('fleet-review.yml never triggers on a label; its pull_request types are exactly the republish-only actions', () => {
-    const on = (parseYaml(reviewYml) as { on: Record<string, unknown> }).on
-    // What this rail is for: #1158 retired `labeled` as the trigger, and
-    // `labeled` must never come back (see feedback: labels are nouns, not
-    // verbs). Asserting the WHOLE types list, rather than just the absence
-    // of `labeled`, is what makes that stick — a new type cannot be added
-    // here without a deliberate edit to this line.
-    //
-    // #1284 added exactly one: `synchronize`, so the required `fleet/review`
-    // context REAPPEARS on a head that moved. It can only republish what the
-    // PR already earned for this exact diff, or go red; it can never start a
-    // review, structurally (`republishOnly`, ci.ts). The rails that pin that
-    // half live in tests/orchestrator/guards.test.ts — this one only pins
-    // the trigger list itself.
-    //
-    // #2806 added `opened` and `reopened`, republish-only on the same terms
-    // (`REVIEW_REPUBLISH_ACTIONS`), so a PR no CODEOWNERS entry requests a
-    // review on still gets a `fleet/review` check run.
-    //
-    // #2815 moved `review_requested` out of this file's own types into
-    // fleet-review-re-evaluate.yml, which calls it: a run of THIS workflow on
-    // a review request was a newer suite that shadowed the head's carrier.
-    expect(on['pull_request']).toEqual({ types: ['opened', 'synchronize'] })
-    const caller = parseYaml(readFileSync(join(workflowDir, 'fleet-review-re-evaluate.yml'), 'utf8')) as { on: Record<string, unknown> }
-    expect(caller.on).toEqual({ pull_request: { types: ['review_requested'] } })
-    for (const forbiddenType of ['labeled', 'unlabeled', 'edited', 'ready_for_review']) {
-      expect((on['pull_request'] as { types: string[] }).types, forbiddenType).not.toContain(forbiddenType)
-    }
-    for (const forbidden of ['push', 'pull_request_target', 'schedule']) {
-      expect(on[forbidden], forbidden).toBeUndefined()
-    }
-    // #1187: `merge_group` is required, not forbidden — `fleet/review` is a
-    // required status context and one that cannot report on the queue's
-    // synthetic commit stalls every entry at AWAITING_CHECKS forever. It
-    // spends no model call there; see fleet-review-merge-group.test.ts.
-    expect(on['merge_group']).toEqual({ types: ['checks_requested'] })
-  })
-
-  it('the publishing job is separate, GitHub-hosted, and with the carrier refresh the ONLY writers', () => {
-    const jobs = (parseYaml(reviewYml) as { jobs: Record<string, { 'runs-on': unknown; permissions?: Record<string, string>; needs?: unknown }> }).jobs
-    expect(Object.keys(jobs)).toEqual(['fleet-review', 'publish-reviews', 'refresh-carrier'])
-    // #2813: the carrier refresh re-runs the head's one `fleet/review`
-    // carrier after a review request. GitHub-hosted, after the review, and
-    // its only write is `actions` — it runs no repository code.
-    const refresh = jobs['refresh-carrier']
-    expect(refresh?.['runs-on']).toBe('ubuntu-latest')
-    expect(refresh?.needs).toEqual(['fleet-review'])
-    expect(refresh?.permissions).toEqual({ actions: 'write', checks: 'read' })
-    // The job that runs a model next to the review key stays read-only.
-    // `checks: read` (#1187) is the merge-queue arm's only new grant: it
-    // reads the `fleet/review` check run already recorded on the queued PR's
-    // head. Still no `: write` anywhere — pinned separately in guards.test.ts.
-    expect(jobs['fleet-review']?.permissions).toEqual({ contents: 'read', 'pull-requests': 'read', actions: 'read', checks: 'read' })
-    const publish = jobs['publish-reviews']
-    expect(publish?.['runs-on']).toBe('ubuntu-latest')
-    expect(publish?.needs).toEqual(['fleet-review'])
-    expect(publish?.permissions).toEqual({ 'pull-requests': 'write', actions: 'read' })
-  })
-
-  // A FAIL is the case whose reasoning the PR most needs, so publishing
-  // must not be conditioned on the review having passed.
-  it('publishes on a FAIL as well as a PASS — a red check whose reason is only in a log is not reviewable', () => {
-    const jobs = (parseYaml(reviewYml) as { jobs: Record<string, { if?: string }> }).jobs
-    const cond = jobs['publish-reviews']?.if ?? ''
-    expect(cond).toContain("needs.fleet-review.result == 'success'")
-    expect(cond).toContain("needs.fleet-review.result == 'failure'")
-  })
-
-  it('posts the findings as PR COMMENTS, never as a GitHub review the fleet could have counted', () => {
-    expect(reviewYml).toContain('gh pr comment')
-    expect(reviewYml).not.toContain('gh pr review')
-  })
-
-  it('clears labels only AFTER posting, and only on a PASS', () => {
-    const publish = reviewYml.slice(reviewYml.indexOf('  publish-reviews:'))
-    const postIdx = publish.indexOf('gh pr comment')
-    const clearIdx = publish.indexOf('issues/$PR/labels/$label')
-    expect(postIdx, 'no comment step').toBeGreaterThan(-1)
-    expect(clearIdx, 'no label-clearing step').toBeGreaterThan(-1)
-    expect(postIdx, 'labels must not be cleared before the reviews are posted').toBeLessThan(clearIdx)
-    expect(publish).toContain('if [ "$REVIEW_RESULT" != "success" ] || [ -z "$CLEAR_LABELS" ]; then')
-  })
-
-  it('the label-clearing job re-checks the label grammar before acting on it', () => {
-    expect(reviewYml).toContain('^[a-z0-9]+(-[a-z0-9]+)*-reviewer$')
-  })
-
-  it('no label value is ever interpolated into a shell script — env only', () => {
-    const body = reviewYml.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n')
-    for (const m of body.matchAll(/\$\{\{[^}]*\}\}/g)) {
-      const expr = m[0]
-      if (!expr.includes('label') && !expr.includes('requested_reviewer')) continue
-      // Every such expression must appear on an `env:`/`outputs:` assignment
-      // line, never inside a `run:` body.
-      const line = body.slice(0, m.index).split('\n').pop() ?? ''
-      expect(line, expr).toMatch(/^\s+[A-Za-z_][A-Za-z0-9_]*:\s*$|^\s+[A-Za-z_][A-Za-z0-9_-]*:\s/)
-    }
   })
 })

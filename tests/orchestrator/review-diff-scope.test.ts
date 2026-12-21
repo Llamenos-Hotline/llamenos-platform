@@ -26,6 +26,7 @@ import {
   DIFF_SCOPE_CONTRACT, OUT_OF_SCOPE_HEADING, VERIFIER_BRIEF, outOfScopeFindings,
 } from '../../orchestrator/src/review.js'
 import { buildProfileReviewPrompt } from '../../orchestrator/src/specialist.js'
+import type { ReviewPayload } from '../../orchestrator/src/review-findings.js'
 import { runReviewCi, composeReviewSet, outOfScopeSummary, GENERAL_REVIEWER, type CiContext, type ReviewCiDeps } from '../../orchestrator/src/ci.js'
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
@@ -56,10 +57,10 @@ const deps = (over: Partial<ReviewCiDeps> = {}): ReviewCiDeps => ({
   log: () => {},
   prDiff: vi.fn(async () => 'diff --git a/x b/x'),
   secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'the rename is consistent\nVERDICT: PASS' })),
-  reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+  reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], askedFor: [], reasons: [] }),
   resolveProfile: vi.fn(async (name: string) => ({ ok: true as const, profile: { agent: name, instructions: `be a ${name}` } })),
   stripExport: vi.fn(async () => {}),
-  publishReport: vi.fn(async () => {}),
+  publishPayload: vi.fn(async () => {}),
   profileReview: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'nothing in my scope\nVERDICT: PASS' })),
   ...over,
 })
@@ -97,9 +98,9 @@ describe('the diff-scope contract reaches every reviewer', () => {
   // still says what the fix depends on: a defect the diff CAUSES is in scope
   // even on an unchanged line, and a defect the diff merely REVEALS is not.
   it('names the attribution rule in both directions', () => {
-    expect(DIFF_SCOPE_CONTRACT).toContain('FAIL for a defect this diff is responsible for')
+    expect(DIFF_SCOPE_CONTRACT).toContain('Report a `(blocking)` finding for a defect this diff is responsible for')
     expect(DIFF_SCOPE_CONTRACT).toContain('rename that leaves a call site stale')
-    expect(DIFF_SCOPE_CONTRACT).toContain('Do NOT fail for a defect that is equally present without this diff')
+    expect(DIFF_SCOPE_CONTRACT).toContain('Do NOT report a blocking finding for a defect that is equally present without this diff')
     expect(DIFF_SCOPE_CONTRACT).toContain(OUT_OF_SCOPE_HEADING)
   })
 })
@@ -185,12 +186,14 @@ describe('fleet/review with out-of-scope findings', () => {
   // The full text still reaches the PR comment too. The two channels fail
   // independently: `writeReviewReport` is non-fatal by design, so the check
   // summary is what makes the finding undroppable.
-  it('still publishes the reviewer text in full', async () => {
-    const d = deps({ secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: PASS_WITH_FINDING })) })
-    await runReviewCi(d)
-    expect(d.publishReport).toHaveBeenCalledWith([
-      { reviewer: 'general', verdict: 'PASS', body: PASS_WITH_FINDING },
-    ])
+  it('still publishes the reviewer text in full, inside the one review', async () => {
+    const payloads: ReviewPayload[] = []
+    await runReviewCi(deps({
+      secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: PASS_WITH_FINDING })),
+      publishPayload: async (p) => { payloads.push(p) },
+    }))
+    expect(payloads).toHaveLength(1)
+    expect(payloads[0]?.body).toContain('readerPubkeys: []')
   })
 
   it('adds nothing to the summary when no findings were reported', async () => {
@@ -216,7 +219,7 @@ describe('fleet/review with out-of-scope findings', () => {
   // really did introduce.
   it('still FAILS on a profile FAIL beside a passing generalist', async () => {
     const v = await runReviewCi(deps({
-      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], reasons: [] }),
+      reviewSet: async () => ({ ok: true, profiles: ['crypto-security-reviewer'], fromLabels: [], askedFor: ['crypto-security-reviewer'], reasons: [] }),
       profileReview: vi.fn(async () => ({
         verdict: 'FAIL' as const,
         text: 'the renamed envelope drops the admin copy\nVERDICT: FAIL — admin envelope missing',
@@ -227,11 +230,10 @@ describe('fleet/review with out-of-scope findings', () => {
   })
 })
 
-// `composeReviewSet` is the one composition BOTH producers of the
-// `fleet/review` check share — the CI gate above and
-// `review-and-merge.ts`'s operator command. Pinned directly so the operator
-// path cannot lose the hoist while the gate keeps it.
-describe('composeReviewSet carries out-of-scope findings for both producers', () => {
+// `composeReviewSet` is the one composition of the review's findings (the
+// general reviewer plus any profiles). Pinned directly so a refactor of the
+// CI path cannot lose the out-of-scope hoist.
+describe('composeReviewSet carries out-of-scope findings for the review', () => {
   const settled = (text: string, verdict: 'PASS' | 'FAIL') =>
     [{ status: 'fulfilled' as const, value: { verdict, text } }]
 

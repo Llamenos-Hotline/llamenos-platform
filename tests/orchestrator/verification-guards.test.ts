@@ -4,21 +4,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import {
-  IN_VERIFICATION_ENV, MAX_ATTEMPTS_PER_SHA, acquireInFlight, nestedInVerification, recordAttempt,
+  IN_VERIFICATION_ENV, acquireInFlight, nestedInVerification, recordAttempt,
   withVerificationMarker,
-} from '../../orchestrator/src/review-and-merge-guards.js'
-import { parseReviewAndMergeArgs } from '../../orchestrator/src/cli.js'
+} from '../../orchestrator/src/verification-guards.js'
 
 /**
- * #2742 — the primitives behind `review-and-merge`'s runaway guards, against
+ * #2742 — the primitives behind the verification runaway guards, against
  * the real filesystem in a throwaway directory. The orchestration that uses
- * them (what is and is not called when one refuses) is in
- * review-and-merge.test.ts; the source-shape rails are in guards.test.ts.
+ * them (re-verification's `claimReentry`) is in reverify.test.ts; the
+ * source-shape rails are in guards.test.ts.
  *
- * NEVER spawns a recursive `review-and-merge`: nesting is exercised by
+ * NEVER spawns a recursive verification: nesting is exercised by
  * handing `nestedInVerification` an env object, and the only child process
  * here is `node -e 0`, used to obtain a pid that is certainly dead.
  */
+
+/** Any ceiling; reverify's own is MAX_REENTRIES_PER_SHA. */
+const CEILING = 5
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'llamenos-ram-guards-')) })
@@ -47,29 +49,29 @@ describe('nestedInVerification', () => {
 
 describe('recordAttempt — the per-SHA ceiling', () => {
   it('allows exactly the ceiling, counting 1..N, then refuses', () => {
-    for (let i = 1; i <= MAX_ATTEMPTS_PER_SHA; i++) {
-      expect(recordAttempt('sha-a', { dir })).toEqual({ ok: true, attempt: i, ceiling: MAX_ATTEMPTS_PER_SHA })
+    for (let i = 1; i <= CEILING; i++) {
+      expect(recordAttempt('sha-a', { dir, ceiling: CEILING })).toEqual({ ok: true, attempt: i, ceiling: CEILING })
     }
-    const refused = recordAttempt('sha-a', { dir })
+    const refused = recordAttempt('sha-a', { dir, ceiling: CEILING })
     expect(refused.ok).toBe(false)
-    expect(!refused.ok && refused.reason).toContain(`ceiling ${MAX_ATTEMPTS_PER_SHA}`)
+    expect(!refused.ok && refused.reason).toContain(`ceiling ${CEILING}`)
   })
 
   it('counts per SHA: a new head gets a fresh allowance', () => {
-    for (let i = 0; i < MAX_ATTEMPTS_PER_SHA; i++) recordAttempt('sha-a', { dir })
-    expect(recordAttempt('sha-a', { dir }).ok).toBe(false)
-    expect(recordAttempt('sha-b', { dir })).toMatchObject({ ok: true, attempt: 1 })
+    for (let i = 0; i < CEILING; i++) recordAttempt('sha-a', { dir, ceiling: CEILING })
+    expect(recordAttempt('sha-a', { dir, ceiling: CEILING }).ok).toBe(false)
+    expect(recordAttempt('sha-b', { dir, ceiling: CEILING })).toMatchObject({ ok: true, attempt: 1 })
   })
 
   it('does not match a SHA that merely starts with another', () => {
-    for (let i = 0; i < MAX_ATTEMPTS_PER_SHA; i++) recordAttempt('abc', { dir })
-    expect(recordAttempt('abcdef', { dir })).toMatchObject({ ok: true, attempt: 1 })
+    for (let i = 0; i < CEILING; i++) recordAttempt('abc', { dir, ceiling: CEILING })
+    expect(recordAttempt('abcdef', { dir, ceiling: CEILING })).toMatchObject({ ok: true, attempt: 1 })
   })
 
   it('does not grow the ledger once refused — a hammered SHA cannot fill the disk', () => {
-    for (let i = 0; i < MAX_ATTEMPTS_PER_SHA + 20; i++) recordAttempt('sha-a', { dir })
+    for (let i = 0; i < CEILING + 20; i++) recordAttempt('sha-a', { dir, ceiling: CEILING })
     const lines = readFileSync(join(dir, 'attempts.log'), 'utf8').trim().split('\n')
-    expect(lines).toHaveLength(MAX_ATTEMPTS_PER_SHA)
+    expect(lines).toHaveLength(CEILING)
   })
 
   it('honours an explicit ceiling', () => {
@@ -80,14 +82,14 @@ describe('recordAttempt — the per-SHA ceiling', () => {
   it('fails CLOSED when the ledger cannot be written', () => {
     const blocked = join(dir, 'not-a-dir')
     writeFileSync(blocked, 'a file where the ledger directory should be')
-    const r = recordAttempt('sha-a', { dir: blocked })
+    const r = recordAttempt('sha-a', { dir: blocked, ceiling: CEILING })
     expect(r.ok).toBe(false)
     expect(!r.ok && r.reason).toContain('refusing')
   })
 
   it('refuses a SHA it cannot key on', () => {
-    expect(recordAttempt('', { dir }).ok).toBe(false)
-    expect(recordAttempt('has space', { dir }).ok).toBe(false)
+    expect(recordAttempt('', { dir, ceiling: CEILING }).ok).toBe(false)
+    expect(recordAttempt('has space', { dir, ceiling: CEILING }).ok).toBe(false)
   })
 })
 
@@ -159,25 +161,4 @@ describe('acquireInFlight — one run per PR', () => {
       expect(acquireInFlight('9', { dir: ro }).ok).toBe(false)
     } finally { chmodSync(ro, 0o700) }
   })
-})
-
-describe('parseReviewAndMergeArgs — merging is an explicit opt-in', () => {
-  it('a bare PR number is view-only', () => {
-    expect(parseReviewAndMergeArgs(['9'])).toEqual({ ok: true, pr: '9', merge: false, fresh: false })
-  })
-
-  it('--merge, in either position, opts in', () => {
-    expect(parseReviewAndMergeArgs(['9', '--merge'])).toEqual({ ok: true, pr: '9', merge: true, fresh: false })
-    expect(parseReviewAndMergeArgs(['--merge', '9'])).toEqual({ ok: true, pr: '9', merge: true, fresh: false })
-  })
-
-  it('--fresh is accepted in either position and does not imply --merge', () => {
-    expect(parseReviewAndMergeArgs(['9', '--fresh'])).toEqual({ ok: true, pr: '9', merge: false, fresh: true })
-    expect(parseReviewAndMergeArgs(['--fresh', '9', '--merge'])).toEqual({ ok: true, pr: '9', merge: true, fresh: true })
-  })
-
-  it.each([[[]], [['--merge']], [['9', '--mrege']], [['9', '--merge=true']], [['9', '10']], [['#9']], [['9', '--force']]])(
-    'rejects %j as a usage error rather than silently running view-only',
-    (argv) => { expect(parseReviewAndMergeArgs(argv)).toEqual({ ok: false }) },
-  )
 })

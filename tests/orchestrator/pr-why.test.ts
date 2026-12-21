@@ -3,14 +3,13 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  diagnosePrWhy, exitCodeFor, renderPrWhy, renderPrWhyPorcelain, gatherPrWhyFacts, prStateFrom, reviewRunsFrom,
-  latestReviewRun, runPrWhy, VERDICT_NAMES, liveQueueRunsFrom, queueRunsNaming, LIVE_RUN_STATUSES,
+  diagnosePrWhy, exitCodeFor, renderPrWhy, renderPrWhyPorcelain, gatherPrWhyFacts, prStateFrom,
+  runPrWhy, VERDICT_NAMES, liveQueueRunsFrom, queueRunsNaming, LIVE_RUN_STATUSES,
   rollupPageFrom, readRollupWith, rollupVerdictFor,
-  type PrState, type PrWhyFacts, type ReviewRun, type VerdictName, type PrWhyDeps, type LiveQueueRun, type CheckRollup, type RollupCarrier,
+  type PrState, type PrWhyFacts, type VerdictName, type PrWhyDeps, type LiveQueueRun, type CheckRollup, type RollupCarrier,
 } from '../../orchestrator/src/pr-why.js'
 import { diagnoseHead, defaultMissingChecksDeps, type HeadCheckRun, type HeadDiagnosis, type HeadWorkflowRun, type MissingChecksDeps } from '../../orchestrator/src/missing-checks.js'
 import type { BranchRuleset, CodeOwnerRule } from '../../orchestrator/src/board.js'
-import { REVIEW_OUTCOME_ANNOTATION, reviewOutcomeFromAnnotations, type CheckRunAnnotation } from '../../orchestrator/src/ci.js'
 
 /**
  * #2469. Every verdict has a fixture that yields it BY NAME, and a mutation
@@ -27,21 +26,13 @@ import { REVIEW_OUTCOME_ANNOTATION, reviewOutcomeFromAnnotations, type CheckRunA
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pr-why')
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8'))
 
-/** The slice of `review-runs-*.json` (a raw REVIEW_RUNS_QUERY response) the
- *  annotation tests reach into. */
-interface Review2467 { data: { repository: { object: { checkSuites: { nodes: { checkRuns: { nodes: {
-  databaseId: number
-  annotations: { pageInfo: { hasNextPage: boolean }; nodes: CheckRunAnnotation[] }
-}[] } }[] } } } } }
-const runNodes = (raw: Review2467) => raw.data.repository.object.checkSuites.nodes.flatMap((s) => s.checkRuns.nodes)
-
 const SHA = 'a'.repeat(40)
 const OTHER_SHA = 'b'.repeat(40)
 const OWNER = 'rhonda-rodododo'
 
 const RULES: BranchRuleset = {
   branch: 'main',
-  requiredContexts: ['ci-status', 'fleet/review'],
+  requiredContexts: ['ci-status', 'fleet/verify'],
   requireCodeOwnerReview: true,
   requiredApprovingReviewCount: 0,
   requireExtraApprovalForUnattributedChanges: false,
@@ -52,18 +43,13 @@ const OWNED_FILE = 'packages/crypto/src/hpke.rs'
 const run = (over: Partial<HeadCheckRun> & { name: string; id: number }): HeadCheckRun => ({
   status: 'completed', conclusion: 'success', appSlug: 'github-actions', startedAt: '2026-11-05T10:00:00Z', ...over,
 })
-const REVIEW_ID = 900
-const greenRuns = (): HeadCheckRun[] => [run({ name: 'ci-status', id: 100 }), run({ name: 'fleet/review', id: REVIEW_ID })]
+const VERIFY_ID = 900
+const greenRuns = (): HeadCheckRun[] => [run({ name: 'ci-status', id: 100 }), run({ name: 'fleet/verify', id: VERIFY_ID })]
 const settledRuns: HeadWorkflowRun[] = [{ id: 1, name: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', runAttempt: 1 }]
 
 function head(checkRuns: HeadCheckRun[], runs: HeadWorkflowRun[] = settledRuns) {
   return diagnoseHead({ sha: SHA, baseRef: 'main', requiredContexts: RULES.requiredContexts, checkRuns, statuses: [], runs, jobsByRun: new Map() })
 }
-
-const reviewRun = (over: Partial<ReviewRun> = {}): ReviewRun => ({
-  id: REVIEW_ID, status: 'completed', conclusion: 'success', startedAt: '2026-11-05T10:00:00Z',
-  outcome: { read: true, message: 'PASS:reviewed — every reviewer read this diff and passed it' }, ...over,
-})
 
 function prState(over: Partial<PrState> = {}): PrState {
   return {
@@ -101,7 +87,6 @@ function facts(over: Partial<Omit<PrWhyFacts, 'state'>> & { state?: Partial<PrSt
     codeOwners: { ok: true, value: OWNERS },
     files: { ok: true, value: [OWNED_FILE] },
     checks,
-    reviewRuns: { ok: true, value: [reviewRun()] },
     queueRuns: { ok: true, value: [] },
     rollup: checks.ok ? { ok: true, value: agreeingRollup(checks.value) } : { ok: false, reason: 'not read in this fixture' },
     headAfter: { ok: true, value: s.headRefOid },
@@ -342,7 +327,7 @@ describe('queued-ok / queued-unmergeable', () => {
 })
 
 describe('required-context-absent — delegated to missing-checks', () => {
-  const noCi = () => head([run({ name: 'fleet/review', id: REVIEW_ID })])
+  const noCi = () => head([run({ name: 'fleet/verify', id: VERIFY_ID })])
   it('a required context with no carrier, every run settled', () => {
     const r = expectVerdict(facts({ state: approvedByOwner, checks: { ok: true, value: noCi() } }), 'required-context-absent')
     expect(r.verdicts[0]?.evidence.join(' ')).toContain('ci-status')
@@ -350,7 +335,7 @@ describe('required-context-absent — delegated to missing-checks', () => {
   })
   it('flips: a run still in flight makes it required-check-pending instead', () => {
     const inFlight: HeadWorkflowRun[] = [{ id: 1, name: 'CI', event: 'pull_request', status: 'in_progress', conclusion: null, runAttempt: 1 }]
-    const f = facts({ state: approvedByOwner, checks: { ok: true, value: head([run({ name: 'fleet/review', id: REVIEW_ID })], inFlight) } })
+    const f = facts({ state: approvedByOwner, checks: { ok: true, value: head([run({ name: 'fleet/verify', id: VERIFY_ID })], inFlight) } })
     expect(names(f)).toEqual(['required-check-pending'])
     produced.add('required-check-pending')
   })
@@ -367,98 +352,42 @@ describe('required-context-absent — delegated to missing-checks', () => {
   })
 })
 
-describe('fleet/review verdicts — read from the outcome annotation, not output.title', () => {
-  const redReview = (outcome: string | undefined, over: Partial<ReviewRun> = {}): Pick<PrWhyFacts, 'checks' | 'reviewRuns'> => ({
-    checks: { ok: true, value: head([run({ name: 'ci-status', id: 100 }), run({ name: 'fleet/review', id: REVIEW_ID, conclusion: 'failure' })]) },
-    reviewRuns: { ok: true, value: [reviewRun({ conclusion: 'failure', outcome: { read: true, message: outcome }, ...over })] },
+describe('review requests — the review is GitHub\'s, read from reviews and requested_reviewers (#3868)', () => {
+  const humanAuthored = { authorLogin: 'some-human', headRefName: 'feat/y' }
+  const workerAuthored = { authorLogin: 'llamenos-auto', headRefName: 'fleet/infra/2850' }
+  const remedyOf = (state: Partial<PrState>): string =>
+    expectVerdict(facts({ state }), 'codeowner-approval-missing').verdicts.find((v) => v.name === 'codeowner-approval-missing')?.remedy ?? ''
+
+  it('nobody requested: the approval remedy is to request a review, and the evidence says nobody is', () => {
+    expect(remedyOf(humanAuthored)).toContain('request a review from llamenos-auto on #4242')
+    const v = diagnosePrWhy(facts({ state: humanAuthored })).verdicts.find((x) => x.name === 'codeowner-approval-missing')
+    expect(v?.evidence.join('\n')).toContain('nobody is requested')
   })
-  it('review-verdict-stale-by-tree: NO-VERDICT:tree-changed', () => {
-    // A PR someone else authored: GitHub accepts a request from llamenos-auto.
-    const r = expectVerdict(facts({ state: { ...approvedByOwner, authorLogin: 'some-human' }, ...redReview('NO-VERDICT:tree-changed — the last PASS judged another tree') }), 'review-verdict-stale-by-tree')
-    expect(r.verdicts[0]?.remedy).toContain('REQUEST')
-    expect(r.verdicts[0]?.remedy).toContain('gh run rerun only re-executes the cache lookup')
+  it('flips: a requested reviewer → the remedy says wait for it', () => {
+    expect(remedyOf({ ...humanAuthored, reviewRequests: ['llamenos-auto'] })).toContain('wait for the requested review (llamenos-auto)')
   })
+  it('changes requested names the re-request', () => {
+    const changes = { reviews: [{ login: OWNER, state: 'CHANGES_REQUESTED', submittedAt: '2026-11-05T09:00:00Z' }] }
+    const r = diagnosePrWhy(facts({ state: { ...humanAuthored, ...changes } }))
+    expect(r.verdicts.find((v) => v.name === 'changes-requested')?.remedy).toContain('request a review from llamenos-auto')
+  })
+
   // #2850: GitHub refuses a review request from a PR's own author (422), and
   // every worker PR is authored by llamenos-auto — so the remedy on those must
-  // never tell the reader to (re-)request llamenos-auto.
-  describe('the remedy is executable by the PR\'s author (#2850)', () => {
-    const stale = redReview('NO-VERDICT:tree-changed — the last PASS judged another tree')
-    const humanAuthored = { authorLogin: 'some-human', headRefName: 'feat/y' }
-    const workerAuthored = { authorLogin: 'llamenos-auto', headRefName: 'fleet/infra/2850' }
-
-    it('llamenos-auto authored → names the workflow_dispatch route on the PR\'s own head branch, never a request to llamenos-auto', () => {
-      const remedy = expectVerdict(facts({ state: { ...approvedByOwner, ...workerAuthored }, ...stale }), 'review-verdict-stale-by-tree').verdicts[0]?.remedy ?? ''
-      expect(remedy).toContain('gh workflow run fleet-review.yml --ref fleet/infra/2850 -f pr_number=4242')
-      expect(remedy).toContain('rhonda-rodododo')
-      expect(remedy).not.toContain('re-request llamenos-auto')
-    })
-    it('another author → keeps the remove-and-re-request text, with no dispatch', () => {
-      const remedy = expectVerdict(facts({ state: { ...approvedByOwner, ...humanAuthored }, ...stale }), 'review-verdict-stale-by-tree').verdicts[0]?.remedy ?? ''
-      expect(remedy).toContain('remove and re-request llamenos-auto on #4242')
-      expect(remedy).not.toContain('gh workflow run')
-    })
-    it('the release PR on a non-operator author may ask either login → llamenos-auto is first', () => {
-      const remedy = expectVerdict(facts({ state: { ...approvedByOwner, authorLogin: 'github-actions[bot]', headRefName: 'release' }, ...stale }), 'review-verdict-stale-by-tree').verdicts[0]?.remedy ?? ''
-      expect(remedy).toContain('re-request llamenos-auto')
-    })
-    it('review-never-requested names rhonda-rodododo (not llamenos-auto) on a llamenos-auto PR', () => {
-      const f = facts({ state: { ...approvedByOwner, ...workerAuthored }, ...redReview('NO-VERDICT:unreviewed — no review has ever been earned') })
-      const remedy = expectVerdict(f, 'review-never-requested').verdicts[0]?.remedy ?? ''
-      expect(remedy).toContain('request a review from rhonda-rodododo on #4242')
-      expect(remedy).not.toContain('request a review from llamenos-auto')
-    })
-    it('review-never-requested keeps llamenos-auto on a PR someone else wrote', () => {
-      const f = facts({ state: { ...approvedByOwner, ...humanAuthored }, ...redReview('NO-VERDICT:unreviewed — no review has ever been earned') })
-      expect(expectVerdict(f, 'review-never-requested').verdicts[0]?.remedy).toBe('request a review from llamenos-auto on #4242')
-    })
+  // never tell the reader to request llamenos-auto.
+  it('on a llamenos-auto PR the remedy names rhonda-rodododo, never llamenos-auto', () => {
+    const remedy = remedyOf(workerAuthored)
+    expect(remedy).toContain('request a review from rhonda-rodododo on #4242')
+    expect(remedy).not.toContain('request a review from llamenos-auto')
   })
-  it('flips: a REJECTED outcome is required-check-failing, not stale-by-tree', () => {
-    const f = facts({ state: approvedByOwner, ...redReview('REJECTED:reviewed — a reviewer rejected it') })
-    expect(names(f)).toEqual(['required-check-failing'])
-    produced.add('required-check-failing')
-  })
-  it('flips: NO-VERDICT:scope is required-check-failing', () => {
-    expect(names(facts({ state: approvedByOwner, ...redReview('NO-VERDICT:scope — outside the lane') }))).toEqual(['required-check-failing'])
-  })
-  it('review-never-requested: NO-VERDICT:unreviewed with nobody requested', () => {
-    expectVerdict(facts({ state: approvedByOwner, ...redReview('NO-VERDICT:unreviewed — no review has ever been earned') }), 'review-never-requested')
-  })
-  it('review-never-requested: fleet/review absent on a settled head with nobody requested', () => {
-    const noReview = head([run({ name: 'ci-status', id: 100 })])
-    expect(names(facts({ state: approvedByOwner, checks: { ok: true, value: noReview } }))).toEqual(['review-never-requested'])
-    // flips: once somebody is requested the absence is a plain absent context
-    expect(names(facts({ state: { ...approvedByOwner, reviewRequests: ['llamenos-auto'] }, checks: { ok: true, value: noReview } }))).toEqual(['required-context-absent'])
-  })
-  it('flips: a reviewer is already requested → not review-never-requested', () => {
-    const f = facts({ state: { ...approvedByOwner, reviewRequests: ['llamenos-auto'] }, ...redReview('NO-VERDICT:unreviewed — x') })
-    expect(names(f)).toEqual(['required-check-failing'])
-  })
-  it('the annotation read naming a different newest run than the check read is unknown (the head is moving)', () => {
-    const f = facts({ state: approvedByOwner, ...redReview('NO-VERDICT:tree-changed — x', { id: REVIEW_ID + 1 }) })
-    expect(names(f)).toEqual(['unknown'])
-  })
-  it('an unreadable annotation read is unknown when the review is red', () => {
-    const f = facts({ state: approvedByOwner, ...redReview('x'), reviewRuns: { ok: false, reason: 'HTTP 502' } })
-    expect(exitCodeFor(diagnosePrWhy(f))).toBe(2)
-  })
-  it('an outcome the reader could not decide (read: false) is unknown; a read that found none is an unnamed failure', () => {
-    const undecided = facts({ state: approvedByOwner, ...redReview(undefined, { outcome: { read: false, detail: 'cut off' } }) })
-    expect(names(undecided)).toEqual(['unknown'])
-    expect(exitCodeFor(diagnosePrWhy(undecided))).toBe(2)
-    expect(names(facts({ state: approvedByOwner, ...redReview(undefined) }))).toEqual(['required-check-failing'])
-  })
-  it('latestReviewRun orders by startedAt, id breaking ties — never list order', () => {
-    const a = reviewRun({ id: 1, startedAt: '2026-11-05T10:00:02Z' })
-    const b = reviewRun({ id: 2, startedAt: '2026-11-05T10:00:01Z' })
-    const c = reviewRun({ id: 3, startedAt: '2026-11-05T10:00:02Z' })
-    expect(latestReviewRun([a, b, c])?.id).toBe(3)
-    expect(latestReviewRun([c, b, a])?.id).toBe(3)
+  it('the release PR on a non-operator author may ask either login → llamenos-auto is first', () => {
+    expect(remedyOf({ authorLogin: 'github-actions[bot]', headRefName: 'release' })).toContain('request a review from llamenos-auto')
   })
 })
 
 describe('required-check-failing / required-check-pending', () => {
   it('a red required context other than fleet/review', () => {
-    const f = facts({ state: approvedByOwner, checks: { ok: true, value: head([run({ name: 'ci-status', id: 100, conclusion: 'failure' }), run({ name: 'fleet/review', id: REVIEW_ID })]) } })
+    const f = facts({ state: approvedByOwner, checks: { ok: true, value: head([run({ name: 'ci-status', id: 100, conclusion: 'failure' }), run({ name: 'fleet/verify', id: VERIFY_ID })]) } })
     const r = expectVerdict(f, 'required-check-failing')
     expect(r.verdicts[0]?.evidence.join(' ')).toContain('ci-status')
   })
@@ -466,12 +395,12 @@ describe('required-check-failing / required-check-pending', () => {
     const f = facts({ state: approvedByOwner, checks: { ok: true, value: head([
       run({ name: 'ci-status', id: 100, conclusion: 'failure', startedAt: '2026-11-05T09:00:00Z' }),
       run({ name: 'ci-status', id: 101 }),
-      run({ name: 'fleet/review', id: REVIEW_ID }),
+      run({ name: 'fleet/verify', id: VERIFY_ID }),
     ]) } })
     expect(names(f)).not.toContain('required-check-failing')
   })
   it('pending: a required check in flight', () => {
-    const f = facts({ state: approvedByOwner, checks: { ok: true, value: head([run({ name: 'ci-status', id: 100, status: 'in_progress', conclusion: null }), run({ name: 'fleet/review', id: REVIEW_ID })]) } })
+    const f = facts({ state: approvedByOwner, checks: { ok: true, value: head([run({ name: 'ci-status', id: 100, status: 'in_progress', conclusion: null }), run({ name: 'fleet/verify', id: VERIFY_ID })]) } })
     expectVerdict(f, 'required-check-pending')
   })
 })
@@ -498,16 +427,16 @@ describe('fleet-queue-guard-unsatisfied', () => {
 describe('check-carrier-ambiguous', () => {
   const twoReviews = () => head([
     run({ name: 'ci-status', id: 100 }),
-    run({ name: 'fleet/review', id: REVIEW_ID - 1, conclusion: 'failure', startedAt: '2026-11-05T09:00:00Z' }),
-    run({ name: 'fleet/review', id: REVIEW_ID }),
+    run({ name: 'fleet/verify', id: VERIFY_ID - 1, conclusion: 'failure', startedAt: '2026-11-05T09:00:00Z' }),
+    run({ name: 'fleet/verify', id: VERIFY_ID }),
   ])
   it('two runs share a name on one head: names both and the latest by started_at', () => {
     const r = expectVerdict(facts({ state: { mergeStateStatus: 'CLEAN' }, checks: { ok: true, value: twoReviews() } }), 'check-carrier-ambiguous')
     const v = r.verdicts.find((x) => x.name === 'check-carrier-ambiguous')
     expect(v?.severity).toBe('note')
-    expect(v?.evidence[0]).toContain(`#${REVIEW_ID - 1} (superseded)`)
-    expect(v?.evidence[0]).toContain(`#${REVIEW_ID} (counted)`)
-    expect(v?.evidence[1]).toContain(`latest by started_at: github-actions=success@2026-11-05T10:00:00Z#${REVIEW_ID}`)
+    expect(v?.evidence[0]).toContain(`#${VERIFY_ID - 1} (superseded)`)
+    expect(v?.evidence[0]).toContain(`#${VERIFY_ID} (counted)`)
+    expect(v?.evidence[1]).toContain(`latest by started_at: github-actions=success@2026-11-05T10:00:00Z#${VERIFY_ID}`)
   })
   it('a note never changes the exit code on its own', () => {
     expect(exitCodeFor(diagnosePrWhy(facts({ state: { mergeQueueEntry: QUEUED, isInMergeQueue: true }, checks: { ok: true, value: twoReviews() } })))).toBe(0)
@@ -584,7 +513,6 @@ describe('#3076 — replaying #3032: a stale failing carrier GitHub counts', () 
     expect(ev).toContain('do not arm')
     expect(v?.remedy).toContain('IN PLACE, not with a newer suite')
     expect(v?.remedy).toContain('gh run rerun 45925593257')
-    expect(v?.remedy).toContain('review_requested')
   })
   it('keeps the carrier-ambiguity note, and it now names what GitHub counts', async () => {
     const note = diagnosePrWhy(await gatherPrWhyFacts(deps3032('AtIncident'), 3032)).verdicts
@@ -626,13 +554,13 @@ describe('#3076 — the disagreement itself: the reported verdict is GitHub\'s, 
   const OLD = '2026-11-05T09:00:00Z'
   const NEW = '2026-11-05T10:00:00Z'
   const ci = (id: number, conclusion: string, startedAt: string) => run({ name: 'ci-status', id, conclusion, startedAt })
-  const review = run({ name: 'fleet/review', id: REVIEW_ID })
+  const review = run({ name: 'fleet/verify', id: VERIFY_ID })
   const factsFor = (runs: HeadCheckRun[], counted: number[]) =>
     facts({ state: approvedByOwner, checks: { ok: true, value: head(runs) }, rollup: rollupOf(runs, counted) })
 
   it('two carriers, one name, one app: derived PASS, GitHub FAIL → stale-failing-carrier, a blocker naming both', () => {
     const runs = [ci(100, 'failure', OLD), ci(101, 'success', NEW), review]
-    const r = expectVerdict(factsFor(runs, [100, REVIEW_ID]), 'stale-failing-carrier')
+    const r = expectVerdict(factsFor(runs, [100, VERIFY_ID]), 'stale-failing-carrier')
     expect(r.verdicts.map((v) => v.name)).toEqual(['stale-failing-carrier', 'check-carrier-ambiguous'])
     const ev = r.verdicts[0]?.evidence.join('\n') ?? ''
     expect(ev).toContain('github-actions=failure@2026-11-05T09:00:00Z#100 in suite 1000 (workflow run 10000, pull_request) → FAIL')
@@ -643,10 +571,10 @@ describe('#3076 — the disagreement itself: the reported verdict is GitHub\'s, 
     expect(exitCodeFor(r)).toBe(1)
   })
   it('the same carriers with GitHub counting the newer one → nothing about checks is owed', () => {
-    expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [101, REVIEW_ID]))).toEqual(['blocked-unexplained', 'check-carrier-ambiguous'])
+    expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [101, VERIFY_ID]))).toEqual(['blocked-unexplained', 'check-carrier-ambiguous'])
   })
   it('derived FAIL, GitHub PASS → rollup-disagrees, exit 2 — never required-check-failing on the derived rule alone', () => {
-    const r = expectVerdict(factsFor([ci(100, 'success', OLD), ci(101, 'failure', NEW), review], [100, REVIEW_ID]), 'rollup-disagrees')
+    const r = expectVerdict(factsFor([ci(100, 'success', OLD), ci(101, 'failure', NEW), review], [100, VERIFY_ID]), 'rollup-disagrees')
     expect(r.verdicts.map((v) => v.name)).toEqual(['rollup-disagrees', 'check-carrier-ambiguous'])
     expect(r.verdicts[0]?.evidence.join('\n')).toContain('GitHub reads ci-status as PASS and pr-why derives FAIL')
     expect(exitCodeFor(r)).toBe(2)
@@ -654,35 +582,26 @@ describe('#3076 — the disagreement itself: the reported verdict is GitHub\'s, 
 
   describe('break it: (a) only failing, (b) only passing, (c) failing newer, (d) passing newer', () => {
     it('(a) only a failing carrier, GitHub agrees → required-check-failing, not a stale carrier', () => {
-      expect(names(factsFor([ci(100, 'failure', OLD), review], [100, REVIEW_ID]))).toEqual(['required-check-failing'])
+      expect(names(factsFor([ci(100, 'failure', OLD), review], [100, VERIFY_ID]))).toEqual(['required-check-failing'])
     })
     it('(b) only a passing carrier → clear of check blockers', () => {
-      expect(names(factsFor([ci(100, 'success', OLD), review], [100, REVIEW_ID]))).toEqual(['blocked-unexplained'])
+      expect(names(factsFor([ci(100, 'success', OLD), review], [100, VERIFY_ID]))).toEqual(['blocked-unexplained'])
     })
     it('(c) a failing carrier newer than a passing one — re-run in place (GitHub counts the newer) → required-check-failing', () => {
-      expect(names(factsFor([ci(100, 'success', OLD), ci(101, 'failure', NEW), review], [101, REVIEW_ID]))).toEqual(['required-check-failing', 'check-carrier-ambiguous'])
+      expect(names(factsFor([ci(100, 'success', OLD), ci(101, 'failure', NEW), review], [101, VERIFY_ID]))).toEqual(['required-check-failing', 'check-carrier-ambiguous'])
     })
     it('(c) …in a suite GitHub does not count → rollup-disagrees, loudly', () => {
-      expect(names(factsFor([ci(100, 'success', OLD), ci(101, 'failure', NEW), review], [100, REVIEW_ID]))[0]).toBe('rollup-disagrees')
+      expect(names(factsFor([ci(100, 'success', OLD), ci(101, 'failure', NEW), review], [100, VERIFY_ID]))[0]).toBe('rollup-disagrees')
     })
     it('(d) a passing carrier newer than a failing one, in a suite GitHub does not count → stale-failing-carrier, NOT clear', () => {
-      expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [100, REVIEW_ID]))[0]).toBe('stale-failing-carrier')
+      expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [100, VERIFY_ID]))[0]).toBe('stale-failing-carrier')
     })
     it('(d) …refreshed in place (GitHub counts the newer pass) → clear', () => {
-      expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [101, REVIEW_ID]))).not.toContain('stale-failing-carrier')
+      expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [101, VERIFY_ID]))).not.toContain('stale-failing-carrier')
     })
     it('two PR suites of one app both counted by GitHub, the older red → stale-failing-carrier', () => {
-      expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [100, 101, REVIEW_ID]))[0]).toBe('stale-failing-carrier')
+      expect(names(factsFor([ci(100, 'failure', OLD), ci(101, 'success', NEW), review], [100, 101, VERIFY_ID]))[0]).toBe('stale-failing-carrier')
     })
-  })
-
-  it('fleet/review: the remedy routes through a genuine review request, from someone the PR can ask', () => {
-    const runs = [run({ name: 'ci-status', id: 100 }), run({ name: 'fleet/review', id: REVIEW_ID - 1, conclusion: 'failure', startedAt: OLD }), review]
-    const v = diagnosePrWhy(factsFor(runs, [100, REVIEW_ID - 1])).verdicts[0]
-    expect(v?.name).toBe('stale-failing-carrier')
-    expect(v?.remedy).toContain('review_requested')
-    expect(v?.remedy).toContain('rhonda-rodododo')
-    expect(v?.remedy).toContain(`gh run rerun ${(REVIEW_ID - 1) * 100}`)
   })
 
   describe('absent stays missing-checks\' condition', () => {
@@ -694,13 +613,13 @@ describe('#3076 — the disagreement itself: the reported verdict is GitHub\'s, 
     it('an EXPECTED status in the rollup is GitHub\'s placeholder for an absent context, not a carrier', () => {
       const page = rollupPageFrom({ data: { repository: { object: { statusCheckRollup: { state: 'PENDING', contexts: {
         pageInfo: { hasNextPage: false, endCursor: null },
-        nodes: [{ __typename: 'StatusContext', context: 'fleet/review', state: 'EXPECTED', createdAt: null }],
+        nodes: [{ __typename: 'StatusContext', context: 'fleet/verify', state: 'EXPECTED', createdAt: null }],
       } } } } } })
       expect(page.contexts).toEqual([])
     })
     it('derived absent but GitHub lists a carrier, or the reverse → rollup-disagrees', () => {
       const runs = [run({ name: 'ci-status', id: 100 })]
-      const listed = facts({ state: approvedByOwner, checks: { ok: true, value: head(runs) }, rollup: rollupOf([...runs, review], [100, REVIEW_ID]) })
+      const listed = facts({ state: approvedByOwner, checks: { ok: true, value: head(runs) }, rollup: rollupOf([...runs, review], [100, VERIFY_ID]) })
       expect(names(listed)[0]).toBe('rollup-disagrees')
       const missing = facts({ state: approvedByOwner, rollup: rollupOf(greenRuns(), [100]) })
       expect(names(missing)[0]).toBe('rollup-disagrees')
@@ -723,7 +642,7 @@ describe('#3076 — the disagreement itself: the reported verdict is GitHub\'s, 
     const r = rollupOf(runs, [100, 101])
     if (!r.ok) throw new Error('fixture')
     expect(rollupVerdictFor(r.value, 'ci-status')).toBe('FAIL')
-    expect(rollupVerdictFor(r.value, 'fleet/review')).toBe('ABSENT')
+    expect(rollupVerdictFor(r.value, 'fleet/verify')).toBe('ABSENT')
   })
 })
 
@@ -951,7 +870,6 @@ function fakeDeps(over: Partial<PrWhyDeps> = {}, checks: Partial<MissingChecksDe
     readPr: async () => prState(approvedByOwner),
     readHead: async () => SHA,
     readFiles: async () => [OWNED_FILE],
-    readReviewRuns: async () => [reviewRun()],
     readRollup: async () => agreeingRollup(head(greenRuns())),
     readCodeOwners: async () => `packages/crypto/ @${OWNER}\n`,
     readLiveQueueRuns: async () => [],
@@ -1076,69 +994,6 @@ describe('prStateFrom', () => {
     const raw = structuredClone(fixture('pr-2450.json')) as { data: { repository: { pullRequest: Record<string, unknown> } } }
     delete raw.data.repository.pullRequest['isInMergeQueue']
     expect(() => prStateFrom(raw, 2450)).toThrow('isInMergeQueue')
-  })
-})
-
-describe('reviewRunsFrom', () => {
-  it('finds both fleet/review runs on #2467\'s head and their outcome annotations', () => {
-    const runs = reviewRunsFrom(fixture('review-runs-2467-77962f5.json'))
-    expect(runs.map((r) => [r.id, r.conclusion, r.outcome.read ? r.outcome.message?.split(' ')[0] : 'UNREAD'])).toEqual(expect.arrayContaining([
-      [127036521163, 'failure', 'NO-VERDICT:unreviewed'],
-      [127036866882, 'success', 'PASS:reviewed'],
-    ]))
-    expect(latestReviewRun(runs)?.id).toBe(127036866882)
-  })
-  it('reads each run\'s outcome through ci.ts\'s one reader — the same answer board gets for the same annotations', () => {
-    const raw = fixture('review-runs-2467-77962f5.json') as Review2467
-    for (const r of reviewRunsFrom(raw)) {
-      const node = runNodes(raw).find((n) => n.databaseId === r.id)
-      expect(r.outcome).toEqual(reviewOutcomeFromAnnotations(node?.annotations.nodes ?? [], { complete: true }))
-    }
-  })
-  it('throws on a truncated suite page rather than guessing the newest run', () => {
-    const raw = structuredClone(fixture('review-runs-2467-77962f5.json')) as { data: { repository: { object: { checkSuites: { pageInfo: { hasNextPage: boolean } } } } } }
-    raw.data.repository.object.checkSuites.pageInfo.hasNextPage = true
-    expect(() => reviewRunsFrom(raw)).toThrow('unread page')
-  })
-})
-
-/** #2490. #2467's real red `fleet/review` run, whose outcome annotation sits
- *  SECOND in its list (after a Node.js deprecation notice), with that list
- *  cut off by its page after the first annotation — the outcome exists but
- *  was never read. This is the unreadable annotation: pr-why must say it
- *  cannot tell, never fall through to "the run named no outcome". */
-describe('#2490 — an unreadable outcome annotation is unknown end to end, never a negative', () => {
-  const RED_2467 = 127036521163
-  function red2467(cut: boolean): ReviewRun {
-    const raw = structuredClone(fixture('review-runs-2467-77962f5.json')) as Review2467
-    const node = runNodes(raw).find((n) => n.databaseId === RED_2467)
-    if (node === undefined) throw new Error('fixture lost #2467\'s red run')
-    expect(node.annotations.nodes.findIndex((a) => a.title === REVIEW_OUTCOME_ANNOTATION)).toBeGreaterThan(0)
-    if (cut) {
-      node.annotations.nodes = node.annotations.nodes.slice(0, 1)
-      node.annotations.pageInfo.hasNextPage = true
-    } else {
-      node.annotations.nodes = node.annotations.nodes.filter((a) => a.title !== REVIEW_OUTCOME_ANNOTATION)
-    }
-    const run = reviewRunsFrom(raw).find((r) => r.id === RED_2467)
-    if (run === undefined) throw new Error('reviewRunsFrom dropped the red run')
-    return { ...run, id: REVIEW_ID }
-  }
-  const redHead = { ok: true as const, value: head([run({ name: 'ci-status', id: 100 }), run({ name: 'fleet/review', id: REVIEW_ID, conclusion: 'failure' })]) }
-
-  it('the cut-off page reads as read: false from the shared reader', () => {
-    expect(red2467(true).outcome).toEqual({ read: false, detail: expect.stringContaining('cut off') })
-  })
-  it('pr-why reports unknown and exits 2 — not required-check-failing, not review-never-requested', () => {
-    const r = diagnosePrWhy(facts({ state: approvedByOwner, checks: redHead, reviewRuns: { ok: true, value: [red2467(true)] } }))
-    expect(r.verdicts.map((v) => v.name)).toEqual(['unknown'])
-    expect(r.verdicts[0]?.evidence.join(' ')).toContain(`run ${REVIEW_ID}`)
-    expect(exitCodeFor(r)).toBe(2)
-  })
-  it('flips: the same run with a WHOLE list that names no outcome is a real (unnamed) failure, exit 1', () => {
-    const r = diagnosePrWhy(facts({ state: approvedByOwner, checks: redHead, reviewRuns: { ok: true, value: [red2467(false)] } }))
-    expect(r.verdicts.map((v) => v.name)).toEqual(['required-check-failing'])
-    expect(exitCodeFor(r)).toBe(1)
   })
 })
 

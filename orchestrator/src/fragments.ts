@@ -243,7 +243,7 @@ function matchesRootedPath(file: string, pattern: string): boolean {
  * secret under any environment name. That same prefix match also caught the
  * four `.env*.example` files and the `keystore.properties.example` that are
  * ALREADY TRACKED in this repo as documentation, which made every one of them
- * permanently unwritable by any lane (the `fleet/review` FAIL on #1253 —
+ * permanently unwritable by any lane (the review FAIL on #1253 —
  * "touched never-write paths: deploy/docker/.env.example"). A file whose
  * entire purpose is to be committed and read by an operator cannot be a
  * secret, and a deploy template nobody may edit is a deploy nobody may fix.

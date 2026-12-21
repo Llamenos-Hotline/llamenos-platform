@@ -6,15 +6,11 @@ import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
 /**
- * Rail for #1887: `fleet/review` intermittently hung at its "Setup Bun"
- * step for the full 30-minute job timeout. `llamenos-review-box` — the
- * single self-hosted runner every review in this repo serialises through —
- * already has the pinned Bun installed, so `setup-bun`'s network fetch was
- * obtaining a toolchain that was already present, and the fetch is what
- * stalled. Each hang held the runner hostage for 30 minutes and blocked
- * every merge, not just the PR that triggered it.
- *
- * The fix has three parts, all pinned below:
+ * Rail for #1887 / #3870: the self-hosted review box — the one runner every
+ * review serialises through — reviews with EXACTLY the pinned Bun, and takes
+ * it from the machine when the machine has it. `setup-bun`'s network fetch
+ * once hung there for the whole job timeout, obtaining a toolchain that was
+ * already installed.
  *
  *   1. A probe step (`id: host_bun`) judges every Bun the runner has — the
  *      one PATH resolves, then the installer's default ~/.bun/bin/bun, then
@@ -22,39 +18,28 @@ import { parse as parseYaml } from 'yaml'
  *      path, plus `mise where bun@$BUN_VERSION` when mise is on PATH) —
  *      and uses the first whose `bun --version` is exactly BUN_VERSION.
  *      A non-pinned PATH Bun must NOT shadow a pinned one installed beside
- *      it (the review box's PATH `bun` is a Volta shim at 1.3.11 while
- *      ~/.bun/bin/bun is 1.3.5; judging only the first candidate failed
- *      every run, #2437's own gate included). The mise candidate is the
- *      #3870 half of the same rule: the box keeps its default Bun for the
- *      reviews main still needs and installs the pin beside it through
- *      mise, so a Bun-bump PR must be reviewable without swapping the
- *      box's default. When Bun exists but none is the pin, the job fails
- *      LOUDLY (`bun-version-mismatch`): never review with an unpinned
- *      toolchain, never silently accept whatever is installed.
- *   2. `setup-bun` runs only when the probe found no Bun at all, so the
- *      stall-prone download is no longer on the self-hosted box's path.
- *      (The `synchronize` arm's ubuntu-latest runner has no Bun, so the
- *      fallback must remain real.)
- *   3. `setup-bun` carries its own short `timeout-minutes`: a stalled
- *      download now fails in minutes and frees the runner, instead of
- *      burning the whole 30-minute job timeout. The gate already reports
- *      NO-VERDICT:setup-failed honestly, so failing fast loses no
- *      correctness — only latency.
+ *      it (#2437). The mise candidate lets the box keep its default Bun and
+ *      install a new pin beside it, so a Bun-bump PR is reviewable without
+ *      swapping the box's default.
+ *   2. When Bun exists but none is the pin, the probe step fails LOUDLY
+ *      (`bun-version-mismatch`). It is `continue-on-error` (#3868): the job
+ *      goes on to `setup-bun`, which fetches exactly the pin, so a review
+ *      never runs on an unpinned toolchain.
+ *   3. `setup-bun` runs only when the probe did not report a usable Bun.
  *
  * The behavioural half is a real functional test, not a regex over the
  * YAML: it extracts the probe step's ACTUAL `run:` script with a YAML
  * parser (so it always tests the literal bytes GitHub would run) and
  * executes it against stub `bun` binaries — the only substitution — the
- * same way fleet-review-export-step.test.ts and the merge-group arm's
- * functional test do.
+ * same way fleet-review-export-step.test.ts does.
  */
 
 const FLEET_REVIEW_YML = join(process.cwd(), '.github', 'workflows', 'fleet-review.yml')
-const JOB = 'fleet-review'
+const JOB = 'review'
 const PROBE_NAME = "Use the runner's own Bun when it is the pinned version"
 const SETUP_NAME = 'Setup Bun'
 const PINNED_BUN = '1.5.0' // BUN_VERSION at the top of fleet-review.yml
-const FAILED_MARKER = 'fleet/review FAILED:'
+const FAILED_MARKER = '::error::'
 const REASON_TOKEN = 'bun-version-mismatch'
 
 interface WorkflowStep {
@@ -63,10 +48,11 @@ interface WorkflowStep {
   if?: string
   run?: string
   uses?: string
-  'timeout-minutes'?: number
+  'continue-on-error'?: boolean
   with?: Record<string, unknown>
 }
 interface WorkflowJob {
+  'runs-on'?: string | string[]
   env?: Record<string, unknown>
   steps: WorkflowStep[]
 }
@@ -83,7 +69,7 @@ function reviewDoc(): WorkflowDoc {
 
 function reviewSteps(): WorkflowStep[] {
   const steps = reviewDoc().jobs[JOB].steps
-  if (!steps || steps.length === 0) throw new Error('the fleet-review job has no steps — the parser must not pass vacuously')
+  if (!steps || steps.length === 0) throw new Error('the review job has no steps — the parser must not pass vacuously')
   return steps
 }
 
@@ -173,19 +159,18 @@ describe('rail: the host-Bun probe and the setup-bun fallback (#1887)', () => {
     expect(steps[probeIdx + 1]?.name, 'setup-bun must follow the probe so its `if:` can read the probe output').toBe(SETUP_NAME)
   })
 
-  it('both steps stand down on merge_group — the queue arm never touches a toolchain', () => {
-    expect(stepByName(PROBE_NAME).if).toBe("github.event_name != 'merge_group'")
-    expect(stepByName(SETUP_NAME).if).toBe("github.event_name != 'merge_group' && steps.host_bun.outputs.usable == 'false'")
+  it('the job runs on the self-hosted review box', () => {
+    expect(reviewDoc().jobs[JOB]['runs-on']).toEqual(['self-hosted', 'fleet-review'])
   })
 
-  it('setup-bun is gated on the probe reporting no usable Bun, keeps the pinned bun-version, and carries its own short timeout', () => {
+  it('setup-bun runs whenever the probe did not report a usable Bun — absent or drifted — and installs exactly the pin', () => {
+    // A mismatch fails the probe step without writing `usable`, so the gate
+    // must admit an unset output, and the failure must not end the job.
+    expect(stepByName(PROBE_NAME)['continue-on-error']).toBe(true)
     const setup = stepByName(SETUP_NAME)
+    expect(setup.if).toBe("steps.host_bun.outputs.usable != 'true'")
     expect(setup.uses).toContain('oven-sh/setup-bun@')
-    // A runner with no Bun must still get EXACTLY the pinned one.
     expect(setup.with?.['bun-version']).toBe('${{ env.BUN_VERSION }}')
-    // The whole point of #1887's second half: a stalled download frees the
-    // single review runner in minutes, never the job's 30.
-    expect(setup['timeout-minutes'], 'setup-bun must carry its own short timeout').toBeLessThanOrEqual(3)
   })
 
   it('BUN_VERSION is still declared once, at workflow level, so the probe and setup-bun can never disagree about the pin', () => {

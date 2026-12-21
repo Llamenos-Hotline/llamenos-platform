@@ -1,27 +1,24 @@
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
-import { REVIEW_AND_MERGE_DIR } from './paths.js'
 import { isAlive } from './lock.js'
 
 /**
- * #2742 — the runaway guards around `review-and-merge`.
+ * #2742 — the runaway guards around an operator command that runs a
+ * verification (today: re-verification, `claimReentry` in reverify.ts).
  *
- * On 2026-11-11, twice, a worker verifying the re-verify path invoked
- * `review-and-merge`, which invoked verification, which invoked
- * `review-and-merge`: 44,158 bun processes, ~4,900 of them `review-and-merge`.
- * Nothing merged and nothing was lost, but the machine was saturated both
- * times. Three failure modes were stacked, and each needs its own guard —
- * stopping whichever one a reproduction happens to hit leaves the others:
+ * On 2026-11-11, twice, a worker verifying the re-verify path invoked an
+ * operator command that invoked verification, which invoked the command
+ * again: 44,158 bun processes. Nothing merged and nothing was lost, but the
+ * machine was saturated both times. Three failure modes were stacked, and
+ * each needs its own guard — stopping whichever one a reproduction happens to
+ * hit leaves the others:
  *
- *   1. **Nesting.** A `review-and-merge` that starts inside a verification is
- *      the recursion edge itself. `nestedInVerification`.
+ *   1. **Nesting.** Such a command starting inside a verification is the
+ *      recursion edge itself. `nestedInVerification`.
  *   2. **Re-processing one head.** A loop that survives (1) by some other
  *      route still arrives at the SAME head SHA each time. `recordAttempt`.
  *   3. **Parallel invocations on one PR.** Two runs of the same PR racing
- *      each other spend two reviews and can post two verdicts. `acquireInFlight`.
- *
- * (The fourth leg — merging is opt-in — is a property of the function's
- * signature in review-and-merge.ts, not state kept here.)
+ *      each other. `acquireInFlight`.
  *
  * Every guard here FAILS CLOSED: a lock or ledger that cannot be read or
  * written refuses the run. A guard that waves a run through when it cannot
@@ -35,7 +32,7 @@ import { isAlive } from './lock.js'
 /**
  * Set to a non-empty value in the environment of every process a
  * verification starts: the diff-targeted test runs (`verify.ts`), the
- * `verify-ci` / `review-ci` / `review-gate` commands themselves, and the
+ * `verify-ci` / `review-ci` commands themselves, and the
  * reviewer engine's allowlisted env (`review.ts`). Environment inheritance is
  * what carries it down a process tree, which is the only channel a recursion
  * spawned by `execFile` / `spawn` / a test's `execFileSync` shares with the
@@ -49,42 +46,21 @@ export function withVerificationMarker(env: NodeJS.ProcessEnv = process.env): No
 }
 
 /**
- * The reason `review-and-merge` must not run here, or `undefined` when it
- * may. Any non-empty value counts — a marker that only `=== '1'` honoured
+ * The reason an operator command that starts a verification must not run
+ * here, or `undefined` when it may. Any non-empty value counts — a marker that only `=== '1'` honoured
  * would let `FLEET_IN_VERIFICATION=true` through.
  */
 export function nestedInVerification(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const v = env[IN_VERIFICATION_ENV]
   if (v === undefined || v === '') return undefined
   return `this process is running inside a verification (${IN_VERIFICATION_ENV}=${v}). A verification ` +
-    'must never start a review-and-merge: that is the recursion that reached 44,158 processes on ' +
+    'must never start another one: that is the recursion that reached 44,158 processes on ' +
     '2026-11-11 (#2742). Run it from an operator terminal, outside any verification'
 }
 
 // ---------------------------------------------------------------------------
 // 2. Per-SHA attempt ceiling
 // ---------------------------------------------------------------------------
-
-/**
- * How many times one head SHA may be processed. FIVE:
- *
- *   - A legitimate head needs at most a handful: the first run reviews and
- *     records, then an operator who opted into `--merge` may rerun while a
- *     required check is still pending, once the App credentials are fixed
- *     after a `review-unrecorded`, or after a transient `gh` read failure.
- *     Three would leave an operator with a single retry after one of those
- *     and one more for the merge; five covers a realistic worst day.
- *   - A head that has been through five runs is not waiting on a retry. It is
- *     failing the same way each time, or something is looping. The review
- *     itself is cached per head SHA, so attempts 2..5 on a head that PASSED
- *     cost only `gh` reads — the ceiling bounds the expensive case (a head
- *     that never gets a PASS) to five full reviews, not an unbounded number.
- *   - It also bounds a runaway directly: five processes per head, not 44,158.
- *
- * A new commit is a new SHA and gets a fresh allowance, which is the point:
- * the ceiling is on re-processing the SAME bytes, never on a PR's lifetime.
- */
-export const MAX_ATTEMPTS_PER_SHA = 5
 
 export type AttemptClaim =
   | { ok: true; attempt: number; ceiling: number }
@@ -98,13 +74,15 @@ export type AttemptClaim =
  * An append-only line ledger rather than a JSON document: concurrent writers
  * cannot lose each other's update by read-modify-write, and the per-PR
  * in-flight lock already serialises the only writers that share a head.
+ *
+ * A new commit is a new SHA and gets a fresh allowance, which is the point:
+ * the ceiling is on re-processing the SAME bytes, never on a PR's lifetime.
  */
 export function recordAttempt(
   sha: string,
-  opts: { dir?: string; ceiling?: number } = {},
+  opts: { dir: string; ceiling: number },
 ): AttemptClaim {
-  const dir = opts.dir ?? REVIEW_AND_MERGE_DIR
-  const ceiling = opts.ceiling ?? MAX_ATTEMPTS_PER_SHA
+  const { dir, ceiling } = opts
   if (!/^\S+$/.test(sha)) return { ok: false, reason: `refusing to record an attempt for an unusable head SHA ${JSON.stringify(sha)}` }
   const file = join(dir, 'attempts.log')
   try {
@@ -145,12 +123,12 @@ export type InFlightClaim =
  * looking at it, never by guessing. One reap-and-retry, no more — two
  * processes reaping the same stale lock must not recurse into each other.
  *
- * Keyed on the PR NUMBER, which is why the CLI accepts only a number: `9`,
- * `#9` and a URL naming PR 9 are the same PR and must hit the same lock.
+ * Keyed on the PR NUMBER: `9`, `#9` and a URL naming PR 9 are the same PR
+ * and must hit the same lock.
  */
-export function acquireInFlight(pr: string, opts: { dir?: string; pid?: number } = {}): InFlightClaim {
+export function acquireInFlight(pr: string, opts: { dir: string; pid?: number }): InFlightClaim {
   if (!/^\d+$/.test(pr)) return { ok: false, reason: `PR ${JSON.stringify(pr)} is not a PR number, so it cannot be locked` }
-  const dir = opts.dir ?? REVIEW_AND_MERGE_DIR
+  const { dir } = opts
   const pid = opts.pid ?? process.pid
   const file = join(dir, `pr-${pr}.lock`)
   try {
@@ -179,7 +157,7 @@ function take(file: string, pid: number, allowReap: boolean): InFlightClaim {
     if (holder !== undefined && isAlive(holder)) {
       return {
         ok: false,
-        reason: `another review-and-merge is already processing this PR (pid ${holder}, lock ${file}) — ` +
+        reason: `another run is already processing this PR (pid ${holder}, lock ${file}) — ` +
           'refusing to start a parallel run',
       }
     }

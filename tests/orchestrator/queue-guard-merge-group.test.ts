@@ -21,8 +21,8 @@ import { QUEUE_CLEARED_LABEL } from '../../orchestrator/src/ci.js'
  * admits a queue entry for a fleet-dispatched PR (branch grammar
  * `fleet/<lane>/<item>`) ONLY when the supervisor signalled the landing:
  * auto-merge is armed on the PR (`enableAutoMerge` in cli.ts), or the PR
- * carries the supervisor's `queue-cleared` label (applied by
- * `review-and-merge`'s merge step). Anything else is a worker that ran
+ * carries the supervisor's `queue-cleared` label (applied by the
+ * supervisor's arming step, `automerge.ts`). Anything else is a worker that ran
  * `gh pr merge` itself, and the entry is rejected in seconds — the failed
  * required `fleet/verify` context ejects it before ios-e2e has even
  * finished its build.

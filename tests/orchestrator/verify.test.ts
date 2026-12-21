@@ -251,12 +251,9 @@ describe('verifyMechanical', () => {
   })
 
   it('still records verifiedCommit even when scope verification fails', () => {
-    // A record of what was examined must exist regardless of the verdict —
-    // an auditor asking "what commit did this failing report even look at"
-    // must get an answer, not undefined-because-it-failed-early. A file
-    // outside the lane no longer fails (#3056), so fail on the supply chain.
+    // A record of what was examined must exist regardless of the verdict.
     return (async () => {
-      const { dir, headSha } = makeRepoWithDivergedMain('deploy/docker/x.yml')
+      const { dir, headSha } = makeRepoWithDivergedMain('apps/worker/.env')
       const report = await verifyMechanical({ worktree: dir, branch: 'main', lane: testLane })
 
       expect(report.passed).toBe(false)
@@ -313,26 +310,28 @@ describe('verifyMechanical', () => {
     expect(report.reviewLanes).toEqual([{ lane: 'docs', files: ['notes.md'] }])
   })
 
-  it('still fails a supply-chain file the lane does not own, whoever owns it (#3056)', async () => {
+  it('passes a supply-chain file from any lane and records its security review requirement (#3860)', async () => {
     const { dir } = makeRepoWithDivergedMain('deploy/docker/x.yml')
     const deployOwner: Lane = { ...testLane, id: 'infra', scope: { owned: ['deploy/'], notOwned: [] } }
     const report = await verifyMechanical({
       worktree: dir, branch: 'main', lane: testLane, allLanes: [testLane, deployOwner], skipTests: true,
     })
 
-    expect(report.passed).toBe(false)
-    expect(report.reasons).toHaveLength(1)
-    expect(report.reasons[0]).toContain('touched files outside lane "test"\'s scope')
-    expect(report.reasons[0]).toContain('deploy/docker/x.yml')
-    // Refused, and ALSO routed: the report still says who owns it.
+    expect(report.passed).toBe(true)
+    expect(report.reasons).toEqual([])
+    expect(report.supplyChainReview).toEqual({
+      files: ['deploy/docker/x.yml'],
+      reason: expect.stringContaining('supply-chain-reviewer (Opus) on the requested head'),
+    })
     expect(report.reviewLanes).toEqual([{ lane: 'infra', files: ['deploy/docker/x.yml'] }])
   })
 
-  it('the owning lane may write its own supply-chain file', async () => {
+  it('records the same supply-chain review requirement for the owning lane', async () => {
     const { dir } = makeRepoWithDivergedMain('deploy/docker/x.yml')
     const deployOwner: Lane = { ...testLane, id: 'infra', scope: { owned: ['deploy/'], notOwned: [] } }
     const report = await verifyMechanical({ worktree: dir, branch: 'main', lane: deployOwner, skipTests: true })
     expect(report.passed).toBe(true)
+    expect(report.supplyChainReview?.files).toEqual(['deploy/docker/x.yml'])
   })
 
   // `skipTests` exists for the `fleet/review` CI job, where `fleet/verify` is

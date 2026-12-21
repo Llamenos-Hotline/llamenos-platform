@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  CRYPTO_SECURITY_REVIEWER_AGENT, DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT,
+  CRYPTO_SECURITY_REVIEWER_AGENT, SUPPLY_CHAIN_REVIEWER_AGENT, DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT,
   prClaimSection, reviewFilesSection,
   type PrClaim, type invokeVerifierEngine,
 } from './review.js'
@@ -9,21 +9,20 @@ import { reviewDiffSection, type ReviewDiffPlan } from './review-diff.js'
 import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } from './review-lessons.js'
 
 /**
- * Reviewer PROFILES — the registry half of `fleet/review` (#1158).
+ * Reviewer PROFILES — the registry half of the fleet review (#1158).
  *
- * One check, one job. `fleet-review.yml` fires when a review is REQUESTED
+ * One review, one job. `fleet-review.yml` fires when a review is REQUESTED
  * from `llamenos-auto` (or `rhonda-rodododo` on a release PR), works out
  * which reviews to run, runs them concurrently inside that one job, and
- * reports a single `fleet/review`. There is no `fleet/review/<agent>` check
- * any more and no label fires anything: #1092's per-specialist checks were
+ * posts a single GitHub review (#3868). There is no per-profile check and
+ * no label fires anything: #1092's per-specialist checks were
  * N jobs and N required-looking contexts for one decision, and a PR could
- * sit unmergeable behind `fleet/review/<agent> has no PASS for this diff`
- * with no path forward (#1086).
+ * sit unmergeable behind one missing per-specialist PASS with no path
+ * forward (#1086).
  *
  * This module resolves a PROFILE NAME to the agent definition that gives it
  * its expertise. A profile gets into the review set two ways:
- *   - a PR label naming it (`crypto-security-reviewer`) — the explicit ask,
- *     and the thing the job clears once that review has passed;
+ *   - a PR label naming it (`crypto-security-reviewer`) — the explicit ask;
  *   - the PR's own content — a crypto diff gets the crypto review whether or
  *     not anyone remembered the label (`profilesFromContent`, ci.ts).
  *
@@ -38,7 +37,7 @@ import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } fr
  *     until the listing has produced a matching entry, and a symlink is
  *     refused);
  *   - that file's own frontmatter `name:` must equal the name too.
- * Anything else FAILS `fleet/review` with the rule it broke — never a skip,
+ * Anything else fails the review run with the rule it broke — never a skip,
  * and never silently "no review needed". A reviewer that quietly does not
  * run is worse than one that errors, because the PR looks reviewed.
  */
@@ -191,10 +190,10 @@ export function buildProfileReviewPrompt(
   return `${profile.instructions}\n\n` +
     '## How this review runs\n\n' +
     `You are the \`${profile.agent}\` reviewer for this pull request. You run CONCURRENTLY WITH, and ` +
-    'never instead of, the general non-author review: judge only what your expertise covers, and FAIL ' +
-    'on any defect in that scope THAT THIS DIFF IS RESPONSIBLE FOR — a FAIL from you fails ' +
-    '`fleet/review` even when every other reviewer passed, so the scope rule below is as binding on ' +
-    'you as your checklist is.\n\n' +
+    'never instead of, the general non-author review: judge only what your expertise covers, and report ' +
+    'a `(blocking)` finding for any defect in that scope THAT THIS DIFF IS RESPONSIBLE FOR — a blocking ' +
+    'finding from you requests changes on the PR even when every other reviewer passed, so the scope rule ' +
+    'below is as binding on you as your checklist is.\n\n' +
     `${READ_ONLY_CONTRACT}\n\n${DIFF_SCOPE_CONTRACT}\n\n${VERDICT_CONTRACT}\n\n` +
     `${lessonText === '' ? '' : `${lessonText}\n`}` +
     `${prClaimSection(pr, claim)}\n\n${reviewFilesSection(changedFiles, exportDir, baseDir)}\n\n` +
@@ -203,13 +202,14 @@ export function buildProfileReviewPrompt(
 
 /**
  * What a profile decides about the engine that runs it — spread into
- * `invokeVerifierEngine` by both profile paths (the CI gate and
- * `review-and-merge`), so the two cannot disagree.
+ * `invokeVerifierEngine` by every profile review, so no two can disagree.
  *
- * Decided here, where the profile is known: `crypto-security-reviewer`
- * requires the claude engine whatever `FLEET_REVIEW_PRIMARY` says. The engine
- * is chosen per reviewer session, so every other reviewer in the same run
- * (the general one included) still follows the dial.
+ * Decided here, where the profile is known: `crypto-security-reviewer` and
+ * `supply-chain-reviewer` require the claude engine whatever
+ * `FLEET_REVIEW_PRIMARY` says — both pin a claude model (Fable and Opus
+ * respectively), which kimi cannot honour. The engine is chosen per reviewer
+ * session, so every other reviewer in the same run (the general one included)
+ * still follows the dial.
  *
  * The pinned model travels as a PIN, so a run on an engine that cannot honour
  * it says so (`EngineRun.modelPinNotice`).
@@ -219,6 +219,7 @@ export function profileEngineInputs(
 ): Pick<Parameters<typeof invokeVerifierEngine>[0], 'modelPin' | 'requiredEngine'> {
   return {
     ...(profile.model === undefined ? {} : { modelPin: profile.model }),
-    ...(profile.agent === CRYPTO_SECURITY_REVIEWER_AGENT ? { requiredEngine: 'claude' } : {}),
+    ...(profile.agent === CRYPTO_SECURITY_REVIEWER_AGENT || profile.agent === SUPPLY_CHAIN_REVIEWER_AGENT
+      ? { requiredEngine: 'claude' } : {}),
   }
 }

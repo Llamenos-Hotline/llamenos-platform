@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  laneScopesFrom, laneScopeViolations, loadLaneScopes, readFragmentSources,
+  isGrantExcluded, laneScopesFrom, laneScopeViolations, loadLaneScopes, readFragmentSources,
   type FragmentSource, type GrantException, type LaneScope,
 } from './fragments.js'
 import { FLEET_DIR } from './paths.js'
@@ -401,7 +401,7 @@ export async function loadGrantableLanes(
  * `apps/ios/fastlane/.env.example`, `deploy/docker/.env.example`,
  * `apps/android/keystore.properties.example` — and without that subtraction
  * every one of them is unwritable by every lane forever, which is how a
- * deploy-enabling PR came to fail `fleet/review` for "touched never-write
+ * deploy-enabling PR came to fail the review gate for "touched never-write
  * paths: deploy/docker/.env.example". A template is exempt from the WRITE
  * gate only; `classifyImpact` below still rates it high-impact, so it can
  * never auto-merge unreviewed, and `gitleaks` (a required status check)
@@ -575,30 +575,20 @@ export const TRUST_ANCHOR_FILES: readonly TrustAnchorFile[] = [
 export const TRUST_ANCHOR_APPROVERS: readonly string[] = ['rhonda-rodododo']
 
 /**
- * Paths a PR may write only when its OWN lane owns them (#1115, #3056). The
- * name is historical: until #3056 a `scope:<lane>` label could widen a PR onto
- * another lane's files and these were the paths that label could never reach.
- * The label is gone, and the list is now the one outside-the-lane class
- * `fleet/verify` still REFUSES (`checkScopeRouting`'s `supplyChain`); every
- * other path outside the lane is routed to its owner for review instead.
+ * The supply chain: what decides how the app is built, tested, signed and
+ * shipped, and what the scanners and reviewers see. Any PR may write these;
+ * one that does needs a supply-chain-reviewer PASS (Opus) on its current head
+ * (`decideReviewSet`), and `fleet/verify` names them (#3860). The two standing
+ * no-review rulings still hold: knope's version-only release PR (#1944) and a
+ * bot-only dependency PR. The name is historical: lanes and grants no longer
+ * decide anything about these paths.
  *
- * This is NOT a never-write list and must not be confused with one. The lane
- * that owns these paths still writes them normally on its own PR — infra
- * edits its own workflows, ios edits `.github/workflows/ios*.yml`. What is
- * refused is a DIFFERENT lane's PR writing them.
- *
- * Why these specifically: `NEVER_WRITE_PATHS` is `SECRET_PATH_PATTERNS` and
- * covers secrets only. `deploy/` and `.github/workflows/` are deliberately
- * excluded from it (see the comment above SECRET_PATH_PATTERNS) precisely
- * because lanes own some of them. So without this list, any worker's PR could
- * rewrite CI and deploy config — the supply chain that builds, tests, signs
- * and ships the app — and `fleet/verify` would report `scope=pass`. A
- * cross-lane CODE fix is the intended shape of a full-stack PR; rewriting the
- * build system from someone else's PR is not.
+ * This is NOT a never-write list and must not be confused with one:
+ * `NEVER_WRITE_PATHS` is `SECRET_PATH_PATTERNS`, covers secrets only and
+ * refuses outright.
  *
  * `.github/ci/` is intentionally absent: those are lint/tsc baseline files,
- * already shared-write to backend and desktop by their fragments, and not
- * part of the supply chain.
+ * not part of the supply chain.
  */
 export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   '.github/workflows/',
@@ -711,6 +701,11 @@ export const GRANT_EXCLUSION_EXCEPTIONS: readonly GrantException[] = [
       'Playwright and unit test sources and their helpers: they run as tests (by hand via run-*-e2e.sh, or in CI via the vitest unit include) and are never built into, shipped to or run during a deploy',
   },
 ]
+
+/** The changed files that are supply chain: writable on every branch, and always security-reviewed (#3860). */
+export function supplyChainFiles(changedFiles: readonly string[]): string[] {
+  return changedFiles.filter((file) => isGrantExcluded(file, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS))
+}
 
 export const MAX_ATTEMPTS_PER_ITEM = 3
 

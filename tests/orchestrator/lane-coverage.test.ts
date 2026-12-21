@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { loadLanes, loadGrantableLanes, GRANT_EXCLUDED_PATHS, NEVER_WRITE_PATHS, type Lane } from '../../orchestrator/src/config.js'
-import { loadLaneScopes, matchesPath, type LaneScope } from '../../orchestrator/src/fragments.js'
-import { checkScope, checkScopeRouting } from '../../orchestrator/src/scope.js'
+import { loadLanes, loadGrantableLanes, GRANT_EXCLUDED_PATHS, NEVER_WRITE_PATHS, supplyChainFiles, type Lane } from '../../orchestrator/src/config.js'
+import { loadLaneScopes, type LaneScope } from '../../orchestrator/src/fragments.js'
+import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
 import { trackedFiles } from './codeowners.js'
 
@@ -34,16 +34,14 @@ import { trackedFiles } from './codeowners.js'
  *    `scripts/ci/mac-runner-disk-guard.sh` and `tests/runner-boundary.spec.ts`
  *    are owned by the mac fragment, so the ratchet counted them owned, while
  *    the gate answered `unowned` for every one of them. The ratchet now asks
- *    the gate's own instruments (then `planScopeGrants` and `scopeStrayAdvice`,
- *    now `checkScopeRouting` and `reviewLanesFor`) with the gate's own lane
- *    list, for every file, as every lane's PR.
+ *    the gate's own instruments (`checkScope` and `reviewLanesFor`) with the
+ *    gate's own lane list, for every file, as every lane's PR.
  *
- * #3056 changed what the gate does with an unowned or cross-lane path: it no
- * longer REFUSES one (stray-scope is routing, `checkScopeRouting`/`reviewLanesFor`),
- * so "owned by no lane" stopped being a verdict and became a hole in review
+ * #3056 and #3860 changed what the gate does with an unowned or cross-lane
+ * path: it refuses none of them, so "owned by no lane" is a hole in review
  * routing — a path no lane owns names no reviewer. The ownership assertions
- * below are therefore still the rail that matters; what they judge the gate by
- * is what it still does: refuse the supply chain, and route the rest.
+ * below are the rail for that; the supply-chain ones hold which files earn the
+ * security review.
  *
  * It runs against the REAL fragments and the REAL tree, because the failure is
  * a disagreement between what the tree contains and what the fragments
@@ -53,16 +51,15 @@ import { trackedFiles } from './codeowners.js'
 /**
  * Paths that NO lane owns, on purpose, each with the reason a reviewer can
  * disagree with. Adding one is a deliberate act. The entry must stay unowned
- * (a dead entry fails below) and must be in `GRANT_EXCLUDED_PATHS`, so the gate
- * REFUSES it on every lane's PR rather than merely routing it to nobody.
+ * (a dead entry fails below) and must be in `GRANT_EXCLUDED_PATHS`, so a change
+ * to it earns the security review rather than merely being routed to nobody.
  */
 const WITHHELD_BY_DESIGN: ReadonlyArray<{ path: string; why: string }> = [
   {
     path: '.claude/agents/fragments/',
     why:
-      'the fragments declare every lane\'s own scope. A lane that can edit the file judging it can widen its own authority inside a ' +
-      'branch, before any reviewer sees the diff. Withheld rather than assigned to infra: infra\'s OWN PR is not subject to the grant ' +
-      'exclusion, so ownership would have made the declaring files writable by the lane they declare. Written only on a non-fleet branch.',
+      'the fragments declare every lane\'s own scope, so no lane\'s scope may claim them (the loader refuses it, #3537). ' +
+      'Any PR may change them (#3860): the BASE commit\'s fragments judge it, so it cannot widen its own authority.',
   },
 ]
 
@@ -82,7 +79,8 @@ const fragmentOwns = (file: string): boolean =>
 
 const withheld = (file: string): boolean => WITHHELD_BY_DESIGN.some((w) => file.startsWith(w.path))
 
-const route = (files: string[], own: Lane) => checkScopeRouting(files, own.scope, NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS)
+/** The files the own lane does not own — what the gate routes to another lane. */
+const outsideOf = (files: string[], own: Lane): string[] => checkScope(files, own.scope, NEVER_WRITE_PATHS).strayed
 
 describe('no path is owned by nobody (#2935, #2875, #1115)', () => {
   it('every tracked file is owned by a fragment, or is withheld by design', () => {
@@ -92,14 +90,13 @@ describe('no path is owned by nobody (#2935, #2875, #1115)', () => {
     expect(orphans, `owned by no fragment and not in WITHHELD_BY_DESIGN:\n  ${orphans.join('\n  ')}`).toEqual([])
   })
 
-  it('a path no lane owns is routed to nobody and refused to nobody — except the supply chain (#3056)', () => {
+  it('a path no lane owns is routed to nobody', () => {
     const infra = lanes.find((l) => l.id === 'infra')
     if (infra === undefined) throw new Error('no infra lane')
     const ghost = 'zzz-owned-by-nobody/file.txt'
     expect(fragmentOwns(ghost)).toBe(false)
-    const r = route([ghost], infra)
-    expect(r).toEqual({ forbidden: [], supplyChain: [], outside: [ghost] })
-    expect(reviewLanesFor(r.outside, infra.id, grantable)).toEqual([])
+    expect(outsideOf([ghost], infra)).toEqual([ghost])
+    expect(reviewLanesFor([ghost], infra.id, grantable)).toEqual([])
   })
 
   it('the instrument can fail: take docs/ ownership away and the runbook that blocked #2957 stops naming a reviewer (audit by breaking)', () => {
@@ -112,34 +109,31 @@ describe('no path is owned by nobody (#2935, #2875, #1115)', () => {
   })
 
   it('every tracked file has an AUTHORING owner — a lane that can hold a branch — or is withheld by design (#2723)', () => {
-    // A fragment that is not a lane (mac) can review a path and be granted onto
-    // one, but can never author it: `fleet/mac/<n>` is "unknown lane". A path
-    // only such a fragment owns is writable by no fleet branch at all — the
-    // shape of .github/workflows/ios-e2e.yml before #2723.
+    // A fragment that is not a lane (mac) can review a path, but can never
+    // author it: nothing is dispatched to it. A path only such a fragment owns
+    // has no lane to fix it — the shape of .github/workflows/ios-e2e.yml before
+    // #2723.
     const authorOwns = (f: string): boolean => lanes.some((l) => l.scope.owned.length > 0 && checkScope([f], l.scope, []).strayed.length === 0)
     const orphans = tracked.filter((f) => !authorOwns(f) && !withheld(f))
     expect(orphans, `owned by no authoring lane and not in WITHHELD_BY_DESIGN:\n  ${orphans.join('\n  ')}`).toEqual([])
   })
 
-  it('the Mac host files are authored by infra and REFUSED to every other lane (#2723) — mac reviews them', () => {
+  it('the Mac host files are authored by infra and are supply chain (#2723) — mac reviews them', () => {
     const infra = lanes.find((l) => l.id === 'infra')
     if (infra === undefined) throw new Error('no infra lane')
     for (const f of ['scripts/ci/mac-runner-disk-guard.sh', 'scripts/mac-run.sh', 'tests/runner-boundary.spec.ts', '.github/workflows/ios-e2e.yml']) {
       expect(tracked, f).toContain(f)
       expect(checkScope([f], infra.scope, []).strayed, `infra authors ${f}`).toEqual([])
-      expect(GRANT_EXCLUDED_PATHS.some((p) => matchesPath(f, p)), `${f} must be grant-excluded`).toBe(true)
-      for (const own of lanes.filter((l) => l.id !== 'infra')) {
-        expect(route([f], own).supplyChain, `${f} on a ${own.id} PR`).toEqual([f])
-      }
+      expect(supplyChainFiles([f])).toEqual([f])
     }
   })
 
-  it('every WITHHELD_BY_DESIGN entry is still unowned, still tracked, and grant-excluded — a dead one must go', () => {
+  it('every WITHHELD_BY_DESIGN entry is still unowned, still tracked, and supply chain — a dead one must go', () => {
     for (const w of WITHHELD_BY_DESIGN) {
       const files = tracked.filter((f) => f.startsWith(w.path))
       expect(files.length, `${w.path} covers no tracked file — delete the entry`).toBeGreaterThan(0)
       expect(files.filter(fragmentOwns), `${w.path} is now owned by a fragment — delete the entry or the ownership`).toEqual([])
-      for (const f of files) expect(GRANT_EXCLUDED_PATHS.some((p) => matchesPath(f, p)), `${f} must be grant-excluded`).toBe(true)
+      expect(supplyChainFiles(files)).toEqual(files)
     }
   })
 
@@ -150,7 +144,7 @@ describe('no path is owned by nobody (#2935, #2875, #1115)', () => {
   })
 })
 
-describe('the scope-declaring fragments are refused to every lane (#2935, #3056)', () => {
+describe('the scope-declaring fragments are owned by no lane and earn a security review (#2935, #3860)', () => {
   const fragments = (): string[] => tracked.filter((f) => f.startsWith('.claude/agents/fragments/'))
 
   it('the fragments are tracked (so the assertions below are about real files)', () => {
@@ -164,29 +158,23 @@ describe('the scope-declaring fragments are refused to every lane (#2935, #3056)
     }
   })
 
-  // Nobody owns them, so for every lane's PR they are outside the lane AND
-  // supply chain: refused, and there is no label that could change that.
-  it('whichever lane the PR is on, the gate refuses one', () => {
-    for (const f of fragments()) {
-      for (const own of lanes) {
-        expect(route([f], own), `${f} on a ${own.id} PR`).toEqual({ forbidden: [], supplyChain: [f], outside: [f] })
-      }
-    }
+  it('every change to one is supply chain', () => {
+    expect(supplyChainFiles(fragments())).toEqual(fragments())
   })
 
-  it('the rest of .claude/ is owned (so a PR can change it) but equally refused to every other lane', () => {
+  it('the rest of .claude/ is infra\'s to review, and supply chain too', () => {
     const settings = '.claude/settings.json'
     expect(tracked).toContain(settings)
     const infra = lanes.find((l) => l.id === 'infra')
     const backend = lanes.find((l) => l.id === 'backend')
     if (infra === undefined || backend === undefined) throw new Error('missing lane')
-    expect(checkScope([settings], infra.scope, []).strayed).toEqual([])
-    expect(route([settings], backend).supplyChain).toEqual([settings])
-    expect(route([settings], infra).supplyChain).toEqual([])
+    expect(outsideOf([settings], infra)).toEqual([])
+    expect(outsideOf([settings], backend)).toEqual([settings])
+    expect(supplyChainFiles([settings])).toEqual([settings])
   })
 })
 
-describe('the files that decide what scanners and reviewers see are owned by infra and refused to everyone else (#2935, #3056)', () => {
+describe('the files that decide what scanners and reviewers see are owned by infra and are supply chain (#2935, #3860)', () => {
   const GATE_CONFIG = [
     '.gitleaks.toml', '.gitleaksignore', '.trivyignore', '.codeqlignore', 'deny.toml', '.mise.toml', '.mcp.json', 'CODEOWNERS',
     '.github/labels.yml', '.github/dependabot.yml', '.github/actionlint.yaml', '.github/codeql/codeql-config.yml',
@@ -210,18 +198,15 @@ describe('the files that decide what scanners and reviewers see are owned by inf
     }
   })
 
-  it('no other lane\'s PR may write the gate configuration — there is no label to carry it there', () => {
-    for (const own of lanes.filter((l) => l.id !== 'infra')) {
-      for (const f of GATE_CONFIG) {
-        expect(route([f], own).supplyChain, `${f} on a ${own.id} PR`).toEqual([f])
-      }
-    }
+  it('a change to the gate configuration earns the security review', () => {
+    expect(supplyChainFiles(GATE_CONFIG)).toEqual(GATE_CONFIG)
   })
 
-  it('the relaxed half: ordinary root files are only routed to infra, never refused', () => {
+  it('ordinary root files are only routed to infra, and are not supply chain', () => {
     const backend = lane('backend')
     for (const f of GRANTABLE_ROOT) {
-      expect(route([f], backend), f).toEqual({ forbidden: [], supplyChain: [], outside: [f] })
+      expect(outsideOf([f], backend), f).toEqual([f])
+      expect(supplyChainFiles([f]), f).toEqual([])
       expect(reviewLanesFor([f], backend.id, grantable), f).toEqual([{ lane: 'infra', files: [f] }])
     }
   })
@@ -248,18 +233,15 @@ describe('documentation lands with what it documents (#2935)', () => {
     if (l === undefined) throw new Error(`no lane ${id}`)
     return l
   }
-  const outside = (files: string[], own: Lane): string[] => route(files, own).outside
-  const reviewers = (files: string[], own: Lane): string[] => reviewLanesFor(outside(files, own), own.id, grantable).map((r) => r.lane)
+  const reviewers = (files: string[], own: Lane): string[] => reviewLanesFor(outsideOf(files, own), own.id, grantable).map((r) => r.lane)
 
   it('the runbook is reachable by a PR that also touches apps/worker/lib/config.ts — as one commit, from either lane', () => {
     expect(tracked).toContain(RUNBOOK)
     // A backend PR owns the whole diff outright: nothing outside, nobody to ask.
-    expect(outside(PR_2957, lane('backend'))).toEqual([])
-    // #2957 as it was actually opened — an infra PR. It is no longer refused:
-    // the backend half is routed to backend, which reviews it.
-    expect(route(PR_2957, lane('infra'))).toEqual({
-      forbidden: [], supplyChain: [], outside: PR_2957.filter((f) => f.startsWith('apps/worker/')),
-    })
+    expect(outsideOf(PR_2957, lane('backend'))).toEqual([])
+    // #2957 as it was actually opened — an infra PR. The backend half is routed
+    // to backend, which reviews it.
+    expect(outsideOf(PR_2957, lane('infra'))).toEqual(PR_2957.filter((f) => f.startsWith('apps/worker/')))
     expect(reviewers(PR_2957, lane('infra'))).toEqual(['backend'])
   })
 
@@ -267,7 +249,7 @@ describe('documentation lands with what it documents (#2935)', () => {
     expect(reviewers(['apps/worker/lib/config.ts'], lane('desktop'))).toEqual(['backend'])
     expect(reviewers(['src/client/routes/x.tsx'], lane('infra'))).toEqual(['desktop'])
     // …and a docs-owning lane owns docs, not the code those docs describe.
-    expect(outside(['apps/worker/lib/config.ts', 'docs/runbooks/rollback.md'], lane('infra'))).toEqual(['apps/worker/lib/config.ts'])
+    expect(outsideOf(['apps/worker/lib/config.ts', 'docs/runbooks/rollback.md'], lane('infra'))).toEqual(['apps/worker/lib/config.ts'])
   })
 
   it('infra authors the mac runbook through docs/ (#2723); mac reviews exactly that one file', () => {
@@ -277,7 +259,7 @@ describe('documentation lands with what it documents (#2935)', () => {
       expect(checkScope([MAC_RUNBOOK], l.scope, []).strayed, `${l.id} must not own the mac runbook`).toEqual([MAC_RUNBOOK])
     }
     // An infra PR owns it outright; on another lane's PR it names mac, and mac names nothing else.
-    expect(outside([MAC_RUNBOOK, 'docs/runbooks/deploy-official.md'], lane('infra'))).toEqual([])
+    expect(outsideOf([MAC_RUNBOOK, 'docs/runbooks/deploy-official.md'], lane('infra'))).toEqual([])
     expect(reviewers([MAC_RUNBOOK], lane('ios'))).toEqual(['mac'])
     expect(reviewers(['docs/runbooks/deploy-official.md'], lane('ios'))).toEqual(['infra'])
   })
@@ -303,7 +285,7 @@ describe('documentation lands with what it documents (#2935)', () => {
   })
 })
 
-describe('.github/scripts/ — assigned to infra and refused to every other lane (#2875 option 1, #3056)', () => {
+describe('.github/scripts/ — assigned to infra, and supply chain (#2875 option 1, #3860)', () => {
   const SCRIPTS = [
     '.github/scripts/check-action-pins.test.ts',
     '.github/scripts/check-action-pins.ts',
@@ -330,11 +312,9 @@ describe('.github/scripts/ — assigned to infra and refused to every other lane
     }
   })
 
-  it('another lane\'s PR may not write them — the same treatment as .github/workflows/', () => {
+  it('a change to one earns the security review, like .github/workflows/', () => {
     expect(GRANT_EXCLUDED_PATHS).toContain('.github/scripts/')
-    const backend = lanes.find((l) => l.id === 'backend')
-    if (backend === undefined) throw new Error('no backend lane')
-    for (const f of SCRIPTS) expect(route([f], backend).supplyChain, f).toEqual([f])
+    expect(supplyChainFiles(SCRIPTS)).toEqual(SCRIPTS)
   })
 
   it('no compiled Python artifact is tracked under it', () => {

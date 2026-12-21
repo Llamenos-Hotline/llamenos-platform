@@ -6,7 +6,6 @@ import {
   FABLE_REVIEW_WEEKLY_LIMIT, isoWeekKey, reserveFableReviewInvocation,
 } from '../../orchestrator/src/review-budget.js'
 import { buildReviewPrompt, invokeVerifierEngine } from '../../orchestrator/src/review.js'
-import { decideReviewGate } from '../../orchestrator/src/ci.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
 
 // A passthrough over the real module whose only job is to give the publication
@@ -348,19 +347,5 @@ describe('every real Fable invocation consumes the shared budget', () => {
     expect(fifth.failureKind).toBe('review-quota-exhausted')
     expect(callCount()).toBe(4)
     expect(ledgerRecords(fleetDir)).toHaveLength(4)
-  })
-
-  it('a cache hit returns before the smoke path or reviewer and creates no ledger', async () => {
-    const outcome = await decideReviewGate({
-      ctx: { branch: 'fleet/infra/42', repoDir: '/base', headDir: '/head', baseSha: 'a', headSha: 'b', pr: '42' },
-      prDiff: async () => 'diff', changedFiles: async () => ['orchestrator/src/review.ts'],
-      headTree: async () => 'a'.repeat(40), prClaim: async () => ({ title: 'title', body: 'body' }),
-      cacheFor: () => ({ lookup: async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS (cached)' }), record: async () => {} }),
-      requested: true, republishOnly: false,
-      reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }), log: () => {},
-    })
-    expect(outcome.kind).toBe('cache-hit')
-    expect(existsSync(join(fleetDir, 'fable-review-budget'))).toBe(false)
-    expect(callCount()).toBe(0)
   })
 })

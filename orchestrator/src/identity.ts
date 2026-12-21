@@ -68,7 +68,7 @@ const RESOLVE_TIMEOUT_MS = 20_000
 /**
  * Removes the credential from a `gh` failure before it becomes a message: its
  * literal value, and anything token-shaped (`gh*_…`, `github_pat_…`) in case
- * gh echoed a different one. Local on purpose — `github-app.ts`'s scrubber is
+ * gh echoed a different one. Local on purpose — `scrub-secrets.ts`'s scrubber is
  * the GitHub App minting module's, and the set of modules allowed to import it
  * is pinned exactly (credential-boundary.test.ts, #1867); a resolver of logins
  * has no business being on that list.

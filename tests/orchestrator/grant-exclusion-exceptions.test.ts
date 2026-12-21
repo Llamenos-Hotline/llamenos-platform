@@ -1,24 +1,20 @@
-import { describe, it, expect, beforeAll } from 'vitest'
-import { checkScopeRouting } from '../../orchestrator/src/scope.js'
-import { isGrantExcluded, loadLaneScopes, type LaneScope } from '../../orchestrator/src/fragments.js'
-import { GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS, NEVER_WRITE_PATHS } from '../../orchestrator/src/config.js'
+import { describe, it, expect } from 'vitest'
+import { isGrantExcluded } from '../../orchestrator/src/fragments.js'
+import { GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS, supplyChainFiles } from '../../orchestrator/src/config.js'
 import { trackedFiles } from './codeowners.js'
 
 /**
- * #3213. `deploy/` is grant-excluded as a bare prefix, so it also caught the
+ * #3213. `deploy/` is supply chain as a bare prefix, so it also caught the
  * Playwright specs under `deploy/docker/tests/`, which build, sign, publish and
- * deploy nothing. A cross-lane fix that removed an API route could not migrate
- * the e2e that called it, and the test migration became a stacked PR that could
- * not merge first (#3133 / #3212).
+ * deploy nothing.
  *
- * Proved by mutation, both directions, through the same `checkScopeRouting`
- * call `fleet/verify` makes (verify.ts passes the same two lists):
+ * Proved by mutation, both directions, through the same `supplyChainFiles` call
+ * `fleet/verify` and `fleet/review` make:
  *
- *   - a non-infra PR touching only test sources under `deploy/docker/tests/`
- *     has NO supply-chain finding;
- *   - the same PR touching `deploy/ansible/`, a compose file, a Dockerfile, a
- *     Caddyfile, a Helm chart, or a NON-source file inside the tests directory
- *     (shell runner, compose overlay, pjsip config) still does.
+ *   - test sources under `deploy/docker/tests/` are NOT supply chain;
+ *   - `deploy/ansible/`, a compose file, a Dockerfile, a Caddyfile, a Helm
+ *     chart, or a NON-source file inside the tests directory (shell runner,
+ *     compose overlay, pjsip config) still is, and earns the security review.
  */
 
 const TEST_SOURCES = [
@@ -55,43 +51,22 @@ const STILL_SUPPLY_CHAIN = [
   'deploy/docker/tests-extra/evil.ts',
 ]
 
-describe('grant-exclusion carve-out for deploy test sources (#3213)', () => {
-  let backend: LaneScope
-  let infra: LaneScope
-  const gate = (files: string[], own: LaneScope) =>
-    checkScopeRouting(files, own, NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS, undefined, GRANT_EXCLUSION_EXCEPTIONS)
-
-  beforeAll(async () => {
-    const scopes = await loadLaneScopes(process.cwd())
-    if (!scopes.backend || !scopes.infra) throw new Error('backend and infra fragments must parse')
-    backend = scopes.backend
-    infra = scopes.infra
+describe('the supply-chain carve-out for deploy test sources (#3213)', () => {
+  it('deploy test sources are not supply chain', () => {
+    expect(supplyChainFiles(TEST_SOURCES)).toEqual([])
   })
 
-  it('a non-infra PR touching only deploy test sources has no supply-chain finding', () => {
-    const r = gate(TEST_SOURCES, backend)
-    expect(r.supplyChain).toEqual([])
-    expect(r.forbidden).toEqual([])
-    // routed to infra for review, not refused
-    expect(r.outside).toEqual(TEST_SOURCES)
+  it.each(STILL_SUPPLY_CHAIN)('%s is still supply chain', (file) => {
+    expect(supplyChainFiles([file])).toEqual([file])
   })
 
-  it.each(STILL_SUPPLY_CHAIN)('a non-infra PR touching %s is still refused', (file) => {
-    expect(gate([file], backend).supplyChain).toEqual([file])
-  })
-
-  it('one supply-chain file in an otherwise test-only PR is the only refusal', () => {
-    const r = gate([...TEST_SOURCES, 'deploy/ansible/playbooks/deploy.yml'], backend)
-    expect(r.supplyChain).toEqual(['deploy/ansible/playbooks/deploy.yml'])
-  })
-
-  it('infra, the owning lane, still writes all of it on its own PR', () => {
-    expect(gate([...TEST_SOURCES, ...STILL_SUPPLY_CHAIN], infra).supplyChain).toEqual([])
+  it('one supply-chain file in an otherwise test-only diff is the only one named', () => {
+    expect(supplyChainFiles([...TEST_SOURCES, 'deploy/ansible/playbooks/deploy.yml']))
+      .toEqual(['deploy/ansible/playbooks/deploy.yml'])
   })
 
   it('fails closed: without the exceptions list the strict reading applies', () => {
-    const strict = checkScopeRouting(TEST_SOURCES, backend, NEVER_WRITE_PATHS, GRANT_EXCLUDED_PATHS)
-    expect(strict.supplyChain).toEqual(TEST_SOURCES)
+    for (const f of TEST_SOURCES) expect(isGrantExcluded(f, GRANT_EXCLUDED_PATHS), f).toBe(true)
   })
 
   it('still lists deploy/ itself: the carve-out is a hole in it, not a removal', () => {

@@ -1,4 +1,5 @@
 import type { VerifyReport } from './verify.js'
+import { FRAGMENT_REASON_PREFIX } from './fragment-route.js'
 import type { SecondOpinionResult } from './review.js'
 import { SECRET_REASON_PREFIX } from './write-gate.js'
 
@@ -19,14 +20,13 @@ export interface GateTraceInput {
 /**
  * `verifyMechanical` (verify.ts) folds scope and test failures into one
  * `reasons` array with no separate boolean for "scope specifically failed" —
- * these are the exact, stable prefixes it uses for the write-gate
- * refusals: a secret (write-gate.ts owns the prefix) and a file outside the
- * lane. (A trust anchor is not one since #3189: it is shown, never refused.) Matched by text
- * rather than adding a new field to `VerifyReport`, so this stays a read-only
- * view over the existing report shape; pinned by a direct unit test in
- * trace.test.ts so a wording change in verify.ts is caught here too.
+ * these are the exact, stable prefixes it uses for its two scope refusals: a
+ * secret (write-gate.ts owns the prefix) and a failed fragment check
+ * (fragment-route.ts owns it). Matched by text rather than adding a new field
+ * to `VerifyReport`, so this stays a read-only view over the existing report
+ * shape; pinned by a direct unit test in trace.test.ts.
  */
-const SCOPE_REASON_PREFIXES = [SECRET_REASON_PREFIX, 'touched files outside lane'] as const
+const SCOPE_REASON_PREFIXES = [SECRET_REASON_PREFIX, FRAGMENT_REASON_PREFIX] as const
 
 function scopeSummary(report: VerifyReport): string {
   const scopeReasons = report.reasons.filter((r) => SCOPE_REASON_PREFIXES.some((p) => r.startsWith(p)))
@@ -128,29 +128,11 @@ export function reviewLanesLines(report: Pick<VerifyReport, 'reviewLanes'>): str
   return [`- review lanes: ${lanes.map((l) => `${l.lane} (${l.files.join(', ')})`).join('; ')} — routing, not a gate (#3056)`]
 }
 
-/**
- * A green gate over a CI or manifest diff that was not refused as supply chain
- * says why (#3308): the refusal is lifted only for automation, and a waiver that
- * leaves no trace in the check's own output is a defence nobody can see.
- */
-export function supplyChainWaiverLines(report: Pick<VerifyReport, 'supplyChainWaivedFor'>): string[] {
-  const w = report.supplyChainWaivedFor
-  return w === undefined ? [] : [`- supply-chain refusal lifted: ${w.kind} — ${w.reason}`]
-}
-
-/**
- * The fragment route says so when it lifts the supply-chain refusal (#3537),
- * for the same reason the automation waiver does: a lifted refusal that leaves
- * no trace in the check's output is a defence nobody can see.
- */
-export function fragmentRouteLines(report: Pick<VerifyReport, 'fragmentRoute'>): string[] {
-  const r = report.fragmentRoute
-  if (r === undefined) return []
-  const files = [...r.fragments, ...r.definitions].join(', ')
-  return [
-    `- supply-chain refusal lifted: fragment route (#3537) — a lane-less PR whose only grant-excluded files are ` +
-    `fragments and their byte-identical rendered definitions (${files}); the sign-off is the CODEOWNERS approval on .claude/agents/`,
-  ]
+/** Names the fragments and definitions that passed their checks (#3860). */
+export function fragmentValidationLines(report: Pick<VerifyReport, 'fragmentValidation'>): string[] {
+  const v = report.fragmentValidation
+  if (v === undefined) return []
+  return [`- fragment validation passed (#3860): ${[...v.fragments, ...v.definitions].join(', ')}; the lane-scope delta is display only`]
 }
 
 const ticked = (paths: readonly string[]): string => paths.map((p) => `\`${p}\``).join(', ')

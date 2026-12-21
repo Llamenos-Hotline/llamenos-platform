@@ -1,5 +1,5 @@
 /**
- * Credential-SHAPED strings for the #1483 GitHub App tests, assembled at
+ * Credential-SHAPED strings for the scrubber and credential-scan tests, assembled at
  * runtime rather than written as literals.
  *
  * Not a style preference. `gitleaks` scans this repo's commits and correctly
@@ -18,7 +18,7 @@
 
 const BODY_CHARS = 36
 
-/** `ghs_…` — a GitHub App installation token, the thing this feature mints. */
+/** `ghs_…` — a GitHub App installation token. */
 export function fakeInstallationToken(seed = 'InstallationTokenForTheCheckCall'): string {
   return ['ghs', '_', seed.padEnd(BODY_CHARS, '0').slice(0, BODY_CHARS)].join('')
 }
@@ -29,9 +29,8 @@ export function fakeOperatorPat(seed = 'OperatorPersonalAccessTokenNoUse'): stri
   return ['ghp', '_', seed.padEnd(BODY_CHARS, '0').slice(0, BODY_CHARS)].join('')
 }
 
-/** A JWT-shaped string. Only ever used as a value that must NOT appear where
- *  an installation token belongs; the real signed assertions in these tests
- *  come from `mintAppJwt` over a throwaway keypair. */
+/** A JWT-shaped string, for asserting a scrubber or a credential scan
+ *  catches the shape. */
 export function fakeJwt(): string {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
   const payload = Buffer.from(JSON.stringify({ iss: '1234567', iat: 1, exp: 2 })).toString('base64url')

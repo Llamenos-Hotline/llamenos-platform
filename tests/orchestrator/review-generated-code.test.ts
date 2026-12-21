@@ -119,7 +119,7 @@ describe('provisionGeneratedCode', () => {
 
 // The choke point: every reviewer's export reaches an engine through
 // `invokeVerifierEngine`, so provisioning there leaves no caller (gate head,
-// profile review, review-and-merge, operator-box worktree) able to skip it.
+// profile review, operator-box worktree) able to skip it.
 // A source-level guard because the function spawns a real engine; the
 // behaviour it wires up is covered above.
 describe('invokeVerifierEngine wiring', () => {

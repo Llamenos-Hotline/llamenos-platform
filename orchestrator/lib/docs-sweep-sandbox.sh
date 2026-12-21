@@ -15,7 +15,7 @@ docs_sweep_build_env() {
   # No forge credentials and no fleet secrets reach the session.
   clean_env=(
     env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GH_HOST
-    -u FLEET_REVIEW_APP_ID -u SSH_AUTH_SOCK
+    -u SSH_AUTH_SOCK
     GIT_TERMINAL_PROMPT=0 LEFTHOOK=0
     DOCS_SWEEP_OUT="$OUT" DOCS_SWEEP_STATE="$STATE" DOCS_SWEEP_WORKTREE="$WT"
   )
