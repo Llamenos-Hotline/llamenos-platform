@@ -200,12 +200,27 @@ describe('KICS report', () => {
 })
 
 describe('inline mute comments', () => {
-  test.each(['# kics-scan ignore', '#kics-scan disable=abc', '    # trivy:ignore:DS-0002', '# tfsec:ignore:x'])(
-    '%s is reported',
-    (comment) => {
-      expect(inlineMutes('Dockerfile', `FROM scratch\n${comment}\n`)).toEqual([`Dockerfile:2`])
-    },
-  )
+  // Every spelling the parsers honour: KICS 2.2.3 pkg/model/comment_yaml.go
+  // lowercases and accepts `#`, `//`, `;` prefixes; Trivy 0.70.0
+  // pkg/iac/ignore/parse.go takes any token starting `trivy:` or `tfsec:`
+  // after `#`, `/`, `*`, with `ignore` as any of its sections.
+  test.each([
+    '# kics-scan ignore',
+    '#kics-scan disable=abc',
+    '# KICS-Scan ignore-line',
+    '#;kics-scan ignore',
+    '#//kics-scan ignore',
+    '    # trivy:ignore:DS-0002',
+    '# tfsec:ignore:x',
+    '//trivy:ignore:DS-0002',
+    '# trivy:exp:2099-01-01:ignore:DS-0002',
+  ])('%s is reported', (comment) => {
+    expect(inlineMutes('Dockerfile', `FROM scratch\n${comment}\n`)).toEqual([`Dockerfile:2`])
+  })
+
+  test('an image reference that names trivy is not a mute', () => {
+    expect(inlineMutes('a.yml', 'image: aquasec/trivy:0.70.0\n# run trivy: nothing is ignored here\n')).toEqual([])
+  })
 
   test('no tracked file carries one', () => {
     const { dockerfiles, composeFiles } = discover(REPO)

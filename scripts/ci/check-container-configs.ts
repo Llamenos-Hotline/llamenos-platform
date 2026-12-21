@@ -106,7 +106,12 @@ export function discover(root: string): { dockerfiles: string[]; composeFiles: s
   return { dockerfiles, composeFiles }
 }
 
-const MUTE = /#\s*(kics-scan|trivy:ignore|tfsec:ignore)/
+/**
+ * Broader than any one parser on purpose: KICS lowercases and takes several
+ * comment prefixes, and Trivy allows sections before `ignore`
+ * (`trivy:exp:<date>:ignore:<id>`).
+ */
+const MUTE = /kics-scan|\b(trivy|tfsec):(\S*:)?ignore/i
 
 /** `path:line` of every comment that would mute a scanner outside EXCLUSIONS. */
 export function inlineMutes(path: string, content: string): string[] {
