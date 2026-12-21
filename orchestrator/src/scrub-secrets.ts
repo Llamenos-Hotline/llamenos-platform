@@ -40,8 +40,13 @@ export function scrubSecrets(text: string, secrets: readonly string[] = []): str
     // is the shape the paired pattern above misses, and the one a truncated
     // error message actually produces.
     .replace(/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*/, REDACTED)
-    // Every GitHub token prefix, installation tokens (`ghs_`) included.
-    .replace(/\bgh[a-z]_[A-Za-z0-9_]{16,}/g, REDACTED)
+    // Every short GitHub token prefix, installation tokens (`ghs_`) included.
+    // After a letter (an escaped `\nghp_…`) only a real prefix with a full 36-character
+    // body counts: `right_margin_container_width` is not a token.
+    .replace(/(?<![A-Za-z])gh[a-z]_[A-Za-z0-9_]{16,}|gh[oprsu]_[A-Za-z0-9]{36}[A-Za-z0-9_]*/g, REDACTED)
+    // Fine-grained PATs carry a longer prefix the pattern above misses. No
+    // leading word boundary: `TOKEN_github_pat_…` is still a token.
+    .replace(/github_pat_[A-Za-z0-9_]{16,}/g, REDACTED)
     // The pre-prefix installation-token form GitHub still emits in places.
     .replace(/\bv1\.[0-9a-f]{40}\b/g, REDACTED)
     // Any JWT: a base64url triplet whose header starts with the `{"` of JSON.

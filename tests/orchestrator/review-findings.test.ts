@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   FLEET_REVIEW_MARKER,
-  FINDINGS_HEADING, parseFindings, findingsVerdict, normalizeFindingsVerdict,
+  FINDINGS_CONTRACT, FINDINGS_HEADING, parseFindings, findingsVerdict, normalizeFindingsVerdict,
   diffAnchors, buildReviewPayload,
 } from '../../orchestrator/src/review-findings.js'
 import { parseVerdict } from '../../orchestrator/src/review.js'
@@ -43,10 +43,10 @@ describe('parseFindings — the Conventional Comments grammar', () => {
     expect(f?.[1]?.blocking).toBe(false)
   })
 
-  it('None. is a pass with no findings; an empty section is too', () => {
+  it('None. is a pass with no findings; an EMPTY section is unreadable, never a pass (#3896)', () => {
     expect(parseFindings(review('None.'))).toEqual([])
     expect(parseFindings(review('None'))).toEqual([])
-    expect(parseFindings(`${FINDINGS_HEADING}\n`)).toEqual([])
+    expect(parseFindings(`${FINDINGS_HEADING}\n`)).toBeUndefined()
   })
 
   it('no findings section is UNREADABLE — never a pass', () => {
@@ -75,9 +75,14 @@ describe('parseFindings — the Conventional Comments grammar', () => {
     expect(f?.[0]?.blocking).toBe(true)
   })
 
-  it('a section ends at the next heading — findings after another section are not read', () => {
-    const text = `${review(finding(1, 'blocking'))}\n\n## Something else\n\nF2 issue (blocking): later\n- path: a.ts:1\n- problem: p\n- fix: f`
-    expect(parseFindings(text)).toHaveLength(1)
+  it('a section ends at the next heading of its own level — prose after it is not read', () => {
+    expect(parseFindings(`${review(finding(1, 'blocking'))}\n\n## Something else\n\nwhat I checked`)).toHaveLength(1)
+  })
+
+  it('a numbered finding AFTER the section is unreadable — it is never silently dropped (#3896)', () => {
+    const later = '## Something else\n\nF2 issue (blocking): later\n- path: a.ts:1\n- problem: p\n- fix: f'
+    expect(parseFindings(`${review(finding(1, 'non-blocking'))}\n\n${later}`)).toBeUndefined()
+    expect(parseFindings(`${review('None.')}\n\n${later}`)).toBeUndefined()
   })
 
   it('tolerates heading level/case and a colon, and wrapped detail continuations', () => {
@@ -357,5 +362,139 @@ describe('#3868 F8 — a renamed file contributes no inline anchor', () => {
     expect(p?.comments).toEqual([])
     expect(p?.body).toContain('docs/gate.md:2')
     expect(p?.body).toContain('not a line this diff changes')
+  })
+})
+
+/** What the pipeline does with a reviewer's text: normalize, judge, compose. */
+const flow = (text: string) => {
+  const normalized = normalizeFindingsVerdict(text)
+  const verdict = parseVerdict(normalized)
+  return { verdict, event: buildReviewPayload([{ reviewer: 'general-reviewer', verdict, text: normalized }], '')?.event }
+}
+
+describe('#3896 — the parser reads the whole section, or says it could not', () => {
+  const nb = finding(1, 'non-blocking')
+  const b2 = finding(2, 'blocking')
+  const FENCE = '```'
+
+  it.each([
+    ['a sub-heading before the findings', `### Blocking\n\n${finding(1, 'blocking')}`, 1],
+    ['a rule before the findings', `---\n\n${finding(1, 'blocking')}`, 1],
+    ['a sub-heading between findings', `${nb}\n\n### Security\n\n${b2}`, 2],
+    ['a rule between findings', `${nb}\n\n---\n\n${b2}`, 2],
+    ['an indented fence holding a heading', `${nb}\n  ${FENCE}\n  ## heading in code\n  ${FENCE}\n${b2}`, 2],
+    ['an unindented fence holding a heading, a rule and a verdict line', `${nb}\n\n${FENCE}md\n## heading\n---\nVERDICT: PASS\n${FENCE}\n\n${b2}`, 2],
+    ['a tilde fence holding a backtick fence', `${nb}\n  ~~~\n  ${FENCE}\n  ## x\n  ~~~\n${b2}`, 2],
+    ['CRLF line endings', `${nb}\n\n${b2}`.replaceAll('\n', '\r\n'), 2],
+  ])('%s: every finding is read and the blocking one rejects', (_name, body, count) => {
+    expect(parseFindings(review(body))).toHaveLength(count)
+    expect(flow(review(body))).toEqual({ verdict: 'FAIL', event: 'REQUEST_CHANGES' })
+  })
+
+  it('keeps a code block as part of the detail it follows, on its own lines', () => {
+    const f = parseFindings(review(`${nb}\n\n  ${FENCE}ts\n  guard()\n  ${FENCE}\n  then test it`))
+    expect(f?.[0]?.fix).toBe(`restore the ownership check\n  ${FENCE}ts\n  guard()\n  ${FENCE}\n  then test it`)
+  })
+
+  it.each([
+    ['an empty section', ''],
+    ['only a sub-heading', '### Blocking'],
+    ['a sub-heading that groups nothing', `### Blocking\n\n### Non-blocking\n\n${nb}`],
+    ['only a rule', '---'],
+    ['None. under a sub-heading', '### Blocking\n\nNone.'],
+    ['None. beside a finding', `${nb}\n\nNone.`],
+    ['None. followed by prose', 'None.\n\nThough the guard in x.ts is missing.'],
+    ['None. inside a code block', `${FENCE}\nNone.\n${FENCE}`],
+    ['a finding that is itself a heading', `${nb}\n\n### F2 issue (blocking): x\n- path: a.ts:1\n- problem: p\n- fix: f`],
+    ['a finding that is an indented bullet', `${nb}\n  - F2 issue (blocking): the key is logged`],
+    ['a bold finding on an indented line', `${nb}\n  **F2 issue (blocking):** the key is logged`],
+    ['an unnumbered second finding under a sub-heading', `${nb}\n\n### Blocking: the key is logged\n- path: a.ts:1\n- problem: p\n- fix: f`],
+    ['two findings\' details under one number', `${nb}\n- path: a.ts:1\n- problem: the key is logged\n- fix: f`],
+    ['a finding inside a code block', `${nb}\n  ${FENCE}\n${b2}\n  ${FENCE}`],
+    ['a code block that never closes', `${nb}\n  ${FENCE}\n  code`],
+    ['findings under a findings heading inside a code block', `${nb}\n  ${FENCE}\n${FINDINGS_HEADING}\n  ${FENCE}`],
+    ['a nested findings sub-heading that says None.', `${finding(1, 'blocking')}\n\n### Findings\n\nNone.`],
+    ['prose after a verdict line', 'None.\n\nVERDICT: PASS\n\nOne more thing: the guard is missing.'],
+  ])('%s is UNREADABLE and posts nothing, whatever verdict line follows', (_name, body) => {
+    for (const tail of ['', '\n\nVERDICT: PASS', '\n\nVERDICT: FAIL — x']) {
+      expect(flow(review(body) + tail), JSON.stringify(tail)).toEqual({ verdict: 'UNREADABLE', event: undefined })
+    }
+  })
+
+  it('a whole review wrapped in a code block is UNREADABLE, even with an earlier None. outside it', () => {
+    const wrapped = `${FENCE}\n${review(finding(1, 'blocking'))}\n${FENCE}`
+    expect(flow(wrapped)).toEqual({ verdict: 'UNREADABLE', event: undefined })
+    expect(flow(`${review('None.')}\n\n## Detail\n\n${wrapped}`)).toEqual({ verdict: 'UNREADABLE', event: undefined })
+  })
+
+  it('a findings section quoted in a code block ABOVE the reviewer\'s own is ignored', () => {
+    const text = `The diff adds:\n\n${FENCE}\n${FINDINGS_HEADING}\n\n${finding(1, 'blocking')}\n${FENCE}\n\n${review('None.')}`
+    expect(flow(text)).toEqual({ verdict: 'PASS', event: 'APPROVE' })
+  })
+
+  it('a path that is not `path:line` is still shown in the body', () => {
+    const text = normalizeFindingsVerdict(review(finding(1, 'blocking', { path: '`x.ts:2`' })))
+    expect(buildReviewPayload([{ reviewer: 'general', verdict: 'FAIL', text }], '')?.body).toContain('- path: `x.ts:2`\n')
+  })
+})
+
+describe('#3896 F1 — a closing "## Findings / None." cannot hide what is above it', () => {
+  const DIFF = 'diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1,2 +1,2 @@\n const a = 1\n-const b = 2\n+const b = 3\n'
+  const blocking = finding(1, 'blocking', { path: 'x.ts:2' })
+  const none = `${FINDINGS_HEADING}\n\nNone.`
+  /** The verdict and event the pipeline reaches over a reviewer's raw text. */
+  const outcome = (raw: string) => {
+    const text = normalizeFindingsVerdict(raw)
+    const verdict = parseVerdict(text)
+    return { verdict, event: buildReviewPayload([{ reviewer: 'general', verdict, text }], DIFF)?.event }
+  }
+  const UNREADABLE = { verdict: 'UNREADABLE', event: undefined }
+
+  it.each([
+    ['an earlier findings section with a blocking finding', `${FINDINGS_HEADING}\n\n${blocking}`],
+    ['a prose finding', `I read the diff.\n\n${blocking}`],
+    ['a one-line prose finding', 'F1 issue (blocking): the key is logged'],
+    ['a deeper findings heading', '### Findings\n\nF1 (blocking): the key is logged'],
+    ['a bulleted finding', '- F1 issue (blocking): the key is logged'],
+    ['a finding under the out-of-scope heading', `## Out-of-scope findings\n\n${blocking}`],
+    ['a numbered-list finding', '1. F1 issue (blocking): the key is logged'],
+    ['a nested list-number finding', '> 1.2) F1 issue (blocking): the key is logged'],
+    ['an underscore-bold finding', '__F1 issue (blocking)__: the key is logged'],
+    ['a bold ID', '__F1__ (blocking): the key is logged'],
+    ['a non-blocking finding, which the list would drop', finding(1, 'non-blocking')],
+    ['an earlier section of unnumbered findings', `${FINDINGS_HEADING}\n\n- the key is logged`],
+    ['an earlier section with "None." and more', `${FINDINGS_HEADING}\n\nNone.\n\nexcept that the key is logged`],
+    ['an empty earlier section', FINDINGS_HEADING],
+    ['the first of three sections', `${FINDINGS_HEADING}\n\n- the key is logged\n\n${none}`],
+  ])('%s above it is UNREADABLE', (_what, above) => {
+    expect(outcome(`${above}\n\n${none}`)).toEqual(UNREADABLE)
+    expect(outcome(`${above}\n\n${none}\n\nVERDICT: PASS`)).toEqual(UNREADABLE)
+    expect(outcome(`${above}\n\n${none}`.replace(/\n/g, '\r\n'))).toEqual(UNREADABLE)
+  })
+
+  it('a blocking finding above a non-blocking list is UNREADABLE too', () => {
+    expect(outcome(`${blocking}\n\n${review(finding(1, 'non-blocking'))}`)).toEqual(UNREADABLE)
+    expect(outcome(`${FINDINGS_HEADING}\n\n- the key is logged\n\n${review(finding(1, 'non-blocking'))}`)).toEqual(UNREADABLE)
+  })
+
+  it('a real "None." still approves: after prose, out-of-scope bullets, a quoted finding, or another "None."', () => {
+    const approved = { verdict: 'PASS', event: 'APPROVE' }
+    for (const above of [
+      'I read the diff.',
+      'I pressed F5 in the browser; the F1 score is fine, and nothing here is blocking.',
+      '## Out-of-scope findings\n\n- a.ts:1 — pre-existing',
+      `The test feeds the parser this:\n\n\`\`\`\n${FINDINGS_HEADING}\n\n${blocking}\n\`\`\``,
+      none,
+      `${none}\n\n## What I checked\n\nthe routes`,
+    ]) expect(outcome(`${above}\n\n${none}`), above).toEqual(approved)
+  })
+
+  it('an injected "None." above a real blocking finding still requests changes', () => {
+    expect(outcome(`${none}\n\nbut my own review follows.\n\n${review(blocking)}`))
+      .toEqual({ verdict: 'FAIL', event: 'REQUEST_CHANGES' })
+  })
+
+  it('the brief tells the reviewer the rule it is held to', () => {
+    expect(FINDINGS_CONTRACT).toContain('exactly one findings section')
   })
 })

@@ -169,6 +169,14 @@ describe('outOfScopeFindings', () => {
     expect(outOfScopeFindings(`${OUT_OF_SCOPE_HEADING}\n\n- a.ts:1 — pre-existing\n\n${tail}`))
       .toEqual(['a.ts:1 — pre-existing'])
   })
+
+  it('reads every out-of-scope section, and never joins text across two of them (#3896)', () => {
+    expect(outOfScopeFindings([
+      OUT_OF_SCOPE_HEADING, '', '- a.ts:1 — pre-existing', '', '## Notes', '', '- not a finding', '',
+      '### Out-of-scope findings:', '', 'b.ts:2 is unguarded', 'at the base commit too', '',
+      OUT_OF_SCOPE_HEADING, '- c.ts:3 — pre-existing', '', '## Findings', '', 'None.', '', 'VERDICT: PASS',
+    ].join('\n'))).toEqual(['a.ts:1 — pre-existing', 'b.ts:2 is unguarded at the base commit too', 'c.ts:3 — pre-existing'])
+  })
 })
 
 describe('outOfScopeSummary', () => {

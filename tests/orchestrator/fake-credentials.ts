@@ -29,6 +29,11 @@ export function fakeOperatorPat(seed = 'OperatorPersonalAccessTokenNoUse'): stri
   return ['ghp', '_', seed.padEnd(BODY_CHARS, '0').slice(0, BODY_CHARS)].join('')
 }
 
+/** `github_pat_<22>_<59>` — a fine-grained personal access token. */
+export function fakeFineGrainedPat(): string {
+  return ['github', 'pat', '11ABC'.padEnd(22, 'D'), 'x'.repeat(59)].join('_')
+}
+
 /** A JWT-shaped string, for asserting a scrubber or a credential scan
  *  catches the shape. */
 export function fakeJwt(): string {

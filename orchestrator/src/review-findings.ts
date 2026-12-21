@@ -52,6 +52,12 @@ Rules:
 
   None.
 
+- Write nothing else in the section: no summary, no prose between findings. A code block belongs
+  inside a finding's problem or fix, and must be closed. A section that cannot be read with
+  certainty posts no review at all.
+- Write exactly one findings section, last. Above it, never begin a line with a finding number
+  (F1, F2, …) and write no other findings heading: a finding outside the section posts no review
+  at all. To quote such a line, put it in a closed code block.
 - Nothing follows the findings section. Out-of-scope findings (defects this diff did not introduce)
   go in their own section ABOVE the findings section, as before — they are never blocking.`
 
@@ -62,6 +68,8 @@ interface ReviewFinding {
   decorations: string[]
   blocking: boolean
   subject: string
+  /** The `- path:` value exactly as written, parseable or not. */
+  where: string
   /** Repo-relative path, when the finding named a parseable `path:line`. */
   path?: string
   line?: number
@@ -78,80 +86,195 @@ const FINDINGS_HEADING_RE = /^\s{0,3}#{1,6}\s+findings\s*:?\s*$/i
  *  line, numbered. Case-sensitive on the F prefix: it is an ID, not prose. */
 const FINDING_LINE_RE = /^F(\d+)\s+([a-z]+)\s*\(([^)]*)\):\s*(\S.*)$/
 
+/** Anything that LOOKS like a numbered finding, however it is decorated: a
+ *  bullet or list number, bold text, a heading, a missing colon. A line that
+ *  matches this but not `FINDING_LINE_RE` is a finding the parser would
+ *  otherwise lose. */
+const FINDING_LIKE_RE = /^[\W\d_]*(?<!\d)F\d+(?:[\W_]+(?:issue|todo|suggestion|nitpick|question|thought|note|praise)\b|(?![a-z0-9]).*\bblocking\b)/i
+
 /** A `- path: …` / `- problem: …` / `- fix: …` detail line (dash optional,
  *  bold markdown tolerated). */
 const DETAIL_LINE_RE = /^\s*(?:[-*+]\s*)?(?:\*\*)?(path|problem|fix)(?:\*\*)?:\s*(.*)$/i
 
-/** Where the findings section ends: the next heading, a horizontal rule, or
- *  the derived `VERDICT:` line. The verdict line is a terminator because
- *  `normalizeFindingsVerdict` appends it AFTER the section (and a model that
- *  writes one anyway puts it last) — without this, that line reads as a
- *  malformed non-indented body line and the whole section parses to
- *  `undefined`, which is exactly how a real rejection lost its findings and
- *  fell back to the verdict line a prompt-injected diff could write (#3868 F2). */
-const FINDINGS_SECTION_END_RE = /^(?:\s{0,3}#{1,6}\s+\S|\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$|VERDICT:)/
+const HEADING_RE = /^\s{0,3}(#{1,6})\s+\S/
+const RULE_RE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/
+const NONE_RE = /^none\.?$/i
+
+/** The derived verdict line `normalizeFindingsVerdict` appends AFTER the
+ *  section. It ends the section, so normalized text parses exactly as the
+ *  reviewer's own did (#3868 F2). */
+const VERDICT_LINE_RE = /^VERDICT:/
 
 const PATH_LINE_RE = /^(.+):(\d+)$/
 
+/** Which lines belong to a fenced code block (its two fence lines included),
+ *  and the closing fence still owed when the text ends inside one. A fence is
+ *  read at any indentation, because findings nest them under their details. */
+function scanFences(lines: readonly string[]): { fenced: boolean[]; unclosed: string | undefined } {
+  let open: string | undefined
+  const fenced = lines.map((line) => {
+    if (open !== undefined) {
+      const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1]
+      if (close !== undefined && close[0] === open[0] && close.length >= open.length) open = undefined
+      return true
+    }
+    // A backtick fence's info string cannot itself hold a backtick.
+    open = /^\s*(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line)?.slice(1).find((m) => m !== undefined)
+    return open !== undefined
+  })
+  return { fenced, unclosed: open }
+}
+
+const linesOf = (text: string): string[] => text.split(/\r?\n/)
+
+/** What the text says about its findings. `unreadable` is not `absent`: a
+ *  section that is there but cannot be read with certainty may hold a blocking
+ *  finding, so no verdict may be formed over it (#3896). */
+type FindingsReading =
+  | { kind: 'absent' }
+  | { kind: 'unreadable'; why: string }
+  | { kind: 'read'; findings: ReviewFinding[]; start: number; end: number }
+
 /**
- * The findings under the LAST findings heading in `text`, or `undefined`
- * when no well-formed section exists. The LAST section is authoritative for
- * the same reason the old grammar judged only the final line: the reviewer's
- * own answer comes after everything it read, so a findings section printed
- * by diff content mid-transcript can never outrank the one the reviewer
- * wrote last.
+ * Read the LAST findings section of `text`. The last one is authoritative
+ * because the reviewer's own answer comes after everything it read, so a
+ * findings section printed by diff content mid-transcript can never outrank
+ * the one the reviewer wrote last.
  *
- * `[]` means the section says `None.` (or is empty). A section whose body is
- * neither `None.` nor parseable finding blocks is `undefined` — unreadable,
- * never a pass.
+ * Last does not mean only: a diff can also talk the reviewer into CLOSING with
+ * an empty section. So outside code blocks a numbered finding above the
+ * section makes the reading `unreadable`, and an earlier findings section that
+ * says anything but `None.` does too, unless the last one blocks anyway.
+ *
+ * The section runs to the next heading of its own level or higher, or to the
+ * `VERDICT:` line. Sub-headings and rules inside it are layout, and a fenced
+ * code block is part of the detail it follows: neither ends the section.
+ *
+ * Nothing is ever skipped (#3896). Every line is either understood or makes
+ * the reading `unreadable`, because a line passed over is a finding that may
+ * have been lost, and a lost blocking finding posts as an approval. Zero
+ * findings come only from a section whose whole content is `None.`.
  */
-export function parseFindings(text: string): ReviewFinding[] | undefined {
-  const lines = text.split('\n')
+function readFindings(text: string): FindingsReading {
+  const unreadable = (why: string): FindingsReading => ({ kind: 'unreadable', why })
+  const lines = linesOf(text)
+  const { fenced, unclosed } = scanFences(lines)
+
   let start = -1
-  for (let i = 0; i < lines.length; i++) {
-    if (FINDINGS_HEADING_RE.test(lines[i] as string)) start = i
+  let level = 0
+  let inSection = false
+  let lastFencedHeading = -1
+  /** Where each unfenced findings section above the last one starts and ends. */
+  const earlier: { start: number; end: number }[] = []
+  lines.forEach((line, i) => {
+    const heading = HEADING_RE.exec(line)?.[1]
+    if (heading === undefined) return
+    const isFindings = FINDINGS_HEADING_RE.test(line)
+    if (fenced[i] === true) {
+      if (isFindings) lastFencedHeading = i
+      return
+    }
+    // A deeper heading inside the section is one of its sub-headings, even
+    // when it is itself called "Findings".
+    if (inSection && heading.length > level) return
+    if (inSection) earlier.push({ start, end: i })
+    inSection = isFindings
+    if (isFindings) {
+      start = i
+      level = heading.length
+    }
+  })
+  // A quoted section ABOVE the reviewer's own is ignored; one after it (or
+  // with no other) may be the real answer behind a stray fence.
+  if (lastFencedHeading > start) return unreadable('a findings heading is inside a code block')
+  if (start === -1) return { kind: 'absent' }
+  if (unclosed !== undefined) return unreadable('a code block is never closed')
+
+  const contentOf = (from: number, to: number): string[] =>
+    lines.slice(from + 1, to).map((l) => l.trim()).filter((l) => l.length > 0)
+  const isNone = (content: readonly string[]): boolean => content.length === 1 && NONE_RE.test(content[0] as string)
+
+  if (lines.slice(0, start).some((l, i) => fenced[i] !== true && FINDING_LIKE_RE.test(l))) {
+    return unreadable('a numbered finding comes before the findings section')
   }
-  if (start === -1) return undefined
-  const body: string[] = []
-  for (const line of lines.slice(start + 1)) {
-    if (FINDINGS_SECTION_END_RE.test(line)) break
-    body.push(line)
-  }
-  const trimmed = body.map((l) => l.trim()).filter((l) => l.length > 0)
-  if (trimmed.length === 0) return []
-  if (trimmed.length === 1 && /^none\.?$/i.test(trimmed[0] as string)) return []
+  const read = (findings: ReviewFinding[]): FindingsReading =>
+    findingsVerdict(findings) === 'PASS' && earlier.some((e) => e.start !== start && !isNone(contentOf(e.start, e.end)))
+      ? unreadable('an earlier findings section says something other than "None."')
+      : { kind: 'read', findings, start, end }
+
+  const ends = (line: string, i: number): boolean =>
+    i > start && fenced[i] !== true &&
+    (VERDICT_LINE_RE.test(line) || (HEADING_RE.exec(line)?.[1]?.length ?? Infinity) <= level)
+  const found = lines.findIndex(ends)
+  const end = found === -1 ? lines.length : found
+  if (lines.slice(end).some((l) => FINDING_LIKE_RE.test(l))) return unreadable('a numbered finding comes after the findings section')
+
+  const content = contentOf(start, end)
+  if (content.length === 0) return unreadable('the findings section is empty')
+  if (isNone(content)) return read([])
 
   const findings: ReviewFinding[] = []
   let current: ReviewFinding | undefined
+  /** The details `current` has named: a second one is a second finding. */
+  let seen = new Set<string>()
+  /** The detail that text now belongs to. */
   let detail: 'problem' | 'fix' | undefined
-  for (const line of body) {
-    const m = FINDING_LINE_RE.exec(line.trim())
+  /** Whether an indented line still continues `detail` (a blank line ends that). */
+  let wraps = false
+  let afterFence = false
+  /** A sub-heading that has grouped no finding yet. */
+  let emptyGroup = false
+  for (let i = start + 1; i < end; i++) {
+    const line = lines[i] as string
+    const said = line.trim()
+    if (fenced[i] === true) {
+      if (FINDING_LIKE_RE.test(line)) return unreadable('a numbered finding is inside a code block')
+      if (current === undefined || detail === undefined) return unreadable('a code block belongs to no problem or fix')
+      current[detail] += `\n${line}`
+      wraps = true
+      afterFence = true
+      continue
+    }
+    const m = FINDING_LINE_RE.exec(said)
     if (m !== null) {
       const decorations = (m[3] ?? '').split(',').map((d) => d.trim().toLowerCase()).filter((d) => d.length > 0)
       // A finding without a blocking/non-blocking decoration is malformed:
       // the verdict derives from that word, so guessing it would guess the
       // gate's answer.
       const blocking = decorations.includes('blocking')
-      if (!blocking && !decorations.includes('non-blocking')) return undefined
+      if (!blocking && !decorations.includes('non-blocking')) return unreadable(`F${m[1]} says neither blocking nor non-blocking`)
       current = {
         n: Number(m[1]), label: m[2] as string, decorations, blocking, subject: (m[4] ?? '').trim(),
-        problem: '', fix: '',
+        where: '', problem: '', fix: '',
       }
       findings.push(current)
+      seen = new Set()
+      detail = undefined
+      emptyGroup = false
+      continue
+    }
+    if (FINDING_LIKE_RE.test(line)) return unreadable('a numbered finding is not in the contract\'s format')
+    const isHeading = HEADING_RE.test(line)
+    if (isHeading || RULE_RE.test(line)) {
+      if (isHeading && emptyGroup) return unreadable('a sub-heading has no finding under it')
+      emptyGroup ||= isHeading
+      current = undefined
       detail = undefined
       continue
     }
-    if (current === undefined) {
-      // Prose before the first finding block (other than a None. handled
-      // above) is not the contract's shape.
-      if (line.trim().length > 0) return undefined
+    if (said.length === 0) {
+      wraps = false
       continue
     }
+    if (current === undefined) return unreadable('there is text that belongs to no numbered finding')
     const d = DETAIL_LINE_RE.exec(line)
     if (d !== null) {
-      const key = (d[1] ?? '').toLowerCase()
+      const key = (d[1] ?? '').toLowerCase() as 'path' | 'problem' | 'fix'
       const value = (d[2] ?? '').trim()
+      if (seen.has(key)) return unreadable(`F${current.n} has two "${key}" lines`)
+      seen.add(key)
       if (key === 'path') {
+        current.where = value
         const pl = PATH_LINE_RE.exec(value)
         if (pl !== null) {
           current.path = pl[1]
@@ -159,31 +282,35 @@ export function parseFindings(text: string): ReviewFinding[] | undefined {
         }
         detail = undefined
       } else {
-        if (key === 'problem') current.problem = value
-        else current.fix = value
-        detail = key as 'problem' | 'fix'
+        current[key] = value
+        detail = key
       }
+      wraps = true
+      afterFence = false
       continue
     }
     // An INDENTED non-empty line is a wrapped continuation of the detail
     // above it; anything else is not the contract's shape.
-    const cont = line.trim()
-    if (cont.length === 0) {
-      detail = undefined
-      continue
-    }
-    if (detail !== undefined && /^\s/.test(line)) {
-      current[detail] = `${current[detail]} ${cont}`.trim()
-    } else {
-      return undefined
-    }
+    if (detail === undefined || !wraps || !/^\s/.test(line)) return unreadable('there is text that belongs to no numbered finding')
+    // On its own line after a code block, or it would un-close the fence.
+    current[detail] = afterFence ? `${current[detail]}\n  ${said}` : `${current[detail]} ${said}`.trim()
+    afterFence = false
   }
-  if (findings.length === 0) return undefined
+  if (emptyGroup) return unreadable('a sub-heading has no finding under it')
+  if (findings.length === 0) return unreadable('it is neither "None." nor a numbered finding')
   // Every finding must carry its problem and fix — a finding that names no
   // defect and no remedy is not actionable, and the review body is the
   // canonical list the author works from.
-  if (findings.some((f) => f.problem === '' || f.fix === '')) return undefined
-  return findings
+  const bare = findings.find((f) => f.problem === '' || f.fix === '')
+  if (bare !== undefined) return unreadable(`F${bare.n} has no problem or no fix`)
+  return read(findings)
+}
+
+/** The findings `text` reports: `[]` only for `None.`, and `undefined` when
+ *  there is no findings section or it could not be read with certainty. */
+export function parseFindings(text: string): ReviewFinding[] | undefined {
+  const reading = readFindings(text)
+  return reading.kind === 'read' ? reading.findings : undefined
 }
 
 /** The verdict the labels say: any blocking finding is changes requested. */
@@ -205,21 +332,28 @@ function failReasonOf(findings: readonly ReviewFinding[]): string {
  * verdict line, and a trailing `VERDICT:` line it writes anyway is believed
  * only when it AGREES with the labels. A line that disagrees is UNREADABLE —
  * never a pass — so a diff that prompt-injects `VERDICT: PASS` under a
- * blocking finding cannot turn a rejection into a green. Text with no
- * readable findings section is returned unchanged (the missing-verdict
- * recovery handles it exactly as before).
+ * blocking finding cannot turn a rejection into a green.
+ *
+ * A findings section that cannot be read with certainty is UNREADABLE too,
+ * whatever verdict line follows it (#3896): it may hold a blocking finding,
+ * and the re-ask refuses to recover a PASS over this line. Text with NO
+ * findings section is returned unchanged (the missing-verdict recovery
+ * handles it).
  */
 export function normalizeFindingsVerdict(text: string): string {
-  const findings = parseFindings(text)
-  if (findings === undefined) return text
+  const refused = (why: string): string => `${text.trimEnd()}\n\nVERDICT: UNREADABLE — ${why}`
+  const reading = readFindings(text)
+  if (reading.kind === 'absent') return text
+  if (reading.kind === 'unreadable') return refused(`the findings section could not be read with certainty: ${reading.why} (#3896)`)
+  const said = linesOf(text).slice(reading.end).filter((l) => l.trim().length > 0)
+  if (said.length > 1 && VERDICT_LINE_RE.test(said[0] as string)) return refused('text follows the verdict line, so the review did not end there (#3896)')
+  const { findings } = reading
   const derived = findingsVerdict(findings)
-  const trailing = lastNonEmpty(text) ?? ''
-  const written = /^VERDICT: (PASS|FAIL)\b/.exec(trailing)
-  if (written !== null) {
-    const said = written[1] as 'PASS' | 'FAIL'
-    if (said === derived) return text
-    return `${text.trimEnd()}\n\nVERDICT: UNREADABLE — the findings labels say ${derived} but the verdict line says ${said}; ` +
-      'the labels are the contract, so this review cannot be read as a verdict (#3868 F2)'
+  const written = /^VERDICT: (PASS|FAIL)\b/.exec(lastNonEmpty(text) ?? '')?.[1]
+  if (written === derived) return text
+  if (written !== undefined) {
+    return refused(`the findings labels say ${derived} but the verdict line says ${written}; ` +
+      'the labels are the contract, so this review cannot be read as a verdict (#3868 F2)')
   }
   const line = derived === 'PASS' ? 'VERDICT: PASS' : `VERDICT: FAIL — ${failReasonOf(findings)}`
   return `${text.trimEnd()}\n\n${line}`
@@ -228,6 +362,71 @@ export function normalizeFindingsVerdict(text: string): string {
 function lastNonEmpty(text: string): string | undefined {
   const lines = text.split('\n').map((l) => l.trimEnd()).filter((l) => l.length > 0)
   return lines[lines.length - 1]
+}
+
+// ---------------------------------------------------------------------------
+// Chunked reviews: one findings list from several sessions (#3896).
+// ---------------------------------------------------------------------------
+
+/** One chunk session that reached a verdict. */
+export interface ChunkReview {
+  label: string
+  verdict: 'PASS' | 'FAIL'
+  text: string
+  /** The reason its FAIL line named, or ''. */
+  reason: string
+}
+
+/**
+ * The ONE findings section of a chunked review: every chunk's findings in
+ * chunk order, renumbered F1, F2, … so no ID names two findings. `parseFindings`
+ * reads only the last section of a text, so without this every chunk but the
+ * last would lose its findings and their inline comments.
+ *
+ * A chunk whose verdict its own findings do not show is listed as a finding
+ * itself, so the event says what is known: a rejection still blocks, and a
+ * pass with no readable list is a question, which cannot approve.
+ */
+export function mergeChunkFindings(chunks: readonly ChunkReview[]): string {
+  const where = '(see this chunk\'s section above)'
+  const merged = chunks.flatMap((c): Omit<ReviewFinding, 'n'>[] => {
+    const findings = parseFindings(c.text)
+    if (c.verdict === 'FAIL' && !(findings ?? []).some((f) => f.blocking)) {
+      return [...(findings ?? []), {
+        label: 'issue', decorations: ['blocking'], blocking: true, where,
+        subject: `${c.label} was rejected, but lists no readable blocking finding`,
+        problem: c.reason || 'the reviewer rejected these parts; its text is in the section above', fix: 'see this chunk\'s section above',
+      }]
+    }
+    return findings ?? [{
+      label: 'question', decorations: ['non-blocking'], blocking: false, where,
+      subject: `${c.label} passed without a readable findings list; what did it check?`,
+      problem: 'nothing shows what this session found', fix: 're-request this review',
+    }]
+  })
+  const blocks = merged.map((f, i) => renderFinding(f, `F${i + 1}`))
+  return `${FINDINGS_HEADING}\n\n${blocks.length === 0 ? 'None.' : blocks.join('\n\n')}`
+}
+
+/**
+ * A chunk's text as it may stand ABOVE the merged list, unable to hide it.
+ * With `merged`, the findings that list carries are left out here. Any other
+ * findings section stays in full, under a heading that is not the contract's
+ * and with IDs that are not the merged list's (`F1` → `chunk F1`). A code block
+ * the chunk never closed is closed.
+ */
+export function chunkProse(text: string, merged: boolean): string {
+  const reading = readFindings(text)
+  const lines = linesOf(text)
+  const kept = merged && reading.kind === 'read'
+    ? [...lines.slice(0, reading.start), ...lines.slice(reading.end)]
+    : lines
+  const { unclosed } = scanFences(kept)
+  return [
+    ...kept.map((l) => (FINDINGS_HEADING_RE.test(l) ? '#### Findings as this chunk wrote them'
+      : FINDING_LIKE_RE.test(l) ? l.replace(/F(?=\d)/i, 'chunk F') : l)),
+    ...(unclosed === undefined ? [] : [unclosed]),
+  ].join('\n').trim()
 }
 
 // ---------------------------------------------------------------------------
@@ -337,14 +536,10 @@ export function diffAnchors(diff: string): Set<string> {
  *  `id` is the finding's ID in the COMPOSED list — its profile's prefix
  *  (`reviewIdPrefix`) and its number WITHIN that profile, so the ID itself
  *  names the profile and the old `[reviewer]` tag is gone (#3866). */
-function renderFinding(f: ReviewFinding, id: string, anchored: boolean): string {
-  const where = f.path !== undefined && f.line !== undefined ? `${f.path}:${f.line}` : '(no line named)'
-  const anchorNote = f.path !== undefined && f.line !== undefined && !anchored
-    ? ' — not a line this diff changes, so it stays in the body here'
-    : ''
+function renderFinding(f: Omit<ReviewFinding, 'n'>, id: string, anchorNote = ''): string {
   return [
     `${id} ${f.label} (${f.decorations.join(', ')}): ${f.subject}`,
-    `- path: ${where}${anchorNote}`,
+    `- path: ${f.where || '(no line named)'}${anchorNote}`,
     `- problem: ${f.problem}`,
     `- fix: ${f.fix}`,
   ].join('\n')
@@ -405,8 +600,8 @@ export function buildReviewPayload(
     anyBlocking ||= failByVerdict
     const findings = parseFindings(input.text)
     if (findings === undefined) {
-      // A verdict whose text carries no readable findings section (a
-      // chunk-composed text). A FAIL still rejects; a PASS cannot approve,
+      // A verdict whose text carries no readable findings section (one the
+      // re-ask recovered). A FAIL still rejects; a PASS cannot approve,
       // because nothing shows what was checked. Its full text is folded below.
       anyUnparsed = true
       blocks.push(
@@ -422,7 +617,9 @@ export function buildReviewPayload(
     for (const f of findings) {
       const id = nextId(input.reviewer)
       const anchored = f.path !== undefined && f.line !== undefined && anchors.has(`${f.path}:${f.line}`)
-      blocks.push(renderFinding(f, id, anchored))
+      blocks.push(renderFinding(f, id, f.path !== undefined && !anchored
+        ? ' — not a line this diff changes, so it stays in the body here'
+        : ''))
       if (f.label === 'question') anyQuestion = true
       if (f.blocking) {
         anyBlocking = true
