@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { availableParallelism } from 'node:os'
 import { dirname, join, normalize } from 'node:path'
 import { describe, it, expect, afterAll, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
@@ -709,14 +708,9 @@ function runs(condition: string | undefined, flags: Flags, e: (typeof EVENTS)[nu
   return truthy(evalExpression(source, { needs, github: { event_name: e.event } }))
 }
 
-/** Each file's classification, one classifier process per distinct file, a few at a time. */
+/** Each file's classification, one classifier process per distinct file, run together. */
 async function classifyEach(files: readonly string[], script = join(ROOT, SCRIPT)): Promise<Map<string, Flags>> {
-  const out = new Map<string, Flags>()
-  const queue = [...new Set(files)]
-  await Promise.all(Array.from({ length: availableParallelism() }, async () => {
-    for (let f = queue.pop(); f !== undefined; f = queue.pop()) out.set(f, await classifyAsync([f], script))
-  }))
-  return out
+  return new Map(await Promise.all([...new Set(files)].map(async (f) => [f, await classifyAsync([f], script)] as const)))
 }
 
 /** `<script>: <step>` for each consumption a change to the script would not schedule. */
@@ -893,13 +887,25 @@ const runsGuard = (run: string): boolean =>
   run.includes('vitest.orchestrator.config.ts') &&
   (run.includes(GUARD_TEST) || (/--project[= ]fleet-wide\b/.test(run) && !/\.test\.ts\b/.test(run)))
 
-/** The files whose change would not run the guard anywhere, on either event. */
+/** A path no rule names: the fewest flags a file that is not docs-only can set. */
+const UNNAMED = 'a-new-dir/thing.xyz'
+
+/**
+ * The files whose change would not run the guard anywhere, on either event.
+ *
+ * A job `if:` here only gains by a flag being set, so what runs for UNNAMED runs
+ * for every file that is not docs-exempt; only the exempt ones can set less, and
+ * each of those is classified itself. The exemption is the classifier's own.
+ */
 async function unguarded(files: readonly string[], wf = workflow()): Promise<string[]> {
   const steps = Object.values(wf.jobs).flatMap((job) =>
     (job.steps ?? []).filter((s) => runsGuard(s.run ?? '')).map((s) => ({ jobIf: job.if, stepIf: s.if })))
-  const flagsFor = await classifyEach(files)
+  const exemption = /^DOCS_ONLY_EXEMPT_RE='([^']+)'$/m.exec(read(SCRIPT))?.[1]
+  expect(exemption, 'the classifier no longer declares its docs exemption: this shortcut is unfounded').toBeDefined()
+  const exempt = new RegExp(exemption as string)
+  const flagsFor = await classifyEach([UNNAMED, ...files.filter((f) => exempt.test(f))])
   return files.filter((file) => EVENTS.some((e) => {
-    const flags = flagsFor.get(file) as Flags
+    const flags = flagsFor.get(exempt.test(file) ? file : UNNAMED) as Flags
     return !steps.some((s) => runs(s.jobIf, flags, e) && runs(s.stepIf, flags, e))
   }))
 }
@@ -923,8 +929,11 @@ describe('the consumer guard runs for everything it derives consumers from (#389
     expect(await unguarded(inputs), 'inputs of the consumer guard that no job runs it for').toEqual([])
   })
 
-  it('a path nobody has classified runs it', async () => {
-    expect(await unguarded(['a-new-dir/thing.xyz', 'a-new-file'])).toEqual([])
+  it('a path nobody has classified runs it, and really is the floor: docs_only=false and no other flag', async () => {
+    expect(await unguarded([UNNAMED, 'a-new-file'])).toEqual([])
+    const flags = classify([UNNAMED])
+    expect(Object.entries(flags).filter(([k, v]) => v === 'true' && k !== 'app')).toEqual([])
+    expect(flags).toMatchObject({ docs_only: 'false' })
   })
 
   it('break-it: without the repo-tests step, a spec-only change is reported', async () => {
