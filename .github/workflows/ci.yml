@@ -2486,6 +2486,14 @@ jobs:
           wait_for_signal: 'true'
           wait_for_sip_bridge: 'true'
 
+      # Every emulator step below ends in the action's `adb emu kill`, after which it
+      # waits for qemu with no limit of its own. A qemu that ignored the kill held a
+      # green shard until the job timeout cancelled it (#3875). The watchdog force-kills
+      # this job's emulator processes past a deadline: each step's pre-launch script
+      # sets one past its boot timeout, and its script shortens it as it ends.
+      - name: Start the emulator teardown watchdog
+        run: bash scripts/ci/emulator-teardown.sh watch
+
       # Pre-booting the AVD here leaves the SDK packages installed, so the test
       # step's own `sdkmanager --install` is a no-op instead of a fresh download,
       # and puts that download behind the retries below.
@@ -2523,7 +2531,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           emulator-boot-timeout: 600
-          script: echo "AVD snapshot created and cached."
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 720
+          script: |
+            echo "AVD snapshot created and cached."
+            bash scripts/ci/emulator-teardown.sh deadline 60
 
       # Retries get a shorter boot budget than the first attempt. The snapshot
       # is optional and measured boots take 24-31s, so 300s is ample; this caps
@@ -2541,7 +2552,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           emulator-boot-timeout: 300
-          script: echo "AVD snapshot created and cached."
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 420
+          script: |
+            echo "AVD snapshot created and cached."
+            bash scripts/ci/emulator-teardown.sh deadline 60
 
       - name: Create AVD snapshot (retry 2)
         id: avd-create-retry2
@@ -2555,7 +2569,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           emulator-boot-timeout: 300
-          script: echo "AVD snapshot created and cached."
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 420
+          script: |
+            echo "AVD snapshot created and cached."
+            bash scripts/ci/emulator-teardown.sh deadline 60
 
       # The tests run either way — the test step creates the AVD itself. But a
       # failed attempt can leave a half-created or half-booted AVD behind, and
@@ -2630,6 +2647,11 @@ jobs:
           # (.github/scripts/classify-infra-failure.py, #2446) reads the absence
           # of this file as "the emulator never came up and no test ran".
           : > /tmp/android-e2e-script-started
+
+          # No emulator deadline while the tests run; however this script ends, the
+          # action kills the emulator next, so it has 60s to be gone (#3875).
+          bash scripts/ci/emulator-teardown.sh disarm
+          trap 'bash scripts/ci/emulator-teardown.sh deadline 60' EXIT
 
           # Forward host port 3000 into emulator so localhost:3000 works inside the app
           adb reverse tcp:3000 tcp:3000
@@ -2716,6 +2738,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           emulator-boot-timeout: 600
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 720
           script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}" "${{ steps.shard-features.outputs.tags }}"
 
       # Decide whether attempt 1 failed because of the runner. The job fails here
@@ -2786,6 +2809,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           emulator-boot-timeout: 600
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 720
           script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}" "${{ steps.shard-features.outputs.tags }}"
 
       - name: Say how the infrastructure retry ended
@@ -2801,6 +2825,10 @@ jobs:
             echo "::error title=android-e2e FAILED after infrastructure retry::shard $SHARD failed again on attempt 2 (outcome: $RETRY_OUTCOME). A failure that survives a retry is not a flake."
             printf '### android-e2e shard %s: FAILED after an infrastructure retry\n' "$SHARD" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Report a hung emulator teardown
+        if: always()
+        run: bash scripts/ci/emulator-teardown.sh report
 
       - name: Smoke check sidecar health endpoints
         if: always()
