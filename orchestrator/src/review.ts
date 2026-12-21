@@ -1256,9 +1256,9 @@ export function reviewFilesSection(
  * and nothing else?" and the `## Pull request` section used to carry the PR
  * NUMBER and nothing else (`FLEET_CI_PR`, ci.ts), so that question had no
  * answerable form: the claim was never in the prompt (#1696). The pipeline
- * already read the description — `decideReviewSet` passes it to
- * `requiredAdditionalReviewers` to decide whether the crypto reviewer joins
- * the set — and then discarded it before any prompt was built.
+ * already read the title and body — and then discarded them before any prompt
+ * was built. (Prose no longer selects profiles, #3866; the claim is shown to
+ * the reviewers, not scanned for keywords.)
  *
  * Optional everywhere it travels. A caller with no PR (the pre-PR review
  * loop, `runReviewLoop`) or an unreadable PR read passes nothing and gets
