@@ -105,6 +105,9 @@
 
 # Strip debug and verbose log calls from release builds (L05/L06).
 # R8 treats these as side-effect-free and removes them entirely.
+# This is a second layer only: the release logcat decision (#3916) is enforced by
+# org.llamenos.hotline.logging.AppLog, the one place app log calls go through —
+# never rely on this stripping alone.
 -assumenosideeffects class android.util.Log {
     public static int d(...);
     public static int v(...);

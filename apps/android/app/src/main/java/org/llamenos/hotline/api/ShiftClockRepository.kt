@@ -1,6 +1,5 @@
 package org.llamenos.hotline.api
 
-import android.util.Log
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -8,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.protocol.MyStatusResponse
 import java.io.IOException
 import java.time.Instant
@@ -78,10 +78,10 @@ class ShiftClockRepository @Inject constructor(
                 reconcile(hubId, observed, serverClockedInAt = null)
                 return HeartbeatOutcome.LOST
             }
-            Log.w(TAG, "heartbeat to hub $hubId failed: ${e.message}")
+            AppLog.w(TAG, "heartbeat failed", detail = "hub=$hubId", cause = e)
             return HeartbeatOutcome.UNREACHABLE
         } catch (e: IOException) {
-            Log.w(TAG, "heartbeat to hub $hubId failed: ${e.message}")
+            AppLog.w(TAG, "heartbeat failed", detail = "hub=$hubId", cause = e)
             return HeartbeatOutcome.UNREACHABLE
         }
         return HeartbeatOutcome.ALIVE
@@ -110,10 +110,10 @@ class ShiftClockRepository @Inject constructor(
             apiService.request<MyStatusResponse>("GET", "/api/hubs/$hubId/shifts/my-status")
         } catch (e: ApiException) {
             if (e.code == 404 || e.code == 403) reconcile(hubId, observed, serverClockedInAt = null)
-            else Log.w(TAG, "shift status of hub $hubId unavailable: ${e.message}")
+            else AppLog.w(TAG, "shift status unavailable", detail = "hub=$hubId", cause = e)
             return
         } catch (e: IOException) {
-            Log.w(TAG, "shift status of hub $hubId unavailable: ${e.message}")
+            AppLog.w(TAG, "shift status unavailable", detail = "hub=$hubId", cause = e)
             return
         }
         val clockedInAt = if (status.clockedIn) status.clockedInAt ?: observed ?: Instant.now().toString() else null
