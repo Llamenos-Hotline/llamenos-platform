@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { scrubSecrets } from '../../orchestrator/src/scrub-secrets.js'
-import { fakeInstallationToken, fakeJwt } from './fake-credentials.js'
+import { fakeFineGrainedPat, fakeInstallationToken, fakeJwt } from './fake-credentials.js'
 import { throwawayPrivateKeyPem } from './pem-fixtures.js'
 
 const PEM = throwawayPrivateKeyPem()
@@ -25,6 +25,13 @@ describe('scrubSecrets', () => {
   it('scrubs a token, a JWT and a PEM it was never told about, by shape alone', () => {
     const jwt = fakeJwt()
     assertClean(scrubSecrets(`leaked ${TOKEN} and ${jwt} and ${PEM}`), jwt)
+  })
+
+  it('scrubs a fine-grained PAT it was never told about, wherever it is embedded (#3896)', () => {
+    const pat = fakeFineGrainedPat()
+    expect(pat).toHaveLength(93)
+    expect(scrubSecrets(`token=${pat} https://x:${pat}@github.com TOKEN_${pat}`))
+      .toBe('token=[redacted] https://x:[redacted]@github.com TOKEN_[redacted]')
   })
 
   it('scrubs a PEM whose END marker a length cap cut off', () => {

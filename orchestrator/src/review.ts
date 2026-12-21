@@ -21,7 +21,7 @@ import {
 import { sessionInputDigests, type ReviewSession } from './review-provenance.js'
 import { isFableModel, type FablePassSlot } from './review-budget.js'
 import { FABLE_GUARD_MODEL } from './review-profiles.js'
-import { FINDINGS_CONTRACT, normalizeFindingsVerdict } from './review-findings.js'
+import { chunkProse, FINDINGS_CONTRACT, mergeChunkFindings, normalizeFindingsVerdict } from './review-findings.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -2804,16 +2804,30 @@ export function combineChunkRuns(runs: readonly EngineRun[], plans: readonly Rev
   }).join('\n')
   const header = `This review ran as ${fits}. Each session judged its own parts against both whole trees; the verdicts below are combined.\n\n${table}`
 
+  // The prose of each chunk under its own heading, then ONE findings list
+  // merged from all of them: a list per chunk would leave only the last
+  // chunk's findings readable (#3896).
+  const composed = (): string => {
+    const sections = rows.map((r) => {
+      const judged = r.verdict === 'PASS' || r.verdict === 'FAIL'
+      const said = r.run.reached
+        ? withoutVerdictLine(r.run.assistantText)
+        : `Not reached: ${r.run.diagnostics.trim() || r.run.failureKind || 'no verdict'}`
+      return `### ${r.label}\n\n${chunkProse(said, judged) || '(nothing beyond its findings, which are in the list below)'}`
+    })
+    const judged = rows.flatMap((r) => (r.verdict === 'PASS' || r.verdict === 'FAIL'
+      ? [{ label: r.label, verdict: r.verdict, text: r.run.assistantText, reason: failReason(r.run.assistantText) }]
+      : []))
+    return `${header}\n\n${sections.join('\n\n')}\n\n${mergeChunkFindings(judged)}`
+  }
+
   const failed = rows.filter((r) => r.verdict === 'FAIL')
   if (failed.length > 0) {
     const first = failed[0] as typeof rows[number]
     const reason = failReason(first.run.assistantText) || CHUNK_FAIL_FALLBACK_REASON
-    const sections = rows.map((r) => r.run.reached
-      ? `### ${r.label}\n\n${withoutVerdictLine(r.run.assistantText)}`
-      : `### ${r.label}\n\nNot reached: ${r.run.diagnostics.trim() || r.run.failureKind || 'no verdict'}`)
     return {
       reached: true, engine: first.run.engine, fallbackFor: first.run.fallbackFor, diagnostics: '',
-      assistantText: `${header}\n\n${sections.join('\n\n')}\n\nVERDICT: FAIL \u2014 ${reason}`,
+      assistantText: `${composed()}\n\nVERDICT: FAIL \u2014 ${reason}`,
       ...(coverage === undefined ? {} : { coverage }),
     }
   }
@@ -2841,7 +2855,6 @@ export function combineChunkRuns(runs: readonly EngineRun[], plans: readonly Rev
     }
   }
 
-  const sections = rows.map((r) => `### ${r.label}\n\n${withoutVerdictLine(r.run.assistantText)}`)
   const engines = new Set(rows.map((r) => r.run.engine))
   const only = rows[0] as typeof rows[number]
   return {
@@ -2849,7 +2862,7 @@ export function combineChunkRuns(runs: readonly EngineRun[], plans: readonly Rev
     engine: engines.size === 1 ? only.run.engine : undefined,
     ...(engines.size === 1 && only.run.fallbackFor !== undefined ? { fallbackFor: only.run.fallbackFor } : {}),
     diagnostics: '',
-    assistantText: `${header}\n\n${sections.join('\n\n')}\n\nVERDICT: PASS`,
+    assistantText: `${composed()}\n\nVERDICT: PASS`,
     ...(coverage === undefined ? {} : { coverage }),
   }
 }
