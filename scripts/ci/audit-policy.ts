@@ -1,5 +1,5 @@
 /**
- * audit-policy.ts — what a `bun audit` finding is allowed to do to a merge (#3796).
+ * audit-policy.ts — what a dependency advisory is allowed to do to a merge (#3796, #3921).
  *
  * Pure and offline: audit output, the allowlist, the tracking issues and the clock all come
  * in as arguments, so every rule is testable with stubbed output (audit-policy.test.ts).
@@ -7,6 +7,7 @@
  * SCOPE. `bun audit --prod` reports only packages reachable from a production dependency:
  * the server's runtime AND the client runtime libraries bundled into the web and desktop
  * apps (they are `dependencies`, never `devDependencies`). That set is `production`.
+ * (audit-ecosystems.ts says what `production` is for the other ecosystems.)
  * Whatever the full `bun audit` reports beyond it is `tooling`: it runs on developer
  * machines and in CI, and ships nowhere. Scope is only ever read from the audit; no
  * package list is kept here that could drift, and no finding is promoted or demoted by
@@ -34,12 +35,20 @@ export type Scope = 'production' | 'tooling'
 
 const SEVERITIES: ReadonlySet<string> = new Set(['low', 'moderate', 'high', 'critical'])
 const GHSA_RE = /GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}/i
+const ADVISORY_ID_RE = /GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|(RUSTSEC|PYSEC|CVE)-\d{4}-\d+/i
+
+/** The first advisory id in `text`, in canonical case, or `undefined`. */
+export function canonicalAdvisoryId(text: string): string | undefined {
+  const id = ADVISORY_ID_RE.exec(text)?.[0]
+  if (!id) return undefined
+  return /^ghsa-/i.test(id) ? `GHSA-${id.slice(5).toLowerCase()}` : id.toUpperCase()
+}
 
 export interface Advisory {
   /** Repo-relative directory the audit ran in (`.` is the root). */
   readonly tree: string
   readonly pkg: string
-  /** Canonical GHSA id, as it appears in the advisory URL. */
+  /** Canonical advisory id: GHSA for Bun and RubyGems findings, RUSTSEC for crates (see canonicalAdvisoryId). */
   readonly ghsa: string
   readonly severity: Severity
   readonly title: string
@@ -145,12 +154,12 @@ export function parseTracking(text: string): TrackingRecord[] {
     // The issues API also lists pull requests; a PR carrying the label is not a tracking issue.
     if (issue.pull_request) continue
     const title = typeof issue.title === 'string' ? issue.title : ''
-    const ghsa = GHSA_RE.exec(title)?.[0]
+    const ghsa = canonicalAdvisoryId(title)
     if (!ghsa) throw new AuditUnreadableError(what, `#${String(issue.number)} carries the ${TRACKING_LABEL} label but its title names no advisory`)
     const createdAt = typeof issue.created_at === 'string' ? issue.created_at : ''
     if (Number.isNaN(Date.parse(createdAt))) throw new AuditUnreadableError(what, `#${String(issue.number)} has no readable created_at`)
     out.push({
-      ghsa: `GHSA-${ghsa.slice(5).toLowerCase()}`,
+      ghsa,
       createdAt,
       state: issue.state === 'closed' ? 'closed' : 'open',
       number: typeof issue.number === 'number' ? issue.number : 0,
@@ -270,5 +279,6 @@ export function renderVerdict(v: Verdict): string[] {
 }
 
 /** True when a path is a dependency manifest or lockfile: the files whose change makes tooling-only highs blocking. */
-export const MANIFEST_RE = /(^|\/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/
+export const MANIFEST_RE =
+  /(^|\/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|Gemfile(\.lock)?|Package\.(swift|resolved)|requirements\.(in|txt|yml))$/
 export const changesDependencies = (changedFiles: readonly string[]): boolean => changedFiles.some((f) => MANIFEST_RE.test(f))

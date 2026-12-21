@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
 /**
- * audit-dependency-trees.ts — `bun audit` over EVERY dependency tree the repo resolves (#3389).
+ * audit-dependency-trees.ts — every dependency tree the repo resolves, audited (#3389, #3921).
+ *
+ * The Bun trees are planned and run here; Cargo, RubyGems, pip and SwiftPM lockfiles in
+ * audit-ecosystems.ts, which also refuses any other lockfile.
  *
  * `bun audit` reads the lockfile of the directory it runs in, nothing else. The root
  * `workspaces` list pulls `packages/*`, `apps/worker`, `src/client` and `site` into the root lockfile;
@@ -35,8 +38,14 @@
  *   bun scripts/ci/audit-dependency-trees.ts --sync-tracking                          scheduled audit
  *   bun scripts/ci/audit-dependency-trees.ts --list                                   print the trees and exit
  *
+ * Needs `cargo` + `cargo-deny` and `osv-scanner` on PATH (versions pinned in ci.yml / audit.yml).
+ *
  * `--deps-changed` is `true` (default — the strict reading), `false`, or `git`: diff
  * HEAD^1..HEAD, which is this change on a PR merge ref and on a merge-queue entry.
+ *
+ * A RustSec notice (unmaintained, unsound) is not a vulnerability and gets no deadline: it
+ * blocks only the change that introduces the crate (absent from HEAD^1's lockfile), and is a
+ * warning everywhere else. deny.toml's dated ignores are the way to accept one.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -53,6 +62,7 @@ import {
   type Finding,
   type TrackingRecord,
 } from './audit-policy'
+import { auditLocks, lockedCrates, planLockfiles, type Notice } from './audit-ecosystems'
 import { applySync, listTrackingIssues, planSync } from './audit-tracking'
 
 export const ALLOWLIST_PATH = '.github/ci/audit-allowlist.txt'
@@ -134,11 +144,11 @@ export function planTrees(trackedFiles: readonly string[], readText: (path: stri
   return { trees: treeList, problems }
 }
 
-/** GHSA ids of every allowlisted advisory. The allowlist applies to both scopes. */
+/** Advisory ids of every allowlisted advisory. The allowlist applies to both scopes. */
 export function allowlistIds(allowlistText: string): string[] {
   const ids: string[] = []
   for (const line of allowlistText.split('\n')) {
-    const m = /^(GHSA-[a-z0-9-]+)/.exec(line)
+    const m = /^((?:GHSA|RUSTSEC|PYSEC|CVE)-[A-Za-z0-9-]+)/.exec(line)
     if (m?.[1]) ids.push(m[1])
   }
   return ids
@@ -192,27 +202,49 @@ function depsChanged(mode: string): boolean {
   return changesDependencies(r.stdout.split('\0').filter(Boolean))
 }
 
+/** Whether this change brings in the crate a notice is about. `mode` is `--deps-changed`. */
+export function introduces(n: Pick<Notice, 'tree' | 'pkg'>, mode: string, baseLock: (path: string) => string | null): boolean {
+  if (mode !== 'git') return mode === 'true'
+  const before = baseLock(`${n.tree}/Cargo.lock`)
+  return before === null || !lockedCrates(before).has(n.pkg)
+}
+
+/** A file as it was before this change; `null` when it did not exist. depsChanged() has already proved HEAD^1 does. */
+function gitBaseFile(path: string): string | null {
+  const r = spawnSync('git', ['show', `HEAD^1:${path}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return r.status === 0 ? r.stdout : null
+}
+
 function main(): number {
-  const plan = planTrees(gitTrackedFiles(), (p) => readFileSync(p, 'utf8'))
+  const files = gitTrackedFiles()
+  const read = (p: string): string => readFileSync(p, 'utf8')
+  const plan = planTrees(files, read)
+  const locks = planLockfiles(files, read)
+  const problems = [...plan.problems, ...locks.problems]
+  const audited = [...plan.trees, ...locks.cargo, ...locks.osv]
 
   if (process.argv.includes('--list')) {
-    for (const t of plan.trees) console.log(t)
-    return plan.problems.length === 0 ? 0 : 1
+    for (const t of audited) console.log(t)
+    for (const p of problems) console.error(p)
+    return problems.length === 0 ? 0 : 1
   }
 
-  for (const p of plan.problems) console.error(`::error title=unaudited dependency tree::${p}`)
+  for (const p of problems) console.error(`::error title=unaudited dependency tree::${p}`)
   if (plan.trees.length === 0) {
     console.error('::error title=unaudited dependency tree::no tracked bun lockfile found — the audit would measure nothing')
     return 1
   }
 
   const allowlist = new Set(allowlistIds(readFileSync(ALLOWLIST_PATH, 'utf8')))
-  console.log(`Auditing ${plan.trees.length} dependency tree(s): ${plan.trees.join(', ')}`)
+  console.log(`Auditing ${audited.length} dependency tree(s): ${audited.join(', ')}`)
   console.log(`Allowlisted advisories (${ALLOWLIST_PATH}, both scopes): ${allowlist.size}`)
 
   let findings: Finding[]
+  let notices: readonly Notice[]
   try {
-    findings = auditTrees(plan.trees)
+    const other = auditLocks(locks)
+    findings = [...auditTrees(plan.trees), ...classify(other.all, other.prod)]
+    notices = other.notices
   } catch (e) {
     if (!(e instanceof AuditUnreadableError)) throw e
     console.error(`::error title=audit evidence unreadable::${e.message} — failing closed; this is not "no advisories"`)
@@ -259,15 +291,23 @@ function main(): number {
     }
   }
 
+  const mode = scheduled ? 'false' : (flag('deps-changed') ?? 'true')
+  let introduced = 0
+  for (const n of notices) {
+    const blocks = introduces(n, mode, gitBaseFile)
+    if (blocks) introduced++
+    console.log(`::${blocks ? 'error' : 'warning'} title=audit ${blocks ? 'blocks' : 'notes'} (${n.kind})::${n.pkg} (${n.id}, tree ${n.tree}) — ${n.title}${blocks ? '; this change introduces the crate — drop it, or accept it with a dated ignore in deny.toml' : ''}`)
+  }
+
   const verdict = decide({ findings, allowlist, depsChanged: changed, tracking, now })
   console.log(`dependencies changed by this change: ${changed}`)
   for (const l of renderVerdict(verdict)) console.log(l)
 
-  if (verdict.blocked || plan.problems.length > 0) {
-    console.error(`\naudit FAILED — ${verdict.blocks.length} blocking finding(s)${plan.problems.length > 0 ? `, ${plan.problems.length} unaudited tree problem(s)` : ''}`)
+  if (verdict.blocked || introduced > 0 || problems.length > 0) {
+    console.error(`\naudit FAILED — ${verdict.blocks.length + introduced} blocking finding(s)${problems.length > 0 ? `, ${problems.length} unaudited tree problem(s)` : ''}`)
     return 1
   }
-  console.log(`\naudit passed over ${plan.trees.length} tree(s)`)
+  console.log(`\naudit passed over ${audited.length} tree(s)`)
   return 0
 }
 

@@ -197,6 +197,13 @@ describe('CI wiring', () => {
     'scripts/ci/audit-dependency-trees.ts',
     'scripts/ci/audit-policy.ts',
     'scripts/ci/audit-tracking.ts',
+    'scripts/ci/audit-ecosystems.ts',
+    'apps/desktop/Cargo.lock',
+    'packages/crypto/Cargo.toml',
+    'deny.toml',
+    'apps/ios/Gemfile.lock',
+    'apps/ios/Package.resolved',
+    'deploy/ansible/requirements.txt',
   ])('a change to %s triggers the audit', (file) => {
     expect(auditRe.test(file)).toBe(true)
   })
