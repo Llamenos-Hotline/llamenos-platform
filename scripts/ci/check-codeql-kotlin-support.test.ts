@@ -19,12 +19,12 @@ afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'check-codeql-kotlin-support.ts')
 const REPO = join(import.meta.dir, '..', '..')
-const SHA = '915412ff23e8b7659517e607487dbeae018f2934'
-const GAP = 'kotlin=2.5.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.5;issue=3911'
+const SHA = '536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
+const GAP = 'kotlin=2.5.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.7;issue=3911'
 
 /** A minimal staged-job workflow: one codeql-action pin and an optional gap env. */
 function workflow(opts: { pin?: string; gap?: string | null } = {}): string {
-  const pin = opts.pin ?? 'v4.39.5'
+  const pin = opts.pin ?? 'v4.39.7'
   const gap = opts.gap === undefined ? GAP : opts.gap
   const env = gap === null ? '' : `    env:\n      CODEQL_KOTLIN_GAP: "${gap}"\n`
   return `name: CodeQL
@@ -111,7 +111,7 @@ describe('SUPPORTED: Kotlin below the ceiling', () => {
   })
 
   test('a stale skip while Kotlin is supported is a coverage hole — FAILS', () => {
-    const v = runGuard(workflow({ gap: 'kotlin=2.4.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.5;issue=3911' }), catalog('2.4.0'))
+    const v = runGuard(workflow({ gap: 'kotlin=2.4.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.7;issue=3911' }), catalog('2.4.0'))
     expect(v.exitCode).toBe(1)
     expect(v.stderr).toContain('stale')
     expect(v.stderr).toContain('remove')
@@ -120,7 +120,7 @@ describe('SUPPORTED: Kotlin below the ceiling', () => {
 
 describe('GAP: Kotlin at or above the ceiling', () => {
   test('the boundary is exclusive: 2.4.30 is NOT supported', () => {
-    const v = runGuard(workflow({ gap: 'kotlin=2.4.30;ceiling=2.4.30;codeql=2.27.7;action=v4.39.5;issue=3911' }), catalog('2.4.30'))
+    const v = runGuard(workflow({ gap: 'kotlin=2.4.30;ceiling=2.4.30;codeql=2.27.7;action=v4.39.7;issue=3911' }), catalog('2.4.30'))
     expect(v.exitCode, v.stderr).toBe(0)
     expect(v.output).toContain('skip=true')
   })
@@ -137,7 +137,7 @@ describe('GAP: Kotlin at or above the ceiling', () => {
   })
 
   test('numeric comparison, not string order: 2.10.0 exceeds 2.4.30', () => {
-    const v = runGuard(workflow({ gap: 'kotlin=2.10.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.5;issue=3911' }), catalog('2.10.0'))
+    const v = runGuard(workflow({ gap: 'kotlin=2.10.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.7;issue=3911' }), catalog('2.10.0'))
     expect(v.exitCode, v.stderr).toBe(0)
     expect(v.output).toContain('skip=true')
   })
@@ -158,8 +158,8 @@ describe('GAP: Kotlin at or above the ceiling', () => {
   })
 
   test.each([
-    ['ceiling', 'kotlin=2.5.0;ceiling=2.9.0;codeql=2.27.7;action=v4.39.5;issue=3911'],
-    ['codeql', 'kotlin=2.5.0;ceiling=2.4.30;codeql=2.99.0;action=v4.39.5;issue=3911'],
+    ['ceiling', 'kotlin=2.5.0;ceiling=2.9.0;codeql=2.27.7;action=v4.39.7;issue=3911'],
+    ['codeql', 'kotlin=2.5.0;ceiling=2.4.30;codeql=2.99.0;action=v4.39.7;issue=3911'],
     ['action', 'kotlin=2.5.0;ceiling=2.4.30;codeql=2.27.7;action=v4.99.0;issue=3911'],
   ])('a mismatched %s in the record fails', (_field, gap) => {
     const v = runGuard(workflow({ gap }), catalog('2.5.0'))
@@ -174,7 +174,7 @@ describe('the tripwire: a CodeQL pin move must be re-verified', () => {
     expect(v.exitCode).toBe(1)
     expect(v.stderr).toContain('pinned at v4.40.0')
     expect(v.stderr).toContain('Re-verify')
-    expect(v.stderr).toContain('v4.39.5')
+    expect(v.stderr).toContain('v4.39.7')
   })
 
   test('the tripwire fires even when the gap is otherwise recorded', () => {

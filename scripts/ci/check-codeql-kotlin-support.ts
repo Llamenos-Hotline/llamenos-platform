@@ -38,12 +38,13 @@
  * laptop agree (same convention as scripts/check-codeql-languages.ts).
  *
  * Evidence for the ceiling (verified 2026-12-21):
- *   - github/codeql-cli-binaries v2.27.7 (2026-12-14) is the LATEST release;
- *     codeql-action v4.39.5 (the pin in codeql.yml) bundles the 2.27.x line.
- *   - CodeQL docs, "Supported languages and frameworks": Kotlin row reads
- *     "Kotlin 1.8.0 to 2.4.2x" —
- *     https://codeql.github.com/docs/codeql-overview/supported-languages-and-frameworks/
- *   - The extractor's own diagnostic, github/codeql
+ *   - codeql-action v4.39.7 (the pin in codeql.yml) bundles CodeQL 2.27.7:
+ *     `cliVersion` in github/codeql-action src/defaults.json at that tag.
+ *   - github/codeql-cli-binaries v2.27.7 (2026-12-14) is the LATEST release.
+ *   - CodeQL "Supported languages and frameworks" at that release (github/codeql
+ *     codeql-cli/v2.27.7, docs/codeql/reusables/supported-versions-compilers.rst):
+ *     Kotlin row reads "Kotlin 1.8.0 to 2.4.2x".
+ *   - The extractor's own diagnostic at the same tag, github/codeql
  *     java/ql/integration-tests/kotlin/all-platforms/diagnostics/kotlin-version-too-new/diagnostics.expected:
  *     "The Kotlin version installed (…) is too recent for this version of
  *     CodeQL. Install a version lower than 2.4.30."
@@ -78,7 +79,7 @@ const GAP_ENV = 'CODEQL_KOTLIN_GAP'
  * Sources are in the file header. When a new CodeQL is verified, update these
  * together with the CODEQL_KOTLIN_GAP marker in codeql.yml — one PR.
  */
-const ACTION_VERSION = 'v4.39.5'
+const ACTION_VERSION = 'v4.39.7'
 const CODEQL_CLI = '2.27.7'
 /** Exclusive upper bound: the extractor supports Kotlin strictly BELOW this. */
 const KOTLIN_CEILING = '2.4.30'
