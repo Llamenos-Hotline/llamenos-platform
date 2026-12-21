@@ -57,6 +57,8 @@ In the Meta developer dashboard:
 3. Set the Verify Token to the same string you'll enter in Llamenos admin settings
 4. Subscribe to the `messages` webhook field
 
+If you have more than one hub, also [give the WhatsApp number to its hub](/docs/deploy/#which-hub-a-message-belongs-to).
+
 Meta will send a GET request to verify the webhook. Your server will respond with the challenge if the verify token matches.
 
 ## 3. Enable WhatsApp in admin settings

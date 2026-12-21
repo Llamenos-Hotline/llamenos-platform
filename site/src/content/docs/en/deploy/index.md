@@ -82,6 +82,24 @@ After deploying, point your telephony provider's webhooks to your deployment URL
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook?hub=<hubId>` |
 | Signal | Forward to `https://your-domain/api/messaging/signal/webhook?hub=<hubId>` |
 
+### Which hub a message belongs to
+
+Replace `<hubId>` with the hub that should receive the channel's messages. The messaging settings are shared by the whole deployment, so the server also checks that each message really is for the hub in the URL:
+
+| Channel | How the hub is confirmed |
+|---------|--------------------------|
+| SMS through Twilio or SignalWire, WhatsApp through Twilio | The provider's signature covers the whole URL. Nothing to set up. |
+| SMS through Vonage or Plivo, WhatsApp through Meta, Signal | The number the message was sent to is one of the hub's phone numbers. |
+| Telegram, RCS | The hub is the only one that has the channel switched on. |
+
+With a single hub there is nothing to do. With several hubs:
+
+- Give each messaging number to its hub. An instance administrator sets a hub's main number under **Phone Number** when editing the hub, and can set several with `phoneNumbers` on `PATCH /api/hubs/:hubId`.
+- If a number belongs to no hub, the rule for Telegram and RCS applies to it.
+- Switch Telegram and RCS on in one hub only.
+
+A message for another hub is refused with `403`. If more than one hub could be meant, the message is refused with `503` and the server logs the reason. Fix the setup, and the message is stored if the provider is still retrying.
+
 For provider-specific setup: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), [Asterisk](/docs/deploy/providers/asterisk), [SMS](/docs/deploy/providers/sms), [WhatsApp](/docs/deploy/providers/whatsapp), [Signal](/docs/deploy/providers/signal).
 
 ## Next steps
