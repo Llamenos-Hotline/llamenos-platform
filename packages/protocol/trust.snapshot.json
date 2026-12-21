@@ -225,7 +225,7 @@
     "apps/android/app/src/main/java/org/llamenos/hotline/api/CertificatePins.kt::buildPinner#0": "a1788385388bd164",
     "apps/android/app/src/main/java/org/llamenos/hotline/api/CertificatePins.kt::hostOf#0": "a449f4604a546605",
     "apps/android/app/src/main/java/org/llamenos/hotline/api/CertificatePins.kt::pinnerFor#0": "b7adc01c3d840617",
-    "apps/android/app/src/main/java/org/llamenos/hotline/telephony/LinphoneService.kt::applyTlsTrustAnchor#0": "4d0cb1b36c921719",
+    "apps/android/app/src/main/java/org/llamenos/hotline/telephony/LinphoneService.kt::applyTlsTrustAnchor#0": "5a78fa78ae787538",
     "apps/desktop/src/api_config.rs::check_backend_url#0": "667b3f54c4427e5d",
     "apps/desktop/src/api_config.rs::configured_pins#0": "f62c61f51da93f7b",
     "apps/desktop/src/api_config.rs::is_loopback_host#0": "8579133c4d757919",

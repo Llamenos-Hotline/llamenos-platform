@@ -137,7 +137,7 @@ class ShiftHeartbeat @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AppLog.w(TAG, "$what failed", cause = e)
+            AppLog.w(TAG, "shift step failed", detail = what, cause = e)
         }
     }
 

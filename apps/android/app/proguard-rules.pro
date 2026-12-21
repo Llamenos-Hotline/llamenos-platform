@@ -112,3 +112,9 @@
     public static int d(...);
     public static int v(...);
 }
+
+# Keep exception class NAMES (#3916, F5). AppLog renders a release log's cause as its
+# class name (e.g. "[ApiException HTTP 503]"); without this, R8 renames exceptions and a
+# release log shows "[b]" — useless for diagnosis. Names only: members are still shrunk
+# and obfuscated, and a class name carries no PII. allowshrinking lets unused ones go.
+-keepnames class * extends java.lang.Throwable

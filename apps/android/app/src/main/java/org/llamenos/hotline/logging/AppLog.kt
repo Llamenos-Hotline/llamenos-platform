@@ -26,9 +26,24 @@ import org.llamenos.hotline.api.ApiException
  * `java.util.logging`, and the Linphone SDK writes its own logcat output.
  *
  * `ReleaseLogcatGuardTest` fails the build when main sources call `android.util.Log`
- * directly, in either spelling.
+ * directly, in either spelling, or pass a dynamic message to AppLog.
  */
 object AppLog {
+
+    /**
+     * The JUL loggers OkHttp's Android artifact configures, from
+     * `okhttp3.internal.platform.android.AndroidLog.knownLoggers` (okhttp-android 5.3.2).
+     * Each gets its OWN level and its own logcat handler with `useParentHandlers = false`,
+     * so silencing the `okhttp3` root alone leaves the children logging. Every one must be
+     * set to OFF. Kept in step with the pinned OkHttp version (libs.versions.toml).
+     */
+    private val OKHTTP_LOGGERS = listOf(
+        "okhttp3",
+        "okhttp3.OkHttpClient",
+        "okhttp3.internal.http2.Http2",
+        "okhttp3.internal.concurrent.TaskRunner",
+        "okhttp3.mockwebserver.MockWebServer",
+    )
 
     /** Test hook: captures what would reach logcat instead of writing it. */
     internal var sink: ((priority: Int, tag: String, message: String, cause: Throwable?) -> Unit)? = null
@@ -58,17 +73,47 @@ object AppLog {
      * Linphone core is created.
      */
     fun init() {
-        // OkHttp 5.x has no android.util.Log calls; it logs through java.util.logging
-        // under the "okhttp3" logger tree. Android installs no JUL handler by default,
-        // but one configured anywhere in the process would carry these to logcat —
-        // release silences the whole tree rather than relying on that default.
-        if (!BuildConfig.DEBUG) {
-            java.util.logging.Logger.getLogger("okhttp3").level = java.util.logging.Level.OFF
+        if (!debug) {
+            silenceOkHttpForRelease()
         }
         // The Linphone SDK (belle-sip / mediastreamer) writes its own logcat output,
         // including SIP messages and credentials-adjacent detail. This is the SDK's
         // switch for it: full detail in debug, nothing in release.
-        org.linphone.core.Factory.instance().enableLogcatLogs(BuildConfig.DEBUG)
+        //
+        // Best-effort, and guarded: Factory.instance() loads the native library, which
+        // may be absent (JVM unit tests, a device missing the packaged .so). Before this
+        // facade the first Factory.instance() call ran inside LinphoneService.initialize()'s
+        // try/catch; moving it to startup must not move it OUTSIDE that protection, or a
+        // missing library would crash the process at onCreate. The app stays usable without
+        // in-app calling, so a failure to silence the SDK is not a failure to start.
+        try {
+            org.linphone.core.Factory.instance().enableLogcatLogs(debug)
+        } catch (e: Throwable) {
+            // Native library unavailable — there is no SDK logcat output to silence.
+        }
+    }
+
+    /**
+     * Silence OkHttp's `java.util.logging` tree in release.
+     *
+     * On Android, Gradle resolves `com.squareup.okhttp3:okhttp` to the **okhttp-android**
+     * artifact (not okhttp-jvm). Its `AndroidLog.enable()` attaches a logcat handler
+     * (`AndroidLogHandler`) to each logger in [OKHTTP_LOGGERS] and sets that logger's level
+     * from `Log.isLoggable` — overriding any level set earlier. It runs when OkHttp's
+     * platform is first built: via the androidx.startup `PlatformInitializer` the artifact
+     * registers (before [android.app.Application.onCreate]), and on the first
+     * `Platform.get()`. So the levels must be set AFTER that initialisation, and on EVERY
+     * configured logger — a parent's OFF does not suppress a child that carries its own
+     * level and handler.
+     */
+    private fun silenceOkHttpForRelease() {
+        // Force the platform (and thus AndroidLog.enable()) to initialise first, so the
+        // levels below are the last word rather than something enable() later resets.
+        // Idempotent: Platform caches its instance, so this never re-runs enable().
+        okhttp3.internal.platform.Platform.get()
+        for (name in OKHTTP_LOGGERS) {
+            java.util.logging.Logger.getLogger(name).level = java.util.logging.Level.OFF
+        }
     }
 
     private fun log(priority: Int, tag: String, message: String, detail: String?, cause: Throwable?) {
