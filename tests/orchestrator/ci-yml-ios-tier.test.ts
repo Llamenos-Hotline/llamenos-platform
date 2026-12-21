@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, afterAll } from 'vitest'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+import { iosIsolationFor } from '../../orchestrator/src/ios-isolation'
 
 afterAll(cleanupTmpDirs)
 
@@ -321,6 +322,22 @@ describe('ios-e2e.yml earns the iOS tier only when its CONTENT changes (#3888)',
 
   it('the narrowing never reaches another FULL file in the same diff', () => {
     expectFull(iosDiff(WORKFLOW, `# c\n${WORKFLOW}`, [IOS_E2E, 'apps/ios/Sources/App.swift']))
+  })
+
+  // #3891: the merge-group isolation question is answered by this same
+  // classification, not by a second reading of the file.
+  it.each<[what: string, base: string | undefined, head: string | undefined, isolate: boolean]>([
+    ['a comment-only edit', WORKFLOW, `# a comment\n${WORKFLOW}`, false],
+    ['a step added to the ui job', WORKFLOW, editJob(WORKFLOW, 'ui'), true],
+    ['a side that cannot be read', undefined, WORKFLOW, true],
+    ['broken YAML', WORKFLOW, `${WORKFLOW}\n  : : [unterminated\n`, true],
+  ])('ios-isolation agrees with the classifier on %s', async (_what, base, head, isolate) => {
+    const verdict = await iosIsolationFor([IOS_E2E], { baseRefName: 'main', headRefOid: 'head' }, {
+      readMergeBase: async () => 'base',
+      readFileAt: async (_path, sha) => (sha === 'base' ? base : head),
+    })
+    expect(verdict.isolate).toBe(isolate)
+    expect(iosDiff(base, head).out.ios_tier).toBe(isolate ? 'full' : 'none')
   })
 
   it('an inert ios-e2e.yml beside an inert ci.yml stays at no tier; the two are classified independently', () => {

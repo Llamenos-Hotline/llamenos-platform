@@ -1648,7 +1648,9 @@ jobs:
   # is green without it having run.
   repo-tests:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.release_only == 'true'
+    # `site` is here for the routing rail below: it reads site/package.json, and
+    # site/ counts as docs-only.
+    if: needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.site == 'true' || needs.changes.outputs.release_only == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1738,6 +1740,13 @@ jobs:
             exit 1
           fi
           exit "$rc"
+
+      # #3898: this rail derives which jobs consume each script and composite action
+      # from the workflows, specs, guard manifests and source trees, so a change to
+      # any of them can break it. backend-unit starts only on `backend` or
+      # `orchestrator`, so it runs here too, in the job that starts for all of them.
+      - name: Check that every script and action change runs its consumers
+        run: bunx vitest run --config vitest.orchestrator.config.ts --project fleet-wide tests/orchestrator/ci-tooling-inputs.test.ts
 
       - name: Upload test log
         if: always()

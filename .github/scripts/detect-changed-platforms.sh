@@ -337,7 +337,8 @@ AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.jso
 # own suites; no other job looks at site/, and DOCS_ONLY_EXEMPT_RE only makes a
 # site change count as "not docs-only" — it names no suite. ci.yml is here because
 # the job's definition lives in it: a gate whose own definition changed has to run.
-SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|scripts/ci/(bun-install-bounded|playwright-deps)\.sh$)'
+# So is the composite action the job installs through (#3891).
+SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|\.github/actions/bun-install/action\.yml$|scripts/ci/(bun-install-bounded|playwright-deps)\.sh$)'
 # The fleet orchestrator has no backend/DB dependency and its safety-rail
 # tests run inside the backend-unit job (see that job's own comment in
 # ci.yml) — its own source and tests must gate that job too, independent of
@@ -465,6 +466,7 @@ DOCS_ONLY_EXEMPT_RE='\.md$|^site/'
 # in the expensive direction and never misses a gate. A consumer that wants the
 # narrowing must run THIS script with those two variables; re-implementing the
 # classification elsewhere is the drift #664 exists to prevent.
+# orchestrator/src/ios-isolation.ts runs it that way for ios-e2e.yml (#3891).
 CI_YML_PATH='.github/workflows/ci.yml'
 IOS_E2E_YML_PATH='.github/workflows/ios-e2e.yml'
 

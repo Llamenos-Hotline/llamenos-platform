@@ -350,7 +350,7 @@ export interface QueueFeedDeps {
   /** The PR diff's merge base — read only for an iOS-scheduling PR whose
    *  isolation turns on a file's content (ios-isolation.ts). */
   readMergeBase: IosIsolationReads['readMergeBase']
-  /** A content-checked file at a commit (ios-isolation.ts's four shapes
+  /** A content-checked file at a commit (ios-isolation.ts's content-checked shapes
    *  only). `undefined` on failure or absence. */
   readFileAt: IosIsolationReads['readFileAt']
   /** The base branch's tip commit — the merge simulation's starting point. */
