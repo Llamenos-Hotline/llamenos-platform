@@ -31,9 +31,6 @@ const VERIFICATION_CODE_LENGTH = 6
  */
 const CODE_REFUSED = 'Invalid or expired verification code'
 
-/** `/initiate` never answers sooner, so finding a member does not show in the timing. */
-const INITIATE_MIN_RESPONSE_MS = 50
-
 /**
  * One refusal for every reason a pubkey may not act as a share holder in a hub:
  * not a member of the hub any more, and not an enrolled share holder. Kept
@@ -445,10 +442,13 @@ export class RecoveryGroupService {
   }
 
   /**
-   * Start a recovery and send its code, answering the same way at the same time
-   * whether or not `userIdentifier` belongs to anyone: `verificationSent` means "if
-   * that is a member's contact, a code is on its way". A send that fails is logged,
-   * not reported, because only a real member's send can fail.
+   * Start a recovery and send its code, answering the same way whether or not
+   * `userIdentifier` belongs to anyone: `verificationSent` means "if that is a
+   * member's contact, a code is on its way".
+   *
+   * Only the search is awaited, and it does the same work for everyone. What
+   * follows a match is neither awaited nor reported: its duration or its failure
+   * would tell the caller there was a member to find.
    */
   async initiateRecovery(params: {
     hubId: string
@@ -457,29 +457,36 @@ export class RecoveryGroupService {
     signalNotifierFn: (identifierHash: string, code: string) => Promise<boolean>
     hmacSecret: string
   }): Promise<{ sessionId: string; verificationSent: boolean }> {
+    const { hubId, userIdentifier, newDevicePubkey, signalNotifierFn, hmacSecret } = params
     const sessionId = crypto.randomUUID()
-    await Promise.all([
-      this.startSessionIfMember(sessionId, params),
-      new Promise((resolve) => setTimeout(resolve, INITIATE_MIN_RESPONSE_MS)),
+
+    const [[group], contact] = await Promise.all([
+      this.db
+        .select({ delayHours: hubRecoveryGroups.delayHours })
+        .from(hubRecoveryGroups)
+        .where(eq(hubRecoveryGroups.hubId, hubId))
+        .limit(1),
+      this.findMemberByContact(hubId, userIdentifier, hmacSecret),
     ])
+
+    if (group && contact) {
+      void this.startSession({
+        sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours: group.delayHours,
+      }).catch((err) => logger.error('Recovery could not be started', { err, sessionId }))
+    }
     return { sessionId, verificationSent: true }
   }
 
-  private async startSessionIfMember(
-    sessionId: string,
-    params: Parameters<RecoveryGroupService['initiateRecovery']>[0],
-  ): Promise<void> {
-    const { hubId, userIdentifier, newDevicePubkey, signalNotifierFn, hmacSecret } = params
-
-    const [group] = await this.db
-      .select({ delayHours: hubRecoveryGroups.delayHours })
-      .from(hubRecoveryGroups)
-      .where(eq(hubRecoveryGroups.hubId, hubId))
-      .limit(1)
-    if (!group) return
-
-    const contact = await this.findMemberByContact(hubId, userIdentifier, hmacSecret)
-    if (!contact) return
+  private async startSession(params: {
+    sessionId: string
+    hubId: string
+    newDevicePubkey: string
+    hmacSecret: string
+    signalNotifierFn: (identifierHash: string, code: string) => Promise<boolean>
+    contact: { userPubkey: string; identifierHash: string }
+    delayHours: number
+  }): Promise<void> {
+    const { sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours } = params
 
     const code = generateVerificationCode()
     await this.db.insert(recoverySessions).values({
@@ -489,16 +496,13 @@ export class RecoveryGroupService {
       newDevicePubkey,
       status: 'pending',
       verificationCodeHash: hashVerificationCode(code, hmacSecret),
-      expiresAt: new Date(Date.now() + group.delayHours * 60 * 60 * 1000),
+      expiresAt: new Date(Date.now() + delayHours * 60 * 60 * 1000),
     })
     logger.info('Recovery session initiated', { sessionId, hubId })
 
-    // Not awaited: how long the sidecar takes would tell the caller there was
-    // somebody to send a code to.
-    void signalNotifierFn(contact.identifierHash, code).then(
-      (sent) => { if (!sent) logger.error('Recovery code was not sent', { sessionId }) },
-      (err) => logger.error('Recovery code was not sent', { err, sessionId }),
-    )
+    if (!(await signalNotifierFn(contact.identifierHash, code))) {
+      logger.error('Recovery code was not sent', { sessionId })
+    }
   }
 
   /**

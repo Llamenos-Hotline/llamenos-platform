@@ -39,7 +39,7 @@ function contactOf(userPubkey: string, hubId: string) {
 }
 
 /** Runs the route over a database holding one recovery group and `contacts`. */
-function setup(contacts: Array<ReturnType<typeof contactOf>>) {
+function setup(contacts: Array<ReturnType<typeof contactOf>>, store = async (): Promise<void> => {}) {
   const sessions: Array<Record<string, unknown>> = []
   const rowsOf = (table: unknown): unknown[] =>
     table === hubRecoveryGroups ? [{ delayHours: 24 }] : table === userSignalContacts ? contacts : []
@@ -52,7 +52,7 @@ function setup(contacts: Array<ReturnType<typeof contactOf>>) {
         return rows
       },
     }),
-    insert: () => ({ values: async (row: Record<string, unknown>) => { sessions.push(row) } }),
+    insert: () => ({ values: (row: Record<string, unknown>) => { sessions.push(row); return store() } }),
   }
   const app = new Hono<AppEnv>()
   app.use('*', async (c, next) => {
@@ -130,6 +130,19 @@ describe('POST /recovery-group/initiate', () => {
     expect(mockSafeFetch).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['is slow', () => new Promise<void>(() => {})],
+    ['fails', () => Promise.reject(new Error('connection terminated'))],
+  ])('answers the same, without waiting, when storing the session %s', async (_why, store) => {
+    const { start, sessions } = setup([contactOf(MEMBER, HUB)], store)
+
+    const { status, body } = await start(NUMBER)
+
+    expect({ status, sent: body.verificationSent }).toEqual({ status: 200, sent: true })
+    expect(sessions).toHaveLength(1)
+    expect(mockSafeFetch).not.toHaveBeenCalled()
+  })
+
   it('answers the same, without waiting, when the sidecar is slow or down', async () => {
     const { start } = setup([contactOf(MEMBER, HUB)])
 
@@ -138,6 +151,6 @@ describe('POST /recovery-group/initiate', () => {
 
     mockSafeFetch.mockRejectedValue(new Error('connection refused'))
     expect((await start(NUMBER)).body.verificationSent).toBe(true)
-    expect(mockSafeFetch).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(mockSafeFetch).toHaveBeenCalledTimes(2))
   })
 })

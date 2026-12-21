@@ -126,12 +126,14 @@ When('a new device starts a recovery with {string}', async ({ request, world }, 
 Then("a recovery is waiting for the member's code", async ({ request, world }) => {
   const { pubkey } = required(getS(world).person, 'The member')
   const answer = getSharedState(world).lastResponse?.data as RecoveryInitiateResponse
-  const { status, data } = await apiGet<Array<{ sessionId: string; userPubkey: string; status: string }>>(
-    request, `/recovery-group/sessions?hubId=${hubOf(world)}`, ADMIN_SEED,
-  )
-  expect(status).toBe(200)
-  expect(data.map(({ sessionId, userPubkey, status }) => ({ sessionId, userPubkey, status })))
-    .toEqual([{ sessionId: answer.sessionId, userPubkey: pubkey, status: 'pending' }])
+  // The answer does not wait for the recovery to be stored: that would show a member was found.
+  await expect.poll(async () => {
+    const { status, data } = await apiGet<Array<{ sessionId: string; userPubkey: string; status: string }>>(
+      request, `/recovery-group/sessions?hubId=${hubOf(world)}`, ADMIN_SEED,
+    )
+    expect(status).toBe(200)
+    return data.map(({ sessionId, userPubkey, status }) => ({ sessionId, userPubkey, status }))
+  }).toEqual([{ sessionId: answer.sessionId, userPubkey: pubkey, status: 'pending' }])
 })
 
 Then('no recovery is waiting for that person', async ({ world }) => {

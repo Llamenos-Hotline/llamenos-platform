@@ -24,16 +24,16 @@ Feature: Proving who is recovering an account
     Given a recovery group is enrolled for the hub
     And someone outside the hub who registered the Signal contact "+1 (555) 010-7799"
     When a new device starts a recovery with "+1 (555) 010-7799"
-    Then no recovery is waiting for that person
-    And the answer is the one a contact nobody registered gets
+    Then the answer is the one a contact nobody registered gets
+    And no recovery is waiting for that person
 
   Scenario: A deactivated member's contact starts no recovery
     Given a recovery group is enrolled for the hub
     And a member of the hub who registered the Signal contact "+1 (555) 010-7711"
     And the member's account is deactivated
     When a new device starts a recovery with "+1 (555) 010-7711"
-    Then no recovery is waiting for that person
-    And the answer is the one a contact nobody registered gets
+    Then the answer is the one a contact nobody registered gets
+    And no recovery is waiting for that person
 
   # ─── Answering the code ───────────────────────────────────────────
 
