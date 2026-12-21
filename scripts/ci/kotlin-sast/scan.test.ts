@@ -5,11 +5,13 @@
  * runs against stand-ins for it and Semgrep, and the workflow's own canary
  * proves the real scanner detects.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { applyExclusions, selectTargets, toSarif, type Exclusions, type Finding } from './policy'
+import { tmpDir, cleanupTmpDirs } from '../../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..', '..', '..')
 const exclusions = JSON.parse(readFileSync(join(import.meta.dir, 'exclusions.json'), 'utf8')) as Exclusions
@@ -123,12 +125,11 @@ process.exit(mode === 'exit2' ? 2 : 0)
 describe('scan.ts: a real scan Semgrep does not complete fails the job', () => {
   let dir: string
   beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'kotlin-sast-test-'))
+    dir = tmpDir('kotlin-sast-test-')
     for (const [name, body] of [['mobsfscan', FAKE_MOBSFSCAN], ['semgrep', FAKE_SEMGREP]]) {
       writeFileSync(join(dir, name), `#!${process.execPath}\n${body}`, { mode: 0o755 })
     }
   })
-  afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
   const scan = (mode: string) => {
     const sarif = join(dir, `${mode}.sarif`)
