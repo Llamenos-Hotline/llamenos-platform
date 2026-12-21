@@ -80,7 +80,7 @@ const ctx = (headSha: string): CiContext => ({
 /** The review set, decided over the REAL file list — only the profile
  *  resolver is stood in. */
 const reviewSetAt = async (headSha: string) => decideReviewSet({
-  labels: [], changedFiles: await ciChangedFiles(ctx(headSha)), description: '', resolve: resolveOk,
+  labels: [], changedFiles: await ciChangedFiles(ctx(headSha)), resolve: resolveOk,
 })
 
 describe('a real git mv out of .github/workflows/ (#3868)', () => {
@@ -93,12 +93,12 @@ describe('a real git mv out of .github/workflows/ (#3868)', () => {
 
   it('the review set includes the supply-chain reviewer — a renamed workflow is not a docs diff', async () => {
     const set = await reviewSetAt(head)
-    expect(set.ok && set.profiles).toEqual(['supply-chain-reviewer'])
+    expect(set.ok && set.profiles).toEqual(['general-reviewer', 'supply-chain-reviewer'])
   })
 
   it('an ordinary docs-only diff asks for no specialist — the heuristic is not disabled', async () => {
     const set = await reviewSetAt(docsHead)
-    expect(set.ok && set.profiles).toEqual([])
+    expect(set.ok && set.profiles).toEqual(['general-reviewer'])
   })
 })
 
