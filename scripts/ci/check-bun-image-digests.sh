@@ -18,6 +18,12 @@
 # scripts/update-image-digests.sh and paste the new digests into every site
 # it names — one PR.
 #
+# Exit codes (#3904): 0 = every pin current; 1 = a STALE verdict (the only
+# case that files an issue); 2 = NO verdict — the registry was unreachable
+# (pull/inspect failed) or the repo is misconfigured. A registry failure is
+# reported as a registry failure, never as staleness; its docker error goes
+# to stdout so it lands in the workflow's tee'd report.
+#
 # The image name is assembled from parts so this file carries no literal
 # `oven/bun:` pin shape: it is a checker, not a pin site, and the pin guard
 # (scripts/ci/bun-version-pins.test.ts) judges pin sites only.
@@ -31,7 +37,7 @@ REPO="oven/bun"
 version="$(sed -n 's/^bun[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' .mise.toml)"
 if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   echo "::error::.mise.toml must pin an exact Bun version (x.y.z); found '${version}'"
-  exit 1
+  exit 2
 fi
 
 # Every digest-pinned reference in tracked files. docs/ holds historical
@@ -56,13 +62,27 @@ for tag in "$version" "${version}-slim"; do
 
   if [ "${#sites[@]}" -eq 0 ]; then
     echo "::error::no digest-pinned $REPO:$tag reference found — the check would pass vacuously"
-    exit 1
+    exit 2
   fi
 
   # The same lookup scripts/update-image-digests.sh uses: pull the tag, read
   # the digest the registry served (RepoDigests, not the local image id).
-  docker pull --quiet "$REPO:$tag" >/dev/null
-  current="$(docker inspect --format='{{index .RepoDigests 0}}' "$REPO:$tag")"
+  # A failed pull/inspect is a REGISTRY failure, not staleness: exit 2 so the
+  # workflow fails the run without filing a "stale digest" issue (#3904). The
+  # docker error is echoed to stdout so it lands in the tee'd report.
+  if ! pull_err="$(docker pull --quiet "$REPO:$tag" 2>&1 >/dev/null)"; then
+    echo "::error::registry unreachable: docker pull $REPO:$tag failed — no staleness verdict (#3904)"
+    printf '%s\n' "$pull_err"
+    exit 2
+  fi
+  inspect_err="$(mktemp)"
+  if ! current="$(docker inspect --format='{{index .RepoDigests 0}}' "$REPO:$tag" 2>"$inspect_err")"; then
+    echo "::error::registry unreachable: docker inspect $REPO:$tag failed — no staleness verdict (#3904)"
+    cat "$inspect_err"
+    rm -f "$inspect_err"
+    exit 2
+  fi
+  rm -f "$inspect_err"
   current="${current#*@}"
 
   for site in "${sites[@]}"; do
