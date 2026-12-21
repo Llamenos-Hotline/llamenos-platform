@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**Maf:** `calls:read-history`
+**Maf:** `calls:read-history` (hemû bangên hubê) an jî `calls:read-own-history` (tenê bangên ku we bersivandine, di nav pencereya gihîştinê ya hubê de).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**Maf:** `calls:answer`. `403` vedigere heke ne bangê we be.
+**Maf:** `calls:hangup`. `403` vedigere heke ne bangê we be.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**Maf:** `calls:answer`. Bangê wekî spam nîşan dike.
+**Maf:** `calls:report-spam`. Bangê wekî spam nîşan dike.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**Maf:** `calls:read-recording` an jî xwebexşê bersivandî.
+**Maf:** `calls:read-active`, û pê re an `calls:read-recording` an jî divê hûn ew xwebexş bin ku bang bersivandiye. Piştî ku bang qediya, pêwîstiya xwebexşê bersivandî bi mafekî dîroka bangan jî heye: `calls:read-history`, an jî `calls:read-own-history` heta ku bang di nav pencereya gihîştinê ya hubê de be.
+
+Her kesê din `403` distîne, tomar hebe an nebe. Bikarhênerê destûrdayî heke tomar tune be `404` distîne. Her lêdana tomarê di qeyda venêrînê ya hubê de tê nivîsandin (`callRecordingPlayed`).
 
 **Bersiv:** `audio/wav` binary bi `Cache-Control: private, no-store`.
 

@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**Permiso:** `calls:read-history`
+**Permiso:** `calls:read-history` (ndidaá llamada ya hub) a `calls:read-own-history` (suni llamada ni respondido-ní, ini tiempo acceso ya hub).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**Permiso:** `calls:answer`. Devuelve `403` si no es su llamada.
+**Permiso:** `calls:hangup`. Devuelve `403` si no es su llamada.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**Permiso:** `calls:answer`. Marca llamada como spam.
+**Permiso:** `calls:report-spam`. Marca llamada como spam.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**Permiso:** `calls:read-recording` o voluntario respondiente.
+**Permiso:** `calls:read-active`, jin `calls:read-recording` a kuu-ní voluntario ni respondido llamada. Nú ni ndiꞌi llamada, voluntario respondiente kuni tuku permiso historial llamada: `calls:read-history`, a `calls:read-own-history` nani llamada iyo ini tiempo acceso ya hub.
+
+Inka ñayivi niꞌi `403`, iyo grabación a ko. Usuario iyo permiso niꞌi `404` nú ko iyo grabación. Ndidaá reproducción kaꞌyu nuu registro auditoría ya hub (`callRecordingPlayed`).
 
 **Respuesta:** binario `audio/wav` nuu `Cache-Control: private, no-store`.
 

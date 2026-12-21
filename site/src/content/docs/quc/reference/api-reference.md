@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**Permission:** `calls:read-history`
+**Permission:** `calls:read-history` (ronojel ri taq sik'inik re ri hub) o `calls:read-own-history` (xaq xwi ri taq sik'inik xa'tzalij uwach, pa ri q'ij okib'al re ri hub).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**Permission:** `calls:answer`. Returns `403` we majun a call.
+**Permission:** `calls:hangup`. Returns `403` we majun a call.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**Permission:** `calls:answer`. Flags ri call chi re spam.
+**Permission:** `calls:report-spam`. Flags ri call chi re spam.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**Permission:** `calls:read-recording` o answering volunteer.
+**Permission:** `calls:read-active`, xuquje' `calls:read-recording` o at ri voluntario xatzalij uwach ri sik'inik. Are k'isinaq ri sik'inik, ri answering volunteer kajawataj xuquje' jun ya'talik re ri historial re sik'inik: `calls:read-history`, o `calls:read-own-history` are k'a k'o ri sik'inik pa ri q'ij okib'al re ri hub.
+
+Jun chik winaq kuk'ul `403`, k'o o maj grabación. Ri winaq ya'tal che kuk'ul `404` we maj. Ronojel etz'ab'al kaq'at pa ri registro de auditoría re ri hub (`callRecordingPlayed`).
 
 **Response:** `audio/wav` binary ruk'wan `Cache-Control: private, no-store`.
 
