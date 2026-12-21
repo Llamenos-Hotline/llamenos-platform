@@ -96,6 +96,15 @@ export async function claimDeviceKeys(
   if (held.some(h => h.userPubkey !== userPubkey)) throw new DeviceKeyReusedError()
 }
 
+/** The sigchain link types that put a device on a user's chain. */
+export const DEVICE_ADDING_LINKS: ReadonlySet<string> = new Set(['genesis', 'device_add', 'recovery-device-add'])
+
+/** Whether `payload` names the device whose Ed25519 key is `devicePubkey`, in either hex case. */
+export function namesDevice(payload: unknown, devicePubkey: string): boolean {
+  const named = (payload as { devicePubkey?: unknown } | null)?.devicePubkey
+  return typeof named === 'string' && named.toLowerCase() === devicePubkey.toLowerCase()
+}
+
 /**
  * The devices a user's sigchain currently authorises, as Ed25519 key → the
  * X25519 key the chain names for it (genesis / device_add
@@ -121,7 +130,7 @@ export async function chainDeviceEncryptionKeys(
     const device = typeof p.devicePubkey === 'string' ? p.devicePubkey.toLowerCase() : undefined
     const x25519 = typeof p.deviceEncryptionPubkey === 'string' ? p.deviceEncryptionPubkey.toLowerCase() : undefined
     if (!device) continue
-    if (row.linkType === 'genesis' || row.linkType === 'device_add' || row.linkType === 'recovery-device-add') {
+    if (DEVICE_ADDING_LINKS.has(row.linkType)) {
       devices.set(device, x25519)
     } else if (row.linkType === 'device_remove') {
       devices.delete(device)

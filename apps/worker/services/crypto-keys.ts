@@ -9,7 +9,7 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { sigchainLinks, pukEnvelopes, mlsPendingMessages } from '../db/schema'
-import { claimDeviceKeys, deviceKeysNamedBy, DeviceKeyReusedError } from '../lib/device-key-claims'
+import { claimDeviceKeys, deviceKeysNamedBy, DeviceKeyReusedError, DEVICE_ADDING_LINKS, namesDevice } from '../lib/device-key-claims'
 import { CryptoError, ed25519Verify, sigchainVerify, type SigchainLink } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex } from '@shared/encoding'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -548,9 +548,6 @@ function validateLinkSemantics(userPubkey: string, link: AppendLink): void {
 
 type SigchainRow = typeof sigchainLinks.$inferSelect
 
-/** The link types that put a device on the chain. */
-const ADDS_DEVICE: ReadonlySet<string> = new Set(['genesis', 'device_add', 'recovery-device-add'])
-
 /**
  * The devices the user's sigchain currently authorises, as sigchain device ID →
  * device signing pubkey — the only valid addresses for a PUK envelope.
@@ -570,11 +567,11 @@ function authorizedDevices(links: SigchainRow[]): Map<string, string> {
     const payload = link.payload as { deviceId?: unknown; devicePubkey?: unknown } | null
     const deviceId = typeof payload?.deviceId === 'string' ? payload.deviceId : undefined
     const devicePubkey = typeof payload?.devicePubkey === 'string' ? payload.devicePubkey : undefined
-    if (ADDS_DEVICE.has(link.linkType)) {
+    if (DEVICE_ADDING_LINKS.has(link.linkType)) {
       if (deviceId !== undefined) devices.set(deviceId, devicePubkey ?? '')
     } else if (link.linkType === 'device_remove') {
       for (const [id, pubkey] of [...devices]) {
-        if (id === deviceId || (devicePubkey !== undefined && pubkey === devicePubkey)) devices.delete(id)
+        if (id === deviceId || (devicePubkey !== undefined && pubkey.toLowerCase() === devicePubkey.toLowerCase())) devices.delete(id)
       }
     }
   }
@@ -606,9 +603,8 @@ export async function deletePukEnvelopesForDevicePubkey(
   const links = await loadSigchainRows(tx, userPubkey)
   const authorized = authorizedDevices(links)
   const deviceIds = links
-    .map(link => (ADDS_DEVICE.has(link.linkType) ? link.payload as { deviceId?: unknown; devicePubkey?: unknown } | null : null))
-    .filter(payload => payload?.devicePubkey === devicePubkey)
-    .map(payload => payload?.deviceId)
+    .filter(link => DEVICE_ADDING_LINKS.has(link.linkType) && namesDevice(link.payload, devicePubkey))
+    .map(link => (link.payload as { deviceId?: unknown }).deviceId)
     .filter((id): id is string => typeof id === 'string' && !authorized.has(id))
   if (deviceIds.length === 0) return
   await tx

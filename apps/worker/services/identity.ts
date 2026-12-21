@@ -48,7 +48,7 @@ import type {
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
 import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
-import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError } from '../lib/device-key-claims'
+import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError, DEVICE_ADDING_LINKS, namesDevice } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
 import { isRevokedSigningKey } from '../lib/revoked-signing-keys'
@@ -3003,22 +3003,16 @@ export async function deleteRevokedDeviceGrantsInTx(
   devicePubkey: string,
   hubIds: readonly string[],
 ): Promise<void> {
+  // By link type, never `payload.type`: the link `revokeDevice` appends itself carries none.
   const links = await tx
-    .select({ payload: sigchainLinks.payload })
+    .select({ linkType: sigchainLinks.linkType, payload: sigchainLinks.payload })
     .from(sigchainLinks)
     .where(eq(sigchainLinks.userPubkey, pubkey))
     .orderBy(asc(sigchainLinks.seqNo))
-  const addedIndex = links.findIndex(link => {
-    const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
-    return (payload.type === 'user_init' || payload.type === 'device_add' || payload.type === 'recovery_device_add')
-      && payload.devicePubkey === devicePubkey
-  })
+  const addedIndex = links.findIndex(link => DEVICE_ADDING_LINKS.has(link.linkType) && namesDevice(link.payload, devicePubkey))
   const added = links[addedIndex]?.payload as { encryptionPubkey?: unknown; format?: unknown } | undefined
   if (typeof added?.encryptionPubkey !== 'string' || typeof added.format !== 'number') return
-  const removed = links.slice(addedIndex + 1).some(link => {
-    const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
-    return payload.type === 'device_remove' && payload.devicePubkey === devicePubkey
-  })
+  const removed = links.slice(addedIndex + 1).some(link => link.linkType === 'device_remove' && namesDevice(link.payload, devicePubkey))
   if (!removed) return
   const { v2ServerCall } = await import('@llamenos/crypto/ffi')
   const { rkeyId } = v2ServerCall('rkeyId', { format: added.format, rkey: added.encryptionPubkey })

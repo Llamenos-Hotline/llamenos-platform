@@ -36,10 +36,10 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
-import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { auditLog, conversations, envelopeRevocationJobs, groupGrants, hubs, sigchainLinks, users } from '../../db/schema'
+import { auditLog, conversations, devices, envelopeRevocationJobs, groupGrants, hubs, sigchainLinks, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
@@ -47,7 +47,7 @@ import { HubChainService } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
 import { IdentityService, deleteRevokedDeviceGrantsInTx } from '../../services/identity'
 import { ConversationsService, InboundUnreadableError } from '../../services/conversations'
-import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { appendValidatedSigchainLink, computeEntryHash } from '../../services/crypto-keys'
 import { messagingContactHash } from '../../lib/messaging-contact-hash'
 import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { DEVICE_KEM_FORMAT, createSigchainLinkMock, signDevicePopMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
@@ -727,6 +727,30 @@ describe('device grant revocation (#3247 review)', () => {
     expect(after.some(row => row.rkeyId === rkeyId)).toBe(false)
     expect(after.length).toBeGreaterThan(0)
     expect(after.length).toBeLessThan(before.length)
+  }, SCENARIO_MS)
+
+  it('a signed revoke deletes them in its own transaction, whatever hex case the device registered its key in', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const dev2 = await addDevice(vol1)
+    await grantPending(hubId, admin)
+    await grantPending(hubId, vol1)
+    const kem = bytesToHex(ml_kem768_x25519.keygen(dev2.kemSeed).publicKey)
+    const { rkeyId } = JSON.parse(v2ServerCallJson(JSON.stringify({ op: 'rkeyId', format: DEVICE_KEM_FORMAT, rkey: kem }))) as { rkeyId: string }
+    const owned = async () => (await db.select({ rkeyId: groupGrants.rkeyId }).from(groupGrants)
+      .where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, vol1.pubkey)))).map(row => row.rkeyId)
+    expect(await owned()).toContain(rkeyId)
+
+    const deviceId = crypto.randomUUID()
+    const devicePubkey = bytesToHex(ed25519.getPublicKey(dev2.signingSeed)).toUpperCase()
+    await db.insert(devices).values({ id: deviceId, pubkey: vol1.pubkey, platform: 'ios', ed25519Pubkey: devicePubkey })
+    // The link revokeDevice assembles: no `type`, no signer metadata, no timestamp.
+    const seqNo = vol1.head.seq + 1
+    const hash = computeEntryHash(seqNo, vol1.head.hash, '', '', '', { deviceId, devicePubkey, platform: 'ios' })
+    await new IdentityService(db).revokeDevice(vol1.pubkey, deviceId, {
+      signature: bytesToHex(ed25519.sign(hexToBytes(hash), vol1.signingSeed)), sigchainHash: hash, sigchainSeqNo: seqNo, sigchainPrevHash: vol1.head.hash,
+    })
+    expect(await owned()).not.toContain(rkeyId)
+    expect((await owned()).length).toBeGreaterThan(0)
   }, SCENARIO_MS)
 
   it('deletes the grants of a removed device that joined the chain through recovery', async () => {
