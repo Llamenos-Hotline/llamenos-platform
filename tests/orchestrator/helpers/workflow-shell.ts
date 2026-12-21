@@ -113,7 +113,10 @@ export function runShellStep(
   try {
     stdout = execFileSync('bash', ['-eo', 'pipefail', '-c', script], {
       cwd,
-      env: { PATH: process.env['PATH'] ?? '', RUNNER_TEMP: dir, ...env, GITHUB_OUTPUT: outputFile },
+      // TMPDIR too, not just RUNNER_TEMP: a step's own `mktemp` otherwise writes to
+      // the host's /tmp and outlives the run (#3893). On the runner both point at
+      // the step's scratch space, which is discarded with the job.
+      env: { PATH: process.env['PATH'] ?? '', RUNNER_TEMP: dir, TMPDIR: dir, ...env, GITHUB_OUTPUT: outputFile },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })

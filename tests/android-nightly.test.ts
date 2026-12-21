@@ -302,6 +302,8 @@ function report(shards: { dir: string }[], jobs: { shard: number; conclusion: st
     cwd: ROOT,
     env: {
       PATH: `${join(fix, 'bin')}:${process.env.PATH}`,
+      // The step's own `mktemp` files belong to the fixture, not the host's /tmp (#3893).
+      TMPDIR: fix,
       FIX: fix,
       REPO: 'owner/repo',
       SHA,

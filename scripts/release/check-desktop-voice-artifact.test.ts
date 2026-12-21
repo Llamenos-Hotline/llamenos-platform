@@ -242,6 +242,18 @@ beforeAll(() => {
 })
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
+/**
+ * The cases below inject a cleanup that always fails, so `checkInstaller` leaves its
+ * own scratch directory behind by design. The lock is simulated; the directory is
+ * real, and the warning names it — remove it here so the case does not leak (#3893).
+ */
+function removeReportedScratch(lines: readonly string[]): void {
+  for (const line of lines) {
+    const named = /temporary artifact directory (\S+):/.exec(line)
+    if (named) rmSync(named[1] as string, { recursive: true, force: true })
+  }
+}
+
 describe('check-desktop-voice-artifact: judges the installer, not the build (#1770)', () => {
   test('passes an installer whose binary links the bundled liblinphone', () => {
     const { ok, out } = judge()
@@ -281,6 +293,7 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
   test('warns about persistent cleanup failure without failing a passing artifact', () => {
     const cleanup = persistentWindowsLock()
     const r = checkInstaller(buildDeb(), VERSION, cleanup.options)
+    removeReportedScratch(r.lines)
     const out = r.lines.join('\n')
     expect(r.ok).toBe(true)
     expect(out).toContain('WARN')
@@ -295,6 +308,7 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
   test('keeps a real artifact failure as FAIL despite persistent cleanup failure', () => {
     const cleanup = persistentWindowsLock()
     const r = checkInstaller(buildDeb({ linked: false }), VERSION, cleanup.options)
+    removeReportedScratch(r.lines)
     const out = r.lines.join('\n')
     expect(r.ok).toBe(false)
     expect(out).toContain('built WITHOUT the voice feature')

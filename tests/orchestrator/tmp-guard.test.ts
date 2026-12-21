@@ -49,8 +49,6 @@ export const ALLOWED: Readonly<Record<string, string>> = {
   'tests/helpers/tmp.ts': 'the helper itself — it is the one place that calls mkdtemp and registers the removal',
   'tests/orchestrator/reviewer-home-isolation.test.ts':
     'mkdtempSync(join(scratch, ...)) makes a unique subdirectory of a scratch dir the helper already owns; it is removed with it',
-  'tests/orchestrator/split/config.ts':
-    'vitest config: removes its FLEET_HOME on process exit. Inline because it mirrors the root config, which must stay self-contained',
   'vitest.orchestrator.config.ts':
     'vitest config: removes its FLEET_HOME on process exit. A repo-relative import here would execute PR-controlled code outside the trusted bytes fleet/verify installs',
 }

@@ -1,7 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
+import { tmpDir } from '../../helpers/tmp.js'
 import { WIDE_TEST_FILES } from './groups'
 
 /**
@@ -24,12 +22,14 @@ import { WIDE_TEST_FILES } from './groups'
  * breaker-halt tests, which write a real halt file by design — can reach
  * `$HOME/.llamenos-fleet-disabled` or `$HOME/.llamenos-fleet/`.
  *
- * Removed when this process exits (#3893), exactly as the root config does it and
- * for the same reason: it used to be left behind on the theory that the OS would
- * reclaim it, and on the shared dev/review host it did not.
+ * Removed with the suite that loaded this module (#3893). It used to be left
+ * behind on the theory that the OS would reclaim it, and on the shared dev/review
+ * host it did not. Unlike the root config this module IS imported by a test
+ * (`split-groups.test.ts`), so it goes through the shared helper: a vitest worker
+ * is terminated without running `process.on('exit')`, and only the suite's own
+ * `afterAll(cleanupTmpDirs)` reaches a directory created in one.
  */
-const testFleetHome = mkdtempSync(join(tmpdir(), 'llamenos-fleet-test-home-'))
-process.on('exit', () => { rmSync(testFleetHome, { recursive: true, force: true }) })
+const testFleetHome = tmpDir('llamenos-fleet-test-home-')
 
 /**
  * Two projects over one directory (#3817). `vitest run --config
