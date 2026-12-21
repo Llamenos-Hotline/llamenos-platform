@@ -244,12 +244,12 @@ describe('the XCUITests run whenever the suite is asked for', () => {
 
   test.each(['schedule', 'workflow_dispatch'])('%s', (event_name) => {
     const results = simulate(suite(), { github: { event_name, event: {} }, inputs: {} })
-    expect(results).toEqual({ build: 'success', early_exit_route: 'success', ui: 'success' })
+    expect(results).toEqual({ build: 'success', ui: 'success' })
   })
 
   test('a cancelled or superseded run starts no new Mac job', () => {
     const results = simulate(suite(), { github: { event_name: 'pull_request', event: {} }, cancelled: true })
-    expect(results).toEqual({ build: 'skipped', early_exit_route: 'skipped', ui: 'skipped' })
+    expect(results).toEqual({ build: 'skipped', ui: 'skipped' })
   })
 
   test('the model propagates a skipped ancestor past an `always()` job, as GitHub does', () => {
@@ -266,7 +266,7 @@ describe('the XCUITests run whenever the suite is asked for', () => {
     const results = simulate(onDemand(), { github: labeled(label), outputs: { preflight: outputs } })
     expect(results).toEqual({
       preflight: 'success', 'ios-e2e': 'success', 'publish-pr-result': 'success',
-      'ios-e2e / build': 'success', 'ios-e2e / early_exit_route': 'success', 'ios-e2e / ui': 'success',
+      'ios-e2e / build': 'success', 'ios-e2e / ui': 'success',
     })
   })
 
@@ -414,6 +414,6 @@ describe('a manual run of the suite is main only', () => {
     expect(at).toBeLessThan(current.findIndex((s) => s.uses?.startsWith('actions/checkout@')))
     expect(() => execFileSync('bash', ['-c', refusal().run], { stdio: 'ignore' })).toThrow()
     expect(simulate(suite(), { github: { event_name: 'workflow_dispatch', event: {} }, carried: { build: 'failure' } }))
-      .toEqual({ build: 'failure', early_exit_route: 'skipped', ui: 'skipped' })
+      .toEqual({ build: 'failure', ui: 'skipped' })
   })
 })

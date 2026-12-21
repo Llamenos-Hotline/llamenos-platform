@@ -99,8 +99,6 @@ const BACKEND_IMAGES_JOB = `  backend-images:
     # The only job here with \`packages: write\`; the shards below only read it.
     permissions:
       contents: read
-      # Read-only; the called job's queue-early-exit reads this run's job list (#3787).
-      actions: read
       packages: write
     uses: ./.github/workflows/backend-images.yml
 
