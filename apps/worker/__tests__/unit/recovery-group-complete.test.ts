@@ -64,6 +64,7 @@ function makeSessionRow(overrides: Record<string, unknown> = {}) {
     userPubkey: USER_PUBKEY,
     newDevicePubkey: NEW_DEVICE_PUBKEY,
     status: 'active',
+    signalVerified: true,
     expiresAt: new Date(Date.now() - 1000), // delay already elapsed
     completedAt: null,
     ...overrides,

@@ -190,7 +190,7 @@ export const recoverySessions = pgTable(
     status: text('status').notNull().default('pending'),
     /** Verification code for Signal challenge (hashed, not plaintext) */
     verificationCodeHash: text('verification_code_hash'),
-    /** Number of failed verification attempts */
+    /** Codes entered so far, right or wrong; capped */
     verificationAttempts: integer('verification_attempts').notNull().default(0),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true }),

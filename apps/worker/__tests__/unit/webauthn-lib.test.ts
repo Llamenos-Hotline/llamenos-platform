@@ -5,7 +5,7 @@
  * Since these delegate to @simplewebauthn/server, we mock the underlying lib
  * and test our wrappers' parameter mapping.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 
 const mockGenerateRegistrationOptions = vi.fn()
 const mockVerifyRegistrationResponse = vi.fn()
@@ -19,7 +19,29 @@ vi.mock('@simplewebauthn/server', () => ({
   verifyAuthenticationResponse: (...args: unknown[]) => mockVerifyAuthenticationResponse(...args),
 }))
 
-import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse } from '@worker/lib/webauthn'
+import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin } from '@worker/lib/webauthn'
+
+describe('webauthnOrigin', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  const behindProxy = (proto?: string) =>
+    new Request('http://hotline.example/api/webauthn/login/verify', { headers: proto ? { 'X-Forwarded-Proto': proto } : {} })
+
+  it('is https when a trusted proxy says the browser used https', () => {
+    vi.stubEnv('TRUST_PROXY_HEADERS', 'true')
+    expect(webauthnOrigin(behindProxy('https'))).toBe('https://hotline.example')
+  })
+
+  it('ignores the header when no proxy is trusted', () => {
+    vi.stubEnv('TRUST_PROXY_HEADERS', 'false')
+    expect(webauthnOrigin(behindProxy('https'))).toBe('http://hotline.example')
+  })
+
+  it.each([undefined, 'http', 'javascript'])('falls back to the request\'s own origin for %s', (proto) => {
+    vi.stubEnv('TRUST_PROXY_HEADERS', 'true')
+    expect(webauthnOrigin(behindProxy(proto))).toBe('http://hotline.example')
+  })
+})
 
 describe('webauthn lib', () => {
   describe('generateRegOptions', () => {

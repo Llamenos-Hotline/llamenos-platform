@@ -16,12 +16,14 @@ import path from 'node:path'
 // ---------------------------------------------------------------------------
 
 const mockVerifyAuthToken = vi.fn()
+const mockConsumeAuthToken = vi.fn()
 const mockCheckRateLimit = vi.fn().mockResolvedValue(false)
 const mockHashIP = vi.fn().mockReturnValue('hashed-ip')
 const mockAudit = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@worker/lib/auth', () => ({
   verifyAuthToken: (...args: unknown[]) => mockVerifyAuthToken(...args),
+  consumeAuthToken: (...args: unknown[]) => mockConsumeAuthToken(...args),
 }))
 
 vi.mock('@worker/lib/helpers', () => ({
@@ -40,6 +42,7 @@ vi.mock('@worker/services/audit', () => ({
 
 vi.mock('@worker/middleware/auth', () => ({
   auth: vi.fn().mockImplementation(async (_c: unknown, next: () => Promise<void>) => next()),
+  authUnavailable: (c: { json: (body: unknown, status: number) => Response }) => c.json({ code: 'unavailable' }, 503),
 }))
 
 vi.mock('hono-openapi', () => ({
@@ -194,10 +197,54 @@ describe('auth routes', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockVerifyAuthToken.mockResolvedValue(true)
+    mockConsumeAuthToken.mockResolvedValue('consumed')
     mockCheckRateLimit.mockResolvedValue(false)
   })
 
   describe('POST /login', () => {
+    const login = (app: ReturnType<typeof createApp>['app'], pubkey = 'aabb1122eeff3344') => app.request('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pubkey, timestamp: Date.now(), token: 'signed', nonce: 'n' }),
+    }, defaultEnv)
+
+    it('refuses a signed request that was already used, without looking the user up', async () => {
+      mockConsumeAuthToken.mockResolvedValue('replay_detected')
+      const { app, services } = createApp()
+
+      const res = await login(app)
+
+      expect(res.status).toBe(401)
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
+      expect(services.identity.getUser).not.toHaveBeenCalled()
+    })
+
+    it('answers 503, not 401, when it cannot tell whether the request was used', async () => {
+      mockConsumeAuthToken.mockResolvedValue('nonce_store_unavailable')
+      const { app, services } = createApp()
+
+      expect((await login(app)).status).toBe(503)
+      expect(services.identity.getUser).not.toHaveBeenCalled()
+    })
+
+    it('does not spend a request whose signature is wrong', async () => {
+      mockVerifyAuthToken.mockResolvedValue(false)
+      const { app } = createApp()
+
+      expect((await login(app)).status).toBe(401)
+      expect(mockConsumeAuthToken).not.toHaveBeenCalled()
+    })
+
+    it('refuses a deactivated account, and does not restore its admin role', async () => {
+      const { app, services } = createApp({ pubkey: 'admin-pk', active: false, roles: [] })
+
+      const res = await login(app, 'admin-pk')
+
+      expect(res.status).toBe(401)
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
+      expect(services.identity.updateUser).not.toHaveBeenCalled()
+    })
+
     it('returns 401 for invalid signature', async () => {
       mockVerifyAuthToken.mockResolvedValue(false)
       const { app } = createApp()
