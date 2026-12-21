@@ -192,10 +192,9 @@ export interface TickDeps {
   claimReentry?(pr: string, sha: string): { ok: true; release(): void } | { ok: false; reason: string }
   /**
    * Issue #2735: asks, at selection time and on every pass, whether the
-   * lane's worktree for this item is wedged on a salvage branch holding real
-   * work. Returns a human-readable description of the wedge while it holds and
-   * `undefined` once it does not (including after an artifact-only wedge was
-   * cleared as a side effect). "Is this item wedged?" is a live fact about the
+   * lane's worktree for this item is wedged on a salvage branch. Returns a
+   * human-readable description of the wedge while it holds and `undefined`
+   * once it does not. "Is this item wedged?" is a live fact about the
    * working tree, so it is re-derived here each tick and NEVER written to a
    * label: the `needs-human` this check used to leave behind outlived the
    * worktree that justified it and parked four issues forever.

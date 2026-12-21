@@ -165,12 +165,10 @@ export interface SalvageResult {
   branch?: string
   /**
    * Issue #1755: set (and > 0) when the tree's ONLY changes were
-   * ignored-but-staged artifacts (e.g. a `.test-encrypted-seed.sqlite` that
-   * dispatch-one.sh's seed cache copied in and something force-added).
-   * Those are unstaged in place — never salvaged, never committed — and the
-   * tree is then reported as having had no work, exactly like a clean tree.
-   * Absent entirely when the tree was clean, so `salvaged: false` keeps
-   * meaning "nothing happened" bit-for-bit.
+   * ignored-but-staged artifacts. Those are unstaged in place — never
+   * salvaged, never committed — and the tree is then reported as having had
+   * no work, exactly like a clean tree. Absent entirely when the tree was
+   * clean, so `salvaged: false` keeps meaning "nothing happened" bit-for-bit.
    */
   clearedArtifacts?: number
 }
@@ -208,9 +206,8 @@ export function parsePorcelainPaths(z: string): string[] {
  * `git check-ignore --no-index`. `--no-index` is the whole point: plain
  * `check-ignore` consults the index and reports NOTHING for a path that is
  * already staged — exactly the state issue #1755 wedges on — while
- * `--no-index` evaluates the ignore rules alone, so a staged
- * `.test-encrypted-seed.sqlite` still classifies as the artifact the
- * gitignore says it is.
+ * `--no-index` evaluates the ignore rules alone, so a staged-but-ignored
+ * path still classifies as the artifact the gitignore says it is.
  */
 export async function ignoredPathsAmong(worktree: string, paths: string[]): Promise<Set<string>> {
   if (paths.length === 0) return new Set()
@@ -300,15 +297,13 @@ export function salvageCommitMessage(branchHint: string, cause: string): string 
  *
  * Issue #1755: "nothing uncommitted" is judged by `classifyWorktreeChanges`,
  * not by a bare dirty-tree check. A worktree whose ONLY changes are
- * gitignored-but-staged artifacts (32 of 39 salvage branches on the dispatch
- * host held exactly one `.test-encrypted-seed.sqlite` and nothing else) has
- * no work: the artifacts are unstaged in place, nothing is committed, no
- * `salvage/*` branch is created, and the worktree is left on its original
- * branch so the next dispatch is not wedged on a branch mismatch. When real
- * work DOES exist, the artifacts are still unstaged first, so the salvage
- * commit carries the work and not a 1.3 GB test seed. The guard against
- * losing work is unchanged: one genuinely modified source file still
- * triggers a full commit+push salvage.
+ * gitignored-but-staged artifacts has no work: the artifacts are unstaged in
+ * place, nothing is committed, no `salvage/*` branch is created, and the
+ * worktree is left on its original branch so the next dispatch is not wedged
+ * on a branch mismatch. When real work DOES exist, the artifacts are still
+ * unstaged first, so the salvage commit carries the work and not the junk.
+ * The guard against losing work is unchanged: one genuinely modified source
+ * file still triggers a full commit+push salvage.
  */
 export async function salvageUncommittedWork(
   worktree: string,
@@ -667,9 +662,8 @@ export async function findWedgedWorktrees(repoRoot: string, fleetBranch: string)
 /**
  * Files `branch` carries beyond its merge-base with `origin/main`, split
  * into real vs artifact by the same ignore-rule classification as
- * `classifyWorktreeChanges` — a salvage branch whose ONLY content is a
- * committed `.test-encrypted-seed.sqlite` holds no work, and one whose diff
- * contains a single real source file must still refuse loudly. Returns
+ * `classifyWorktreeChanges` — a salvage branch whose diff contains a single
+ * real source file must refuse loudly. Returns
  * `undefined` when the comparison cannot be made (no `origin/main` ref, an
  * unreadable branch): the caller fails CLOSED on `undefined`, never treats
  * "could not look" as "nothing there".
@@ -754,7 +748,6 @@ async function pathsDifferingFromMain(repoRoot: string, branch: string): Promise
 
 export type WedgeResolution =
   | { kind: 'none' }
-  | { kind: 'cleared'; worktree: string; salvageBranch: string }
   | { kind: 'blocked'; worktree: string; salvageBranch: string; reason: string }
 
 /**
@@ -762,72 +755,41 @@ export type WedgeResolution =
  * worker is launched for `fleetBranch`:
  *
  * - No salvage worktree for this branch → `none`, dispatch proceeds.
- * - A salvage worktree holding ONLY artifacts (a staged/committed
- *   `.test-encrypted-seed.sqlite` and nothing else, on both axes: the
- *   worktree's own uncommitted state and the salvage branch's committed
- *   diff) → the worktree is removed (`--force`; the salvage BRANCH is kept —
- *   deleting any salvage branch is an operator decision, never this
- *   function's), and the lane dispatches fresh. This is the break-it case
- *   that must keep dispatching.
- * - Any real work anywhere in the wedge → `blocked`, naming the worktree and
- *   the salvage branch, so the caller can skip the item (and audit it as a
- *   WEDGED row) instead of burning a dispatch, with no label written (#2735).
- *   This is the break-it case that must keep refusing: seven salvage branches
- *   hold genuinely completed work, and the whole value of the guard is that it
- *   preserved them.
+ * - A salvage worktree exists → `blocked`, naming the worktree, the salvage
+ *   branch and what it holds, so the caller can skip the item (and audit it
+ *   as a WEDGED row) instead of burning a dispatch, with no label written
+ *   (#2735). This is the break-it case that must keep refusing: salvage
+ *   branches hold genuinely completed work, and the whole value of the guard
+ *   is that it preserved them. Nothing is destroyed or unstaged here —
+ *   removing a leftover worktree, like deleting a salvage branch, is an
+ *   operator decision. "Could not look" blocks too.
  */
 export async function resolveWedgeForDispatch(repoRoot: string, fleetBranch: string): Promise<WedgeResolution> {
-  const wedges = await findWedgedWorktrees(repoRoot, fleetBranch)
-  if (wedges.length === 0) return { kind: 'none' }
+  const [wedge] = await findWedgedWorktrees(repoRoot, fleetBranch)
+  if (wedge === undefined) return { kind: 'none' }
+  const blocked = (reason: string): WedgeResolution =>
+    ({ kind: 'blocked', worktree: wedge.worktree, salvageBranch: wedge.salvageBranch, reason })
 
-  let cleared: { worktree: string; salvageBranch: string } | undefined
-  // #3250: the same hands-off rule as settle(). This path also deletes a
-  // worktree (the artifact-only wedge), and a running worker's tree can look
-  // exactly like one for the instant before its first edit. The fleet's worker
-  // name is its fleet branch with the slashes dashed (`fleet/backend/3229` →
+  // #3250: the same hands-off rule as settle(). The fleet's worker name is its
+  // fleet branch with the slashes dashed (`fleet/backend/3229` →
   // `fleet-backend-3229`, as `nameFor` in cli.ts builds it); the worktree is
   // asked about too, which is what catches a worker dispatched by hand under
   // another name on the same branch.
-  for (const wedge of wedges) {
-    const liveRefusal = teardownRefusal({ name: fleetBranch.replaceAll('/', '-'), worktree: wedge.worktree })
-    if (liveRefusal !== undefined) {
-      return { kind: 'blocked', worktree: wedge.worktree, salvageBranch: wedge.salvageBranch, reason: liveRefusal }
-    }
+  const liveRefusal = teardownRefusal({ name: fleetBranch.replaceAll('/', '-'), worktree: wedge.worktree })
+  if (liveRefusal !== undefined) return blocked(liveRefusal)
+
+  const uncommitted = await classifyWorktreeChanges(wedge.worktree)
+  const committed = await salvageBranchContent(repoRoot, wedge.salvageBranch)
+  if (committed === undefined) {
+    return blocked(`could not diff ${wedge.salvageBranch} against origin/main — refusing to guess whether it holds work`)
   }
-
-  for (const wedge of wedges) {
-    const uncommitted = await classifyWorktreeChanges(wedge.worktree)
-    const committed = await salvageBranchContent(repoRoot, wedge.salvageBranch)
-
-    if (committed === undefined) {
-      return {
-        kind: 'blocked', worktree: wedge.worktree, salvageBranch: wedge.salvageBranch,
-        reason: `could not diff ${wedge.salvageBranch} against origin/main — refusing to guess whether it holds work`,
-      }
-    }
-    if (uncommitted.real.length > 0) {
-      return {
-        kind: 'blocked', worktree: wedge.worktree, salvageBranch: wedge.salvageBranch,
-        reason: `worktree holds uncommitted real changes (${uncommitted.real.length} file(s): ${uncommitted.real.slice(0, 5).join(', ')})`,
-      }
-    }
-    if (committed.real.length > 0) {
-      return {
-        kind: 'blocked', worktree: wedge.worktree, salvageBranch: wedge.salvageBranch,
-        reason: `salvage branch holds real work (${committed.real.length} file(s): ${committed.real.slice(0, 5).join(', ')})`,
-      }
-    }
-
-    // Artifact-only: unstage any staged artifacts first so no later
-    // porcelain-based check can mistake the tree for dirty, then remove the
-    // worktree. The salvage branch itself is deliberately kept.
-    await unstageArtifacts(wedge.worktree, uncommitted.artifacts)
-    await destroyWorktree(wedge.worktree)
-    cleared = wedge
+  if (uncommitted.real.length > 0) {
+    return blocked(`worktree holds uncommitted real changes (${uncommitted.real.length} file(s): ${uncommitted.real.slice(0, 5).join(', ')})`)
   }
-  return cleared !== undefined
-    ? { kind: 'cleared', worktree: cleared.worktree, salvageBranch: cleared.salvageBranch }
-    : { kind: 'none' }
+  if (committed.real.length > 0) {
+    return blocked(`salvage branch holds real work (${committed.real.length} file(s): ${committed.real.slice(0, 5).join(', ')})`)
+  }
+  return blocked(`leftover worktree holds no real work — remove it by hand (git worktree remove ${wedge.worktree}); the salvage branch is kept`)
 }
 
 export type LeftoverBranchResolution =

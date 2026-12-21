@@ -677,12 +677,10 @@ async function findOpenPr(lane: Lane, item: WorkItem): Promise<string | undefine
 
 /**
  * Issue #1755 / #2735: resolves a salvage wedge for this exact branch — a
- * leftover worktree checked out on `salvage/<branch>-*`. An artifact-only
- * wedge (a staged/committed `.test-encrypted-seed.sqlite` and nothing else)
- * is cleared here and the lane dispatches fresh; a wedge holding real work
- * is returned as a description so tick.ts skips the item WITHOUT launching
- * a worker. The salvage branch is always kept. Evaluated every pass and
- * never persisted as a label: the wedge ends when the worktree does.
+ * leftover worktree checked out on `salvage/<branch>-*`. It is returned as a
+ * description so tick.ts skips the item WITHOUT launching a worker. Nothing
+ * is destroyed and the salvage branch is always kept. Evaluated every pass
+ * and never persisted as a label: the wedge ends when the worktree does.
  */
 async function findWedge(lane: Lane, item: WorkItem): Promise<string | undefined> {
   const branch = fleetBranchFor(lane.id, item.id)
@@ -696,9 +694,7 @@ async function findWedge(lane: Lane, item: WorkItem): Promise<string | undefined
     return `branch ${leftover.branch} at ${leftover.sha.slice(0, 9)} already exists locally and is not provably spent — ${leftover.reason}. Move it aside (git branch -m ${leftover.branch} keep/${leftover.branch}-${leftover.sha.slice(0, 9)}) or dispatch at it`
   }
   const wedge = await resolveWedgeForDispatch(REPO_ROOT, branch)
-  if (wedge.kind === 'cleared') {
-    log(`dispatch: cleared artifact-only salvage wedge for ${branch} (worktree ${wedge.worktree}, branch ${wedge.salvageBranch} kept)`)
-  } else if (wedge.kind === 'blocked') {
+  if (wedge.kind === 'blocked') {
     return `worktree ${wedge.worktree} is on salvage branch ${wedge.salvageBranch} — ${wedge.reason}`
   }
   return undefined
