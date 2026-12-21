@@ -156,6 +156,7 @@ pub fn hub_chain(n: usize) -> HubChainInput {
         "notes:read-all",
         "settings:manage",
         "shifts:manage-overrides",
+        "shifts:read-availability",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -165,6 +166,7 @@ pub fn hub_chain(n: usize) -> HubChainInput {
         json!({
             "type": "genesis",
             "founder": founder_pk,
+            "catalog": llamenos_core::hub_chain::catalogue_version(),
             "migration": 0,
             "members": [{"user": founder_pk, "bundles": ["role-hub-admin"]}],
         }),

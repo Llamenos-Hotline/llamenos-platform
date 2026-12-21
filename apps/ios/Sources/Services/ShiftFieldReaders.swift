@@ -5,13 +5,11 @@ import Foundation
 ///
 /// | field                  | readers (besides this device, which Rust always adds) |
 /// |------------------------|--------------------------------------------------------|
-/// | availability reason    | the hub's `admin` reader set                           |
+/// | availability reason    | `admin` + `shift-availability` (`shifts:read-availability`) |
 /// | override note          | `admin` + `shift-overrides` (`shifts:manage-overrides`) |
 ///
-/// The availability list route is gated on `shifts:manage`, which no catalogue
-/// role grants by name — only a `shifts:*` or `*` wildcard does, i.e. the hub's
-/// admins — so the `admin` set is exactly who can already list reasons. A
-/// volunteer's reason is never sealed to every hub member.
+/// Each second set is the holders of the permission that lists those rows, so
+/// whoever can list a field can open it. Neither is ever every hub member.
 ///
 /// The sets come from `GET /api/hubs/:hubId/readers?purpose=` (PROTOCOL §2.4.2):
 /// the server alone decides which permissions make a reader, and nothing here
@@ -24,11 +22,14 @@ enum ShiftFieldReaders {
     /// admin can ever read it, which the server refuses too.
     static func readers(for purpose: ShiftFieldPurpose, apiService: APIService) async throws -> [String] {
         let admin = try await recipients(.admin, apiService: apiService)
+        return try compose(admin: admin, others: try await recipients(listers(of: purpose), apiService: apiService))
+    }
+
+    /// The reader set of whoever lists `purpose`'s rows without being an admin.
+    static func listers(of purpose: ShiftFieldPurpose) -> ReaderPurpose {
         switch purpose {
-        case .availabilityReason:
-            return try compose(admin: admin, others: [])
-        case .overrideNote:
-            return try compose(admin: admin, others: try await recipients(.shiftOverrides, apiService: apiService))
+        case .availabilityReason: return .shiftAvailability
+        case .overrideNote: return .shiftOverrides
         }
     }
 

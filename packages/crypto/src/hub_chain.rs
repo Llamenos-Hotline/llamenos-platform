@@ -98,7 +98,8 @@ fn is_instance_level(permission: &str) -> bool {
 //   `escrow_set` needs the reader purposes of THAT version, a purpose group may
 //   only be created for a purpose that version knows, and a bundle written
 //   under version N may not name a permission a later version introduces
-//   (`chain_permission_after_catalog`). History therefore verifies under the
+//   (`chain_permission_after_catalog`), apart from the two explicitly listed
+//   formerly opaque v1 compatibility ids. History therefore verifies under the
 //   rules in force when it was written, and a new permission reaches a role
 //   only by a bundle policy signed after the chain adopted it;
 // - each bundle remembers the version it was defined under
@@ -125,15 +126,28 @@ pub(crate) struct CatalogueVersion {
 /// existing one, or chains written under it stop verifying.
 /// `packages/protocol/hub-chain-permissions.json` (`catalogVersions`) states
 /// the same table; `vocabulary_matches_protocol_json` pins the two.
-const CATALOGUE: &[CatalogueVersion] = &[CatalogueVersion {
-    version: 1,
-    permissions: &[],
-    reader_purposes: &[
-        ("admin", &["notes:read-all", "settings:manage"]),
-        ("call-history", &["calls:read-history"]),
-        ("shift-overrides", &["shifts:manage-overrides"]),
-    ],
-}];
+const CATALOGUE: &[CatalogueVersion] = &[
+    CatalogueVersion {
+        version: 1,
+        permissions: &[],
+        reader_purposes: &[
+            ("admin", &["notes:read-all", "settings:manage"]),
+            ("call-history", &["calls:read-history"]),
+            ("shift-overrides", &["shifts:manage-overrides"]),
+        ],
+    },
+    CatalogueVersion {
+        version: 2,
+        permissions: &["shifts:manage", "shifts:read-availability"],
+        reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
+    },
+];
+
+/// Formerly uncatalogued ids that a signed v1 bundle could already contain.
+/// They keep their v2 introduction everywhere except in a v1 bundle, which may
+/// name them, and in the host's resolution of a v1 role: one that names either
+/// id must have it declared by its bundle, and a v1 wildcard keeps granting both.
+const V1_COMPATIBILITY_PERMISSIONS: &[&str] = &["shifts:manage", "shifts:read-availability"];
 
 /// The rules a chain is evaluated under, indexed from a [`CatalogueVersion`] table.
 pub(crate) struct Rules {
@@ -185,6 +199,15 @@ impl Rules {
     /// The version that introduced `permission` (1 for every baseline id).
     fn permission_version(&self, permission: &str) -> u64 {
         self.introduced.get(permission).copied().unwrap_or(1)
+    }
+
+    /// Whether a bundle at catalogue `at` may commit `permission`. The two
+    /// compatibility ids were valid opaque ids in pre-versioning bundles; the
+    /// exception applies only to replaying or writing a v1 bundle and does not
+    /// change their introduced-in version anywhere else.
+    fn bundle_permission_allowed(&self, permission: &str, at: u64) -> bool {
+        self.permission_version(permission) <= at
+            || (at == 1 && V1_COMPATIBILITY_PERMISSIONS.contains(&permission))
     }
 
     /// A purpose's permissions, whatever version introduced it — for the
@@ -1289,10 +1312,11 @@ fn apply_link(
                     }
                     // A permission reaches a bundle only after the chain adopted
                     // the catalogue version that introduced it, by its own signed
-                    // `policy {kind: catalog}` link.
+                    // `policy {kind: catalog}` link. The two formerly opaque ids
+                    // named by the v1 compatibility list are the sole exception.
                     if let Some(p) = perms
                         .iter()
-                        .find(|p| st.rules.permission_version(p) > st.catalog)
+                        .find(|p| !st.rules.bundle_permission_allowed(p, st.catalog))
                     {
                         return Err(rej(
                             "chain_permission_after_catalog",
@@ -3033,6 +3057,16 @@ pub(crate) mod tests {
             serde_json::from_str(include_str!("../../protocol/hub-chain-permissions.json"))
                 .expect("hub-chain-permissions.json parses");
         assert_eq!(v["roleManagement"].as_str(), Some(ROLE_MANAGEMENT));
+        let mut compatibility: Vec<String> =
+            serde_json::from_value(v["v1CompatibilityPermissions"].clone())
+                .expect("v1CompatibilityPermissions list");
+        compatibility.sort();
+        let mut expected_compatibility: Vec<String> = V1_COMPATIBILITY_PERMISSIONS
+            .iter()
+            .map(|p| p.to_string())
+            .collect();
+        expected_compatibility.sort();
+        assert_eq!(compatibility, expected_compatibility);
         let json: BTreeMap<String, Vec<String>> =
             serde_json::from_value(v["readerPurposes"].clone()).expect("readerPurposes map");
         assert_eq!(
@@ -3156,6 +3190,12 @@ pub(crate) mod tests {
         })
     }
 
+    fn current_genesis_body(founder: &str) -> Value {
+        let mut body = genesis_body(founder);
+        body["catalog"] = serde_json::json!(catalogue_version());
+        body
+    }
+
     pub(crate) fn bundle_body(bundle: &str, perms: &[&str]) -> Value {
         let perms: Vec<String> = perms.iter().map(|s| s.to_string()).collect();
         serde_json::json!({
@@ -3167,12 +3207,21 @@ pub(crate) mod tests {
         })
     }
 
+    pub(crate) const PRE_GROWTH_ADMIN_PERMS: &[&str] = &[
+        "calls:read-history",
+        "hubs:manage-members",
+        "notes:read-all",
+        "settings:manage",
+        "shifts:manage-overrides",
+    ];
+
     pub(crate) const ADMIN_PERMS: &[&str] = &[
         "calls:read-history",
         "hubs:manage-members",
         "notes:read-all",
         "settings:manage",
         "shifts:manage-overrides",
+        "shifts:read-availability",
     ];
 
     fn verify(
@@ -3190,11 +3239,10 @@ pub(crate) mod tests {
 
     // ── Catalogue growth (#3648) ──
     //
-    // The production catalogue has one version, so growth is exercised against
-    // GROWN: today's version 1 plus a version 2 shaped like #3645's — two new
-    // shift permissions and a reader purpose gated by one of them (which makes
-    // it a new requirement of `escrow_set`). The same chain is replayed under
-    // both tables: what a chain written before the growth proves under the
+    // The production catalogue's version 2 adds two shift permissions and a
+    // reader purpose gated by one of them (which makes it a new requirement of
+    // `escrow_set`). GROWN repeats that growth so the same chain can be replayed
+    // under both tables: what a chain written before the growth proves under the
     // old catalogue, it must still prove under the new one.
 
     const GROWN_TABLE: &[CatalogueVersion] = &[
@@ -3205,7 +3253,11 @@ pub(crate) mod tests {
         },
         CatalogueVersion {
             version: 2,
-            permissions: &["shifts:manage", "shifts:read-availability"],
+            permissions: &[
+                "shifts:manage",
+                "shifts:read-availability",
+                "shifts:future-permission",
+            ],
             reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
         },
     ];
@@ -3250,7 +3302,11 @@ pub(crate) mod tests {
         let (ca, cb) = (user_chain(&a), user_chain(&b));
         let mut c = Builder::new("hub-1");
         c.push(&a, head_of(&ca), genesis_body(&pk(&a)))
-            .push(&a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
+            .push(
+                &a,
+                head_of(&ca),
+                bundle_body("role-hub-admin", PRE_GROWTH_ADMIN_PERMS),
+            )
             .push(&a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
             .push(
                 &a,
@@ -3318,7 +3374,7 @@ pub(crate) mod tests {
         assert_eq!(group.members, vec![alice.clone()]);
         // She adopts catalogue 2 by a signed link, then re-signs her bundle
         // and a shift-lead bundle with the new permissions, and grants it.
-        let mut grown_admin: Vec<&str> = ADMIN_PERMS.to_vec();
+        let mut grown_admin: Vec<&str> = PRE_GROWTH_ADMIN_PERMS.to_vec();
         grown_admin.extend(["shifts:manage", "shifts:read-availability"]);
         grown_admin.sort();
         c.push(&a, head_of(ca), catalog_body(2))
@@ -3352,12 +3408,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn version_1_bundles_with_formerly_opaque_shift_permissions_still_verify() {
+        for permission in ["shifts:manage", "shifts:read-availability"] {
+            let a = device(1);
+            let ca = user_chain(&a);
+            let users = vec![ca.clone()];
+            let mut c = Builder::new("hub-1");
+            c.push(&a, head_of(&ca), genesis_body(&pk(&a))).push(
+                &a,
+                head_of(&ca),
+                bundle_body("role-shift-lead", &["hubs:manage-members", permission]),
+            );
+            let v = verify(&c.links, &users).unwrap();
+            assert!(v.state.bundles[0]
+                .permissions
+                .contains(&permission.to_string()));
+            assert_eq!(v.state.bundles[0].catalog_version, 1);
+        }
+    }
+
+    /// Every id the shipped catalogue adds after version 1 is one a v1 bundle
+    /// may already name, so no chain can make this crate answer
+    /// `chain_permission_after_catalog`, and `hub-chain.json` has no negative
+    /// for it. The synthetic id in the next test covers the rule until then.
+    /// When this fails, a new version has made the code reachable: add that
+    /// negative to `hub_chain_vectors.rs`, then delete this test.
+    #[test]
+    fn no_shipped_permission_can_be_named_too_early_yet() {
+        let gated: Vec<&str> = CATALOGUE
+            .iter()
+            .flat_map(|v| v.permissions.iter().copied())
+            .filter(|p| !V1_COMPATIBILITY_PERMISSIONS.contains(p))
+            .collect();
+        assert_eq!(gated, Vec::<&str>::new());
+        assert_eq!(catalogue_version(), 2);
+    }
+
+    #[test]
     fn a_new_permission_reaches_a_bundle_only_through_a_signed_catalog_upgrade() {
         let (a, _, users, c) = pre_growth_hub();
         let ca = &users[0];
-        // Without the upgrade link, the chain is at version 1, and a bundle
-        // naming a version-2 permission is refused by name — under the grown
-        // catalogue, where the permission exists.
+        // The synthetic future id keeps the generic version gate covered: the
+        // two production shift ids have a narrow historical-v1 exception.
         let mut no_upgrade = Builder {
             hub: c.hub.clone(),
             links: c.links.clone(),
@@ -3365,7 +3457,7 @@ pub(crate) mod tests {
         no_upgrade.push(
             &a,
             head_of(ca),
-            bundle_body("role-shift-lead", &["shifts:manage"]),
+            bundle_body("role-shift-lead", &["shifts:future-permission"]),
         );
         assert_eq!(
             verify_under(&GROWN, &no_upgrade.links, &users)
@@ -3446,12 +3538,10 @@ pub(crate) mod tests {
                 .code(),
             "chain_catalog_unknown"
         );
-        // The production crate knows version 1 only: version 2 is a version
-        // it cannot evaluate, and it refuses it rather than guessing.
-        assert_eq!(
-            verify(&with(catalog_body(2)), &users).unwrap_err().code(),
-            "chain_catalog_unknown"
-        );
+        // The production crate evaluates version 2, so the same signed upgrade
+        // succeeds under the production rules too.
+        let production = verify(&with(catalog_body(2)), &users).unwrap();
+        assert_eq!(production.state.catalog_version, 2);
         let mut extra = catalog_body(2);
         extra["bundle"] = serde_json::json!("role-hub-admin");
         assert_eq!(
@@ -3484,12 +3574,8 @@ pub(crate) mod tests {
         let v = verify_under(&GROWN, &c.links, &users).unwrap();
         assert_eq!(v.state.catalog_version, 2);
         assert_eq!(v.state.bundles[0].catalog_version, 2);
-        assert_eq!(
-            verify(&genesis(serde_json::json!(2)).links, &users)
-                .unwrap_err()
-                .code(),
-            "chain_catalog_unknown"
-        );
+        let production = verify(&genesis(serde_json::json!(2)).links, &users).unwrap();
+        assert_eq!(production.state.catalog_version, 2);
         assert_eq!(
             verify(&genesis(serde_json::json!(0)).links, &users)
                 .unwrap_err()
@@ -3555,7 +3641,7 @@ pub(crate) mod tests {
         let b = device(2);
         let (ca, cb) = (user_chain(&a), user_chain(&b));
         let mut c = Builder::new("hub-1");
-        c.push(&a, head_of(&ca), genesis_body(&pk(&a)))
+        c.push(&a, head_of(&ca), current_genesis_body(&pk(&a)))
             .push(&a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
             .push(&a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
             .push(
@@ -3662,7 +3748,7 @@ pub(crate) mod tests {
     fn four_link_hub(a: &DeviceSecrets, b: &DeviceSecrets) -> (Builder, Vec<Vec<SigchainLink>>) {
         let (ca, cb) = (user_chain(a), user_chain(b));
         let mut c = Builder::new("hub-1");
-        c.push(a, head_of(&ca), genesis_body(&pk(a)))
+        c.push(a, head_of(&ca), current_genesis_body(&pk(a)))
             .push(a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
             .push(a, head_of(&ca), bundle_body("role-volunteer", &["calls:answer"]))
             .push(
@@ -3752,11 +3838,13 @@ pub(crate) mod tests {
         // A rewrite: same genesis, a DIFFERENT link at seq 2, shorter than the anchor.
         let ca = &users[0];
         let mut other = Builder::new("hub-1");
-        other.push(&a, head_of(ca), genesis_body(&pk(&a))).push(
-            &a,
-            head_of(ca),
-            bundle_body("role-volunteer", &["calls:answer"]),
-        );
+        other
+            .push(&a, head_of(ca), current_genesis_body(&pk(&a)))
+            .push(
+                &a,
+                head_of(ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            );
         assert_eq!(other.links[0], c.links[0]);
         assert_ne!(other.links[1], c.links[1]);
         let err = behind(&other.links, &c.links, &users, anchor.clone()).unwrap_err();
@@ -3777,7 +3865,7 @@ pub(crate) mod tests {
         // The server serves seq 1..=3 with a different link at seq 3.
         let mut other = Builder::new("hub-1");
         other
-            .push(&a, head_of(ca), genesis_body(&pk(&a)))
+            .push(&a, head_of(ca), current_genesis_body(&pk(&a)))
             .push(&a, head_of(ca), bundle_body("role-hub-admin", ADMIN_PERMS))
             .push(
                 &a,

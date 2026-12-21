@@ -160,6 +160,7 @@ readersFor(hub, purpose) =
 | `admin`        | `settings:manage` + `notes:read-all` (the admin minimum) | D1 |
 | `call-history` | `calls:read-history`                       | D2 |
 | `shift-overrides` | `shifts:manage-overrides`              | #2778 |
+| `shift-availability` | `shifts:read-availability`          | #2821 |
 
 **Subject readers.** Some records are additionally sealed to the one member
 they are *about*. A subject reader purpose maps to permissions in
