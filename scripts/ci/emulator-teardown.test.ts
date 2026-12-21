@@ -9,7 +9,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { cleanupTmpDirs, tmpDir } from '../../tests/helpers/tmp'
@@ -52,9 +52,9 @@ interface Job {
   run: (...args: string[]) => { status: number | null; out: string }
 }
 
-function job(): Job {
+function job(extraEnv: Record<string, string> = {}): Job {
   const dir = tmpDir('emu-teardown-')
-  const env = { PATH: process.env.PATH ?? '', EMULATOR_TEARDOWN_DIR: dir, RUNNER_TRACKING_ID: newTrackingId() }
+  const env = { PATH: process.env.PATH ?? '', EMULATOR_TEARDOWN_DIR: dir, RUNNER_TRACKING_ID: newTrackingId(), ...extraEnv }
   return {
     dir,
     env,
@@ -162,6 +162,110 @@ describe('the watchdog', () => {
     expect(unmarked.status).toBe(0)
     expect(unmarked.stdout).toContain('::warning title=Emulator teardown unbounded::')
   })
+
+  // #3910 item 1: the watchdog reads an expired deadline and then deletes the file. The next
+  // step's pre-launch script can write a FRESH deadline in that window; the delete must not
+  // remove it. The lock holder freezes the watchdog inside its read-and-delete, so the fresh
+  // deadline is written exactly in the window — against the unlocked script the watchdog
+  // processes the expired deadline during the sleep below and kills the emulator.
+  test('a fresh deadline written while the watchdog processes an expired one survives', async () => {
+    const j = job()
+    watch(j)
+    const qemu = fake('qemu-system-x86_64-headless', j.env)
+
+    // Hold the script's lock the way a writer would: fd 9, exclusive, then sleep holding it.
+    const holder = spawn('bash', ['-c', 'exec 9>"$1"; flock 9; echo held; exec sleep 30', 'holder', join(j.dir, 'lock')], {
+      env: j.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('the lock holder never acquired the lock')), 5000)
+      holder.stdout?.on('data', (chunk: Buffer) => {
+        if (chunk.toString().includes('held')) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      holder.on('error', reject)
+    })
+
+    // An expired deadline, then — while the watchdog is blocked on the lock — the fresh one
+    // the next step's pre-launch script writes. Both writes go straight to the file because
+    // the test holds the lock the script's own writer would take.
+    writeFileSync(join(j.dir, 'deadline'), `${Math.floor(Date.now() / 1000) - 1}\n`)
+    await sleep(1500) // the watchdog's next tick is now blocked on the lock
+    const fresh = Math.floor(Date.now() / 1000) + 600
+    writeFileSync(join(j.dir, 'deadline'), `${fresh}\n`)
+    holder.kill('SIGKILL') // releases the lock; the watchdog reads the fresh deadline
+
+    await sleep(2500)
+    expect(alive(qemu)).toBe(true)
+    expect(Number(readFileSync(join(j.dir, 'deadline'), 'utf8'))).toBe(fresh)
+    expect(j.run('report').out).not.toContain('::warning')
+  }, 20_000)
+})
+
+describe('the force-killed quickboot snapshot (#3910)', () => {
+  /** An AVD home with one quickboot snapshot and the config a cold boot still needs. */
+  function avdWithSnapshot(): { avdHome: string; snapshots: string; config: string } {
+    const avdHome = tmpDir('emu-avd-')
+    const avd = join(avdHome, 'test.avd')
+    const snapshots = join(avd, 'snapshots', 'default_boot')
+    mkdirSync(snapshots, { recursive: true })
+    writeFileSync(join(snapshots, 'ram.img'), 'half-written')
+    const config = join(avd, 'config.ini')
+    writeFileSync(config, 'AvdId=test\n')
+    return { avdHome, snapshots: join(avd, 'snapshots'), config }
+  }
+
+  test('a force-kill is recorded, and invalidate-snapshot discards the snapshot, not the AVD', async () => {
+    const { avdHome, snapshots, config } = avdWithSnapshot()
+    const j = job({ ANDROID_AVD_HOME: avdHome })
+    watch(j)
+    const qemu = fake('qemu-system-x86_64-headless', j.env)
+    const gone = new Promise((resolve) => qemu.on('exit', (_code, signal) => resolve(signal)))
+    j.run('deadline', '1')
+    expect(await gone).toBe('SIGKILL')
+    await sleep(500)
+    expect(existsSync(join(j.dir, 'force-killed'))).toBe(true)
+
+    const r = j.run('invalidate-snapshot')
+    expect(r.status).toBe(0)
+    expect(r.out).toContain('::warning title=INFRASTRUCTURE: quickboot snapshot invalidated::')
+    expect(existsSync(snapshots)).toBe(false)
+    expect(existsSync(config)).toBe(true) // the warm AVD survives; only the boot is cold
+    expect(existsSync(join(j.dir, 'force-killed'))).toBe(false)
+
+    // A second call has nothing left to do and says nothing.
+    expect(j.run('invalidate-snapshot')).toEqual({ status: 0, out: '' })
+  }, 20_000)
+
+  test('without a force-kill the snapshot is left alone', async () => {
+    const { avdHome, snapshots } = avdWithSnapshot()
+    const j = job({ ANDROID_AVD_HOME: avdHome })
+    watch(j)
+    j.run('deadline', '600')
+    await sleep(1500)
+    expect(j.run('invalidate-snapshot')).toEqual({ status: 0, out: '' })
+    expect(existsSync(snapshots)).toBe(true)
+  }, 20_000)
+
+  test('the default AVD home is honoured, and no watchdog means nothing to invalidate', () => {
+    const home = tmpDir('emu-home-')
+    const snapshots = join(home, '.android', 'avd', 'test.avd', 'snapshots')
+    mkdirSync(snapshots, { recursive: true })
+    const j = job({ HOME: home })
+    // No `watch`: no marker, no deletion, no noise.
+    expect(j.run('invalidate-snapshot')).toEqual({ status: 0, out: '' })
+    expect(existsSync(snapshots)).toBe(true)
+
+    watch(j)
+    writeFileSync(join(j.dir, 'force-killed'), '')
+    const r = j.run('invalidate-snapshot')
+    expect(r.status).toBe(0)
+    expect(r.out).toContain('quickboot snapshot invalidated')
+    expect(existsSync(snapshots)).toBe(false)
+  })
 })
 
 interface Step {
@@ -209,6 +313,26 @@ describe("ci.yml's android-e2e job", () => {
 
   test('bounds the teardown of every emulator step', () => {
     for (const step of emulatorSteps) expect({ step: step.name, problems: unbounded(step, testScript) }).toEqual({ step: step.name, problems: [] })
+  })
+
+  // #3910 item 2: the cache-warm steps are the only place a quickboot snapshot is saved, and a
+  // force-kill there can corrupt it. The invalidation must sit after the last warm attempt and
+  // before the first test run adopts the AVD.
+  test('a force-killed snapshot is invalidated after the cache-warm attempts, before the test runs', () => {
+    const at = steps.findIndex((s) => s.run === 'bash scripts/ci/emulator-teardown.sh invalidate-snapshot')
+    expect(at).toBeGreaterThan(0)
+    const lastWarm = steps.map((s) => s.name?.startsWith('Create AVD snapshot') ?? false).lastIndexOf(true)
+    const firstTest = steps.findIndex((s) => isEmulator(s) && String(s.with?.script ?? '').startsWith('/tmp/'))
+    expect(at).toBeGreaterThan(lastWarm)
+    expect(at).toBeLessThan(firstTest)
+  })
+
+  test('only the cache-warm steps save a quickboot snapshot; the test runs never do', () => {
+    for (const step of emulatorSteps) {
+      const warm = step.name?.startsWith('Create AVD snapshot') ?? false
+      const noSave = String(step.with?.['emulator-options'] ?? '').includes('-no-snapshot-save')
+      expect({ step: step.name, noSave }).toEqual({ step: step.name, noSave: !warm })
+    }
   })
 
   test('catches a step that lost either half of its bound', () => {
