@@ -1,8 +1,8 @@
 # CI Security Scanning — What Actually Runs
 
-**Last updated:** 2026-12-21 (#3918 removed the Semgrep workflow, which never
-loaded a rule; its history and the analysis counts live in PR #3919). Ruleset
-`main` (15885614) requires exactly `ci-status`, `gitleaks`, `CodeQL`,
+**Last updated:** 2026-12-21 (#3920 made the config scan read every Dockerfile
+and Compose file, and the raw-label scan fail when it cannot read its input).
+Ruleset `main` (15885614) requires exactly `ci-status`, `gitleaks`, `CodeQL`,
 `fleet/verify` — no scanner outside that list blocks a merge.
 
 ## The scanners
@@ -15,18 +15,54 @@ loaded a rule; its history and the analysis counts live in PR #3919). Ruleset
 | gitleaks | `secret-scan.yml` `gitleaks` | commit range (or full history) | push to main, PR opened/synchronize, `merge_group` | yes (`gitleaks`) |
 | Dependency audit, per change | `ci.yml` `audit` | every tracked `bun.lock` tree, by scope (shipped vs tooling) | every code change; docs-only skips | via `ci-status` |
 | Dependency audit, scheduled | `audit.yml` | the same `bun.lock` trees, plus the `audit-deadline` tracking issues | daily, dispatch | no |
-| `bun audit`, `cargo audit`, `cargo deny` | `security-audit.yml` | JS and Rust dependency trees | daily; push/PR on manifests, lockfiles, `**/Dockerfile*`, `deploy/docker/**`; dispatch; skips release PRs | no |
-| Trivy config scan | `security-audit.yml` `dockerfile-scan` | `Dockerfile.build`, `deploy/docker/Dockerfile`, and the `deploy/docker/` directory (3 Dockerfiles detected, 0 compose files — see gaps) | same as above | no |
+| `bun audit`, `cargo audit`, `cargo deny` | `security-audit.yml` | JS and Rust dependency trees | daily; push/PR on manifests, lockfiles, Dockerfiles, Compose files, `deploy/docker/**`; dispatch; skips release PRs | no |
+| Trivy config scan | `security-audit.yml` `dockerfile-scan` | every tracked Dockerfile (`scripts/ci/scan-container-configs.ts`) | same as above | no |
+| KICS Compose scan | the same job and script | every tracked Compose file: any YAML with a top-level `services:`, or named `docker-compose*` | same as above | no |
 | Trivy image scan | `security-audit.yml` `image-scan` | the `app`, `static` and `build` images | same as above | no |
 | Trivy release gate | `release.yml` `docker-stable` | the exact release image, before anything is published | release dispatch on main | gates publish, not merge |
-| Crypto guardrails (gate) | `ci.yml` `crypto-guardrails` | raw crypto-label literals; pinned-index snapshots against the merge base | every non-docs change | via `ci-status` |
+| Crypto guardrails (gate) | `ci.yml` `crypto-guardrails` | raw crypto-label literals in every tracked TS/Rust/Swift/Kotlin file that is not test code (`scripts/ci/check-raw-crypto-labels.ts`); pinned-index snapshots against the merge base | every non-docs change | via `ci-status` |
 | Crypto guardrails (warn) | `security-audit.yml` `crypto-guardrails` | `unwrap()`, non-`OsRng` RNG, hardcoded keys in the crypto crate | daily, dispatch | no |
 
-Trivy gates: config scans fail on CRITICAL/HIGH misconfigurations; image scans
-fail on fixable CRITICAL (any package) and fixable OS-package HIGH/CRITICAL;
-the release gate fails on fixable CRITICAL/HIGH. CodeQL suites and exclusions:
+Gates: the config scans (Trivy and KICS) fail on CRITICAL/HIGH
+misconfigurations, and list MEDIUM and lower without failing; image scans fail
+on fixable CRITICAL (any package) and fixable OS-package HIGH/CRITICAL; the
+release gate fails on fixable CRITICAL/HIGH. CodeQL suites and exclusions:
 `.github/codeql/codeql-config.yml`. Audit policy and the dated allowlist:
 `scripts/ci/audit-policy.ts`, `.github/ci/audit-allowlist.txt`.
+
+## Proof of what was read
+
+A scanner that skips a file exits 0, so neither check trusts an exit code alone.
+
+- **Config scan.** The file lists come from `git ls-files`. The job fails (exit 2)
+  if Trivy's report does not list a Dockerfile, or if KICS does not report
+  exactly one file scanned and parsed for a Compose file. KICS recognises a
+  Compose file only when an `image:` or `build:` line follows `services:`, and
+  skipped 7 of 12 overlay files without it; the staged copy of each file
+  therefore gets an `x-kics-detect` extension, which Compose ignores and no
+  query reads. `scan-container-configs.test.ts` fails when a tracked file does
+  not match the workflow's `paths` filter.
+- **Raw-label scan.** The job fails (exit 2) if git cannot list the tree, a
+  tracked source file cannot be read, or one of the product trees named in
+  `REQUIRED_ROOTS` has no tracked source (renamed or removed).
+
+KICS runs from an image pinned by digest, with no network and a read-only
+mount; its tags were overwritten upstream in April 2026, so bump the digest only
+after checking the release.
+
+## Accepted findings and exclusions
+
+`EXCLUSIONS` in `scripts/ci/scan-container-configs.ts` is the only place a
+finding is accepted. Each entry has a reason, and an entry that matches nothing
+fails the job. Inline `kics-scan` / `trivy:ignore` comments fail it too, and the
+repo's `.trivyignore` (secret rules) is not applied to this scan.
+
+| Excluded | Why |
+|---|---|
+| Privileged mode, Docker socket mount, host path mount on the socket proxy in `docker-compose.production.yml` | #3589 removes the service and Watchtower |
+| Root user in the desktop SDK build Dockerfile | root only during a local build; the last stage is `FROM scratch` |
+| Root user in `scripts/iso-builder/Dockerfile` | local build tool, never deployed or published; #3925 |
+| All KICS secret rules (`--disable-secrets`) | gitleaks owns secrets and is required; on the first run KICS's rules matched `${VAR}` interpolation and test values |
 
 ## Coverage gaps — recorded, not hidden
 
@@ -45,22 +81,19 @@ the release gate fails on fixable CRITICAL/HIGH. CodeQL suites and exclusions:
   `audit` reads only `bun.lock` files; Rust advisories are audited only by the
   unrequired `security-audit.yml`; nothing reads the two `Gemfile.lock` files or
   iOS `Package.resolved`.
-- **Trivy scans 3 Dockerfiles and 0 compose files (#3920).** The "Docker Compose"
-  steps scan `deploy/docker/` but detect only its three Dockerfiles (run
-  50857805035); none of the 12 tracked compose files is read. The `sip-bridge`,
-  `signal-notifier`, `scripts/iso-builder` and desktop SDK Dockerfiles are never
-  scanned either.
+- **Ansible Compose templates are not scanned (#3924).** The `*.j2` templates
+  under `deploy/ansible/` are not YAML until rendered.
+- **Compose files are judged one at a time, unrendered.** An overlay is not
+  merged with its base, and `${VAR}` values are not resolved.
+- **A Compose file with an unusual name starts the scan only on the daily run**,
+  if it also sits outside `deploy/docker/`. The next change to `scripts/ci/`
+  fails its path-filter test.
+- **The config scan is not a required check.** A finding fails its job, not the
+  merge. First-run MEDIUM findings are tracked in #3925.
 - **C/C++ has no leg and no translation unit.** The two C-family files are headers:
   UniFFI-generated `packages/crypto/bindings/swift/LlamenosCoreFFI.h` and
   `apps/desktop/voice/sys/wrapper.h` (a bindgen surface for liblinphone).
   `scripts/check-codeql-languages.ts` (`ci.yml` `docs-guard`) fails if the required
   matrix loses a language, a staged language loses its job, or C/C++ source appears.
 
-## Residual fail-open
-
-`ci.yml` `crypto-guardrails`' raw-label scan ends in `2>/dev/null || true`: a grep
-that errors (a renamed or missing source directory, a missing grep) yields an
-empty result and a green step — a partial silent loss of coverage, tracked in
-#3920. The `security-audit.yml` twin shows the fix: tolerate exit 1, fail on
-exit ≥ 2. Every other scanner above was read for the same defect; the full
-fail-open survey is in PR #3919.
+The fail-open survey of the other scanners is in PR #3919.
