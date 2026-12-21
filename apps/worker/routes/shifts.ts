@@ -298,13 +298,15 @@ shifts.delete('/overrides/:id',
 shifts.get('/availability',
   describeRoute({
     tags: ['Shifts'],
-    summary: 'List availability blocks (admin)',
+    summary: 'List every availability block in the hub',
     responses: {
       200: { description: 'Availability blocks', content: { 'application/json': { schema: resolver(availabilityBlockListResponseSchema) } } },
       ...authErrors,
     },
   }),
-  requirePermission('shifts:manage'),
+  // The reasons are sealed to this permission's holders (`shift-availability`
+  // reader purpose), so the list is gated on it and on nothing else.
+  requirePermission('shifts:read-availability'),
   validator('query', overrideQuerySchema),
   async (c) => {
     const services = c.get('services')
@@ -350,8 +352,9 @@ shifts.post('/availability',
     const hubId = pathHubId(c)
     const pubkey = c.get('pubkey')
     const body = c.req.valid('json')
-    // The reason is client-sealed (`shift_record.rs`) to the volunteer and the
-    // hub's admins; a set no admin can open is refused, never stored (#2777).
+    // The reason is client-sealed (`shift_record.rs`) to the volunteer, the hub's
+    // admins and its availability readers; a set no admin can open is refused,
+    // never stored (#2777).
     if (body.encryptedReason) {
       await assertAdminCanRead(services, c.env, hubId, body.encryptedReason.envelopes, 'An availability reason', { authorPubkey: pubkey })
     }
@@ -375,7 +378,7 @@ shifts.delete('/availability/:id',
       ...notFoundError,
     },
   }),
-  requirePermission('shifts:set-availability'),
+  requireAnyPermission('shifts:set-availability', 'shifts:manage'),
   async (c) => {
     const services = c.get('services')
     const hubId = pathHubId(c)

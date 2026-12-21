@@ -127,7 +127,7 @@ jobs:
           toolchain: stable
 
       - name: Install cargo-audit (pinned — avoid silent behaviour drift)
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-audit@0.22.1
           # Prebuilt binary or a hard failure — never a silent source build.
@@ -238,7 +238,7 @@ jobs:
           exit-code: '1'
 
       - name: Upload Dockerfile.build scan results
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         # upload-sarif requires GitHub Advanced Security (public repos or GHAS license).
         # Skip on private repos to avoid action_required failures.
         if: always() && github.repository_visibility == 'public'
@@ -247,14 +247,14 @@ jobs:
           category: 'dockerfile-build'
 
       - name: Upload deploy Dockerfile scan results
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && github.repository_visibility == 'public'
         with:
           sarif_file: 'dockerfile-deploy-results.sarif'
           category: 'dockerfile-deploy'
 
       - name: Upload Docker Compose scan results
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && github.repository_visibility == 'public'
         with:
           sarif_file: 'docker-compose-results.sarif'
@@ -419,7 +419,7 @@ jobs:
           exit-code: '1'
 
       - name: Upload image scan results
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && github.repository_visibility == 'public'
         with:
           sarif_file: 'image-results.sarif'
@@ -580,7 +580,7 @@ jobs:
           toolchain: stable
 
       - name: Install cargo-deny (pinned — avoid silent config-schema drift)
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2
           # Prebuilt binary or a hard failure — never a silent source build.

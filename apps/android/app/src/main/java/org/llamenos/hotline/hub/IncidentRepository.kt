@@ -1,6 +1,5 @@
 package org.llamenos.hotline.hub
 
-import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -17,6 +16,7 @@ import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.di.ApplicationScope
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.LlamenosEvent
 import org.llamenos.protocol.Incident
 import java.io.IOException
@@ -107,10 +107,10 @@ class IncidentRepository @Inject constructor(
         val hubs = try {
             apiService.getHubs().hubs
         } catch (e: ApiException) {
-            Log.w(TAG, "hub list unavailable (HTTP ${e.code}); incidents unchanged")
+            AppLog.w(TAG, "hub list unavailable; incidents unchanged", cause = e)
             return
         } catch (e: IOException) {
-            Log.w(TAG, "hub list unavailable (${e.message}); incidents unchanged")
+            AppLog.w(TAG, "hub list unavailable; incidents unchanged", cause = e)
             return
         } catch (e: IllegalStateException) {
             signedOut(started, e)
@@ -145,13 +145,13 @@ class IncidentRepository @Inject constructor(
         return try {
             apiService.getOpenIncidents(hubId).incidents
         } catch (e: ApiException) {
-            Log.w(TAG, "incidents for $hubId unavailable (HTTP ${e.code})")
+            AppLog.w(TAG, "incidents unavailable", detail = "hub=$hubId", cause = e)
             null
         } catch (e: IOException) {
-            Log.w(TAG, "incidents for $hubId unavailable (${e.message})")
+            AppLog.w(TAG, "incidents unavailable", detail = "hub=$hubId", cause = e)
             null
         } catch (e: SerializationException) {
-            Log.w(TAG, "incidents for $hubId unreadable: ${e.message}")
+            AppLog.w(TAG, "incidents unreadable", detail = "hub=$hubId", cause = e)
             null
         } catch (e: IllegalStateException) {
             signedOut(started, e)
@@ -167,7 +167,7 @@ class IncidentRepository @Inject constructor(
      * it escape would take the process down on the logout path.
      */
     private fun signedOut(startedIn: Int, cause: IllegalStateException) {
-        Log.i(TAG, "incident read skipped, no hub configured (${cause.message})")
+        AppLog.i(TAG, "incident read skipped, no hub configured", cause = cause)
         if (startedIn == session) endSession()
     }
 

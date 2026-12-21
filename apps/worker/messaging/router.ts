@@ -72,22 +72,21 @@ messaging.get('/rcs/webhook', async (c) => {
  *   /api/messaging/whatsapp/webhook?hub={hubId}
  *   /api/messaging/signal/webhook?hub={hubId}
  *
- * webhookAuth provides content-type enforcement, IP allowlisting, and replay protection.
- * Each adapter additionally validates its own provider-specific webhook signature.
+ * webhookAuth provides content-type enforcement and IP allowlisting. Each adapter
+ * validates its own provider-specific webhook signature, and only an authenticated
+ * delivery claims a replay slot.
  */
-/**
- * The replay-ledger key `webhookAuth` claims a messaging delivery under. The
- * router claims a second slot under the channel. A refusal hands both back.
- */
-const MESSAGING_WEBHOOK_PROVIDER = 'messaging'
-
 messaging.post('/:channel/webhook',
   webhookAuth({
-    provider: MESSAGING_WEBHOOK_PROVIDER,
+    provider: 'messaging',
     // Twilio, SignalWire and Plivo deliver SMS form-encoded (their adapters
     // read `formData()`); JSON alone 415'd every one of those messages at a
     // URL the provider had accepted, so inbound SMS was lost silently (#2068).
     allowedContentTypes: ['application/json', 'application/x-www-form-urlencoded'],
+    // Replay is checked below, after the signature: a slot claimed here would
+    // be taken by a delivery that was then refused, and the genuine delivery of
+    // the same body would be answered as a duplicate and dropped.
+    skipReplay: true,
   }),
   async (c) => {
   const channel = c.req.param('channel') as MessagingChannelType
@@ -445,10 +444,9 @@ async function refuseUnreadableInbound(
     { hubId, channel, reason },
   )
   try {
-    // Both slots this delivery claimed: webhookAuth's and the router's own.
-    // Either one left claimed answers the provider's redelivery as a duplicate
-    // 200, and the provider stops retrying a message that was never stored.
-    await releaseWebhookReplay(getDb(), MESSAGING_WEBHOOK_PROVIDER, bodyText)
+    // The slot this delivery claimed. Left claimed, it answers the provider's
+    // redelivery as a duplicate 200, and the provider stops retrying a message
+    // that was never stored.
     await releaseWebhookReplay(getDb(), channel, bodyText)
   } catch (err) {
     logger.error('Could not release the replay slot of a refused inbound message; a redelivery will be answered as a duplicate', {

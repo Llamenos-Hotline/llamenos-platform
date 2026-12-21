@@ -1,6 +1,5 @@
 package org.llamenos.hotline.hub
 
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -9,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.logging.AppLog
 import kotlinx.serialization.json.JsonObject
 import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.HubErasedMembersResponse
@@ -61,7 +61,7 @@ class AdminJobRunner @Inject constructor(
                 for (job in jobs) {
                     if (!attempt { job.applies(hubChain, verified.state, signer) }.getOrDefault(false)) continue
                     attempt { job.run(hubChain, apiService, hubId, signer, verified.state) }
-                        .onFailure { Log.w(TAG, "${job.id} in hub $hubId failed", it) }
+                        .onFailure { AppLog.w(TAG, "admin job failed", detail = "job=${job.id} hub=$hubId", cause = it) }
                 }
             }
         } finally {

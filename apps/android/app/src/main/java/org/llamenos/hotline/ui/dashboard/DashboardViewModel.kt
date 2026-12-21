@@ -24,6 +24,7 @@ import org.llamenos.hotline.api.failureMessage
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.HubRepository
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.ActiveCall
 import org.llamenos.hotline.model.ActiveCallsResponse
 import org.llamenos.hotline.api.SessionState
@@ -287,7 +288,7 @@ class DashboardViewModel @Inject constructor(
             // is not served, so it cannot stand in for "the hub".
             true
         } catch (e: Exception) {
-            android.util.Log.w("DashboardViewModel", "my-status check failed: ${e.message}")
+            AppLog.w("DashboardViewModel", "my-status check failed", cause = e)
             false
         }
     }
@@ -517,7 +518,7 @@ class DashboardViewModel @Inject constructor(
                 .firstOrNull { signingPubkey.isNotEmpty() && it.answeredBy == signingPubkey && it.status == org.llamenos.protocol.CallRecordStatus.InProgress.value }
                 ?.inHub(fetchedFrom)
             if (call != null) {
-                if (org.llamenos.hotline.BuildConfig.DEBUG) android.util.Log.d("DashboardViewModel", "fetchActiveCall: found call id=${call.id} status=${call.status}")
+                AppLog.d("DashboardViewModel", "fetchActiveCall: found call", detail = "id=${call.id} status=${call.status}")
             }
             val previous = _uiState.value.currentCall
             // A read of one hub says nothing about a call on another: hub B having no
@@ -529,7 +530,7 @@ class DashboardViewModel @Inject constructor(
             // Non-fatal — active call will be updated on next event.
             // Log for CI diagnostics — silent 401s from replay detection or
             // missing user registration are invisible without this.
-            android.util.Log.w("DashboardViewModel", "fetchActiveCall failed: ${e.message}")
+            AppLog.w("DashboardViewModel", "fetchActiveCall failed", cause = e)
         }
     }
 
@@ -562,7 +563,7 @@ class DashboardViewModel @Inject constructor(
         // not yet registered when it was asked) never overwrites what the newer one found.
         val mine = ++refreshSequence
         viewModelScope.launch {
-            if (org.llamenos.hotline.BuildConfig.DEBUG) android.util.Log.d("DashboardViewModel", "refresh() started")
+            AppLog.d("DashboardViewModel", "refresh() started")
             _uiState.update { it.copy(isRefreshing = true) }
             // Re-read /auth/me: the identity may have been registered, or given a hub,
             // since the dashboard first loaded — and the event key follows the active hub.

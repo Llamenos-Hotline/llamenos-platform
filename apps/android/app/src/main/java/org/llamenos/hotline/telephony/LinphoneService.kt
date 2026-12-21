@@ -1,7 +1,6 @@
 package org.llamenos.hotline.telephony
 
 import android.content.Context
-import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +22,7 @@ import org.linphone.core.RegistrationState
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.di.ApplicationScope
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.logging.AppLog
 import java.util.Collections
 import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -300,7 +300,7 @@ class LinphoneService @Inject constructor(
         } catch (e: Exception) {
             // The app stays usable without in-app calling; registerHubAccount reports the
             // missing core to its caller instead of silently doing nothing.
-            Log.e(TAG, "liblinphone core failed to initialize", e)
+            AppLog.e(TAG, "liblinphone core failed to initialize", cause = e)
         }
     }
 
@@ -507,7 +507,7 @@ class LinphoneService @Inject constructor(
         val pem = sip.tlsTrustAnchorPem?.takeIf { it.isNotBlank() }
         if (pem == null) {
             if (appliedTrustAnchor != null) {
-                Log.w(TAG, "SIP token no longer publishes a TLS trust anchor; keeping the one in force")
+                AppLog.w(TAG, "SIP token no longer publishes a TLS trust anchor; keeping the one in force")
             }
             return
         }
@@ -531,7 +531,7 @@ class LinphoneService @Inject constructor(
         }
         core.setRootCaData(pem)
         appliedTrustAnchor = pem
-        Log.i(TAG, "SIP TLS trust anchor installed (${pem.length} bytes)")
+        AppLog.i(TAG, "SIP TLS trust anchor installed", detail = "${pem.length} bytes")
     }
 
     /**
@@ -616,7 +616,7 @@ class LinphoneService @Inject constructor(
             publishStates()
         }
         if (state == RegistrationState.Failed) {
-            Log.w(TAG, "SIP registration failed: $message")
+            AppLog.w(TAG, "SIP registration failed", detail = message)
         }
     }
 
@@ -640,7 +640,7 @@ class LinphoneService @Inject constructor(
             call.accept()
             true
         } catch (e: Exception) {
-            Log.w(TAG, "acceptCall failed", e)
+            AppLog.w(TAG, "acceptCall failed", cause = e)
             false
         } finally {
             ringingCallHandle = null
@@ -656,7 +656,7 @@ class LinphoneService @Inject constructor(
             call.decline(Reason.Declined)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "declineCall failed", e)
+            AppLog.w(TAG, "declineCall failed", cause = e)
             false
         } finally {
             ringingCallHandle = null

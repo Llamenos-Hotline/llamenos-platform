@@ -1,9 +1,9 @@
 package org.llamenos.hotline.hub
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.WebSocketService
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.Hub
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,11 +44,11 @@ class HubRepository @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "hub list unavailable; not switching to a notification's hub: ${e.message}")
+            AppLog.w(TAG, "hub list unavailable; not switching to a notification's hub", cause = e)
             return false
         }
         if (hubs.none { it.id == hubId }) {
-            Log.w(TAG, "notification named a hub the user is not a member of; not switching")
+            AppLog.w(TAG, "notification named a hub the user is not a member of; not switching")
             return false
         }
         switchHub(hubId)
@@ -108,7 +108,7 @@ class HubRepository @Inject constructor(
         } catch (e: Exception) {
             // Unreachable, refused, unregistered, or an unreadable answer: either way the
             // server has not said which hubs the user belongs to.
-            Log.w(TAG, "hub list unavailable (${e.message}); active hub unchanged")
+            AppLog.w(TAG, "hub list unavailable; active hub unchanged", cause = e)
             activeHubState.recordMembershipFailed(e)
             return
         }

@@ -53,7 +53,7 @@ export interface SettingsDomainServices {
 
 export function createSettingsDomain(db: Database, serverKek?: string): SettingsDomainServices {
   const hubSettings = new HubSettingsService(db)
-  const providerConfig = new ProviderConfigService(db)
+  const providerConfig = new ProviderConfigService(db, serverKek)
   return {
     // Audits only as 'system', whose details need no per-user audit key.
     settingsBootstrap: new SettingsBootstrapService(db, new AuditService(db)),

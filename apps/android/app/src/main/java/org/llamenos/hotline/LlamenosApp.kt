@@ -4,6 +4,7 @@ import android.app.Application
 import dagger.hilt.android.HiltAndroidApp
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.NetworkMonitor
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.ShiftHeartbeat
 import org.llamenos.hotline.telephony.LinphoneService
@@ -23,6 +24,11 @@ class LlamenosApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+
+        // Release logcat policy (#3916): silence OkHttp's JUL tree and the Linphone
+        // SDK's own logcat output before any core is created. App log calls go
+        // through AppLog, which enforces the same decision per call.
+        AppLog.init()
 
         crashReporter.install()
         // A copied clip outlives the process that copied it; finish expiring it (#3169)

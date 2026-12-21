@@ -217,9 +217,9 @@ Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes
 // of the group may replace its header. Each replacement
 // is audited as `sealedHeaderRewrapped` (actor, document, tier, group, both epochs).
 
-GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides|members
+GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides|members|shift-availability
 Auth: Required (hub member)
-Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides" | "members", "recipients": hex64[] }  // HubReadersResponse
+Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides" | "members" | "shift-availability", "recipients": hex64[] }  // HubReadersResponse
 // The hub's reader set for the purpose (§2.4.2): X25519 device keys of every member holding the
 // purpose's permissions in this hub's own role assignments (`members` needs none). Never an Ed25519
 // identity key, never ADMIN_DECRYPTION_PUBKEY, never a super-admin's device unless it holds the

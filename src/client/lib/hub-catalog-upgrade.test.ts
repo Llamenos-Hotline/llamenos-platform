@@ -8,9 +8,9 @@
  * re-signed — is finished by the next confirmation or run instead of being
  * left half-done, and never reported as done while it is not.
  *
- * The real catalogue has one version, so this file grows it the way
- * apps/worker/__tests__/unit/catalog-growth.test.ts does: two real ids, and
- * the reader purpose gated by one of them, move into a version 2. Every module
+ * The real catalogue has two versions, so this file extends version 2 the way
+ * apps/worker/__tests__/unit/catalog-growth.test.ts does: two version-1 ids,
+ * and the reader purpose gated by one of them, move into it. Every module
  * — the client, `@shared/permissions` and the server's role resolution — then
  * sees the same two-version catalogue.
  *
@@ -31,12 +31,13 @@ const NEW_ID = GROWN[0]
 vi.mock('../../../packages/protocol/hub-chain-permissions.json', async importOriginal => {
   const real = (await importOriginal<{ default: { catalogVersions: { version: number; permissions: string[]; readerPurposes: string[] }[] } }>()).default
   const v1 = real.catalogVersions[0]
+  const v2 = real.catalogVersions[1]
   return {
     default: {
       ...real,
       catalogVersions: [
         { ...v1, permissions: v1.permissions.filter(p => !GROWN.includes(p)), readerPurposes: v1.readerPurposes.filter(p => p !== 'shift-overrides') },
-        { version: 2, permissions: GROWN, readerPurposes: ['shift-overrides'] },
+        { ...v2, permissions: [...v2.permissions, ...GROWN], readerPurposes: [...v2.readerPurposes, 'shift-overrides'] },
       ],
     },
   }
@@ -133,6 +134,7 @@ function rolePerms(id: string, version: number): string[] {
   if (!role) throw new Error(`no default role ${id}`)
   return expandPermissions(role.permissions, version)
 }
+const ADMIN_V2_GROWTH = rolePerms('role-hub-admin', 2).filter(p => !rolePerms('role-hub-admin', 1).includes(p))
 /** A bundle of the modelled chain, by id. */
 function bundleOf(id: string) {
   const b = chain.state.bundles.find(x => x.bundle === id)
@@ -648,7 +650,7 @@ describe('a shipped role whose own definition changed is never dropped from the 
     const plan = await reviewCatalogUpgrade(chain.state, SIGNER)
     expect(plan?.bundles[0]).toEqual({
       bundle: 'role-hub-admin', permissions: rolePerms('role-hub-admin', 2),
-      added: [GAINED, ...GROWN].sort(), removed: [RETIRED], growth: false, shipped: true,
+      added: [GAINED, ...ADMIN_V2_GROWTH].sort(), removed: [RETIRED], growth: false, shipped: true,
     })
     if (!plan) throw new Error('nothing to review')
     await confirmCatalogUpgrade(hub, SIGNER, plan)
@@ -751,7 +753,7 @@ describe('what a catalogue upgrade signs, and who decides (#3648)', () => {
       version: CATALOG_VERSION,
       adopt: true,
       bundles: [
-        { bundle: 'role-hub-admin', permissions: rolePerms('role-hub-admin', 2), added: [...GROWN].sort(), removed: [], growth: true, shipped: true },
+        { bundle: 'role-hub-admin', permissions: rolePerms('role-hub-admin', 2), added: [...ADMIN_V2_GROWTH].sort(), removed: [], growth: true, shipped: true },
         { bundle: 'role-volunteer', permissions: rolePerms('role-volunteer', 2), added: [], removed: [], growth: true, shipped: true },
       ],
       custom: ['role-lead'],

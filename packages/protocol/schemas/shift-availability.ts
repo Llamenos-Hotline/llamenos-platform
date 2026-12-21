@@ -7,7 +7,7 @@ export const availabilityBlockResponseSchema = z.object({
   userPubkey: z.string(),
   startDate: z.string(),
   endDate: z.string(),
-  /** The volunteer's reason, sealed to them, the hub's admins and its `shifts:manage` holders. */
+  /** The volunteer's reason, sealed to them, the hub's admins and its `shifts:read-availability` holders. */
   encryptedReason: z.nullable(sealedShiftFieldSchema),
   createdAt: z.string(),
 })

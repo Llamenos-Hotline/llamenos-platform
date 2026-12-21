@@ -145,10 +145,11 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     expect(res.status).toBe(503)
     expect(res.headers.get('Retry-After')).toBe('60')
     expect(await res.json()).toMatchObject({ code: 'inbound_unreadable' })
-    // EVERY slot this delivery claimed is handed back: webhookAuth's and the
-    // router's own. One left claimed answers the redelivery as a duplicate 200.
+    // EVERY slot this delivery claimed is handed back: one left claimed answers
+    // the redelivery as a duplicate 200. The router's own is the only one, since
+    // webhookAuth claims none before the signature is checked (#3927).
     const claimed = vi.mocked(checkWebhookReplay).mock.calls.map(c => c[1]).sort()
-    expect(claimed).toEqual(['messaging', 'sms'])
+    expect(claimed).toEqual(['sms'])
     expect(vi.mocked(releaseWebhookReplay).mock.calls.map(c => c[1]).sort()).toEqual(claimed)
   })
 

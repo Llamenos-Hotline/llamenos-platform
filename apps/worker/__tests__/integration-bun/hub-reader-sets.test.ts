@@ -33,7 +33,7 @@ import { assertAdminCanRead } from '../../lib/admin-envelopes'
 import { hpkeRecipientPubkey, type HpkeRecipientPubkey } from '../../lib/hpke-recipient'
 import hubsRoutes from '../../routes/hubs'
 import type { AppEnv } from '../../types'
-import { DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, resolvePermissions, type Role } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, resolvePermissions, type Role } from '@shared/permissions'
 import { hubReadersResponseSchema, type ReaderPurpose } from '@protocol/schemas/hubs'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
@@ -166,6 +166,24 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
     expect(await readersOf(hubId, 'admin')).not.toContain(coordinator.deviceKey)
   })
 
+  it('shift-availability = holders of shifts:read-availability, and no other shift permission (#2821)', async () => {
+    const founder = await makePerson('rs-sav-founder')
+    const hubId = await makeHub('rs-sav', founder)
+    const readerRole = await makeRole([...READER_PURPOSE_PERMISSIONS['shift-availability']])
+    const reader = await makePerson('rs-sav-reader', { hubRoles: [{ hubId, roleIds: [readerRole], catalogVersions: { [readerRole]: CATALOG_VERSION } }] })
+    const managerRole = await makeRole(['shifts:manage', 'shifts:manage-overrides', 'shifts:read'])
+    const manager = await makePerson('rs-sav-manager', { hubRoles: [{ hubId, roleIds: [managerRole], catalogVersions: { [managerRole]: CATALOG_VERSION } }] })
+    const volunteer = await makePerson('rs-sav-vol', { hubRoles: [{ hubId, roleIds: ['role-volunteer'] }] })
+    const legacyAdmin = await makePerson('rs-sav-legacy-admin', { hubRoles: [{ hubId, roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': 1 } }] })
+
+    const readers = await readersOf(hubId, 'shift-availability')
+    expect(readers).toContain(reader.deviceKey)
+    expect(readers).toContain(founder.deviceKey) // role-hub-admin grants shifts:*
+    expect(readers).toContain(legacyAdmin.deviceKey) // v1 shifts:* already granted this capability
+    expect(readers).not.toContain(manager.deviceKey)
+    expect(readers).not.toContain(volunteer.deviceKey)
+  })
+
   it('holds a role only for the hub it is held in', async () => {
     const founderA = await makePerson('rs-a')
     const hubA = await makeHub('rs-a', founderA)
@@ -198,7 +216,7 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
 describe('the routes, end to end', () => {
   const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({ ...r, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }))
 
-  function appAs(pubkey: string, user: { roles: string[]; hubRoles: { hubId: string; roleIds: string[] }[] }) {
+  function appAs(pubkey: string, user: { roles: string[]; hubRoles: { hubId: string; roleIds: string[]; catalogVersions?: Record<string, number> }[] }) {
     const app = new Hono<AppEnv>()
     app.use('*', async (c, next) => {
       c.set('pubkey', pubkey)

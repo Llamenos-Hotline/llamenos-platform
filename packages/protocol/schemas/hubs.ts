@@ -133,8 +133,11 @@ export type UpdateHubBody = z.input<typeof updateHubBodySchema>
  * - `members`: every user holding a role grant in the hub (#2961 stage 2). It
  *   needs no permission; its format-2 group carries the hub vocabulary (tags,
  *   teams, role bundles, shift names) that the hub key used to.
+ * - `shift-availability`: holders, in the hub, of `shifts:read-availability` —
+ *   the permission that lists every availability block (#2821). Clients seal a
+ *   reason to this set AND the `admin` set.
  */
-export const readerPurposeSchema = z.enum(['admin', 'call-history', 'shift-overrides', 'members'])
+export const readerPurposeSchema = z.enum(['admin', 'call-history', 'shift-overrides', 'members', 'shift-availability'])
 
 export type ReaderPurpose = z.infer<typeof readerPurposeSchema>
 

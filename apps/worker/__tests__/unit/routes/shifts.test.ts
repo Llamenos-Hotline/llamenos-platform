@@ -3,6 +3,8 @@ import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import shiftRoutes from '@worker/routes/shifts'
 import { ServiceError } from '@worker/services/service-error'
+import { hubGrantableRoleIds } from '@worker/lib/hub-admin'
+import { boundToCatalog, DEFAULT_ROLES, expandPermissions, permissionGranted, resolveHubPermissions } from '@shared/permissions'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -74,6 +76,72 @@ function createTestApp(opts: {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+describe('a version-1 hub admin keeps the shift capabilities shifts:* already granted', () => {
+  const allRoles = DEFAULT_ROLES.map(r => ({ ...r, createdAt: '', updatedAt: '' }))
+  const permissions = resolveHubPermissions([], [{
+    hubId: 'hub-1', roleIds: ['role-hub-admin'], catalogVersions: { 'role-hub-admin': 1 },
+  }], allRoles, 'hub-1')
+
+  it('resolves both formerly uncatalogued ids without expanding new v1 bundles to include them', () => {
+    expect(permissionGranted(permissions, 'shifts:manage')).toBe(true)
+    expect(permissionGranted(permissions, 'shifts:read-availability')).toBe(true)
+    expect(expandPermissions(['shifts:*'], 1)).not.toContain('shifts:manage')
+    expect(expandPermissions(['shifts:*'], 1)).not.toContain('shifts:read-availability')
+  })
+
+  it('offers both ids for signing when a custom v1 role names them, so the bundle must declare what it confers', () => {
+    const explicit = ['shifts:manage', 'shifts:read-availability']
+    expect(expandPermissions(explicit, 1)).toEqual(explicit)
+    expect(boundToCatalog(explicit, 1)).toEqual(explicit)
+
+    const customRole = { id: 'role-custom-shift-coordinator', permissions: explicit, hubId: null }
+    const grantable = (permissions: string[]) => hubGrantableRoleIds(
+      [customRole.id], [customRole], 'hub-1', new Map([[customRole.id, { permissions, catalogVersion: 1 }]]),
+    )
+    expect(grantable(explicit)).toEqual([customRole.id])
+    // A bundle that omits either, or declares nothing, drops the role.
+    expect(grantable(['shifts:manage'])).toEqual([])
+    expect(grantable(['shifts:read-availability'])).toEqual([])
+    expect(grantable([])).toEqual([])
+  })
+
+  it('lists who is clocked in', async () => {
+    const listActiveByHub = vi.fn().mockResolvedValue({ activeShifts: [] })
+    const { app } = createTestApp({ permissions, serviceMock: { activeShifts: { listActiveByHub } } })
+    expect((await app.request('/shifts/active')).status).toBe(200)
+    expect(listActiveByHub).toHaveBeenCalledWith('hub-1')
+  })
+
+  it('lists availability blocks and their reasons', async () => {
+    const listByDateRange = vi.fn().mockResolvedValue({ blocks: [] })
+    const { app } = createTestApp({ permissions, serviceMock: { shiftAvailability: { listByDateRange } } })
+    expect((await app.request('/shifts/availability?from=2026-07-01&to=2026-07-31')).status).toBe(200)
+    expect(listByDateRange).toHaveBeenCalledWith('hub-1', '2026-07-01', '2026-07-31')
+  })
+
+  it('removes another user\'s availability block', async () => {
+    const deleteBlock = vi.fn().mockResolvedValue({ ok: true })
+    const get = vi.fn().mockResolvedValue({ userPubkey: 'b'.repeat(64) })
+    const { app } = createTestApp({ permissions, serviceMock: { shiftAvailability: { get, delete: deleteBlock } } })
+    expect((await app.request('/shifts/availability/blk-1', { method: 'DELETE' })).status).toBe(200)
+    expect(deleteBlock).toHaveBeenCalledWith('hub-1', 'blk-1')
+  })
+
+  it('passes the manager authority to the service when editing another user\'s shift', async () => {
+    const update = vi.fn().mockResolvedValue({
+      id: 's1', encryptedName: 'Evening', startTime: '18:00', endTime: '21:00', days: [1, 2],
+      ringGroupId: null, userPubkeys: [], createdAt: new Date().toISOString(),
+    })
+    const { app } = createTestApp({ permissions, serviceMock: { shifts: { update } } })
+    const res = await app.request('/shifts/s1', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ encryptedName: 'Evening' }),
+    })
+    expect(res.status).toBe(200)
+    const caller = update.mock.calls[0][3] as { permissions: string[] }
+    expect(permissionGranted(caller.permissions, 'shifts:manage')).toBe(true)
+  })
+})
 
 describe('shifts routes', () => {
   beforeEach(() => {
@@ -361,6 +429,61 @@ describe('shifts routes', () => {
       expect(res.status).toBe(200)
       expect(deleteSpy).toHaveBeenCalledWith('hub-1', 'blk-1')
     })
+
+    // A role granted `shifts:manage` by name need not also hold the
+    // self-service permission: the manager is not removing a block of their own.
+    it('lets shifts:manage alone delete another user\'s block', async () => {
+      const deleteSpy = vi.fn().mockResolvedValue({ ok: true })
+      const { app } = createTestApp({
+        permissions: ['shifts:manage'],
+        serviceMock: { shiftAvailability: { delete: deleteSpy } },
+      })
+
+      const res = await app.request('/shifts/availability/blk-1', { method: 'DELETE' })
+      expect(res.status).toBe(200)
+      expect(deleteSpy).toHaveBeenCalledWith('hub-1', 'blk-1')
+    })
+
+    it('refuses a caller holding neither', async () => {
+      const deleteSpy = vi.fn()
+      const { app } = createTestApp({
+        permissions: ['shifts:read', 'shifts:read-availability'],
+        serviceMock: { shiftAvailability: { delete: deleteSpy } },
+      })
+
+      const res = await app.request('/shifts/availability/blk-1', { method: 'DELETE' })
+      expect(res.status).toBe(403)
+      expect(deleteSpy).not.toHaveBeenCalled()
+    })
+  })
+
+  // -------------------------------------------------------------------------
+  // GET /shifts/availability — everyone's blocks, reasons included (#2821)
+  // -------------------------------------------------------------------------
+
+  describe('GET /shifts/availability', () => {
+    const list = () => vi.fn().mockResolvedValue({ blocks: [] })
+    const url = '/shifts/availability?from=2026-07-01&to=2026-07-31'
+
+    it.each(['shifts:read-availability', 'shifts:*'])('lists the hub\'s blocks for %s', async (permission) => {
+      const listByDateRange = list()
+      const { app } = createTestApp({ permissions: [permission], serviceMock: { shiftAvailability: { listByDateRange } } })
+      const res = await app.request(url)
+      expect(res.status).toBe(200)
+      expect(listByDateRange).toHaveBeenCalledWith('hub-1', '2026-07-01', '2026-07-31')
+    })
+
+    // The reader set of a sealed reason is `shifts:read-availability`, so no
+    // other permission may list the blocks — not even the one that removes them.
+    it.each(['shifts:read', 'shifts:set-availability', 'shifts:manage', 'shifts:manage-overrides'])(
+      'refuses %s', async (permission) => {
+        const listByDateRange = list()
+        const { app } = createTestApp({ permissions: [permission], serviceMock: { shiftAvailability: { listByDateRange } } })
+        const res = await app.request(url)
+        expect(res.status).toBe(403)
+        expect(listByDateRange).not.toHaveBeenCalled()
+      },
+    )
   })
 
   // -------------------------------------------------------------------------

@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use crate::device_keys::DeviceSecrets;
 use crate::grants::{self, Grant, GrantRecipient};
 use crate::group_keys::{call, server_call, GroupRef, Keyring};
-use crate::hub_chain::tests::{bundle_body, genesis_body, Builder, ADMIN_PERMS};
+use crate::hub_chain::tests::{bundle_body, genesis_body, Builder, PRE_GROWTH_ADMIN_PERMS};
 use crate::hub_chain::{ChainHead, HubChainInput};
 use crate::hub_context::HubContext;
 use crate::sealed::{self, DocRef, Tier};
@@ -177,7 +177,9 @@ impl Fixture {
         let cv = user_chain(&vol, "vol", &[]);
         let (a, v) = (pk(&admin), pk(&vol));
         let mut b = Builder::new(HUB);
-        let mut perms: Vec<&str> = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+        // These chains are at catalogue version 1 and keep the bundle they were
+        // first generated with, so growing the catalogue moves no vector.
+        let mut perms: Vec<&str> = [PRE_GROWTH_ADMIN_PERMS, &["conversations:claim-sms"]].concat();
         perms.sort_unstable();
         b.push(&admin, head_of(&ca), genesis_body(&a))
             .push(&admin, head_of(&ca), bundle_body("role-hub-admin", &perms))
