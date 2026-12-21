@@ -22,7 +22,7 @@ tooling, different breaking change patterns, and different verification steps.
 
 | Ecosystem | Location | Tool | Check for updates |
 |-----------|----------|------|-------------------|
-| **TypeScript/Bun** | `package.json`, `bun.lockb` | `bun outdated`, `bun update` | `bun outdated` |
+| **TypeScript/Bun** | `package.json`, `bun.lock` | `bun outdated`, `bun update` | `bun outdated` |
 | **Rust** | `packages/crypto/Cargo.toml`, `apps/desktop/Cargo.toml` | `cargo update` | `cargo outdated` (install via `cargo install cargo-outdated`) |
 | **Android** | `apps/android/gradle/libs.versions.toml`, `build.gradle.kts` | Gradle version catalog | Check Maven Central / Google Maven |
 | **iOS** | `apps/ios/Package.swift` | SPM | Check GitHub releases of dependencies |
@@ -244,7 +244,7 @@ If an upgrade breaks things and you can't fix quickly:
 
 ```bash
 # Revert the lockfile
-git checkout HEAD~1 -- bun.lockb  # or Cargo.lock, etc.
+git checkout HEAD~1 -- bun.lock  # or Cargo.lock, etc.
 
 # Revert the version file
 git checkout HEAD~1 -- package.json  # or Cargo.toml, etc.
@@ -254,4 +254,4 @@ bun install  # or cargo update
 ```
 
 For Rust: `Cargo.lock` pins exact versions. Reverting it restores previous state.
-For Bun: `bun.lockb` is binary. Reverting it + `bun install` restores previous state.
+For Bun: `bun.lock` is text, so the revert is reviewable in the diff. Reverting it + `bun install` restores previous state.

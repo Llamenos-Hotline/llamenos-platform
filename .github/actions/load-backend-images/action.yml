@@ -66,4 +66,17 @@ runs:
       shell: bash
       env:
         BACKEND_IMAGES: ${{ inputs.backend_images }}
-      run: scripts/ci/backend-images.sh pull "$BACKEND_IMAGES"
+      run: |
+        for attempt in 1 2 3; do
+          if scripts/ci/backend-images.sh pull "$BACKEND_IMAGES"; then
+            exit 0
+          else
+            pull_status=$?
+          fi
+          if [ "$attempt" -eq 3 ]; then
+            echo "::error title=Infrastructure image pull failure::Could not pull the digest-pinned GHCR backend images after 3 attempts (last exit ${pull_status}); the registry error above is the cause." >&2
+            exit 2
+          fi
+          echo "::warning::GHCR backend image pull failed (attempt ${attempt}/3); retrying after backoff" >&2
+          sleep $((attempt * 10))
+        done

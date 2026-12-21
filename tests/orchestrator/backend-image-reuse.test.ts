@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { readdirSync, readFileSync } from 'node:fs'
+import { afterAll, describe, expect, it } from 'vitest'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { runShellStep } from './helpers/workflow-shell.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #3797 (and #2628's cache path): the backend's Docker images are built ONCE per
@@ -129,7 +132,6 @@ describe('every consumer loads, never builds', () => {
       'android-nightly.yml#android-e2e',
       'ci.yml#android-e2e',
       'ci.yml#backend-bdd',
-      'ci.yml#backend-bdd-opt-in',
       'ci.yml#desktop-e2e',
       'ci.yml#e2e',
       'ci.yml#production-smoke',
@@ -227,7 +229,7 @@ describe('permissions: write only where the images are pushed', () => {
     const wf = yamlOf<Workflow>('.github/workflows/backend-images.yml')
     expect(wf.permissions).toEqual({})
     expect(Object.keys(wf.jobs)).toEqual(['build'])
-    expect(wf.jobs.build!.permissions).toEqual({ contents: 'read', actions: 'read', packages: 'write' })
+    expect(wf.jobs.build!.permissions).toEqual({ contents: 'read', packages: 'write' })
   })
 
   for (const f of CALLERS) {
@@ -236,7 +238,7 @@ describe('permissions: write only where the images are pushed', () => {
       expect(wf.permissions ?? {}).toEqual({})
       const writers = Object.entries(wf.jobs).filter(([, j]) => hasWrite(j.permissions)).map(([n]) => n)
       expect(writers).toEqual(['backend-images'])
-      expect(wf.jobs['backend-images']!.permissions).toEqual({ contents: 'read', actions: 'read', packages: 'write' })
+      expect(wf.jobs['backend-images']!.permissions).toEqual({ contents: 'read', packages: 'write' })
     })
   }
 
@@ -385,7 +387,7 @@ describe('the image job runs whenever a consumer does', () => {
   }
 
   it('is true for every combination of change flags under which any consumer is true', () => {
-    const consumers = ['e2e', 'desktop-e2e', 'backend-bdd', 'backend-bdd-opt-in', 'android-e2e', 'production-smoke']
+    const consumers = ['e2e', 'desktop-e2e', 'backend-bdd', 'android-e2e', 'production-smoke']
     const imageIf = ci.jobs['backend-images']!.if!
     let checked = 0
     for (let mask = 0; mask < 1 << FLAGS.length; mask++) {
@@ -406,7 +408,7 @@ describe('the image job runs whenever a consumer does', () => {
   })
 
   it('every consumer of ci.yml needs it, and ci-status reports its failure instead of reading the skipped consumers as a pass', () => {
-    for (const c of ['e2e', 'desktop-e2e', 'backend-bdd', 'backend-bdd-opt-in', 'android-e2e', 'production-smoke']) {
+    for (const c of ['e2e', 'desktop-e2e', 'backend-bdd', 'android-e2e', 'production-smoke']) {
       expect(needsOf(ci.jobs[c]!), c).toContain('backend-images')
     }
     expect(needsOf(ci.jobs['ci-status']!)).toContain('backend-images')
@@ -417,4 +419,104 @@ describe('the image job runs whenever a consumer does', () => {
   it('the image job starts at once: it needs only the change classifier, so it runs in parallel with the fast jobs', () => {
     expect(needsOf(ci.jobs['backend-images']!)).toEqual(['changes'])
   })
+})
+
+describe('registry pulls survive transient infrastructure failures (#2411)', () => {
+  const scratch: string[] = []
+  const digest = `sha256:${'a'.repeat(64)}`
+  const manifest = JSON.stringify({
+    mode: 'registry',
+    sha: 'b'.repeat(40),
+    images: { app: `ghcr.io/llamenos-hotline/llamenos-ci-backend@${digest}` },
+  })
+
+  afterAll(() => {
+    for (const dir of scratch) rmSync(dir, { recursive: true, force: true })
+  })
+
+  function executable(path: string, text: string): void {
+    writeFileSync(path, text)
+    chmodSync(path, 0o755)
+  }
+
+  function fixture(kind: 'ghcr' | 'backing', failures: number) {
+    const root = tmpDir(`registry-pull-${kind}-`)
+    scratch.push(root)
+    const bin = join(root, 'bin')
+    const attempts = join(root, 'attempts')
+    const sleeps = join(root, 'sleeps')
+    mkdirSync(bin)
+    executable(join(bin, 'sleep'), `#!/usr/bin/env bash\nprintf '%s\\n' "$1" >> '${sleeps}'\n`)
+    if (kind === 'ghcr') {
+      mkdirSync(join(root, 'scripts', 'ci'), { recursive: true })
+      executable(join(root, 'scripts', 'ci', 'backend-images.sh'), `#!/usr/bin/env bash
+printf '%s\\n' "$2" >> '${attempts}'
+count=$(wc -l < '${attempts}')
+if [ "$count" -le '${failures}' ]; then
+  echo 'EOF downloading pinned GHCR blob' >&2
+  exit 1
+fi
+`)
+    } else {
+      executable(join(bin, 'docker'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> '${attempts}'
+count=$(wc -l < '${attempts}')
+if [ "$count" -le '${failures}' ]; then
+  echo 'failed to copy blob from Docker Hub' >&2
+  exit 1
+fi
+`)
+    }
+    return {
+      root,
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        BACKEND_IMAGES: manifest,
+        TIMEOUT_CMD: 'timeout',
+      },
+      attempts: (): string[] => readFileSync(attempts, 'utf8').trim().split('\n'),
+      sleeps: (): string[] => readFileSync(sleeps, 'utf8').trim().split('\n').filter(Boolean),
+    }
+  }
+
+  function actionStep(path: string, name: string): Step | undefined {
+    return yamlOf<Action>(path).runs.steps.find((s) => s.name === name)
+  }
+
+  for (const kind of ['ghcr', 'backing'] as const) {
+    const path = kind === 'ghcr'
+      ? '.github/actions/load-backend-images/action.yml'
+      : '.github/actions/bootstrap-backend/action.yml'
+    const name = kind === 'ghcr' ? 'Pull the images by digest' : 'Pull backing-service images (retry/backoff)'
+
+    it(`${kind}: a transient registry failure is retried successfully without changing the pinned input`, () => {
+      const step = actionStep(path, name)
+      expect(step, `${name} step exists`).toBeDefined()
+      if (!step) return
+      const f = fixture(kind, 1)
+      const result = runShellStep(step.run!, f.env, f.root)
+      expect(result.status, result.stderr).toBe(0)
+      expect(f.attempts()).toHaveLength(2)
+      if (kind === 'ghcr') {
+        expect(f.attempts()).toEqual([manifest, manifest])
+      } else {
+        expect(f.attempts().every((command) => command.endsWith('pull postgres rustfs'))).toBe(true)
+      }
+      expect(f.sleeps()).toEqual(['10'])
+    })
+
+    it(`${kind}: persistent registry failure stops after three attempts and reports the infrastructure cause`, () => {
+      const step = actionStep(path, name)
+      expect(step, `${name} step exists`).toBeDefined()
+      if (!step) return
+      const f = fixture(kind, 99)
+      const result = runShellStep(step.run!, f.env, f.root)
+      expect(result.status).toBe(2)
+      expect(f.attempts()).toHaveLength(3)
+      expect(f.sleeps()).toEqual(['10', '20'])
+      expect(result.stderr).toContain('Infrastructure image pull failure')
+      expect(result.stderr).toContain('after 3 attempts')
+      expect(result.stderr).toContain(kind === 'ghcr' ? 'EOF downloading pinned GHCR blob' : 'failed to copy blob from Docker Hub')
+    })
+  }
 })

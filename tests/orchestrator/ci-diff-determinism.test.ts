@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ciDiff, type CiContext } from '../../orchestrator/src/ci.js'
-import { diffHash } from '../../orchestrator/src/review-cache.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * `ciDiff`'s text must be a function of the two commits alone — never of the
@@ -19,11 +20,9 @@ import { diffHash } from '../../orchestrator/src/review-cache.js'
  * cost defect as well as a correctness one — and the box was ~3,600 objects
  * from invalidating every cached verdict at once.
  *
- * The text WAS the review cache's key then. Since #2014 and #2336 the lookup
- * key is the head's tree and the PR's title and description, and this text's
- * `diffHash` is only logged and written into the verdict record — but that
- * recorded hash is still how a record names the diff it judged, so it must
- * not wobble with the clone that produced it.
+ * The review cache is gone (#3868), but the text is still what the reviewer
+ * reads and what its inline comments anchor to, so it must not wobble with
+ * the clone that produced it.
  *
  * Injected, not assumed: `core.abbrev` is exactly the knob the object count
  * turns, and the rest is config a runner's own `HOME` may carry.
@@ -40,7 +39,7 @@ const git = (...args: string[]): string =>
   }).trim()
 
 beforeAll(() => {
-  repo = mkdtempSync(join(tmpdir(), 'ci-diff-determinism-'))
+  repo = tmpDir('ci-diff-determinism-')
   git('init', '-q', '-b', 'main')
   git('config', 'user.email', 'test@localhost')
   git('config', 'user.name', 'test')
@@ -92,7 +91,7 @@ describe('rail: ciDiff is a function of the two commits alone (recorded diff has
     [{ 'diff.noprefix': 'true' }],
     [{ 'diff.mnemonicPrefix': 'true' }],
     [{ 'color.diff': 'always', 'color.ui': 'always' }],
-  ])('hashes identically under %j', async (config) => {
-    expect(diffHash(await diffUnder(config))).toBe(diffHash(await diffUnder({})))
+  ])('is byte-identical under %j', async (config) => {
+    expect(await diffUnder(config)).toBe(await diffUnder({}))
   })
 })

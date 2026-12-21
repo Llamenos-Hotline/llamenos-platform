@@ -1,0 +1,4 @@
+# Edit this file, then regenerate the lock (from the repo root):
+#   uv pip compile --universal --python-version 3.12 --generate-hashes \
+#     -o scripts/ci/kotlin-sast/requirements.txt scripts/ci/kotlin-sast/requirements.in
+mobsfscan==1.2.0

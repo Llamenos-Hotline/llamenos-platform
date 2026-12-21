@@ -3,9 +3,9 @@
 # A reopened PR creates NO carrier of any required context, on purpose.
 #
 # `reopened` used to trigger every carrier workflow (`ci-status`, `gitleaks`,
-# `CodeQL`, `fleet/verify`, `fleet/review`). On a PR reopened over the head it
-# was closed on — the usual case — that put a SECOND carrier of all five
-# contexts on a head that already had one, and when the two disagreed
+# `CodeQL`, `fleet/verify`, and the since-retired `fleet/review`). On a PR
+# reopened over the head it was closed on — the usual case — that put a
+# SECOND carrier of every required context on a head that already had one, and when the two disagreed
 # admission judged whichever it pleased: a green, reviewed PR unmergeable
 # behind a stale red copy (#2813; #2815 named `reopened` as the residual it
 # left). The carrier workflows now trigger on `opened` and `synchronize` only.

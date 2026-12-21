@@ -9,10 +9,13 @@
 // for them that matter here: drafts are invisible except through the list,
 // assets carry GitHub's sha256 `digest`, an asset name already attached is
 // rejected with 422 `already_exists`, and asset bytes are served behind a 302.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
+import type { Socket } from 'bun'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const HELPER = join(import.meta.dir, 'release-assets.sh')
 const REPO = 'acme/hotline'
@@ -45,6 +48,8 @@ let nextId: number
 let log: string[]
 /** Fault injection: return a Response to answer with it instead (state may already have changed). */
 let fault: (method: string, path: string, url: URL) => Response | 'cut-stream' | 'truncate' | undefined
+/** One-shot TCP cutters started by the cut-stream fault, stopped after each test. */
+const cutters: { stop: (closeActiveConnections?: boolean) => void }[] = []
 
 const base = () => `http://127.0.0.1:${server.port}`
 const count = (prefix: string) => log.filter((l) => l.startsWith(prefix)).length
@@ -91,6 +96,55 @@ function addAsset(rel: Release, name: string, bytes: Uint8Array<ArrayBuffer>, st
   const a = { id: nextId++, name, state, bytes }
   rel.assets.push(a)
   return a
+}
+
+/**
+ * A genuine mid-transfer reset (the v0.21.9 PROTOCOL_ERROR), delivered by a
+ * one-shot raw TCP peer instead of a Bun.serve response stream. Bun >= 1.5
+ * re-invokes the fetch handler when a response stream errors before anything
+ * was flushed, which silently heals a stream-based fault (#3865); the old
+ * workaround was a Bun.sleep(50) timing pad. Here we wait on the write itself
+ * (#3870 F4): socket.write() is sendto(2), so its return value tells us the
+ * half body has been written to the wire, and only then do we terminate()
+ * (SO_LINGER=0 → RST). No timing pad — the reset is ordered after the flush by
+ * construction, and the client always receives the half body first.
+ */
+function cutStreamRedirect(bytes: Uint8Array): Response {
+  const half = bytes.slice(0, bytes.length >> 1)
+  const head = new TextEncoder().encode(`HTTP/1.1 200 OK\r\nContent-Length: ${bytes.length}\r\n\r\n`)
+  const payload = new Uint8Array(head.length + half.length)
+  payload.set(head, 0)
+  payload.set(half, head.length)
+  let served = false
+  const writeThenCut = (s: Socket<{ req: string; remaining: Uint8Array | null }>, buf: Uint8Array): void => {
+    s.data.remaining = null
+    const w = s.write(buf)
+    if (w === buf.length) {
+      s.terminate()
+      listener.stop(true)
+      return
+    }
+    s.data.remaining = buf.slice(Math.max(w, 0)) // backpressure: finish on drain
+  }
+  const listener = Bun.listen<{ req: string; remaining: Uint8Array | null }>({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      open(s) { s.data = { req: '', remaining: null } },
+      data(s, chunk) {
+        if (served) return
+        s.data.req += chunk.toString('latin1')
+        if (!s.data.req.includes('\r\n\r\n')) return // wait for the full request head
+        served = true
+        writeThenCut(s, payload)
+      },
+      drain(s) { if (s.data.remaining) writeThenCut(s, s.data.remaining) },
+      close() { listener.stop(true) },
+      error() { listener.stop(true) },
+    },
+  })
+  cutters.push(listener)
+  return new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${listener.port}/` } })
 }
 
 async function route(req: Request): Promise<Response> {
@@ -145,18 +199,10 @@ async function route(req: Request): Promise<Response> {
     const a = releases.flatMap((r) => r.assets).find((x) => x.id === id)
     if (!a) return new Response('gone', { status: 404 })
     if (injected === 'truncate') return new Response(a.bytes.slice(0, a.bytes.length >> 1))
-    if (injected === 'cut-stream') {
-      // What the v0.21.9 run saw: the peer resets the stream part-way through.
-      return new Response(
-        new ReadableStream({
-          start(c) {
-            c.enqueue(a.bytes.slice(0, a.bytes.length >> 1))
-            c.error(new Error('PROTOCOL_ERROR'))
-          },
-        }),
-        { headers: { 'content-length': String(a.bytes.length) } },
-      )
-    }
+    // What the v0.21.9 run saw: the peer resets the stream part-way through.
+    // cutStreamRedirect delivers the half body then a real RST, ordered by the
+    // write itself rather than a timing pad (see its docstring, #3870 F4).
+    if (injected === 'cut-stream') return cutStreamRedirect(a.bytes)
     return new Response(a.bytes)
   }
   if (m === 'POST' && (g = p.match(new RegExp(`^/uploads${R}/(\\d+)/assets$`)))) {
@@ -172,7 +218,7 @@ async function route(req: Request): Promise<Response> {
 }
 
 beforeEach(() => {
-  work = mkdtempSync(join(tmpdir(), 'release-assets-'))
+  work = tmpDir('release-assets-')
   releases = []
   nextId = 1000
   log = []
@@ -182,6 +228,8 @@ beforeEach(() => {
 
 afterEach(() => {
   server.stop(true)
+  for (const c of cutters) c.stop(true)
+  cutters.length = 0
   rmSync(work, { recursive: true, force: true })
 })
 

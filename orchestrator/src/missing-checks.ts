@@ -101,9 +101,8 @@
  * report is therefore conservative in the strict direction only — it counts
  * a carrier GitHub might disregard, so it can call a context present that
  * GitHub considers absent. It cannot do the reverse. On this repo's `main`
- * ruleset the two names carried by more than one app (`CodeQL`,
- * `fleet/review`) are the two with no pin at all, so every carrier genuinely
- * counts there.
+ * ruleset `CodeQL`, carried by more than one app, has no pin at all, so every
+ * carrier genuinely counts there.
  *
  * **`neutral` is reported as what it is.** GitHub accepts `neutral` (and
  * `skipped`) as satisfying a required check, so this module scores it PASS —
@@ -139,9 +138,6 @@ export interface HeadCheckRun {
   /** ISO 8601, or `''` when GitHub has not set one. Orders carriers within an
    *  app so a re-run supersedes what it replaced. */
   startedAt: string
-  /** The creator's own tag (`external_id`) — `review-and-merge` puts the review-set and
-   *  description binding of its verdict here (#2884). Absent for every other carrier. */
-  externalId?: string
 }
 
 /** One legacy commit status on the head. A required name can be satisfied by
@@ -437,8 +433,8 @@ export function diagnoseHead(input: DiagnoseHeadInput): HeadDiagnosis {
 
 /** `app=conclusion@when`. The timestamp is not decoration: it is the ONLY
  *  thing that distinguishes a counted carrier from a superseded one when both
- *  carry the same conclusion (live case: PR #1653's `fleet/review`, two
- *  `github-actions` failures 2m46s apart), and it is what lets a reader check
+ *  carry the same conclusion (live case: PR #1653, two `github-actions`
+ *  failures of one context 2m46s apart), and it is what lets a reader check
  *  the tool's choice instead of taking it on faith. */
 function renderCarrier(c: Carrier): string {
   return `${c.app}=${c.raw}@${c.startedAt === '' ? 'unknown-time' : c.startedAt}`
@@ -680,7 +676,7 @@ export async function diagnosePrsWith(deps: MissingChecksDeps, prNumber?: number
   return out
 }
 
-interface GhCheckRunsPage { check_runs?: { id?: number; name?: string; status?: string; conclusion?: string | null; app?: { slug?: string } | null; started_at?: string | null; external_id?: string | null }[] }
+interface GhCheckRunsPage { check_runs?: { id?: number; name?: string; status?: string; conclusion?: string | null; app?: { slug?: string } | null; started_at?: string | null }[] }
 interface GhStatusResponse { statuses?: { context?: string; state?: string; updated_at?: string | null }[] }
 interface GhRunsPage { workflow_runs?: { id?: number; name?: string; event?: string; status?: string; conclusion?: string | null; run_attempt?: number }[] }
 interface GhJobsPage { jobs?: { name?: string; conclusion?: string | null }[] }
@@ -742,7 +738,6 @@ export function defaultMissingChecksDeps(run: GhRunner = gh): MissingChecksDeps 
         conclusion: r.conclusion ?? null,
         appSlug: r.app?.slug ?? '(no app)',
         startedAt: r.started_at ?? '',
-        externalId: r.external_id ?? '',
       }))
     },
     fetchCommitStatuses: async (sha) => {

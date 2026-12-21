@@ -186,11 +186,11 @@ export const files = pgTable(
     //
     // smallint[], not integer[]: an index is < total_chunks, which the upload
     // schema caps at 10000, so smallint holds every one. And the column's normal
-    // state is the empty array, which Bun 1.3.5's SQL client cannot decode when
-    // it is integer[] (or real[]) in the result of a parameterised query — it
-    // throws ERR_POSTGRES_INVALID_BINARY_DATA on any `.returning()` or select of
-    // a fresh upload. Bun 1.3.5 is what dev and CI pin; smallint[] decodes on it
-    // and on the Bun 1.4.5 that production runs.
+    // state is the empty array, which Bun 1.3.5's SQL client could not decode
+    // when it was integer[] (or real[]) in the result of a parameterised query —
+    // it threw ERR_POSTGRES_INVALID_BINARY_DATA on any `.returning()` or select
+    // of a fresh upload. smallint[] decodes on every Bun the repo has pinned
+    // (one version everywhere since #3865), so the rule stays.
     receivedChunks: smallint('received_chunks').array().notNull().default(sql`'{}'::smallint[]`),
     completedChunks: integer('completed_chunks').notNull().default(0),
     status: text('status').notNull().default('uploading'),

@@ -34,7 +34,7 @@ concurrency:
 permissions: {}
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   # The check-run name a ruleset would require is this job's name.

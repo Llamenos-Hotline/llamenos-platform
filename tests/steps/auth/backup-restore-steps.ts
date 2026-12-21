@@ -9,18 +9,18 @@
  * that builds its own backup proves only that the test agrees with itself
  * (#1709: that is exactly how three incompatible implementations survived).
  */
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { Given, When, Then } from '../fixtures'
 import { TestIds } from '../../test-ids'
 import { Timeouts } from '../../helpers'
+import { tmpDir } from '../../helpers/tmp'
 
 const BACKUP_PIN = 'backup-pin-7'
 
 function writeTempBackup(name: string, content: string): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'llamenos-backup-')), name)
+  const path = join(tmpDir('llamenos-backup-'), name)
   writeFileSync(path, content, 'utf-8')
   return path
 }

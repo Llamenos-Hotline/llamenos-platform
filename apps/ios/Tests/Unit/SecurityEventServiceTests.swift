@@ -68,6 +68,17 @@ final class MockURLProtocol: URLProtocol {
     }
 }
 
+// MARK: - TestClock
+
+/// The service's clock, held still unless a test moves it.
+private final class TestClock: @unchecked Sendable {
+    var now: Date
+
+    init(_ now: Date) {
+        self.now = now
+    }
+}
+
 // MARK: - SecurityEventServiceTests
 
 final class SecurityEventServiceTests: XCTestCase {
@@ -181,13 +192,32 @@ final class SecurityEventServiceTests: XCTestCase {
         restarted.clear()
     }
 
+    func testQueueFileWrittenByThePreviousBuildStillLoadsAndIsDue() async throws {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let file = support.appendingPathComponent("llamenos/security-events-queue.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let old = #"[{"id":"A","eventType":"cert_pin_mismatch","occurredAt":"2026-12-19T23:17:58Z","appVersion":"1 (1)","osVersion":"iOS 26","pinIdentifiers":["p"],"attempts":3,"lastError":"HTTP 500","nextAttemptAt":"2026-12-19T23:18:00Z"}]"#
+        try Data(old.utf8).write(to: file)
+
+        let restarted = SecurityEventService(uploadSession: makeMockSession())
+        XCTAssertEqual(restarted.pendingCount, 1)
+        XCTAssertNil(restarted.getQueue().first?.retryNotBefore)
+        XCTAssertEqual(restarted.getQueue().first?.attempts, 3)
+
+        restarted.configure(baseURL: testBaseURL)
+        MockURLProtocol.requestHandler = { _ in (200, Data("{}".utf8)) }
+        let uploaded = await restarted.flush()
+        XCTAssertEqual(uploaded, 1)
+        XCTAssertEqual(restarted.pendingCount, 0)
+    }
+
     // MARK: - Upload failure retry with backoff
 
     func testUploadFailureRetriesWithBackoffAndDoesNotDropTheEvent() async {
-        service.configure(baseURL: testBaseURL)
+        let start = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let clock = TestClock(start)
+        let service = makeFailingUpload(clock: clock)
         service.report(.certPinMismatch(activePins: ["pinA=="], observedPins: ["evilPin=="]))
-
-        MockURLProtocol.requestHandler = { _ in (500, Data("server error".utf8)) }
 
         let uploaded = await service.flush()
 
@@ -197,15 +227,24 @@ final class SecurityEventServiceTests: XCTestCase {
         XCTAssertEqual(record.attempts, 1)
         XCTAssertEqual(record.lastError, "HTTP 500")
 
-        // Backoff must push the next attempt into the future, not retry immediately.
-        let nextAttempt = ISO8601DateFormatter().date(from: record.nextAttemptAt)
-        XCTAssertNotNil(nextAttempt)
-        XCTAssertGreaterThan(nextAttempt!.timeIntervalSinceNow, 0)
+        // Backoff must push the next attempt into the future by the whole delay.
+        let delay = SecurityEventService.backoffDelay(forAttempt: 1)
+        XCTAssertEqual(record.retryNotBefore, start.addingTimeInterval(delay))
 
-        // A second flush before the backoff window elapses must not re-attempt.
+        // A flush before the backoff window elapses must not re-attempt, including
+        // one made by the next launch from the persisted queue.
+        clock.now = start.addingTimeInterval(delay - 0.001)
         let secondUpload = await service.flush()
         XCTAssertEqual(secondUpload, 0)
+        let restarted = makeFailingUpload(clock: clock)
+        await restarted.flush()
         XCTAssertEqual(MockURLProtocol.capturedRequests.count, 1, "should not retry before the backoff delay elapses")
+
+        // Once it has elapsed, the event is attempted again.
+        clock.now = start.addingTimeInterval(delay)
+        await service.flush()
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, 2)
+        XCTAssertEqual(service.getQueue()[0].attempts, 2)
     }
 
     func testUploadNetworkErrorNeverCrashesAndIsRetried() async {
@@ -232,6 +271,44 @@ final class SecurityEventServiceTests: XCTestCase {
 
         XCTAssertEqual(uploaded, 0)
         XCTAssertEqual(service.pendingCount, 0, "a payload the server will never accept should not be retried forever")
+    }
+
+    // MARK: - A new event is due at once (#3850)
+
+    /// The service on a clock the test controls, delivering to a server that fails.
+    private func makeFailingUpload(clock: TestClock) -> SecurityEventService {
+        let service = SecurityEventService(uploadSession: makeMockSession(), now: { clock.now })
+        service.configure(baseURL: testBaseURL)
+        MockURLProtocol.requestHandler = { _ in (500, Data("server error".utf8)) }
+        return service
+    }
+
+    /// `ISO8601DateFormatter` rounds to the millisecond before it drops the fraction,
+    /// so an instant in the last half-millisecond of a second reads back as the NEXT
+    /// second. A first attempt must not depend on any such round trip.
+    func testNewEventIsAttemptedAtOnceAtTheEndOfASecond() async {
+        let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000.9996))
+        let service = makeFailingUpload(clock: clock)
+        service.report(.certPinMismatch(activePins: ["pinA=="], observedPins: ["evilPin=="]))
+
+        await service.flush()
+
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, 1)
+        XCTAssertEqual(service.getQueue().first?.attempts, 1)
+    }
+
+    /// The device's wall clock can be corrected backwards between the report and the
+    /// flush; a report that has never been sent must not wait for it to catch up.
+    func testNewEventIsAttemptedAtOnceAfterTheClockMovesBack() async {
+        let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let service = makeFailingUpload(clock: clock)
+        service.report(.certPinMismatch(activePins: ["pinA=="], observedPins: ["evilPin=="]))
+        clock.now -= 60
+
+        await service.flush()
+
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, 1)
+        XCTAssertEqual(service.getQueue().first?.attempts, 1)
     }
 
     // MARK: - Backoff math

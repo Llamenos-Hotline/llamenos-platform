@@ -1,6 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, vi, afterAll } from 'vitest'
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   assessOpenPr, claimReentry, latestMechanicalRejection, linkTrustedModules, MAX_CRASH_RETRIES_PER_HEAD,
@@ -14,6 +13,9 @@ import type { VerifyReport } from '../../orchestrator/src/verify.js'
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { RunRecord } from '../../orchestrator/src/ledger.js'
 import type { WorkItem } from '../../orchestrator/src/source.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 const OLD = 'a'.repeat(40)
 const NEW = 'b'.repeat(40)
@@ -258,7 +260,7 @@ describe('a crashed suite is not an adverse verdict, and does not end the review
 
 describe('the head export gets the trusted install, and only the trusted install (#2738)', () => {
   const scratch = (): { root: string; trusted: string; head: string } => {
-    const root = mkdtempSync(join(tmpdir(), 'reverify-link-'))
+    const root = tmpDir('reverify-link-')
     const trusted = join(root, 'trusted', 'node_modules')
     const head = join(root, 'head')
     mkdirSync(trusted, { recursive: true })
@@ -292,7 +294,7 @@ describe('the head export gets the trusted install, and only the trusted install
 // reached 44,158 processes on 2026-11-11. Every test below asserts a CEILING on
 // how many verifications start, never merely that the happy path terminates.
 describe('re-verification is bounded (#2738, #2742)', () => {
-  const scratch = (): string => mkdtempSync(join(tmpdir(), 'llamenos-reverify-bound-'))
+  const scratch = (): string => tmpDir('llamenos-reverify-bound-')
 
   it('claimReentry refuses inside a verification — the recursion edge', () => {
     const dir = scratch()

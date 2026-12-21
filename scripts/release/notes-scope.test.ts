@@ -11,8 +11,7 @@
  * (#2472, #2481, #2482, #2477, #2487, #2473, #2488).
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   type AttributedEntry,
@@ -56,6 +55,9 @@ import {
   touchesOnlyNonShippingPaths,
   verifyEntries,
 } from './notes-scope'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const sections = loadNoteSections()
 const gate = { noteSections: sections, releaseFiles: loadReleaseFiles() }
@@ -214,7 +216,7 @@ describe('placeCommit — the type allowlist', () => {
  * hardcoded anywhere in the script fails one of the two directions.
  */
 describe('the extra types are configuration', () => {
-  const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+  const toml = join(tmpDir('notes-scope-'), 'knope.toml')
   writeFileSync(toml, '[package]\nextra_changelog_sections = [{ name = "Accessibility", types = ["a11y"] }]\n')
   const customSections = loadNoteSections(toml)
   const place = (subject: string) => placeCommit(commit(subject), customSections)
@@ -406,7 +408,7 @@ describe('excludedCommits — what the release PR body lists', () => {
   const commits: Commit[] = [
     commit('feat(fleet): llamenos-fleet pr-why <pr> — named verdicts (#2472)', ['orchestrator/src/x.ts'], 'a'.repeat(40)),
     commit('fix(db): notes always have a hub (#2464) (#2485)', ['apps/worker/db/x.ts'], 'b'.repeat(40)),
-    commit('chore(deps): add a post-quantum library (#3079)', ['bun.lockb', 'package.json'], 'c'.repeat(40)),
+    commit('chore(deps): add a post-quantum library (#3079)', ['bun.lock', 'package.json'], 'c'.repeat(40)),
     commit('refactor(worker): split SettingsService (#2926)', ['apps/worker/services/settings.ts'], 'd'.repeat(40)),
     commit('test(worker): not a changelog type (#2561)', ['apps/worker/__tests__/x.test.ts'], 'e'.repeat(40)),
     commit('fix: unscoped whole-product (#1220)', ['apps/worker/x.ts'], 'f'.repeat(40)),
@@ -816,9 +818,9 @@ describe('fail closed: the type must fit what changed', () => {
     const docs = ['docs/QUICKSTART.md', 'README.md', 'site/src/content/docs/en/x.md']
     expect(refused('docs: x', docs)).toEqual([])
     expect(refused('chore: x', docs)).toEqual([])
-    expect(refused('docs: x', ['bun.lockb'])).toEqual(['drops-shipped-change'])
+    expect(refused('docs: x', ['bun.lock'])).toEqual(['drops-shipped-change'])
     for (const type of ['build', 'chore', 'ci', 'test']) {
-      expect(refused(`${type}: x`, ['bun.lockb', 'package.json', 'apps/desktop/Cargo.lock', 'packages/crypto/Cargo.toml'])).toEqual([])
+      expect(refused(`${type}: x`, ['bun.lock', 'package.json', 'apps/desktop/Cargo.lock', 'packages/crypto/Cargo.toml'])).toEqual([])
     }
     expect(refused('build(docker): bump the base images', ['deploy/docker/Dockerfile', 'signal-notifier/Dockerfile'])).toEqual([])
     expect(refused('ci: bump the base images', ['deploy/docker/Dockerfile'])).toEqual(['drops-shipped-change'])
@@ -833,6 +835,13 @@ describe('fail closed: the type must fit what changed', () => {
     const changes: Record<string, readonly string[]> = {
       'github-actions': ['.github/workflows/ci.yml'],
       docker: ['deploy/docker/Dockerfile', 'sip-bridge/Dockerfile'],
+      gradle: [
+        'apps/android/gradle/libs.versions.toml',
+        'apps/android/gradle/wrapper/gradle-wrapper.properties',
+        'apps/android/gradle/wrapper/gradle-wrapper.jar',
+        'apps/android/gradlew',
+        'apps/android/gradlew.bat',
+      ],
     }
     expect(config.updates.map((u) => u['package-ecosystem']).sort()).toEqual(Object.keys(changes).sort())
     for (const u of config.updates) {
@@ -848,12 +857,21 @@ describe('fail closed: the type must fit what changed', () => {
     expect(refused('chore: bump versions', ['deploy/helm/llamenos/Chart.yaml'])).toEqual(['drops-shipped-change'])
   })
 
+  test('an Android version-catalog dependency fix ships alongside its tests', () => {
+    const paths = [
+      'apps/android/gradle/libs.versions.toml',
+      'apps/android/app/src/test/java/org/llamenos/hotline/ToolchainContractTest.kt',
+    ]
+    expect(shipsSomething(paths)).toBe(true)
+    expect(refused('fix(android): patch a shipped library', paths)).toEqual([])
+  })
+
   test('manifests and documents riding along with tooling do not make it ship; a lockfile or product file does', () => {
     expect(shipsSomething(['orchestrator/src/x.ts', 'package.json', 'docs/operations/monitoring.md'])).toBe(false)
     expect(shipsSomething(['tests/x.ts', 'apps/worker/package.json'])).toBe(false)
     expect(shipsSomething(['apps/worker/package.json'])).toBe(true)
     expect(shipsSomething(['docs/QUICKSTART.md'])).toBe(true)
-    expect(shipsSomething(['package.json', 'bun.lockb', '.github/workflows/ci.yml'])).toBe(true)
+    expect(shipsSomething(['package.json', 'bun.lock', '.github/workflows/ci.yml'])).toBe(true)
     expect(shipsSomething(['orchestrator/src/x.ts', 'deploy/docker/.env.example'])).toBe(true)
     expect(shipsSomething([])).toBe(true)
   })
@@ -934,7 +952,7 @@ describe('retitled_commits — correcting a commit that already merged', () => {
   // #3601 merged as `fix(docker): …` with no `!` and no footer, so only a retitle can say it breaks.
   test.each(['security(docker)!', 'security!'])('%s adds the bang a merged commit was missing', (to) => {
     const merged = commit('fix(docker): drop the distro store (#3601)', ['deploy/docker/Dockerfile'], sha)
-    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+    const toml = join(tmpDir('notes-scope-'), 'knope.toml')
     writeFileSync(toml, `[package]\nextra_changelog_sections = [{ name = "Security", types = ["security"] }]\n[package.retitled_commits]\n"${sha.slice(0, 12)}" = "${to}"\n`)
     const [retitled] = applyRetitles([merged], loadRetitles(toml))
     expect(retitled.message).toBe(`${to}: drop the distro store (#3601)`)
@@ -976,7 +994,7 @@ describe('retitled_commits — correcting a commit that already merged', () => {
     ['aaaaaaaaaaaa = "deploy!"'],
     ['aaaaaaaaaaaa = ""'],
   ])('a malformed entry is refused: %s', (entry) => {
-    const toml = join(mkdtempSync(join(tmpdir(), 'notes-scope-')), 'knope.toml')
+    const toml = join(tmpDir('notes-scope-'), 'knope.toml')
     writeFileSync(toml, `[package]\nextra_changelog_sections = [{ name = "Security", types = ["security"] }]\n[package.retitled_commits]\n${entry}\n`)
     expect(() => loadRetitles(toml)).toThrow('at least 12 hex digits')
   })
@@ -1051,7 +1069,7 @@ describe('release boundaries must be reachable from main', () => {
    *   stale: c1 ── s1 ── s2     (never merged; origin/main is not built on it)
    */
   function fixture() {
-    const dir = mkdtempSync(join(tmpdir(), 'notes-scope-main-'))
+    const dir = tmpDir('notes-scope-main-')
     repos.push(dir)
     const git = (...args: string[]): string => {
       const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd: dir, stderr: 'pipe' })
@@ -1172,7 +1190,7 @@ describe('check-pr — the same gate, before the merge', () => {
 
   /** main (origin/main) with one commit, and a branch that adds `files`, one commit each. */
   function pr(files: Record<string, string>, messages: readonly string[] = ['wip']) {
-    const dir = mkdtempSync(join(tmpdir(), 'notes-scope-pr-'))
+    const dir = tmpDir('notes-scope-pr-')
     repos.push(dir)
     const git = (...args: string[]): string => {
       const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, stderr: 'pipe' })
@@ -1262,7 +1280,7 @@ describe('check-pr — the same gate, before the merge', () => {
   // Correctly typed they need no edit; typed so that they would vanish, they are refused.
   test.each([
     ['fix(infra): deploy SIGNAL_NOTIFIER_AT_REST_SECRET (#3431)', { 'deploy/docker/.env.example': 'A=1', 'deploy/PRODUCTION_CHECKLIST.md': 'a' }],
-    ['feat(infra): docs navigation (#3455)', { 'site/src/components/Header.astro': 'a', 'bun.lockb': 'b' }],
+    ['feat(infra): docs navigation (#3455)', { 'site/src/components/Header.astro': 'a', 'bun.lock': 'b' }],
   ] as const)('%s', (title, files) => {
     expect(pr({ ...files }).run(title).why).toEqual([])
     expect(pr({ ...files }).run(title.replace(/^\w+/, 'chore')).why).toEqual(['drops-shipped-change'])

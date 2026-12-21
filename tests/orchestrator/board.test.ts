@@ -1,25 +1,14 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  buildBoard, classifyPr, classifyReviewFailure, isBotAuthor,
+  buildBoard, classifyPr, isBotAuthor,
   normalizeCheckRunState, normalizeStatusContextState, renderBoard, renderBoardPorcelain,
   fetchBoardFactsWith, deriveBranchRuleset, parseCodeOwners, codeOwnersOf,
-  resolveMergeable, staleGreenNote, checkRunAnnotationsPageFrom,
+  resolveMergeable, staleGreenNote,
   runBoard,
   type BoardFacts, type PrFact, type PrCheckContext, type FleetStateFact, type BoardFetchDeps,
   type BranchGate, type BranchRuleset, type CheckState,
 } from '../../orchestrator/src/board.js'
-import {
-  VERIFY_JOB, REVIEW_JOB, REVIEW_RE_EVALUATE_CHECK, REVIEW_OUTCOME_ANNOTATION, reviewOutcomeFromAnnotations, type CheckRunAnnotation,
-} from '../../orchestrator/src/ci.js'
-import liveNoVerdictUnreviewed from './fixtures/board/fleet-review-no-verdict-unreviewed.json'
-
-/** A live `fleet/review` check run (PR #2478, run 127410783839) and its
- *  annotations, captured verbatim from the REST API for #2473. */
-const LIVE_NO_VERDICT_UNREVIEWED = liveNoVerdictUnreviewed as {
-  checkRun: { id: number; node_id: string; name: string; conclusion: string; output: { title: string | null } }
-  annotationsResponse: { data: { node: { databaseId: number; title: string | null; annotations: { nodes: CheckRunAnnotation[] } } } }
-}
-const LIVE_ANNOTATIONS: CheckRunAnnotation[] = LIVE_NO_VERDICT_UNREVIEWED.annotationsResponse.data.node.annotations.nodes
+import { VERIFY_JOB } from '../../orchestrator/src/ci.js'
 
 const HEAD = 'head-sha-111'
 const OTHER_SHA = 'stale-sha-999'
@@ -27,12 +16,13 @@ const OWNER = 'rhonda-rodododo'
 
 const FLEET_OK: FleetStateFact = { halted: false, isQuotaHalt: false }
 
-/** `main`'s live ruleset, verbatim from `gh api repos/:owner/:repo/rules/
- *  branches/main` on 2026-09-25 (the #961 incident): five required contexts,
- *  code-owner review required, zero approving reviews otherwise. */
+/** `main`'s live ruleset, from `gh api repos/:owner/:repo/rules/branches/main`
+ *  (the #961 incident's shape; `fleet/review` is no longer a check, #3868):
+ *  four required contexts, code-owner review required, zero approving
+ *  reviews otherwise. */
 const MAIN_RULES: BranchRuleset = {
   branch: 'main',
-  requiredContexts: ['ci-status', 'gitleaks', 'CodeQL', VERIFY_JOB, REVIEW_JOB],
+  requiredContexts: ['ci-status', 'gitleaks', 'CodeQL', VERIFY_JOB],
   requireCodeOwnerReview: true,
   requiredApprovingReviewCount: 0,
   requireExtraApprovalForUnattributedChanges: true,
@@ -49,12 +39,12 @@ const GATE: BranchGate = {
   },
 }
 
-/** Every required context OTHER than fleet/review PASSing on the current
- *  head — the baseline every classification test starts from and overrides
- *  away from. Derived from the ruleset fixture, exactly as the board derives
- *  its own required set from the live ruleset. */
+/** Every required context PASSing on the current head — the baseline every
+ *  classification test starts from and overrides away from. Derived from the
+ *  ruleset fixture, exactly as the board derives its own required set from
+ *  the live ruleset. */
 function cheapPassChecks(sha = HEAD): PrCheckContext[] {
-  return MAIN_RULES.requiredContexts.filter((n) => n !== REVIEW_JOB).map((name) => ({ name, kind: 'CheckRun', sha, state: 'PASS' }))
+  return MAIN_RULES.requiredContexts.map((name) => ({ name, kind: 'CheckRun', sha, state: 'PASS' }))
 }
 
 function ctx(name: string, state: CheckState, sha = HEAD): PrCheckContext {
@@ -82,9 +72,9 @@ function pr(overrides: Partial<PrFact> = {}): PrFact {
   }
 }
 
-function reviewCheck(overrides: Partial<PrCheckContext> = {}): PrCheckContext {
-  return { name: REVIEW_JOB, kind: 'CheckRun', sha: HEAD, state: 'PASS', ...overrides }
-}
+/** The owned path every review test touches, and its owner's approval. */
+const OWNED = 'packages/crypto/src/hpke.rs'
+const OWNER_APPROVED = { reviews: [{ login: OWNER, state: 'APPROVED' as const }] }
 
 const classify = (p: PrFact, gate: BranchGate = GATE) => classifyPr(p, gate)
 
@@ -109,7 +99,7 @@ const LIVE_MAIN_RULES = [
     parameters: {
       strict_required_status_checks_policy: false, do_not_enforce_on_create: true,
       required_status_checks: [
-        { context: 'ci-status' }, { context: 'gitleaks' }, { context: 'CodeQL' }, { context: VERIFY_JOB }, { context: REVIEW_JOB },
+        { context: 'ci-status' }, { context: 'gitleaks' }, { context: 'CodeQL' }, { context: VERIFY_JOB },
       ],
     },
   },
@@ -121,17 +111,6 @@ type GqlPrNodeFixture = Awaited<ReturnType<BoardFetchDeps['queryOpenPrs']>> exte
 type GqlContextFixture = GqlPrNodeFixture['commits']['nodes'][number]['commit'] extends infer C
   ? C extends { statusCheckRollup: { contexts: { nodes: (infer X)[] } } | null } ? X : never
   : never
-
-/** Every required context other than fleet/review, green, as `PR_QUERY`
- *  returns it — the GraphQL twin of `cheapPassChecks`. */
-function gqlCheapPass(): GqlContextFixture[] {
-  return [
-    { __typename: 'CheckRun', id: 'CR_101', name: 'ci-status', status: 'COMPLETED', conclusion: 'SUCCESS' },
-    { __typename: 'CheckRun', id: 'CR_102', name: 'gitleaks', status: 'COMPLETED', conclusion: 'SUCCESS' },
-    { __typename: 'CheckRun', id: 'CR_103', name: 'CodeQL', status: 'COMPLETED', conclusion: 'SUCCESS' },
-    { __typename: 'StatusContext', context: VERIFY_JOB, state: 'SUCCESS' },
-  ]
-}
 
 /** One open-PR node exactly as `PR_QUERY` returns it. */
 function gqlPr(number: number, contexts: GqlContextFixture[] = []): GqlPrNodeFixture {
@@ -153,54 +132,6 @@ function gqlPr(number: number, contexts: GqlContextFixture[] = []): GqlPrNodeFix
     commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts: { nodes: contexts } } } }] },
   }
 }
-
-describe('classifyReviewFailure', () => {
-  it('is substantive when the step literally named "Review" failed', () => {
-    expect(classifyReviewFailure([
-      { name: 'Setup Bun', conclusion: 'success' },
-      { name: 'Review', conclusion: 'failure' },
-    ])).toBe('substantive')
-  })
-
-  it('is infrastructure when a setup step failed and Review never ran', () => {
-    expect(classifyReviewFailure([
-      { name: 'Install the non-author review engine', conclusion: 'failure' },
-      { name: 'Review', conclusion: null },
-    ])).toBe('infrastructure')
-  })
-
-  it('is infrastructure when there is no "Review" step in the list at all', () => {
-    expect(classifyReviewFailure([{ name: 'Checkout the PR BASE (trusted)', conclusion: 'failure' }])).toBe('infrastructure')
-  })
-
-  // #1158: the gate step FAILS on three DECIDED outcomes — a cached
-  // substantive FAIL for this diff, a review nobody requested of
-  // llamenos-auto, and an unresolvable review set. None of them changes on
-  // a retry, so classifying them as infrastructure produced exactly the
-  // RERUN_REVIEW churn this issue exists to stop.
-  it('is substantive when the GATE step failed — its outcomes are decisions, not flakes', () => {
-    expect(classifyReviewFailure([
-      { name: 'Checkout the PR BASE (trusted)', conclusion: 'success' },
-      { name: 'Decide whether to run the review engine', conclusion: 'failure' },
-    ])).toBe('substantive')
-  })
-
-  it('is still infrastructure when the gate SUCCEEDED and the engine smoke test broke', () => {
-    expect(classifyReviewFailure([
-      { name: 'Decide whether to run the review engine', conclusion: 'success' },
-      { name: 'Smoke-test the review engine', conclusion: 'failure' },
-    ])).toBe('infrastructure')
-  })
-
-  // Mutation rail (mandatory, per the brief): treating every review failure
-  // as infrastructure must be distinguishable from the real function — this
-  // pins the one input where they disagree.
-  it('disagrees with an always-infrastructure classifier on a Review-step failure', () => {
-    const alwaysInfra = (): 'infrastructure' => 'infrastructure'
-    const steps = [{ name: 'Review', conclusion: 'failure' }]
-    expect(classifyReviewFailure(steps)).not.toBe(alwaysInfra())
-  })
-})
 
 describe('isBotAuthor', () => {
   it.each(['app/dependabot', 'app/github-actions', 'dependabot[bot]', 'github-actions[bot]', 'some-app[bot]', 'app/whatever'])(
@@ -233,8 +164,7 @@ describe('classifyPr — OPERATOR', () => {
   })
 
   it('a human PR on a branch literally named "release" is NOT auto-classified OPERATOR by branch alone', () => {
-    expect(classify(pr({ headRefName: 'release', authorLogin: 'a-human', checks: [...cheapPassChecks(), reviewCheck()] })).action)
-      .toBe('MERGE')
+    expect(classify(pr({ headRefName: 'release', authorLogin: 'a-human' })).action).toBe('MERGE')
   })
 })
 
@@ -256,77 +186,57 @@ describe('classifyPr — cheap required contexts', () => {
   })
 })
 
-describe('classifyPr — fleet/review tree', () => {
-  it('MERGE when review PASSes and author is not a bot', () => {
-    expect(classify(pr({ authorLogin: 'a-human', checks: [...cheapPassChecks(), reviewCheck()] })).action).toBe('MERGE')
+describe('classifyPr — review is GitHub\'s (#3868)', () => {
+  it('MERGE when no owned path is touched', () => {
+    expect(classify(pr({ authorLogin: 'a-human' })).action).toBe('MERGE')
   })
 
-  it('APPROVE_THEN_MERGE for a bot author with no code-owner approval yet', () => {
-    expect(classify(pr({ authorLogin: 'app/dependabot', checks: [...cheapPassChecks(), reviewCheck()] })).action)
-      .toBe('APPROVE_THEN_MERGE')
+  it('MERGE when an owned path carries its owner\'s approval', () => {
+    expect(classify(pr({ files: [OWNED], ...OWNER_APPROVED })).action).toBe('MERGE')
   })
 
-  it('MERGE for a bot author that already carries a code-owner approval', () => {
-    expect(classify(pr({
-      authorLogin: 'app/dependabot', reviews: [{ login: OWNER, state: 'APPROVED' }], checks: [...cheapPassChecks(), reviewCheck()],
-    })).action).toBe('MERGE')
+  it('REQUEST_REVIEW when an owned path is unapproved and nobody is requested — nothing will review it', () => {
+    const result = classify(pr({ files: [OWNED] }))
+    expect(result.action).toBe('REQUEST_REVIEW')
+    expect(result.reason).toContain('no review is requested')
   })
 
-  it('WAITING while fleet/review is in flight', () => {
-    expect(classify(pr({ checks: [...cheapPassChecks(), reviewCheck({ state: 'PENDING' })] })).action).toBe('WAITING')
+  it('a bot author is no different: REQUEST_REVIEW, then MERGE once approved — the board never approves', () => {
+    expect(classify(pr({ authorLogin: 'app/dependabot', files: [OWNED] })).action).toBe('REQUEST_REVIEW')
+    expect(classify(pr({ authorLogin: 'app/dependabot', files: [OWNED], ...OWNER_APPROVED })).action).toBe('MERGE')
   })
 
-  it('the retired "review" label no longer makes a PR STALE_LABEL — nothing fires on it (#1158)', () => {
-    const result = classify(pr({ labels: ['review'], checks: cheapPassChecks(), reviewRequests: ['llamenos-auto'] }))
-    expect(result.action).toBe('LABEL_FOR_REVIEW_CANDIDATE')
+  it('WAITING while a requested review is owed', () => {
+    const result = classify(pr({ files: [OWNED], reviewRequests: ['llamenos-auto'] }))
+    expect(result.action).toBe('WAITING')
+    expect(result.reason).toContain('review requested from llamenos-auto')
   })
 
-  it('RERUN_REVIEW for an infrastructure failure not yet retried', () => {
-    const result = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({ state: 'FAIL', reviewFailureKind: 'infrastructure', runAttempt: 1 })],
-    }))
-    expect(result.action).toBe('RERUN_REVIEW')
-  })
-
-  it('NEEDS_FIX for an infrastructure failure already retried once', () => {
-    const result = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({ state: 'FAIL', reviewFailureKind: 'infrastructure', runAttempt: 2 })],
-    }))
+  it('NEEDS_FIX when a reviewer requested changes — fix, push, re-request', () => {
+    const result = classify(pr({ files: [OWNED], reviews: [{ login: OWNER, state: 'CHANGES_REQUESTED' }] }))
     expect(result.action).toBe('NEEDS_FIX')
+    expect(result.reason).toContain('re-request the review')
   })
 
-  // Mandatory rail #2 (brief): a substantive review FAIL must never become
-  // RERUN_REVIEW, regardless of run_attempt — auto-retrying a real verdict
-  // would silently re-roll it instead of surfacing it to a human.
-  it('NEEDS_FIX for a substantive review failure, never RERUN_REVIEW, even on the first attempt', () => {
-    const result = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({ state: 'FAIL', reviewFailureKind: 'substantive', runAttempt: 1 })],
-    }))
-    expect(result.action).toBe('NEEDS_FIX')
-    expect(result.action).not.toBe('RERUN_REVIEW')
-    expect(result.failingContexts).toContain(REVIEW_JOB)
+  it('a review label is not a review: it changes nothing', () => {
+    expect(classify(pr({ labels: ['crypto-security-reviewer'] })).action).toBe('MERGE')
+    expect(classify(pr({ labels: ['review'], files: [OWNED] })).action).toBe('REQUEST_REVIEW')
+  })
+
+  it('a failing required check outranks every review state', () => {
+    const checks = [ctx(VERIFY_JOB, 'FAIL'), ...cheapPassChecks().filter((c) => c.name !== VERIFY_JOB)]
+    expect(classify(pr({ files: [OWNED], ...OWNER_APPROVED, checks })).action).toBe('NEEDS_FIX')
   })
 })
 
 describe('classifyPr — the head-binding rule (mandatory rail #1, per the brief)', () => {
-  // #862's own shape: a fleet/review SUCCESS was recorded, but against a SHA
-  // that is not the PR's current head. It must never be treated as a live
-  // MERGE-worthy verdict — it must read as if fleet/review were simply
-  // ABSENT on this head, which (with no "review" label present) makes the
-  // sole open PR a LABEL_FOR_REVIEW candidate, not a merge.
-  it('a fleet/review PASS on a stale SHA is treated as ABSENT, not as a live PASS', () => {
-    const staleReview = reviewCheck({ sha: OTHER_SHA, state: 'PASS' })
-    const result = classify(pr({ checks: [...cheapPassChecks(), staleReview], reviewRequests: ['llamenos-auto'] }))
+  // #862's own shape: a PASS recorded against a SHA that is not the PR's
+  // current head must read as if the context were simply ABSENT on this head.
+  it('a required context PASS on a stale SHA is treated as missing, not as a live PASS', () => {
+    const checks = [...cheapPassChecks().filter((c) => c.name !== VERIFY_JOB), ctx(VERIFY_JOB, 'PASS', OTHER_SHA)]
+    const result = classify(pr({ checks }))
     expect(result.action).not.toBe('MERGE')
-    expect(result.action).not.toBe('APPROVE_THEN_MERGE')
-    expect(result.action).toBe('LABEL_FOR_REVIEW_CANDIDATE')
-  })
-
-  it('the same PR, surfaced through buildBoard as the sole open PR, becomes LABEL_FOR_REVIEW — never MERGE', () => {
-    const staleReview = reviewCheck({ sha: OTHER_SHA, state: 'PASS' })
-    const view = buildBoard(facts([pr({ number: 862, checks: [...cheapPassChecks(), staleReview], reviewRequests: ['llamenos-auto'] })]))
-    expect(view.rows).toHaveLength(1)
-    expect(view.rows[0]?.action).toBe('LABEL_FOR_REVIEW')
+    expect(result.action).toBe('WAITING')
   })
 
   it('a cheap context (ci-status) on a stale SHA is treated as missing, not as a live PASS', () => {
@@ -337,39 +247,15 @@ describe('classifyPr — the head-binding rule (mandatory rail #1, per the brief
   })
 })
 
-describe('buildBoard — LABEL_FOR_REVIEW is capped to one per invocation', () => {
-  // The cap fixtures carry a PENDING reviewer: with `requested_reviewers`
-  // empty every one of these is #1760's REQUEST_REVIEW instead, which is
-  // deliberately NOT capped — the cap's own behaviour is only observable
-  // on PRs whose review was already asked for.
-  const asked = { reviewRequests: ['llamenos-auto'] }
-  it('picks exactly one, the OLDEST eligible by PR number, and defers the rest to WAITING', () => {
-    const candidate = (n: number): PrFact => pr({ number: n, checks: cheapPassChecks(), ...asked })
-    const view = buildBoard(facts([candidate(50), candidate(12), candidate(99)]))
-
-    const labelled = view.rows.filter((r) => r.action === 'LABEL_FOR_REVIEW')
-    expect(labelled).toHaveLength(1)
-    expect(labelled[0]?.number).toBe(12)
-
-    const deferred = view.rows.filter((r) => r.number !== 12)
-    expect(deferred.every((r) => r.action === 'WAITING')).toBe(true)
-  })
-
-  it('is a no-op cap when only one PR is eligible', () => {
-    const view = buildBoard(facts([pr({ number: 7, checks: cheapPassChecks(), ...asked })]))
-    expect(view.rows.map((r) => r.action)).toEqual(['LABEL_FOR_REVIEW'])
-  })
-})
-
 describe('buildBoard — totality', () => {
   it('every PR lands in exactly one row, and every action is a public action', () => {
     const view = buildBoard(facts([
       pr({ number: 1, isDraft: true }),
-      pr({ number: 2, checks: cheapPassChecks() }),
-      pr({ number: 3, authorLogin: 'a-human', checks: [...cheapPassChecks(), reviewCheck()] }),
+      pr({ number: 2, files: [OWNED] }),
+      pr({ number: 3, authorLogin: 'a-human' }),
     ]))
     expect(view.rows).toHaveLength(3)
-    const publicActions = new Set(['MERGE', 'APPROVE_THEN_MERGE', 'LABEL_FOR_REVIEW', 'RERUN_REVIEW', 'REQUEST_REVIEW', 'REBASE', 'NEEDS_FIX', 'REVIEW_BLOCKED', 'CANNOT_DECIDE', 'WAITING', 'STALE_LABEL', 'OPERATOR'])
+    const publicActions = new Set(['MERGE', 'REQUEST_REVIEW', 'REBASE', 'NEEDS_FIX', 'REVIEW_BLOCKED', 'CANNOT_DECIDE', 'WAITING', 'OPERATOR'])
     for (const row of view.rows) expect(publicActions.has(row.action)).toBe(true)
   })
 
@@ -382,7 +268,7 @@ describe('buildBoard — totality', () => {
 
 describe('renderBoard', () => {
   it('groups by action and includes the fleet line', () => {
-    const view = buildBoard(facts([pr({ number: 5, authorLogin: 'a-human', checks: [...cheapPassChecks(), reviewCheck()] })]))
+    const view = buildBoard(facts([pr({ number: 5, authorLogin: 'a-human', checks: cheapPassChecks() })]))
     const out = renderBoard(view)
     expect(out).toContain('fleet: not halted')
     expect(out).toContain('## MERGE')
@@ -396,7 +282,7 @@ describe('renderBoard', () => {
 
 describe('renderBoardPorcelain', () => {
   it('emits one unpadded pipe-delimited fleet line first, then one row per PR', () => {
-    const view = buildBoard(facts([pr({ number: 9, authorLogin: 'a-human', checks: [...cheapPassChecks(), reviewCheck()] })]))
+    const view = buildBoard(facts([pr({ number: 9, authorLogin: 'a-human', checks: cheapPassChecks() })]))
     const lines = renderBoardPorcelain(view).split('\n')
     expect(lines[0]?.startsWith('fleet|no|')).toBe(true)
     expect(lines).toHaveLength(2)
@@ -416,8 +302,6 @@ describe('renderBoardPorcelain', () => {
 describe('fetchBoardFactsWith', () => {
   const deps = (over: Partial<BoardFetchDeps> = {}): BoardFetchDeps => ({
     queryOpenPrs: vi.fn(async () => ({ data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } })),
-    fetchRunJobs: vi.fn(async () => undefined),
-    fetchCheckRunAnnotations: vi.fn(async () => []),
     checkFleetHalt: vi.fn(async () => ({ halted: false })),
     fetchBranchRules: vi.fn(async () => LIVE_MAIN_RULES),
     fetchCodeOwners: vi.fn(async () => null),
@@ -544,29 +428,6 @@ describe('fetchBoardFactsWith', () => {
       expect.objectContaining({ name: VERIFY_JOB, kind: 'StatusContext', state: 'PASS' }),
     ]))
   })
-
-  it('only calls fetchRunJobs for a FAILed fleet/review CheckRun, never for a passing or unrelated one', async () => {
-    const fetchRunJobs = vi.fn(async () => ({ steps: [{ name: 'Review', conclusion: 'failure' as const }], runAttempt: 1 }))
-    const node = gqlPr(1, [
-      { __typename: 'CheckRun', name: 'ci-status', status: 'COMPLETED', conclusion: 'SUCCESS' },
-      { __typename: 'CheckRun', name: REVIEW_JOB, status: 'COMPLETED', conclusion: 'FAILURE', checkSuite: { workflowRun: { databaseId: 555 } } },
-    ])
-    const result = await fetchBoardFactsWith(deps({ fetchRunJobs, queryOpenPrs: onePr(node) }))
-    expect(fetchRunJobs).toHaveBeenCalledTimes(1)
-    expect(fetchRunJobs).toHaveBeenCalledWith(555)
-    const review = result.prs[0]?.checks.find((c) => c.name === REVIEW_JOB)
-    expect(review?.reviewFailureKind).toBe('substantive')
-    expect(review?.runAttempt).toBe(1)
-  })
-
-  it('an unreadable run is treated as an infrastructure failure, fail-safe toward "worth a retry"', async () => {
-    const node = gqlPr(2, [
-      { __typename: 'CheckRun', name: REVIEW_JOB, status: 'COMPLETED', conclusion: 'FAILURE', checkSuite: { workflowRun: { databaseId: 777 } } },
-    ])
-    const result = await fetchBoardFactsWith(deps({ fetchRunJobs: async () => undefined, queryOpenPrs: onePr(node) }))
-    const review = result.prs[0]?.checks.find((c) => c.name === REVIEW_JOB)
-    expect(review?.reviewFailureKind).toBe('infrastructure')
-  })
 })
 
 // ---------------------------------------------------------------------------
@@ -578,11 +439,11 @@ describe('fetchBoardFactsWith', () => {
 
 /** PR #961's own rollup, verbatim: every context green except `gitleaks`. */
 const SHAPE_961 = (): PrCheckContext[] => [
-  ctx('ci-status', 'PASS'), ctx('CodeQL', 'PASS'), ctx(VERIFY_JOB, 'PASS'), ctx(REVIEW_JOB, 'PASS'), ctx('gitleaks', 'FAIL'),
+  ctx('ci-status', 'PASS'), ctx('CodeQL', 'PASS'), ctx(VERIFY_JOB, 'PASS'), ctx('gitleaks', 'FAIL'),
 ]
 
 describe('the #961 incident — the required set is derived from the ruleset', () => {
-  it('ci-status/CodeQL/fleet/verify/fleet/review pass but gitleaks fails → NEEDS_FIX naming gitleaks, never MERGE', () => {
+  it('ci-status/CodeQL/fleet/verify pass but gitleaks fails → NEEDS_FIX naming gitleaks, never MERGE', () => {
     const result = classify(pr({ number: 961, authorLogin: OWNER, checks: SHAPE_961() }))
     expect(result.action).not.toBe('MERGE')
     expect(result.action).toBe('NEEDS_FIX')
@@ -596,7 +457,7 @@ describe('the #961 incident — the required set is derived from the ruleset', (
   })
 
   it('a ruleset-required context that never posted on the head is WAITING, never MERGE', () => {
-    const withoutCodeQl = [ctx('ci-status', 'PASS'), ctx('gitleaks', 'PASS'), ctx(VERIFY_JOB, 'PASS'), reviewCheck()]
+    const withoutCodeQl = [ctx('ci-status', 'PASS'), ctx('gitleaks', 'PASS'), ctx(VERIFY_JOB, 'PASS')]
     const result = classify(pr({ authorLogin: OWNER, checks: withoutCodeQl }))
     expect(result.action).toBe('WAITING')
     expect(result.reason).toContain('CodeQL')
@@ -605,19 +466,19 @@ describe('the #961 incident — the required set is derived from the ruleset', (
   it('a context the operator adds to the ruleset later is enforced with no code change', () => {
     const rules: BranchRuleset = { ...MAIN_RULES, requiredContexts: [...MAIN_RULES.requiredContexts, 'sbom'] }
     const gate: BranchGate = { ...GATE, ruleset: { ok: true, rules } }
-    const allFiveGreen = [...cheapPassChecks(), reviewCheck()]
-    expect(classify(pr({ authorLogin: OWNER, checks: allFiveGreen }), gate).action).toBe('WAITING')
-    expect(classify(pr({ authorLogin: OWNER, checks: [...allFiveGreen, ctx('sbom', 'FAIL')] }), gate).action).toBe('NEEDS_FIX')
-    expect(classify(pr({ authorLogin: OWNER, checks: [...allFiveGreen, ctx('sbom', 'PASS')] }), gate).action).toBe('MERGE')
+    const allGreen = cheapPassChecks()
+    expect(classify(pr({ authorLogin: OWNER, checks: allGreen }), gate).action).toBe('WAITING')
+    expect(classify(pr({ authorLogin: OWNER, checks: [...allGreen, ctx('sbom', 'FAIL')] }), gate).action).toBe('NEEDS_FIX')
+    expect(classify(pr({ authorLogin: OWNER, checks: [...allGreen, ctx('sbom', 'PASS')] }), gate).action).toBe('MERGE')
   })
 
   it('a failing context the ruleset does NOT require does not block', () => {
-    const result = classify(pr({ authorLogin: OWNER, checks: [...cheapPassChecks(), reviewCheck(), ctx('lint-advisory', 'FAIL')] }))
+    const result = classify(pr({ authorLogin: OWNER, checks: [...cheapPassChecks(), ctx('lint-advisory', 'FAIL')] }))
     expect(result.action).toBe('MERGE')
   })
 
   it('a same-named context that failed alongside a passing one is not read as a pass', () => {
-    const result = classify(pr({ authorLogin: OWNER, checks: [...cheapPassChecks(), ctx('gitleaks', 'FAIL'), reviewCheck()] }))
+    const result = classify(pr({ authorLogin: OWNER, checks: [...cheapPassChecks(), ctx('gitleaks', 'FAIL')] }))
     expect(result.action).toBe('NEEDS_FIX')
     expect(result.failingContexts).toEqual(['gitleaks'])
   })
@@ -626,19 +487,19 @@ describe('the #961 incident — the required set is derived from the ruleset', (
 describe('ruleset unavailable → CANNOT_DECIDE, never a guessed MERGE', () => {
   it('a failed ruleset read makes an otherwise all-green PR CANNOT_DECIDE', () => {
     const gate: BranchGate = { ruleset: { ok: false, reason: 'GET rules/branches/main failed: exit 1: HTTP 502' } }
-    const result = classify(pr({ authorLogin: OWNER, checks: [...cheapPassChecks(), reviewCheck()] }), gate)
+    const result = classify(pr({ authorLogin: OWNER, checks: cheapPassChecks() }), gate)
     expect(result.action).toBe('CANNOT_DECIDE')
     expect(result.reason).toContain('HTTP 502')
   })
 
   it('a PR whose base branch has no gathered gate is CANNOT_DECIDE', () => {
-    const view = buildBoard(facts([pr({ baseRefName: 'release-1.x', authorLogin: OWNER, checks: [...cheapPassChecks(), reviewCheck()] })]))
+    const view = buildBoard(facts([pr({ baseRefName: 'release-1.x', authorLogin: OWNER, checks: cheapPassChecks() })]))
     expect(view.rows.map((r) => r.action)).toEqual(['CANNOT_DECIDE'])
   })
 
   it('code-owner review required but CODEOWNERS unreadable → CANNOT_DECIDE', () => {
     const gate: BranchGate = { ruleset: GATE.ruleset, codeOwners: { ok: false, reason: 'graphql: timeout' } }
-    const result = classify(pr({ authorLogin: OWNER, checks: [...cheapPassChecks(), reviewCheck()] }), gate)
+    const result = classify(pr({ authorLogin: OWNER, checks: cheapPassChecks() }), gate)
     expect(result.action).toBe('CANNOT_DECIDE')
   })
 
@@ -655,7 +516,7 @@ describe('deriveBranchRuleset', () => {
       { type: 'non_fast_forward' },
       { type: 'pull_request', parameters: { required_approving_review_count: 0, require_code_owner_review: true, require_extra_approval_for_unattributed_changes: true } },
       { type: 'required_status_checks', parameters: { required_status_checks: [
-        { context: 'ci-status' }, { context: 'gitleaks' }, { context: 'CodeQL' }, { context: VERIFY_JOB }, { context: REVIEW_JOB },
+        { context: 'ci-status' }, { context: 'gitleaks' }, { context: 'CodeQL' }, { context: VERIFY_JOB },
       ] } },
     ]
     expect(deriveBranchRuleset('main', live)).toEqual({ ok: true, rules: MAIN_RULES })
@@ -691,8 +552,6 @@ describe('deriveBranchRuleset', () => {
 describe('fetchBoardFactsWith — ruleset acquisition', () => {
   const baseDeps = (over: Partial<BoardFetchDeps> = {}): BoardFetchDeps => ({
     queryOpenPrs: async () => ({ data: { repository: { pullRequests: { nodes: [gqlPr(1), gqlPr(2), gqlPr(3)], pageInfo: { hasNextPage: false, endCursor: null } } } } }),
-    fetchRunJobs: async () => undefined,
-    fetchCheckRunAnnotations: async () => [],
     checkFleetHalt: async () => ({ halted: false }),
     fetchBranchRules: async () => LIVE_MAIN_RULES,
     fetchCodeOwners: async () => `packages/crypto/ @${OWNER}\n`,
@@ -745,11 +604,11 @@ describe('fetchBoardFactsWith — ruleset acquisition', () => {
 })
 
 describe('the ruleset pull_request requirements', () => {
-  const green = (): PrCheckContext[] => [...cheapPassChecks(), reviewCheck()]
+  const green = (): PrCheckContext[] => cheapPassChecks()
 
-  it('a human PR touching a code-owned file with no code-owner approval is REVIEW_BLOCKED, never MERGE', () => {
+  it('a human PR touching a code-owned file with no code-owner approval is REQUEST_REVIEW, never MERGE', () => {
     const result = classify(pr({ authorLogin: 'a-human', files: ['packages/crypto/src/lib.rs'], checks: green() }))
-    expect(result.action).toBe('REVIEW_BLOCKED')
+    expect(result.action).toBe('REQUEST_REVIEW')
     expect(result.reason).toContain('packages/crypto/src/lib.rs')
   })
 
@@ -769,7 +628,7 @@ describe('the ruleset pull_request requirements', () => {
     const result = classify(pr({
       authorLogin: 'a-human', files: ['packages/crypto/src/lib.rs'], reviews: [{ login: 'second-owner', state: 'APPROVED' }], checks: green(),
     }))
-    expect(result.action).toBe('REVIEW_BLOCKED')
+    expect(result.action).toBe('REQUEST_REVIEW')
   })
 
   it('a PR touching only unowned files needs no code-owner approval', () => {
@@ -783,24 +642,24 @@ describe('the ruleset pull_request requirements', () => {
 
   it('required_approving_review_count is enforced', () => {
     const gate: BranchGate = { ...GATE, ruleset: { ok: true, rules: { ...MAIN_RULES, requiredApprovingReviewCount: 1 } } }
-    expect(classify(pr({ authorLogin: OWNER, checks: green() }), gate).action).toBe('REVIEW_BLOCKED')
+    expect(classify(pr({ authorLogin: OWNER, checks: green() }), gate).action).toBe('REQUEST_REVIEW')
     expect(classify(pr({ authorLogin: OWNER, checks: green(), reviews: [{ login: 'x', state: 'APPROVED' }] }), gate).action).toBe('MERGE')
   })
 
   it('a self-approval never counts toward required approvals', () => {
     const gate: BranchGate = { ...GATE, ruleset: { ok: true, rules: { ...MAIN_RULES, requiredApprovingReviewCount: 1 } } }
     expect(classify(pr({ authorLogin: OWNER, checks: green(), reviews: [{ login: OWNER, state: 'APPROVED' }] }), gate).action)
-      .toBe('REVIEW_BLOCKED')
+      .toBe('REQUEST_REVIEW')
   })
 
-  it('an outstanding CHANGES_REQUESTED review is REVIEW_BLOCKED even when nothing else requires review', () => {
+  it('an outstanding CHANGES_REQUESTED review blocks even when nothing else requires review — NEEDS_FIX', () => {
     const result = classify(pr({ authorLogin: OWNER, checks: green(), reviews: [{ login: 'x', state: 'CHANGES_REQUESTED' }] }))
-    expect(result.action).toBe('REVIEW_BLOCKED')
+    expect(result.action).toBe('NEEDS_FIX')
   })
 
-  it('a bot PR touching a code-owned file with no approval is APPROVE_THEN_MERGE', () => {
+  it('a bot PR touching a code-owned file with no approval needs a review requested, like anyone\'s', () => {
     expect(classify(pr({ authorLogin: 'app/dependabot', files: ['packages/crypto/Cargo.toml'], checks: green() })).action)
-      .toBe('APPROVE_THEN_MERGE')
+      .toBe('REQUEST_REVIEW')
   })
 
   it('the bot extra-approval requirement is read from the ruleset, not assumed', () => {
@@ -810,7 +669,7 @@ describe('the ruleset pull_request requirements', () => {
 })
 
 describe('GitHub\'s own mergeStateStatus is the final word on MERGE', () => {
-  const green = (): PrCheckContext[] => [...cheapPassChecks(), reviewCheck()]
+  const green = (): PrCheckContext[] => cheapPassChecks()
 
   it('BLOCKED with every derived requirement met is OPERATOR (an unmodelled requirement), never MERGE', () => {
     const result = classify(pr({ authorLogin: OWNER, mergeStateStatus: 'BLOCKED', checks: green() }))
@@ -856,207 +715,17 @@ describe('CODEOWNERS parsing and matching', () => {
     const gate: BranchGate = { ...GATE, codeOwners: { ok: true, rules: parseCodeOwners('packages/crypto/ @org/team\n') } }
     const result = classify(pr({
       authorLogin: OWNER, files: ['packages/crypto/x.rs'], reviews: [{ login: 'someone', state: 'APPROVED' }],
-      checks: [...cheapPassChecks(), reviewCheck()],
+      checks: cheapPassChecks(),
     }), gate)
     expect(result.action).toBe('REVIEW_BLOCKED')
   })
 })
 
-// #1158 — there is no separate `fleet/review/<agent>` check any more: every
-// reviewer a PR needs runs inside the one `fleet/review` job, so a profile's
-// FAIL is already that check's FAIL and the board has nothing extra to bind.
-// What the board still reads from labels is the WORKLIST: a `-reviewer`
-// label survives only until its review has passed, so one still sitting on a
-// PR with no verdict on the current head means the review has not run here.
-// Every case below has every REQUIRED context green and a non-bot author
-// touching no owned path — i.e. would be MERGE without them.
-describe('classifyPr: reviewer labels are the worklist, not a second check (#1158)', () => {
-  const green = (extra: PrCheckContext[] = [], labels: string[] = []): PrFact =>
-    pr({ labels, checks: [...cheapPassChecks(), reviewCheck(), ...extra] })
-
-  it('baseline: with no reviewer label at all the PR is MERGE', () => {
-    expect(classify(green()).action).toBe('MERGE')
-  })
-
-  it('a reviewer label that SURVIVED a passing review still merges — the verdict is on the head', () => {
-    // The clear-labels job is best-effort: a label it could not remove must
-    // never turn a green, fully-reviewed PR into a blocker.
-    expect(classify(green([], ['crypto-security-reviewer'])).action).toBe('MERGE')
-  })
-
-  it('a reviewer label with NO fleet/review verdict on this head is STALE_LABEL, naming the label', () => {
-    const c = classify(pr({ labels: ['crypto-security-reviewer'], checks: cheapPassChecks(), reviewRequests: ['llamenos-auto'] }))
-    expect(c.action).toBe('STALE_LABEL')
-    expect(c.reason).toContain('crypto-security-reviewer')
-    expect(c.reason).toContain('re-request a review')
-  })
-
-  it('a stale `fleet/review/<agent>` check from the retired design never blocks anything', () => {
-    expect(classify(green([ctx('fleet/review/crypto-security-reviewer', 'FAIL')])).action).toBe('MERGE')
-  })
-
-  it('an ordinary label is not a reviewer request and never makes a PR STALE_LABEL', () => {
-    expect(classify(pr({ labels: ['lane:infra', 'crypto'], checks: cheapPassChecks(), reviewRequests: ['llamenos-auto'] })).action)
-      .toBe('LABEL_FOR_REVIEW_CANDIDATE')
-  })
-})
-
-describe('classifyPr — REQUEST_REVIEW, the #1760 born-dead state', () => {
-  it('fleet/review ABSENT and requested_reviewers EMPTY: named REQUEST_REVIEW, never a routine label candidate', () => {
-    const c = classify(pr({ checks: cheapPassChecks() }))
-    expect(c.action).toBe('REQUEST_REVIEW')
-    expect(c.reason).toContain('no review has ever been requested')
-    expect(c.reason).toContain('a push never starts one')
-  })
-
-  it('outranks STALE_LABEL: a -reviewer label with an empty request list was never asked for either', () => {
-    const c = classify(pr({ labels: ['crypto-security-reviewer'], checks: cheapPassChecks() }))
-    expect(c.action).toBe('REQUEST_REVIEW')
-  })
-
-  it('a red NO-VERDICT:unreviewed with an empty request list is REQUEST_REVIEW — never RERUN_REVIEW', () => {
-    const c = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({
-        state: 'FAIL',
-        reviewOutcome: { read: true, message: 'NO-VERDICT:unreviewed — no review has ever been earned on this PR and a push never starts one' },
-        reviewFailureKind: 'infrastructure',
-        runAttempt: 1,
-      })],
-    }))
-    expect(c.action).toBe('REQUEST_REVIEW')
-    expect(c.action).not.toBe('RERUN_REVIEW')
-    expect(c.reason).toContain('NO-VERDICT:unreviewed')
-    expect(c.failingContexts).toContain(REVIEW_JOB)
-  })
-
-  it('a red NO-VERDICT:not-requested with an empty request list is REQUEST_REVIEW', () => {
-    const c = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({
-        state: 'FAIL',
-        reviewOutcome: { read: true, message: 'NO-VERDICT:not-requested — this event did not ask us for a review' },
-        reviewFailureKind: 'infrastructure',
-        runAttempt: 1,
-      })],
-    }))
-    expect(c.action).toBe('REQUEST_REVIEW')
-  })
-
-  // #2816. After #2813 a review request is evaluated by `re-evaluate / fleet/review/re-evaluate`
-  // while the carrier keeps reading what it last concluded. When that evaluation could not run,
-  // the carrier still says `NO-VERDICT:unreviewed` — and the step that wrote it is the gate's
-  // DECISION step, which `classifyReviewFailure` calls `substantive`. Reading that as "the code
-  // needs fixing" blames the diff for the host.
-  const unreviewed = (over: Partial<PrCheckContext> = {}) => reviewCheck({
-    state: 'FAIL',
-    reviewOutcome: { read: true, message: 'NO-VERDICT:unreviewed — no review has ever been earned on this PR and a push never starts one' },
-    reviewFailureKind: 'substantive',
-    runAttempt: 1,
-    ...over,
-  })
-  const reEvaluate = (state: CheckState) => ctx(REVIEW_RE_EVALUATE_CHECK, state)
-
-  it('#2816: a red NO-VERDICT:unreviewed whose re-evaluation FAILED is the gate being unable to ask — never NEEDS_FIX', () => {
-    const c = classify(pr({ checks: [...cheapPassChecks(), unreviewed(), reEvaluate('FAIL')], reviewRequests: ['llamenos-auto'] }))
-    expect(c.action).not.toBe('NEEDS_FIX')
-    expect(c.action).toBe('REQUEST_REVIEW')
-    expect(c.reason).toContain('could not ask')
-    expect(c.reason).toContain('not a finding about the code')
-    expect(c.failingContexts).toContain(REVIEW_JOB)
-  })
-
-  it('#2816: a NO-VERDICT:unreviewed carrier with a pending reviewer and NO re-evaluation on the head is a request that never fired', () => {
-    const c = classify(pr({ checks: [...cheapPassChecks(), unreviewed()], reviewRequests: ['llamenos-auto'] }))
-    expect(c.action).toBe('REQUEST_REVIEW')
-    expect(c.reason).toMatch(/nothing re-evaluated this head/)
-  })
-
-  it('#2816: a re-evaluation still in flight is WAITING, not a verdict of any kind', () => {
-    const c = classify(pr({ checks: [...cheapPassChecks(), unreviewed(), reEvaluate('PENDING')], reviewRequests: ['llamenos-auto'] }))
-    expect(c.action).toBe('WAITING')
-  })
-
-  it('#2816: a re-evaluation that PASSED while the carrier still reads NO-VERDICT is a carrier to re-run, not a fix', () => {
-    const c = classify(pr({ checks: [...cheapPassChecks(), unreviewed(), reEvaluate('PASS')], reviewRequests: ['llamenos-auto'] }))
-    expect(c.action).toBe('RERUN_REVIEW')
-    expect(c.reason).toContain('carrier')
-  })
-
-  it.each(['NO-VERDICT:tree-changed', 'NO-VERDICT:carry-unreadable', 'NO-VERDICT:not-requested'])(
-    '#2816: %s is an absent verdict too — never a substantive NEEDS_FIX, with or without a pending reviewer', (token) => {
-      for (const reviewRequests of [[] as string[], ['llamenos-auto']]) {
-        const c = classify(pr({
-          checks: [...cheapPassChecks(), unreviewed({ reviewOutcome: { read: true, message: `${token} — no verdict covers this head` } })],
-          reviewRequests,
-        }))
-        expect(c.action, `${token} ${JSON.stringify(reviewRequests)}`).toBe('REQUEST_REVIEW')
-      }
-    })
-
-  it('#2816: a genuine finding is still NEEDS_FIX — only the absent-verdict tokens are carved out', () => {
-    const c = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({
-        state: 'FAIL', reviewFailureKind: 'substantive', runAttempt: 1,
-        reviewOutcome: { read: true, message: 'REJECTED:reviewed — the reviewer found a problem' },
-      }), reEvaluate('FAIL')],
-      reviewRequests: ['llamenos-auto'],
-    }))
-    expect(c.action).toBe('NEEDS_FIX')
-  })
-
-  it('#2816: the re-evaluation check name is the one the workflows really produce', () => {
-    expect(REVIEW_RE_EVALUATE_CHECK).toBe('re-evaluate / fleet/review/re-evaluate')
-  })
-
-  it('any OTHER red outcome with an empty request list keeps the old tree — the remedy there IS a rerun', () => {
-    const c = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({
-        state: 'FAIL',
-        reviewOutcome: { read: true, message: 'NO-VERDICT:engine-unavailable — the review engine could not run' },
-        reviewFailureKind: 'infrastructure',
-        runAttempt: 1,
-      })],
-    }))
-    expect(c.action).toBe('RERUN_REVIEW')
-  })
-
-  it('a red check whose annotations named NO outcome keeps the old tree', () => {
-    const c = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({ state: 'FAIL', reviewOutcome: { read: true, message: undefined }, reviewFailureKind: 'infrastructure', runAttempt: 1 })],
-    }))
-    expect(c.action).toBe('RERUN_REVIEW')
-  })
-
-  it('an UNREADABLE outcome with an empty request list is CANNOT_DECIDE — never guessed onto the rerun tree (#2473)', () => {
-    const c = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({ state: 'FAIL', reviewOutcome: { read: false, detail: 'HTTP 502' }, reviewFailureKind: 'infrastructure', runAttempt: 1 })],
-    }))
-    expect(c.action).toBe('CANNOT_DECIDE')
-    expect(c.reason).toContain('outcome annotation is unreadable')
-    expect(c.reason).toContain('HTTP 502')
-  })
-
-  it('an unreadable outcome with a PENDING reviewer keeps the rerun tree — the token could not route anywhere new', () => {
-    const c = classify(pr({
-      checks: [...cheapPassChecks(), reviewCheck({ state: 'FAIL', reviewOutcome: { read: false, detail: 'HTTP 502' }, reviewFailureKind: 'infrastructure', runAttempt: 1 })],
-      reviewRequests: ['llamenos-auto'],
-    }))
-    expect(c.action).toBe('RERUN_REVIEW')
-  })
-
-  it('buildBoard does NOT cap REQUEST_REVIEW the way it caps LABEL_FOR_REVIEW — every dead PR is named', () => {
-    const view = buildBoard(facts([pr({ number: 12, checks: cheapPassChecks() }), pr({ number: 50, checks: cheapPassChecks() })]))
-    const dead = view.rows.filter((r) => r.action === 'REQUEST_REVIEW')
-    expect(dead.map((r) => r.number).sort((a, b) => a - b)).toEqual([12, 50])
-  })
-})
-
-describe('fetchBoardFactsWith — reviewRequests (#1760) and the fleet/review outcome annotation (#2473)', () => {
+describe('fetchBoardFactsWith — reviewRequests (#1760)', () => {
   const gateDeps = {
     checkFleetHalt: async () => ({ halted: false }),
     fetchBranchRules: async () => LIVE_MAIN_RULES,
     fetchCodeOwners: async () => null,
-    fetchRunJobs: async () => ({ steps: [], runAttempt: 1 }),
-    fetchCheckRunAnnotations: async () => [],
     fetchMergeable: async () => 'MERGEABLE',
     fetchBaseHeadDate: async () => undefined,
   }
@@ -1073,95 +742,10 @@ describe('fetchBoardFactsWith — reviewRequests (#1760) and the fleet/review ou
     const factsOut = await fetchBoardFactsWith({ ...gateDeps, queryOpenPrs: async () => ({ data: { repository: { pullRequests: { nodes: [node], pageInfo: { hasNextPage: false, endCursor: null } } } } }) })
     expect(factsOut.prs[0]?.reviewRequests).toEqual(['llamenos-auto', 'core-team'])
   })
-
-  // #2473. The test that used to stand here fed a GraphQL CheckRun whose
-  // `title` carried the token — a value GitHub never returns for
-  // `fleet/review` (the job holds no `checks: write`), so it passed while the
-  // branch it guarded could never fire in production. These fixtures are the
-  // live payload: `title: null`, the token in the `fleet/review outcome`
-  // annotation.
-  const live = LIVE_NO_VERDICT_UNREVIEWED
-  const liveReviewNode = (): GqlContextFixture => ({
-    __typename: 'CheckRun', id: live.checkRun.node_id, name: REVIEW_JOB, title: live.checkRun.output.title,
-    status: 'COMPLETED', conclusion: 'FAILURE', checkSuite: { workflowRun: { databaseId: 42 } },
-  } as GqlContextFixture)
-  const boardFor = async (fetchCheckRunAnnotations: BoardFetchDeps['fetchCheckRunAnnotations']) => {
-    const node = gqlPr(7, [...gqlCheapPass(), liveReviewNode()])
-    const deps: BoardFetchDeps = {
-      ...gateDeps,
-      fetchRunJobs: async () => ({ steps: [{ name: 'Gate', conclusion: 'failure' as const }], runAttempt: 1 }),
-      fetchCheckRunAnnotations,
-      queryOpenPrs: async () => ({ data: { repository: { pullRequests: { nodes: [node], pageInfo: { hasNextPage: false, endCursor: null } } } } }),
-    }
-    return { factsOut: await fetchBoardFactsWith(deps), deps }
-  }
-
-  it('the live payload: title is null and the outcome lives only in the annotation', () => {
-    expect(live.checkRun.name).toBe(REVIEW_JOB)
-    expect(live.checkRun.conclusion).toBe('failure')
-    expect(live.checkRun.output.title).toBeNull()
-    expect(live.annotationsResponse.data.node.title).toBeNull()
-    expect(reviewOutcomeFromAnnotations(LIVE_ANNOTATIONS, { complete: true })).toEqual({ read: true, message: expect.stringMatching(/^NO-VERDICT:unreviewed /) })
-  })
-
-  it('checkRunAnnotationsPageFrom parses the live GraphQL page, and refuses an unreadable one rather than returning []', () => {
-    expect(checkRunAnnotationsPageFrom(live.annotationsResponse)).toEqual({ annotations: LIVE_ANNOTATIONS, nextCursor: undefined })
-    expect(() => checkRunAnnotationsPageFrom({ errors: [{ message: 'rate limited' }] })).toThrow(/rate limited/)
-    expect(() => checkRunAnnotationsPageFrom({ data: { node: null } })).toThrow(/no CheckRun annotations/)
-    expect(() => checkRunAnnotationsPageFrom({ data: { node: { annotations: { pageInfo: { hasNextPage: true, endCursor: null }, nodes: [] } } } })).toThrow(/no cursor/)
-    expect(checkRunAnnotationsPageFrom({ data: { node: { annotations: { pageInfo: { hasNextPage: true, endCursor: 'c2' }, nodes: [] } } } }).nextCursor).toBe('c2')
-  })
-
-  it('a red NO-VERDICT:unreviewed carried in the ANNOTATION drives the board to REQUEST_REVIEW', async () => {
-    const fetchCheckRunAnnotations = vi.fn(async () => LIVE_ANNOTATIONS)
-    const { factsOut } = await boardFor(fetchCheckRunAnnotations)
-    expect(fetchCheckRunAnnotations).toHaveBeenCalledWith(live.checkRun.node_id)
-    const review = factsOut.prs[0]?.checks.find((c) => c.name === REVIEW_JOB)
-    expect(review?.reviewOutcome).toEqual({ read: true, message: expect.stringMatching(/^NO-VERDICT:unreviewed /) })
-    const row = buildBoard(factsOut).rows.find((r) => r.number === 7)
-    expect(row?.action).toBe('REQUEST_REVIEW')
-    expect(row?.reason).toContain('NO-VERDICT:unreviewed')
-  })
-
-  it('the same red run whose annotations carry NO outcome does NOT issue REQUEST_REVIEW', async () => {
-    const { factsOut } = await boardFor(async () => LIVE_ANNOTATIONS.filter((a) => a.title !== REVIEW_OUTCOME_ANNOTATION))
-    const review = factsOut.prs[0]?.checks.find((c) => c.name === REVIEW_JOB)
-    expect(review?.reviewOutcome).toEqual({ read: true, message: undefined })
-    const row = buildBoard(factsOut).rows.find((r) => r.number === 7)
-    expect(row?.action).not.toBe('REQUEST_REVIEW')
-    expect(row?.action).toBe('RERUN_REVIEW')
-  })
-
-  it('a FAILED annotations read is recorded as unreadable, never as "no token" — and the board says it cannot decide', async () => {
-    const { factsOut } = await boardFor(async () => { throw new Error('HTTP 502: Bad Gateway') })
-    const review = factsOut.prs[0]?.checks.find((c) => c.name === REVIEW_JOB)
-    expect(review?.reviewOutcome).toEqual({ read: false, detail: expect.stringContaining('HTTP 502') })
-    const row = buildBoard(factsOut).rows.find((r) => r.number === 7)
-    expect(row?.action).toBe('CANNOT_DECIDE')
-  })
-
-  it('a FAILed fleet/review CheckRun with no node id is unreadable, not silently token-less', async () => {
-    const node = gqlPr(8, [{ __typename: 'CheckRun', name: REVIEW_JOB, status: 'COMPLETED', conclusion: 'FAILURE' }])
-    const fetchCheckRunAnnotations = vi.fn(async () => LIVE_ANNOTATIONS)
-    const factsOut = await fetchBoardFactsWith({ ...gateDeps, fetchCheckRunAnnotations, queryOpenPrs: async () => ({ data: { repository: { pullRequests: { nodes: [node], pageInfo: { hasNextPage: false, endCursor: null } } } } }) })
-    expect(fetchCheckRunAnnotations).not.toHaveBeenCalled()
-    expect(factsOut.prs[0]?.checks.find((c) => c.name === REVIEW_JOB)?.reviewOutcome).toEqual({ read: false, detail: expect.stringContaining('node id') })
-  })
-
-  it('reads annotations only for a FAILed fleet/review CheckRun — never a passing or unrelated one', async () => {
-    const fetchCheckRunAnnotations = vi.fn(async () => LIVE_ANNOTATIONS)
-    const node = gqlPr(9, [
-      { __typename: 'CheckRun', id: 'CR_1', name: 'ci-status', status: 'COMPLETED', conclusion: 'FAILURE' },
-      { __typename: 'CheckRun', id: 'CR_2', name: REVIEW_JOB, status: 'COMPLETED', conclusion: 'SUCCESS' },
-    ])
-    const factsOut = await fetchBoardFactsWith({ ...gateDeps, fetchCheckRunAnnotations, queryOpenPrs: async () => ({ data: { repository: { pullRequests: { nodes: [node], pageInfo: { hasNextPage: false, endCursor: null } } } } }) })
-    expect(fetchCheckRunAnnotations).not.toHaveBeenCalled()
-    expect(factsOut.prs[0]?.checks.every((c) => c.reviewOutcome === undefined)).toBe(true)
-  })
 })
 
 describe('classifyPr — REBASE, the #1842 conflicted bucket', () => {
-  const green = (): PrCheckContext[] => [...cheapPassChecks(), reviewCheck()]
+  const green = (): PrCheckContext[] => cheapPassChecks()
 
   it('a fully green, review-PASSing PR with mergeable=CONFLICTING is REBASE, never MERGE — the stale-green trap itself', () => {
     const result = classify(pr({ authorLogin: OWNER, mergeable: 'CONFLICTING', checks: green() }))
@@ -1251,8 +835,8 @@ describe('staleGreenNote — ageing the evidence (#1842)', () => {
   it('stays quiet when the same-named context\'s CURRENT verdict is red — an older PASS beside a newer FAIL is not a green anyone trusts', () => {
     const p = pr({
       checks: [
-        { name: REVIEW_JOB, kind: 'CheckRun', sha: HEAD, state: 'PASS', startedAt: '2026-10-04T10:00:00Z' },
-        { name: REVIEW_JOB, kind: 'CheckRun', sha: HEAD, state: 'FAIL', startedAt: '2026-10-12T09:00:00Z' },
+        { name: VERIFY_JOB, kind: 'CheckRun', sha: HEAD, state: 'PASS', startedAt: '2026-10-04T10:00:00Z' },
+        { name: VERIFY_JOB, kind: 'CheckRun', sha: HEAD, state: 'FAIL', startedAt: '2026-10-12T09:00:00Z' },
       ],
     })
     expect(staleGreenNote(p, MAIN_RULES, BASE_HEAD)).toBeUndefined()
@@ -1260,8 +844,8 @@ describe('staleGreenNote — ageing the evidence (#1842)', () => {
 
   it('buildBoard appends the note to the row reason without changing the action', () => {
     const staleGreen: PrCheckContext[] = [
-      ...MAIN_RULES.requiredContexts.filter((n) => n !== REVIEW_JOB).map((name) => greenStarted(name, '2026-10-04T10:00:00Z')),
-      reviewCheck({ startedAt: '2026-10-12T09:00:00Z' }),
+      ...MAIN_RULES.requiredContexts.filter((n) => n !== VERIFY_JOB).map((name) => greenStarted(name, '2026-10-04T10:00:00Z')),
+      greenStarted(VERIFY_JOB, '2026-10-12T09:00:00Z'),
     ]
     const view = buildBoard(facts(
       [pr({ authorLogin: OWNER, checks: staleGreen })],
@@ -1272,13 +856,12 @@ describe('staleGreenNote — ageing the evidence (#1842)', () => {
     expect(row?.action).toBe('MERGE')
     expect(row?.reason).toContain('stale green')
     expect(row?.reason).toContain('ci-status')
-    expect(row?.reason).not.toContain(`${REVIEW_JOB} (started`)
+    expect(row?.reason).not.toContain(`${VERIFY_JOB} (started`)
   })
 
   it('buildBoard leaves a fully fresh row untouched', () => {
     const fresh: PrCheckContext[] = [
-      ...MAIN_RULES.requiredContexts.filter((n) => n !== REVIEW_JOB).map((name) => greenStarted(name, '2026-10-12T09:00:00Z')),
-      reviewCheck({ startedAt: '2026-10-12T10:00:00Z' }),
+      ...MAIN_RULES.requiredContexts.map((name) => greenStarted(name, '2026-10-12T09:00:00Z')),
     ]
     const view = buildBoard(facts([pr({ authorLogin: OWNER, checks: fresh })], FLEET_OK, { main: BASE_HEAD }))
     expect(view.rows[0]?.reason).not.toContain('stale green')
@@ -1321,8 +904,6 @@ describe('resolveMergeable — one query is not an answer (#1842)', () => {
 describe('fetchBoardFactsWith — mergeable resolution and evidence ageing (#1842)', () => {
   const deps = (over: Partial<BoardFetchDeps> = {}): BoardFetchDeps => ({
     queryOpenPrs: vi.fn(async () => ({ data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } })),
-    fetchRunJobs: vi.fn(async () => undefined),
-    fetchCheckRunAnnotations: vi.fn(async () => []),
     checkFleetHalt: vi.fn(async () => ({ halted: false })),
     fetchBranchRules: vi.fn(async () => LIVE_MAIN_RULES),
     fetchCodeOwners: vi.fn(async () => null),

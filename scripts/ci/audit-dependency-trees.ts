@@ -3,7 +3,7 @@
  * audit-dependency-trees.ts — `bun audit` over EVERY dependency tree the repo resolves (#3389).
  *
  * `bun audit` reads the lockfile of the directory it runs in, nothing else. The root
- * `workspaces` list pulls `packages/*`, `apps/worker` and `site` into the root lockfile;
+ * `workspaces` list pulls `packages/*`, `apps/worker`, `src/client` and `site` into the root lockfile;
  * `signal-notifier/` and `sip-bridge/` are NOT in it and resolve independently with their
  * own `bun.lock`. The `audit` job used to run `bun audit` once at the root, so an advisory
  * in either sidecar could never fail CI — and a hand-run audit of `signal-notifier/` found
@@ -11,7 +11,7 @@
  *
  * Nothing is listed here. The set of trees is DERIVED from what git tracks:
  *
- *   - a tree is a directory holding a tracked lockfile (`bun.lock` / `bun.lockb`);
+ *   - a tree is a directory holding a tracked lockfile (`bun.lock`);
  *   - a lockfile in a format `bun audit` cannot read (npm, yarn, pnpm) is a hard error —
  *     a tree nothing audits is exactly the defect this script exists to prevent;
  *   - every tracked `package.json` must be a tree root or a workspace member of one
@@ -58,7 +58,7 @@ import { applySync, listTrackingIssues, planSync } from './audit-tracking'
 export const ALLOWLIST_PATH = '.github/ci/audit-allowlist.txt'
 
 /** Lockfiles `bun audit` reads. */
-const BUN_LOCKFILES: ReadonlySet<string> = new Set(['bun.lock', 'bun.lockb'])
+const BUN_LOCKFILES: ReadonlySet<string> = new Set(['bun.lock'])
 /** Lockfiles other package managers write; `bun audit` cannot read them, so nothing would audit them. */
 const FOREIGN_LOCKFILES: ReadonlySet<string> = new Set([
   'package-lock.json',

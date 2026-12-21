@@ -2,14 +2,14 @@ import { lstat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { RunRecord } from './ledger.js'
 import { REVERIFY_DIR } from './paths.js'
-import { acquireInFlight, nestedInVerification, recordAttempt } from './review-and-merge-guards.js'
+import { acquireInFlight, nestedInVerification, recordAttempt } from './verification-guards.js'
 
 /**
  * A failed mechanical verification is a fact about ONE commit, not about the
  * pull request (#2738).
  *
  * `runReviewLoop` ends the moment mechanical verification fails, and on that
- * round it is right not to spend the single `fleet/review` runner on a red PR.
+ * round it is right not to spend the single fleet-review runner on a red PR.
  * But the PR then exists, so `tick` reads the item as `pr-already-open` on
  * every later pass and never looks at it again: a PR whose verification failed
  * and which nobody is working on was abandoned in place — never re-verified,
@@ -155,8 +155,8 @@ export const MAX_REENTRIES_PER_SHA = 3
 export type ReentryClaim = { ok: true; release(): void } | { ok: false; reason: string }
 
 /**
- * The bound on re-verification (#2738), reusing the three guards #2742 put
- * round `review-and-merge` after the 2026-11-11 runaway — a worker verifying
+ * The bound on re-verification (#2738), using the three guards #2742 put
+ * round the operator's review command after the 2026-11-11 runaway — a worker verifying
  * the first version of this path reached 44,158 processes:
  *
  *   1. **Never from inside a verification.** A re-entry started by a process

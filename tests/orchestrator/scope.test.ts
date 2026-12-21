@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { checkScope, checkScopeRouting } from '../../orchestrator/src/scope.js'
+import { checkScope } from '../../orchestrator/src/scope.js'
 import { loadLaneScopes, matchesPath, type LaneScope } from '../../orchestrator/src/fragments.js'
 import { trackedFiles } from './codeowners.js'
 import { readFileSync } from 'node:fs'
@@ -54,7 +54,7 @@ describe('checkScope', () => {
   // --- Ruling 2: longest-match-wins overlap resolution, using REAL fragment data ---
   //
   // These scopes come straight from loadLaneScopes() against the real
-  // .claude/agents/fragments/*.md files, not synthetic fixtures — a previous
+  // .claude/agents/fragments/ sources, not synthetic fixtures — a previous
   // batch in this project shipped three bugs behind fixtures that didn't match
   // real data, and this is the guard against repeating that.
 
@@ -99,7 +99,7 @@ describe('checkScope', () => {
         'drizzle/',
         'drizzle.config.ts',
         'package.json',
-        'bun.lockb',
+        'bun.lock',
       ])
       expect(backend.notOwned).toEqual([
         'tests/',
@@ -139,7 +139,7 @@ describe('checkScope', () => {
         'packages/i18n/locales/',
         'packages/i18n/deferred.json',
         'package.json',
-        'bun.lockb',
+        'bun.lock',
       ])
       expect(desktop.notOwned).toEqual([
         'tests/steps/backend/',
@@ -1117,109 +1117,6 @@ describe('crypto BDD is writable end to end by the lane that owns the crypto dom
 })
 
 /**
- * The gate's scope half after #3056: lane write-scope is ROUTING, not a gate.
- * Only never-write (`forbidden`) and the supply chain (`supplyChain`) refuse;
- * every other path outside the PR's own lane lands in `outside`, which names
- * who should review and fails nothing. There is no grant input any more.
- */
-describe('checkScopeRouting — stray-scope is routing, never-write is the gate (#3056)', () => {
-  const backend: LaneScope = { owned: ['apps/worker/', 'tests/steps/backend/'], notOwned: ['tests/'] }
-  const infra: LaneScope = { owned: ['deploy/', '.github/workflows/', 'scripts/'], notOwned: [] }
-  const emptyLane: LaneScope = { owned: [], notOwned: [] }
-  const never = ['deploy/secrets/']
-  const excluded = ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lockb']
-
-  it('a file outside the own lane is reported as outside, and is not refused', () => {
-    const r = checkScopeRouting(['apps/worker/a.ts', 'src/client/b.ts', 'apps/ios/X.swift'], backend, never, excluded)
-    expect(r.outside).toEqual(['src/client/b.ts', 'apps/ios/X.swift'])
-    expect(r.forbidden).toEqual([])
-    expect(r.supplyChain).toEqual([])
-  })
-
-  it('a diff wholly inside the own lane has nothing outside', () => {
-    expect(checkScopeRouting(['apps/worker/a.ts', 'tests/steps/backend/a.steps.ts'], backend, never, excluded))
-      .toEqual({ forbidden: [], supplyChain: [], outside: [] })
-  })
-
-  it('resolves the own lane by longest match, owned against notOwned', () => {
-    // backend owns tests/steps/backend/ but disclaims the rest of tests/.
-    expect(checkScopeRouting(['tests/steps/backend/a.steps.ts', 'tests/mocks/b.ts'], backend, never).outside)
-      .toEqual(['tests/mocks/b.ts'])
-  })
-
-  // The security half, KEPT. No lane owns a never-write path and no amount of
-  // cross-lane routing reaches one.
-  it('never-write stays an absolute refusal, and is not also counted as outside', () => {
-    const r = checkScopeRouting(['deploy/secrets/prod.pem'], backend, never, excluded)
-    expect(r.forbidden).toEqual(['deploy/secrets/prod.pem'])
-    expect(r.outside).toEqual([])
-    expect(r.supplyChain).toEqual([])
-  })
-
-  it('never-write binds an unrestricted own lane too', () => {
-    const r = checkScopeRouting(['anything/at/all.ts', 'deploy/secrets/k.pem'], emptyLane, never, excluded)
-    expect(r.forbidden).toEqual(['deploy/secrets/k.pem'])
-  })
-
-  // An own lane that owns nothing (a branch that is not `fleet/<lane>/…`) has
-  // every non-secret path outside it, so each is routed for review — and, since
-  // it owns no supply-chain path either, the supply-chain ones are REFUSED (#3308).
-  // This test used to assert `supplyChain` was empty here, which pinned the hole:
-  // the same CI/deploy diff passed or failed on the author's choice of branch name.
-  it('an own lane that owns nothing routes every path, refuses the supply chain and secrets, and nothing else', () => {
-    const r = checkScopeRouting(['anything/at/all.ts', 'deploy/x.yml', '.github/workflows/ci.yml', 'package.json'], emptyLane, never, excluded)
-    expect(r.outside).toEqual(['anything/at/all.ts', 'deploy/x.yml', '.github/workflows/ci.yml', 'package.json'])
-    expect(r.supplyChain).toEqual(['deploy/x.yml', '.github/workflows/ci.yml', 'package.json'])
-    expect(r.forbidden).toEqual([])
-  })
-
-  it('refuses the same supply-chain files to a lane that owns nothing as to a lane that owns something else', () => {
-    const files = ['.github/workflows/ci.yml', 'deploy/docker/docker-compose.yml', 'Dockerfile.build', 'knope.toml']
-    expect(checkScopeRouting(files, emptyLane, never, excluded).supplyChain)
-      .toEqual(checkScopeRouting(files, backend, never, excluded).supplyChain)
-  })
-
-  it('a lane that owns nothing still gets the #3213 carve-out and the never-write rule, unchanged', () => {
-    const carved = [{ under: 'deploy/docker/tests/', extension: '.ts', reason: 'test sources' }]
-    const r = checkScopeRouting(['deploy/docker/tests/a.e2e.ts', 'deploy/secrets/k.pem', 'deploy/docker/tests/run.sh'], emptyLane, never, excluded, undefined, carved)
-    expect(r.supplyChain).toEqual(['deploy/docker/tests/run.sh'])
-    expect(r.forbidden).toEqual(['deploy/secrets/k.pem'])
-  })
-
-  describe('supply chain: the one outside-the-lane class that still refuses', () => {
-    it('refuses CI and deploy paths a PR\'s own lane does not own', () => {
-      const r = checkScopeRouting(['.github/workflows/ci.yml', 'deploy/docker/docker-compose.yml', 'apps/worker/a.ts'], backend, never, excluded)
-      expect(r.supplyChain).toEqual(['.github/workflows/ci.yml', 'deploy/docker/docker-compose.yml'])
-      // They are ALSO outside the lane — the report names the owner either way.
-      expect(r.outside).toEqual(['.github/workflows/ci.yml', 'deploy/docker/docker-compose.yml'])
-    })
-
-    it('does not refuse a non-supply-chain path another lane owns', () => {
-      // scripts/ is infra-owned and NOT excluded — #1060 legitimately needs
-      // scripts/bootstrap-admin.ts from the backend lane.
-      const r = checkScopeRouting(['scripts/bootstrap-admin.ts'], backend, never, excluded)
-      expect(r.supplyChain).toEqual([])
-      expect(r.outside).toEqual(['scripts/bootstrap-admin.ts'])
-    })
-
-    it('refuses the dependency manifest and lockfile to a lane that does not own them', () => {
-      expect(checkScopeRouting(['package.json', 'bun.lockb'], backend, never, excluded).supplyChain)
-        .toEqual(['package.json', 'bun.lockb'])
-    })
-
-    it('never refuses the owning lane its own supply-chain paths', () => {
-      const deps: LaneScope = { owned: ['package.json', 'bun.lockb'], notOwned: [] }
-      expect(checkScopeRouting(['package.json'], deps, never, excluded)).toEqual({ forbidden: [], supplyChain: [], outside: [] })
-      expect(checkScopeRouting(['.github/workflows/ci.yml', 'deploy/x.yml'], infra, never, excluded).supplyChain).toEqual([])
-    })
-
-    it('defaults to no supply-chain list when it is omitted', () => {
-      expect(checkScopeRouting(['.github/workflows/ci.yml'], backend, never).supplyChain).toEqual([])
-    })
-  })
-})
-
-/**
  * The two operator-facing setup documents (#1467), and the rail that keeps the
  * grant from being wider than it reads.
  *
@@ -1363,7 +1260,7 @@ describe('operator-facing docs are infra-owned, and ONLY at the repo root (#1467
    * by a human, and the property is worth a rail of its own.
    */
   it('no lane owns the fragments that declare lane scope', () => {
-    const self = ['.claude/agents/fragments/infra-supervisor.md']
+    const self = ['.claude/agents/fragments/infra-supervisor.md.source']
     for (const [name, scope] of [['infra', infra], ['backend', backend], ['shared', shared]] as const) {
       expect(checkScope(self, scope, []).strayed, `${name} must not own the scope fragments`).toEqual(self)
     }
@@ -1448,22 +1345,6 @@ describe('public certificates at *.pem paths (#1610)', () => {
     // …and a lane that does NOT own it gets `strayed`, not `forbidden`.
     const ios: LaneScope = { owned: ['apps/ios/'], notOwned: [] }
     expect(checkScope([X1_PATH], ios, NEVER_ALL, lookup({ [X1_PATH]: ISRG_ROOT_X1 })).strayed).toEqual([X1_PATH])
-  })
-
-  it('checkScopeRouting threads the lookup too — routing neither needs nor bypasses it', () => {
-    const backendLane: LaneScope = { owned: ['apps/worker/'], notOwned: [] }
-    const androidLane: LaneScope = { owned: ['apps/android/'], notOwned: [] }
-    // Forbidden with no lookup, on the lane that owns the path.
-    expect(checkScopeRouting([X1_PATH], androidLane, NEVER_ALL).forbidden).toEqual([X1_PATH])
-    // Permitted with one.
-    expect(checkScopeRouting([X1_PATH], androidLane, NEVER_ALL, [], lookup({ [X1_PATH]: ISRG_ROOT_X1 })))
-      .toEqual({ forbidden: [], supplyChain: [], outside: [] })
-    // A private key is forbidden even when the PR's lane does NOT own the
-    // directory — never-write beats everything, routing included.
-    expect(checkScopeRouting(
-      [X1_PATH], backendLane, NEVER_ALL, [],
-      lookup({ [X1_PATH]: throwawayPrivateKeyPem() }),
-    ).forbidden).toEqual([X1_PATH])
   })
 
   it('every .pem tracked in this repo today is a public certificate, and all of them become writable', () => {

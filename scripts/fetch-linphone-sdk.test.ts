@@ -7,13 +7,15 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'fetch-linphone-sdk.sh')
 const PINS = join(import.meta.dir, '..', 'apps', 'desktop', 'linphone-sdk-checksums.txt')
-const tmp = mkdtempSync(join(tmpdir(), 'fetch-linphone-sdk-'))
+const tmp = tmpDir('fetch-linphone-sdk-')
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
 /** A zip shaped like the upstream win64 SDK, optionally missing one file. */
@@ -60,6 +62,25 @@ function windowsPowerShellOnlyPath(): string {
   writeFileSync(join(bin, 'powershell.exe'), `#!/usr/bin/env bash\nset -euo pipefail\nwhile (( $# )); do\n  case "$1" in\n    -LiteralPath) artifact="$2"; shift 2 ;;\n    -DestinationPath) dest="$2"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\nexec ${Bun.which('unzip')} -q "$artifact" -d "$dest"\n`)
   chmodSync(join(bin, 'tar'), 0o755)
   chmodSync(join(bin, 'powershell.exe'), 0o755)
+  return bin
+}
+
+/** A Windows-like PATH without PowerShell, unzip, or a ZIP-capable tar. */
+function windowsSevenZipPath(withSevenZip: boolean): string {
+  const bin = join(tmp, withSevenZip ? 'windows-7z-only-bin' : 'windows-no-extractor-bin')
+  mkdirSync(bin, { recursive: true })
+  for (const command of ['bash', 'cat', 'git', 'awk', 'cut', 'sha256sum', 'shasum', 'cp', 'mktemp', 'mkdir', 'rm', 'mv', 'curl']) {
+    const executable = Bun.which(command)
+    if (executable) symlinkSync(executable, join(bin, command))
+  }
+  if (withSevenZip) {
+    writeFileSync(join(bin, 'cygpath'), `#!/usr/bin/env bash\nset -euo pipefail\n[ "$1" = "-m" ]\nprintf '%s\\n' "$2" >> ${JSON.stringify(join(bin, 'cygpath-inputs'))}\nprintf 'C:/fake%s\\n' "$2"\n`)
+    writeFileSync(join(bin, '7z'), `#!/usr/bin/env bash\nset -euo pipefail\nprintf '%s\\n' "$@" > ${JSON.stringify(join(bin, '7z-args'))}\noutput=""\narchive=""\nfor arg in "$@"; do\n  case "$arg" in\n    -oC:/fake/*) output="\${arg#-oC:/fake}" ;;\n    C:/fake/*) archive="\${arg#C:/fake}" ;;\n  esac\ndone\n[ -n "$output" ]\n[ -f "$archive" ]\nexec ${Bun.which('unzip')} -q "$archive" -d "$output"\n`)
+    chmodSync(join(bin, 'cygpath'), 0o755)
+    chmodSync(join(bin, '7z'), 0o755)
+  }
+  writeFileSync(join(bin, 'tar'), '#!/usr/bin/env bash\nexit 1\n')
+  chmodSync(join(bin, 'tar'), 0o755)
   return bin
 }
 
@@ -118,6 +139,45 @@ describe('fetch-linphone-sdk.sh gate', () => {
     expect(existsSync(join(vendor, 'windows-x86_64', 'bin', 'liblinphone.dll'))).toBe(true)
     expect(existsSync(join(vendor, 'windows-x86_64', 'lib', 'liblinphone.lib'))).toBe(true)
     expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+  })
+
+  test('a host with no unzip extracts with fake 7-Zip after converting both paths with cygpath', () => {
+    const vendor = join(tmp, 'v-no-unzip')
+    const bin = windowsSevenZipPath(true)
+    const r = run(
+      'windows-x86_64',
+      `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
+      vendor,
+      [],
+      bin,
+    )
+    expect(r.stderr).toBe('')
+    expect(r.code).toBe(0)
+    expect(existsSync(join(vendor, 'windows-x86_64', 'bin', 'liblinphone.dll'))).toBe(true)
+    expect(readFileSync(join(vendor, 'windows-x86_64', '.sdk-sha256'), 'utf8').trim()).toBe(good.sha256)
+
+    const convertedInputs = readFileSync(join(bin, 'cygpath-inputs'), 'utf8').trim().split('\n')
+    expect(convertedInputs).toHaveLength(2)
+    expect(convertedInputs[0]).toEndWith('/x')
+    expect(convertedInputs[1]).toEndWith('/sdk.zip')
+    const sevenZipArgs = readFileSync(join(bin, '7z-args'), 'utf8').trim().split('\n')
+    expect(sevenZipArgs.slice(0, -2)).toEqual(['x', '-y', '-bd', '-bso0', '-bsp0'])
+    expect(sevenZipArgs.at(-2)).toBe(`-oC:/fake${convertedInputs[0]}`)
+    expect(sevenZipArgs.at(-1)).toBe(`C:/fake${convertedInputs[1]}`)
+  })
+
+  test('a host with neither unzip nor 7-Zip names the missing extractor and installs nothing', () => {
+    const vendor = join(tmp, 'v-no-extractor')
+    const r = run(
+      'windows-x86_64',
+      `windows-x86_64  file://${good.path}  ${good.sha256}\n`,
+      vendor,
+      [],
+      windowsSevenZipPath(false),
+    )
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain('no zip extractor on PATH')
+    expect(existsSync(join(vendor, 'windows-x86_64'))).toBe(false)
   })
 
   test('a tampered digest is refused and the existing vendored tree is left untouched', () => {

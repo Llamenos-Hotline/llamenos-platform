@@ -1,8 +1,10 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 // The base compose mounts ./secrets/ban-hash-key and ./secrets/messaging-hash-key
 // into the app and refuses to start without either (BAN_HASH_KEY and
@@ -24,7 +26,7 @@ describe('bun run test:docker:up', () => {
   const script = (JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts['test:docker:up']!
 
   function runUp(preexisting?: Record<string, string>) {
-    const root = mkdtempSync(join(tmpdir(), 'docker-up-test-'))
+    const root = tmpDir('docker-up-test-')
     scratch.push(root)
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true })
     mkdirSync(join(root, 'deploy', 'docker'), { recursive: true })
@@ -125,9 +127,9 @@ describe('every consumer of the ban key also supplies the messaging key', () => 
   it('ci.yml creates both keys in each step that writes a compose .env', () => {
     const text = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8')
     const sources = text.match(/source scripts\/lib\/server-hash-keys\.sh/g) ?? []
-    expect(sources.length).toBe(2)
+    expect(sources.length).toBe(1)
     expect(text).not.toContain('ensure_ban_hash_key_file')
-    expect((text.match(/ensure_hash_key_files deploy\/docker\/secrets 0444/g) ?? []).length).toBe(2)
+    expect((text.match(/ensure_hash_key_files deploy\/docker\/secrets 0444/g) ?? []).length).toBe(1)
   })
 
   it('every compose file that declares the ban-hash-key secret declares the messaging-hash-key secret too', () => {

@@ -50,7 +50,7 @@ concurrency:
 permissions: {} # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
   TEST_ADMIN_PUBKEY: "79215a4c04f08fcd817c6f820c87169beb8cddf96dfa590a1315556b78af9183"
   # The X25519 HPKE recipient derived from the same test seed
   # (tests/api-helpers.ts ADMIN_SEED). A DIFFERENT key from TEST_ADMIN_PUBKEY,
@@ -168,8 +168,6 @@ jobs:
     if: ${{ needs.gate.outputs.run == 'true' }}
     permissions:
       contents: read
-      # Read-only; the called job's queue-early-exit reads this run's job list (#3787).
-      actions: read
       packages: write
     uses: ./.github/workflows/backend-images.yml
 
@@ -454,8 +452,6 @@ jobs:
     runs-on: ubuntu-latest  # android emulator needs KVM (hosted x86_64 images provide it)
     permissions:
       contents: read
-      # Read-only; queue-early-exit reads this run's job list (#3787).
-      actions: read
       # Read-only: the images are pulled by digest from the CI package (#3797).
       packages: read
     timeout-minutes: 45
@@ -472,14 +468,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A merge-queue run is decided by its first real failure; if a watched job has already
-      # really failed this job stops here, on a failed step (never a cancellation), before it
-      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
-      - name: "queue-early-exit:android-e2e"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
 
       - name: Enable KVM hardware acceleration
         run: |
@@ -578,7 +566,7 @@ jobs:
       #
       # assembleDebug/assembleDebugAndroidTest do NOT resolve everything
       # connectedDebugAndroidTest does (#2969): AGP's Unified Test Platform keeps
-      # its plugin classpath in `_internal-unified-test-platform-*` configurations
+      # its plugin classpath in `unified-test-platform-*` configurations
       # that are resolved only when that task starts. A protobuf-java miss there
       # ejected two merge groups without a Cucumber scenario having run.
       # resolveConnectedTestDependencies (the init script) resolves them to files here.
@@ -600,12 +588,6 @@ jobs:
         working-directory: apps/android
         run: bash ../../scripts/ci/assert-connected-test-offline.sh
 
-      # Between batches (#3787): see the first queue-early-exit step of this job.
-      - name: "queue-early-exit:android-e2e:before-bootstrap-backend"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch '^android-build-test$'
-
       # ── Start backend services ──────────────────────────────────
       # Android E2E tests need a running backend for hub creation,
       # authentication, and call/message simulation endpoints.
@@ -620,6 +602,14 @@ jobs:
           with_sidecars: 'true'
           wait_for_signal: 'true'
           wait_for_sip_bridge: 'true'
+
+      # Every emulator step below ends in the action's `adb emu kill`, after which it
+      # waits for qemu with no limit of its own. A qemu that ignored the kill held a
+      # green shard until the job timeout cancelled it (#3875). The watchdog force-kills
+      # this job's emulator processes past a deadline: each step's pre-launch script
+      # sets one past its boot timeout, and its script shortens it as it ends.
+      - name: Start the emulator teardown watchdog
+        run: bash scripts/ci/emulator-teardown.sh watch
 
       # Pre-booting the AVD here leaves the SDK packages installed, so the test
       # step's own `sdkmanager --install` is a no-op instead of a fresh download,
@@ -658,7 +648,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           emulator-boot-timeout: 600
-          script: echo "AVD snapshot created and cached."
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 720
+          script: |
+            echo "AVD snapshot created and cached."
+            bash scripts/ci/emulator-teardown.sh deadline 60
 
       # Retries get a shorter boot budget than the first attempt. The snapshot
       # is optional and measured boots take 24-31s, so 300s is ample; this caps
@@ -676,7 +669,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           emulator-boot-timeout: 300
-          script: echo "AVD snapshot created and cached."
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 420
+          script: |
+            echo "AVD snapshot created and cached."
+            bash scripts/ci/emulator-teardown.sh deadline 60
 
       - name: Create AVD snapshot (retry 2)
         id: avd-create-retry2
@@ -690,7 +686,19 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           emulator-boot-timeout: 300
-          script: echo "AVD snapshot created and cached."
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 420
+          script: |
+            echo "AVD snapshot created and cached."
+            bash scripts/ci/emulator-teardown.sh deadline 60
+
+      # The cache-warm steps above are the only place a quickboot snapshot is saved (the test
+      # runs pass -no-snapshot-save). A watchdog force-kill past the teardown deadline can land
+      # in the middle of that save, and the test step adopts the existing AVD
+      # (`force-avd-creation: false`), so it would load the half-written snapshot. Discard any
+      # snapshot a force-kill may have corrupted: the tests then cold-boot the same warm AVD.
+      # Only the boot changes; the suite and its results do not (#3910).
+      - name: Invalidate a quickboot snapshot the watchdog force-killed
+        run: bash scripts/ci/emulator-teardown.sh invalidate-snapshot
 
       # The tests run either way — the test step creates the AVD itself. But a
       # failed attempt can leave a half-created or half-booted AVD behind, and
@@ -765,6 +773,11 @@ jobs:
           # (.github/scripts/classify-infra-failure.py, #2446) reads the absence
           # of this file as "the emulator never came up and no test ran".
           : > /tmp/android-e2e-script-started
+
+          # No emulator deadline while the tests run; however this script ends, the
+          # action kills the emulator next, so it has 60s to be gone (#3875).
+          bash scripts/ci/emulator-teardown.sh disarm
+          trap 'bash scripts/ci/emulator-teardown.sh deadline 60' EXIT
 
           # Forward host port 3000 into emulator so localhost:3000 works inside the app
           adb reverse tcp:3000 tcp:3000
@@ -851,6 +864,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           emulator-boot-timeout: 600
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 720
           script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}" "${{ steps.shard-features.outputs.tags }}"
 
       # Decide whether attempt 1 failed because of the runner. The job fails here
@@ -921,6 +935,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           emulator-boot-timeout: 600
+          pre-emulator-launch-script: bash scripts/ci/emulator-teardown.sh deadline 720
           script: /tmp/run-android-e2e.sh "${{ steps.shard-features.outputs.features }}" "${{ steps.shard-features.outputs.tags }}"
 
       - name: Say how the infrastructure retry ended
@@ -936,6 +951,10 @@ jobs:
             echo "::error title=android-e2e FAILED after infrastructure retry::shard $SHARD failed again on attempt 2 (outcome: $RETRY_OUTCOME). A failure that survives a retry is not a flake."
             printf '### android-e2e shard %s: FAILED after an infrastructure retry\n' "$SHARD" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Report a hung emulator teardown
+        if: always()
+        run: bash scripts/ci/emulator-teardown.sh report
 
       # Added by gen-android-nightly.ts. Runs while the backend is still up, which the
       # infrastructure classifier needs in order to judge the retry. Decides nothing about

@@ -68,8 +68,6 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
-      # Read-only; queue-early-exit reads this run's job list (#3787). The calling job grants it.
-      actions: read
       # The only write scope in a run's backend-image path. The calling job grants it.
       packages: write
     outputs:
@@ -81,14 +79,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A merge-queue run is decided by its first real failure; if a watched job has already
-      # really failed this job stops here, on a failed step (never a cancellation), before it
-      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
-      - name: "queue-early-exit:backend-images"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       # Decided from the event and ref alone, before any credential is used. Registry mode
       # (push to the internal CI package, write the layer cache) is for runs of reviewed code
@@ -128,12 +118,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
-      # Between batches (#3787): see the first queue-early-exit step of this job.
-      - name: "queue-early-exit:backend-images:before-build-the-images"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch 'any'
 
       - name: Build the images
         id: build

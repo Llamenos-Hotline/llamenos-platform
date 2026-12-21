@@ -60,7 +60,7 @@ describe('the real tree', () => {
     expect(stats.warmCallers[0]).toContain(WARM_WORKFLOW)
     expect(stats.installSites).toBeGreaterThanOrEqual(38)
     // The four jobs on the self-hosted Macs and the self-hosted review box are all seen.
-    for (const j of ['ci.yml:ios-build-test', 'ci.yml:ios-compile-check', 'ios-e2e.yml:build', 'ios-e2e.yml:ui', 'fleet-review.yml:fleet-review']) {
+    for (const j of ['ci.yml:ios-build-test', 'ci.yml:ios-compile-check', 'ios-e2e.yml:build', 'ios-e2e.yml:ui', 'fleet-review.yml:review']) {
       expect(stats.selfHostedWriters.some((w) => w.includes(j))).toBe(true)
     }
   })
@@ -160,7 +160,7 @@ describe('R2: a step that saves under a `bun-install-` key is refused wherever i
     job(d, ...HOSTED_LINUX).steps!.push({
       name: 'Cache deps',
       uses: 'actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9',
-      with: { path: 'dist', key: 'bun-install-v1-${{ runner.os }}-${{ hashFiles(\'bun.lockb\') }}' },
+      with: { path: 'dist', key: 'bun-install-v1-${{ runner.os }}-${{ hashFiles(\'bun.lock\') }}' },
     })
     const found = checkBunCacheTrust(d).violations
     expect(found.map((v) => v.rule)).toContain('R2')
@@ -295,11 +295,11 @@ describe('R6: a runner that keeps state between jobs never uses a cache that out
   })
   test('the self-hosted review box calling the wrapper without the isolation switch', () => {
     const d = clone()
-    const s = job(d, '.github/workflows/fleet-review.yml', 'fleet-review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
+    const s = job(d, '.github/workflows/fleet-review.yml', 'review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
     delete s.env!.BUN_INSTALL_ISOLATED_CACHE
     expect(rules(d)).toContain('R6')
     const d2 = clone()
-    const s2 = job(d2, '.github/workflows/fleet-review.yml', 'fleet-review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
+    const s2 = job(d2, '.github/workflows/fleet-review.yml', 'review').steps!.find((x) => x.run?.includes('bun-install-bounded.sh'))!
     s2.env!.BUN_INSTALL_CACHE_DIR = '~/.bun/install/cache'
     expect(rules(d2)).toContain('R6')
   })

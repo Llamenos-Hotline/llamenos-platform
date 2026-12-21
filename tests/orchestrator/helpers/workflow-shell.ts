@@ -10,10 +10,10 @@
  * block and reading `$GITHUB_OUTPUT`.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from '../../helpers/tmp'
 
 export interface WorkflowStep {
   name?: string
@@ -103,7 +103,7 @@ export function runShellStep(
   env: Record<string, string>,
   cwd: string = process.cwd(),
 ): RunResult {
-  const dir = mkdtempSync(join(tmpdir(), 'workflow-shell-'))
+  const dir = tmpDir('workflow-shell-')
   const outputFile = join(dir, 'github_output')
   writeFileSync(outputFile, '')
 
@@ -113,7 +113,10 @@ export function runShellStep(
   try {
     stdout = execFileSync('bash', ['-eo', 'pipefail', '-c', script], {
       cwd,
-      env: { PATH: process.env['PATH'] ?? '', RUNNER_TEMP: dir, ...env, GITHUB_OUTPUT: outputFile },
+      // TMPDIR too, not just RUNNER_TEMP: a step's own `mktemp` otherwise writes to
+      // the host's /tmp and outlives the run (#3893). On the runner both point at
+      // the step's scratch space, which is discarded with the job.
+      env: { PATH: process.env['PATH'] ?? '', RUNNER_TEMP: dir, TMPDIR: dir, ...env, GITHUB_OUTPUT: outputFile },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })

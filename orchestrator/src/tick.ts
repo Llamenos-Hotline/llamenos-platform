@@ -14,7 +14,7 @@ import {
 } from './reverify.js'
 import type { VerifyInput, VerifyReport } from './verify.js'
 import {
-  attributePaths, authorFor, routeBlocked, routeForDispatch, surfaceOf, type DispatchRoute, type TreeIndex,
+  attributePaths, authorFor, routeForDispatch, surfaceOf, type DispatchRoute, type TreeIndex,
 } from './route.js'
 
 export interface DispatchOutcome {
@@ -178,7 +178,7 @@ export interface TickDeps {
    *  clean export of exactly that commit — not from a worker's worktree,
    *  which settle() has destroyed by now. */
   verifyOpenPrHead?(input: { lane: Lane; pr: string; headSha: string; branch: string }): Promise<VerifyReport>
-  /** Re-requests the `fleet/review` gate on a head that now passes (a push
+  /** Re-requests the fleet review on a head that now passes (a push
    *  never starts a review on its own). Resolves to a one-line description of
    *  what happened, for the PR comment; throws if nothing could be asked. */
   requestReviewOnNewHead?(pr: string, branch: string): Promise<string>
@@ -192,10 +192,9 @@ export interface TickDeps {
   claimReentry?(pr: string, sha: string): { ok: true; release(): void } | { ok: false; reason: string }
   /**
    * Issue #2735: asks, at selection time and on every pass, whether the
-   * lane's worktree for this item is wedged on a salvage branch holding real
-   * work. Returns a human-readable description of the wedge while it holds and
-   * `undefined` once it does not (including after an artifact-only wedge was
-   * cleared as a side effect). "Is this item wedged?" is a live fact about the
+   * lane's worktree for this item is wedged on a salvage branch. Returns a
+   * human-readable description of the wedge while it holds and `undefined`
+   * once it does not. "Is this item wedged?" is a live fact about the
    * working tree, so it is re-derived here each tick and NEVER written to a
    * label: the `needs-human` this check used to leave behind outlived the
    * worktree that justified it and parked four issues forever.
@@ -253,7 +252,7 @@ export interface TickDeps {
    *
    * This used to be armed immediately at PR open, "so a fleet that crashes
    * mid-pass still leaves a fully-gated PR". That reasoning silently assumed
-   * the repo ruleset already required `fleet/verify` and `fleet/review` — and
+   * the repo ruleset already required the fleet's own gates — and
    * until it does, an armed PR merges on ordinary CI alone. Worse, nothing
    * disarmed it: an item the fleet REJECTED, whose own reviewer returned
    * VERDICT: FAIL, kept its armed auto-merge and would land the moment CI
@@ -465,7 +464,7 @@ async function reenterFailedOpenPr(deps: TickDeps, lane: Lane, item: WorkItem, r
       }
     }
     // UNVERIFIED, not SUCCESS: the fleet's own non-author review loop did not
-    // run on this head (the `fleet/review` gate will), so the ledger must not
+    // run on this head (the requested PR review will), so the ledger must not
     // claim "verified, reviewed, armed". It is also not REJECTED, so it ends
     // the re-entry for this head and feeds no failure breaker.
     deps.record({ ...base, outcome: 'UNVERIFIED', branch: head.branch, pr, note: truncateNote(`${REENTRY_NOTE_PREFIX} ${trace}`) })
@@ -534,8 +533,6 @@ interface Decision {
    * Every terminal path that did not itself arm must disarm.
    */
   armed: boolean
-  /** Set when a BLOCKED report turns out to be a routing slip (#1764 ask 3). */
-  rerouteTo?: string
   /** Sent after the terminal row is recorded; see `Notice`. */
   notices: Notice[]
 }
@@ -571,8 +568,8 @@ async function sendNotices(deps: TickDeps, item: WorkItem, notices: readonly Not
  * 5. No merge decision at all. Auto-merge is ARMED HERE, and only here —
  *    after step 3 and step 4 have both passed, never at PR open. Whatever
  *    holds the PR after that is GitHub's: the required checks
- *    (`fleet/verify`, `fleet/review` — see ci.ts) plus GitHub's own
- *    code-owner rule, all enforced by the repo ruleset on the head SHA.
+ *    (`fleet/verify` among them — see ci.ts) plus GitHub's own code-owner
+ *    rule, all enforced by the repo ruleset on the head SHA.
  * 6. Exactly one terminal ledger row, whatever the outcome.
  * 7. The decision's notices (#3044) — comments explaining the outcome, sent
  *    only once that row exists, each guarded, so none can change it.
@@ -620,7 +617,7 @@ async function runLiveDispatch(
       notices: [],
     }
   }
-  const { final, humanAct, armed, rerouteTo, notices } = decision
+  const { final, humanAct, armed, notices } = decision
   const { worktree, branch, pr } = seen
 
   // Every path that did not ITSELF arm must disarm. Keyed on `armed` rather
@@ -642,13 +639,6 @@ async function runLiveDispatch(
 
   // #3044: only now, with the outcome durable, does anyone get told about it.
   await sendNotices(deps, item, notices)
-
-  if (rerouteTo !== undefined) {
-    await moveLane(deps, item, lane.id, rerouteTo,
-      `The worker dispatched on lane \`${lane.id}\` reported BLOCKED on paths only lane \`${rerouteTo}\`'s own ` +
-      `PR may write (${final.note ?? ''}). This is a routing slip, not a decision anyone needs to make: the ` +
-      `issue has been moved to \`${LANE_LABEL_PREFIX}${rerouteTo}\` and the attempt was not counted.`)
-  }
 
   try {
     await deps.settle({ item, lane, outcome: final.outcome, worktree, branch, pr, humanAct })
@@ -959,23 +949,8 @@ async function decideDispatch(
   // `TERMINAL_FAILURES`), so the `needs-human` veto is the only thing
   // keeping a worker that reported it cannot proceed from being
   // re-dispatched into the same wall on every pass. A person clears the
-  // label once the missing grant or decision exists.
-  //
-  // Unless the wall is a lane boundary (#1764 ask 3): when the paths the
-  // worker named are ones only another lane's OWN PR may write, the item
-  // is re-routed there — MISROUTED, no `needs-human`, because nobody needs
-  // to decide anything and a parked item is invisible work.
+  // label once the missing decision exists.
   if (result.outcome === 'BLOCKED') {
-    const r = routeBlocked({ note: result.note ?? '', lane, lanes: allLanes, tree })
-    if (r.kind === 'misrouted') {
-      d.log(`item ${item.id} BLOCKED on another lane's paths — re-routing to ${r.to}: ${r.paths.join(', ')}`)
-      return {
-        final: { ...final, outcome: 'MISROUTED', note: truncateNote(`${r.why} -> ${LANE_LABEL_PREFIX}${r.to}: ${r.paths.join(', ')}`) },
-        armed: false,
-        rerouteTo: r.to,
-        notices,
-      }
-    }
     return { final, humanAct: blockedHumanAct(result.note), armed: false, notices }
   }
   return { final, armed: false, notices }
@@ -1129,14 +1104,6 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
           await reportMisroute(deps, rows, lane, item, route)
           continue
         }
-        if (route.kind === 'routed' && route.lockedElsewhere !== undefined) {
-          // Said before the worker launches, not discovered by `fleet/verify` after it (#3177).
-          deps.log(
-            `item ${item.id} on lane ${lane.id} cites ${route.lockedElsewhere.join(', ')}, which only another lane's own PR ` +
-            'may write: this lane\'s PR will be refused if it touches them',
-          )
-        }
-
         // Per lane (#1764): attempts another lane made before this item was
         // routed here are not evidence this lane cannot do it.
         if (failedAttemptsIn(rows, item.id, lane.id) >= MAX_ATTEMPTS_PER_ITEM) {
@@ -1365,23 +1332,18 @@ async function holdForOpenPr(
 async function reportMisroute(
   deps: TickDeps, rows: RunRecord[], lane: Lane, item: WorkItem, route: Extract<DispatchRoute, { kind: 'misrouted' }>,
 ): Promise<void> {
-  const dest = route.split !== undefined ? `needs splitting between ${route.split.join(' and ')}` : route.to === undefined ? 'no lane owns them' : `re-routed to ${LANE_LABEL_PREFIX}${route.to}`
+  const dest = route.to === undefined ? 'no lane owns them' : `re-routed to ${LANE_LABEL_PREFIX}${route.to}`
   const note = truncateNote(`${route.why}; ${dest}: ${route.paths.join(', ')}`)
   deps.log(`item ${item.id} not dispatched: misrouted — ${note}`)
   const fresh = recordOnce(deps, rows, baseFor(deps, lane.id, lane, item), 'MISROUTED', note)
   if (lane.mode !== 'live') return
   const comment = fresh
     ? `Not dispatched to lane \`${lane.id}\`: ${route.why}.\n\nCited paths: ${route.paths.map((p) => `\`${p}\``).join(', ')}\n\n` +
-      (route.split !== undefined
-        ? `The cited supply-chain paths belong to lanes ${route.split.map((l) => `\`${l}\``).join(' and ')}, and a scope grant cannot ` +
-          'reach them, so no single lane can land this as one PR. Split the issue so each lane\'s own paths are its own issue; ' +
-          'nothing was dispatched and no attempt was spent.'
-        : route.to === undefined
+      (route.to === undefined
         ? 'No lane owns these paths, so no lane can author this issue — that is a gap in the lane table ' +
           '(`.claude/agents/fragments/`), not something a worker can fix. No attempt was spent.'
         : `Moved to \`${LANE_LABEL_PREFIX}${route.to}\`. No worker was launched and no attempt was spent; lane ` +
-          `\`${route.to}\` picks it up on its next pass and reaches any other lane's paths through the grants applied ` +
-          'at PR open, with those lanes reviewing.')
+          `\`${route.to}\` picks it up on its next pass; its PR may touch other lanes' paths, and those lanes review them.`)
     : undefined
   if (route.to !== undefined) await moveLane(deps, item, lane.id, route.to, comment)
   else if (comment !== undefined) {

@@ -5,10 +5,12 @@
 // by running the real thing against an unreachable proxy, a wrong lockfile hash
 // and a package.json the lockfile does not match. The real `timeout` is used, so
 // every stall below is a genuine wall-clock budget expiring.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
+import { chmodSync, existsSync, lstatSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const SCRIPT = join(import.meta.dir, 'bun-install-bounded.sh')
 
@@ -40,7 +42,7 @@ let dir: string
 let summary: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'bun-bounded-test-'))
+  dir = tmpDir('bun-bounded-test-')
   summary = join(dir, 'summary.md')
   writeFileSync(join(dir, 'bun'), STUB_BUN)
   chmodSync(join(dir, 'bun'), 0o755)

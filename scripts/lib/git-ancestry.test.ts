@@ -6,10 +6,12 @@
  *   bun test scripts/lib/git-ancestry.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureAncestor, ensureMergeBase, type GitRunner, spawnGit } from './git-ancestry'
+import { tmpDir, cleanupTmpDirs } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 let tmp: string
 let origin: string
@@ -93,7 +95,7 @@ function killing(git: GitRunner, killed: (args: string[]) => boolean): GitRunner
 }
 
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'git-ancestry-'))
+  tmp = tmpDir('git-ancestry-')
   origin = join(tmp, 'origin.git')
   const init = Bun.spawnSync(['git', 'init', '-q', '--bare', '-b', 'main', origin], { stderr: 'pipe' })
   if (init.exitCode !== 0) throw new Error(init.stderr.toString())

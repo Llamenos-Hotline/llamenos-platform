@@ -1,8 +1,10 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 // scripts/dev-bun.sh drives ONE shared dev stack (deploy/docker/docker-compose.dev.yml:
 // fixed host ports 5432/9000, `name: llamenos-dev`) with a database per worktree
@@ -17,7 +19,7 @@ const COMPOSE_FILE = 'deploy/docker/docker-compose.dev.yml'
 const scratch: string[] = []
 
 function makeWorktree(envFile: string | null): string {
-  const root = mkdtempSync(join(tmpdir(), 'dev-bun-test-'))
+  const root = tmpDir('dev-bun-test-')
   scratch.push(root)
   mkdirSync(join(root, 'scripts', 'lib'), { recursive: true })
   cpSync(join(REPO, 'scripts/dev-bun.sh'), join(root, 'scripts/dev-bun.sh'))

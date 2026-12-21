@@ -56,11 +56,11 @@
 
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir } from './helpers/tmp'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -100,7 +100,7 @@ function runStepScript(
   env: Record<string, string>,
   extraPathDir?: string,
 ): { status: number; githubEnv: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'tauri-macos-signing-'))
+  const dir = tmpDir('tauri-macos-signing-')
   const githubEnvPath = join(dir, 'github_env')
   writeFileSync(githubEnvPath, '')
   const scriptPath = join(dir, 'run.sh')
@@ -124,7 +124,7 @@ function runStepScript(
 
 /** `security` is macOS-only; stub it so the "configured" branch can run on any host. */
 function makeFakeSecurityBin(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'tauri-macos-signing-bin-'))
+  const dir = tmpDir('tauri-macos-signing-bin-')
   const bin = join(dir, 'security')
   writeFileSync(bin, '#!/bin/bash\nexit 0\n')
   chmodSync(bin, 0o755)

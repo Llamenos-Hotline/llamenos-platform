@@ -12,7 +12,6 @@ import { runQueueFeedWith, attemptPredatesHead, type QueueFeedDeps, type QueueFe
 
 const HEAD = 'b'.repeat(40)
 const GROUP_SHA = 'e'.repeat(40)
-const TREE = 'a'.repeat(40)
 const NO_FLAGS: PlatformFlags = { ios: false, android: false, desktop: false, backend: false, crypto: false, ansible: false }
 const BACKEND: PlatformFlags = { ...NO_FLAGS, backend: true }
 
@@ -151,7 +150,7 @@ describe('configured limits — read from the workflow the run executed', () => 
     // Each must resolve to SOME literal limit — if a rename breaks the match,
     // every timeout of that job silently becomes "unknown" (fail closed, but
     // the feature would be dead for it). The exact minutes are not pinned.
-    for (const name of ['Updater pubkey is set', 'desktop-rust', 'backend-unit', 'ios-e2e / ui (2)', 'ios-e2e / build (mac)']) {
+    for (const name of ['docs-guard', 'desktop-rust', 'backend-unit', 'ios-e2e / ui (2)', 'ios-e2e / build (mac)']) {
       const l = limitFor(name, table)
       expect(l.ok, `${name}: ${l.ok ? '' : l.reason}`).toBe(true)
     }
@@ -545,7 +544,7 @@ function mkPr(overrides: Partial<QueueFeedPr> = {}): QueueFeedPr {
   return {
     number: 100, headRefOid: HEAD, headRefName: 'fleet/backend/100', baseRefName: 'main',
     mergeStateStatus: 'CLEAN', autoMergeRequest: null, isDraft: false, labels: [],
-    claim: { title: 'a PR', body: 'does a thing' }, description: 'a PR\n\ndoes a thing', author: 'octocat',
+    reviewDecision: 'APPROVED',
     ...overrides,
   }
 }
@@ -579,20 +578,14 @@ function harness(attemptJobs: RunJob[], opts: HarnessOpts = {}): Harness {
     listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
     readPr: async () => mkPr(opts.pr),
     readPrFiles: async () => ['apps/worker/routes/x.ts'],
-    readPrDiff: async () => undefined,
-    readHeadTree: async () => TREE,
-    readPrCommits: async () => undefined,
     listQueueEntries: async () => ({ queue: true, prs: [] }),
     fetchBranchRules: async () => [{ type: 'merge_queue', parameters: { min_entries_to_merge: 1, max_entries_to_merge: 5, grouping_strategy: 'ALLGREEN' } }],
-    verdictArtifactState: async (name) => (name.includes('-pass-') ? 'present' : 'absent'),
-    resolveReviewer: async (name) => ({ ok: true, profile: { name } as never }),
     platformFlags: async () => opts.flags ?? BACKEND,
     readMergeBase: async () => undefined,
     readFileAt: async () => undefined,
     readBranchHead: async () => undefined,
     readBlobAt: async () => undefined,
     mergeContents: async () => undefined,
-    readKnopeToml: async () => undefined,
     listMergeGroupRuns: async () => [{ ...groupRun, createdAt: opts.runCreatedAt ?? groupRun.createdAt }],
     readRunJobs,
     readWorkflowFile: reads.readWorkflowFile,
@@ -715,9 +708,8 @@ describe('queue-feed + the infra discriminator — the five cases', () => {
     expect(result.branches[0]?.skipped[0]?.reason).toMatch(/could not be recorded on the PR/)
   })
 
-  it('an infra re-queue still passes every other feed guard — no review PASS, no re-queue, no comment', async () => {
-    const h = harness(LIVE_2467)
-    h.deps.verdictArtifactState = async () => 'absent'
+  it('an infra re-queue still passes every other feed guard — no approving review, no re-queue, no comment', async () => {
+    const h = harness(LIVE_2467, { pr: { reviewDecision: 'REVIEW_REQUIRED' } })
     await runQueueFeedWith(h.deps)
     expect(h.armed).toEqual([])
     expect(h.posted).toEqual([]) // the cap is not consumed by a PR that was never re-queued

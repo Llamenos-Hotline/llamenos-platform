@@ -103,7 +103,7 @@ describe('failureBreaker', () => {
 
   // Issue #1755: three identical salvage-wedge refusals for the same
   // lane+item are ONE stuck condition, not three failures — this exact shape
-  // (a staged `.test-encrypted-seed.sqlite` wedging 32 lanes) halted the
+  // (32 lanes wedged on leftover salvage worktrees) halted the
   // whole fleet for 25 hours when refusals were recorded as plain FAILEDs.
   it('does not count WEDGED toward the failure streak — one stuck condition is not three failures', () => {
     const rows = [

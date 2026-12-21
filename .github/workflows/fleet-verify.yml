@@ -1,10 +1,10 @@
 # Fleet Verify
 #
 # The mechanical half of the fleet's merge gate (scope, never-write, impact,
-# diff-targeted tests against the judged commit) — see the "Fleet gates"
-# comment above `fleet-review` in ci.yml for the split rationale between the
-# two gate jobs. This job lives in its OWN workflow file, split out of
-# ci.yml in round 3 of #844.
+# diff-targeted tests against the judged commit). The review half is a PR
+# review (fleet-review.yml, #3868), gated by the ruleset's code-owner
+# approval, not by a check. This job lives in its OWN workflow file, split
+# out of ci.yml in round 3 of #844.
 #
 # Why a separate file, not just a step-level tweak: this job deliberately
 # executes the PR HEAD's own code — its "Verify" step runs the judged
@@ -18,10 +18,9 @@
 # CachePoisoningQuery.qll). That reachability is computed from the
 # WORKFLOW's `on:` block via `JobImpl.getATriggerEvent()`, which returns
 # every event the enclosing workflow responds to — NOT filtered by this
-# job's own `if:`. ci.yml triggers on both `push` (to main/desktop) and
-# `workflow_dispatch` for its other jobs, so as long as `fleet-verify` lived
-# there, CodeQL treated it as reachable from both those cache-write events
-# regardless of its `if:` excluding them.
+# job's own `if:`. ci.yml triggers on `workflow_dispatch` for its other jobs,
+# so as long as `fleet-verify` lived there, CodeQL treated it as reachable from
+# that cache-write event regardless of its `if:` excluding it.
 #
 # This file's `on:` block is deliberately narrower than ci.yml's: only
 # `pull_request` and `merge_group`. Neither appears in CodeQL's
@@ -40,44 +39,12 @@
 name: Fleet Verify
 
 on:
-  # `types:` is spelled out rather than left bare, and `review_requested` is
-  # the addition (#1124). A bare `pull_request:` means exactly
-  # `[opened, synchronize, reopened]`, and that list is why anything the gate
-  # reads from the PR's LIVE state rather than its diff was inert: applying a
-  # label, or a human acting on the PR after it was judged, is not one of
-  # those three events, so nothing re-evaluated the PR afterwards and it went
-  # on showing the verdict computed before. (#1124 was first seen with
-  # `scope:<lane>` grants; #3056 removed those — lane write-scope is routing,
-  # not a gate. A trust-anchor change is no longer held per PR either, #3189.)
-  #
-  # `review_requested`, not `labeled`, for two reasons. First, requesting a
-  # review is ONE "re-evaluate this PR" event that serves both gates —
-  # fleet/review already keys off the review-request flow (#1158/#1164), so
-  # the operator signs off, requests a review, and verify re-runs with the
-  # sign-off live while review runs on the fresh verdict. Second,
-  # `labeled` fires on EVERY label change, because `on:` cannot filter by
-  # label name; the only way to narrow it is a job-level `if:`, and per #848
-  # a job instantiated on an event and then skipped by `if:` satisfies
-  # branch protection exactly as a green check does. That is a fail-open,
-  # and it is precisely the trap `review_requested` avoids by needing no
-  # filtering at all. Do not add a job-level `if:` here to filter events.
-  #
-  # #2815: `review_requested` reaches this file ONLY through `workflow_call`,
-  # from fleet-verify-re-evaluate.yml — never as a `pull_request` type here.
-  # GitHub's admission reads, per workflow, only the NEWEST check suite on a
-  # head; a `review_requested` run of this file was a newer suite than the
-  # head's `fleet/verify` carrier, held only `fleet/verify/re-evaluate`, and
-  # admission reported `fleet/verify` as `expected` with every check green
-  # (see fleet-review-re-evaluate.yml's header for the measurement). A
-  # called workflow's `github` context is the caller's, so every expression
-  # below still sees `pull_request` + `review_requested` on that arm.
-  #
-  # None of these is in CodeQL's cache-write-event list above (the caller is
-  # a `pull_request` workflow), so the isolation this whole file exists to
-  # provide is unaffected.
+  # `types:` is spelled out: a bare `pull_request:` also means `reopened`, which
+  # would put a second carrier of this required context on an unchanged head
+  # (#2816). A review request starts nothing here (#3868) — this job decides
+  # nothing from the PR's review state.
   pull_request:
     types: [opened, synchronize]
-  workflow_call:
   merge_group:
     types: [checks_requested]
 
@@ -87,49 +54,28 @@ concurrency:
   # per workflow file, so reusing ci.yml's names here would cancel or queue
   # against unrelated ci.yml runs sharing the same PR ref/SHA.
   #
-  # A head's CARRIER (`opened`/`synchronize`) groups by PR ref AND
-  # head sha, and is never cancelled (#2813). Its only possible group-mates
-  # are its own re-run attempts. Before #2813 every `pull_request` run of a
-  # PR shared one per-ref group with `cancel-in-progress`, so the
-  # `review_requested` that GitHub fires beside `opened` cancelled the
-  # carrier, and the head kept a `cancelled` `fleet/verify` that admission
-  # reported as `expected` forever (#2616, #2797, #2811). A per-head group
-  # also means `fleet-verify/refresh-carrier` re-running an OLD head's
-  # carrier can never cancel the current head's. The price is that a push no
-  # longer cancels the previous head's verify — it runs to completion on a
-  # hosted runner, bounded by `timeout-minutes`.
-  #
-  # A RE-EVALUATION (`review_requested`) groups per PR ref and IS cancelled
-  # by a newer one: it carries no required name, and the newest request's
-  # refresh re-runs the carrier.
-  group: ${{ github.event_name == 'pull_request' && (contains(fromJSON('["opened","synchronize"]'), github.event.action) && format('fleet-verify-pr-{0}-head-{1}', github.ref, github.event.pull_request.head.sha) || format('fleet-verify-pr-{0}-re-evaluate', github.ref)) || format('fleet-verify-mg-{0}', github.sha) }}
-  # Never cancelled outside a re-evaluation: same reasoning as ci.yml's own
-  # `concurrency:` block — a merge_group check that gets cancelled mid-run
-  # leaves its required check permanently missing, which stalls the queue
-  # rather than failing it loudly — and a cancelled PR carrier is #2813.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && !contains(fromJSON('["opened","synchronize"]'), github.event.action) }}
+  # A head's carrier groups by PR ref AND head sha (#2813), so a push never
+  # displaces the previous head's verify: it runs to completion on a hosted
+  # runner, bounded by `timeout-minutes`.
+  group: ${{ github.event_name == 'pull_request' && format('fleet-verify-pr-{0}-head-{1}', github.ref, github.event.pull_request.head.sha) || format('fleet-verify-mg-{0}', github.sha) }}
+  # Never cancelled: a merge_group check that gets cancelled mid-run leaves its
+  # required check permanently missing, which stalls the queue rather than
+  # failing it loudly — and a cancelled PR carrier is #2813.
+  cancel-in-progress: false
 
 permissions: {}  # deny-all; the job below sets its own
 
 env:
-  BUN_VERSION: "1.3.5"
+  BUN_VERSION: "1.5.0"
 
 jobs:
   fleet-verify:
-    # ONE carrier per head (#2813) — the same model as fleet-review.yml's
-    # `fleet-review` job, whose comment explains it. `opened`/
-    # `synchronize` (and `merge_group`) carry `fleet/verify`; a
-    # `review_requested` run lands on a head that already carries it, so it
-    # is named `fleet/verify/re-evaluate` and `fleet-verify/refresh-carrier`
-    # re-runs the one carrier in place. Evaluated per event by
-    # tests/orchestrator/required-context-creation.test.ts.
-    name: ${{ (github.event_name != 'pull_request' || contains(fromJSON('["opened","synchronize"]'), github.event.action)) && 'fleet/verify' || 'fleet/verify/re-evaluate' }}
+    name: fleet/verify
     # `merge_group` alongside `pull_request`: cheap and mechanical, so it runs
     # at PR-open time for fast feedback AND again on the queue ref right
     # before the commit lands, satisfying it as a required check there too
     # (a required check that never reports on `merge_group` blocks the queue
-    # forever). `fleet/review` does NOT get this treatment — see that job in
-    # ci.yml. Kept even though this workflow's own `on:` block now only
+    # forever). Kept even though this workflow's own `on:` block now only
     # carries these two events — redundant with the trigger list, but cheap
     # and it keeps the job self-documenting if another event is ever added
     # above.
@@ -148,9 +94,8 @@ jobs:
     steps:
       # #2483 — the bounded-retry policy for the two merge_group reads below
       # (the PR-context resolver and the #1894 queue guard) lives in ONE
-      # file, `.github/scripts/gh-read.sh`, shared with fleet/review's queue
-      # arm (#2482) rather than copied into a second implementation that
-      # would drift. Both reads run BEFORE the trusted base checkout, so that
+      # file, `.github/scripts/gh-read.sh`, rather than copied into a second
+      # implementation that would drift. Both reads run BEFORE the trusted base checkout, so that
       # one file is fetched here on its own: a sparse, depth-1 checkout into
       # a scratch directory, consumed before "Checkout the PR BASE (trusted)"
       # replaces the workspace.
@@ -253,8 +198,8 @@ jobs:
       #      requested by the tick after the fleet's own verify+review
       #      pass, or by queue-feed once queue depth allows). GitHub then enqueues it itself once every
       #      required check is green; `auto_merge` on the PR is non-null.
-      #   2. `review-and-merge` applied the supervisor's `queue-cleared`
-      #      label immediately before its own explicit merge.
+      #   2. The supervisor applied the `queue-cleared` label before
+      #      enqueueing it by hand.
       # A fleet PR in the queue with NEITHER is a worker that ran
       # `gh pr merge` itself — or the supervisor arming without the label,
       # which this guard cannot tell apart from it (#2651: the message names
@@ -296,10 +241,8 @@ jobs:
           # formed still counts.
           #
           # The read goes through the shared bounded retry (#2483,
-          # `.github/scripts/gh-read.sh` — the policy fleet/review's queue arm
-          # adopted in #2482, sourced, not copied). Before it, one transient
-          # API failure here ejected the merge group exactly as #2481 did on
-          # fleet/review. The two refusals below stay DISJOINT tokens, and
+          # `.github/scripts/gh-read.sh`, sourced, not copied). Before it, one
+          # transient API failure here ejected the merge group (#2481). The two refusals below stay DISJOINT tokens, and
           # both fail CLOSED:
           #   queue-pr-lookup         — "I could not ask": the read failed
           #                             non-retryably or exhausted its retries.
@@ -439,19 +382,45 @@ jobs:
               ;;
           esac
 
-      # GH_TOKEN: `verify-ci` reads the PR with `gh`. (It used to read the PR's
-      # reviews and comments to find a trust-anchor sign-off, #2556; #3189 moved
-      # that review to the release, so no per-PR sign-off is read any more.) The
-      # workflow token, never a secret: this step runs the judged commit's own
-      # tests, and the job's `pull-requests: read` is all a read needs. A rail
-      # (tests/orchestrator/fleet-verify-token.test.ts) fails any step here
-      # that reaches `gh` without one.
+      # Record the actual route-table selection for this diff and the ci.yml job
+      # that covers it. This is derived from the trusted base's TEST_ROUTES, not
+      # copied from a hand-maintained suite list (#3801).
+      - name: Trace verify-ci suite selection and ci.yml coverage
+        env:
+          BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
+        run: |
+          # shellcheck disable=SC2016 # JavaScript, not shell, is single-quoted.
+          bun -e '
+            import { execFileSync } from "node:child_process";
+            import { testTargetsFor } from "./orchestrator/src/verify.ts";
+            const changed = execFileSync("git", [
+              "diff", "--name-only", `${process.env.BASE_SHA}...${process.env.HEAD_SHA}`,
+            ], { encoding: "utf8" }).split("\n").filter(Boolean);
+            const coverage: Record<string, string> = {
+              orchestrator: "ci.yml:backend-unit (fleet wide + narrow)",
+              "worker-unit": "ci.yml:backend-unit (backend unit tests)",
+            };
+            const selected = testTargetsFor(changed);
+            console.log(`verify-ci trace: changed=${changed.length} selected=${selected.join(",") || "none"}`);
+            for (const suite of selected) {
+              const owner = coverage[suite];
+              if (owner === undefined) throw new Error(`verify-ci selected ${suite}, which has no recorded ci.yml owner`);
+              console.log(`verify-ci trace: selected=${suite} ci=${owner}`);
+            }
+          '
+
+      # GH_TOKEN: the workflow token, never a secret. This step runs the judged
+      # commit's own tests, and the job's `pull-requests: read` is all a read
+      # needs. `verify-ci` itself decides nothing from the PR (#3860), but the
+      # rail (tests/orchestrator/fleet-verify-token.test.ts) holds every step
+      # that runs the CLI to having the token, so a read added later cannot
+      # silently fail for want of one.
       #
-      # That read is NOT a review lookup. This job has no review stage — its
-      # trace's `review=not-run` is printed on every run — and the review is
-      # the separate required `fleet/review`, which reads the PR itself and
-      # fails closed on an unreadable read. The same rail file pins both
-      # jobs' behaviour when the read fails.
+      # This job has no review stage — its trace's `review=not-run` is printed
+      # on every run. The review is a PR review (fleet-review.yml), which
+      # decides no review set from an unreadable read. The same rail file pins
+      # both halves' behaviour when the read fails.
       - name: Verify
         env:
           GH_TOKEN: ${{ github.token }}
@@ -461,94 +430,3 @@ jobs:
           FLEET_CI_HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
           FLEET_CI_BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
         run: bun orchestrator/src/cli.ts verify-ci
-
-  # #2813: see the matching job in fleet-review.yml. A `review_requested`
-  # run re-evaluates the PR (live state read since the head was judged,
-  # #1124) under `fleet/verify/re-evaluate`; this job then
-  # re-runs the head's one `fleet/verify` carrier in place, which re-reads
-  # the PR's live state and concludes on it. Before #2813 the review
-  # request published a second `fleet/verify` and cancelled the first
-  # through the shared concurrency group — a `cancelled` carrier admission
-  # then reported as `expected` forever (#2616).
-  refresh-carrier:
-    name: fleet-verify/refresh-carrier
-    needs: [fleet-verify]
-    # A job-level `if:` is safe here: this name is not a required context, so
-    # skipping it satisfies nothing. `!cancelled()`, not `always()`: a
-    # re-evaluation superseded by a newer one leaves the refresh to that one.
-    # A fork PR's token cannot re-run anything, so it is not attempted there.
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action == 'review_requested' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    permissions:
-      actions: write   # read the carrier's workflow run and re-run it
-      checks: read     # find the carrier among the head's check runs
-    steps:
-      - name: Re-run the head's fleet/verify carrier in place
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          CONTEXT: fleet/verify
-          WORKFLOW_PATH: .github/workflows/fleet-verify.yml
-          POLL_SECONDS: '20'
-          MAX_WAIT_SECONDS: '1800'
-        run: |
-          set -euo pipefail
-          # Re-run the head's ONE carrier of $CONTEXT in place (#2813). A re-run is
-          # a new attempt inside the SAME check suite, so the head keeps exactly one
-          # $CONTEXT check run and it now reflects this re-evaluation; publishing a
-          # second carrier instead is what left #2616/#2797/#2811 green and
-          # unmergeable. Never makes anything green by itself: the carrier re-judges
-          # the head on its own terms.
-          fail() {
-            echo "::error::refresh-carrier FAILED: $1 — the $CONTEXT carrier on $HEAD_SHA was NOT re-run, so it still shows its earlier conclusion. Re-run that workflow run by hand, or re-request the review."
-            exit 1
-          }
-          api() {
-            local out
-            if ! out="$(gh api "$@" 2>&1)"; then
-              printf '%s\n' "$out" >&2
-              return 1
-            fi
-            printf '%s' "$out"
-          }
-          ctx_q="$(jq -rn --arg s "$CONTEXT" '$s|@uri')"
-          carriers="$(api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?check_name=$ctx_q&filter=latest&per_page=100" \
-            --jq '.check_runs[] | select(.app.slug == "github-actions") | .id')" \
-            || fail "could not list the $CONTEXT check runs on the head"
-          runs=""
-          for job in $carriers; do
-            run="$(api "repos/$REPO/actions/jobs/$job" --jq '.run_id')" || fail "could not resolve check run $job to its workflow run"
-            meta="$(api "repos/$REPO/actions/runs/$run" --jq '[.path, .event] | @tsv')" || fail "could not read workflow run $run"
-            path="$(printf '%s' "$meta" | cut -f1)"
-            event="$(printf '%s' "$meta" | cut -f2)"
-            if { [ "$path" != "$WORKFLOW_PATH" ] && [[ "$path" != "$WORKFLOW_PATH@"* ]]; } || [ "$event" != "pull_request" ]; then
-              echo "not a carrier: check run $job belongs to run $run ($path, $event), not to this workflow's pull_request carrier"
-              continue
-            fi
-            case " $runs " in *" $run "*) ;; *) runs="$runs $run" ;; esac
-          done
-          if [ -z "${runs// /}" ]; then
-            echo "::notice::no $CONTEXT carrier on $HEAD_SHA yet — the run that creates it has not started, and it reads this re-evaluation when it does; nothing to re-run"
-            exit 0
-          fi
-          deadline=$(( $(date +%s) + MAX_WAIT_SECONDS ))
-          for run in $runs; do
-            while :; do
-              status="$(api "repos/$REPO/actions/runs/$run" --jq '.status')" || fail "could not read the status of carrier run $run"
-              if [ "$status" = "completed" ]; then
-                if refused="$(gh api -X POST "repos/$REPO/actions/runs/$run/rerun" 2>&1)"; then
-                  echo "re-ran $CONTEXT carrier run $run on $HEAD_SHA in place — the same check suite, so the head still carries exactly one $CONTEXT"
-                  break
-                fi
-                echo "::warning::re-running carrier run $run was refused ($(printf '%s' "$refused" | tr '\n' ' ')) — another re-run may have just started; waiting for it to finish"
-              else
-                echo "carrier run $run is $status — waiting for it to finish, so that its re-run starts after this re-evaluation"
-              fi
-              if [ "$(date +%s)" -ge "$deadline" ]; then
-                fail "carrier run $run was still not re-runnable after ${MAX_WAIT_SECONDS}s"
-              fi
-              sleep "$POLL_SECONDS"
-            done
-          done

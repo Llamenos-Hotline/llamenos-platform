@@ -8,6 +8,10 @@ import {
   IOS_GATE_HARNESS, IOS_GATE_BUN_SCRIPTS,
   type IosIsolationReads,
 } from '../../orchestrator/src/ios-isolation.js'
+import {
+  asksForSelfHostedMac, loadWorkflows as loadRunnerWorkflows, MAC_RUNNER_LABELS, resolveJob,
+} from './workflow-runners.js'
+import { evalTemplate, type ExprValue } from './helpers/github-expr'
 
 const ROOT = join(__dirname, '..', '..')
 const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
@@ -49,7 +53,9 @@ describe('classifyIosGateFile — what one file means for "can this fail the iOS
     ['packages/protocol/schemas/hubs.ts', 'risky'],
     ['packages/i18n/tools/i18n-codegen.ts', 'risky'],
     ['packages/i18n/languages.ts', 'risky'],
-    ['.github/workflows/ios-e2e.yml', 'risky'],
+    ['.github/workflows/ios-e2e.yml', 'content'],
+    ['.github/workflows/ios-e2e-on-demand.yml', 'inert'], // label requests only; no merge group runs it
+    ['scripts/ci/ios-e2e-request.ts', 'inert'], // local request helper; privileged workflow jobs do not check out PR code
     ['scripts/ci/mac-runner-disk-guard.sh', 'risky'],
     ['bun.lock', 'risky'],
     ['.mise.toml', 'risky'],
@@ -143,6 +149,53 @@ describe('the content checks — the change, not the file name', () => {
   })
 })
 
+describe('iOS fail-fast shape (#3869)', () => {
+  const workflows = loadRunnerWorkflows(join(ROOT, '.github', 'workflows'))
+  const workflow = workflows.get('ios-e2e.yml')
+  const ui = workflow?.jobs?.ui
+
+  it('shards run only on the self-hosted Macs — no routing job, no hosted placement', () => {
+    expect(workflow?.jobs?.early_exit_route).toBeUndefined()
+    expect(ui?.needs).toEqual('build')
+    if (ui === undefined) throw new Error('ios-e2e.yml has no ui job')
+    const placements = resolveJob('ios-e2e.yml', 'ui', ui).placements
+    expect(placements).toEqual([{ kind: 'self-hosted', labels: [...MAC_RUNNER_LABELS] }])
+    expect(placements.filter(asksForSelfHostedMac)).toHaveLength(1)
+    expect(placements.filter((p) => p.kind === 'hosted-macos')).toEqual([])
+    const build = workflow?.jobs?.build
+    if (build === undefined) throw new Error('ios-e2e.yml has no build job')
+    expect(resolveJob('ios-e2e.yml', 'build', build).placements).toEqual([
+      { kind: 'self-hosted', labels: [...MAC_RUNNER_LABELS] },
+    ])
+  })
+
+  it('keeps build gating and cancellation: a failed build or a cancelled run skips the shards', () => {
+    const shouldRun = (cancelled: boolean, buildResult: string): ExprValue | undefined =>
+      evalTemplate(String(ui?.if).replaceAll('cancelled()', String(cancelled)), {
+        needs: { build: { result: buildResult } },
+      })
+    expect(shouldRun(false, 'success')).toBe(true)
+    expect(shouldRun(false, 'failure')).toBe(false)
+    expect(shouldRun(true, 'success')).toBe(false)
+  })
+
+  it('has no per-job early-exit check: ci.yml’s fail-fast watcher cancels instead (#3869)', () => {
+    for (const job of [workflow?.jobs?.build, ui]) {
+      expect((job?.steps ?? []).some((s) => String(s.name ?? '').startsWith('queue-early-exit:'))).toBe(false)
+    }
+    const allocate = ui?.steps?.find((s) => s.name === "Allocate this runner's backend ports") as { if?: string } | undefined
+    expect(allocate).toBeDefined()
+    expect(allocate?.if).toBeUndefined()
+    const report = ui?.steps?.find((s) => String(s.run ?? '').includes('ui-tests.py report')) as { if?: string } | undefined
+    expect(report).toBeDefined()
+    expect(String(report?.if)).toContain('always()')
+    // Plain always(): a job-level timeout cancels the shard, and a cancelled
+    // job still runs its always() steps — !cancelled() would skip the report
+    // on exactly the timed-out shard that most needs it (#3874 F1).
+    expect(String(report?.if)).not.toContain('!cancelled()')
+  })
+})
+
 // ---------------------------------------------------------------------------
 // The binding: IOS_GATE_HARNESS and IOS_GATE_BUN_SCRIPTS are what the
 // queue-only iOS jobs actually run. A new step that runs a new script must
@@ -196,7 +249,8 @@ describe('IOS_GATE_HARNESS is bound to what the queue-only iOS jobs run', () => 
         if (path === undefined) { unresolved.push(`${src.path} → ${ref}`); continue }
         if (seen.has(path)) continue
         seen.add(path)
-        if (classifyIosGateFile(path).kind !== 'risky') inert.push(`${path} (from ${src.path})`)
+        // `content` is covered too: the file is read and judged, never batched unread.
+        if (classifyIosGateFile(path).kind === 'inert') inert.push(`${path} (from ${src.path})`)
         queue.push({ path, text: read(path), dir: dirname(path) })
       }
     }
@@ -206,12 +260,12 @@ describe('IOS_GATE_HARNESS is bound to what the queue-only iOS jobs run', () => 
       const path = `apps/ios/scripts/${f}`
       for (const m of executable(read(path), path).matchAll(SCRIPT_REF)) {
         const resolved = resolveRef(m[1] as string, 'apps/ios/scripts')
-        if (resolved !== undefined && classifyIosGateFile(resolved).kind !== 'risky') inert.push(`${resolved} (from ${path})`)
+        if (resolved !== undefined && classifyIosGateFile(resolved).kind === 'inert') inert.push(`${resolved} (from ${path})`)
       }
       const rootRefs = read(path).matchAll(/\$\{?ROOT\}?\/([A-Za-z0-9_./-]+\.(?:sh|py|ts))/g)
       for (const m of rootRefs) {
         const p = m[1] as string
-        if (existsSync(join(ROOT, p)) && classifyIosGateFile(p).kind !== 'risky') inert.push(`${p} (from ${path})`)
+        if (existsSync(join(ROOT, p)) && classifyIosGateFile(p).kind === 'inert') inert.push(`${p} (from ${path})`)
       }
     }
     // The walk found the harness at all — these are the scripts it must reach.

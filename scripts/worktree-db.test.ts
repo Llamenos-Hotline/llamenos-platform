@@ -8,8 +8,7 @@
  *   bun test scripts/worktree-db.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import {
   OWNER_ROLE,
@@ -30,6 +29,9 @@ import {
   type SweepProbes,
   type WorktreeProvenance,
 } from './worktree-db'
+import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const PG_IDENTIFIER_MAX_BYTES = 63
 
@@ -81,7 +83,7 @@ describe('deriveDatabaseName', () => {
 
 describe('schemaHash', () => {
   function repo(files: Record<string, string>): string {
-    const root = mkdtempSync(join(tmpdir(), 'wtdb-hash-'))
+    const root = tmpDir('wtdb-hash-')
     mkdirSync(join(root, 'drizzle', 'migrations', 'meta'), { recursive: true })
     mkdirSync(join(root, 'scripts'))
     writeFileSync(join(root, 'scripts', 'run-migrations.ts'), files['runner'] ?? 'runner v1')
@@ -376,7 +378,7 @@ describe('sharedDatabaseRole', () => {
 // every path asserted here must refuse or resolve BEFORE it connects.
 describe('a worker-shaped process cannot reach the shared database', () => {
   const REPO = realpathSync(join(import.meta.dir, '..'))
-  const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), 'wtdb-guard-')))
+  const SCRATCH = realpathSync(tmpDir('wtdb-guard-'))
 
   function sh(cmd: string[], cwd: string, env: Record<string, string> = {}) {
     // The real environment, minus anything that would steer these scripts: `bun` here may be a

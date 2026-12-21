@@ -1,8 +1,10 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { provisionGeneratedCode, generatedCodeNote } from '../../orchestrator/src/review.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 // Its own file, not review.test.ts: that file mocks `node:child_process`
 // wholesale, which would turn the real-codegen test below into a no-op that
@@ -18,8 +20,8 @@ describe('provisionGeneratedCode', () => {
   let trusted: string
 
   beforeEach(() => {
-    exportDir = mkdtempSync(join(tmpdir(), 'llamenos-export-'))
-    trusted = mkdtempSync(join(tmpdir(), 'llamenos-trusted-'))
+    exportDir = tmpDir('llamenos-export-')
+    trusted = tmpDir('llamenos-trusted-')
   })
   afterEach(() => {
     rmSync(exportDir, { recursive: true, force: true })
@@ -119,7 +121,7 @@ describe('provisionGeneratedCode', () => {
 
 // The choke point: every reviewer's export reaches an engine through
 // `invokeVerifierEngine`, so provisioning there leaves no caller (gate head,
-// profile review, review-and-merge, operator-box worktree) able to skip it.
+// profile review, operator-box worktree) able to skip it.
 // A source-level guard because the function spawns a real engine; the
 // behaviour it wires up is covered above.
 describe('invokeVerifierEngine wiring', () => {

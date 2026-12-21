@@ -8,7 +8,7 @@ import {
   ISRG_ROOT_X1, ISRG_ROOT_X2, SHOWCERTS_CHAIN, throwawayPrivateKeyPem, throwawayPublicKeyPem,
 } from './pem-fixtures.js'
 
-// Verbatim excerpt of .claude/agents/fragments/ios-supervisor.md
+// Verbatim excerpt of .claude/agents/fragments/ios-supervisor.md.source
 const IOS = `
 ## Your Domain
 
@@ -23,7 +23,7 @@ const IOS = `
 - SwiftUI (iOS 17+, \`@Observable\` macro), SPM, xcodegen, XCUITest, UniFFI XCFramework
 `
 
-// Verbatim excerpt of .claude/agents/fragments/android-supervisor.md
+// Verbatim excerpt of .claude/agents/fragments/android-supervisor.md.source
 const ANDROID = `
 ## Your Domain
 
@@ -37,7 +37,7 @@ const ANDROID = `
 - Kotlin 2.3, Jetpack Compose, Material 3, Hilt/KSP, AGP 9.1, Gradle 9.4
 `
 
-// Verbatim excerpt of .claude/agents/fragments/desktop-supervisor.md — the
+// Verbatim excerpt of .claude/agents/fragments/desktop-supervisor.md.source — the
 // "Does NOT own" heading is INLINE (heading + paths on one line, trailing
 // prose after), and the "tests/" bullet itself carries TWO backticked paths.
 const DESKTOP = `
@@ -53,7 +53,7 @@ const DESKTOP = `
 - Tauri v2, Vite + React + TanStack Router + shadcn/ui, Playwright
 `
 
-// Verbatim excerpt of .claude/agents/fragments/backend-supervisor.md — same
+// Verbatim excerpt of .claude/agents/fragments/backend-supervisor.md.source — same
 // inline "Does NOT own" shape, with the mirror-image exclusion of desktop's.
 const BACKEND = `
 **Owned paths:**
@@ -69,7 +69,7 @@ const BACKEND = `
 - Bun + Hono + PostgreSQL/Drizzle, \`playwright-bdd\` for BDD tests
 `
 
-// Verbatim excerpt of .claude/agents/fragments/infra-supervisor.md — three
+// Verbatim excerpt of .claude/agents/fragments/infra-supervisor.md.source — three
 // backticked paths on a single bullet line.
 const INFRA = `
 **Owned paths:**
@@ -596,7 +596,7 @@ describe('loadLaneScopes against the real fragments', () => {
         'packages/i18n/locales/',
         'packages/i18n/deferred.json',
         'package.json',
-        'bun.lockb',
+        'bun.lock',
       ],
       notOwned: [
         'tests/steps/backend/',
@@ -636,7 +636,7 @@ describe('loadLaneScopes against the real fragments', () => {
         'drizzle/',
         'drizzle.config.ts',
         'package.json',
-        'bun.lockb',
+        'bun.lock',
       ],
       notOwned: [
         'tests/',

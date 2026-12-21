@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  laneScopesFrom, laneScopeViolations, loadLaneScopes, readFragmentSources,
+  isGrantExcluded, laneScopesFrom, laneScopeViolations, loadLaneScopes, readFragmentSources,
   type FragmentSource, type GrantException, type LaneScope,
 } from './fragments.js'
 import { FLEET_DIR } from './paths.js'
@@ -27,7 +27,7 @@ export interface Lane {
    * dial, and a dial must not sit behind a human-gated PR to `orchestrator/`.
    */
   milestone?: string
-  /** Filled by loadLanes() from .claude/agents/fragments/<id>-supervisor.md */
+  /** Filled by loadLanes() from .claude/agents/fragments/<id>-supervisor.md.source */
   scope: LaneScope
   /**
    * Set only on a SCOPE-ONLY lane (`SCOPE_ONLY_LANE_IDS`): a fragment that
@@ -93,7 +93,7 @@ export const SCOPE_ONLY_LANE_IDS = ['mac'] as const
  * unreachable by any grant (owned by no real lane), and a grant that merely
  * "honours the fragment" would have quietly made them reachable by a
  * self-applicable label. The measured need is the runbook, so the runbook is
- * all that is granted; `ios-e2e.yml` is separately `GRANT_EXCLUDED_PATHS`.
+ * all that is granted; `ios-e2e.yml` is separately `SUPPLY_CHAIN_PATHS`.
  * Entries must appear verbatim in the fragment's `**Owned paths:**` — a path
  * the fragment stops owning drops out here, and the "grants something" test
  * fails rather than the grant silently going empty.
@@ -284,7 +284,7 @@ export function assertLiveLanesHaveScope(lanes: Lane[]): void {
     if (l.mode !== 'off' && l.scope.owned.length === 0) {
       throw new Error(
         `lane "${l.id}" is ${l.mode} but parsed no owned paths from ` +
-        `.claude/agents/fragments/${l.id}-supervisor.md — refusing to run without a write scope`,
+        `.claude/agents/fragments/${l.id}-supervisor.md.source — refusing to run without a write scope`,
       )
     }
   }
@@ -401,7 +401,7 @@ export async function loadGrantableLanes(
  * `apps/ios/fastlane/.env.example`, `deploy/docker/.env.example`,
  * `apps/android/keystore.properties.example` — and without that subtraction
  * every one of them is unwritable by every lane forever, which is how a
- * deploy-enabling PR came to fail `fleet/review` for "touched never-write
+ * deploy-enabling PR came to fail the review gate for "touched never-write
  * paths: deploy/docker/.env.example". A template is exempt from the WRITE
  * gate only; `classifyImpact` below still rates it high-impact, so it can
  * never auto-merge unreviewed, and `gitleaks` (a required status check)
@@ -575,32 +575,24 @@ export const TRUST_ANCHOR_FILES: readonly TrustAnchorFile[] = [
 export const TRUST_ANCHOR_APPROVERS: readonly string[] = ['rhonda-rodododo']
 
 /**
- * Paths a PR may write only when its OWN lane owns them (#1115, #3056). The
- * name is historical: until #3056 a `scope:<lane>` label could widen a PR onto
- * another lane's files and these were the paths that label could never reach.
- * The label is gone, and the list is now the one outside-the-lane class
- * `fleet/verify` still REFUSES (`checkScopeRouting`'s `supplyChain`); every
- * other path outside the lane is routed to its owner for review instead.
+ * The supply chain: what decides how the app is built, tested, signed and
+ * shipped, and what the scanners and reviewers see. Any PR may write these;
+ * one that does needs a supply-chain-reviewer PASS (Opus) on its current head
+ * (`decideReviewSet`, over the review-profiles table), and `fleet/verify`
+ * names them (#3860). The two standing no-review rulings still hold: knope's
+ * version-only release PR (#1944) and a bot-only dependency PR. Renamed from
+ * `GRANT_EXCLUDED_PATHS` (#3866): lanes and grants no longer decide anything
+ * about these paths; the list is the supply-chain reviewer's scope, shared
+ * by both gates.
  *
- * This is NOT a never-write list and must not be confused with one. The lane
- * that owns these paths still writes them normally on its own PR — infra
- * edits its own workflows, ios edits `.github/workflows/ios*.yml`. What is
- * refused is a DIFFERENT lane's PR writing them.
- *
- * Why these specifically: `NEVER_WRITE_PATHS` is `SECRET_PATH_PATTERNS` and
- * covers secrets only. `deploy/` and `.github/workflows/` are deliberately
- * excluded from it (see the comment above SECRET_PATH_PATTERNS) precisely
- * because lanes own some of them. So without this list, any worker's PR could
- * rewrite CI and deploy config — the supply chain that builds, tests, signs
- * and ships the app — and `fleet/verify` would report `scope=pass`. A
- * cross-lane CODE fix is the intended shape of a full-stack PR; rewriting the
- * build system from someone else's PR is not.
+ * This is NOT a never-write list and must not be confused with one:
+ * `NEVER_WRITE_PATHS` is `SECRET_PATH_PATTERNS`, covers secrets only and
+ * refuses outright.
  *
  * `.github/ci/` is intentionally absent: those are lint/tsc baseline files,
- * already shared-write to backend and desktop by their fragments, and not
- * part of the supply chain.
+ * not part of the supply chain.
  */
-export const GRANT_EXCLUDED_PATHS: readonly string[] = [
+export const SUPPLY_CHAIN_PATHS: readonly string[] = [
   '.github/workflows/',
   // The helper scripts the workflows run — the action-pinning guard, the failure
   // classifier, the changed-platform detector. Supply chain for the same reason
@@ -632,10 +624,9 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   '/.mcp.json',
   // The human gate itself — in every location GitHub reads it from. `.github/`
   // is searched BEFORE the root, so a new `.github/CODEOWNERS` would silently
-  // replace the one in force.
-  '/CODEOWNERS',
-  '.github/CODEOWNERS',
-  'docs/CODEOWNERS',
+  // replace the one in force. The basename pattern covers all three locations
+  // (root, `.github/`, `docs/`) at any depth, including ones not yet tracked.
+  'CODEOWNERS',
   // Agent configuration, as a whole (#2935). Settings and hooks execute code and
   // the agent definitions steer every worker. This is also what makes the
   // fragments that DECLARE lane scope unreachable by a grant: they are owned by
@@ -666,11 +657,43 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   // on any PR touching these either way — this keeps the automated gate from
   // being the weaker of the two. Caught by the fleet review on #1172.
   'package.json',
-  'bun.lockb',
+  // #3866: the orchestrator is the machinery that judges every PR, and the
+  // release/CI scripts and toolchain manifests decide what builds and ships
+  // — none of these matched before, so a `Cargo.lock` bump got no
+  // supply-chain review. Basename patterns (no `/`) match the file NAME at
+  // any depth: `Cargo.toml` is every crate's manifest, `Gemfile` also
+  // `Gemfile.lock`.
+  'orchestrator/',
+  'scripts/release/',
+  'scripts/ci/',
+  'scripts/verify-build.sh',
+  'bun.lock',
+  'Cargo.toml',
+  'Cargo.lock',
+  'Package.swift',
+  'Package.resolved',
+  'Gemfile',
+  'build.gradle.kts',
+  'settings.gradle.kts',
+  'libs.versions.toml',
+  'gradle-wrapper.properties',
+  // #3866 gate F6: the rest of the build's trust base the list missed. The
+  // wrapper JAR is executable code the build runs; `gradlew` (and `gradlew.bat`)
+  // is the entry point; `gradle.properties` carries JVM/build flags. Basename
+  // patterns, so they match at any depth like the manifests above.
+  'gradle-wrapper.jar',
+  'gradlew',
+  'gradle.properties',
+  // Rust toolchain pins at any depth (root, apps/desktop, packages/crypto) —
+  // they decide which compiler builds the shipped artifacts.
+  'rust-toolchain',
+  // Alternate Dockerfile spellings (`foo.Dockerfile`) the `Dockerfile*`
+  // basename prefix does not catch.
+  '*.Dockerfile',
 ]
 
 /**
- * Carve-outs from `GRANT_EXCLUDED_PATHS` (#3213): files under an excluded
+ * Carve-outs from `SUPPLY_CHAIN_PATHS` (#3213): files under an excluded
  * prefix that are not the supply chain the prefix protects, so a full-stack PR
  * from another lane may write them and the owning lane reviews, exactly as for
  * `.github/ci/` (which is carved out by never being listed).
@@ -711,6 +734,11 @@ export const GRANT_EXCLUSION_EXCEPTIONS: readonly GrantException[] = [
       'Playwright and unit test sources and their helpers: they run as tests (by hand via run-*-e2e.sh, or in CI via the vitest unit include) and are never built into, shipped to or run during a deploy',
   },
 ]
+
+/** The changed files that are supply chain: writable on every branch, and always security-reviewed (#3860). */
+export function supplyChainFiles(changedFiles: readonly string[]): string[] {
+  return changedFiles.filter((file) => isGrantExcluded(file, SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS))
+}
 
 export const MAX_ATTEMPTS_PER_ITEM = 3
 

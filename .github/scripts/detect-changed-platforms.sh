@@ -93,6 +93,45 @@ SHARED_DEPS_RE='^(packages/crypto/|packages/protocol/|packages/shared/|packages/
 # not feed.
 SHARED_DEPS_EXCLUDE_RE='^(vitest\.(unit|integration|desktop|orchestrator)\.(config|setup)\.ts|packages/protocol/trust\.snapshot\.json|packages/protocol/tools/trust-snapshot\.ts|packages/protocol/tools/trust-snapshot-cli\.ts|packages/protocol/tools/trust-snapshot\.test\.ts|packages/protocol/tools/trust-release\.test\.ts)$'
 
+# ── `scripts/` is shared UNLESS a file is named below (#3888) ────────────────
+# `scripts/` stays in SHARED_DEPS_RE, so a script nobody has classified still
+# runs every platform. The groups below carve out the files whose CI consumers
+# are known to be narrower, and give each one only those consumers' flags.
+#
+# The groups are not trusted. tests/orchestrator/ci-tooling-inputs.test.ts
+# derives which jobs consume each script (workflow steps, composite actions,
+# `bun run` scripts, imports, `source`s, sibling data files, the ansible CI
+# guards' `run` commands, the server image's COPY lines, and platform source that
+# names a script) and fails when a job that runs a script would not be scheduled
+# for a change to it. A file may be in more than one group; it earns every
+# group's flags.
+#
+# Every carved-out file also sets `orchestrator` (tests/orchestrator/ reads and
+# runs many of them) and, through CI_TOOLING_RE, `ci_tooling`.
+#
+# No platform job runs these: fleet and developer tooling, release-time tooling
+# (its own workflows), checks that unconditional jobs run, and tests run by
+# `repo-tests`. Directory entries are self-contained tools.
+SCRIPTS_NO_PLATFORM_RE='^scripts/((docs-sweep|api-schema-binding|release|iso-builder|eslint-rules|ci/fixtures)/|.*\.test\.ts$|fleet-[a-z-]+\.ts$|(android-parallel-e2e|build-iso|build-linphone-sdk-linux|check-bddgen-warmup|check-ecies-active|check-i18n-codegen-output|check-image-trust-sources|check-image-trust-store|check-ipc-allowlist|check-label-count|check-migration-drift|dev-setup|dev-tunnel|extract-cert-pins|extract-ios-screenshots|generate-update-manifest|image-smoke|ios-build|mac-run|setup-android-sdk|setup|supervisors|sync-versions|test-android|test-changed|test-crypto|test-desktop|test-feature|test-fleet|test-integration-full|test-ios|test-orchestrator|test-worker|update-image-digests|verify-build|verify-iso|worktree-setup|ci/mac-ci-work-volume|ci/rehearse-pr|lib/ios-build-data|lib/ios-simulator|lib/platform-detect)\.sh$|(bump-version|check-amendment-pointers|check-codeql-languages|check-unique-test-names|ci-baseline-fix|ci-trigger|generate-update-manifest|inject-cert-pins|test-repo|typecheck-tests-gate|ci/audit-dependency-trees|ci/audit-policy|ci/audit-tracking|ci/bun-cache-trust|ci/check-privileged-installs|ci/check-codeql-kotlin-support|ci/ios-e2e-request|ci/prune-ci-images|ci/wire-snapshot-append-only)\.ts$|ci/fail-fast\.py$)'
+# Consumed by backend jobs only: the migration gates, the integration and
+# backend-bdd launchers and the image transfer every compose job uses.
+SCRIPTS_BACKEND_RE='^scripts/((check-db-identity|db-generate(\.test)?|worktree-db|test-worker-integration|check-migration-(claims|order)(\.test)?|check-migration-drift|check-migration-safety\.test|ci-run-gate\.test|ci/migration-base(\.test)?|lib/drizzle-schema|lib/git-ancestry(\.test)?|lib/migration-graph\.test)\.ts$|(ci-run-gate|db-migrate|dev-bun|test-backend-bdd|test-worker-integration-bun|ci/backend-images|lib/codegen-guard|lib/test-reporter|lib/worktree-db)\.sh$)'
+# The Gradle wrappers and the data they read.
+SCRIPTS_ANDROID_RE='^scripts/ci/((gradle-retry|assert-connected-test-offline)\.sh$|gradle-(cached-miss|resolution|test-failure)\.patterns$|gradle-resolve-connected-test\.init\.gradle\.kts$)'
+# The Mac guards and toolchain. IOS_COMPILE_RE names the same files and is what
+# sets `ios` for them; this entry only takes them out of the shared set.
+SCRIPTS_IOS_RE='^scripts/ci/((mac-runner-disk-guard(-wait)?|mac-rust-toolchain)\.sh|mac-rustup-init\.pins)$'
+# What the desktop build itself fetches (`tauri:build`, the voice crate), and the
+# three backend scripts tests/db-helpers-identity-rail.spec.ts reads: that spec
+# runs only in the full desktop tier, which `backend` alone does not earn.
+SCRIPTS_DESKTOP_RE='^scripts/((check-db-identity|whisper-models)\.ts|(fetch-linphone-sdk|test-backend-bdd|ci/apt-install-bounded|ci/apt-reuse-cached-debs|ci/playwright-deps|lib/worktree-db)\.sh)$'
+# Installers that jobs outside the platform matrix also run: the backup
+# round-trip (`ansible`) and, for Playwright's OS packages, the backend e2e
+# tiers. SITE_RE carries the two that `site-tests` runs. Also the env-var guard,
+# which `ansible-validate` runs (deploy/ansible/ci-guards/consumed-env.toml).
+SCRIPTS_ANSIBLE_RE='^scripts/(check-consumed-env\.py|ci/(apt-install-bounded|apt-reuse-cached-debs)\.sh)$'
+SCRIPTS_PLAYWRIGHT_RE='^scripts/ci/playwright-deps\.sh$'
+
 IOS_RE='^apps/ios/'
 # Which iOS TIER a diff earns (see apps/ios/Tests/UI/ci-smoke.txt for the full
 # rationale). `ios` above stays a blast-radius flag — it is `true` for every
@@ -264,17 +303,24 @@ CRYPTO_CRATE_RE="^(packages/crypto/|packages/protocol/(crypto-formats|crypto-lab
 # orchestrator/src/gh-pr-files.ts, apps/worker/db, the crypto-format pair,
 # docker-compose.dev.yml, package.json, tsconfig.json), and
 # check-migration-safety.test.ts reads the backup role's template.
-MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|tsconfig\.json$|$CI_DEFINITION_RE)"
+MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|tsconfig\.json$|tests/helpers/tmp\.ts$|$CI_DEFINITION_RE)"
 # `repo-tests`' CI-tooling tier (`bun scripts/test-repo.ts --tier=ci-tooling`,
 # scripts/ci/*.test.ts). What those tests read from the repo: the workflows,
 # actions and scripts they assert on (.github/), every dependency manifest and
 # lockfile (audit-dependency-trees), the Android build files robolectric-offline
 # walks, and the whole scripts/ and orchestrator/ trees (mac-runner-disk-guard.test.ts
 # walks both for references to the guard). The iOS UI workflow tests also read their
-# ui-tests.py driver and share the orchestrator's GitHub-expression evaluator.
-# README.md and the worker/sidecar entry points audit-dependency-trees.test.ts names
-# are fixtures for a regex, not reads, so they are NOT here.
-CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
+# ui-tests.py driver and share the orchestrator's GitHub-expression evaluator. The
+# production dependency guard also reads the Docker build definitions and the client
+# workspace. README.md and the worker/sidecar entry points audit-dependency-trees.test.ts
+# names are fixtures for a regex, not reads, so they are NOT here.
+# bun-version-pins.test.ts (#3865) additionally reads .mise.toml, every tracked
+# Dockerfile (the oven/bun base pins and Dockerfile.ci-base's ARG BUN_VERSION) and the
+# telephony wire scripts' BUN_IMAGE, so a pin change anywhere runs the tier that judges
+# it. Each Dockerfile is named rather than matched by a bare `Dockerfile*` glob: the
+# break-it cases in ci-tooling-inputs.test.ts strike one name out and require the guard
+# to go red, which a catch-all alternative would make vacuous.
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json)$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
@@ -291,7 +337,8 @@ AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.jso
 # own suites; no other job looks at site/, and DOCS_ONLY_EXEMPT_RE only makes a
 # site change count as "not docs-only" — it names no suite. ci.yml is here because
 # the job's definition lives in it: a gate whose own definition changed has to run.
-SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'
+# So is the composite action the job installs through (#3891).
+SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|\.github/actions/bun-install/action\.yml$|scripts/ci/(bun-install-bounded|playwright-deps)\.sh$)'
 # The fleet orchestrator has no backend/DB dependency and its safety-rail
 # tests run inside the backend-unit job (see that job's own comment in
 # ci.yml) — its own source and tests must gate that job too, independent of
@@ -314,7 +361,7 @@ SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'
 # tests/orchestrator/split/split-groups.test.ts runs THIS script on a probe under every
 # entry of that list. Keep the two lists in step; the second half is the part that
 # fails when they are not.
-ORCHESTRATOR_NARROW_INPUTS_RE='\.github/(workflows|scripts)/|\.gitignore$|CODEOWNERS$|knope\.toml$|package\.json$|vitest\.unit\.config\.ts$|deploy/docker/docker-compose(\.(dev|test))?\.yml$|apps/desktop/(build\.rs|linphone-sdk-checksums\.txt|tauri\.conf\.json|tauri\.voice\.(linux|windows)-x86_64\.conf\.json)$|docs/(REPRODUCIBLE_BUILDS\.md|deployment/(first-deploy|ios-distribution)\.md|runbooks/(android-release|desktop-update-release|mac-ci-runner-disk|mac-ci-runner-rust|trust-signoff)\.md)$|packages/protocol/(package\.json|tools/(package\.json|trust-snapshot(-cli)?\.ts))$|scripts/(dev-bun\.sh|verify-build\.sh|ci/(mac-ci-work-volume|mac-runner-disk-guard|mac-rust-toolchain)\.sh|lib/(dev-server-secret|ios-build-data|server-hash-keys|worktree-db)\.sh|release/(promote-release|release-assets|sign-artifacts)\.sh)$|site/src/config\.ts$'
+ORCHESTRATOR_NARROW_INPUTS_RE='\.github/(workflows|scripts)/|\.github/actions/bootstrap-backend/action\.yml$|\.gitignore$|CODEOWNERS$|knope\.toml$|package\.json$|vitest\.unit\.config\.ts$|tests/helpers/tmp\.ts$|deploy/docker/docker-compose(\.(dev|test))?\.yml$|apps/desktop/(build\.rs|linphone-sdk-checksums\.txt|tauri\.conf\.json|tauri\.voice\.(linux|windows)-x86_64\.conf\.json)$|docs/protocol/|docs/(REPRODUCIBLE_BUILDS\.md|deployment/(first-deploy|ios-distribution)\.md|runbooks/(android-release|desktop-update-release|mac-ci-runner-disk|mac-ci-runner-rust|trust-signoff)\.md)$|packages/protocol/(package\.json|tools/(package\.json|trust-snapshot(-cli)?\.ts))$|scripts/(check-ecies-active\.sh|check-image-trust-sources\.sh|dev-bun\.sh|verify-build\.sh|ci/(mac-ci-work-volume|mac-runner-disk-guard|mac-rust-toolchain)\.sh|lib/(dev-server-secret|ios-build-data|server-hash-keys|worktree-db)\.sh|release/(promote-release|release-assets|sign-artifacts)\.sh)$|site/src/config\.ts$'
 ORCHESTRATOR_RE="^(orchestrator/|tests/orchestrator/|vitest\\.orchestrator\\.(config|setup)\\.ts\$|\\.claude/agents/|$ORCHESTRATOR_NARROW_INPUTS_RE)"
 # The cross-platform BDD feature corpus (packages/test-specs/features/**)
 # and the one composite action every backend-bootstrapping job shares
@@ -404,7 +451,12 @@ DOCS_ONLY_EXEMPT_RE='\.md$|^site/'
 # The classification is over the WHOLE file, never per hunk: a comment edit
 # riding along with one changed step in an iOS job is `ios`.
 #
-# INPUTS: `CI_YML_BASE_FILE` and `CI_YML_HEAD_FILE`, paths to ci.yml's text at
+# `ios-e2e.yml` is classified the same way (#3888), with one difference: every
+# job in it is part of the iOS gate (ci.yml's `ios-e2e` calls the whole file), so
+# only `inert` narrows anything; every other class keeps the FULL tier.
+#
+# INPUTS: `CI_YML_BASE_FILE` / `CI_YML_HEAD_FILE` and `IOS_E2E_YML_BASE_FILE` /
+# `IOS_E2E_YML_HEAD_FILE`, paths to each workflow's text at
 # the diff's base and head. The caller resolves them, because only it knows the
 # base: ci.yml's `changes` job writes them from the same BASE/HEAD it diffs
 # (the merge base on `pull_request`, the queue target on `merge_group`). A
@@ -414,10 +466,12 @@ DOCS_ONLY_EXEMPT_RE='\.md$|^site/'
 # in the expensive direction and never misses a gate. A consumer that wants the
 # narrowing must run THIS script with those two variables; re-implementing the
 # classification elsewhere is the drift #664 exists to prevent.
+# orchestrator/src/ios-isolation.ts runs it that way for ios-e2e.yml (#3891).
 CI_YML_PATH='.github/workflows/ci.yml'
+IOS_E2E_YML_PATH='.github/workflows/ios-e2e.yml'
 
 # Prints one line: `<class>\t<reason>`. Exits 0 whenever it printed a verdict.
-classify_ci_yml() {
+classify_workflow() {
   python3 - "$1" "$2" <<'PY'
 import re
 import sys
@@ -614,29 +668,39 @@ except BaseException as e:  # noqa: BLE001 — every failure is "cannot decide"
 PY
 }
 
-ci_yml_class=ios
-if grep -qxF "$CI_YML_PATH" <<< "$CHANGED_FILES"; then
-  if [[ -n "${CI_YML_BASE_FILE:-}" && -n "${CI_YML_HEAD_FILE:-}" \
-        && -f "$CI_YML_BASE_FILE" && -r "$CI_YML_BASE_FILE" \
-        && -f "$CI_YML_HEAD_FILE" && -r "$CI_YML_HEAD_FILE" ]]; then
-    ci_yml_verdict=$(classify_ci_yml "$CI_YML_BASE_FILE" "$CI_YML_HEAD_FILE") \
-      || ci_yml_verdict=$'error\tthe classifier exited non-zero (python3 missing?)'
+# Sets `wf_class` (inert | outside_ios | ios) for one workflow in the diff.
+classify_workflow_diff() {
+  local name=$1 base=$2 head=$3 result why
+  if [[ -n "$base" && -n "$head" && -f "$base" && -r "$base" && -f "$head" && -r "$head" ]]; then
+    result=$(classify_workflow "$base" "$head") \
+      || result=$'error\tthe classifier exited non-zero (python3 missing?)'
   else
-    ci_yml_verdict=$'ios\tno base/head content was supplied (CI_YML_BASE_FILE / CI_YML_HEAD_FILE), or one side is unreadable'
+    result=$'ios\tno base/head content was supplied (*_BASE_FILE / *_HEAD_FILE), or one side is unreadable'
   fi
-  ci_yml_class=${ci_yml_verdict%%$'\t'*}
-  ci_yml_why=${ci_yml_verdict#*$'\t'}
-  case "$ci_yml_class" in
+  wf_class=${result%%$'\t'*}
+  why=${result#*$'\t'}
+  case "$wf_class" in
     inert|outside_ios|ios|error) ;;
-    *) ci_yml_why="the classifier printed no verdict (${ci_yml_verdict:0:200})"; ci_yml_class=error ;;
+    *) why="the classifier printed no verdict (${result:0:200})"; wf_class=error ;;
   esac
-  if [[ "$ci_yml_class" == error ]]; then
+  if [[ "$wf_class" == error ]]; then
     # Fail closed, but VISIBLY: content was supplied and the tool could not
     # read it, so the narrowing silently stopped applying. Say so in the run.
-    ci_yml_class=ios
-    echo "::warning title=ci.yml content classification unavailable::$ci_yml_why — ci.yml is treated as FULL" >&2
+    wf_class=ios
+    echo "::warning title=$name content classification unavailable::$why — $name is treated as FULL" >&2
   fi
-  echo "ci.yml classified as $ci_yml_class: $ci_yml_why" >&2
+  echo "$name classified as $wf_class: $why" >&2
+}
+
+ci_yml_class=ios
+if grep -qxF "$CI_YML_PATH" <<< "$CHANGED_FILES"; then
+  classify_workflow_diff ci.yml "${CI_YML_BASE_FILE:-}" "${CI_YML_HEAD_FILE:-}"
+  ci_yml_class=$wf_class
+fi
+ios_e2e_yml_class=ios
+if grep -qxF "$IOS_E2E_YML_PATH" <<< "$CHANGED_FILES"; then
+  classify_workflow_diff ios-e2e.yml "${IOS_E2E_YML_BASE_FILE:-}" "${IOS_E2E_YML_HEAD_FILE:-}"
+  ios_e2e_yml_class=$wf_class
 fi
 
 docs_only=true
@@ -663,6 +727,19 @@ while IFS= read -r file; do
     docs_only=false
   fi
 
+  # A carved-out script earns its consumers' flags instead of the shared set.
+  narrowed_script=false
+  if [[ "$file" == scripts/* ]]; then
+    echo "$file" | grep -qE "$SCRIPTS_NO_PLATFORM_RE" && narrowed_script=true
+    echo "$file" | grep -qE "$SCRIPTS_IOS_RE" && narrowed_script=true
+    echo "$file" | grep -qE "$SCRIPTS_BACKEND_RE" && { narrowed_script=true; backend=true; echo "Backend script changed: $file" >&2; }
+    echo "$file" | grep -qE "$SCRIPTS_ANDROID_RE" && { narrowed_script=true; android=true; echo "Android script changed: $file" >&2; }
+    echo "$file" | grep -qE "$SCRIPTS_DESKTOP_RE" && { narrowed_script=true; desktop=true; echo "Desktop script changed: $file" >&2; }
+    echo "$file" | grep -qE "$SCRIPTS_ANSIBLE_RE" && { narrowed_script=true; ansible=true; echo "Ansible-job script changed: $file" >&2; }
+    echo "$file" | grep -qE "$SCRIPTS_PLAYWRIGHT_RE" && { narrowed_script=true; backend=true; echo "Playwright installer changed: $file" >&2; }
+    [[ "$narrowed_script" == true ]] && orchestrator=true
+  fi
+
   # ci.yml's content class (above) narrows what its NAME would earn: `inert`
   # takes it out of all three regexes, `outside_ios` out of the two iOS-tier
   # ones. `ios` — every undecided case — narrows nothing.
@@ -674,8 +751,13 @@ while IFS= read -r file; do
       outside_ios) narrow_ios=true ;;
     esac
   fi
+  # Comment/layout-only: no job can observe it. The text-reading rails still
+  # run (`orchestrator` and `ci_tooling` match the path on their own).
+  if [[ "$file" == "$IOS_E2E_YML_PATH" && "$ios_e2e_yml_class" == inert ]]; then
+    narrow_ios=true
+  fi
 
-  if [[ "$narrow_shared" == false ]] && echo "$file" | grep -qE "$SHARED_DEPS_RE" && ! echo "$file" | grep -qE "$SHARED_DEPS_EXCLUDE_RE"; then
+  if [[ "$narrow_shared" == false && "$narrowed_script" == false ]] && echo "$file" | grep -qE "$SHARED_DEPS_RE" && ! echo "$file" | grep -qE "$SHARED_DEPS_EXCLUDE_RE"; then
     ios=true; android=true; desktop=true; backend=true; crypto=true
     echo "Shared-dependency file changed: $file" >&2
   fi

@@ -60,9 +60,11 @@ interface Step {
   run?: string
   if?: unknown
   'continue-on-error'?: unknown
+  'timeout-minutes'?: number | string
   env?: Record<string, unknown>
 }
 interface Job {
+  name?: string
   'runs-on'?: unknown
   env?: Record<string, unknown>
   strategy?: { matrix?: Record<string, unknown> }
@@ -439,7 +441,6 @@ describe('the installed Playwright supports the image each Playwright job runs o
         'ci.yml:e2e',
         'ci.yml:desktop-e2e',
         'ci.yml:backend-bdd',
-        'ci.yml:backend-bdd-opt-in',
         'main-canary.yml:e2e',
       ]),
     )
@@ -551,239 +552,239 @@ describe('`ubuntu-latest` is resolved from the hosted runner the guard runs on',
   })
 })
 
-// ── A long merge-queue job stops once a real failure has decided the run (#3787) ──
+// ── Simulator boot/launch cannot hold an iOS job for hours (#3857) ──────────
 //
-// In a merge-queue run the first real failure of a required job decides the
-// outcome: `ci-status` fails whatever the other jobs do next, and the retry is a
-// new merge commit that runs everything again. A long job therefore calls
-// scripts/ci/queue-early-exit.py (its behaviour is tested in
-// scripts/ci/queue-early-exit.test.ts) at its start and between its batches.
-//
-// "Queue-gated" is `needs.changes.outputs.revalidate == 'true'` (a merge-group or
-// manual run). A job that calls a reusable workflow is as long as the longest job
-// in it. What each rule below defends:
-//   * every such job over 15 minutes calls the helper — a new long queue job that
-//     forgets it is a red check here, not a Mac held for 45 minutes;
-//   * the step is named `queue-early-exit:<job id>[:<phase>]`, the structured
-//     marker `ci-status` reads to tell an early exit from a real failure;
-//   * the step can neither be skipped nor swallowed (no `if`, no
-//     `continue-on-error`): an early exit is a FAILED step, so the job concludes
-//     `failure`, "Re-run failed jobs" re-runs it, and it is never a pass;
-//   * the first call comes before any real work, and `actions: read` is granted
-//     to the jobs that call it, never to the whole workflow.
+// Merge-group run 50602498345 spent ~1h43m in `Boot simulator` without running
+// an XCUITest. ci-status classifies an iOS job whose failed step is `Boot simulator`
+// as infrastructure with no verdict while keeping the run red; early-exit semantics
+// stay untouched.
 
-export const EARLY_EXIT_MIN_MINUTES = 15
-export const EARLY_EXIT_STEP_PREFIX = 'queue-early-exit:'
-const EARLY_EXIT_HELPER = 'scripts/ci/queue-early-exit.py'
+export const SIMULATOR_BOOT_LAUNCH_TIMEOUT_MINUTES = 10
+
+export function bootsOrLaunchesSimulator(step: Step): boolean {
+  return /(^|[^\w-])(?:xcrun\s+)?simctl\s+(?:boot|bootstatus|launch)(?:\s|$)/m.test(step.run ?? '')
+}
+
+export function simulatorBootLaunchViolations(workflows: Map<string, Workflow>): { checked: string[]; violations: Violation[] } {
+  const checked: string[] = []
+  const violations: Violation[] = []
+  for (const [file, wf] of workflows) {
+    for (const [id, job] of Object.entries(wf.jobs ?? {})) {
+      for (const step of (job.steps ?? []).filter(bootsOrLaunchesSimulator)) {
+        const where = `${file}:${id}:${step.name ?? 'unnamed step'}`
+        checked.push(where)
+        if (step['timeout-minutes'] !== SIMULATOR_BOOT_LAUNCH_TIMEOUT_MINUTES) {
+          violations.push({ job: where, problem: `simulator boot/launch must set timeout-minutes: ${SIMULATOR_BOOT_LAUNCH_TIMEOUT_MINUTES}` })
+        }
+      }
+    }
+  }
+  return { checked, violations }
+}
+
+describe('every simulator boot/launch step has its own bounded timeout (#3857)', () => {
+  const workflows = loadWorkflows()
+
+  test('finds the real boot and warm-up launch steps (an empty scan would pass vacuously)', () => {
+    const { checked } = simulatorBootLaunchViolations(workflows)
+    expect(checked).toEqual([
+      'ios-e2e.yml:ui:Boot simulator',
+      'ios-e2e.yml:ui:Warm the app (install, launch once, terminate)',
+    ])
+  })
+
+  test('every real boot/launch step has a 10-minute step timeout', () => {
+    expect(simulatorBootLaunchViolations(workflows).violations).toEqual([])
+  })
+
+  const one = (step: Step, job: Partial<Job> = {}) =>
+    simulatorBootLaunchViolations(new Map([['ios.yml', { jobs: { ui: { 'runs-on': 'macos-15', steps: [step], ...job } } }]]))
+  const boot: Step = { name: 'Boot simulator', run: 'xcrun simctl boot "$UDID"\nxcrun simctl bootstatus "$UDID" -b' }
+
+  test('a missing or non-10-minute step timeout is rejected; a job timeout is not a substitute', () => {
+    expect(one(boot).violations).toHaveLength(1)
+    expect(one(boot, { 'timeout-minutes': 10 }).violations).toHaveLength(1)
+    expect(one({ ...boot, 'timeout-minutes': 30 }).violations).toHaveLength(1)
+    expect(one({ ...boot, 'timeout-minutes': 10 }).violations).toEqual([])
+  })
+
+  test('hosted Linux and Mac runner shapes are both scanned', () => {
+    expect(one(boot, { 'runs-on': 'ubuntu-24.04' }).violations).toHaveLength(1)
+    expect(one(boot, { 'runs-on': ['self-hosted', 'macOS', 'ARM64', 'ios-e2e'] }).violations).toHaveLength(1)
+  })
+
+  test('launch through a shell helper counts; unrelated simulator commands do not', () => {
+    const launch: Step = { name: 'Warm app', run: 'phase xcrun simctl launch "$UDID" "$BUNDLE_ID"' }
+    expect(bootsOrLaunchesSimulator(launch)).toBe(true)
+    expect(one({ ...launch, 'timeout-minutes': 10 }).violations).toEqual([])
+    expect(bootsOrLaunchesSimulator({ run: 'xcrun simctl install "$UDID" app.app\nxcrun simctl terminate "$UDID" app' })).toBe(false)
+    expect(bootsOrLaunchesSimulator({ run: 'xcrun simctl spawn "$UDID" launchctl list' })).toBe(false)
+  })
+})
+
+// ── A real failure cancels what it has already decided (#3869) ──────────────
+//
+// Mac runner time is the scarcest CI resource. One watcher job (ci.yml's
+// `fail-fast`) runs scripts/ci/fail-fast.py `watch`: on merge_group the first
+// real failure cancels the RUN (`POST /actions/runs/{id}/cancel` — GitHub has no
+// per-job cancel), and the `if: always()` verdict jobs still report. MERGE
+// QUEUE ONLY (#3869 ruling): PR-head runs are never cancelled — the watcher's
+// `if:` gates it to merge_group and the helper exits without an API call on any
+// other event. This REPLACED #3787's per-job `queue-early-exit:` failed steps —
+// cancellation is what makes siblings show cancelled instead of a second red,
+// and it stops long single steps (xcodebuild mid-shard) a step-boundary check
+// never could. The helper's behaviour is tested against a fake Actions API
+// (real endpoints, late needs-gated jobs) in scripts/ci/fail-fast.test.ts;
+// ci-status's never-green property in scripts/ci/ci-status-fail-fast.test.ts.
+// What the rules below defend:
+//   * the watcher exists, starts in parallel (no `needs:`), never on a Mac,
+//     runs ONLY on merge_group, survives its own run cancel (`always()` in the
+//     `if:`), and holds the `actions: write` the cancel API needs;
+//   * no per-job cancel code remains: the run-level cancel is the only one;
+//   * ci-status requires every suite, so a cancelled one reads red, never green;
+//   * no job keeps a #3787 check step: one mechanism, not two;
+//   * e2e keeps starting in parallel with the cheap tier (no new `needs:`);
+//   * Mac cleanup runs on cancellation: every teardown step is `always()`;
+//   * ci-status's pass bucket is exactly success|skipped — a cancelled required
+//     job can never read as passing.
+
+export const WATCH_HELPER = 'scripts/ci/fail-fast.py'
+/** The ci.yml job ids of the UI/emulator suites. */
+export const EXPENSIVE_JOB_IDS = ['ios-e2e', 'android-e2e', 'desktop-e2e', 'e2e']
 
 const asList = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
 
-/**
- * Steps allowed ahead of the first early-exit check: the checkout it needs, the fork-PR guard
- * that must stay first, the port allocation that only sets two env vars, and guards whose
- * condition proves they are dispatch-only and therefore do no merge-queue work.
- */
-const MAY_PRECEDE_FIRST_CHECK = /^(Checkout|Refuse to run on a fork PR|Allocate this runner's backend ports)/
-// The whole condition must be one conjunction led by dispatch-event equality:
-// its false first operand short-circuits every later && for merge_group, while
-// any || branch could make the step run there.
-const WORKFLOW_DISPATCH_ONLY_RE = /^\s*github\.event_name\s*==\s*'workflow_dispatch'(?:\s*&&\s*(?![\s\S]*\|\|)[\s\S]+)?$/
+/** Teardown steps on a persistent Mac: they must run however the job ends. */
+export const MAC_TEARDOWN_STEP = /^(Delete|Remove|Stop|Sweep)\b/
 
-export interface EarlyExitTarget {
-  /** The ci.yml job id: the name every marker step carries. */
-  id: string
-  /** `file:job` of each job that actually runs the steps. */
-  runners: Array<{ where: string; job: Job; workflow: Workflow }>
-}
-
-function canExceedEarlyExitThreshold(timeout: Job['timeout-minutes']): boolean {
-  // FULL/SMOKE timeouts are expressions; include them so the FULL execution stays guarded.
-  return typeof timeout === 'string' || (timeout ?? 0) > EARLY_EXIT_MIN_MINUTES
-}
-
-/** Every ci.yml job gated on the merge queue whose longest job exceeds the threshold. */
-export function longQueueGatedJobs(workflows: Map<string, Workflow>): EarlyExitTarget[] {
-  const ci = workflows.get('ci.yml')
-  if (!ci) throw new Error('ci.yml not found')
-  const out: EarlyExitTarget[] = []
-  for (const [id, job] of Object.entries(ci.jobs ?? {})) {
-    if (!/needs\.changes\.outputs\.revalidate\s*==\s*'true'/.test(String(job.if ?? ''))) continue
-    if (job.uses) {
-      const called = workflows.get(job.uses.replace('./.github/workflows/', ''))
-      const long = Object.entries(called?.jobs ?? {}).filter(([, j]) => canExceedEarlyExitThreshold(j['timeout-minutes']))
-      if (long.length > 0) {
-        out.push({
-          id,
-          runners: long.map(([jid, j]) => ({ where: `${job.uses!.replace('./.github/workflows/', '')}:${jid}`, job: j, workflow: called! })),
-        })
-      }
-    } else if (canExceedEarlyExitThreshold(job['timeout-minutes'])) {
-      out.push({ id, runners: [{ where: `ci.yml:${id}`, job, workflow: ci }] })
-    }
-  }
-  return out
-}
-
-/** What is wrong with one runner's early-exit steps; an empty list is a pass. */
-export function earlyExitProblems(id: string, where: string, job: Job): string[] {
+export function macCleanupProblems(where: string, job: Job): string[] {
   const problems: string[] = []
-  const steps = job.steps ?? []
-  const checks = steps.map((s, i) => ({ s, i })).filter(({ s }) => (s.name ?? '').startsWith(EARLY_EXIT_STEP_PREFIX))
-  const first = checks[0]
-  if (!first) return [`${where}: calls ${EARLY_EXIT_HELPER} nowhere (no step named ${EARLY_EXIT_STEP_PREFIX}${id})`]
-  if (first.s.name !== `${EARLY_EXIT_STEP_PREFIX}${id}`) {
-    problems.push(`${where}: the first check is named "${first.s.name}", not "${EARLY_EXIT_STEP_PREFIX}${id}"`)
-  }
-  if (checks.length < 2) problems.push(`${where}: checks only once; it must also check between batches`)
-  for (const { s } of checks) {
-    const label = `${where}: "${s.name}"`
-    const parts = (s.name ?? '').split(':')
-    if (parts[1] !== id || parts.length > 3) problems.push(`${label} is not named ${EARLY_EXIT_STEP_PREFIX}${id}[:<phase>]`)
-    if (!(s.run ?? '').includes(`${EARLY_EXIT_HELPER} check --watch `)) problems.push(`${label} does not run ${EARLY_EXIT_HELPER} check --watch …`)
-    if (!s.env || !('GITHUB_TOKEN' in s.env)) problems.push(`${label} passes no GITHUB_TOKEN, so it could never read the job list`)
-    if (s.if !== undefined) problems.push(`${label} has an \`if\`: an early exit that can be skipped is not one`)
-    if (s['continue-on-error'] !== undefined) problems.push(`${label} sets continue-on-error: an early exit must FAIL the job, never be swallowed`)
-  }
-  if (job['continue-on-error'] !== undefined) problems.push(`${where}: the job sets continue-on-error, which would turn an early exit into a pass`)
-  const before = steps.slice(0, first.i).filter((s) =>
-    !MAY_PRECEDE_FIRST_CHECK.test(s.name ?? '') && !WORKFLOW_DISPATCH_ONLY_RE.test(String(s.if ?? '')))
-  if (before.length > 0) {
-    problems.push(`${where}: real work runs before the first check: ${before.map((s) => s.name ?? s.uses).join(', ')}`)
-  }
-  if (job.permissions?.actions !== 'read') problems.push(`${where}: the job does not grant \`actions: read\`, so the check could not read the run`)
-  return problems
-}
-
-/**
- * A step that reports on a test log runs under `always()`, so a shard that stopped at an
- * early-exit check would still run it and add a second red step that buries the cause. It must
- * therefore skip on EVERY check of its job, not only the first: each check needs an `id` and the
- * report's `if` must test `steps.<id>.outcome`. An empty list is a pass.
- */
-export const REPORT_STEP_MARKER = 'ui-tests.py report'
-export function earlyExitReportGateProblems(where: string, job: Job): string[] {
-  const steps = job.steps ?? []
-  const checks = steps.filter((s) => (s.name ?? '').startsWith(EARLY_EXIT_STEP_PREFIX))
-  const problems: string[] = []
-  for (const report of steps.filter((s) => (s.run ?? '').includes(REPORT_STEP_MARKER))) {
-    const cond = String(report.if ?? '')
-    for (const check of checks) {
-      if (!check.id) {
-        problems.push(`${where}: "${check.name}" has no \`id\`, so "${report.name}" cannot skip when it stops the shard`)
-      } else if (!cond.includes(`steps.${check.id}.outcome`)) {
-        problems.push(`${where}: "${report.name}" does not skip when "${check.name}" (steps.${check.id}) stops the shard`)
-      }
+  for (const step of (job.steps ?? []).filter((s) => MAC_TEARDOWN_STEP.test(s.name ?? ''))) {
+    const cond = String(step.if ?? '')
+    if (!/always\(\)|cancelled\(\)/.test(cond)) {
+      problems.push(`${where}: "${step.name}" does not run on cancellation (if: ${cond || 'none'}); a cancelled job would leave the runner dirty`)
     }
   }
   return problems
 }
 
-describe('every long merge-queue job stops early once a real failure has decided the run (#3787)', () => {
+describe('the fail-fast watcher cancels what a real failure has decided (#3869)', () => {
   const workflows = loadWorkflows()
-  const targets = longQueueGatedJobs(workflows)
+  const ci = workflows.get('ci.yml')!
+  const helper = readFileSync(join(import.meta.dir, '..', WATCH_HELPER), 'utf8')
 
-  test('finds exactly the long queue-gated jobs (an empty scan would pass vacuously)', () => {
-    expect(targets.map((t) => t.id).sort()).toEqual([
-      'android-build-test',
-      'android-e2e',
-      'backend-bdd',
-      'backend-bdd-opt-in',
-      'backend-images',
-      'desktop-e2e',
-      'e2e',
-      'ios-build-test',
-      'ios-e2e',
-    ])
-    // A reusable workflow's long jobs are the ones that run, not the caller.
-    expect(targets.find((t) => t.id === 'ios-e2e')!.runners.map((r) => r.where).sort()).toEqual(['ios-e2e.yml:build', 'ios-e2e.yml:ui'])
+  test('ci.yml has exactly one watcher: parallel, hosted Linux, actions: write, running the helper', () => {
+    const watcher = ci.jobs!['fail-fast']
+    expect(watcher, 'ci.yml has no fail-fast job').toBeDefined()
+    expect(watcher.needs, 'the watcher must start with everything else, not behind a needs chain').toBeUndefined()
+    expect(watcher.if, 'merge_group only (#3869 ruling), and always() so it survives the run cancel it issues').toBe("always() && github.event_name == 'merge_group'")
+    expect(canRunOnSelfHostedMac(watcher), 'the watcher must never spend a Mac slot').toBe(false)
+    expect(watcher.permissions).toEqual({ contents: 'read', actions: 'write' })
+    expect(watcher['timeout-minutes']).toBeGreaterThan(0)
+    const step = (watcher.steps ?? []).find((s) => (s.run ?? '').includes(`${WATCH_HELPER} watch`))
+    expect(step, 'no step runs the helper in watch mode').toBeDefined()
+    expect(step!.env, 'the watcher passes no GITHUB_TOKEN, so it could never read or cancel').toHaveProperty('GITHUB_TOKEN')
+    // The only job in ci.yml holding actions: write.
+    for (const [id, job] of Object.entries(ci.jobs!)) {
+      if (id !== 'fail-fast') expect(job.permissions?.actions, `${id} holds actions: write`).not.toBe('write')
+    }
   })
 
-  test('each calls the helper first, between batches, as a step that cannot be skipped or swallowed', () => {
-    const problems = targets.flatMap((t) => t.runners.flatMap((r) => earlyExitProblems(t.id, r.where, r.job)))
+  test('the merge-group cancel is run-level: GitHub has no per-job cancel API (F1)', () => {
+    expect(helper).toContain('/actions/runs/{run}/cancel')
+    expect(helper).toContain('def cancel_run(')
+    // No PR-head per-job machinery remains (#3869 ruling: merge queue only).
+    expect(helper).not.toContain('def cancel_job(')
+    expect(helper).not.toContain('/actions/jobs/')
+    expect(helper).not.toContain('EXPENSIVE_BASES')
+    expect(helper).not.toContain('NEVER_CANCEL')
+  })
+
+  test('the verdict jobs carry if: always() so a run cancel still lets them report red (F1)', () => {
+    for (const id of ['ci-status', 'platform-suite-coverage']) {
+      expect(String(ci.jobs![id].if ?? ''), `${id} must survive a run cancel`).toContain('always()')
+    }
+  })
+
+  test('ci-status requires every suite, so a cancelled one reads red, never green', () => {
+    const needs = asList(ci.jobs!['ci-status'].needs)
+    for (const id of EXPENSIVE_JOB_IDS) expect(needs).toContain(id)
+    expect(ci.jobs!['platform-suite-coverage']).toBeDefined()
+  })
+
+  test('no job keeps a #3787 check step or the routing adapter: one mechanism, not two', () => {
+    for (const [file, wf] of workflows) {
+      for (const [id, job] of Object.entries(wf.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          expect((step.name ?? '').startsWith('queue-early-exit:'), `${file}:${id} keeps a failed-step early exit`).toBe(false)
+          expect(step.run ?? '', `${file}:${id} calls the removed check/route modes`).not.toMatch(/queue-early-exit\.(py check|ts)/)
+        }
+        expect(id, `${file} keeps the early_exit_route job`).not.toBe('early_exit_route')
+      }
+    }
+    expect(helper).not.toContain('def check(')
+  })
+
+  test('the expensive suites keep starting in parallel with the cheap tier (no new needs)', () => {
+    const allowed: Record<string, string[]> = {
+      'ios-e2e': ['changes'],
+      'android-e2e': ['changes', 'backend-images'],
+      e2e: ['changes', 'build', 'backend-images'],
+      'desktop-e2e': ['changes', 'build', 'backend-images'],
+    }
+    for (const [id, needs] of Object.entries(allowed)) {
+      expect(asList(ci.jobs![id].needs).sort(), `${id} grew a needs edge that delays it`).toEqual([...needs].sort())
+    }
+  })
+
+  test('every Mac teardown step runs on cancellation, so a cancelled job leaves the runner clean', () => {
+    const problems: string[] = []
+    let checked = 0
+    for (const [file, wf] of workflows) {
+      for (const [id, job] of Object.entries(wf.jobs ?? {})) {
+        if (!canRunOnSelfHostedMac(job)) continue
+        const teardown = (job.steps ?? []).filter((s) => MAC_TEARDOWN_STEP.test(s.name ?? ''))
+        if (teardown.length === 0) continue
+        checked += 1
+        problems.push(...macCleanupProblems(`${file}:${id}`, job))
+      }
+    }
+    // Non-vacuous: the scan must see the jobs whose cleanup this rule exists for.
+    expect(checked).toBeGreaterThanOrEqual(4)
     expect(problems).toEqual([])
   })
 
-  test('a report step skips on every early-exit check of its job, so no stopped shard reports', () => {
+  test('a timed-out shard still reports: the ui report step is plain always(), not !cancelled()', () => {
     const ui = workflows.get('ios-e2e.yml')!.jobs!.ui
-    const reports = (ui.steps ?? []).filter((s) => (s.run ?? '').includes(REPORT_STEP_MARKER))
+    const reports = (ui.steps ?? []).filter((s) => (s.run ?? '').includes('ui-tests.py report'))
     expect(reports).toHaveLength(1) // an empty scan would pass vacuously
-    expect(earlyExitReportGateProblems('ios-e2e.yml:ui', ui)).toEqual([])
+    const cond = String(reports[0].if ?? '')
+    expect(cond).toContain('always()')
+    // A job-level timeout cancels the shard; !cancelled() would skip the
+    // report on exactly that shard. A cancelled job concludes cancelled
+    // regardless of its steps, so reporting adds no second red check.
+    expect(cond).not.toContain('!cancelled()')
   })
 
-  test('a report that omits any early-exit check, or a check with no id, is reported', () => {
-    const check = (name: string, id?: string): Step => ({ id, name, run: `python3 ${EARLY_EXIT_HELPER} check --watch any`, env: { GITHUB_TOKEN: 'x' } })
-    const report = (cond: string): Step => ({ name: 'Report', if: cond, run: `python3 apps/ios/scripts/${REPORT_STEP_MARKER} log` })
-    const all = "always() && steps.a.outcome != 'failure' && steps.b.outcome != 'failure'"
-    const job = (r: Step, bId?: string): Job => ({ steps: [check('queue-early-exit:x', 'a'), check('queue-early-exit:x:mid', bId), r] })
-    expect(earlyExitReportGateProblems('w', job(report(all), 'b'))).toEqual([])
-    expect(earlyExitReportGateProblems('w', job(report("always() && steps.a.outcome != 'failure'"), 'b'))).toEqual([expect.stringContaining('steps.b')])
-    expect(earlyExitReportGateProblems('w', job(report('always()'), 'b'))).toHaveLength(2)
-    expect(earlyExitReportGateProblems('w', job(report(all), undefined))).toEqual([expect.stringContaining('no `id`')])
+  test('ci-status passes only success|skipped — a cancelled required job can never read as green', () => {
+    const script = (ci.jobs!['ci-status'].steps ?? []).map((s) => s.run ?? '').join('\n')
+    expect(script).toContain('success|skipped) ;;')
+    expect(script).not.toMatch(/success\|skipped\|cancelled/)
+    // The behaviour behind the shape: scripts/ci/ci-status-fail-fast.test.ts runs
+    // this script with cancelled results and asserts exit 1.
   })
 
-  test('actions: read is granted to the jobs that call it, never to a whole workflow', () => {
-    for (const [file, wf] of workflows) {
-      expect(`${file}: ${JSON.stringify(wf.permissions ?? {})}`).not.toMatch(/"actions"/)
-    }
-    const ci = workflows.get('ci.yml')!
-    expect(ci.jobs!['ios-e2e'].permissions?.actions).toBe('read')
-  })
-
-  test('ci-status requires every one of them, so an early exit can never be missed', () => {
-    const needs = asList(workflows.get('ci.yml')!.jobs!['ci-status'].needs)
-    for (const t of targets) expect(needs).toContain(t.id)
-  })
-
-  test('ci-status reads the same marker the helper documents', () => {
-    const helper = readFileSync(join(import.meta.dir, '..', EARLY_EXIT_HELPER), 'utf8')
-    expect(helper).toContain(`EARLY_EXIT_STEP_PREFIX = "${EARLY_EXIT_STEP_PREFIX}"`)
-    const script = (workflows.get('ci.yml')!.jobs!['ci-status'].steps ?? []).map((s) => s.run ?? '').join('\n')
-    expect(script).toContain(`startswith("${EARLY_EXIT_STEP_PREFIX}")`)
-  })
-
-  test('a long queue-gated job that forgot the helper is reported', () => {
-    const forgetful: Job = { steps: [{ name: 'Checkout' }, { name: 'Run tests' }], permissions: { contents: 'read' } }
-    expect(earlyExitProblems('e2e', 'ci.yml:e2e', forgetful)).toEqual([expect.stringContaining('nowhere')])
-  })
-
-  test('a workflow_dispatch-only ref guard is not merge-queue work, while other conditional work is', () => {
-    const good: Step = { name: 'queue-early-exit:ios-e2e', run: `python3 ${EARLY_EXIT_HELPER} check --watch any`, env: { GITHUB_TOKEN: 'x' } }
-    const mid: Step = { ...good, name: 'queue-early-exit:ios-e2e:mid' }
-    const job = (condition?: string): Job => ({
-      steps: [
-        { name: 'Checkout' },
-        { name: 'Refuse a manual run of this workflow from any ref but main', if: condition, run: 'exit 1' },
-        good,
-        mid,
-      ],
-      permissions: { actions: 'read' },
+  test('the cleanup check rejects a teardown step that skips on cancellation', () => {
+    const job = (cond?: string): Job => ({
+      'runs-on': ['self-hosted', 'macOS', 'ARM64', 'ios-e2e'],
+      steps: [{ name: "Delete this shard's simulator", if: cond, run: 'bash scripts/ci/mac-runner-disk-guard.sh delete-sim "$UDID"' }],
     })
-    for (const condition of [
-      "github.event_name == 'workflow_dispatch'",
-      "github.event_name == 'workflow_dispatch' && contains(github.workflow_ref, '/.github/workflows/ios-e2e.yml@') && github.ref != 'refs/heads/main'",
-    ]) {
-      expect(earlyExitProblems('ios-e2e', 'ios-e2e.yml:build', job(condition))).toEqual([])
-    }
-    for (const condition of [
-      undefined,
-      "github.event_name == 'workflow_dispatch' || github.ref != 'refs/heads/main'",
-      "github.event_name == 'workflow_dispatch' && X || github.ref != 'refs/heads/main'",
-      "github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main'",
-    ]) {
-      expect(earlyExitProblems('ios-e2e', 'ios-e2e.yml:build', job(condition))).toEqual([expect.stringContaining('real work runs before')])
-    }
-  })
-
-  test('a check that is conditional, swallowed or late is reported', () => {
-    const good: Step = { name: 'queue-early-exit:e2e', run: `python3 ${EARLY_EXIT_HELPER} check --watch any`, env: { GITHUB_TOKEN: 'x' } }
-    const mid: Step = { ...good, name: 'queue-early-exit:e2e:mid' }
-    const base: Job = { steps: [{ name: 'Checkout' }, good, mid], permissions: { actions: 'read' } }
-    expect(earlyExitProblems('e2e', 'w', base)).toEqual([])
-    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, { ...good, if: "github.event_name == 'merge_group'" }, mid] })).toEqual([expect.stringContaining('`if`')])
-    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, { ...good, 'continue-on-error': true }, mid] })).toEqual([expect.stringContaining('continue-on-error')])
-    expect(earlyExitProblems('e2e', 'w', { ...base, 'continue-on-error': true })).toEqual([expect.stringContaining('continue-on-error')])
-    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, { name: 'Install dependencies' }, good, mid] })).toEqual([expect.stringContaining('real work runs before')])
-    expect(earlyExitProblems('e2e', 'w', { ...base, permissions: { contents: 'read' } })).toEqual([expect.stringContaining('actions: read')])
-    expect(earlyExitProblems('e2e', 'w', { ...base, steps: [{ name: 'Checkout' }, good] })).toEqual([expect.stringContaining('only once')])
+    const one = (j: Job) => macCleanupProblems('w', j)
+    expect(one(job())).toHaveLength(1)
+    expect(one(job('success()'))).toHaveLength(1)
+    expect(one(job('always()'))).toEqual([])
+    expect(one(job('always() && !cancelled()'))).toEqual([])
+    expect(one(job('cancelled()'))).toEqual([])
   })
 })
+

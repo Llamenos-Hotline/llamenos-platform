@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   loadWorkflow, getJob, getStep, resolveEnv, resolveExpressions, runShellStep,
 } from './helpers/workflow-shell'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #1396: on `pull_request`, every "which files did this change
@@ -20,9 +22,8 @@ import {
  * hand-copied string — against a scratch repo shaped exactly like the
  * failure: `main` has moved on since the PR forked, touching files the PR
  * did not. The checkout is the same synthetic merge commit actions/checkout
- * produces for a PR. The `merge_group` and `push` cases pin the two events
- * that must stay two-dot: their base is a direct ancestor of their head, so
- * the diff already is exactly the change under test.
+ * produces for a PR. The `merge_group` case stays two-dot: its base is a
+ * direct ancestor of its head, so the diff already is exactly the change under test.
  *
  * Rail for #1594, added to the same repo: the queue stacks each entry on the
  * PREVIOUS entry's group head, so from the SECOND entry onward
@@ -99,7 +100,7 @@ function commitAll(dir: string, message: string): string {
 }
 
 function buildRepo(): Repo {
-  const dir = mkdtempSync(join(tmpdir(), 'changed-files-diff-'))
+  const dir = tmpDir('changed-files-diff-')
   git(dir, 'init', '--quiet', '--initial-branch=main')
   for (const f of [PR_LINTABLE, PR_PLATFORM_FILE, MAIN_LINTABLE, MAIN_PLATFORM_FILE]) write(dir, f, 'v1\n')
   const fork = commitAll(dir, 'fork point')
@@ -172,7 +173,6 @@ type EventName =
   | 'merge_group_second'
   /** A merge group whose target branch cannot be resolved on `origin`. */
   | 'merge_group_unresolvable_target'
-  | 'push'
   /** A manual run: no payload names a base, the checkout is the branch head as-is. */
   | 'workflow_dispatch'
 
@@ -188,8 +188,6 @@ function eventFixtures(r: Repo, event: EventName): Record<string, string> {
     'github.event.merge_group.base_sha': '',
     'github.event.merge_group.head_sha': '',
     'github.event.merge_group.base_ref': '',
-    'github.event.before': '',
-    'github.event.after': '',
     'github.event.repository.default_branch': 'main',
   }
   switch (event) {
@@ -216,8 +214,6 @@ function eventFixtures(r: Repo, event: EventName): Record<string, string> {
         'github.event.merge_group.head_sha': r.queueHead2,
         'github.event.merge_group.base_ref': 'refs/heads/no-such-branch',
       }
-    case 'push':
-      return { ...blank, 'github.event.before': r.fork, 'github.event.after': r.base }
     case 'workflow_dispatch':
       return blank
   }
@@ -266,10 +262,6 @@ describe('ci.yml lint "Determine changed files" (#1396)', () => {
   it('merge_group: lints exactly the queued change', () => {
     expect(lintedFiles(repo, 'merge_group')).toEqual([PR_LINTABLE])
   })
-
-  it('push: lints what the push moved main by', () => {
-    expect(lintedFiles(repo, 'push')).toEqual([MAIN_LINTABLE])
-  })
 })
 
 describe.each(DETECT_STEPS)('$file $job "Detect changes" (#1396)', ({ file, job }) => {
@@ -278,17 +270,11 @@ describe.each(DETECT_STEPS)('$file $job "Detect changes" (#1396)', ({ file, job 
     expect(outputs['android'], `${PR_PLATFORM_FILE} is the PR's own change`).toBe('true')
     expect(outputs['ios'], `${MAIN_PLATFORM_FILE} changed on main, not in the PR`).toBe('false')
   })
-
-  it('push: the platforms the push moved main by switch on', () => {
-    const { outputs } = runStep(repo, file, job, 'Detect changes', 'push')
-    expect(outputs['ios']).toBe('true')
-    expect(outputs['android']).toBe('false')
-  })
 })
 
 // Previously filtered to exclude desktop-e2e.yml, whose `changes` job had no
 // merge_group branch in its base/head resolution. That workflow is gone, so
-// every remaining "Detect changes" step is held to all three events.
+// every remaining "Detect changes" step is held to each supported event.
 describe.each(DETECT_STEPS)(
   '$file $job "Detect changes" on merge_group (#1396)',
   ({ file, job }) => {
@@ -405,7 +391,7 @@ describe('workflow_dispatch judges the whole branch, not HEAD^ (#3052)', () => {
  */
 describe('ci.yml lint on a very large change (#3730)', () => {
   let dir: string
-  beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'changed-files-large-')) })
+  beforeAll(() => { dir = tmpDir('changed-files-large-') })
   afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
 
   it('4,000 changed files, far past one environment string, all reach ESLint with their names intact', () => {

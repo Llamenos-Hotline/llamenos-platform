@@ -92,12 +92,9 @@ tests/load/*.json
 
 .fleet-worktrees/
 
-# Large local test artifact. Not produced by anything tracked in this repo, but it
-# appears in working trees and is ~1.3 GB. It has twice been staged accidentally by
-# `git add -A` / `git rebase --exec 'commit --amend'` and came within one push of
-# landing in this public repo. The backend is PostgreSQL, so no tracked sqlite file
-# is expected at the root.
-/.test-encrypted-seed.sqlite
+# The backend is PostgreSQL, so no tracked sqlite file is expected at the root.
+# A local one has twice been staged accidentally by `git add -A` and came within
+# one push of landing in this public repo.
 /*.sqlite
 
 # Evidence from deploy/docker/tests/telephony/run-android-sip-e2e.sh (logs, issued credentials)

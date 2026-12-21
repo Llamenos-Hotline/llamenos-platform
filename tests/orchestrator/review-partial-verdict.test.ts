@@ -1,6 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, beforeEach, afterEach, vi, afterAll } from 'vitest'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   secondOpinion,
@@ -23,6 +22,9 @@ import {
 import { runReviewCi, type CiContext, type ReviewCiDeps } from '../../orchestrator/src/ci.js'
 import type { Lane } from '../../orchestrator/src/config.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Rail for #1485: a reviewer that runs out of turns must still leave
@@ -66,7 +68,7 @@ let savedPath: string | undefined
 const temps: string[] = []
 
 function temp(prefix: string): string {
-  const d = mkdtempSync(join(tmpdir(), prefix))
+  const d = tmpDir(prefix)
   temps.push(d)
   return d
 }
@@ -409,11 +411,9 @@ function ciDeps(secondOpinionImpl: ReviewCiDeps['secondOpinion']): ReviewCiDeps 
     log: () => {},
     prDiff: async () => 'diff --git a/x b/x',
     secondOpinion: secondOpinionImpl,
-    reviewSet: async () => ({ ok: true, profiles: [], fromLabels: [], reasons: [] }),
+    reviewSet: async () => ({ ok: true, profiles: [], notes: [] }),
     resolveProfile: async (n: string) => ({ ok: true as const, profile: { agent: n, instructions: `be a ${n}` } }),
     stripExport: async () => {},
-    publishReport: async () => {},
     profileReview: async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS' }),
-    recordResult: async () => {},
   }
 }

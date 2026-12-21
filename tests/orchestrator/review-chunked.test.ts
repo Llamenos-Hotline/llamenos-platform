@@ -1,21 +1,23 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, describe, expect, it, afterAll } from 'vitest'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
   REVIEW_CHUNK_CONCURRENCY, REVIEW_CHUNK_MAX_PARTS, chunkReviewDiff, planReviewDiff, reviewDiffSection,
   type ReviewDiffPlan,
 } from '../../orchestrator/src/review-diff.js'
 import {
-  buildReviewPrompt, buildVerdictReaskPrompt, combineChunkRuns, invokeVerifierEngine, parseVerdict, toSecondOpinion,
+  buildReviewPrompt, buildVerdictReaskPrompt, combineChunkRuns, invokeVerifierEngine, outOfScopeFindings, parseVerdict, toSecondOpinion,
   type EngineRun,
 } from '../../orchestrator/src/review.js'
-import { composeReviewSet, REVIEW_OUTCOME_TOKENS } from '../../orchestrator/src/ci.js'
-import { defaultReviewAndMergeDeps, type PrSnapshotFacts } from '../../orchestrator/src/review-and-merge.js'
+import { buildReviewPayload, FINDINGS_HEADING, normalizeFindingsVerdict, parseFindings } from '../../orchestrator/src/review-findings.js'
+import { composeReviewSet, REVIEW_CI_RESULTS } from '../../orchestrator/src/ci.js'
 import {
   AGENT_REGISTRY_DIR, buildProfileReviewPrompt, profileEngineInputs, resolveReviewerLabel, type ReviewerProfile,
 } from '../../orchestrator/src/specialist.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * #3226 — the crypto aspect could not verdict #3133 (96-99 parts, ~52k part
@@ -173,6 +175,90 @@ describe('combineChunkRuns — a chunk that stops early is a hold, never a FAIL'
   })
 })
 
+describe('combineChunkRuns — every chunk\'s findings reach the one review (#3896)', () => {
+  const plans = planOf(70)
+  const diff = diffOfParts(70)
+  const block = (n: number, deco: string, subject: string, path: string) =>
+    `F${n} issue (${deco}): ${subject}\n- path: ${path}\n- problem: ${subject} is wrong\n- fix: repair ${subject}`
+  /** A chunk session's text as `withDiffCoverage` leaves it: verdict derived. */
+  const chunk = (body: string, prose = 'I read my parts.') =>
+    reached(normalizeFindingsVerdict(`${prose}\n\n${FINDINGS_HEADING}\n\n${body}`))
+  const payloadOf = (run: EngineRun) => {
+    const { verdict, text } = toSecondOpinion(run)
+    return buildReviewPayload([{ reviewer: 'general-reviewer', verdict, text }], diff)
+  }
+
+  it('merges the findings of all chunks under unique IDs, each blocking one with its inline comment', () => {
+    const run = combineChunkRuns([
+      chunk(`${block(1, 'blocking', 'alpha', 'apps/worker/f1.ts:1')}\n\n${block(2, 'non-blocking', 'beta', 'apps/worker/f2.ts:1')}`),
+      chunk('None.'),
+      chunk(`### Security\n\n${block(1, 'blocking, security', 'gamma', 'apps/worker/f60.ts:2')}\n  \`\`\`ts\n  ## not a heading\n  \`\`\``),
+    ], plans)
+    expect(parseVerdict(run.assistantText)).toBe('FAIL')
+    expect(parseFindings(run.assistantText)?.map((f) => [f.n, f.subject, f.blocking]))
+      .toEqual([[1, 'alpha', true], [2, 'beta', false], [3, 'gamma', true]])
+    // Each finding appears once, so no ID in the text names two findings.
+    expect(run.assistantText.match(/^F\d+ /gm)).toEqual(['F1 ', 'F2 ', 'F3 '])
+    const p = payloadOf(run)
+    expect(p?.event).toBe('REQUEST_CHANGES')
+    expect(p?.comments.map((c) => [c.body.split(' ')[0], c.path, c.line]))
+      .toEqual([['F1', 'apps/worker/f1.ts', 1], ['F3', 'apps/worker/f60.ts', 2]])
+    expect(p?.comments[1]?.body).toContain('## not a heading')
+  })
+
+  it('all chunks PASS: non-blocking findings of every chunk are listed, and the review approves', () => {
+    const p = payloadOf(combineChunkRuns([
+      chunk(block(1, 'non-blocking', 'alpha', 'apps/worker/f1.ts:1')), chunk('None.'), chunk(block(1, 'non-blocking', 'gamma', 'apps/worker/f60.ts:1')),
+    ], plans))
+    expect(p?.event).toBe('APPROVE')
+    expect(p?.body).toContain('F1 issue (non-blocking): alpha')
+    expect(p?.body).toContain('F2 issue (non-blocking): gamma')
+  })
+
+  it('all chunks say None. → the combined list is None.', () => {
+    const run = combineChunkRuns([chunk('None.'), chunk('None.'), chunk('None.')], plans)
+    expect(parseFindings(run.assistantText)).toEqual([])
+    expect(payloadOf(run)?.event).toBe('APPROVE')
+  })
+
+  it('a chunk that passed with no readable list never approves, and its siblings\' findings survive', () => {
+    const p = payloadOf(combineChunkRuns([
+      chunk(block(1, 'non-blocking', 'alpha', 'apps/worker/f1.ts:1')), reached('looked fine\nVERDICT: PASS'), chunk('None.'),
+    ], plans))
+    expect(p?.event).toBe('COMMENT')
+    expect(p?.body).toContain('F1 issue (non-blocking): alpha')
+    expect(p?.body).toMatch(/F2 question \(non-blocking\): chunk 2 of 3/)
+  })
+
+  it('a chunk rejected with no readable list is a blocking finding of its own, and its text cannot hide a sibling\'s', () => {
+    // Malformed on purpose: a level-1 findings heading and a fence it never closes.
+    const broken = reached('# Findings\n\nthe key is logged\n\n```\ncode\n\nVERDICT: FAIL — the key is logged')
+    const run = combineChunkRuns([chunk(block(1, 'blocking', 'alpha', 'apps/worker/f1.ts:1')), broken, chunk('None.')], plans)
+    const p = payloadOf(run)
+    expect(p?.event).toBe('REQUEST_CHANGES')
+    expect(p?.comments).toHaveLength(1)
+    expect(p?.body).toMatch(/F2 issue \(blocking\): chunk 2 of 3 .*\n.*\n- problem: the key is logged/)
+    expect(run.assistantText).toContain('```\ncode')
+  })
+
+  it('a chunk that never reached a verdict keeps its findings in its section and cannot hide the merged list', () => {
+    const held = unreached('verdict-missing',
+      `It ended without a verdict.\n\n# Findings\n\n${block(1, 'blocking', 'delta', 'apps/worker/f30.ts:1')}\n\n\`\`\`\ncut off`)
+    const run = combineChunkRuns([chunk(block(1, 'blocking', 'alpha', 'apps/worker/f1.ts:1')), held, chunk('None.')], plans)
+    expect(parseFindings(run.assistantText)?.map((f) => f.subject)).toEqual(['alpha'])
+    expect(run.assistantText).toContain('delta is wrong')
+    expect(payloadOf(run)?.comments).toHaveLength(1)
+  })
+
+  it('keeps each chunk\'s prose, out-of-scope section included', () => {
+    const run = combineChunkRuns([
+      chunk('None.'), chunk('None.', 'My notes.\n\n## Out-of-scope findings\n\n- a.ts:1 — pre-existing'), chunk('None.'),
+    ], plans)
+    expect(run.assistantText).toContain('My notes.')
+    expect(outOfScopeFindings(run.assistantText)).toEqual(['a.ts:1 — pre-existing'])
+  })
+})
+
 describe('the verdict re-ask brief', () => {
   it('has no file access wording, quotes the review as data, and offers UNDECIDED so a PASS is never the polite answer', () => {
     const p = buildVerdictReaskPrompt({ pr: '3133', review: '## Scope reviewed\nThe PR adds a chain (' })
@@ -185,9 +271,9 @@ describe('the verdict re-ask brief', () => {
 })
 
 describe('the outcome vocabulary has a hold for each early stop', () => {
-  it('declares both holds, both as NO-VERDICT (a class that says nothing was found)', () => {
-    expect(REVIEW_OUTCOME_TOKENS).toContain('NO-VERDICT:review-incomplete')
-    expect(REVIEW_OUTCOME_TOKENS).toContain('NO-VERDICT:verdict-missing')
+  it('declares both holds as results of their own', () => {
+    expect(REVIEW_CI_RESULTS).toContain('incomplete')
+    expect(REVIEW_CI_RESULTS).toContain('verdict-missing')
   })
 
   it('composeReviewSet names them as their own results', () => {
@@ -240,6 +326,7 @@ const stall = mode === 'stall-chunk-2' && chunk === 2
 parts.slice(0, stall ? Math.floor(parts.length / 2) : parts.length).forEach(read)
 if (mode === 'no-verdict') emit({ role: 'assistant', content: '## Scope reviewed\\n\\nThe PR adds a hub authority chain and its client gating on desktop. I found nothing to object to.' })
 else if (mode === 'truncated') emit({ role: 'assistant', content: '## Scope reviewed\\n\\nThe PR adds a hub authority chain and its client gating on desktop (' })
+else if (mode === 'unreadable-findings') emit({ role: 'assistant', content: 'Read it all.\\n\\n## Findings\\n\\n### Blocking\\n\\nThe key is logged.\\n\\nVERDICT: PASS' })
 else if (mode === 'fail-chunk-1' && chunk === 1) emit({ role: 'assistant', content: 'The route was removed but a caller was not migrated: asterisk-register.e2e.ts:262.\\nVERDICT: FAIL — a live caller of the removed route was not migrated' })
 else emit({ role: 'assistant', content: 'Reviewed my parts.\\nVERDICT: PASS' })
 `
@@ -266,7 +353,7 @@ describe('a chunked review, end to end', () => {
   }
 
   beforeEach(() => {
-    scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-chunked-test-'))
+    scratch = tmpDir('llamenos-review-chunked-test-')
     binDir = join(scratch, 'bin')
     exportDir = join(scratch, 'export')
     mkdirSync(binDir)
@@ -366,6 +453,13 @@ describe('a chunked review, end to end', () => {
     expect(run.failureKind).toBe('verdict-missing')
   })
 
+  it('an unreadable findings section is a hold: neither its own PASS line nor a re-asked PASS is believed (#3896)', async () => {
+    const run = await review('unreadable-findings', 3, 'VERDICT: PASS')
+    expect(run.reached).toBe(false)
+    expect(run.failureKind).toBe('verdict-missing')
+    expect(run.diagnostics).toContain('The key is logged.')
+  })
+
   it('a re-ask that answers FAIL with no reason is not taken as a finding', async () => {
     const run = await review('no-verdict', 3, 'VERDICT: FAIL')
     expect(run.reached).toBe(false)
@@ -404,10 +498,13 @@ describe('an unhonoured model pin announces itself', () => {
     if (!(k in saved)) saved[k] = process.env[k]
     if (v === undefined) delete process.env[k]; else process.env[k] = v
   }
-  const PIN = 'claude-fable-5-2'
+  // A non-Fable pin: these rails are about the PIN mechanism (honoured on
+  // claude, announced on kimi), not the Fable budget guard, which downgrades
+  // an unreserved Fable id to Opus (review-budget.test.ts).
+  const PIN = 'claude-opus-4-5'
 
   beforeEach(() => {
-    scratch = mkdtempSync(join(tmpdir(), 'llamenos-review-pin-test-'))
+    scratch = tmpDir('llamenos-review-pin-test-')
     binDir = join(scratch, 'bin')
     exportDir = join(scratch, 'export')
     mkdirSync(binDir)
@@ -515,28 +612,10 @@ describe('an unhonoured model pin announces itself', () => {
       if (!resolved.ok) throw new Error(resolved.reason)
       return resolved.profile
     }
-    const claudeArgv = (): string[] => JSON.parse(readFileSync(join(binDir, 'claude-argv'), 'utf8')) as string[]
     const runProfile = (profile: ReviewerProfile) => invokeVerifierEngine({
       authorEngine: 'claude', exportDir, diff: diffOfParts(3), maxTurns: 1, timeoutMs: 120_000, pr: '3709',
       ...profileEngineInputs(profile),
       brief: (plan) => buildProfileReviewPrompt(profile, '3709', plan, report.changedFiles, exportDir),
-    })
-
-    it('the operator command\'s set, dial at kimi: the crypto profile runs on claude and the general reviewer stays on kimi', async () => {
-      setEnv('FLEET_REVIEW_PRIMARY', 'kimi')
-      const deps = defaultReviewAndMergeDeps(repoRoot, () => {})
-      const facts: PrSnapshotFacts = {
-        headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), changedFiles: ['apps/worker/f0.ts'], addedLines: 3,
-        authorLogin: 'someone', authorIsBot: false, headBranch: 'fleet/shared/x', claim: { title: 't', body: 'b' },
-      }
-      const general = await deps.invokeReviewer('3709', diffOfParts(3), facts, exportDir)
-      expect(general.sessions?.map((x) => x.engine)).toEqual(['kimi'])
-      const crypto = await deps.invokeProfileReviewer(
-        await profileFrom('crypto-security-reviewer'), '3709', diffOfParts(3), facts, exportDir)
-      expect(crypto.sessions?.map((x) => x.engine)).toEqual(['claude'])
-      expect(crypto.verdict).toBe('PASS')
-      expect(claudeArgv()[claudeArgv().indexOf('--model') + 1]).toBe(PIN)
-      expect(crypto.text).not.toContain('not honoured')
     })
 
     it.each(['kimi', 'claude'])('with the dial at %s the crypto profile runs on claude', async (dial) => {
@@ -562,7 +641,9 @@ describe('an unhonoured model pin announces itself', () => {
       expect(run.fallbackFor).toBe('claude')
       const result = toSecondOpinion(run)
       expect(result.verdict).toBe('PASS')
-      expect(result.text).toContain(`model pin ${PIN} not honoured on engine kimi`)
+      // The crypto profile's default pin is Opus (#3866); the Fable upgrade is
+      // a routing act with a reserved slot, not the definition's model.
+      expect(result.text).toContain('model pin opus not honoured on engine kimi')
       expect(result.text).toContain('requires claude whatever FLEET_REVIEW_PRIMARY says')
       expect(result.text).not.toContain('set FLEET_REVIEW_PRIMARY=claude')
     })
@@ -582,7 +663,9 @@ describe('an unhonoured model pin announces itself', () => {
 
     it('the CI gate takes its profiles\' engine from the same function', () => {
       const cli = readFileSync(join(repoRoot, 'orchestrator', 'src', 'cli.ts'), 'utf8')
-      expect(cli).toMatch(/profileReview: [\s\S]{0,600}?\.\.\.profileEngineInputs\(profile\),/)
+      // The ordinary profile path spreads `profileEngineInputs`; the Fable
+      // final pass (#3866) overrides the model with its reserved slot.
+      expect(cli).toMatch(/profileReview: [\s\S]{0,1200}?profileEngineInputs\(profile\)/)
     })
   })
 })

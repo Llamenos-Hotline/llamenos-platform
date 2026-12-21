@@ -154,23 +154,26 @@ const inside = (root: string, p: string) => {
 /** Load `lib` in a fresh process and return linphone_core_get_version(). */
 export function probeVersion(lib: string, searchDir: string): { version?: string; error?: string } {
   const probe = join(mkdtempSync(join(tmpdir(), 'voice-probe-')), 'probe.ts')
-  writeFileSync(probe, [
-    "import { dlopen, FFIType } from 'bun:ffi'",
-    "const lib = dlopen(process.argv[2]!, { linphone_core_get_version: { args: [], returns: FFIType.cstring } })",
-    'console.log(`VERSION=${String(lib.symbols.linphone_core_get_version())}`)',
-  ].join('\n'))
-  const env: NodeJS.ProcessEnv = { ...process.env }
-  delete env['LD_LIBRARY_PATH']
-  delete env['LD_PRELOAD']
-  // Windows resolves a DLL's own imports through the search path, not the DLL's
-  // directory; the installed app finds them in its application directory, which
-  // is this one.
-  if (process.platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
-  const r = run(process.execPath, [probe, lib], { cwd: searchDir, env })
-  rmSync(dirname(probe), { recursive: true, force: true })
-  const m = /^VERSION=(.*)$/m.exec(r.stdout)
-  if (r.status === 0 && m) return { version: m[1]!.trim() }
-  return { error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
+  try {
+    writeFileSync(probe, [
+      "import { dlopen, FFIType } from 'bun:ffi'",
+      "const lib = dlopen(process.argv[2]!, { linphone_core_get_version: { args: [], returns: FFIType.cstring } })",
+      'console.log(`VERSION=${String(lib.symbols.linphone_core_get_version())}`)',
+    ].join('\n'))
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    delete env['LD_LIBRARY_PATH']
+    delete env['LD_PRELOAD']
+    // Windows resolves a DLL's own imports through the search path, not the DLL's
+    // directory; the installed app finds them in its application directory, which
+    // is this one.
+    if (process.platform === 'win32') env['PATH'] = `${searchDir};${env['PATH'] ?? ''}`
+    const r = run(process.execPath, [probe, lib], { cwd: searchDir, env })
+    const m = /^VERSION=(.*)$/m.exec(r.stdout)
+    if (r.status === 0 && m) return { version: m[1]!.trim() }
+    return { error: `exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(-1500)}` }
+  } finally {
+    rmSync(dirname(probe), { recursive: true, force: true })
+  }
 }
 
 /** Create a core in a fresh native process and prove the bundled WebRTC and WASAPI plugin registrations. */

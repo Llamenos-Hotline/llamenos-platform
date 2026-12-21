@@ -12,3 +12,12 @@
  * quarter of the diff.
  */
 export const GH_PR_FILES_PAGE_CAP = 100
+
+/**
+ * The paginated REST listing (`repos/{owner}/{repo}/pulls/N/files`) serves at
+ * most this many files — past it the list is cut with no marker that it was
+ * (the same ceiling `scripts/check-migration-claims.ts` refuses). A list this
+ * long cannot be trusted to be whole, so a decision that needs EVERY path
+ * reads the objects instead.
+ */
+export const GH_PR_FILES_API_CAP = 3000

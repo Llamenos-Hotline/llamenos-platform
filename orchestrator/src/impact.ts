@@ -48,8 +48,9 @@ export function isGeneratedArtifactPath(path: string): boolean {
  * suite.
  *
  * What survives here is DESCRIPTION, not decision: the gate trace, the
- * digest, the reviewer's turn and timeout budget (review.ts), and the subset
- * `CRYPTO_REVIEW_PATHS` derives for the crypto-security-reviewer.
+ * digest, the reviewer's turn and timeout budget (review.ts), and the
+ * high-impact subset the reviewer-profile table's crypto/security rows select
+ * (review-profiles.ts) for the CODEOWNERS ownership rail.
  *
  * NOT the full secrets list: every path `checkScope` refuses to write
  * (`SECRET_PATH_PATTERNS` in config.ts, the never-write source of truth) is
@@ -98,7 +99,7 @@ export const HIGH_IMPACT_PATHS: readonly string[] = [
   // actually enforces — the impact classifier disagreeing with CODEOWNERS
   // about which workflow files are high-impact is worse than a broad match.
   'package.json',
-  'bun.lockb',
+  'bun.lock',
   'lefthook.yml',
   '.github/workflows/',
   // Sourced by fleet-verify.yml's merge_group reads, including the #1894
@@ -284,11 +285,12 @@ export function classifyImpact(
 // ceremony should scale with impact too. A documentation fix should not
 // wait on a model review; an instruction change should not wait on the
 // mobile suites; crypto should wait on everything." This is the ONE place
-// that rule is defined — `fleet/review`'s decision step (`decideReviewGate`,
-// ci.ts) and the CI job path-scoping (`.github/scripts/detect-changed-
-// platforms.sh`, once #862 lands — see the note above `TIER1_PATHS`) both
-// consume `tierFor` rather than re-deriving their own notion of "this diff
-// doesn't need X."
+// that rule is defined. (Its first consumer, the review gate's low-tier skip,
+// is gone with the gate, #3868: the review runs whenever one is requested.)
+// The CI job path-scoping (`.github/scripts/detect-changed-platforms.sh`,
+// once #862 lands — see the note above `TIER1_PATHS`) is to consume
+// `tierFor` rather than re-derive its own notion of "this diff doesn't
+// need X."
 //
 // CORRECTED 2026-09-22 (PR #870's own review gate caught this on itself):
 // "an instruction change should not wait on the mobile suites" does not
@@ -429,11 +431,10 @@ function isTier0Path(f: string): boolean {
  * made this second fix argues in its own description that the honest
  * long-term answer is probably "Tier 1 should require a CHEAP check before
  * `ci.ts` lets it skip the model review" rather than nothing at all — but
- * `decideReviewGate` (`orchestrator/src/ci.ts`) currently treats Tier 0 and
+ * the review gate of the time (since removed, #3868) treated Tier 0 and
  * Tier 1 identically (`tier < 2` → zero engine calls, zero other checks)
- * and that function is outside this file's owned paths
- * (`orchestrator/src/impact.ts`, `tests/orchestrator/`), so it could not be
- * changed here. What COULD be fixed here, unconditionally and without
+ * and was outside this file's owned paths, so it could not be changed
+ * here. What COULD be fixed here, unconditionally and without
  * touching `ci.ts` at all: shrink membership to paths verified (by grep — see
  * the guard test in `impact.test.ts`, not a comment's claim) to be sourced,
  * evaluated, or executed by NOTHING in this repo today — `.editorconfig`
@@ -477,10 +478,9 @@ export const TIER1_PATHS: readonly string[] = [
  * owned paths (`orchestrator/src/impact.ts`, `tests/orchestrator/`) — today
  * it owns `.claude/agents/` and `.claude/settings.json` but not
  * `.claude/skills/`, `.claude/coordination/`, or `docs/superpowers/specs/`.
- * Tier 2 itself does not need CODEOWNERS to protect a path: `decideReviewGate`
- * (ci.ts) sends every Tier 2 diff through the full gate, including the
- * non-author model review, regardless of who — if anyone — CODEOWNERS
- * would also request. A follow-up (out of scope here) should still add
+ * Tier 2 itself does not need CODEOWNERS to protect a path for the review:
+ * every requested review runs the full non-author model review, regardless
+ * of who — if anyone — CODEOWNERS would also request. A follow-up (out of scope here) should still add
  * CODEOWNERS lines for the paths below that lack one, for the same
  * belt-and-suspenders reason `HIGH_IMPACT_PATHS` gets one.
  *
@@ -580,7 +580,8 @@ function agentInstructionHit(f: string): string | undefined {
  *    Reused wholesale from `classifyImpact` above rather than re-curated:
  *    two lists of "which paths are sensitive" that could drift apart is
  *    exactly the failure mode this project's own comments warn against
- *    elsewhere (see `CRYPTO_REVIEW_PATHS` in review.ts).
+ *    elsewhere (the reviewer-profile table in review-profiles.ts selects by
+ *    path rather than re-curating a second sensitive-path list).
  * 4. `TIER0_DOC_DIR`/`.md` — prose.
  * 5. Otherwise Tier 2: the default, for anything unmatched above — an
  *    unknown or unrecognized path defaults to the HIGHEST tier, not the
@@ -633,8 +634,8 @@ export interface TierResult {
  * the "no reviewable content" a Tier 0/1 diff is defined by.
  *
  * The single source of truth for "how much ceremony does this diff earn" —
- * `fleet/review`'s decision step (`decideReviewGate`, ci.ts) is the first
- * consumer; CI's platform path-scoping (`.github/scripts/detect-changed-
+ * its first consumer, the review gate, is gone (#3868); CI's platform
+ * path-scoping (`.github/scripts/detect-changed-
  * platforms.sh`) is designed to consume this same function once #862 lands
  * (see that PR's own script — it currently derives its `docs_only`/platform
  * flags from an independent bash regex map, which this comment does not
