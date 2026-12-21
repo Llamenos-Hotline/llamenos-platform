@@ -406,7 +406,7 @@ describe('excludedCommits — what the release PR body lists', () => {
   const commits: Commit[] = [
     commit('feat(fleet): llamenos-fleet pr-why <pr> — named verdicts (#2472)', ['orchestrator/src/x.ts'], 'a'.repeat(40)),
     commit('fix(db): notes always have a hub (#2464) (#2485)', ['apps/worker/db/x.ts'], 'b'.repeat(40)),
-    commit('chore(deps): add a post-quantum library (#3079)', ['bun.lockb', 'package.json'], 'c'.repeat(40)),
+    commit('chore(deps): add a post-quantum library (#3079)', ['bun.lock', 'package.json'], 'c'.repeat(40)),
     commit('refactor(worker): split SettingsService (#2926)', ['apps/worker/services/settings.ts'], 'd'.repeat(40)),
     commit('test(worker): not a changelog type (#2561)', ['apps/worker/__tests__/x.test.ts'], 'e'.repeat(40)),
     commit('fix: unscoped whole-product (#1220)', ['apps/worker/x.ts'], 'f'.repeat(40)),
@@ -816,9 +816,9 @@ describe('fail closed: the type must fit what changed', () => {
     const docs = ['docs/QUICKSTART.md', 'README.md', 'site/src/content/docs/en/x.md']
     expect(refused('docs: x', docs)).toEqual([])
     expect(refused('chore: x', docs)).toEqual([])
-    expect(refused('docs: x', ['bun.lockb'])).toEqual(['drops-shipped-change'])
+    expect(refused('docs: x', ['bun.lock'])).toEqual(['drops-shipped-change'])
     for (const type of ['build', 'chore', 'ci', 'test']) {
-      expect(refused(`${type}: x`, ['bun.lockb', 'package.json', 'apps/desktop/Cargo.lock', 'packages/crypto/Cargo.toml'])).toEqual([])
+      expect(refused(`${type}: x`, ['bun.lock', 'package.json', 'apps/desktop/Cargo.lock', 'packages/crypto/Cargo.toml'])).toEqual([])
     }
     expect(refused('build(docker): bump the base images', ['deploy/docker/Dockerfile', 'signal-notifier/Dockerfile'])).toEqual([])
     expect(refused('ci: bump the base images', ['deploy/docker/Dockerfile'])).toEqual(['drops-shipped-change'])
@@ -869,7 +869,7 @@ describe('fail closed: the type must fit what changed', () => {
     expect(shipsSomething(['tests/x.ts', 'apps/worker/package.json'])).toBe(false)
     expect(shipsSomething(['apps/worker/package.json'])).toBe(true)
     expect(shipsSomething(['docs/QUICKSTART.md'])).toBe(true)
-    expect(shipsSomething(['package.json', 'bun.lockb', '.github/workflows/ci.yml'])).toBe(true)
+    expect(shipsSomething(['package.json', 'bun.lock', '.github/workflows/ci.yml'])).toBe(true)
     expect(shipsSomething(['orchestrator/src/x.ts', 'deploy/docker/.env.example'])).toBe(true)
     expect(shipsSomething([])).toBe(true)
   })
@@ -1278,7 +1278,7 @@ describe('check-pr — the same gate, before the merge', () => {
   // Correctly typed they need no edit; typed so that they would vanish, they are refused.
   test.each([
     ['fix(infra): deploy SIGNAL_NOTIFIER_AT_REST_SECRET (#3431)', { 'deploy/docker/.env.example': 'A=1', 'deploy/PRODUCTION_CHECKLIST.md': 'a' }],
-    ['feat(infra): docs navigation (#3455)', { 'site/src/components/Header.astro': 'a', 'bun.lockb': 'b' }],
+    ['feat(infra): docs navigation (#3455)', { 'site/src/components/Header.astro': 'a', 'bun.lock': 'b' }],
   ] as const)('%s', (title, files) => {
     expect(pr({ ...files }).run(title).why).toEqual([])
     expect(pr({ ...files }).run(title.replace(/^\w+/, 'chore')).why).toEqual(['drops-shipped-change'])

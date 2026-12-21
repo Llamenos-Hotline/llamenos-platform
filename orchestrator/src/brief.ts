@@ -100,7 +100,7 @@ export function buildBrief(item: WorkItem, lane: Lane, branch: string): Brief {
         `\`fleet/verify\` does not fail a PR for touching another lane's files; it names the lanes ` +
         `involved so they review, and there is no label to apply, so do not label the PR. CI, deploy and ` +
         `supply-chain paths (\`.github/workflows/\`, \`deploy/\`, \`Dockerfile*\`, \`Caddyfile*\`, ` +
-        `\`knope.toml\`, \`package.json\`, \`bun.lockb\`) are writable too: a PR touching them needs a ` +
+        `\`knope.toml\`, \`package.json\`, \`bun.lock\`) are writable too: a PR touching them needs a ` +
         `supply-chain-reviewer PASS (Opus) in the fleet review of its head before it can be approved; the ` +
         `review runs it for you. \`fleet/verify\` still refuses a diff holding a secret.\n\n` +
         `If the only fix you can make would be WORSE than doing nothing — deleting a feature rather than ` +

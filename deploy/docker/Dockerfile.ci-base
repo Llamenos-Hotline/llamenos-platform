@@ -17,7 +17,7 @@
 # rebuilding this image nightly safe: nothing baked in is ever
 # authoritative, so a stale or even a completely empty cache can only make
 # a job's install slower (falls back to the registry) — never wrong, and
-# `bun.lockb` / `Cargo.lock` changes in a PR are a non-issue by construction.
+# `bun.lock` / `Cargo.lock` changes in a PR are a non-issue by construction.
 #
 # ── SCOPE FOR THIS ROLLOUT ──────────────────────────────────────────────────
 # Bakes Bun + Rust only. Playwright browsers and the `install-deps` system
@@ -82,7 +82,7 @@ WORKDIR /warm
 # `--chown` on every COPY: Docker's COPY always writes as root by default
 # regardless of the active USER, so an explicit --chown is still required
 # even though everything below this point otherwise runs as `ci`.
-COPY --chown=ci:ci package.json bun.lockb ./
+COPY --chown=ci:ci package.json bun.lock ./
 COPY --chown=ci:ci packages/crypto/package.json packages/crypto/package.json
 COPY --chown=ci:ci packages/i18n/package.json packages/i18n/package.json
 COPY --chown=ci:ci packages/protocol/package.json packages/protocol/package.json

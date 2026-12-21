@@ -27,7 +27,7 @@ const tracked = (): string[] => {
   return r.stdout.split('\0').filter(Boolean)
 }
 
-const FILES = ['package.json', 'bun.lockb', 'apps/worker/package.json', 'packages/a/package.json', 'site/package.json']
+const FILES = ['package.json', 'bun.lock', 'apps/worker/package.json', 'packages/a/package.json', 'site/package.json']
 const MANIFESTS: Record<string, string> = {
   'package.json': JSON.stringify({ workspaces: ['packages/*', 'apps/worker', 'site'] }),
 }
@@ -186,7 +186,7 @@ describe('CI wiring', () => {
 
   test.each([
     'package.json',
-    'bun.lockb',
+    'bun.lock',
     'signal-notifier/package.json',
     'signal-notifier/bun.lock',
     'sip-bridge/package.json',

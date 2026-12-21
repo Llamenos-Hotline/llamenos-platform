@@ -29,7 +29,7 @@ FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a904
 # Digest pinned; refresh it with scripts/update-image-digests.sh and bump
 # every pin together in one PR.
 WORKDIR /app
-COPY package.json bun.lockb ./
+COPY package.json bun.lock ./
 # Copy workspace package.json stubs so bun can resolve the workspace graph from the
 # lockfile. Without these, --frozen-lockfile fails because the lockfile references
 # workspace packages. Without the lockfile, some @aws-sdk versions freshly downloaded
@@ -242,7 +242,7 @@ FROM app-${TARGETARCH} AS app
 # Separate from the `deps` stage above, which installs --production only.
 FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS frontend-deps
 WORKDIR /app
-COPY package.json bun.lockb ./
+COPY package.json bun.lock ./
 COPY packages/crypto/package.json packages/crypto/package.json
 COPY packages/i18n/package.json packages/i18n/package.json
 COPY packages/protocol/package.json packages/protocol/package.json

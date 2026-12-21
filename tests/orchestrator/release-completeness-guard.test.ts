@@ -169,7 +169,7 @@ describe('rail: a release that ships no installable artifact must fail (#1229)',
     // What CHECKSUMS.txt actually contained: files under client/ that were never uploaded.
     writeFileSync(
       join(dir, 'CHECKSUMS.txt'),
-      `${sha256('a')}  client/assets/uk-C-k8heMy.js\n${sha256('b')}  bun.lockb\n`,
+      `${sha256('a')}  client/assets/uk-C-k8heMy.js\n${sha256('b')}  bun.lock\n`,
     )
     const { status, output } = runGuard()
     expect(status).toBe(1)
@@ -458,7 +458,7 @@ describe('rail: the release is only published after the installers are attached 
     const run = releaseJob().steps!.find((s) => s.name === 'Compute CHECKSUMS.txt over every published file')?.run ?? ''
     expect(run).toContain('release-assets')
     expect(run).not.toMatch(/dist\b/)
-    expect(run).not.toContain('bun.lockb')
+    expect(run).not.toContain('bun.lock')
   })
 })
 

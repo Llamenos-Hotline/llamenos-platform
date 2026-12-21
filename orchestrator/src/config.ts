@@ -657,13 +657,12 @@ export const SUPPLY_CHAIN_PATHS: readonly string[] = [
   // on any PR touching these either way — this keeps the automated gate from
   // being the weaker of the two. Caught by the fleet review on #1172.
   'package.json',
-  'bun.lockb',
   // #3866: the orchestrator is the machinery that judges every PR, and the
   // release/CI scripts and toolchain manifests decide what builds and ships
   // — none of these matched before, so a `Cargo.lock` bump got no
   // supply-chain review. Basename patterns (no `/`) match the file NAME at
-  // any depth: `Cargo.toml` is every crate's manifest, `bun.lock` also covers
-  // `bun.lockb` (basename prefix), `Gemfile` also `Gemfile.lock`.
+  // any depth: `Cargo.toml` is every crate's manifest, `Gemfile` also
+  // `Gemfile.lock`.
   'orchestrator/',
   'scripts/release/',
   'scripts/ci/',

@@ -42,7 +42,7 @@ const execFileAsync = promisify(execFile)
  *
  * The first version of this design checked out the head and ran
  * `bun install` plus the CLI from it. A PR editing `package.json` (an
- * install script) or `bun.lockb` (a postinstall) therefore got arbitrary
+ * install script) or `bun.lock` (a postinstall) therefore got arbitrary
  * execution inside both gate jobs BEFORE any verdict was computed — enough
  * to force exit 0 on both and to read the review key out of the runner's
  * HOME. The judge was running the defendant's code; the review caught it.

@@ -26,8 +26,9 @@
  *     telephony wire scripts' BUN_IMAGE and scripts/update-image-digests.sh's
  *     oven/bun tags must agree too.
  *
- * The text-lockfile migration (bun.lockb → bun.lock) and its lockfile-shape
- * rail ship separately in #3883; this guard judges version pins only.
+ * The text-lockfile migration (#3883) renamed the root lockfile to bun.lock;
+ * its lockfile-shape rail is scripts/ci/text-lockfile.test.ts. This guard
+ * judges version pins only.
  *
  * A version bump is ONE PR moving every pin together; this test fails on any
  * pin left behind. Dependabot is told to ignore oven/bun (.github/dependabot.yml)

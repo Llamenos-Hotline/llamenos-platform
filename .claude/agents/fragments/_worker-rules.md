@@ -115,7 +115,7 @@ in `orchestrator/src/config.ts`: `SECRET_PATH_PATTERNS`, `TRUST_ANCHOR_FILES` an
     `/.codeqlignore`, `/deny.toml`, `/.mise.toml`, `/.mcp.json`, `CODEOWNERS`,
     `.claude/`, `scripts/ci/mac-runner-disk-guard.sh`,
     `scripts/mac-run.sh`, `tests/runner-boundary.spec.ts`, `deploy/`, `Dockerfile*`,
-    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`, `orchestrator/`,
+    `Caddyfile*`, `knope.toml`, `package.json`, `orchestrator/`,
     `scripts/release/`, `scripts/ci/`, `scripts/verify-build.sh`, `bun.lock`,
     `Cargo.toml`, `Cargo.lock`, `Package.swift`, `Package.resolved`, `Gemfile`,
     `build.gradle.kts`, `settings.gradle.kts`, `libs.versions.toml`,

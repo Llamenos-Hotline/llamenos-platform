@@ -114,7 +114,7 @@ describe('shared test harness is writable by the backend lane (#2642)', () => {
 
     it('SUPPLY_CHAIN_PATHS is unchanged in what it protects: it does not (and need not) name tests/', () => {
       expect(SUPPLY_CHAIN_PATHS.some((p) => 'tests/db-helpers.ts'.startsWith(p))).toBe(false)
-      for (const p of ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lockb']) {
+      for (const p of ['.github/workflows/', '.github/actions/', 'deploy/', 'Dockerfile*', 'Caddyfile*', 'knope.toml', 'package.json', 'bun.lock']) {
         expect(SUPPLY_CHAIN_PATHS).toContain(p)
       }
     })
