@@ -1,0 +1,35 @@
+{
+  "keepAfterCodeqlGap": null,
+  "scope": [
+    {
+      "prefix": "apps/android/app/src/test/",
+      "reason": "JVM unit tests are never shipped. CodeQL's Android job compiled debug app sources only, so this stopgap covers no less."
+    },
+    {
+      "prefix": "apps/android/app/src/androidTest/",
+      "reason": "Instrumented tests are never shipped. Their harness logs freely by design."
+    }
+  ],
+  "findings": [
+    {
+      "rule": "android_manifest_domain_config_cleartext",
+      "path": "apps/android/app/src/debug/res/xml/network_security_config.xml",
+      "reason": "Debug build only: cleartext to localhost and the emulator host, for a local dev server. The release config forbids cleartext."
+    },
+    {
+      "rule": "android_safetynet",
+      "path": null,
+      "reason": "Asks for the SafetyNet Attestation API, which Google shut down in January 2025."
+    },
+    {
+      "rule": "android_task_hijacking1",
+      "path": "apps/android/app/src/main/AndroidManifest.xml",
+      "reason": "Premise is wrong: the rule assumes targetSdk < 28 because Gradle, not the manifest, sets targetSdk = 36. Task-affinity hardening for older devices is tracked in #3916."
+    },
+    {
+      "rule": "android_task_hijacking2",
+      "path": "apps/android/app/src/main/AndroidManifest.xml",
+      "reason": "Premise is wrong: the rule assumes targetSdk < 29 because Gradle, not the manifest, sets targetSdk = 36. Task-affinity hardening for older devices is tracked in #3916."
+    }
+  ]
+}
