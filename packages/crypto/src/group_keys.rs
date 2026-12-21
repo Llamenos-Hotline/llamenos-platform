@@ -1319,8 +1319,11 @@ struct SnapshotHub {
     threads: Vec<(String, u32, String)>,
     /// The reader groups and mint-time epochs of each held generation this device minted, by `(thread, gen)`.
     #[serde(default)]
-    thread_readers: Vec<(String, u32, Vec<(String, u64)>)>,
+    thread_readers: Vec<SnapshotThreadReaders>,
 }
+
+/// `(thread, gen, readers)`, each reader a group and the epoch it stood at when the generation was minted.
+type SnapshotThreadReaders = (String, u32, Vec<(String, u64)>);
 
 impl Keyring {
     fn to_snapshot(&self) -> Snapshot {

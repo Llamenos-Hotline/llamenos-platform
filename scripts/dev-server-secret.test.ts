@@ -8,22 +8,18 @@
  *   bun test scripts/dev-server-secret.test.ts
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { cleanupTmpDirs, tmpDir } from '../tests/helpers/tmp'
 
 const REPO = join(import.meta.dir, '..')
 const LIB = join(REPO, 'scripts/lib/dev-server-secret.sh')
-const roots: string[] = []
 
-afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
-})
+afterAll(cleanupTmpDirs)
 
 /** SERVER_SECRET as a launcher in a checkout with this `.env` and environment resolves it. */
 function resolve(env: Record<string, string>, dotenv?: string): string {
-  const root = mkdtempSync(join(tmpdir(), 'dev-server-secret-'))
-  roots.push(root)
+  const root = tmpDir('dev-server-secret-')
   if (dotenv !== undefined) writeFileSync(join(root, '.env'), dotenv)
   const run = Bun.spawnSync(
     ['bash', '-c', 'set -euo pipefail; source "$1"; dev_server_secret_export "$2"; bash -c \'printf %s "$SERVER_SECRET"\'', 'x', LIB, root],

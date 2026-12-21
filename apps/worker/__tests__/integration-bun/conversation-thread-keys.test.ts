@@ -728,6 +728,34 @@ describe('device grant revocation (#3247 review)', () => {
     expect(after.length).toBeGreaterThan(0)
     expect(after.length).toBeLessThan(before.length)
   }, SCENARIO_MS)
+
+  it('deletes the grants of a removed device that joined the chain through recovery', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    await grantPending(hubId, admin)
+    const [held] = await db.select().from(groupGrants).where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, vol1.pubkey)))
+    const devicePubkey = bytesToHex(ed25519.getPublicKey(randomBytes(32)))
+    const kem = bytesToHex(ml_kem768_x25519.keygen(randomBytes(32)).publicKey)
+    const { rkeyId } = JSON.parse(v2ServerCallJson(JSON.stringify({ op: 'rkeyId', format: DEVICE_KEM_FORMAT, rkey: kem }))) as { rkeyId: string }
+    await db.insert(groupGrants).values({ ...held, rkeyId })
+    const store = async (linkType: string, payload: Record<string, unknown>) => {
+      const seqNo = vol1.head.seq + 1
+      const hash = bytesToHex(randomBytes(32))
+      await db.insert(sigchainLinks).values({ id: crypto.randomUUID(), userPubkey: vol1.pubkey, seqNo, linkType, payload, signature: '00'.repeat(64), prevHash: vol1.head.hash, hash })
+      vol1.head = { seq: seqNo, hash }
+    }
+    const owned = async () => (await db.select({ rkeyId: groupGrants.rkeyId }).from(groupGrants)
+      .where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, vol1.pubkey)))).map(row => row.rkeyId)
+
+    // The payload fields the crate's `recovery_device_add` arm reads (sigchain.rs).
+    await store('recovery-device-add', { type: 'recovery_device_add', devicePubkey, encryptionPubkey: kem, format: DEVICE_KEM_FORMAT })
+    await db.transaction(tx => deleteRevokedDeviceGrantsInTx(tx, vol1.pubkey, devicePubkey, [hubId]))
+    expect(await owned()).toContain(rkeyId)
+
+    await store('device_remove', { type: 'device_remove', deviceId: 'recovered', devicePubkey })
+    await db.transaction(tx => deleteRevokedDeviceGrantsInTx(tx, vol1.pubkey, devicePubkey, [hubId]))
+    expect(await owned()).not.toContain(rkeyId)
+    expect(await owned()).toContain(held.rkeyId)
+  }, SCENARIO_MS)
 })
 
 describe('removal of a responder releases their threads (#2961 Model 3)', () => {

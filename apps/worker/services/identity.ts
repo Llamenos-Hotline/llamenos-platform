@@ -2227,11 +2227,11 @@ export class IdentityService {
       }
 
       if (device.ed25519Pubkey) {
-        const removedOnChain = await deleteRevokedDeviceGrantsInTx(tx, pubkey, device.ed25519Pubkey, hubIds)
-        if (removedOnChain) {
-          const { deletePukEnvelopesForDevicePubkey } = await import('./crypto-keys')
-          await deletePukEnvelopesForDevicePubkey(tx, pubkey, device.ed25519Pubkey)
-        }
+        // Two independent deletions: a device whose link names no format-2 key
+        // holds no group grant, but its PUK envelopes must still go.
+        await deleteRevokedDeviceGrantsInTx(tx, pubkey, device.ed25519Pubkey, hubIds)
+        const { deletePukEnvelopesForDevicePubkey } = await import('./crypto-keys')
+        await deletePukEnvelopesForDevicePubkey(tx, pubkey, device.ed25519Pubkey)
       }
 
       // 2. Delete device record
@@ -3002,7 +3002,7 @@ export async function deleteRevokedDeviceGrantsInTx(
   pubkey: string,
   devicePubkey: string,
   hubIds: readonly string[],
-): Promise<boolean> {
+): Promise<void> {
   const links = await tx
     .select({ payload: sigchainLinks.payload })
     .from(sigchainLinks)
@@ -3010,15 +3010,16 @@ export async function deleteRevokedDeviceGrantsInTx(
     .orderBy(asc(sigchainLinks.seqNo))
   const addedIndex = links.findIndex(link => {
     const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
-    return (payload.type === 'user_init' || payload.type === 'device_add') && payload.devicePubkey === devicePubkey
+    return (payload.type === 'user_init' || payload.type === 'device_add' || payload.type === 'recovery_device_add')
+      && payload.devicePubkey === devicePubkey
   })
   const added = links[addedIndex]?.payload as { encryptionPubkey?: unknown; format?: unknown } | undefined
-  if (typeof added?.encryptionPubkey !== 'string' || typeof added.format !== 'number') return false
+  if (typeof added?.encryptionPubkey !== 'string' || typeof added.format !== 'number') return
   const removed = links.slice(addedIndex + 1).some(link => {
     const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
     return payload.type === 'device_remove' && payload.devicePubkey === devicePubkey
   })
-  if (!removed) return false
+  if (!removed) return
   const { v2ServerCall } = await import('@llamenos/crypto/ffi')
   const { rkeyId } = v2ServerCall('rkeyId', { format: added.format, rkey: added.encryptionPubkey })
   const { lockHubChainExclusive } = await import('./hub-chain')
@@ -3031,7 +3032,6 @@ export async function deleteRevokedDeviceGrantsInTx(
       eq(groupGrants.rkeyId, rkeyId),
     ))
   }
-  return true
 }
 
 /**

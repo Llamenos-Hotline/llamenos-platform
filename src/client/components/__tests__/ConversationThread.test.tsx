@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }) }))
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ hasDeviceKey: true, publicKey: 'a'.repeat(64) }) }))
-vi.mock('@/lib/platform', () => ({ decryptMessage: mocks.decrypt }))
+vi.mock('@/lib/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/platform')>()),
+  decryptMessage: mocks.decrypt,
+}))
 vi.mock('@/lib/thread-keys', () => ({ adoptThread: mocks.adopt, openThreadMessage: mocks.open }))
 vi.mock('@/lib/hub-owned', () => ({ useActiveHubId: () => 'hub-1' }))
 vi.mock('@/lib/key-manager', () => ({ isUnlocked: () => true }))
