@@ -21,7 +21,7 @@ on:
     branches: [main]
     paths:
       - 'package.json'
-      - 'bun.lockb'
+      - 'bun.lock'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       # The files that can mute an advisory: editing one must re-run the expiry
@@ -34,7 +34,7 @@ on:
   pull_request:
     paths:
       - 'package.json'
-      - 'bun.lockb'
+      - 'bun.lock'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - 'deny.toml'

@@ -40,7 +40,7 @@ WORKDIR /build
 # Copy workspace package.json files so bun can resolve the lockfile.
 # packages/shared has no package.json — bun's workspace glob skips
 # directories without one, so it doesn't need a stub.
-COPY package.json bun.lockb ./
+COPY package.json bun.lock ./
 COPY site/package.json site/
 COPY apps/worker/package.json apps/worker/
 COPY src/client/package.json src/client/package.json

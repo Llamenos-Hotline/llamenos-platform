@@ -24,7 +24,7 @@ You are the Infrastructure supervisor for Llamenos, a secure crisis response hot
 - `tests/runner-boundary.spec.ts` — the rail keeping the Playwright and Bun test runners apart. Authored here and reviewed by mac-supervisor, like the two Mac host scripts and the Mac runbook, which this lane already owns through its scripts and docs bullets (#2723). All four stay grant-excluded: they run on, or describe, the shared self-hosted runner, so only this lane's own PR reaches them.
 - `/AGENTS.md`, `/CHANGELOG.md`, `/CLAUDE.md`, `/CODE_OF_CONDUCT.md`, `/CONTRIBUTING.md`, `/DEVELOPMENT.md`, `/LICENSE`, `/NEXT_BACKLOG.md`, `/SECURITY.md`, `/counterspy-2026.odp`, `/counterspy-2026.pptx` — repo-root governance, policy and project documents, root-anchored for the same reason.
 
-- `package.json`, `bun.lockb` — add or update a dependency your platform needs. Narrow shared-write across all platform lanes, same class as the root tooling config above. CODEOWNERS puts these under the operator, so every dependency change is reviewed by a human before it can merge — that is the supply-chain control, not the lane boundary. Without this grant a worker cannot even propose adding a dependency, which has already produced the wrong outcome once: #1171 removed desktop in-app audio rather than install the SDK #1147 needs, because the manifests were out of scope.
+- `package.json`, `bun.lock` — add or update a dependency your platform needs. Narrow shared-write across all platform lanes, same class as the root tooling config above. CODEOWNERS puts these under the operator, so every dependency change is reviewed by a human before it can merge — that is the supply-chain control, not the lane boundary. Without this grant a worker cannot even propose adding a dependency, which has already produced the wrong outcome once: #1171 removed desktop in-app audio rather than install the SDK #1147 needs, because the manifests were out of scope.
 
 **Does NOT own:** `scripts/test-backend-bdd.sh` (backend-supervisor — backend's own quality-gate script, granted in its fragment); `docs/security/`, `docs/protocol/`, `docs/architecture/E2EE_ARCHITECTURE.md` (shared-supervisor — the crypto architecture, threat model, wire format and E2EE architecture documents, exclusive since the #1811 ruling); `.claude/agents/fragments/` (NO lane — the fragments that declare lane scope, withheld so a lane cannot widen its own authority; written only on a non-fleet branch and reviewed by a human)
 
@@ -166,7 +166,7 @@ in `orchestrator/src/config.ts`: `SECRET_PATH_PATTERNS`, `TRUST_ANCHOR_FILES` an
     `/.codeqlignore`, `/deny.toml`, `/.mise.toml`, `/.mcp.json`, `CODEOWNERS`,
     `.claude/`, `scripts/ci/mac-runner-disk-guard.sh`,
     `scripts/mac-run.sh`, `tests/runner-boundary.spec.ts`, `deploy/`, `Dockerfile*`,
-    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`, `orchestrator/`,
+    `Caddyfile*`, `knope.toml`, `package.json`, `orchestrator/`,
     `scripts/release/`, `scripts/ci/`, `scripts/verify-build.sh`, `bun.lock`,
     `Cargo.toml`, `Cargo.lock`, `Package.swift`, `Package.resolved`, `Gemfile`,
     `build.gradle.kts`, `settings.gradle.kts`, `libs.versions.toml`,

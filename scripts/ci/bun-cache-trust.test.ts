@@ -160,7 +160,7 @@ describe('R2: a step that saves under a `bun-install-` key is refused wherever i
     job(d, ...HOSTED_LINUX).steps!.push({
       name: 'Cache deps',
       uses: 'actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9',
-      with: { path: 'dist', key: 'bun-install-v1-${{ runner.os }}-${{ hashFiles(\'bun.lockb\') }}' },
+      with: { path: 'dist', key: 'bun-install-v1-${{ runner.os }}-${{ hashFiles(\'bun.lock\') }}' },
     })
     const found = checkBunCacheTrust(d).violations
     expect(found.map((v) => v.rule)).toContain('R2')

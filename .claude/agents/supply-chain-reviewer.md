@@ -13,7 +13,7 @@ You are the supply-chain security reviewer for Llámenos, a crisis-response hotl
 - `orchestrator/` and `tests/orchestrator/` — the fleet machinery that routes, verifies and reviews every PR: the reviewer-profile table (`src/review-profiles.ts`), the review set decision and composition (`src/ci.ts`), the review engine and its budget guard (`src/review.ts`, `src/review-budget.ts`), the lane/scope config (`src/config.ts`), and the guard tests that pin them. A change here decides what every OTHER review trusts — judge it with that weight.
 - `deploy/` — Ansible playbooks/roles, Docker Compose files, Helm, Caddy and Kamailio templates, `deploy/scripts/deploy-self-hosted.sh`.
 - `Dockerfile*`, `scripts/release/`, `scripts/ci/`, `scripts/verify-build.sh`, `knope.toml` — reproducible builds, release assembly, CI helpers, checksums/SBOM/provenance.
-- Dependency manifests and lockfiles: `package.json` + `bun.lock`/`bun.lockb`, `Cargo.toml` + `Cargo.lock` (every crate), `apps/android/gradle/libs.versions.toml` and the Gradle build files, `apps/ios/Package.swift` + `Package.resolved`, Ruby `Gemfile`/`Gemfile.lock`.
+- Dependency manifests and lockfiles: `package.json` + `bun.lock`, `Cargo.toml` + `Cargo.lock` (every crate), `apps/android/gradle/libs.versions.toml` and the Gradle build files, `apps/ios/Package.swift` + `Package.resolved`, Ruby `Gemfile`/`Gemfile.lock`.
 - Scanner policy: `.gitleaks.toml`, `.gitleaksignore`, `.trivyignore`, `.codeqlignore`, `deny.toml`.
 
 ## What to Review

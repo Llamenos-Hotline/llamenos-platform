@@ -28,7 +28,7 @@ You are the Backend supervisor for Llamenos, a secure crisis response hotline ap
 - `scripts/test-backend-bdd.sh` — backend's own quality-gate script (`bun run test:backend:bdd` in package.json)
 
 - `drizzle/`, `drizzle.config.ts` — the migrations that apply the schema under apps/worker/db/schema/, which backend already owns. Owning the schema without the migration is not a narrower grant, it is an impossible one: the column cannot exist without both. Every instance of this gap in the audit produced the same failure — a worker inventing an in-process substitute for a column it could not add (#1175 hashed a deliberately falsified created_at into the audit chain instead of adding a seq column; #1176 put ring leg SIDs in a process-local TTL map that does not survive a restart or a second replica). Migrations are reviewed like any other backend change; migration-drift in CI is the guard that they match the schema.
-- `package.json`, `bun.lockb` — add or update a dependency your platform needs. Narrow shared-write across all platform lanes, same class as the root tooling config above. CODEOWNERS puts these under the operator, so every dependency change is reviewed by a human before it can merge — that is the supply-chain control, not the lane boundary. Without this grant a worker cannot even propose adding a dependency, which has already produced the wrong outcome once: #1171 removed desktop in-app audio rather than install the SDK #1147 needs, because the manifests were out of scope.
+- `package.json`, `bun.lock` — add or update a dependency your platform needs. Narrow shared-write across all platform lanes, same class as the root tooling config above. CODEOWNERS puts these under the operator, so every dependency change is reviewed by a human before it can merge — that is the supply-chain control, not the lane boundary. Without this grant a worker cannot even propose adding a dependency, which has already produced the wrong outcome once: #1171 removed desktop in-app audio rather than install the SDK #1147 needs, because the manifests were out of scope.
 
 **Does NOT own:** `tests/` root, `tests/*.spec.ts`, `tests/*.test.ts`, `tests/mocks/` (desktop-supervisor — the rest of the tests/ tree: the Playwright and Bun suites at its root, the IPC mocks, and every non-backend directory directly under tests/steps/, apart from the shared fixtures file granted above; the shared harness modules at the tests/ root are the shared-write class granted in Owned paths, not this); `packages/test-specs/` outside its features/ subdirectory (shared-supervisor — coverage tooling under tools/ and repo docs; features/ is shared-write, see Owned paths); `packages/i18n/languages.ts`, `packages/i18n/tools/` (shared-supervisor — locale list, codegen, validators)
 
@@ -176,7 +176,7 @@ in `orchestrator/src/config.ts`: `SECRET_PATH_PATTERNS`, `TRUST_ANCHOR_FILES` an
     `/.codeqlignore`, `/deny.toml`, `/.mise.toml`, `/.mcp.json`, `CODEOWNERS`,
     `.claude/`, `scripts/ci/mac-runner-disk-guard.sh`,
     `scripts/mac-run.sh`, `tests/runner-boundary.spec.ts`, `deploy/`, `Dockerfile*`,
-    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`, `orchestrator/`,
+    `Caddyfile*`, `knope.toml`, `package.json`, `orchestrator/`,
     `scripts/release/`, `scripts/ci/`, `scripts/verify-build.sh`, `bun.lock`,
     `Cargo.toml`, `Cargo.lock`, `Package.swift`, `Package.resolved`, `Gemfile`,
     `build.gradle.kts`, `settings.gradle.kts`, `libs.versions.toml`,

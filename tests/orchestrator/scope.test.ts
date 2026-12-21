@@ -99,7 +99,7 @@ describe('checkScope', () => {
         'drizzle/',
         'drizzle.config.ts',
         'package.json',
-        'bun.lockb',
+        'bun.lock',
       ])
       expect(backend.notOwned).toEqual([
         'tests/',
@@ -139,7 +139,7 @@ describe('checkScope', () => {
         'packages/i18n/locales/',
         'packages/i18n/deferred.json',
         'package.json',
-        'bun.lockb',
+        'bun.lock',
       ])
       expect(desktop.notOwned).toEqual([
         'tests/steps/backend/',
