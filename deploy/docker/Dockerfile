@@ -278,7 +278,7 @@ RUN bun run build
 # Digest bump (issue #650, 2026-09-20): refreshes the Alpine package layer
 # (curl/c-ares/libcrypto3/libssl3 CVEs) under the same 2.11.4 tag — same Caddy
 # version, no behavior change. See the `static` stage below for the matching bump.
-FROM caddy:2.11.9-builder-alpine@sha256:86e132d1d6db8850352b2dbc15f82a4cb25363ac305ee41e11405873e5931f37 AS caddy-builder
+FROM caddy:2.11.9-builder-alpine@sha256:9b3b78b3c3217d80a9c3b1ed0bef225f88a08b13b6ab49d2acb9c25236ce2d8b AS caddy-builder
 # Module floor (#3270, 2026-12-01): Caddy 2.11.9 resolves golang.org/x/net
 # v0.60.0, which carries CVE-2026-78661 (HIGH, x/net/html DoS via crafted HTML
 # input; fixed in 0.62.0). No Caddy release resolves >= 0.62.0 yet, so the build
