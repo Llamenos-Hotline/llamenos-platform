@@ -9,10 +9,16 @@
 #
 # This scheduled check is that notice. scripts/ci/check-bun-image-digests.sh
 # compares every digest-pinned oven/bun reference in the repo against the
-# registry's current digest for the pinned tag. A stale digest opens (or
-# comments on) ONE `ci`-labelled issue found by a fixed title prefix; the first
-# green run closes it. An open issue therefore always means "a pinned digest is
-# stale". A repeat of an unchanged stale set adds no comment.
+# registry's current digest for the pinned tag. A stale digest (script exit 1)
+# opens (or comments on) ONE `ci`-labelled issue found by a fixed title prefix;
+# the first green run closes it. An open issue therefore always means "a pinned
+# digest is stale". A repeat of an unchanged stale set adds no comment.
+#
+# A registry failure is NOT staleness (#3904): when pull/inspect fails the
+# script exits 2 with the docker error in the report, and the run fails WITHOUT
+# filing an issue — the error is in the check step's log, not in a misleading
+# "stale digest" issue. The report tees stdout AND stderr so the error is never
+# lost.
 #
 # A detector, not a gate: it blocks nothing and is not a required check. The
 # weekly schedule exists because staleness happens without a commit — the
@@ -54,12 +60,27 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          bash scripts/ci/check-bun-image-digests.sh | tee "$RUNNER_TEMP/digest-report.txt"
+          # stderr joins the report: a registry failure must be readable in the
+          # run log, not lost (#3904). The exit code decides the report path:
+          # 1 = stale verdict, anything else = no verdict.
+          code=0
+          bash scripts/ci/check-bun-image-digests.sh 2>&1 | tee "$RUNNER_TEMP/digest-report.txt" || code="${PIPESTATUS[0]}"
+          printf '%s\n' "$code" > "$RUNNER_TEMP/digest-exit-code"
+          exit "$code"
 
       - name: Report a stale digest
         if: steps.check.outcome == 'failure'
         run: |
           set -euo pipefail
+          CODE="$(cat "$RUNNER_TEMP/digest-exit-code")"
+          if [ "$CODE" != "1" ]; then
+            # No staleness verdict (registry unreachable, or a repo
+            # misconfiguration): fail the run WITHOUT filing. An open
+            # [bun-image-digest] issue must always mean "a pin is stale"; the
+            # check step's report carries the actual error (#3904).
+            echo "::error::digest check gave no staleness verdict (exit $CODE) — no issue filed; see the check step's report"
+            exit 1
+          fi
           PREFIX='[bun-image-digest]'
           REPORT="$RUNNER_TEMP/digest-report.txt"
           SIGNATURE="$(grep -Eo 'sha256:[0-9a-f]{64}' "$REPORT" | sort -u | sha256sum | cut -d' ' -f1)"
@@ -87,7 +108,7 @@ jobs:
           else
             LAST="$(gh issue view "$OPEN" --repo "$REPO" --json body,comments \
               -q '[.body, (.comments[].body)] | map(select(contains("<!-- bun-image-digest-signature:"))) | last // ""' \
-              | grep -o '<!-- bun-image-digest-signature:[0-9a-f]* -->' | tail -n1 || true)"
+              | grep -o '<!-- bun-image-digest-signature: [0-9a-f]* -->' | tail -n1 || true)"
             if [[ "$LAST" != "<!-- bun-image-digest-signature: $SIGNATURE -->" ]]; then
               gh issue comment "$OPEN" --repo "$REPO" --body-file "$BODY"
             else
