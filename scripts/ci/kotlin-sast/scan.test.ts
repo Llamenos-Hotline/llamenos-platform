@@ -108,7 +108,8 @@ const FAKE_SEMGREP = `
 import { readFileSync } from 'node:fs'
 const argv = process.argv.slice(2)
 let scanned = argv.slice(argv.indexOf('--') + 1)
-const mode = scanned.some((p) => p.startsWith('apps/android/')) ? process.env.FAKE_SEMGREP : 'ok'
+// The app is in the run, not canaries alone.
+const mode = scanned.length > 2 ? process.env.FAKE_SEMGREP : 'ok'
 if (mode === 'killed') process.kill(process.pid, 'SIGKILL')
 if (mode === 'empty') process.exit(0)
 if (mode === 'unread') scanned = scanned.slice(1)
