@@ -557,7 +557,7 @@ the active `gh` login, turns every later fleet review of it into a `COMMENT`.
 
 **Operator-side, once:** create the `fleet-review` environment with a
 deployment-branch rule of `main` only, and store the reviewer identity's
-token in it as `FLEET_REVIEWER_TOKEN` (fine-grained, this repository, Pull
+token in it as `FLEET_REVIEW_TOKEN` (fine-grained, this repository, Pull
 requests: write). The identity must be a code owner for its approval to
 count, and must not be the PR's author — GitHub refuses a review of your own
 PR, and fleet PRs are authored by `llamenos-auto`.

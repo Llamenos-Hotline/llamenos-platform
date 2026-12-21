@@ -2657,7 +2657,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     const code = codeOf(reviewRequestYaml())
     expect(code).toContain('GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}')
     expect(code).not.toContain('secrets.GITHUB_TOKEN')
-    expect(code).not.toContain('FLEET_REVIEWER_TOKEN')
+    expect(code).not.toContain('FLEET_REVIEW_TOKEN')
   })
 })
 

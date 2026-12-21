@@ -37,7 +37,7 @@
 #
 # OPERATOR-SIDE: create the `fleet-review` environment with a deployment-
 # branch rule of `main` only, and store a token for the reviewer identity in
-# it as `FLEET_REVIEWER_TOKEN` (fine-grained, this repository, Pull requests:
+# it as `FLEET_REVIEW_TOKEN` (fine-grained, this repository, Pull requests:
 # write). The identity must be a code owner for its APPROVE to count, and must
 # not be the PR's author — GitHub refuses a review of your own PR, and fleet
 # PRs are authored by llamenos-auto.
@@ -259,7 +259,7 @@ jobs:
 
       - name: Post the review
         env:
-          GH_TOKEN: ${{ secrets.FLEET_REVIEWER_TOKEN }}
+          GH_TOKEN: ${{ secrets.FLEET_REVIEW_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ needs.review.outputs.head_sha }}
@@ -274,7 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::error::FLEET_REVIEWER_TOKEN is not set in the fleet-review environment — the review was not posted"
+            echo "::error::FLEET_REVIEW_TOKEN is not set in the fleet-review environment — the review was not posted"
             exit 1
           fi
           event="$(jq -r '.event' "$PAYLOAD")"
