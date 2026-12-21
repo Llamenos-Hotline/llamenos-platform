@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
   analyseCarrierUniqueness, analyseForeignCarriers, analyseRequiredContextCreation, concurrencyGroupOn, HEAD_EVENTS, jobNameOn,
   repoWorkflows, RULESET_REQUIRED_CONTEXTS, SAMPLE_HEAD, type Workflow,
@@ -314,6 +314,65 @@ describe('a reopen creates no carrier, and says so when the head has none (#2816
 describe('no workflow posts a required context by hand (#2816)', () => {
   it('holds as committed', () => {
     expect(analyseForeignCarriers(real)).toEqual([])
+  })
+
+  it('refuses a hand-posted status whose context cannot be proven non-required', () => {
+    const broken = mutateAll('ios-e2e-on-demand.yml', [
+      'const statusContext = `ios-e2e/on-demand/pr-${eventPr.number}`',
+      'const statusContext = process.env.STATUS_CONTEXT',
+    ])
+    expect(analyseForeignCarriers(broken).join('\n')).toMatch(/ios-e2e-on-demand\.yml#preflight: creates a check run or commit status by hand/)
+  })
+
+  it.each(RULESET_REQUIRED_CONTEXTS)('refuses an advisory status that uses the required name %s', (name) => {
+    const broken = mutate('ios-e2e-on-demand.yml', /const statusContext = `ios-e2e\/on-demand\/pr-\$\{(?:eventPr\.)?number\}`/g, `const statusContext = '${name}'`)
+    const violations = analyseForeignCarriers(broken).join('\n')
+    expect(violations).toMatch(/ios-e2e-on-demand\.yml#preflight: creates a check run or commit status by hand/)
+    expect(violations).toMatch(/ios-e2e-on-demand\.yml#publish-pr-result: creates a check run or commit status by hand/)
+  })
+
+  // #3756: the advisory-status exemption covers a whole github-script step, so
+  // every way of writing from that step has to be proven, not just the first.
+  const scriptStep = (script: string): Workflow[] => [{
+    file: 'synthetic.yml',
+    text: stringifyYaml({ jobs: { post: { steps: [{ uses: 'actions/github-script@v8', with: { script } }] } } }),
+  }]
+  const flagged = (script: string): string[] => analyseForeignCarriers(scriptStep(script))
+  const post = (context: string): string => `await github.rest.repos.createCommitStatus({ ...context.repo, sha, ${context} })`
+  const SAFE = post("context: 'advisory/lint'")
+
+  it.each([
+    ['one literal context', SAFE],
+    ['an inline template', post('context: `advisory/pr-${number}`')],
+    ['a const template', `const name = \`advisory/pr-\${number}\`\n${post('context: name')}`],
+    ['two safe writes and a read', `await github.rest.pulls.get({})\n${SAFE}\n${post('context: "advisory/test"')}`],
+  ])('admits an advisory status: %s', (_label, script) => {
+    expect(flagged(script)).toEqual([])
+  })
+
+  it.each([
+    ['a later checks.create', `${SAFE}\nawait github.rest.checks.create({ ...context.repo, name: 'ci-status' })`],
+    ['a later gh api check-runs POST', `${SAFE}\nawait exec.exec('gh api -X POST repos/o/r/check-runs -f name=ci-status')`],
+    ['a later request() check-runs POST', `${SAFE}\nawait github.request('POST /repos/o/r/check-runs', { name: 'ci-status' })`],
+    ['a later second status under a required name', `${SAFE}\n${post("context: 'gitleaks'")}`],
+    ['a concatenated context', post("context: 'ci-' + 'status'")],
+    ['a computed declaration', `const name = 'x' + process.env.NAME\n${post('context: name')}`],
+    ['a conditional context', post("context: ok ? 'advisory' : 'ci-status'")],
+    ['a comment standing in for a shorthand context', `// context: 'advisory'\n${post('context')}`],
+    ['a shorthand context', `const context = 'advisory'\n${post('context')}`],
+    ['an unrelated context: occurrence', `const other = { context: 'advisory' }\nawait github.rest.repos.createCommitStatus(other)`],
+    ['a spread that can replace the context', post("context: 'advisory', ...overrides")],
+    ['a computed key that can replace the context', post("context: 'advisory', [key]: 'ci-status'")],
+    ['a later duplicate context key', post("context: 'advisory', context: process.env.NAME")],
+    ['a required name in another case', post("context: 'CI-Status'")],
+    ['a name bound twice', `const name = 'advisory'\nfor (const name of names) { ${post('context: name')} }`],
+    ['a const from a block that does not enclose the call', `{ const name = 'advisory' }\n${post('context: name')}`],
+    ['an aliased writer', `${SAFE}\nconst write = github.rest.repos.createCommitStatus\nawait write({ context: 'ci-status' })`],
+    ['a destructured client', `${SAFE}\nconst { rest } = github\nawait rest.checks.create({ name: 'ci-status' })`],
+    ['a later exec() the text scan cannot read', `${SAFE}\nawait exec.exec('gh', ['api', '-X', 'POST', 'repos/o/r/check-runs'])`],
+    ['a script that does not parse', `${SAFE}\n)`],
+  ])('refuses %s', (_label, script) => {
+    expect(flagged(script).join('\n')).toMatch(/synthetic\.yml#post: creates a check run or commit status by hand/)
   })
 
   it.each([

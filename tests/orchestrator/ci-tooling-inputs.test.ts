@@ -346,7 +346,7 @@ describe('boundaries: each step flag is set by exactly its inputs (#3800)', () =
         'package.json', 'bun.lock', 'deploy/scripts/deploy-self-hosted.sh', 'deploy/docker/Dockerfile', 'src/client/package.json',
         'Dockerfile.build', CI, SCRIPT],
       ['apps/worker/routes/hubs.ts', 'apps/worker/services/records.ts', 'apps/worker/lib/config.ts',
-        'apps/android/app/src/main/java/X.kt', 'apps/ios/Sources/App/AppState.swift', 'packages/protocol/schemas/hubs.ts',
+        'apps/android/app/src/main/java/X.kt', 'apps/ios/Sources/App/AppState.swift', 'apps/ios/scripts/other.py', 'packages/protocol/schemas/hubs.ts',
         'drizzle/migrations/20260101000000_x.sql', 'deploy/docker/Caddyfile', 'docs/runbooks/migrations.md']],
   ])('%s', (flag, setBy, notSetBy) => {
     for (const f of setBy) expect(classify([f])[flag], `${f} must set ${flag}`).toBe('true')

@@ -2,7 +2,11 @@
 #
 # Called by ci.yml's `ios-e2e` job whenever a change touches iOS paths, which
 # puts it inside the `ci-status` required aggregate: a failing UI test blocks
-# the merge. Also runnable by hand (workflow_dispatch) for a full re-run.
+# the merge. Also runnable by hand (workflow_dispatch) against main, and called
+# by ios-e2e-on-demand.yml for a same-repository PR that asks with an
+# ios-e2e-* label; that run is advisory. Every caller grants this workflow read
+# scopes only, so no job here may ask for more: GitHub would fail the caller at
+# startup, even for a job it then skips.
 #
 # History this replaces (#661, #1221): from 2026-05-04 (#168) the UI target was
 # not a member of the `Llamenos` scheme's test action, so `build-for-testing`
@@ -39,6 +43,12 @@ on:
           so an unset or unrecognised value never silently narrows the gate.
         type: string
         default: full
+      shard-matrix:
+        description: >-
+          JSON `ui` matrix entries replacing the tier's full set, to run some of
+          its shards. The shard total stays the tier's. Empty runs them all.
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       include-quarantined:
@@ -131,9 +141,6 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
-      # Read-only; queue-early-exit reads this run's job list (#3787). A called
-      # workflow can hold no permission its caller (ci.yml's ios-e2e) does not grant.
-      actions: read
     # 45 minutes for the build itself (measured max 10.0 over 71 green Mac
     # builds), PLUS the disk guard's 36-minute step cap below and the serialized
     # install's 40-minute ceiling: 45 + 36 + 40 = 121. Neither wait may come out
@@ -185,16 +192,21 @@ jobs:
             exit 1
           fi
 
+      # A manual run of THIS workflow is main only: refuse it before checkout,
+      # rather than quietly test main and list the result under the branch that
+      # was asked for. `workflow_ref` names the top-level workflow, so a manual
+      # CI run of a branch, which calls this one, still tests that branch.
+      - name: Refuse a manual run of this workflow from any ref but main
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          contains(github.workflow_ref, '/.github/workflows/ios-e2e.yml@') &&
+          github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::ios-e2e/build FAILED: a manual run of this workflow is main only; dispatch CI (ci.yml) to test a branch"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A merge-queue run is decided by its first real failure; if a watched job has already
-      # really failed this job stops here, on a failed step (never a cancellation), before it
-      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
-      - name: "queue-early-exit:ios-e2e"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
 
       # Disk headroom, before anything expensive and before this job creates a
       # simulator or a build product.
@@ -211,13 +223,14 @@ jobs:
       # read; an agent that crashes produces nothing.
       #
       # The same step reclaims, and that half has to live HERE rather than in
-      # a teardown step: a crashed or cancelled job runs no `if: always()`, so
-      # its simulator (2.4-2.6 GiB of device data, measured) leaks permanently
-      # and the volume ratchets down ~5 GiB per incident. Job start is the only
-      # point guaranteed to run however the previous job died — the same
-      # reasoning #1639 applies to the backend port it leaks for the same
-      # reason. It deletes only what it can prove CI created; read the script
-      # header for what it refuses to touch and why.
+      # a teardown step: a cancelled job DOES run its `if: always()` steps, but a
+      # crashed/lost runner runs none of them, so its simulator (2.4-2.6 GiB of
+      # device data, measured) leaks permanently and the volume ratchets down
+      # ~5 GiB per incident. Job start is the only point guaranteed to run
+      # however the previous job died — the same reasoning #1639 applies to the
+      # backend port it leaks for the same reason. It deletes only what it can
+      # prove CI created; read the script header for what it refuses to touch
+      # and why.
       #
       # A no-op on a GitHub-hosted runner: that VM is thrown away after the
       # job and shares nothing with anybody.
@@ -589,12 +602,6 @@ jobs:
           cache-bin: false
           workspaces: packages/crypto
 
-      # Between batches (#3787): see the first queue-early-exit step of this job.
-      - name: "queue-early-exit:ios-e2e:before-crypto-build"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
-
       - name: Build crypto XCFramework
         if: steps.xcframework-cache.outputs.cache-hit != 'true'
         run: |
@@ -770,52 +777,16 @@ jobs:
           # leaves behind (#2644). Never fails the step.
           bash scripts/ci/mac-runner-disk-guard.sh delete-sim "${{ steps.sim.outputs.udid }}"
 
-  # Run 50579210180 proved the shards' early-exit markers, but they waited
-  # unassigned for Macs for 32-36 minutes after ios-build-test really failed.
-  # Once the build has finished, classify that watched job on hosted Linux. Only
-  # the shared helper's positive verdict selects Linux below; normal, unknown,
-  # infrastructure and non-merge-group outcomes keep the exact Mac label set.
-  # This job succeeds so the shard itself can run its unchanged, unconditional
-  # helper step and conclude failure with the existing marker (#3787).
-  early_exit_route:
-    name: early-exit routing
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      early_exit: ${{ steps.route.outputs.early_exit }}
-      # "Re-run failed jobs" reuses a successful routing job and its outputs.
-      # Shards accept its Linux verdict only from their own run attempt.
-      run_attempt: ${{ github.run_attempt }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - name: Classify the watched job for shard routing
-        id: route
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bun scripts/ci/queue-early-exit.ts route --watch '^ios-build-test$'
-
   ui:
     name: ui (${{ matrix.shard }})
-    needs: [build, early_exit_route]
-    # Routing is an optimization, not a prerequisite for testing. If its job
-    # fails, its outputs are empty and every shard takes the Mac fallback below.
-    # A failed build or a cancelled run still skips the shards.
+    needs: build
+    # A failed build or a cancelled run still skips the shards. A run already
+    # decided by another job's failure is cancelled by ci.yml's `fail-fast`
+    # watcher (#3869) — queued shards included — so no shard waits out a Mac
+    # slot for a result nobody can use.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
-    # Normally the same self-hosted macOS runners as `build`. An already-decided
-    # merge-group shard instead starts on hosted Linux, runs queue-early-exit as
-    # its first post-checkout check, and fails there before any Mac-only setup.
-    # A successful routing job from an earlier attempt is reused by "re-run
-    # failed jobs"; its attempt output must match or the retried shard uses a Mac.
-    # This is where the capacity actually goes: GitHub's cap is 5 concurrent
-    # macOS jobs REPO-WIDE, so a
+    # The same self-hosted macOS runners as `build`. This is where the capacity
+    # actually goes: GitHub's cap is 5 concurrent macOS jobs REPO-WIDE, so a
     # full-tier PR's four shards took FOUR of the repo's five slots and two
     # such PRs saturated everything. Here they take none.
     #
@@ -839,11 +810,7 @@ jobs:
     # the default `queue: single` CANCELS the older pending job, which in a
     # merge group is an ejection. The concurrency knob that matters is the
     # runner count, and it lives on the host (see `build`).
-    runs-on: ${{ needs.early_exit_route.result == 'success'
-      && needs.early_exit_route.outputs.run_attempt == github.run_attempt
-      && needs.early_exit_route.outputs.early_exit == 'true'
-      && 'ubuntu-24.04'
-      || fromJSON('["self-hosted", "macOS", "ARM64", "ios-e2e"]') }}
+    runs-on: [self-hosted, macOS, ARM64, ios-e2e]
     permissions:
       contents: read
       # Read-only, used ONLY by the XCUITest step to ask what this run's other
@@ -858,13 +825,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `--total` below is `strategy.job-total`, so the shard count follows
-        # this list automatically — the smoke tier partitions its own classes
-        # across 2 shards rather than running a fraction of the full 4.
+        # `--total` below is the TIER's shard count, not this list's length: the
+        # smoke tier partitions its own classes across 2 shards rather than
+        # running a fraction of the full 4, and `shard-matrix` can name a
+        # single shard of either. tests (scripts/ci/ios-e2e-workflows.test.ts)
+        # fail if the total and the default lists disagree.
         #
         # Every shard that runs tests does so on the Mac, and the shard count is
-        # deliberately MORE than the two runners. The only Linux placement is an
-        # already-decided early exit, which fails before test selection. The two
+        # deliberately MORE than the two runners. A shard whose run is already
+        # decided is cancelled by the fail-fast watcher (#3869) before it spends
+        # Mac time. The two
         # Mac queue behaviors are different kinds of wait:
         #
         #   * A job queued for the SELF-HOSTED runners waits until one frees.
@@ -904,9 +874,9 @@ jobs:
         # Wall-clock for a full-tier run is therefore two shard-lengths
         # (~60 minutes) after `build`, rather than ~30 on a good day and an
         # ejection on a bad one. The merge queue's check budget is 90 minutes.
-        include: ${{ fromJSON(inputs.tier == 'smoke'
+        include: ${{ fromJSON(inputs.shard-matrix || (inputs.tier == 'smoke'
           && '[{"shard":0,"host":"mac"},{"shard":1,"host":"mac"}]'
-          || '[{"shard":0,"host":"mac"},{"shard":1,"host":"mac"},{"shard":2,"host":"mac"},{"shard":3,"host":"mac"}]') }}
+          || '[{"shard":0,"host":"mac"},{"shard":1,"host":"mac"},{"shard":2,"host":"mac"},{"shard":3,"host":"mac"}]')) }}
 
     steps:
       # MANDATORY, and must stay the literal first step — same guard, same
@@ -946,12 +916,6 @@ jobs:
       # Runs before the checkout on purpose: it needs nothing but RUNNER_NAME,
       # and the reclaim below cannot run until the ports are known.
       - name: Allocate this runner's backend ports
-        # A hosted early-exit shard has no backend and must reach the checker
-        # without running this Mac-oriented allocation (which uses `shasum`).
-        # Empty, failed or prior-attempt routing all mean this shard is on a Mac.
-        if: needs.early_exit_route.result != 'success'
-          || needs.early_exit_route.outputs.run_attempt != github.run_attempt
-          || needs.early_exit_route.outputs.early_exit != 'true'
         run: |
           set -euo pipefail
           # Arithmetic lives in the shell, never in a workflow expression:
@@ -991,21 +955,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # A merge-queue run is decided by its first real failure; if a watched job has already
-      # really failed this job stops here, on a failed step (never a cancellation), before it
-      # spends runner time on a result nobody can use (#3787). Merge-queue runs only.
-      - name: "queue-early-exit:ios-e2e"
-        id: early_exit
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
-
       # The loop this breaks (#1639): a cancelled job can leave its backend
       # running, that backend holds this runner's slot port, and every later
       # job on the runner then dies at "Start native backend". Each death
       # ejects a merge group, each ejection cancels more jobs, and each
       # cancellation leaks another backend. One leak sustained itself for
-      # 5h34m against a 65-minute job cap.
+      # 5h34m against a 65-minute job cap. Fail-fast cancellation (#3869) is
+      # safe BECAUSE this reclaim runs at the start of every shard, the `start`
+      # watchdog tears a backend down when its job process dies, and the
+      # cleanup steps below run on cancellation — not because jobs are kept
+      # alive after the run is decided.
       #
       # Placed HERE, before `bun install` and the two artifact downloads,
       # because the old failure came ~48s into the job and read like a test
@@ -1022,9 +981,9 @@ jobs:
       # is why the allocator above keeps CI off those numbers.
       #
       # Every shard reaching this step is on the self-hosted Mac, where a leaked
-      # backend from a crashed earlier job is possible; a hosted early exit has
-      # already failed at its checker. The step is unconditional so the log
-      # states which branch it took instead of the step silently disappearing.
+      # backend from a crashed or cancelled earlier job is possible. The step is
+      # unconditional so the log states which branch it took instead of the step
+      # silently disappearing.
       #
       # `start` still refuses an occupied port on EVERY runner kind, reclaim
       # or no reclaim: that check is what keeps the suite off a database this
@@ -1090,13 +1049,6 @@ jobs:
         with:
           name: ios-e2e-server-crypto-${{ matrix.host }}-${{ github.run_id }}
           path: packages/crypto/dist/server/
-
-      # Between batches (#3787): see the first queue-early-exit step of this job.
-      - name: "queue-early-exit:ios-e2e:before-backend"
-        id: early_exit_before_backend
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
 
       # Runs bun twice (the migration script, then the server, which keeps
       # this TMPDIR for its whole life) — so it is pinned like the install.
@@ -1330,8 +1282,10 @@ jobs:
           # ci-mac-shards.txt on a Mac shard. That is all four now. Must match
           # the `host: mac` entries in the matrix above; guards.test.ts asserts
           # the two agree, and that no entry names a hosted host at all.
+          # One comma-separated CLI argument, not three array entries.
+          # shellcheck disable=SC2054
           extra+=(--mac-shards 0,1,2,3)
-          python3 apps/ios/scripts/ui-tests.py shard --index ${{ matrix.shard }} --total ${{ strategy.job-total }} "${extra[@]}" | tee "$RUNNER_TEMP/shard-args.txt"
+          python3 apps/ios/scripts/ui-tests.py shard --index ${{ matrix.shard }} --total ${{ inputs.tier == 'smoke' && 2 || 4 }} "${extra[@]}" | tee "$RUNNER_TEMP/shard-args.txt"
           test -s "$RUNNER_TEMP/shard-args.txt" || { echo "::error::shard ${{ matrix.shard }} selected no test classes"; exit 1; }
 
       # The app's own log, for the whole test run (#2283). Until this existed a UI
@@ -1356,13 +1310,6 @@ jobs:
             --predicate 'subsystem == "org.llamenos.hotline" OR messageType == error OR messageType == fault' \
             >"$RUNNER_TEMP/app-shard-${{ matrix.shard }}.log" 2>&1 &
           echo "APP_LOG_PID=$!" >> "$GITHUB_ENV"
-
-      # Between batches (#3787): see the first queue-early-exit step of this job.
-      - name: "queue-early-exit:ios-e2e:before-tests"
-        id: early_exit_before_tests
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/queue-early-exit.py check --watch '^ios-build-test$'
 
       # The job's 105-minute cap includes this 50, the 40-minute serialized
       # install ceiling, and the original 15-minute setup/report/cleanup reserve
@@ -1665,13 +1612,12 @@ jobs:
 
       # always(): a shard that hits its timeout must still report what ran.
       - name: Report (shard ${{ matrix.shard }})
-        # Not when this shard stopped early, at ANY of its checks: it has no (or a partial)
-        # test log, and a second red step would bury the one that says why (#3787).
-        if: >-
-          always()
-          && steps.early_exit.outcome != 'failure'
-          && steps.early_exit_before_backend.outcome != 'failure'
-          && steps.early_exit_before_tests.outcome != 'failure'
+        # Plain always(): a job-level timeout CANCELS the shard, and a cancelled
+        # job still runs its always() steps (a lost runner does not). The report
+        # parses whatever log exists — a missing one says "the test step never
+        # ran" — and the job concludes cancelled regardless of this step, so a
+        # fail-fast-cancelled shard gains no second red check (#3869, #3874 F1).
+        if: always()
         run: |
           # --host lets the report say when ci-timings.json no longer prices a
           # class the way this host ran it — the packer balances the shards by
