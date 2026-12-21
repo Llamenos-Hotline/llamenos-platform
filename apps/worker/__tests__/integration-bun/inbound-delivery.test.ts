@@ -315,6 +315,18 @@ describe('different messages that share a provider id', () => {
     expect(await messagesOf(hubId)).toHaveLength(2)
     await removeHubs()
   })
+
+  it('telegram: messages without an id of their own are all stored, once each', async () => {
+    const { hubId, number } = await owningHub()
+    const template = delivery('telegram', { hubId, to: number })
+    const { message, update_id } = JSON.parse(template.body) as { update_id: number; message: object }
+    const unnumbered = (n: number) => ({ ...template, body: JSON.stringify({ update_id: update_id + n, message: { ...message, message_id: 0, text: `message ${n}` } }) })
+    expect((await send(unnumbered(1), hubId)).status).toBe(200)
+    expect((await send(unnumbered(2), hubId)).status).toBe(200)
+    expect(await (await send(unnumbered(2), hubId)).text()).toBe('OK')
+    expect(await messagesOf(hubId)).toHaveLength(2)
+    await removeHubs()
+  })
 })
 
 describe('a delivery made for one hub', () => {

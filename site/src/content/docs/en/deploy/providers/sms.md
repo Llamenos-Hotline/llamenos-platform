@@ -43,6 +43,9 @@ With Vonage or Plivo and more than one hub, also [give the number to its hub](/d
 2. Select your phone number
 3. Under **Messaging**, set the webhook URL for "A message comes in" to the URL above
 4. Set the HTTP method to **POST**
+5. For Twilio, add `#rc=5&rp=5xx,ct,rt` to the end of the URL
+
+Without step 5, Twilio does not send a message again when your server answers with an error, for example while its database is down, and the message is lost. Twilio retries for at most 15 seconds, so a longer outage can still lose messages. When Llamenos configures the number for you, it adds this itself.
 
 ### Vonage
 
