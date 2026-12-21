@@ -2,6 +2,10 @@
   "keepAfterCodeqlGap": null,
   "scope": [
     {
+      "prefix": "apps/android/app/build/",
+      "reason": "Gradle output, not source. One generated BuildConfig.java there is tracked by mistake and would switch on mobsfscan's Java-only checks; delete this entry when the file is removed."
+    },
+    {
       "prefix": "apps/android/app/src/test/",
       "reason": "JVM unit tests are never shipped. CodeQL's Android job compiled debug app sources only, so this stopgap covers no less."
     },
