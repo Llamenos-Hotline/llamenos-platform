@@ -21,12 +21,15 @@ import org.llamenos.hotline.api.ApiException
  *   [ApiException] — never its message, never a stack trace. Debug builds log the
  *   full throwable.
  *
- * Third-party logcat writers are silenced here too ([init], called once from
- * [org.llamenos.hotline.LlamenosApp.onCreate]): OkHttp 5.x logs through
- * `java.util.logging`, and the Linphone SDK writes its own logcat output.
+ * Third-party logcat writers are handled too. [init], called once from
+ * [org.llamenos.hotline.LlamenosApp.onCreate], switches off OkHttp's `java.util.logging`
+ * loggers and the Linphone SDK's logcat output. OkHttp also needs rules in
+ * `proguard-rules.pro`: the loggers' names have to survive minification, and its
+ * `Platform.log()` calls `android.util.Log` without going through any logger.
  *
- * `ReleaseLogcatGuardTest` fails the build when main sources call `android.util.Log`
- * directly, in either spelling, or pass a dynamic message to AppLog.
+ * Two checks fail the build: `ReleaseLogcatGuardTest`, when main sources write to logcat
+ * other than through AppLog or pass it a dynamic tag or message; and the
+ * `checkReleaseOkHttpLogcat` Gradle task, when minified OkHttp can still reach logcat.
  */
 object AppLog {
 
@@ -35,7 +38,12 @@ object AppLog {
      * `okhttp3.internal.platform.android.AndroidLog.knownLoggers` (okhttp-android 5.3.2).
      * Each gets its OWN level and its own logcat handler with `useParentHandlers = false`,
      * so silencing the `okhttp3` root alone leaves the children logging. Every one must be
-     * set to OFF. Kept in step with the pinned OkHttp version (libs.versions.toml).
+     * set to OFF.
+     *
+     * Apart from MockWebServer's, OkHttp builds these names at run time from
+     * `OkHttpClient` (its package and its class), `Http2` and `TaskRunner`, so
+     * `proguard-rules.pro` keeps those three class names. `checkReleaseOkHttpLogcat` fails
+     * when an OkHttp upgrade changes the set.
      */
     private val OKHTTP_LOGGERS = listOf(
         "okhttp3",
@@ -105,6 +113,9 @@ object AppLog {
      * `Platform.get()`. So the levels must be set AFTER that initialisation, and on EVERY
      * configured logger — a parent's OFF does not suppress a child that carries its own
      * level and handler.
+     *
+     * Levels do not cover `Platform.log()`, whose Android implementations write to
+     * `android.util.Log` directly; release builds remove those calls (`proguard-rules.pro`).
      */
     private fun silenceOkHttpForRelease() {
         // Force the platform (and thus AndroidLog.enable()) to initialise first, so the

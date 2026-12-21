@@ -7,8 +7,9 @@ import java.io.File
 /**
  * Guard for #3916 (release logcat decision): app code never calls `android.util.Log`
  * directly — in any spelling (`Log.x`, `Log.println`, `Log::x`, fully qualified, or a
- * wildcard import) — never writes a stack trace or stdout/stderr to logcat, and never
- * passes a DYNAMIC message to [org.llamenos.hotline.logging.AppLog]. Every log call goes
+ * wildcard import) — never writes a stack trace or stdout/stderr to logcat, names
+ * [org.llamenos.hotline.logging.AppLog] only to call it, and never passes it a DYNAMIC tag
+ * or message. Every log call goes
  * through AppLog, the one place that enforces what a release build may log: fixed text,
  * exception class names and HTTP status codes only.
  *
@@ -45,8 +46,8 @@ class ReleaseLogcatGuardTest {
 
     /** Stack traces and stdout/stderr writes, which Android redirects to logcat:
      *  no-arg `printStackTrace()` (bare or dotted, incl. inside `with(e) { … }`),
-     *  `printStackTrace(System.err/out)`, `System.out/err.print…`, and bare Kotlin
-     *  `println(…)` / `print(…)`. A `printStackTrace(writer)` to a file is NOT a logcat
+     *  `printStackTrace(System.err/out)`, `System.out/err.print…`, and Kotlin's
+     *  `println(…)` / `print(…)`, bare or as `kotlin.io.…` (imports included). A `printStackTrace(writer)` to a file is NOT a logcat
      *  write and is left alone (CrashReporter's private crash file). */
     private fun stackTraceStdoutViolations(text: String): List<String> {
         val patterns = listOf(
@@ -55,31 +56,67 @@ class ReleaseLogcatGuardTest {
             Regex("""System\s*\.\s*(out|err)\s*\.\s*print"""),
             Regex("""(?<![\w.])println\s*\("""),
             Regex("""(?<![\w.])print\s*\("""),
+            Regex("""kotlin\s*\.\s*io\s*\.\s*print"""),
         )
         return patterns.flatMap { re -> re.findAll(text).map { it.value.trim() }.toList() }
     }
 
-    /** F3: an AppLog call whose `message` argument is not FIXED TEXT — interpolation
-     *  (`"$id failed"`), concatenation (`"hub " + id`), or a bare expression. The message
-     *  is the second positional argument (or a named `message =`); `detail`/`cause` may be
-     *  dynamic and are not checked here. */
-    private fun dynamicMessageViolations(text: String): List<String> {
+    /** AppLog named anywhere but in a direct call: an import alias or member import,
+     *  `with(AppLog) { … }`, `AppLog::w`, or the object passed or stored. The argument checks
+     *  below only see `AppLog.x(…)`, so no other way in may exist. */
+    private fun indirectAppLogViolations(text: String): List<String> {
+        val code = codeOnly(text)
+        val imports = Regex("""(?m)^\s*import\s+\S*\bAppLog\b(\s+as\s+\w+|\.[\w*]+).*$""")
+            .findAll(code).map { it.value.trim() }
+        val body = code.lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n")
+        val uses = Regex("""\bAppLog\b(?!\s*\.\s*(?:d|i|w|e|init)\s*\()[^\n]*""")
+            .findAll(body).map { it.value.trim() }
+        return (imports + uses).toList()
+    }
+
+    /** An AppLog call whose `tag` or `message` is not FIXED TEXT — interpolation
+     *  (`"$id failed"`), concatenation (`"hub " + id`), or a bare expression. Each is its
+     *  positional argument (tag first, message second) or a named one; `detail`/`cause` may
+     *  be dynamic and are not checked. A tag may also be a `TAG` constant, which
+     *  [tagDeclarationViolations] holds to fixed text. */
+    private fun dynamicArgumentViolations(text: String): List<String> {
         val src = stripComments(text)
         val out = mutableListOf<String>()
         for (m in Regex("""AppLog\s*\.\s*[diwe]\s*\(""").findAll(src)) {
             val open = src.indexOf('(', m.range.first)
             val close = matchParen(src, open)
-            if (close < 0) continue
-            val args = topLevelArgs(src.substring(open + 1, close))
-            val named = args.firstOrNull {
-                val t = it.trim(); t.startsWith("message=") || t.startsWith("message =")
+            if (close < 0) {
+                out += "${m.value.trim()}… (unbalanced call)"
+                continue
             }
-            val message = if (named != null) named.substringAfter('=').trim() else args.getOrNull(1)?.trim()
+            val args = topLevelArgs(src.substring(open + 1, close))
+            fun argument(name: String, position: Int): String? {
+                val named = Regex("""^\s*$name\s*=(?!=)""")
+                return args.firstOrNull { named.containsMatchIn(it) }?.substringAfter('=')?.trim()
+                    ?: args.getOrNull(position)?.trim()
+            }
+            val tag = argument("tag", 0)
+            if (tag == null || !(tag == "TAG" || isFixedText(tag))) {
+                out += "${m.value.trim()}… tag=${tag ?: "(missing)"}"
+            }
+            val message = argument("message", 1)
             if (message == null || !isFixedText(message)) {
                 out += "${m.value.trim()}… message=${message ?: "(missing)"}"
             }
         }
         return out
+    }
+
+    /** A `TAG` that is anything but a `const val` holding a literal. */
+    private fun tagDeclarationViolations(text: String): List<String> {
+        val src = stripComments(text)
+        val constant = Regex("""const\s+val\s+TAG\s*(:\s*String\s*)?=\s*"[^"$\\\n]*"[ \t]*(?![ \t]*[+.])""")
+        return Regex("""\b(va[lr]\s+TAG\b|TAG\s*:)[^\n]*""").findAll(src)
+            .filterNot { declaration ->
+                constant.findAll(src).any { declaration.range.first in it.range }
+            }
+            .map { it.value.trim() }
+            .toList()
     }
 
     /** A single string literal with no interpolation (`$`) — fixed text. */
@@ -102,20 +139,45 @@ class ReleaseLogcatGuardTest {
         return false
     }
 
-    /** Index of the `)` matching the `(` at [open], skipping string literals; -1 if unbalanced. */
+    /** End (exclusive) of the string or char literal opening at [start], so that a quote or
+     *  bracket inside one is never read as code — including inside a `${…}` template. */
+    private fun literalEnd(src: String, start: Int): Int {
+        val quote = if (src.startsWith("\"\"\"", start)) "\"\"\"" else src[start].toString()
+        val raw = quote.length == 3
+        var i = start + quote.length
+        while (i < src.length) {
+            when {
+                !raw && src[i] == '\\' -> i += 2
+                quote != "'" && src.startsWith("\${", i) -> {
+                    var depth = 1
+                    i += 2
+                    while (i < src.length && depth > 0) {
+                        val c = src[i]
+                        if (c == '"' || c == '\'') {
+                            i = literalEnd(src, i)
+                        } else {
+                            if (c == '{') depth += 1 else if (c == '}') depth -= 1
+                            i += 1
+                        }
+                    }
+                }
+                src.startsWith(quote, i) -> return i + quote.length
+                else -> i += 1
+            }
+        }
+        return src.length
+    }
+
+    private fun opensLiteral(c: Char): Boolean = c == '"' || c == '\''
+
+    /** Index of the `)` matching the `(` at [open], skipping literals; -1 if unbalanced. */
     private fun matchParen(src: String, open: Int): Int {
         var depth = 0
         var i = open
         while (i < src.length) {
             val c = src[i]
-            if (c == '"') {
-                i = if (src.startsWith("\"\"\"", i)) {
-                    val e = src.indexOf("\"\"\"", i + 3); if (e < 0) src.length else e + 3
-                } else {
-                    var j = i + 1
-                    while (j < src.length && src[j] != '"') j += if (src[j] == '\\') 2 else 1
-                    j + 1
-                }
+            if (opensLiteral(c)) {
+                i = literalEnd(src, i)
                 continue
             }
             if (c == '(') depth += 1
@@ -125,7 +187,7 @@ class ReleaseLogcatGuardTest {
         return -1
     }
 
-    /** Split an argument list on top-level commas, respecting nested brackets and strings. */
+    /** Split an argument list on top-level commas, respecting nested brackets and literals. */
     private fun topLevelArgs(argText: String): List<String> {
         val args = mutableListOf<String>()
         val sb = StringBuilder()
@@ -133,14 +195,8 @@ class ReleaseLogcatGuardTest {
         var i = 0
         while (i < argText.length) {
             val c = argText[i]
-            if (c == '"') {
-                val end = if (argText.startsWith("\"\"\"", i)) {
-                    val e = argText.indexOf("\"\"\"", i + 3); if (e < 0) argText.length else e + 3
-                } else {
-                    var j = i + 1
-                    while (j < argText.length && argText[j] != '"') j += if (argText[j] == '\\') 2 else 1
-                    j + 1
-                }
+            if (opensLiteral(c)) {
+                val end = literalEnd(argText, i)
                 sb.append(argText, i, end); i = end; continue
             }
             when (c) {
@@ -154,24 +210,20 @@ class ReleaseLogcatGuardTest {
         return args
     }
 
-    /** Blank // and /* */ comments, keeping string literals and line structure intact, so a
-     *  comment that mentions an AppLog call or a `$` is not read as code. */
-    private fun stripComments(src: String): String {
+    /** Blank // and /* */ comments, keeping literals and line structure intact, so a comment
+     *  that mentions an AppLog call or a `$` is not read as code. With [blankLiterals],
+     *  literals become `""`, leaving code alone. */
+    private fun stripComments(src: String, blankLiterals: Boolean = false): String {
         val out = StringBuilder()
         var i = 0
         while (i < src.length) {
             val c = src[i]
             val d = src.getOrNull(i + 1)
             when {
-                c == '"' -> {
-                    val end = if (src.startsWith("\"\"\"", i)) {
-                        val e = src.indexOf("\"\"\"", i + 3); if (e < 0) src.length else e + 3
-                    } else {
-                        var j = i + 1
-                        while (j < src.length && src[j] != '"') j += if (src[j] == '\\') 2 else 1
-                        j + 1
-                    }
-                    out.append(src, i, end); i = end
+                opensLiteral(c) -> {
+                    val end = literalEnd(src, i)
+                    if (blankLiterals) out.append("\"\"") else out.append(src, i, end)
+                    i = end
                 }
                 c == '/' && d == '/' -> { while (i < src.length && src[i] != '\n') i += 1 }
                 c == '/' && d == '*' -> {
@@ -186,6 +238,8 @@ class ReleaseLogcatGuardTest {
         }
         return out.toString()
     }
+
+    private fun codeOnly(src: String): String = stripComments(src, blankLiterals = true)
 
     // ── Real-source gates ───────────────────────────────────────────────────────────
 
@@ -222,12 +276,25 @@ class ReleaseLogcatGuardTest {
     }
 
     @Test
-    fun `no AppLog call passes a dynamic message`() {
-        val violations = sources.flatMap { file ->
-            dynamicMessageViolations(file.readText()).map { "${file.relativeTo(mainDir)}: $it" }
+    fun `main sources name AppLog only to call it`() {
+        val violations = sources.filter { it.name != "AppLog.kt" }.flatMap { file ->
+            indirectAppLogViolations(file.readText()).map { "${file.relativeTo(mainDir)}: $it" }
         }
         assertTrue(
-            "AppLog's message must be FIXED TEXT; move ids/counts/server text to `detail` (#3916, F3):\n" +
+            "call AppLog.d/i/w/e directly, so its arguments can be checked (#3916):\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `no AppLog call passes a dynamic tag or message`() {
+        val violations = sources.flatMap { file ->
+            (dynamicArgumentViolations(file.readText()) + tagDeclarationViolations(file.readText()))
+                .map { "${file.relativeTo(mainDir)}: $it" }
+        }
+        assertTrue(
+            "AppLog's tag and message must be FIXED TEXT; move ids/counts/server text to `detail` (#3916):\n" +
                 violations.joinToString("\n"),
             violations.isEmpty(),
         )
@@ -263,30 +330,59 @@ class ReleaseLogcatGuardTest {
             """with(e) { printStackTrace() }""",
             """e.printStackTrace()""",
             """System.err.println("leak")""",
+            """kotlin.io.println("leak")""",
+            """import kotlin.io.println as say""",
         )
         for (form in traceForms) {
             assertTrue("guard must catch stack-trace/stdout form: $form", stackTraceStdoutViolations(form).isNotEmpty())
         }
 
-        // F3: dynamic AppLog messages.
+        val indirectForms = listOf(
+            """import org.llamenos.hotline.logging.AppLog as L""",
+            """import org.llamenos.hotline.logging.AppLog.w""",
+            """with(AppLog) { w("t", "m") }""",
+            """ids.forEach(AppLog::w)""",
+            """val logger = AppLog""",
+            """AppLog.run { w("t", id) }""",
+        )
+        for (form in indirectForms) {
+            assertTrue("guard must catch indirect AppLog use: $form", indirectAppLogViolations(form).isNotEmpty())
+        }
+
+        // Dynamic AppLog tags and messages.
         val dynamicForms = listOf(
             """AppLog.w(TAG, "${'$'}what failed", cause = e)""",
             """AppLog.w(TAG, "hub " + id)""",
             """AppLog.w(TAG, someVariable)""",
             """AppLog.e(TAG, "id=${'$'}hubId")""",
+            """AppLog.w("hub-${'$'}hubId", "failed")""",
+            """AppLog.w(hubId, "failed")""",
+            """AppLog.w(message = "failed", tag = hubId)""",
+            // A quote in a char literal must not hide the call that follows it.
+            """val q = '"'; AppLog.w(TAG, "id=${'$'}id")""",
         )
         for (form in dynamicForms) {
-            assertTrue("guard must catch dynamic message: $form", dynamicMessageViolations(form).isNotEmpty())
+            assertTrue("guard must catch dynamic argument: $form", dynamicArgumentViolations(form).isNotEmpty())
+        }
+
+        for (form in listOf("""val TAG = "hub-${'$'}id"""", """const val TAG = "a" + B""", """fun f(TAG: String)""")) {
+            assertTrue("guard must catch non-constant TAG: $form", tagDeclarationViolations(form).isNotEmpty())
         }
 
         // The legitimate shapes must NOT be flagged (no false positives that would block real code).
         assertTrue(stackTraceStdoutViolations("""throwable.printStackTrace(pw)""").isEmpty())
         assertTrue(stackTraceStdoutViolations("""pw.println("line")""").isEmpty())
         assertTrue(stackTraceStdoutViolations("""Log.println(priority, tag, message)""").isEmpty())
-        assertTrue(dynamicMessageViolations("""AppLog.w(TAG, "hub key unreadable", detail = "hub=${'$'}hubId", cause = e)""").isEmpty())
-        assertTrue(dynamicMessageViolations("""AppLog.i(TAG, "SIP TLS trust anchor installed", detail = "${'$'}{pem.length} bytes")""").isEmpty())
-        assertTrue(dynamicMessageViolations("""AppLog.e("WebSocketService", "Relay auth failed", detail = obj["message"]?.jsonPrimitive?.content)""").isEmpty())
+        assertTrue(dynamicArgumentViolations("""AppLog.w(TAG, "hub key unreadable", detail = "hub=${'$'}hubId", cause = e)""").isEmpty())
+        assertTrue(dynamicArgumentViolations("""AppLog.i(TAG, "SIP TLS trust anchor installed", detail = "${'$'}{pem.length} bytes")""").isEmpty())
+        assertTrue(dynamicArgumentViolations("""AppLog.e("WebSocketService", "Relay auth failed", detail = obj["message"]?.jsonPrimitive?.content)""").isEmpty())
+        assertTrue(dynamicArgumentViolations("""AppLog.w(TAG, "failed", detail = "${'$'}{obj["id"]}, ${'$'}n")""").isEmpty())
+        assertTrue(dynamicArgumentViolations("""val q = '"'; AppLog.w(TAG, "failed", detail = "a)")""").isEmpty())
+        assertTrue(indirectAppLogViolations("""import org.llamenos.hotline.logging.AppLog
+            |// with(AppLog) is not allowed
+            |fun f() { AppLog.init(); AppLog.w(TAG, "AppLog failed") }""".trimMargin()).isEmpty())
+        assertTrue(tagDeclarationViolations("""private const val TAG = "LinphoneService" """).isEmpty())
         // A comment mentioning a dynamic call is not code.
-        assertTrue(dynamicMessageViolations("""// AppLog.w(TAG, "${'$'}what failed")""").isEmpty())
+        assertTrue(dynamicArgumentViolations("""// AppLog.w(TAG, "${'$'}what failed")""").isEmpty())
     }
 }

@@ -3,6 +3,9 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
 import javax.inject.Inject
+import javax.tools.ToolProvider
+import com.android.build.api.artifact.ScopedArtifact
+import com.android.build.api.variant.ScopedArtifacts
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
 plugins {
@@ -604,6 +607,181 @@ configurations
             }
         }
     }
+
+// ─── Release logcat: OkHttp against R8's output (#3916) ─────────────────────
+// AppLog switches OkHttp's loggers off by name, and OkHttp derives those names from class
+// names, so only minified code shows whether release builds are quiet. A release build takes
+// minutes; this runs the same R8 (the one inside AGP) with the same rules on just AppLog and
+// OkHttp, then runs the result on the JVM with a recording android.util.Log
+// (release-logcat-probe/). It runs with testDebugUnitTest.
+@CacheableTask
+abstract class CheckReleaseOkHttpLogcat @Inject constructor(
+    private val execOps: ExecOperations,
+) : DefaultTask() {
+    /** The app's compiled classes; only AppLog and what it references are minified. */
+    @get:Classpath
+    abstract val appJars: ListProperty<RegularFile>
+
+    @get:Classpath
+    abstract val appDirs: ListProperty<Directory>
+
+    /** OkHttp and what it needs, at the versions release ships. */
+    @get:Classpath
+    abstract val libraries: ConfigurableFileCollection
+
+    @get:Classpath
+    abstract val androidJar: ListProperty<RegularFile>
+
+    @get:Classpath
+    abstract val r8: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val rules: ConfigurableFileCollection
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val probeSources: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val workDir: DirectoryProperty
+
+    private fun javac(sources: File, out: File, classpath: List<File>) {
+        val args = listOf("--release", "17", "-nowarn", "-d", out.path) +
+            listOf("-classpath", classpath.joinToString(File.pathSeparator)) +
+            sources.walkTopDown().filter { it.extension == "java" }.map { it.path }.toList()
+        val status = ToolProvider.getSystemJavaCompiler().run(null, null, null, *args.toTypedArray())
+        if (status != 0) throw GradleException("could not compile the release logcat probe ($sources)")
+    }
+
+    private fun classesUnder(dir: File) = dir.walkTopDown().filter { it.extension == "class" }.toList()
+
+    @TaskAction
+    fun run() {
+        val work = workDir.get().asFile.apply { deleteRecursively(); mkdirs() }
+        val libs = libraries.files.toList()
+
+        // OkHttp classes that name android.util.Log. The two platforms write to it from
+        // Platform.log() (removed by a ProGuard rule) and AndroidLog from the loggers AppLog
+        // switches off. An upgrade that adds a writer needs its own answer here.
+        val writers = libs.filter { it.extension == "jar" }.flatMap { jar ->
+            ZipFile(jar).use { zip ->
+                zip.entries().asSequence()
+                    .filter { it.name.startsWith("okhttp3/") && it.name.endsWith(".class") }
+                    .filter { "android/util/Log" in zip.getInputStream(it).readBytes().toString(Charsets.ISO_8859_1) }
+                    .map { it.name.removeSuffix(".class") }
+                    .toList()
+            }
+        }.toSortedSet()
+        val known = sortedSetOf(
+            "okhttp3/internal/platform/Android10Platform",
+            "okhttp3/internal/platform/AndroidPlatform",
+            "okhttp3/internal/platform/android/AndroidLog",
+        )
+        if (writers != known) {
+            throw GradleException("release logcat: the OkHttp classes using android.util.Log changed: expected $known, found $writers")
+        }
+
+        val app = work.resolve("app").apply { mkdirs() }
+        val wanted = { name: String ->
+            name.endsWith(".class") &&
+                (name.startsWith("org/llamenos/hotline/logging/") || name.startsWith("org/llamenos/hotline/api/ApiException"))
+        }
+        appDirs.get().forEach { dir ->
+            val root = dir.asFile
+            classesUnder(root).forEach { file ->
+                val name = file.relativeTo(root).invariantSeparatorsPath
+                if (wanted(name)) file.copyTo(app.resolve(name), overwrite = true)
+            }
+        }
+        appJars.get().forEach { jar ->
+            ZipFile(jar.asFile).use { zip ->
+                zip.entries().asSequence().filter { wanted(it.name) }.forEach { entry ->
+                    val target = app.resolve(entry.name).apply { parentFile.mkdirs() }
+                    zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+                }
+            }
+        }
+        if (classesUnder(app).none { it.name == "AppLog.class" }) throw GradleException("release logcat: AppLog.class not found")
+
+        val sources = probeSources.get().asFile
+        val stubs = work.resolve("stubs")
+        val probe = work.resolve("probe")
+        javac(sources.resolve("stubs"), stubs, emptyList())
+        javac(sources.resolve("probe"), probe, listOf(stubs, app) + libs)
+
+        val keepProbe = work.resolve("probe.pro")
+        keepProbe.writeText(
+            "-keep class org.llamenos.hotline.releaselogcat.ReleaseLogcatProbe { public static void main(java.lang.String[]); }\n",
+        )
+        val java = File(System.getProperty("java.home"), "bin/java").path
+        val minified = work.resolve("minified.jar")
+        val r8Command = buildList {
+            addAll(listOf(java, "-cp", r8.asPath, "com.android.tools.r8.R8", "--release", "--classfile"))
+            addAll(listOf("--output", minified.path, "--classpath", stubs.path))
+            androidJar.get().forEach { addAll(listOf("--lib", it.asFile.path)) }
+            (rules.files + keepProbe).forEach { addAll(listOf("--pg-conf", it.path)) }
+            (classesUnder(app) + classesUnder(probe) + libs).forEach { add(it.path) }
+        }
+        // R8 lists every app rule that matches nothing in this small input: keep it for failures.
+        val r8Log = ByteArrayOutputStream()
+        val r8Result = execOps.exec {
+            commandLine(r8Command)
+            standardOutput = r8Log
+            errorOutput = r8Log
+            isIgnoreExitValue = true
+        }
+        if (r8Result.exitValue != 0) throw GradleException("release logcat: R8 failed\n$r8Log")
+
+        // java.vm.name makes OkHttp build the Android platform it builds on a device.
+        val probeLog = ByteArrayOutputStream()
+        val probeResult = execOps.exec {
+            commandLine(
+                java, "-Djava.vm.name=Dalvik", "-cp", listOf(minified, stubs).joinToString(File.pathSeparator),
+                "org.llamenos.hotline.releaselogcat.ReleaseLogcatProbe",
+            )
+            standardOutput = probeLog
+            errorOutput = probeLog
+            isIgnoreExitValue = true
+        }
+        if (probeResult.exitValue != 0) throw GradleException("release logcat check failed (#3916)\n$probeLog")
+        logger.lifecycle(probeLog.toString().trim())
+    }
+}
+
+val checkReleaseOkHttpLogcat = tasks.register<CheckReleaseOkHttpLogcat>("checkReleaseOkHttpLogcat") {
+    group = "verification"
+    description = "Fails if OkHttp can reach logcat once R8 has minified it with the release rules."
+    dependsOn("extractProguardFiles")
+    // R8 ships inside the Android Gradle plugin: this is the one that minifies releases.
+    r8.from(File(Class.forName("com.android.tools.r8.R8").protectionDomain.codeSource.location.toURI()))
+    rules.from(android.getDefaultProguardFile("proguard-android-optimize.txt"), file("proguard-rules.pro"))
+    probeSources = layout.projectDirectory.dir("release-logcat-probe")
+    workDir = layout.buildDirectory.dir("release-logcat-probe")
+}
+
+androidComponents {
+    checkReleaseOkHttpLogcat.configure { androidJar = sdkComponents.bootClasspath }
+    onVariants(selector().withName("debug")) { variant ->
+        variant.artifacts.forScope(ScopedArtifacts.Scope.PROJECT).use(checkReleaseOkHttpLogcat)
+            .toGet(ScopedArtifact.CLASSES, CheckReleaseOkHttpLogcat::appJars, CheckReleaseOkHttpLogcat::appDirs)
+    }
+    onVariants(selector().withName("release")) { variant ->
+        val okhttpAndItsNeeds = setOf("okhttp-android", "okio-jvm", "kotlin-stdlib", "annotations")
+        val artifactType = Attribute.of("artifactType", String::class.java)
+        fun releaseFiles(type: String) = variant.runtimeConfiguration.incoming.artifactView {
+            attributes { attribute(artifactType, type) }
+            componentFilter { it is ModuleComponentIdentifier && it.module in okhttpAndItsNeeds }
+        }.files
+        checkReleaseOkHttpLogcat.configure {
+            libraries.from(releaseFiles("android-classes-jar"))
+            // OkHttp's own consumer rules, which the release build merges in too.
+            rules.from(releaseFiles("android-consumer-proguard-rules").asFileTree)
+        }
+    }
+}
+
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(checkReleaseOkHttpLogcat) }
 
 dependencies {
     implementation(platform(libs.compose.bom))

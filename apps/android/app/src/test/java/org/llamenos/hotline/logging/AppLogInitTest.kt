@@ -28,7 +28,8 @@ import java.util.logging.Logger
  * the unit-test classpath, resolved the same way as release). The silencing must cover every
  * configured logger, not just the `okhttp3` root, and must be the last word after OkHttp has
  * initialised. With the old root-only silencing the children stay at the level enable() set
- * and these assertions fail.
+ * and these assertions fail. They run against unminified classes; what R8 does to the names,
+ * and to `Platform.log()`, is checked by the `checkReleaseOkHttpLogcat` Gradle task.
  *
  * F6 — init() runs at process start, outside LinphoneService.initialize()'s try/catch. A
  * missing native library must not crash startup, and the SDK's logcat switch must follow the
