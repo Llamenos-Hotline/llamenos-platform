@@ -483,6 +483,38 @@ export class TestDB {
   }
 
   /**
+   * Make PostgreSQL refuse every new message of one hub, so a scenario can show what
+   * a failed store leaves behind. Undo with {@link restoreMessageStore}. For
+   * @global-setting scenarios only: there is one such fault at a time.
+   */
+  static async failMessageStore(hubId: string): Promise<void> {
+    if (!/^[0-9a-z-]+$/i.test(hubId)) throw new Error(`failMessageStore: not a hub id: ${hubId}`)
+    await TestDB.restoreMessageStore()
+    await (await sql()).unsafe(`
+      CREATE FUNCTION bdd_fail_message_store() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND hub_id = '${hubId}') THEN
+          RAISE EXCEPTION 'injected message store failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER bdd_fail_message_store BEFORE INSERT ON messages
+        FOR EACH ROW EXECUTE FUNCTION bdd_fail_message_store()`)
+  }
+
+  /** Let messages be stored again after {@link failMessageStore}. */
+  static async restoreMessageStore(): Promise<void> {
+    await (await sql()).unsafe('DROP FUNCTION IF EXISTS bdd_fail_message_store() CASCADE')
+  }
+
+  /**
+   * Forget the webhook deliveries of one provider that were already seen, as the
+   * server does itself once the replay window has passed.
+   */
+  static async forgetWebhookDeliveries(provider: string): Promise<void> {
+    await (await sql())`DELETE FROM webhook_nonces WHERE provider = ${provider}`
+  }
+
+  /**
    * Remove saved setup-wizard answers: one admin's, or every admin's. There is no
    * API that does so short of completing setup, which also marks it complete; a
    * scenario that needs a genuine first run (nobody has started the wizard) clears

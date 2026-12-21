@@ -8,8 +8,13 @@ Feature: Inbound messaging webhooks
   Every delivery here is authenticated the way the channel's webhook route checks
   it: SMS with Twilio's request signature, WhatsApp with Meta's
   X-Hub-Signature-256, Telegram with the secret token header, and Signal and RCS
-  with a bearer secret. Messaging config is deployment-wide, hence
-  @global-setting.
+  with a bearer secret. Messaging config is deployment-wide, hence the
+  "global-setting" tag.
+
+  Only Twilio's signature covers the URL and so the hub it names. On the other
+  channels the hub is the one that holds the receiving number (WhatsApp, Signal)
+  or the one hub that takes the channel (Telegram, RCS). In every scenario "the
+  hub" is that hub.
 
   Scenario Outline: A signed <channel> message reaches its own hub and only that hub can read it
     Given inbound "<channel>" messaging is configured for the deployment
@@ -79,15 +84,111 @@ Feature: Inbound messaging webhooks
       | telegram |
       | rcs      |
 
-  # Twilio signs the URL, and the URL names the hub.
-  Scenario: A delivery signed for one hub's webhook is refused at another hub's
-    Given inbound "sms" messaging is configured for the deployment
+  Scenario Outline: A <channel> message that could not be stored is stored once when the provider retries
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the hub's messages cannot be stored
+    And the provider delivers a signed message "I need somewhere to sleep"
+    Then the webhook refuses it with status 500
+    And the hub has no conversation
+    And no table stores the text "I need somewhere to sleep"
+    When the hub's messages can be stored again
+    And the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the hub admin can decrypt the message "I need somewhere to sleep"
+    And the conversation holds 1 inbound messages
+    When that exact delivery is replayed
+    Then the replay is acknowledged without being processed
+    And the conversation holds 1 inbound messages
+
+    Examples:
+      | channel  |
+      | sms      |
+      | whatsapp |
+      | signal   |
+      | telegram |
+      | rcs      |
+
+  Scenario Outline: One <channel> message delivered several times at the same moment is stored once
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the provider delivers one signed message "Are you there" 4 times at the same moment
+    Then exactly one copy is processed and the others are acknowledged
+    And the hub has one "<channel>" conversation
+    And the conversation holds 1 inbound messages
+
+    Examples:
+      | channel  |
+      | sms      |
+      | whatsapp |
+      | signal   |
+      | telegram |
+      | rcs      |
+
+  Scenario: A message redelivered long after it was stored is not stored again
+    Given inbound "telegram" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the provider delivers a signed message "Still here"
+    And the server no longer remembers that delivery
+    And the provider redelivers that exact message
+    Then the replay is acknowledged without being processed
+    And the hub has one "telegram" conversation
+    And the conversation holds 1 inbound messages
+
+  # Telegram numbers messages within each chat, so two people's messages can share an id.
+  Scenario: Two people whose Telegram messages share an id both reach the hub
+    Given inbound "telegram" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the provider delivers a signed message "First person"
+    And another person sends "Second person" under the same message id
+    Then the webhook accepts the message
+    And the hub has 2 conversations with one message each
+
+  Scenario Outline: A <channel> delivery made for one hub is refused at another hub's webhook
+    Given inbound "<channel>" messaging is configured for the deployment
     And the hub has an admin who can read its messages
     And a second hub has its own admin
-    When the provider delivers a signed message "Wrong door"
-    And that exact delivery is sent to the second hub's webhook
+    When a signed message "Wrong door" made for the hub arrives at the second hub's webhook
+    Then the webhook refuses it with status 403
+    And the second hub has no conversation
+    And no table stores the text "Wrong door"
+    When the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the hub admin can decrypt the message "Wrong door"
+    When that exact delivery is sent to the second hub's webhook
     Then the webhook refuses it with status 403
     And the second hub has no conversation and its admin cannot open the message
+
+    Examples:
+      | channel  |
+      | sms      |
+      | whatsapp |
+      | signal   |
+      | telegram |
+      | rcs      |
+
+  # A Telegram bot and an RCS agent have no number, so nothing says which of two
+  # hubs a message is for. It is refused recoverably rather than guessed.
+  Scenario Outline: A <channel> message is refused while two hubs take the channel, then accepted once one does
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    And a second hub has its own admin
+    And the second hub takes the channel too
+    When the provider delivers a signed message "Which of you is this"
+    Then the webhook refuses it with status 503
+    And the refusal tells the provider when to retry
+    And the hub has no conversation
+    And the second hub has no conversation
+    And no table stores the text "Which of you is this"
+    When the second hub stops taking the channel
+    And the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the hub admin can decrypt the message "Which of you is this"
+
+    Examples:
+      | channel  |
+      | telegram |
+      | rcs      |
 
   # With no admin device and no escrow key there is nobody to seal to, so the
   # message is refused recoverably: the provider is told to retry, and the retry

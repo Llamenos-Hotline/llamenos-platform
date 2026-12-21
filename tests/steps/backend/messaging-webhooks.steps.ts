@@ -16,7 +16,9 @@ import { getScenarioState } from './common.steps'
 import { writeGlobalMessagingConfig } from './global-messaging-config'
 import {
   apiGet,
+  apiPatch,
   apiPost,
+  apiPut,
   createHubViaApi,
   createUserViaApi,
   createVolunteerViaApi,
@@ -80,6 +82,8 @@ interface State {
   sender: Sender
   /** Appended to every message text, so a plaintext search cannot match another scenario's rows. */
   ref: string
+  /** The number, new in every scenario, that messages on this channel are sent to. */
+  receivingNumber: string
   /** The hub the webhook URL names. */
   hubId: string
   admin?: Actor
@@ -88,8 +92,11 @@ interface State {
   answer?: WebhookAnswer
   /** Text of the delivery a fault was applied to, for the correctly signed retry. */
   faultedText?: string
+  /** Answers to copies of one delivery sent at the same moment. */
+  answers?: WebhookAnswer[]
   createdHubs: string[]
   wroteGlobalProvider: boolean
+  storeFails: boolean
 }
 
 function getWebhooks(world: Record<string, unknown>): State {
@@ -101,8 +108,16 @@ function getWebhooks(world: Record<string, unknown>): State {
 After(async ({ request, world }) => {
   const state = getState<State | undefined>(world, STATE_KEY)
   if (!state) return
-  for (const hubId of state.createdHubs) await deleteHubViaApi(request, hubId)
-  if (state.wroteGlobalProvider) await TestDB.deleteGlobalProviderConfigs()
+  // What reaches every other scenario goes first, and one failed cleanup never
+  // skips the rest: a leaked provider config changes which provider they all use.
+  const cleanups = [
+    ...(state.wroteGlobalProvider ? [() => TestDB.deleteGlobalProviderConfigs()] : []),
+    ...(state.storeFails ? [() => TestDB.restoreMessageStore()] : []),
+    ...state.createdHubs.map((hubId) => () => deleteHubViaApi(request, hubId)),
+  ]
+  const errors: unknown[] = []
+  for (const cleanup of cleanups) await cleanup().catch((err: unknown) => errors.push(err))
+  if (errors.length > 0) throw new AggregateError(errors, `Cleanup failed: ${errors.map(String).join('; ')}`)
 })
 
 // ── Provider request formats ────────────────────────────────────────
@@ -136,7 +151,7 @@ function messageBody(state: State, text: string): string {
         AccountSid: state.secrets.twilioAccountSid,
         ApiVersion: '2010-04-01',
         From: sender.phone,
-        To: '+15550001111',
+        To: state.receivingNumber,
         Body: text,
         NumMedia: '0',
         NumSegments: '1',
@@ -151,7 +166,7 @@ function messageBody(state: State, text: string): string {
             field: 'messages',
             value: {
               messaging_product: 'whatsapp',
-              metadata: { display_phone_number: '15550001111', phone_number_id: 'bdd-phone-number-id' },
+              metadata: { display_phone_number: state.receivingNumber.slice(1), phone_number_id: 'bdd-phone-number-id' },
               contacts: [{ profile: { name: 'Caller' }, wa_id: waId }],
               messages: [{ from: waId, id: `wamid.${id}`, timestamp: String(Math.floor(now / 1000)), type: 'text', text: { body: text } }],
             },
@@ -168,7 +183,7 @@ function messageBody(state: State, text: string): string {
           timestamp: now,
           dataMessage: { timestamp: now, message: text },
         },
-        account: '+15550000000',
+        account: state.receivingNumber,
       })
     case 'telegram':
       return JSON.stringify({
@@ -221,12 +236,39 @@ function signedDelivery(state: State, body: string): Delivery {
   return { hubId: state.hubId, body, headers: providerHeaders(state, state.hubId, body, state.secrets.signing) }
 }
 
-async function send(request: APIRequestContext, state: State, delivery: Delivery): Promise<void> {
+async function post(request: APIRequestContext, state: State, delivery: Delivery): Promise<WebhookAnswer> {
   const res = await request.post(`${BASE_URL}${webhookPath(state.channel, delivery.hubId)}`, {
     headers: delivery.headers,
     data: Buffer.from(delivery.body),
   })
-  state.answer = { status: res.status(), headers: res.headers(), body: await res.text() }
+  return { status: res.status(), headers: res.headers(), body: await res.text() }
+}
+
+async function send(request: APIRequestContext, state: State, delivery: Delivery): Promise<void> {
+  state.answer = await post(request, state, delivery)
+}
+
+/** Switch the scenario's channel on or off for a hub, as its admin does in the app. */
+async function switchChannel(request: APIRequestContext, state: State, hubId: string, enabled: boolean): Promise<void> {
+  const { status } = await apiPut(request, `/hubs/${hubId}/onboard/channels`, { channel: state.channel, enabled })
+  expect(status).toBe(200)
+}
+
+/** Declare the numbers a hub answers on, as the operator does. */
+async function declareNumbers(request: APIRequestContext, hubId: string, phoneNumbers: string[]): Promise<void> {
+  const { status } = await apiPatch(request, `/hubs/${hubId}`, { phoneNumbers })
+  expect(status).toBe(200)
+}
+
+/** Make `hubId` the hub this channel's messages are for: it holds the number and takes the channel. */
+async function giveChannelTo(request: APIRequestContext, state: State, hubId: string): Promise<void> {
+  if (hubId !== state.hubId) {
+    await declareNumbers(request, state.hubId, [])
+    await switchChannel(request, state, state.hubId, false)
+  }
+  state.hubId = hubId
+  await declareNumbers(request, hubId, [state.receivingNumber])
+  await switchChannel(request, state, hubId, true)
 }
 
 // ── Reading back what was stored ────────────────────────────────────
@@ -308,9 +350,11 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
       telegramId: 100_000_000 + randomBytes(4).readUInt32BE() % 900_000_000,
     },
     ref: randomBytes(6).toString('hex'),
+    receivingNumber: uniqueCallerNumber(),
     hubId: getScenarioState(world).hubId,
     createdHubs: [],
     wroteGlobalProvider: false,
+    storeFails: false,
   }
   setState(world, STATE_KEY, state)
 
@@ -331,7 +375,7 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
         bridgeUrl: 'http://127.0.0.1:1',
         bridgeApiKey: 'bdd-bridge-key',
         webhookSecret: secrets.signing,
-        registeredNumber: '+15550000000',
+        registeredNumber: state.receivingNumber,
       },
     },
     telegram: { telegram: { enabled: true, botToken: '1:bdd-bot-token', webhookSecret: secrets.signing } },
@@ -347,10 +391,11 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
     const { status } = await apiPost(request, '/provider-setup/configure', {
       provider: 'twilio',
       credentials: { accountSid: secrets.twilioAccountSid, authToken: secrets.signing },
-      phoneNumber: '+15550001111',
+      phoneNumber: state.receivingNumber,
     })
     expect(status).toBe(200)
   }
+  await giveChannelTo(request, state, state.hubId)
 })
 
 Given('the hub has an admin who can read its messages', async ({ request, world }) => {
@@ -373,7 +418,7 @@ Given('the message is for a hub whose admin has not registered a device', async 
   expect(status).toBe(201)
   const hubId = data.hub!.id
   state.createdHubs.push(hubId)
-  state.hubId = hubId
+  await giveChannelTo(request, state, hubId)
   // Founding started the founder's sigchain, which names this encryption key;
   // the device registered later has to be the one it names.
   state.admin = {
@@ -385,6 +430,11 @@ Given('the message is for a hub whose admin has not registered a device', async 
   const readers = await apiGet<{ recipients: string[] }>(request, `/hubs/${hubId}/readers?purpose=admin`, founder.seedHex)
   expect(readers.status).toBe(200)
   expect(readers.data.recipients).toEqual([])
+})
+
+Given('the second hub takes the channel too', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await switchChannel(request, state, state.second!.hubId, true)
 })
 
 // ── When ────────────────────────────────────────────────────────────
@@ -438,6 +488,48 @@ const redeliver = async (
 
 When('that exact delivery is replayed', redeliver)
 When('the provider redelivers that exact message', redeliver)
+
+When("a signed message {string} made for the hub arrives at the second hub's webhook", async ({ request, world }, text: string) => {
+  const state = getWebhooks(world)
+  state.delivery = signedDelivery(state, messageBody(state, `${text} ${state.ref}`))
+  await send(request, state, { ...state.delivery, hubId: state.second!.hubId })
+})
+
+When('the provider delivers one signed message {string} {int} times at the same moment', async ({ request, world }, text: string, copies: number) => {
+  const state = getWebhooks(world)
+  const delivery = signedDelivery(state, messageBody(state, `${text} ${state.ref}`))
+  state.delivery = delivery
+  state.answers = await Promise.all(Array.from({ length: copies }, () => post(request, state, delivery)))
+})
+
+When("the hub's messages cannot be stored", async ({ world }) => {
+  const state = getWebhooks(world)
+  state.storeFails = true
+  await TestDB.failMessageStore(state.hubId)
+})
+
+When("the hub's messages can be stored again", async () => {
+  await TestDB.restoreMessageStore()
+})
+
+When('the second hub stops taking the channel', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await switchChannel(request, state, state.second!.hubId, false)
+})
+
+When('the server no longer remembers that delivery', async ({ world }) => {
+  await TestDB.forgetWebhookDeliveries(getWebhooks(world).channel)
+})
+
+When('another person sends {string} under the same message id', async ({ request, world }, text: string) => {
+  const state = getWebhooks(world)
+  const { message } = JSON.parse(requireDelivery(state).body) as { message: { message_id: number } }
+  const other: State = { ...state, sender: { ...state.sender, telegramId: state.sender.telegramId + 1 } }
+  const update = JSON.parse(messageBody(other, `${text} ${state.ref}`)) as { message: { message_id: number } }
+  update.message.message_id = message.message_id
+  state.delivery = signedDelivery(state, JSON.stringify(update))
+  await send(request, state, state.delivery)
+})
 
 When("that exact delivery is sent to the second hub's webhook", async ({ request, world }) => {
   const state = getWebhooks(world)
@@ -494,6 +586,25 @@ Then('the replay is acknowledged without being processed', async ({ world }) => 
   expect(answer.body).toBe('OK')
 })
 
+Then('exactly one copy is processed and the others are acknowledged', async ({ world }) => {
+  const answers = getWebhooks(world).answers!
+  expect(answers.map((a) => a.status)).toEqual(answers.map(() => 200))
+  expect(answers.map((a) => a.body).sort()).toEqual([...answers.slice(1).map(() => 'OK'), JSON.stringify({ ok: true })])
+})
+
+Then('the hub has {int} conversations with one message each', async ({ request, world }, count: number) => {
+  const state = getWebhooks(world)
+  const admin = requireAdmin(state)
+  const conversations = await listConversations(request, state.hubId, admin)
+  expect(conversations).toHaveLength(count)
+  for (const { id } of conversations) {
+    const { data } = await apiGet<{ messages: StoredMessage[] }>(
+      request, `/hubs/${state.hubId}/conversations/${id}/messages`, admin.seedHex,
+    )
+    expect(data.messages).toHaveLength(1)
+  }
+})
+
 Then('the hub has one {string} conversation', async ({ request, world }, channel: string) => {
   const state = getWebhooks(world)
   const conversations = await listConversations(request, state.hubId, requireAdmin(state))
@@ -517,6 +628,12 @@ Then('the hub has no conversation', async ({ request, world }) => {
   const state = getWebhooks(world)
   expect(await TestDB.countRows('conversations', 'hub_id', state.hubId)).toBe(0)
   if (state.admin) expect(await listConversations(request, state.hubId, state.admin)).toEqual([])
+})
+
+Then('the second hub has no conversation', async ({ request, world }) => {
+  const { hubId, admin } = getWebhooks(world).second!
+  expect(await TestDB.countRows('conversations', 'hub_id', hubId)).toBe(0)
+  expect(await listConversations(request, hubId, admin)).toEqual([])
 })
 
 Then('the second hub has no conversation and its admin cannot open the message', async ({ request, world }) => {
