@@ -52,21 +52,22 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# Release logcat (#3916): OkHttp can reach logcat in two ways, and each needs a rule here.
-# The `checkReleaseOkHttpLogcat` Gradle task runs R8 with this file and fails if either stops
-# working.
-#
-# 1. java.util.logging. OkHttp names its loggers after these three classes (and names a fourth
-#    after OkHttpClient's package), and AppLog switches them off by name. Renaming a class
-#    renames its logger, so the names must survive obfuscation.
--keepnames class okhttp3.OkHttpClient
--keepnames class okhttp3.internal.http2.Http2
--keepnames class okhttp3.internal.concurrent.TaskRunner
-# 2. Platform.log(). Its Android implementations call android.util.Log directly, past the
-#    loggers and their levels, so remove the calls.
+# Release logcat (#3916, #3940): remove the calls through which OkHttp and UnifiedPush write
+# to logcat. The `checkReleaseLibraryLogcat` Gradle task runs R8 with this file and fails if a
+# write survives.
+# Platform.log(), whose Android implementations call android.util.Log.
 -assumenosideeffects class okhttp3.internal.platform.Platform {
     public void log(...);
 }
+# AndroidLog's writer, used by its java.util.logging handler and, on Android 8–9, by
+# StandardAndroidSocketAdapter.
+-assumenosideeffects class okhttp3.internal.platform.android.AndroidLog {
+    void androidLog$okhttp(...);
+}
+# UnifiedPush calls android.util.Log itself; this rule reaches only its classes. R8 (9.5.3)
+# applies it to calls without a Throwable, which covers MessagingReceiver's exception message.
+# WebPushKeysEntries23's Log.e with a stack trace survives it (recorded on #3916).
+-maximumremovedandroidloglevel 7 class org.unifiedpush.android.connector.** { *; }
 
 # Hilt
 -dontwarn dagger.hilt.**
