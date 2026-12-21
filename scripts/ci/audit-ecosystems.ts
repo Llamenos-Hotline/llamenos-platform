@@ -96,6 +96,7 @@ interface DenyLine {
     readonly severity?: string
     readonly code?: string
     readonly message?: string
+    readonly level?: string
     readonly advisories?: { readonly errors?: number }
     readonly advisory?: { readonly id?: string; readonly title?: string; readonly informational?: string | null }
     readonly graphs?: readonly { readonly Krate?: { readonly name?: string; readonly version?: string } }[]
@@ -114,7 +115,13 @@ export function parseCargoDeny(text: string, tree: string): { advisories: Adviso
     }
   }
   const summary = lines.find((l) => l.type === 'summary')?.fields?.advisories
-  if (!summary) throw new AuditUnreadableError(what, `no advisories summary, so the check did not finish: ${text.trim().slice(-300)}`)
+  if (!summary) {
+    const logged = lines.filter((l) => l.type === 'log').map((l) => l.fields?.message).join(' ').trim()
+    // `--locked` refusing is the usual cause, and its fix is not obvious: a change to a path crate stales its dependants' lockfiles.
+    const why = (logged || text.trim()).slice(-600)
+    const hint = why.includes('--locked') ? ' — commit the Cargo.lock that `cargo metadata --manifest-path <crate>/Cargo.toml` writes' : ''
+    throw new AuditUnreadableError(what, `no advisories summary, so the check did not finish: ${why}${hint}`)
+  }
   const errors = lines.filter((l) => l.type === 'diagnostic' && l.fields?.severity === 'error')
   if (errors.length !== summary.errors) {
     throw new AuditUnreadableError(what, `summary counts ${summary.errors} error(s), ${errors.length} were reported`)

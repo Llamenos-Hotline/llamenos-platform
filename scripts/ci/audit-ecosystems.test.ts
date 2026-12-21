@@ -103,6 +103,11 @@ describe('parseCargoDeny', () => {
     expect(parseCargoDeny(`${note}\n${deny([])}`, '.')).toEqual({ advisories: [], notices: [] })
   })
 
+  test('a stale lockfile says how to fix it', () => {
+    const log = JSON.stringify({ type: 'log', fields: { level: 'ERROR', message: 'cannot update the lock file because --locked was passed' } })
+    expect(() => parseCargoDeny(log, 'apps/desktop')).toThrow(/commit the Cargo\.lock/)
+  })
+
   test.each([
     ['empty output', ''],
     ['a cargo error with no summary (advisory db not fetched, stale lockfile)', 'error: the lock file needs to be updated'],
