@@ -53,7 +53,7 @@ export interface SettingsDomainServices {
 
 export function createSettingsDomain(db: Database, serverKek?: string): SettingsDomainServices {
   const hubSettings = new HubSettingsService(db)
-  const providerConfig = new ProviderConfigService(db)
+  const providerConfig = new ProviderConfigService(db, serverKek)
   return {
     settingsBootstrap: new SettingsBootstrapService(db),
     hubSettings,

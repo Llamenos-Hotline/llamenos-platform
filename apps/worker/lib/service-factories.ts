@@ -178,7 +178,7 @@ export async function resolveHubTelephony(
 /** The two configuration services a messaging adapter is built from: the channel config, and the provider an SMS channel rides on. */
 type MessagingSettingsSource = {
   messagingConfig: { getMessagingConfig(): Promise<MessagingConfig> }
-  providerConfig: { getTelephonyProvider(): Promise<TelephonyProviderConfig | null> }
+  providerConfig: { getPlatformTelephonyCredentials(): Promise<TelephonyProviderConfig | null> }
 }
 
 /**
@@ -212,7 +212,7 @@ async function createMessagingAdapter(
   switch (channel) {
     case 'sms': {
       if (!config.sms?.enabled) throw new Error('SMS is not enabled')
-      const telConfig = await settingsSource.providerConfig.getTelephonyProvider()
+      const telConfig = await settingsSource.providerConfig.getPlatformTelephonyCredentials()
       if (!telConfig) throw new Error('SMS requires a configured telephony provider')
       return createSMSAdapter(telConfig, config.sms, webhookBaseUrl)
     }
