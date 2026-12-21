@@ -1,6 +1,6 @@
 /**
  * The decisions of the stopgap Kotlin SAST (#3915): what gets scanned, how an
- * exclusion applies, the SARIF it uploads and when it is due for removal.
+ * exclusion applies and the SARIF it uploads.
  * No I/O, so scan.test.ts can exercise it; scan.ts runs the scanner.
  */
 
@@ -127,16 +127,4 @@ export function toSarif(results: Report['results'], anchor: string): object {
       },
     ],
   }
-}
-
-/**
- * The link to the CodeQL gap, by the NAME `CODEQL_KOTLIN_GAP` alone:
- * `recorded` — codeql.yml still sets it, so the stopgap is needed;
- * `ended` — the mechanism is in the repo but codeql.yml no longer sets it, so
- *   CodeQL analyses Kotlin again and the stopgap is due for removal;
- * `unrecorded` — nothing names it yet (#3912 not merged): nothing to judge.
- */
-export function codeqlGapState(codeqlYml: string, otherMentions: boolean): 'recorded' | 'ended' | 'unrecorded' {
-  if (/^\s*CODEQL_KOTLIN_GAP:\s*\S/m.test(codeqlYml)) return 'recorded'
-  return codeqlYml.includes('CODEQL_KOTLIN_GAP') || otherMentions ? 'ended' : 'unrecorded'
 }
