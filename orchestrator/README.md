@@ -520,18 +520,21 @@ on a later requested review of a later head; nothing dismisses or re-posts a
 review. Only a PR into the default branch is reviewed at all, and the post
 job turns an `APPROVE` into a `COMMENT` (saying why) when:
 
-- a person opened the PR, or a commit on it was written or committed by
-  anyone but the PR's author — a person's change needs a person's code-owner
-  approval; the fleet approves only what `llamenos-auto` or Dependabot opened
-  and wrote, and on a Dependabot PR every commit must carry a signature
-  GitHub verified (a fleet commit is unsigned, so on a fleet PR this catches
-  a person's push, not a forged one);
-- the PR was retargeted, or pushed to, after the review read it;
+- a person opened the PR, anyone but its author ever pushed to its branch,
+  or a commit on it was written or committed by anyone but the PR's author —
+  a person's change needs a person's code-owner approval. The fleet approves
+  only what `llamenos-auto` or Dependabot opened, wrote and pushed. Pushers
+  come from GitHub's record of who moved the ref (the repository activity
+  API), which no pusher can forge the way it can forge commit metadata; on a
+  Dependabot PR every commit must also carry a signature GitHub verified;
+- the PR was retargeted, or pushed to, after the review read it, or GitHub
+  records no push of the reviewed head to the branch;
 - the fleet already requested changes on this exact head — re-requesting
   without a push must not re-roll the reviewer until it approves (a
   description-only fix needs a new commit, or a person's approval);
-- the reviewer identity's latest review is a `REQUEST_CHANGES` a person wrote
-  by hand (its body lacks the `<!-- fleet-review -->` marker).
+- the reviewer identity's latest hand-written review (its body lacks the
+  `<!-- fleet-review -->` marker) is a `REQUEST_CHANGES`, whatever fleet
+  reviews came after it; a person lifts it by approving by hand.
 
 **Two jobs, split by what each may hold** (`.github/workflows/fleet-review.yml`,
 `pull_request_target`, so the file always runs from the default branch):

@@ -152,8 +152,9 @@ function postStep(): { run: string; literalEnv: Record<string, string> } {
   return { run: step.run, literalEnv }
 }
 
-/** A `gh` that records every invocation, answers the two reads the step
- *  makes, and keeps the body of every POST. */
+/** A `gh` that records every invocation, answers the reads the step makes
+ *  (pushes newest first, as the activity API lists them), and keeps the body
+ *  of every POST. */
 const FAKE_GH = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
@@ -161,6 +162,7 @@ case "$*" in
   "api repos/"*"/pulls/"*" --jq "*) printf '%s\n' "$FAKE_PR_STATE" ;;
   "api --paginate "*"/reviews?per_page=100 --jq "*) printf '%b' "$FAKE_OWN_REVIEWS" ;;
   "api --paginate "*"/commits?per_page=100 --jq "*) printf '%b' "$FAKE_COMMITS" ;;
+  "api --paginate repos/"*"/activity?ref=refs/heads/fleet/infra/7-x&per_page=100 --jq "*) printf '%b' "$FAKE_PUSHES" ;;
   "api -X POST "*"/reviews --input "*)
     n=$(ls "$POSTS" | wc -l); cp "\${@: -3:1}" "$POSTS/$n.json"; echo "posted" ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
@@ -192,7 +194,8 @@ function runPost(payload: ReviewPayload | Record<string, unknown>, over: Record<
       ...step.literalEnv,
       GH_TOKEN: 'fake', REPO: 'o/r', PR: '7', HEAD_SHA: HEAD, PAYLOAD: file,
       RUNNER_TEMP: join(scratch, 'tmp'), CALLS: join(scratch, 'calls'), POSTS: join(scratch, 'posts'), FAKE_OWN_REVIEWS: '',
-      DEFAULT_BRANCH: 'main', FAKE_PR_STATE: `main ${HEAD} llamenos-auto`, FAKE_COMMITS: `${HEAD}|llamenos-auto|llamenos-auto|false\\n`,
+      DEFAULT_BRANCH: 'main', FAKE_PR_STATE: `main ${HEAD} llamenos-auto fleet/infra/7-x`, FAKE_COMMITS: `${HEAD}|llamenos-auto|llamenos-auto|false\\n`,
+      FAKE_PUSHES: `llamenos-auto|${HEAD}\\n`,
       ...over,
     },
   })
@@ -235,12 +238,16 @@ describe('rail: a requested review posts exactly one review, findings and all (#
   const commit = (author: string, committer: string, verified = false, sha = HEAD): string => `${sha}|${author}|${committer}|${verified}\\n`
   /** One `state|marked|commit_id` line per review of this identity. */
   const review = (state: string, marked: boolean, sha: string): string => `${state}|${marked}|${sha}\\n`
+  /** One `actor|after` line per push GitHub recorded to the branch, newest first. */
+  const push = (actor: string, sha = HEAD): string => `${actor}|${sha}\\n`
 
   it.each([
     ['dependabot[bot]', commit('dependabot[bot]', 'web-flow', true, OLD) + commit('dependabot[bot]', 'dependabot[bot]', true)],
     ['LLAMENOS-AUTO', commit('llamenos-auto', 'llamenos-auto')],
   ])('approves a PR the fleet or Dependabot opened and wrote every commit of (%s)', (author, commits) => {
-    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `main ${HEAD} ${author}`, FAKE_COMMITS: commits })
+    const { posts } = runPost(payloadOf('PASS', CLEAN), {
+      FAKE_PR_STATE: `main ${HEAD} ${author} fleet/infra/7-x`, FAKE_COMMITS: commits, FAKE_PUSHES: push(author) + push(author, OLD),
+    })
     expect(posts.map((p) => p['event'])).toEqual(['APPROVE'])
   })
 
@@ -251,7 +258,7 @@ describe('rail: a requested review posts exactly one review, findings and all (#
     ['a commit whose author maps to no account', 'llamenos-auto', commit('', 'llamenos-auto'), 'authored by an unknown account'],
     ['no readable commits', 'llamenos-auto', '', 'an unknown account'],
   ])('never approves %s', (_what, author, commits, why) => {
-    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `main ${HEAD} ${author}`, FAKE_COMMITS: commits })
+    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `main ${HEAD} ${author} fleet/infra/7-x`, FAKE_COMMITS: commits, FAKE_PUSHES: push(author) })
     expect(posts.map((p) => p['event'])).toEqual(['COMMENT'])
     expect(String(posts[0]?.['body'])).toContain(why)
     expect(String(posts[0]?.['body']), 'a COMMENT must not open by saying Approved').not.toContain('**Approved**')
@@ -259,7 +266,7 @@ describe('rail: a requested review posts exactly one review, findings and all (#
   })
 
   it.each(['rhonda-rodododo', 'some-collaborator', 'github-actions[bot]'])('never approves a PR anyone else opened (%s) — it is a COMMENT, the findings intact', (author) => {
-    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `main ${HEAD} ${author}` })
+    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `main ${HEAD} ${author} fleet/infra/7-x` })
     expect(posts.map((p) => p['event'])).toEqual(['COMMENT'])
     expect(String(posts[0]?.['body'])).toContain(`the PR is authored by ${author}, and a person's PR needs a person's code-owner approval`)
     expect(String(posts[0]?.['body'])).toContain('## Findings')
@@ -270,15 +277,29 @@ describe('rail: a requested review posts exactly one review, findings and all (#
     expect(readFileSync(join(WORKFLOWS, 'dependabot-review-request.yml'), 'utf8')).toContain('"$author" != "dependabot[bot]"')
   })
 
+  // Commit fields are written by whoever pushes; GitHub's record of who moved
+  // the ref is not. A push forged to look like the fleet's still names its pusher.
+  it.each([
+    ['a person pushed commits that claim to be the fleet\'s', push('someone') + push('llamenos-auto', OLD), 'someone pushed to the PR\'s branch'],
+    ['a person pushed earlier and the fleet pushed last', push('llamenos-auto') + push('someone', OLD), 'someone pushed to the PR\'s branch'],
+    ['a push with no actor GitHub can name', push(''), 'an unknown account pushed to the PR\'s branch'],
+    ['no recorded push of the reviewed head', push('llamenos-auto', OLD), `GitHub records no push of the reviewed head ${HEAD.slice(0, 12)}`],
+    ['no recorded push at all', '', `GitHub records no push of the reviewed head ${HEAD.slice(0, 12)}`],
+  ])('never approves when %s', (_what, pushes, why) => {
+    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PUSHES: pushes })
+    expect(posts.map((p) => p['event'])).toEqual(['COMMENT'])
+    expect(String(posts[0]?.['body'])).toContain(why)
+  })
+
   it('an APPROVE is a COMMENT when the PR was retargeted away from the default branch after the review read it', () => {
-    const { posts, output } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `attacker-base ${HEAD} llamenos-auto` })
+    const { posts, output } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `attacker-base ${HEAD} llamenos-auto fleet/infra/7-x` })
     expect(posts.map((p) => p['event'])).toEqual(['COMMENT'])
     expect(String(posts[0]?.['body'])).toContain('Not approved:** the PR now targets attacker-base, not main')
     expect(output).toContain('not approving #7')
   })
 
   it('an APPROVE is a COMMENT when the head moved after the review read it', () => {
-    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `main ${OLD} llamenos-auto` })
+    const { posts } = runPost(payloadOf('PASS', CLEAN), { FAKE_PR_STATE: `main ${OLD} llamenos-auto fleet/infra/7-x` })
     expect(posts.map((p) => p['event'])).toEqual(['COMMENT'])
     expect(String(posts[0]?.['body'])).toContain('the head moved to cccccccccccc')
   })
@@ -303,6 +324,21 @@ describe('rail: a requested review posts exactly one review, findings and all (#
     expect(posts.map((p) => p['event'])).toEqual(['COMMENT'])
     expect(String(posts[0]?.['body'])).toContain('Not approved:** reviewer-bot has a manual changes-requested review on this PR')
     expect(output).toContain('not approving #7')
+  })
+
+  it('a hand-written REQUEST_CHANGES still stands after a later fleet REQUEST_CHANGES on an earlier head', () => {
+    const { posts, output } = runPost(payloadOf('PASS', CLEAN), {
+      FAKE_OWN_REVIEWS: review('CHANGES_REQUESTED', false, OLD) + review('CHANGES_REQUESTED', true, OLD),
+    })
+    expect(posts.map((p) => p['event']), output).toEqual(['COMMENT'])
+    expect(String(posts[0]?.['body'])).toContain('manual changes-requested review on this PR, and it still stands')
+  })
+
+  it('a person lifts their own hand-written REQUEST_CHANGES by approving by hand', () => {
+    const { posts } = runPost(payloadOf('PASS', CLEAN), {
+      FAKE_OWN_REVIEWS: review('CHANGES_REQUESTED', false, OLD) + review('APPROVED', false, OLD) + review('CHANGES_REQUESTED', true, OLD),
+    })
+    expect(posts.map((p) => p['event'])).toEqual(['APPROVE'])
   })
 
   it('posts nothing for an event it does not know', () => {

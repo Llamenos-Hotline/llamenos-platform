@@ -251,17 +251,20 @@ jobs:
           #  - a person authored the PR: a person's PR needs a person's
           #    code-owner approval, never a model's (and GitHub refuses a review
           #    of your own PR in any case);
+          #  - anyone but the PR's author ever pushed to its branch, or the
+          #    newest push GitHub recorded is not the reviewed head. This is
+          #    GitHub's own record of who moved the ref (the repository activity
+          #    API), so unlike commit metadata no pusher can write it;
           #  - a commit on it was authored by anyone but the PR's author, or
           #    committed by anyone but it or GitHub (`web-flow`, which commits
           #    Dependabot's rebases); on a Dependabot PR every commit must also
-          #    carry a signature GitHub verified, since author and committer
-          #    are fields any pusher can write. (A fleet commit is unsigned, so
-          #    on a fleet PR this catches a person's push, not a forged one.)
+          #    carry a signature GitHub verified;
           #  - the PR now targets another base, or its head moved, since the
           #    review read it (the approval would describe a diff nobody read);
-          #  - this identity's latest review is a REQUEST_CHANGES a person wrote
-          #    by hand (no marker) — only the fleet's own is meant to be cleared
-          #    by a later fleet APPROVE, and only on a later head;
+          #  - this identity's latest HAND-WRITTEN review (no marker) is a
+          #    REQUEST_CHANGES, whatever fleet reviews came after it — only the
+          #    fleet's own is meant to be cleared by a later fleet APPROVE, and
+          #    only on a later head; a person lifts their own by approving;
           #  - the fleet already requested changes on THIS head: re-requesting
           #    without a push must not re-roll a nondeterministic reviewer until
           #    it approves. Push the fix, then re-request.
@@ -275,7 +278,7 @@ jobs:
             event=COMMENT
           }
           if [ "$event" = "APPROVE" ]; then
-            read -r base head author < <(gh api "repos/$REPO/pulls/$PR" --jq '"\(.base.ref) \(.head.sha) \(.user.login)"')
+            read -r base head author head_ref < <(gh api "repos/$REPO/pulls/$PR" --jq '"\(.base.ref) \(.head.sha) \(.user.login) \(.head.ref)"')
             author="${author,,}"
             case "$author" in
               "$FLEET_AUTHOR") signed=false ;;
@@ -300,7 +303,23 @@ jobs:
             done <<< "$commits"
             # GitHub lists at most 250 commits; past that, not every one was read.
             [ -n "$foreign" ] || [ "$count" -lt 250 ] || foreign="more commits than GitHub lists"
-            if [ -n "$foreign" ]; then
+            # Newest first. A branch deletion moves nothing onto the head.
+            pushes="$(gh api --paginate "repos/$REPO/activity?ref=refs/heads/$head_ref&per_page=100" \
+              --jq '.[] | select(.activity_type != "branch_deletion") | "\(.actor.login // "")|\(.after)"')"
+            pusher=""
+            while IFS='|' read -r actor after; do
+              [ -n "$after" ] || continue
+              if [ "${actor,,}" != "$author" ]; then
+                pusher="${actor:-an unknown account}"
+                break
+              fi
+            done <<< "$pushes"
+            newest="$(head -n 1 <<< "$pushes" | cut -d'|' -f2)"
+            if [ -n "$pusher" ]; then
+              not_approved "$pusher pushed to the PR's branch, and a person's change needs a person's code-owner approval"
+            elif [ "$newest" != "$HEAD_SHA" ]; then
+              not_approved "GitHub records no push of the reviewed head ${HEAD_SHA:0:12} to the PR's branch"
+            elif [ -n "$foreign" ]; then
               not_approved "the PR carries $foreign, and a person's change needs a person's code-owner approval"
             elif [ "$base" != "$DEFAULT_BRANCH" ]; then
               not_approved "the PR now targets $base, not $DEFAULT_BRANCH"
@@ -312,8 +331,8 @@ jobs:
             me="$(gh api user --jq .login)"
             reviews="$(gh api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" \
               --jq ".[] | select(.user.login == \"$me\" and (.state == \"APPROVED\" or .state == \"CHANGES_REQUESTED\")) | \"\(.state)|\(.body | startswith(\"$MARKER\"))|\(.commit_id)\"")"
-            last="$(tail -n 1 <<< "$reviews")"
-            if [[ "$last" == "CHANGES_REQUESTED|false|"* ]]; then
+            last_manual="$(grep -E '^[A-Z_]+[|]false[|]' <<< "$reviews" | tail -n 1 || true)"
+            if [[ "$last_manual" == "CHANGES_REQUESTED|false|"* ]]; then
               not_approved "$me has a manual changes-requested review on this PR, and it still stands"
             elif grep -qxF "CHANGES_REQUESTED|true|$HEAD_SHA" <<< "$reviews"; then
               not_approved "this review already requested changes on this head; push the fix, then re-request the review"
