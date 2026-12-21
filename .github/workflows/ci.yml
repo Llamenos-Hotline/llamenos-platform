@@ -2574,6 +2574,15 @@ jobs:
             echo "AVD snapshot created and cached."
             bash scripts/ci/emulator-teardown.sh deadline 60
 
+      # The cache-warm steps above are the only place a quickboot snapshot is saved (the test
+      # runs pass -no-snapshot-save). A watchdog force-kill past the teardown deadline can land
+      # in the middle of that save, and the test step adopts the existing AVD
+      # (`force-avd-creation: false`), so it would load the half-written snapshot. Discard any
+      # snapshot a force-kill may have corrupted: the tests then cold-boot the same warm AVD.
+      # Only the boot changes; the suite and its results do not (#3910).
+      - name: Invalidate a quickboot snapshot the watchdog force-killed
+        run: bash scripts/ci/emulator-teardown.sh invalidate-snapshot
+
       # The tests run either way — the test step creates the AVD itself. But a
       # failed attempt can leave a half-created or half-booted AVD behind, and
       # the test step uses `force-avd-creation: false`, so it would adopt that
