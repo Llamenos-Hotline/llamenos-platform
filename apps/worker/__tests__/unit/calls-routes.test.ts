@@ -1246,6 +1246,22 @@ describe('Calls Routes', () => {
       expect(res.status).toBe(404)
       expect((await res.json()).error).toBe('Recording not available')
     })
+  
+    it('serves no audio when the playback cannot be written to the audit log', async () => {
+      const callsSvc = makeMockCallsService()
+      callsSvc.getActiveCallById.mockResolvedValue({ callId: 'call-1', hasRecording: true, answeredBy: null })
+      const callRecordings = { read: vi.fn().mockResolvedValue(new Uint8Array([4, 2])) }
+      const audit = makeMockAuditService()
+      audit.log.mockRejectedValue(new ServiceError(503, 'audit log unavailable'))
+      const { app } = createTestApp({
+        permissions: ['calls:read-active', 'calls:read-recording'],
+        services: makeServices({ calls: callsSvc, callRecordings, audit }),
+      })
+
+      const res = await app.request('/call-1/recording')
+      expect(res.status).toBe(503)
+      expect(res.headers.get('Content-Type')).toContain('application/json')
+    })
   })
 
   describe('GET /debug', () => {
