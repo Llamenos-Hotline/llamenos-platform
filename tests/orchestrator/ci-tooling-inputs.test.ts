@@ -744,6 +744,8 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
     expect(consumersOf('scripts/ci/mac-rustup-init.pins'), 'an iOS gate script\'s data').toContain('ios-compile-check')
     expect(consumersOf('scripts/lib/migration-graph.ts'), 'a TypeScript import').toContain('migration-drift')
     expect(consumersOf('scripts/lib/worktree-db.sh'), 'a spec a Playwright project runs').toContain('desktop-e2e')
+    expect(consumersOf('scripts/check-consumed-env.py'), 'a ci-guards manifest the guard runner lists').toContain('ansible-validate')
+    expect(consumersOf('scripts/update-image-digests.sh'), 'a guard that only names it in a message does not run it').toEqual([])
     expect(walker.treeConsumptions().map((c) => `${c.flag}:${c.script}`)).toEqual(expect.arrayContaining([
       'android:scripts/ci/gradle-resolve-connected-test.init.gradle.kts',
       'backend:scripts/bootstrap-admin.ts',
@@ -840,6 +842,7 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
       ['$SCRIPTS_ANDROID_RE', ' android=true;', 'scripts/ci/gradle-retry.sh'],
       ['$SCRIPTS_BACKEND_RE', ' backend=true;', 'scripts/check-migration-order.ts'],
       ['$SCRIPTS_ANSIBLE_RE', ' ansible=true;', 'scripts/ci/apt-install-bounded.sh'],
+      ['$SCRIPTS_ANSIBLE_RE', ' ansible=true;', 'scripts/check-consumed-env.py'],
       ['SITE_RE=', 'bun-install-bounded|', 'scripts/ci/bun-install-bounded.sh'],
     ])('striking the flag from the %s line reports %s', async (marker, needle, script) => {
       const reported = await reportedWithout(marker, needle, script)

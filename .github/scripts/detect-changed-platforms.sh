@@ -100,10 +100,11 @@ SHARED_DEPS_EXCLUDE_RE='^(vitest\.(unit|integration|desktop|orchestrator)\.(conf
 #
 # The groups are not trusted. tests/orchestrator/ci-tooling-inputs.test.ts
 # derives which jobs consume each script (workflow steps, composite actions,
-# `bun run` scripts, imports, `source`s, sibling data files, the server image's
-# COPY lines, and platform source that names a script) and fails when a job that
-# runs a script would not be scheduled for a change to it. A file may be in more
-# than one group; it earns every group's flags.
+# `bun run` scripts, imports, `source`s, sibling data files, the ansible CI
+# guards' `run` commands, the server image's COPY lines, and platform source that
+# names a script) and fails when a job that runs a script would not be scheduled
+# for a change to it. A file may be in more than one group; it earns every
+# group's flags.
 #
 # Every carved-out file also sets `orchestrator` (tests/orchestrator/ reads and
 # runs many of them) and, through CI_TOOLING_RE, `ci_tooling`.
@@ -111,7 +112,7 @@ SHARED_DEPS_EXCLUDE_RE='^(vitest\.(unit|integration|desktop|orchestrator)\.(conf
 # No platform job runs these: fleet and developer tooling, release-time tooling
 # (its own workflows), checks that unconditional jobs run, and tests run by
 # `repo-tests`. Directory entries are self-contained tools.
-SCRIPTS_NO_PLATFORM_RE='^scripts/((docs-sweep|api-schema-binding|release|iso-builder|eslint-rules|ci/fixtures)/|.*\.test\.ts$|fleet-[a-z-]+\.ts$|(android-parallel-e2e|build-iso|build-linphone-sdk-linux|check-bddgen-warmup|check-ecies-active|check-i18n-codegen-output|check-image-trust-sources|check-image-trust-store|check-ipc-allowlist|check-label-count|check-migration-drift|dev-setup|dev-tunnel|extract-cert-pins|extract-ios-screenshots|generate-update-manifest|image-smoke|ios-build|mac-run|setup-android-sdk|setup|supervisors|sync-versions|test-android|test-changed|test-crypto|test-desktop|test-feature|test-fleet|test-integration-full|test-ios|test-orchestrator|test-worker|update-image-digests|verify-build|verify-iso|worktree-setup|ci/mac-ci-work-volume|ci/rehearse-pr|lib/ios-build-data|lib/ios-simulator|lib/platform-detect)\.sh$|(bump-version|check-amendment-pointers|check-codeql-languages|check-unique-test-names|ci-baseline-fix|ci-trigger|generate-update-manifest|inject-cert-pins|test-repo|typecheck-tests-gate|ci/audit-dependency-trees|ci/audit-policy|ci/audit-tracking|ci/bun-cache-trust|ci/check-privileged-installs|ci/ios-e2e-request|ci/prune-ci-images|ci/wire-snapshot-append-only)\.ts$|check-consumed-env\.py$|ci/fail-fast\.py$)'
+SCRIPTS_NO_PLATFORM_RE='^scripts/((docs-sweep|api-schema-binding|release|iso-builder|eslint-rules|ci/fixtures)/|.*\.test\.ts$|fleet-[a-z-]+\.ts$|(android-parallel-e2e|build-iso|build-linphone-sdk-linux|check-bddgen-warmup|check-ecies-active|check-i18n-codegen-output|check-image-trust-sources|check-image-trust-store|check-ipc-allowlist|check-label-count|check-migration-drift|dev-setup|dev-tunnel|extract-cert-pins|extract-ios-screenshots|generate-update-manifest|image-smoke|ios-build|mac-run|setup-android-sdk|setup|supervisors|sync-versions|test-android|test-changed|test-crypto|test-desktop|test-feature|test-fleet|test-integration-full|test-ios|test-orchestrator|test-worker|update-image-digests|verify-build|verify-iso|worktree-setup|ci/mac-ci-work-volume|ci/rehearse-pr|lib/ios-build-data|lib/ios-simulator|lib/platform-detect)\.sh$|(bump-version|check-amendment-pointers|check-codeql-languages|check-unique-test-names|ci-baseline-fix|ci-trigger|generate-update-manifest|inject-cert-pins|test-repo|typecheck-tests-gate|ci/audit-dependency-trees|ci/audit-policy|ci/audit-tracking|ci/bun-cache-trust|ci/check-privileged-installs|ci/ios-e2e-request|ci/prune-ci-images|ci/wire-snapshot-append-only)\.ts$|ci/fail-fast\.py$)'
 # Consumed by backend jobs only: the migration gates, the integration and
 # backend-bdd launchers and the image transfer every compose job uses.
 SCRIPTS_BACKEND_RE='^scripts/((check-db-identity|db-generate(\.test)?|worktree-db|test-worker-integration|check-migration-(claims|order)(\.test)?|check-migration-drift|check-migration-safety\.test|ci-run-gate\.test|ci/migration-base(\.test)?|lib/drizzle-schema|lib/git-ancestry(\.test)?|lib/migration-graph\.test)\.ts$|(ci-run-gate|db-migrate|dev-bun|test-backend-bdd|test-worker-integration-bun|ci/backend-images|lib/codegen-guard|lib/test-reporter|lib/worktree-db)\.sh$)'
@@ -126,8 +127,9 @@ SCRIPTS_IOS_RE='^scripts/ci/((mac-runner-disk-guard(-wait)?|mac-rust-toolchain)\
 SCRIPTS_DESKTOP_RE='^scripts/((check-db-identity|whisper-models)\.ts|(fetch-linphone-sdk|test-backend-bdd|ci/apt-install-bounded|ci/apt-reuse-cached-debs|ci/playwright-deps|lib/worktree-db)\.sh)$'
 # Installers that jobs outside the platform matrix also run: the backup
 # round-trip (`ansible`) and, for Playwright's OS packages, the backend e2e
-# tiers. SITE_RE carries the two that `site-tests` runs.
-SCRIPTS_ANSIBLE_RE='^scripts/ci/(apt-install-bounded|apt-reuse-cached-debs)\.sh$'
+# tiers. SITE_RE carries the two that `site-tests` runs. Also the env-var guard,
+# which `ansible-validate` runs (deploy/ansible/ci-guards/consumed-env.toml).
+SCRIPTS_ANSIBLE_RE='^scripts/(check-consumed-env\.py|ci/(apt-install-bounded|apt-reuse-cached-debs)\.sh)$'
 SCRIPTS_PLAYWRIGHT_RE='^scripts/ci/playwright-deps\.sh$'
 
 IOS_RE='^apps/ios/'

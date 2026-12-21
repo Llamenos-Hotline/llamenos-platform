@@ -5,7 +5,9 @@
  * Starting from every step of every `ci.yml` job (following composite actions and
  * reusable workflows), this walks what the step runs: script paths, `bun run`
  * package scripts, TypeScript imports, shell `source`s and sibling files, vitest
- * and Playwright projects, and the scripts the server image copies in. Separately
+ * and Playwright projects, the `run` command of each ansible CI guard (the runner
+ * finds those by listing their directory, so no file names them), and the scripts
+ * the server image copies in. Separately
  * it walks the platform source trees for code that names a script (a Gradle test
  * that reads one, a Rust build script that asks for one). A `playwright test`
  * command runs the files of the projects it names, taken from the config it is
@@ -95,9 +97,18 @@ const CODE_FILE = /(\.(ts|tsx|js|mjs|cjs|sh|py|rs|kt|kts|swift|gradle|yml|yaml|j
  *  split-groups.test.ts, so a path they merely name is not inferred here. */
 const FENCED_SUITE = /^(vitest\.orchestrator\.config\.ts$|tests\/orchestrator\/)/
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.gradle', 'generated', 'DerivedData', '.build'])
+/** `run-ci-guards.py` runs every manifest it finds by listing this directory. */
+const GUARD_DIR = 'deploy/ansible/ci-guards'
+/** The directory itself as a whole string literal: a program that lists it. */
+const NAMES_GUARD_DIR = new RegExp(`["']${GUARD_DIR}/?["']`)
+const isGuardManifest = (file: string): boolean => dirname(file) === GUARD_DIR && file.endsWith('.toml')
+/** A guard manifest's `run` command, in any of TOML's four string forms. */
+const GUARD_RUN = /^run\s*=\s*(?:"""([\s\S]*?)"""|'''([\s\S]*?)'''|"((?:[^"\\\n]|\\.)*)"|'([^'\n]*)')/gm
 /** Playwright's own default `testMatch`. */
 const DEFAULT_TEST_MATCH = /\.(spec|test)\.[cm]?[jt]sx?$/
 const SPAWNS = /\bchild_process\b|\bBun\.(spawn(Sync)?\b|\$)|from\s+['"]bun['"]/
+/** The ways a Python program starts another. */
+const PY_SPAWNS = /\bsubprocess\b|\bos\.(system|popen|exec|spawn|posix_spawn)|\bfrom\s+os\s+import\b|\brunpy\b/
 const TIER_SWITCH = /(?:\$\{?|outputs\.)(ios|android|desktop)_tier\b/gi
 
 const globPattern = (glob: string): RegExp =>
@@ -222,7 +233,9 @@ export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, re
     const out = new Set<string>()
     const add = (f: string | undefined): void => { if (f !== undefined) out.add(f) }
     const fromDir = from === '' ? '' : dirname(from)
-    const source = /\.(ts|tsx|js|mjs|cjs|rs|kt|kts|swift)$/.test(from)
+    // A Python program with no way to start a process cannot run a command it
+    // only quotes, so it is read the same way.
+    const source = /\.(ts|tsx|js|mjs|cjs|rs|kt|kts|swift)$/.test(from) || (from.endsWith('.py') && !PY_SPAWNS.test(text))
 
     // In program source, a path is a whole string literal; a sentence that
     // happens to contain one is a message.
@@ -249,6 +262,9 @@ export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, re
     }
     for (const m of plain.matchAll(/vitest\.[a-z0-9-]+\.config\.ts/g)) {
       if (isFile(m[0]) && !FENCED_SUITE.test(m[0])) for (const f of vitestFiles(m[0])) out.add(f)
+    }
+    if (NAMES_GUARD_DIR.test(text)) {
+      for (const f of walkDir(GUARD_DIR).filter(isGuardManifest)) out.add(f)
     }
     if (source) {
       for (const f of imports(text, from)) out.add(f)
@@ -281,6 +297,13 @@ export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, re
     return [...out]
   }
 
+  /** What a guard manifest executes: its `run` value only, never its `why` prose. */
+  const guardCommand = (file: string): string => {
+    const commands = [...read(file).matchAll(GUARD_RUN)].map((m) => m.slice(1).find((v) => v !== undefined) as string)
+    if (commands.length === 0) throw new Error(`${file} has no \`run\` string this walker can read`)
+    return executable(commands.join('\n'), 'guard.sh')
+  }
+
   /** What a file names: `runs` is followed further, `reads` is only an input. */
   interface Refs { runs: string[]; reads: string[] }
   const cache = new Map<string, Refs>()
@@ -291,6 +314,9 @@ export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, re
       if (hash !== -1) {
         const cwd = dirname(file.slice(0, hash)) === '.' ? '' : dirname(file.slice(0, hash))
         refs = { runs: references(packageScripts(cwd)[file.slice(hash + 1)] as string, '', cwd), reads: [] }
+      } else if (isGuardManifest(file)) {
+        // The runner executes `run` from the repo root.
+        refs = { runs: references(guardCommand(file), '', ''), reads: [] }
       } else if (CODE_FILE.test(file) && !/\.json$|(^|\/)bun\.lock/.test(file) && !FENCED_SUITE.test(file)) {
         const text = executable(read(file), file)
         const named = references(text, file, '')
