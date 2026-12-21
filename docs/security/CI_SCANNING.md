@@ -12,6 +12,7 @@ Ruleset `main` (15885614) requires exactly `ci-status`, `gitleaks`, `CodeQL`,
 | CodeQL, required legs | `codeql.yml` `analyze` matrix | `actions`, `javascript-typescript`, `python`, `ruby`, `rust` (`security-extended`) | push to main, PR opened/synchronize, `merge_group`, weekly, dispatch | yes (`CodeQL`) |
 | CodeQL, staged java-kotlin | `codeql.yml` `analyze-java-kotlin` | `apps/android/` | push to main, weekly, dispatch | no |
 | CodeQL, staged swift | `codeql.yml` `analyze-swift` | `apps/ios/` | weekly, dispatch | no |
+| Kotlin SAST stopgap (mobsfscan) | `kotlin-sast.yml` | tracked Kotlin, Java and XML under `apps/android/`, less the scopes in `scripts/ci/kotlin-sast/exclusions.json` | push to main; PR touching `apps/android/` or the scanner | no |
 | gitleaks | `secret-scan.yml` `gitleaks` | commit range (or full history) | push to main, PR opened/synchronize, `merge_group` | yes (`gitleaks`) |
 | Dependency audit, per change | `ci.yml` `audit` | every tracked `bun.lock` tree, by scope (shipped vs tooling) | every code change; docs-only skips | via `ci-status` |
 | Dependency audit, scheduled | `audit.yml` | the same `bun.lock` trees, plus the `audit-deadline` tracking issues | daily, dispatch | no |
@@ -66,11 +67,14 @@ repo's `.trivyignore` (secret rules) is not applied to this scan.
 
 ## Coverage gaps — recorded, not hidden
 
-- **Kotlin (`apps/android/`) is not analysed today.** No released CodeQL extracts
-  Kotlin 2.5.0 (#3911); the staged job is green without analysing, deliberately —
+- **CodeQL does not analyse Kotlin today.** No released CodeQL extracts Kotlin
+  2.5.0 (#3911); the staged job is green without analysing, deliberately —
   `CODEQL_KOTLIN_GAP` + `scripts/ci/check-codeql-kotlin-support.ts` fail on an
-  unrecorded/stale gap or a CodeQL pin move. #3917 proposes a mobsfscan stopgap;
-  it is not shipped.
+  unrecorded/stale gap or a CodeQL pin move. Until it ends, mobsfscan covers
+  `apps/android/` (#3915): pattern rules, not dataflow analysis. Its job fails
+  when the scan cannot be trusted; findings are judged in code scanning and block
+  no merge. `scripts/ci/kotlin-sast/scan.test.ts` fails once the gap is closed, so
+  the stopgap is removed or kept with a stated reason.
 - **Swift (`apps/ios/`) is analysed weekly at most**, on macOS, `upload: never` —
   a staged configuration present on main but absent on PRs would neutralise the
   required `CodeQL` alert gate for every PR (see `codeql.yml`'s header).
