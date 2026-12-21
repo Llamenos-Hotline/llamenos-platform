@@ -8,24 +8,20 @@ import { evalTemplate, truthy, type ExprValue } from './helpers/github-expr'
 import { getJob, getStep, loadWorkflow, runShellStep, type RunResult } from './helpers/workflow-shell'
 
 /**
- * #2813: a re-evaluation (a review request) must update the head's ONE
- * carrier of a required context, never publish a second. The workflows do it
- * by re-running the carrier's workflow run in place — the same check suite,
- * so `GET …/check-runs?filter=latest` still returns one run per name — from a
- * `refresh-carrier` job.
+ * #2813: re-judging a head must update its ONE carrier of a required context,
+ * never publish a second. pr-body-recheck.yml does it for `gitleaks` by
+ * re-running the carrier's workflow run in place — the same check suite, so
+ * `GET …/check-runs?filter=latest` still returns one run per name.
  *
- * This drives the SHIPPED `run:` block of each workflow's refresh step under
- * bash, against a fake `gh` that answers from fixture files and logs every
- * call, so the assertions are about what the script DOES to GitHub: which run
- * it re-runs, when it waits, what it ignores, and that it fails loudly rather
- * than quietly leaving a stale carrier in place.
+ * This drives the SHIPPED `run:` block of that step under bash, against a fake
+ * `gh` that answers from fixture files and logs every call, so the assertions
+ * are about what the script DOES to GitHub: which run it re-runs, when it
+ * waits, what it ignores, and that it fails loudly rather than quietly leaving
+ * a stale carrier in place.
  */
 
-const GATES = [
-  { file: 'fleet-verify.yml', job: 'refresh-carrier', step: "Re-run the head's fleet/verify carrier in place", context: 'fleet/verify', carrier: 'fleet-verify.yml' },
-  // #3127: a description edit re-runs the `gitleaks` carrier (which reads the live body) the same way.
-  { file: 'pr-body-recheck.yml', job: 'recheck', step: "Re-run the head's gitleaks carrier in place", context: 'gitleaks', carrier: 'secret-scan.yml' },
-] as const
+// #3127: a description edit re-runs the `gitleaks` carrier (which reads the live body).
+const GATE = { file: 'pr-body-recheck.yml', job: 'recheck', step: "Re-run the head's gitleaks carrier in place", context: 'gitleaks', carrier: 'secret-scan.yml' } as const
 
 const HEAD = 'a'.repeat(40)
 const REPO = 'Llamenos-Hotline/llamenos-platform'
@@ -69,9 +65,9 @@ function fixture(runs: CheckRunFixture[]): void {
   }
 }
 
-function refresh(gate: (typeof GATES)[number], overrides: Record<string, string> = {}): RunResult & { calls: string[] } {
-  const step = getStep(getJob(loadWorkflow(gate.file), gate.job), gate.step)
-  if (typeof step.run !== 'string') throw new Error(`${gate.file}: the refresh step has no run: block`)
+function refresh(overrides: Record<string, string> = {}): RunResult & { calls: string[] } {
+  const step = getStep(getJob(loadWorkflow(GATE.file), GATE.job), GATE.step)
+  if (typeof step.run !== 'string') throw new Error(`${GATE.file}: the refresh step has no run: block`)
   const env = step.env ?? {}
   const r = runShellStep(step.run, {
     PATH: `${bin}:${process.env['PATH'] ?? ''}`,
@@ -91,28 +87,28 @@ function refresh(gate: (typeof GATES)[number], overrides: Record<string, string>
 
 const reruns = (calls: string[]) => calls.filter((c) => c.startsWith('POST '))
 
-describe.each(GATES)('$file refresh-carrier (#2813)', (gate) => {
-  const wf = `.github/workflows/${gate.carrier}`
+describe(`${GATE.file} refreshes the carrier in place (#2813)`, () => {
+  const wf = `.github/workflows/${GATE.carrier}`
 
-  it('names its own gate and workflow — a copy pointed at the other gate would re-run the wrong carrier', () => {
-    const env = getStep(getJob(loadWorkflow(gate.file), gate.job), gate.step).env ?? {}
-    expect(env['CONTEXT']).toBe(gate.context)
+  it('names its own context and workflow — pointed elsewhere it would re-run the wrong carrier', () => {
+    const env = getStep(getJob(loadWorkflow(GATE.file), GATE.job), GATE.step).env ?? {}
+    expect(env['CONTEXT']).toBe(GATE.context)
     expect(env['WORKFLOW_PATH']).toBe(wf)
   })
 
   it('re-runs the head\'s one completed carrier in place, exactly once', () => {
     fixture([{ id: 11, run: 101, path: wf, event: 'pull_request' }])
-    const r = refresh(gate)
+    const r = refresh()
     expect(r.status, r.stderr + r.stdout).toBe(0)
     expect(reruns(r.calls)).toEqual([`POST repos/${REPO}/actions/runs/101/rerun`])
     // The listing asks for exactly this context, URL-encoded, latest attempt only.
-    expect(r.calls[0]).toBe(`GET repos/${REPO}/commits/${HEAD}/check-runs?check_name=${encodeURIComponent(gate.context)}&filter=latest&per_page=100`)
+    expect(r.calls[0]).toBe(`GET repos/${REPO}/commits/${HEAD}/check-runs?check_name=${encodeURIComponent(GATE.context)}&filter=latest&per_page=100`)
     expect(r.stdout).toContain('re-ran')
   })
 
-  it('waits for a carrier still in flight, then re-runs it — its first read may predate this re-evaluation', () => {
+  it('waits for a carrier still in flight, then re-runs it — its first read may predate the edit', () => {
     fixture([{ id: 11, run: 101, path: wf, event: 'pull_request', status: ['queued', 'in_progress', 'in_progress', 'completed'] }])
-    const r = refresh(gate)
+    const r = refresh()
     expect(r.status, r.stderr + r.stdout).toBe(0)
     expect(reruns(r.calls)).toEqual([`POST repos/${REPO}/actions/runs/101/rerun`])
     // The first read resolves the run's workflow (and consumes `queued`); the
@@ -124,7 +120,7 @@ describe.each(GATES)('$file refresh-carrier (#2813)', (gate) => {
   it('a refused re-run (another one just started) is waited out and retried, not dropped', () => {
     fixture([{ id: 11, run: 101, path: wf, event: 'pull_request' }])
     writeFileSync(join(dir, 'rerun-refusals-101'), '2')
-    const r = refresh(gate)
+    const r = refresh()
     expect(r.status, r.stderr + r.stdout).toBe(0)
     expect(reruns(r.calls)).toHaveLength(3)
   })
@@ -140,7 +136,7 @@ describe.each(GATES)('$file refresh-carrier (#2813)', (gate) => {
       // the carrier
       { id: 15, run: 105, path: wf, event: 'pull_request' },
     ])
-    const r = refresh(gate)
+    const r = refresh()
     expect(r.status, r.stderr + r.stdout).toBe(0)
     expect(reruns(r.calls)).toEqual([`POST repos/${REPO}/actions/runs/105/rerun`])
     expect(r.calls).not.toContain(`GET repos/${REPO}/actions/jobs/12`)
@@ -152,7 +148,7 @@ describe.each(GATES)('$file refresh-carrier (#2813)', (gate) => {
       { id: 22, run: 202, path: wf, event: 'pull_request' },
       { id: 23, run: 201, path: wf, event: 'pull_request' }, // a second job of the same run: one re-run
     ])
-    const r = refresh(gate)
+    const r = refresh()
     expect(r.status, r.stderr + r.stdout).toBe(0)
     expect(reruns(r.calls)).toEqual([
       `POST repos/${REPO}/actions/runs/201/rerun`,
@@ -160,29 +156,29 @@ describe.each(GATES)('$file refresh-carrier (#2813)', (gate) => {
     ])
   })
 
-  it('no carrier yet is a clean no-op — the carrier has not started and will read this re-evaluation', () => {
+  it('no carrier yet is a clean no-op — the carrier has not started and will read the live body', () => {
     fixture([])
-    const r = refresh(gate)
+    const r = refresh()
     expect(r.status, r.stderr + r.stdout).toBe(0)
     expect(reruns(r.calls)).toEqual([])
-    expect(r.stdout).toContain(`no ${gate.context} carrier on ${HEAD} yet`)
+    expect(r.stdout).toContain(`no ${GATE.context} carrier on ${HEAD} yet`)
   })
 
   it('FAILS loudly, re-running nothing, when the head\'s check runs cannot be read', () => {
     fixture([{ id: 11, run: 101, path: wf, event: 'pull_request' }])
     writeFileSync(join(dir, 'fail-checkruns'), '')
-    const r = refresh(gate)
+    const r = refresh()
     expect(r.status).not.toBe(0)
     expect(reruns(r.calls)).toEqual([])
-    expect(r.stdout).toContain('::error::refresh-carrier FAILED: could not list')
+    expect(r.stdout).toContain('::error::recheck FAILED: could not list')
   })
 
   it('FAILS loudly when the carrier never becomes re-runnable — never a silent stale carrier', () => {
     fixture([{ id: 11, run: 101, path: wf, event: 'pull_request', status: ['in_progress'] }])
-    const r = refresh(gate, { MAX_WAIT_SECONDS: '0' })
+    const r = refresh({ MAX_WAIT_SECONDS: '0' })
     expect(r.status).not.toBe(0)
     expect(reruns(r.calls)).toEqual([])
-    expect(r.stdout).toContain('::error::refresh-carrier FAILED: carrier run 101 was still not re-runnable')
+    expect(r.stdout).toContain('::error::recheck FAILED: carrier run 101 was still not re-runnable')
   })
 })
 

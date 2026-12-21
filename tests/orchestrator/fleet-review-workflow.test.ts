@@ -59,7 +59,9 @@ describe('rail: a review runs only when one is requested (#3868)', () => {
     expect(runners).toEqual([FLEET_REVIEW])
   })
 
-  it('there is no re-evaluate or re-run workflow for the review', () => {
+  it('a review request starts this workflow and no other — no re-evaluation, no carrier re-run, no extra check', () => {
+    const onRequest = workflowFiles().filter((f) => JSON.stringify(workflow(f).on ?? null).includes('review_requested'))
+    expect(onRequest).toEqual([FLEET_REVIEW])
     expect(workflowFiles().filter((f) => f.startsWith('fleet-review'))).toEqual([FLEET_REVIEW])
   })
 })

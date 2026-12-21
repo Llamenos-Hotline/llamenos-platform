@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
-  analyseCarrierUniqueness, analyseForeignCarriers, analyseRequiredContextCreation, concurrencyGroupOn, HEAD_EVENTS, jobNameOn,
+  analyseCarrierUniqueness, analyseForeignCarriers, analyseRequiredContextCreation, concurrencyGroupOn, HEAD_EVENTS, 
   repoWorkflows, RULESET_REQUIRED_CONTEXTS, SAMPLE_HEAD, type Workflow,
 } from './required-context-creation'
 
@@ -141,41 +141,12 @@ describe('every required context is created on every head event, for every path 
 
 describe('one carrier per (head, required context) — #2813', () => {
   it('holds for the workflows as committed', () => {
-    const { violations, reevaluators, reevaluates } = analyseCarrierUniqueness(real)
+    const { violations, reevaluators } = analyseCarrierUniqueness(real)
     expect(violations, `second carriers:\n${violations.join('\n')}`).toEqual([])
-    // Non-vacuous: fleet/verify really does re-evaluate on a review request —
-    // from a workflow of its own that calls it (#2815) — so rules 1, 3, 4 and
-    // 5 were applied to it rather than skipped.
-    expect(reevaluators.get('fleet-verify-re-evaluate.yml')).toEqual(['review_requested'])
-    expect(reevaluates.get('fleet-verify-re-evaluate.yml')).toEqual(['fleet-verify.yml'])
-    // …and the carrier workflow itself no longer re-evaluates at all.
-    expect(reevaluators.has('fleet-verify.yml')).toBe(false)
-    // The fleet review carries no required context and re-evaluates nothing
-    // (#3868): a review request runs it, and its output is a PR review.
-    expect(reevaluates.has('fleet-review.yml')).toBe(false)
-    // #2816: …and no carrier workflow runs on a reopen; the guard is the only one that does.
-    for (const file of ['ci.yml', 'secret-scan.yml', 'codeql.yml']) expect(reevaluators.has(file), file).toBe(false)
+    // Non-vacuous: the model does see non-head triggers, and no carrier
+    // workflow has one — a review request included (#3868).
+    for (const file of ['ci.yml', 'secret-scan.yml', 'codeql.yml', 'fleet-verify.yml']) expect(reevaluators.has(file), file).toBe(false)
     expect(reevaluators.get('carriers-on-reopen.yml')).toEqual(['reopened'])
-  })
-
-  it('a review request names its run apart from the carrier', () => {
-    for (const [file, job, carrier] of [
-      ['fleet-verify.yml', 'fleet-verify', 'fleet/verify'],
-    ] as const) {
-      const doc = parseYaml(real.find((w) => w.file === file)?.text ?? '') as { jobs: Record<string, { name?: unknown }> }
-      const j = doc.jobs[job]
-      if (j === undefined) throw new Error(`no ${job} in ${file}`)
-      for (const action of ['opened', 'synchronize']) {
-        expect(jobNameOn(file, job, j, { event: 'pull_request', action }), `${file} ${action}`).toBe(carrier)
-      }
-      // #2816: a reopen is a re-evaluation, never a carrier.
-      expect(jobNameOn(file, job, j, { event: 'pull_request', action: 'reopened' }), `${file} reopened`).not.toBe(carrier)
-      expect(jobNameOn(file, job, j, { event: 'merge_group', action: 'checks_requested' })).toBe(carrier)
-      const reeval = jobNameOn(file, job, j, { event: 'pull_request', action: 'review_requested' })
-      expect(reeval).not.toBe(carrier)
-      expect(RULESET_REQUIRED_CONTEXTS as readonly string[]).not.toContain(reeval)
-      expect(reeval.length).toBeGreaterThan(0)
-    }
   })
 
   it('every carrier sits in a concurrency group of its own head', () => {
@@ -183,17 +154,12 @@ describe('one carrier per (head, required context) — #2813', () => {
       const doc = parseYaml(real.find((w) => w.file === file)?.text ?? '') as Record<string, unknown>
       const carrier = concurrencyGroupOn(file, doc, { event: 'pull_request', action: 'synchronize', headSha: SAMPLE_HEAD })
       expect(carrier, file).toContain(SAMPLE_HEAD)
-      expect(concurrencyGroupOn(file, doc, { event: 'pull_request', action: 'review_requested', headSha: SAMPLE_HEAD }), file).not.toBe(carrier)
     }
   })
 
   // ─── the shapes that actually shipped ─────────────────────────────────
   it('FAILS on the #2616 shape: fleet-verify.yml triggered by a review request, its run named `fleet/verify`', () => {
-    const broken = mutateAll(
-      'fleet-verify.yml',
-      [/\n {4}name: \$\{\{[^\n]*'fleet\/verify'[^\n]*\}\}\n/, '\n    name: fleet/verify\n'],
-      [/types: \[opened, synchronize\]/, 'types: [opened, synchronize, review_requested]'],
-    )
+    const broken = mutate('fleet-verify.yml', 'types: [opened, synchronize]', 'types: [opened, synchronize, review_requested]')
     const { violations } = analyseCarrierUniqueness(broken)
     expect(violations.join('\n')).toMatch(/`fleet\/verify` on pull_request\.review_requested: fleet-verify\.yml#fleet-verify carries the required name/)
   })
@@ -202,52 +168,17 @@ describe('one carrier per (head, required context) — #2813', () => {
   // named apart (`fleet/verify/re-evaluate`) but still a run of the
   // carrier's own workflow. Every check read green and `enqueuePullRequest`
   // refused `2 of 5 required status checks are expected`.
-  it.each([
-    ['fleet-verify.yml', /types: \[opened, synchronize\]/, 'types: [opened, synchronize, review_requested]', 'fleet/verify'],
-  ] as const)('FAILS on the #2815 shape: %s re-evaluating in its own suites, even named apart', (file, from, to, context) => {
-    const { violations } = analyseCarrierUniqueness(mutateAll(file, [from, to]))
-    const text = violations.join('\n')
-    expect(text).toContain(`${file} carries \`${context}\` and also runs on pull_request.review_requested`)
+  it('FAILS on the #2815 shape: a carrier workflow running on a review request, even named apart', () => {
+    const broken = mutateAll(
+      'fleet-verify.yml',
+      [/\n {4}name: fleet\/verify\n/, "\n    name: ${{ github.event.action == 'review_requested' && 'fleet/verify/re-evaluate' || 'fleet/verify' }}\n"],
+      [/types: \[opened, synchronize\]/, 'types: [opened, synchronize, review_requested]'],
+    )
+    const text = analyseCarrierUniqueness(broken).violations.join('\n')
+    expect(text).toContain('fleet-verify.yml carries `fleet/verify` and also runs on pull_request.review_requested')
     expect(text).toMatch(/admission reads only the newest suite per workflow, so it shadows the carrier \(#2815/)
-    // Named apart, so rule 1 alone was satisfied — rule 5 is what catches it.
+    // Named apart, so rule 1 alone was satisfied — rule 3 is what catches it.
     expect(text).not.toMatch(/carries the required name/)
-  })
-
-  it('FAILS when a re-evaluating caller does not grant the refresh its `actions: write`', () => {
-    const broken = mutateAll('fleet-verify-re-evaluate.yml', [/\n {6}actions: write\n/, '\n      actions: read\n'])
-    const { violations } = analyseCarrierUniqueness(broken)
-    expect(violations.join('\n')).toMatch(/fleet-verify-re-evaluate\.yml#re-evaluate: calls fleet-verify\.yml without granting `actions: write`/)
-  })
-
-  it('a re-evaluation is named `<caller job> / <job>`, which can never be a required context', () => {
-    for (const [file, job, expected] of [
-      ['fleet-verify.yml', 'fleet-verify', 're-evaluate / fleet/verify/re-evaluate'],
-    ] as const) {
-      const doc = parseYaml(real.find((w) => w.file === file)?.text ?? '') as { jobs: Record<string, { name?: unknown }> }
-      const j = doc.jobs[job]
-      if (j === undefined) throw new Error(`no ${job} in ${file}`)
-      const full = `re-evaluate / ${jobNameOn(file, job, j, { event: 'pull_request', action: 'review_requested' })}`
-      expect(full).toBe(expected)
-      expect(RULESET_REQUIRED_CONTEXTS as readonly string[]).not.toContain(full)
-    }
-  })
-
-  it('FAILS on the `cancelled` shape: a carrier sharing its concurrency group with a review request', () => {
-    const broken = mutate('fleet-verify.yml', /\n {2}group: \$\{\{[^\n]*\}\}\n/, "\n  group: ${{ github.event_name == 'pull_request' && format('fleet-verify-pr-{0}', github.ref) || format('fleet-verify-mg-{0}', github.sha) }}\n")
-    const { violations } = analyseCarrierUniqueness(broken)
-    expect(violations.join('\n')).toMatch(/`fleet\/verify` on pull_request\.opened: fleet-verify\.yml's carrier shares concurrency group `fleet-verify-pr-refs\/pull\/4242\/merge` with fleet-verify-re-evaluate\.yml's pull_request\.review_requested on the same head/)
-  })
-
-  it('FAILS when a re-evaluating gate groups its carriers by PR rather than by head', () => {
-    const broken = mutate('fleet-verify.yml', "format('fleet-verify-pr-{0}-head-{1}', github.ref, github.event.pull_request.head.sha)", "format('fleet-verify-carrier-pr-{0}', github.ref)")
-    const { violations } = analyseCarrierUniqueness(broken)
-    expect(violations.join('\n')).toMatch(/fleet-verify\.yml's carrier shares concurrency group `fleet-verify-carrier-pr-refs\/pull\/4242\/merge` with a carrier for another head/)
-  })
-
-  it('FAILS when a gate re-evaluates but nothing re-runs its carrier', () => {
-    const broken = mutate('fleet-verify.yml', /\/rerun"/g, '/approve"')
-    const { violations } = analyseCarrierUniqueness(broken)
-    expect(violations.join('\n')).toMatch(/fleet-verify-re-evaluate\.yml#re-evaluate: re-evaluates fleet-verify\.yml on pull_request\.review_requested but fleet-verify\.yml has no job that re-runs the head's carrier in place/)
   })
 
   it('FAILS when a second workflow carries a required context on a head event', () => {
