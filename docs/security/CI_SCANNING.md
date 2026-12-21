@@ -89,10 +89,11 @@ The workflow ran `returntocorp/semgrep-action` with a `publishToken` and no
 so with no login and no configuration it loaded nothing: every one of the 4,878
 Semgrep analyses in code scanning since 2026-09-26 has **0 rules and 0 results**
 (#3918; re-checked live on 2026-12-21 — none of the most recent 100 analyses has
-a Semgrep entry with a single rule), and the job was green every time. #3918
-records the main log saying so in terms — "run `semgrep login` before using
-`semgrep ci` or set `--config`". The action also pulled the mutable image
-`returntocorp/semgrep-agent:v1`.
+a Semgrep entry with a single rule), and the job was green every time. The
+repository secret that `publishToken` read was never even set, so the action had
+neither a policy nor a configuration. #3918 records the main log saying so in
+terms — "run `semgrep login` before using `semgrep ci` or set `--config`". The
+action also pulled the mutable image `returntocorp/semgrep-agent:v1`.
 
 Deleting it removes a false claim, not coverage: there was never any coverage to
 lose. Repairing it would have bought nothing the repository does not already
