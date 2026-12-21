@@ -53,7 +53,7 @@ describe('classifyIosGateFile — what one file means for "can this fail the iOS
     ['packages/protocol/schemas/hubs.ts', 'risky'],
     ['packages/i18n/tools/i18n-codegen.ts', 'risky'],
     ['packages/i18n/languages.ts', 'risky'],
-    ['.github/workflows/ios-e2e.yml', 'risky'],
+    ['.github/workflows/ios-e2e.yml', 'content'],
     ['.github/workflows/ios-e2e-on-demand.yml', 'inert'], // label requests only; no merge group runs it
     ['scripts/ci/ios-e2e-request.ts', 'inert'], // local request helper; privileged workflow jobs do not check out PR code
     ['scripts/ci/mac-runner-disk-guard.sh', 'risky'],
@@ -249,7 +249,8 @@ describe('IOS_GATE_HARNESS is bound to what the queue-only iOS jobs run', () => 
         if (path === undefined) { unresolved.push(`${src.path} → ${ref}`); continue }
         if (seen.has(path)) continue
         seen.add(path)
-        if (classifyIosGateFile(path).kind !== 'risky') inert.push(`${path} (from ${src.path})`)
+        // `content` is covered too: the file is read and judged, never batched unread.
+        if (classifyIosGateFile(path).kind === 'inert') inert.push(`${path} (from ${src.path})`)
         queue.push({ path, text: read(path), dir: dirname(path) })
       }
     }

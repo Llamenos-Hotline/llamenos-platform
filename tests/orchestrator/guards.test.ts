@@ -1583,8 +1583,9 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     ['sidecar-tests', "needs.changes.outputs.backend == 'true'"],
     // The second term runs the release trust check on the knope release PR,
     // the one run where it can execute (#3077). Dropping it skips that gate
-    // without failing anything.
-    ['repo-tests', "needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.release_only == 'true'"],
+    // without failing anything. The `site` term runs the consumer routing rail
+    // for site/package.json, which `docs_only` alone would miss (#3898).
+    ['repo-tests', "needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.site == 'true' || needs.changes.outputs.release_only == 'true'"],
     ['crypto-tests', "needs.changes.outputs.crypto == 'true'"],
     ['migration-drift', "needs.changes.outputs.backend == 'true'"],
     // #3788: as android-build-test above. Its signed-webhook step stays queue-only (#3801).

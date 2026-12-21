@@ -1,6 +1,7 @@
 /**
- * Which files under `scripts/` does each CI job (and each platform's source
- * tree) actually consume? Derived from the build, never listed (#3888).
+ * Which files under `scripts/` and `.github/actions/` does each CI job (and each
+ * platform's source tree) actually consume? Derived from the build, never listed
+ * (#3888, #3891).
  *
  * Starting from every step of every `ci.yml` job (following composite actions and
  * reusable workflows), this walks what the step runs: script paths, `bun run`
@@ -119,7 +120,12 @@ const listOf = <T>(value: T | readonly T[] | undefined): T[] =>
   value === undefined ? [] : Array.isArray(value) ? [...value as readonly T[]] : [value as T]
 
 export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, readOverride: Record<string, string> = {}) {
-  const read = (p: string): string => readOverride[p] ?? readFileSync(join(root, p), 'utf8')
+  /** Every file this walker has opened: what a derivation from it depends on (#3898). */
+  const opened = new Set<string>()
+  const read = (p: string): string => {
+    opened.add(p)
+    return readOverride[p] ?? readFileSync(join(root, p), 'utf8')
+  }
   const isFile = (p: string): boolean => p in readOverride || (existsSync(join(root, p)) && statSync(join(root, p)).isFile())
 
   const walkDir = (dir: string): string[] => {
@@ -386,7 +392,7 @@ export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, re
     return [...own, ...expand(job.steps ?? [], label, undefined)]
   }
 
-  /** Every `scripts/` file each job of `workflow` consumes. */
+  /** Every `scripts/` file and local composite action each job of `workflow` consumes. */
   const jobConsumptions = (workflow = '.github/workflows/ci.yml'): JobConsumption[] => {
     const parsed = parseYaml(read(workflow)) as { jobs: Record<string, WorkflowJob> }
     return Object.entries(parsed.jobs).flatMap(([id, job]) =>
@@ -396,7 +402,7 @@ export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, re
         if (step.uses?.startsWith('./')) seeds.push(`${normalize(step.uses)}/action.yml`)
         const tiers = [...new Set([...(step.run ?? '').matchAll(TIER_SWITCH)].map((m) => `${(m[1] as string).toLowerCase()}_tier`))]
         return [...closure(seeds, label)]
-          .filter(([file]) => file.startsWith('scripts/'))
+          .filter(([file]) => file.startsWith('scripts/') || file.startsWith('.github/actions/'))
           .map(([script, via]) => ({ script, job: id, step: label, jobIf: job.if, stepIf: step.if, via, tiers }))
       }))
   }
@@ -416,5 +422,8 @@ export function makeConsumerWalker(root: string, playwright: PlaywrightSuite, re
       })
     })
 
-  return { jobConsumptions, treeConsumptions }
+  /** The files read so far; complete once the consumptions asked about have been derived. */
+  const inputs = (): string[] => [...opened].sort()
+
+  return { jobConsumptions, treeConsumptions, inputs }
 }

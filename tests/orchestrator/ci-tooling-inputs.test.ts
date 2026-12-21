@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { dirname, join, normalize } from 'node:path'
 import { describe, it, expect, afterAll, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
@@ -588,7 +589,7 @@ describe('required contexts: a legitimate skip passes the aggregate, a failure d
     ['ansible-validate', "needs.changes.outputs.ansible == 'true' || needs.changes.outputs.backend == 'true'"],
     ['crypto-tests', "needs.changes.outputs.crypto == 'true'"],
     ['migration-drift', "needs.changes.outputs.backend == 'true'"],
-    ['repo-tests', "needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.release_only == 'true'"],
+    ['repo-tests', "needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.site == 'true' || needs.changes.outputs.release_only == 'true'"],
   ])('%s still starts for its original reason, so the step flags only narrow inside it', (job, expected) => {
     expect(wf.jobs[job]?.if).toBe(expected)
     for (const f of STEP_FLAGS) expect(wf.jobs[job]?.if ?? '', `${job} must not start on ${f}`).not.toContain(f)
@@ -708,9 +709,14 @@ function runs(condition: string | undefined, flags: Flags, e: (typeof EVENTS)[nu
   return truthy(evalExpression(source, { needs, github: { event_name: e.event } }))
 }
 
-/** Each file's classification, one classifier process per distinct file, run together. */
+/** Each file's classification, one classifier process per distinct file, a few at a time. */
 async function classifyEach(files: readonly string[], script = join(ROOT, SCRIPT)): Promise<Map<string, Flags>> {
-  return new Map(await Promise.all([...new Set(files)].map(async (f) => [f, await classifyAsync([f], script)] as const)))
+  const out = new Map<string, Flags>()
+  const queue = [...new Set(files)]
+  await Promise.all(Array.from({ length: availableParallelism() }, async () => {
+    for (let f = queue.pop(); f !== undefined; f = queue.pop()) out.set(f, await classifyAsync([f], script))
+  }))
+  return out
 }
 
 /** `<script>: <step>` for each consumption a change to the script would not schedule. */
@@ -730,7 +736,7 @@ async function unscheduled(consumptions: readonly JobConsumption[], script = joi
   return [...out].sort()
 }
 
-describe('a change under scripts/ schedules every job that consumes the file (#3888)', () => {
+describe('a change to a script or composite action schedules every job that consumes it (#3888, #3891)', () => {
   const walker = makeConsumerWalker(ROOT, playwrightConfig)
   const consumed = walker.jobConsumptions()
   const consumersOf = (script: string): string[] => [...new Set(consumed.filter((c) => c.script === script).map((c) => c.job))]
@@ -748,6 +754,8 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
     expect(consumersOf('scripts/lib/worktree-db.sh'), 'a spec a Playwright project runs').toContain('desktop-e2e')
     expect(consumersOf('scripts/check-consumed-env.py'), 'a ci-guards manifest the guard runner lists').toContain('ansible-validate')
     expect(consumersOf('scripts/update-image-digests.sh'), 'a guard that only names it in a message does not run it').toEqual([])
+    expect(consumersOf('.github/actions/bun-install/action.yml'), 'a composite action is itself consumed').toContain('site-tests')
+    expect(consumersOf('.github/actions/mac-rust-toolchain/action.yml'), 'an action a reusable workflow uses').toContain('ios-e2e')
     expect(walker.treeConsumptions().map((c) => `${c.flag}:${c.script}`)).toEqual(expect.arrayContaining([
       'android:scripts/ci/gradle-resolve-connected-test.init.gradle.kts',
       'backend:scripts/bootstrap-admin.ts',
@@ -868,5 +876,70 @@ describe('a change under scripts/ schedules every job that consumes the file (#3
       writeFileSync(path, lines)
       expect(await unscheduled(of('scripts/run-migrations.ts'), path)).not.toEqual([])
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #3898: the consumer guard above reads specs, guard manifests, source trees and
+// more. A change to any of them can change what consumes a script, so the guard
+// has to run for it — or it goes red on a later, unrelated PR. The input list is
+// what the walker actually opens, never a list kept here.
+// ---------------------------------------------------------------------------
+
+const GUARD_TEST = 'tests/orchestrator/ci-tooling-inputs.test.ts'
+
+/** A `run:` that executes this file: by name, or as part of the whole wide project. */
+const runsGuard = (run: string): boolean =>
+  run.includes('vitest.orchestrator.config.ts') &&
+  (run.includes(GUARD_TEST) || (/--project[= ]fleet-wide\b/.test(run) && !/\.test\.ts\b/.test(run)))
+
+/** The files whose change would not run the guard anywhere, on either event. */
+async function unguarded(files: readonly string[], wf = workflow()): Promise<string[]> {
+  const steps = Object.values(wf.jobs).flatMap((job) =>
+    (job.steps ?? []).filter((s) => runsGuard(s.run ?? '')).map((s) => ({ jobIf: job.if, stepIf: s.if })))
+  const flagsFor = await classifyEach(files)
+  return files.filter((file) => EVENTS.some((e) => {
+    const flags = flagsFor.get(file) as Flags
+    return !steps.some((s) => runs(s.jobIf, flags, e) && runs(s.stepIf, flags, e))
+  }))
+}
+
+describe('the consumer guard runs for everything it derives consumers from (#3898)', () => {
+  const walker = makeConsumerWalker(ROOT, playwrightConfig)
+  walker.jobConsumptions()
+  walker.jobConsumptions('.github/workflows/main-canary.yml')
+  walker.treeConsumptions()
+  const inputs = walker.inputs()
+
+  it('a spec-only or guard-manifest-only change runs it', async () => {
+    expect(await unguarded(['tests/a-new.spec.ts', 'deploy/ansible/ci-guards/a-new.toml'])).toEqual([])
+  })
+
+  it('every file the derivation opens runs it when changed', async () => {
+    expect(inputs).toEqual(expect.arrayContaining([
+      'tests/smoke.spec.ts', 'deploy/ansible/ci-guards/consumed-env.toml', 'playwright.config.ts', 'site/package.json',
+    ]))
+    expect(inputs.some((f) => f.startsWith('apps/android/')), 'platform source trees are inputs').toBe(true)
+    expect(await unguarded(inputs), 'inputs of the consumer guard that no job runs it for').toEqual([])
+  })
+
+  it('a path nobody has classified runs it', async () => {
+    expect(await unguarded(['a-new-dir/thing.xyz', 'a-new-file'])).toEqual([])
+  })
+
+  it('break-it: without the repo-tests step, a spec-only change is reported', async () => {
+    const wf = workflow()
+    const job = wf.jobs['repo-tests'] as Job
+    job.steps = job.steps.filter((s) => !runsGuard(s.run ?? ''))
+    expect(await unguarded(['tests/a-new.spec.ts'], wf)).toEqual(['tests/a-new.spec.ts'])
+  })
+
+  it('break-it: without the site term, a site-only input is reported', async () => {
+    const wf = workflow()
+    const job = wf.jobs['repo-tests'] as Job
+    const term = " || needs.changes.outputs.site == 'true'"
+    expect(job.if).toContain(term)
+    job.if = (job.if as string).replace(term, '')
+    expect(await unguarded(['site/package.json'], wf)).toEqual(['site/package.json'])
   })
 })
