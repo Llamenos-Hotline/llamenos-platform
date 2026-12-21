@@ -1,15 +1,20 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { supplyChainFiles, UNSCOPED_LANE_ID, type Lane } from './config.js'
+import { UNSCOPED_LANE_ID, type Lane } from './config.js'
 import type { VerifyInput, VerifyReport } from './verify.js'
 import { changedFilesFrom } from './verify.js'
-import { CRYPTO_SECURITY_REVIEWER_AGENT, SUPPLY_CHAIN_REVIEWER_AGENT, finalLine, isCryptoDiff, outOfScopeFindings, requiredAdditionalReviewers, type PrClaim, type SecondOpinionInput, type SecondOpinionResult, type EngineFailureKind, type PartialReview } from './review.js'
+import { finalLine, outOfScopeFindings, type PrClaim, type SecondOpinionInput, type SecondOpinionResult, type EngineFailureKind, type PartialReview } from './review.js'
 import { join } from 'node:path'
 import {
   buildGateTrace, fragmentValidationLines, laneScopeDeltaLines, reviewLanesLines, trustSnapshotLines,
 } from './trace.js'
-import { isReviewerLabel, type ReviewerProfile, type ReviewerResolution } from './specialist.js'
+import { type ReviewerProfile, type ReviewerResolution } from './specialist.js'
 import { buildReviewPayload, type ReviewPayload } from './review-findings.js'
+import {
+  CRYPTO_SECURITY_REVIEWER_AGENT, FABLE_PASS_REVIEWER, FABLE_REVIEW_MODEL, GENERAL_REVIEWER_AGENT,
+  REVIEW_LABEL_PREFIX, REVIEW_PROFILES, profileMatchedFiles, profileRowForLabel,
+} from './review-profiles.js'
+import { reserveFableReviewPass, type FablePassReservation } from './review-budget.js'
 import { KNOPE_RELEASE_BRANCH } from './roles/release.js'
 
 const execFileAsync = promisify(execFile)
@@ -283,8 +288,6 @@ export interface CiVerdict { ok: boolean; summary: string }
  *    no verdict that could be read (or never ran).
  *  - `budget-exhausted`: a reviewer spent its whole turn budget without
  *    reaching a verdict, and nothing could be salvaged from it either.
- *  - `review-quota-exhausted`: the shared Fable ISO-week reservation budget
- *    refused the spawn, or its state could not be verified; no process ran.
  *  - `incomplete` (#3226): a reviewer stopped before it had read the whole
  *    diff (its transcript proves it — `diff-unread`/`brief-unread`), on a
  *    wall clock or a turn count rather than on a finding. A HOLD: it names no
@@ -307,7 +310,7 @@ export interface CiVerdict { ok: boolean; summary: string }
  *    `export-unsafe`: refused before any reviewer ran, for the reason named.
  */
 export const REVIEW_CI_RESULTS = [
-  'pass', 'fail', 'unreadable', 'budget-exhausted', 'review-quota-exhausted', 'incomplete', 'verdict-missing', 'partial-fail', 'partial-pass',
+  'pass', 'fail', 'unreadable', 'budget-exhausted', 'incomplete', 'verdict-missing', 'partial-fail', 'partial-pass',
   'scope', 'review-set-unresolved', 'review-disabled', 'export-unsafe',
 ] as const
 export type ReviewCiResult = (typeof REVIEW_CI_RESULTS)[number]
@@ -506,10 +509,21 @@ export interface ReviewCiDeps extends CiDeps {
   prClaim?(): Promise<PrClaim | undefined>
   /** Runs ONE resolved profile, read-only, against the same export. The
    *  claim travels to the profile too — see `buildProfileReviewPrompt`'s own
-   *  comment for why the profile half is the load-bearing one (#1696). */
+   *  comment for why the profile half is the load-bearing one (#1696).
+   *
+   *  `fable`, when given, runs the profile as the crypto profile's ONE Fable
+   *  pass (#3866): the model is the routing upgrade (`FABLE_REVIEW_MODEL`),
+   *  the engine is claude, and the reserved weekly slot travels with it so
+   *  the budget guard in `invokeVerifierEngine` honours the Fable id. */
   profileReview(
     profile: ReviewerProfile, diff: string, changedFiles: readonly string[], claim?: PrClaim, baseDir?: string,
+    fable?: { model: string; slot: { week: string; slot: number } },
   ): Promise<SecondOpinionResult>
+  /** Reserves the weekly Fable slot for this PR's final pass. Optional: a
+   *  caller without it (tests, the operator-box loop) gets the Opus verdict
+   *  with the "no Fable pass" note. Defaults to the shared-ledger reservation
+   *  (`reserveFableReviewPass`, review-budget.ts). */
+  reserveFableSlot?(pr: string): Promise<FablePassReservation>
   /**
    * Writes the composed GitHub review (#3868) — event, body and inline
    * comments — for fleet-review.yml's `post` job, the only holder of the
@@ -525,10 +539,10 @@ export interface ReviewCiDeps extends CiDeps {
 // ---------------------------------------------------------------------------
 
 export type ReviewSetDecision =
-  /** `askedFor` is what a label or the PR's own content named: `profiles`
-   *  without the reviewer the supply-chain diff alone adds. Only the automated
-   *  dependency skip reads it. */
-  | { ok: true; profiles: string[]; fromLabels: string[]; askedFor: string[]; reasons: string[] }
+  /** `profiles` always starts with the general reviewer; `notes` says, per
+   *  profile, why it ran (or why a label was ignored) — one line each, listed
+   *  in the composed review's body. */
+  | { ok: true; profiles: string[]; notes: string[] }
   | { ok: false; reason: string }
 
 export interface ReviewSetDeps {
@@ -536,11 +550,9 @@ export interface ReviewSetDeps {
    *  an empty list standing in for "could not look", which is the whole
    *  reason the two are different values. */
   labels: readonly string[] | undefined
-  /** Every path the diff touches, from the trusted base checkout. */
+  /** Every path the diff touches, from the trusted base checkout — both
+   *  sides of a rename (`ciChangedFiles`). */
   changedFiles: readonly string[]
-  /** The PR's title and body, concatenated — the "and from the PR itself"
-   *  half of the decision. */
-  description: string
   /** `resolveReviewerLabel` against the BASE checkout's agent registry
    *  (specialist.ts), injected rather than imported so this module does not
    *  reach into the filesystem. */
@@ -548,21 +560,24 @@ export interface ReviewSetDeps {
 }
 
 /**
- * The reviews to run, from the PR's LABELS and from the PR ITSELF.
+ * The reviews to run — ONE loop over the reviewer-profile table
+ * (`REVIEW_PROFILES`, review-profiles.ts), and nothing else (#3866).
  *
- * A label ending `-reviewer` names a profile explicitly. The PR's own content
- * names profiles nobody remembered to ask for: `requiredAdditionalReviewers`
- * (review.ts) puts the crypto reviewer on any crypto diff, by changed path
- * OR by the PR's own prose. Labels are a hint and an override, never the
- * only input — that is the whole point of #1158's second decision.
+ * Paths select: the general reviewer always runs; security, crypto and
+ * supply-chain join when the diff touches their paths. Prose NEVER selects —
+ * the old description keyword scan spent the scarce crypto reviewer on
+ * test-only diffs whose Evidence section quoted a run output (#3735). A
+ * `review:*` label adds a profile, except `review:crypto` on a diff with no
+ * crypto path: that is ignored, and the note says so.
  *
  * Fail CLOSED, every direction, because the alternative is a PR that looks
- * reviewed and was not: unreadable labels, a malformed `-reviewer` label, an
+ * reviewed and was not: unreadable labels, an unknown `review:*` label, an
  * unknown profile, an unreadable agent registry — each REFUSES, and the run
  * fails with no review posted. None of them may become "no review needed".
  *
- * The general non-author review is not in `profiles`: it is mandatory for
- * every diff and is never something a label or a path can add or remove.
+ * The general reviewer is not resolved here: it runs through `secondOpinion`
+ * with the code-side brief (`VERIFIER_BRIEF`), so a review never depends on
+ * a registry file for the one reviewer every diff gets.
  */
 export async function decideReviewSet(deps: ReviewSetDeps): Promise<ReviewSetDecision> {
   if (deps.labels === undefined) {
@@ -572,44 +587,48 @@ export async function decideReviewSet(deps: ReviewSetDeps): Promise<ReviewSetDec
         'refusing to treat an unreadable worklist as an empty one',
     }
   }
-  const supplyChain = supplyChainFiles(deps.changedFiles)
-  const fromLabels = deps.labels.filter(isReviewerLabel)
-  const fromContent = requiredAdditionalReviewers([...deps.changedFiles], deps.description)
-  // #3860 (corrected): a supply-chain diff earns the supply-chain-reviewer
-  // profile (pinned to Opus in its definition) — NEVER the crypto specialist,
-  // which is reserved for crypto/keys/identity/protocol paths (#3866). A
-  // tooling/CI PR — supply-chain files and no crypto path in the diff — never
-  // triggers the crypto reviewer by PATH or PROSE: the scarce
-  // encryption-critical model does not spend itself on workflow YAML. An
-  // EXPLICIT `crypto-security-reviewer` label is a human's request and is
-  // always honoured (#3868 F2) — only the automatic content-derived routing
-  // is narrowed, never a person's ask.
-  const toolingOnly = supplyChain.length > 0 && !isCryptoDiff([...deps.changedFiles])
-  const wanted = [...new Set([
-    ...fromLabels,
-    ...fromContent,
-    ...(supplyChain.length > 0 ? [SUPPLY_CHAIN_REVIEWER_AGENT] : []),
-  ])].filter((name) => !(toolingOnly && name === CRYPTO_SECURITY_REVIEWER_AGENT && !fromLabels.includes(name))).sort()
-
-  const reasons: string[] = []
-  for (const name of wanted) {
-    const resolved = await deps.resolve(name)
+  const reviewLabels = deps.labels.filter((l) => l.startsWith(REVIEW_LABEL_PREFIX))
+  for (const label of reviewLabels) {
+    if (profileRowForLabel(label) === undefined) {
+      const known = REVIEW_PROFILES.flatMap((r) => r.label === undefined ? [] : [r.label])
+      return {
+        ok: false,
+        reason: `the "${label}" label names no reviewer profile — known review labels: ${known.join(', ')}`,
+      }
+    }
+  }
+  const profiles: string[] = []
+  const notes: string[] = []
+  for (const row of REVIEW_PROFILES) {
+    const matched = profileMatchedFiles(row, deps.changedFiles)
+    const byLabel = row.label !== undefined && reviewLabels.includes(row.label)
+    if (row.agent === CRYPTO_SECURITY_REVIEWER_AGENT && byLabel && matched.length === 0) {
+      notes.push('review:crypto label ignored: the diff touches no crypto path, so the encryption-critical ' +
+        'reviewer does not run on it (a label never spends the scarce model alone)')
+      continue
+    }
+    if (row.paths.length > 0 && matched.length === 0 && !byLabel) continue
+    if (row.agent === GENERAL_REVIEWER_AGENT) {
+      profiles.push(row.agent)
+      notes.push(`${row.agent} (engine dial): always runs — the non-author general review`)
+      continue
+    }
+    const resolved = await deps.resolve(row.agent)
     if (!resolved.ok) {
       return {
         ok: false,
-        reason: fromLabels.includes(name)
-          ? `the "${name}" label asks for a review that cannot be run: ${resolved.reason}`
-          : `this PR's own content asks for the "${name}" review, which cannot be run: ${resolved.reason}`,
+        reason: byLabel && matched.length === 0
+          ? `the "${row.label}" label asks for a review that cannot be run: ${resolved.reason}`
+          : `this PR's changed paths ask for the "${row.agent}" review, which cannot be run: ${resolved.reason}`,
       }
     }
     const why: string[] = []
-    if (fromLabels.includes(name)) why.push('requested by label')
-    if (fromContent.includes(name)) why.push('required by the PR\'s own content')
-    if (supplyChain.length > 0 && name === SUPPLY_CHAIN_REVIEWER_AGENT) why.push('required by the supply-chain diff')
-    reasons.push(`${name} (${why.join('; ')})`)
+    if (matched.length > 0) why.push(`required by changed paths: ${matched.join(', ')}`)
+    if (byLabel) why.push(`requested by label ${row.label}`)
+    profiles.push(row.agent)
+    notes.push(`${row.agent} (${resolved.profile.model ?? 'engine dial'}): ${why.join('; ')}`)
   }
-  const askedFor = wanted.filter((name) => fromLabels.includes(name) || fromContent.includes(name))
-  return { ok: true, profiles: wanted, fromLabels, askedFor, reasons }
+  return { ok: true, profiles, notes }
 }
 
 /**
@@ -789,7 +808,6 @@ export function composeReviewSet(
     const unreadablePrefix = r.failureKind === 'engine-misconfigured' ? `${who} misconfigured`
       : r.partial !== undefined ? `${who} ran out of turns \u2014 PARTIAL ${r.partial.verdict}, not a full review`
       : r.failureKind === 'budget-exhausted' ? `${who} ran out of turns`
-      : r.failureKind === 'review-quota-exhausted' ? `${who} weekly Fable quota exhausted`
       : r.failureKind === 'brief-too-large' ? `${who} brief too large`
       : r.failureKind === 'brief-unread' ? `${who} did not read the whole brief`
       : r.failureKind === 'diff-unread' ? `${who} did not finish reading the diff (a hold, not a finding)`
@@ -847,7 +865,6 @@ export function composeReviewSet(
     : results.some((r) => r.partial?.verdict === 'FAIL') ? 'partial-fail'
     : results.some((r) => r.partial?.verdict === 'PASS') ? 'partial-pass'
     : results.some((r) => r.failureKind === 'budget-exhausted') ? 'budget-exhausted'
-    : results.some((r) => r.failureKind === 'review-quota-exhausted') ? 'review-quota-exhausted'
     : results.some((r) => r.failureKind === 'verdict-missing') ? 'verdict-missing'
     : results.some((r) => r.failureKind === 'diff-unread' || r.failureKind === 'brief-unread') ? 'incomplete'
     : 'unreadable'
@@ -911,15 +928,15 @@ async function reviewCiVerdict(deps: ReviewCiDeps): Promise<ReviewCiVerdict> {
     }
   }
 
-  // Decided HERE, in base code, from the PR's live labels and its own
-  // content — never taken from the workflow step that invoked this process
-  // (see `reviewSet`). The gate step decides the same thing separately, to
-  // choose whether to spend a review at all; neither trusts the other.
-  // Fails CLOSED both times.
+  // Decided HERE, in base code, from the PR's live labels and its changed
+  // paths — never taken from the workflow step that invoked this process
+  // (see `reviewSet`). Fails CLOSED.
   const set = await deps.reviewSet(report.changedFiles)
   if (!set.ok) return { ok: false, summary: `review set refused: ${set.reason}`, result: 'review-set-unresolved' }
+  // The general reviewer runs through `secondOpinion` (the code-side brief);
+  // every other selected profile is resolved against the BASE registry.
   const profiles: ReviewerProfile[] = []
-  for (const name of set.profiles) {
+  for (const name of set.profiles.filter((n) => n !== GENERAL_REVIEWER_AGENT)) {
     const resolved = await deps.resolveProfile(name)
     if (!resolved.ok) return { ok: false, summary: `review set refused: ${resolved.reason}`, result: 'review-set-unresolved' }
     profiles.push(resolved.profile)
@@ -991,24 +1008,70 @@ async function reviewCiVerdict(deps: ReviewCiDeps): Promise<ReviewCiVerdict> {
       ? deps.profileReview(p, diff, report.changedFiles, claim)
       : deps.profileReview(p, diff, report.changedFiles, claim, baseExport.dir)),
   ])
-  // Every reviewer has finished (`allSettled` never rejects), so the base
+
+  const composed = composeReviewSet(names, settled)
+  let results = composed.results
+  let verdict: ReviewCiVerdict = { ok: composed.ok, summary: composed.summary, result: composed.result }
+  const notes = [...set.notes]
+  const payloadInputs = (): { reviewer: string; verdict: 'PASS' | 'FAIL'; text: string }[] =>
+    results.filter((r): r is ComposedReviewer & { verdict: 'PASS' | 'FAIL' } => r.verdict !== 'UNREADABLE')
+      .map((r) => ({ reviewer: r.name, verdict: r.verdict, text: r.text }))
+
+  // ONE GitHub review, and only for a verdict every reviewer reached: an
+  // UNREADABLE member means part of the set never judged the diff, so there
+  // is nothing honest to post.
+  let payload: ReviewPayload | undefined = results.every((r) => r.verdict !== 'UNREADABLE')
+    ? buildReviewPayload(payloadInputs(), diff, notes)
+    : undefined
+
+  // THE FABLE FINAL PASS (#3866). "Final" = the run that would otherwise
+  // APPROVE: fleet PRs open ready, so a "marked ready" signal would count
+  // every first review as final. When the composed payload approves and the
+  // crypto profile was selected, reserve ONE weekly slot and re-judge the
+  // diff on Fable, adding the pass as `CF`. No slot (4/4, this PR already
+  // used one, ledger unreadable): the Opus verdict stands and posts, with a
+  // note — never UNREADABLE. A Fable pass that starts but gives no verdict:
+  // the normal rule — nothing posted, a red run; the slot is spent, so a
+  // re-request finishes on Opus. Accepted cost: fixes to Fable's findings
+  // are checked by Opus only.
+  const cryptoProfile = profiles.find((p) => p.agent === CRYPTO_SECURITY_REVIEWER_AGENT)
+  if (payload !== undefined && payload.event === 'APPROVE' && cryptoProfile !== undefined) {
+    const reserve = deps.reserveFableSlot ?? ((pr: string) => reserveFableReviewPass({ model: FABLE_REVIEW_MODEL, pr }))
+    const reservation = await reserve(deps.ctx.pr)
+    if (reservation.status === 'reserved') {
+      notes.push(`${FABLE_PASS_REVIEWER} (${FABLE_REVIEW_MODEL}): final pass on the run that would otherwise approve — ` +
+        `slot ${reservation.slot} of ISO week ${reservation.week}`)
+      let fableSettled: PromiseSettledResult<SecondOpinionResult>
+      try {
+        fableSettled = {
+          status: 'fulfilled',
+          value: await deps.profileReview(cryptoProfile, diff, report.changedFiles, claim, baseExport?.dir, {
+            model: FABLE_REVIEW_MODEL, slot: { week: reservation.week, slot: reservation.slot },
+          }),
+        }
+      } catch (reason) {
+        fableSettled = { status: 'rejected', reason }
+      }
+      const fableComposed = composeReviewSet([...names, FABLE_PASS_REVIEWER], [...settled, fableSettled])
+      results = fableComposed.results
+      verdict = { ok: fableComposed.ok, summary: fableComposed.summary, result: fableComposed.result }
+      payload = fableComposed.results.every((r) => r.verdict !== 'UNREADABLE')
+        ? buildReviewPayload(payloadInputs(), diff, notes)
+        : undefined
+    } else {
+      notes.push(`Fable budget spent, ran on Opus: ${reservation.status === 'refused' ? reservation.reason : 'the reserved model is not Fable'}`)
+      payload = buildReviewPayload(payloadInputs(), diff, notes)
+    }
+  }
+
+  // Every reviewer has finished (the batch and any Fable pass), so the base
   // tree has no readers left. Removed here rather than in a `finally`
   // wrapping the rest of this function: nothing below it reads the export,
   // and a leaked 76MB directory per review would accumulate on a long-lived
   // self-hosted runner.
   if (baseExport !== undefined) await baseExport.cleanup().catch(() => {})
 
-  const composed = composeReviewSet(names, settled)
-  const results = composed.results
-  const verdict: ReviewCiVerdict = { ok: composed.ok, summary: composed.summary, result: composed.result }
-
-  // ONE GitHub review, and only for a verdict every reviewer reached: an
-  // UNREADABLE member means part of the set never judged the diff, so there
-  // is nothing honest to post.
-  if (results.every((r) => r.verdict !== 'UNREADABLE') && deps.publishPayload !== undefined) {
-    const payload = buildReviewPayload(results.map((r) => ({ reviewer: r.name, verdict: r.verdict, text: r.text })), diff)
-    if (payload !== undefined) await deps.publishPayload(payload)
-  }
+  if (payload !== undefined && deps.publishPayload !== undefined) await deps.publishPayload(payload)
 
   return verdict
 }

@@ -1,12 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  CRYPTO_SECURITY_REVIEWER_AGENT, SUPPLY_CHAIN_REVIEWER_AGENT, DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT,
+  DIFF_SCOPE_CONTRACT, READ_ONLY_CONTRACT, VERDICT_CONTRACT,
   prClaimSection, reviewFilesSection,
   type PrClaim, type invokeVerifierEngine,
 } from './review.js'
 import { reviewDiffSection, type ReviewDiffPlan } from './review-diff.js'
-import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } from './review-lessons.js'
 
 /**
  * Reviewer PROFILES — the registry half of the fleet review (#1158).
@@ -21,10 +20,11 @@ import { readValidatedReviewLessons, reviewLessonSection, type ReviewLesson } fr
  * forward (#1086).
  *
  * This module resolves a PROFILE NAME to the agent definition that gives it
- * its expertise. A profile gets into the review set two ways:
- *   - a PR label naming it (`crypto-security-reviewer`) — the explicit ask;
- *   - the PR's own content — a crypto diff gets the crypto review whether or
- *     not anyone remembered the label (`profilesFromContent`, ci.ts).
+ * its expertise. A profile gets into the review set through ONE table
+ * (`REVIEW_PROFILES`, review-profiles.ts): the general reviewer always runs,
+ * changed paths select the security/crypto/supply-chain profiles, and a
+ * `review:*` label adds a profile only when the paths agree (#3866). Prose
+ * never selects.
  *
  * A PROFILE NAME SELECTS CODE TO RUN, so it is untrusted wherever it comes
  * from and is resolved against the agent registry of the trusted BASE
@@ -184,9 +184,8 @@ export async function resolveReviewerLabel(label: string, registryDir: string): 
  */
 export function buildProfileReviewPrompt(
   profile: ReviewerProfile, pr: string, diff: ReviewDiffPlan, changedFiles: readonly string[], exportDir: string,
-  claim?: PrClaim, baseDir?: string, lessons?: readonly ReviewLesson[],
+  claim?: PrClaim, baseDir?: string,
 ): string {
-  const lessonText = reviewLessonSection(lessons ?? readValidatedReviewLessons(), changedFiles)
   return `${profile.instructions}\n\n` +
     '## How this review runs\n\n' +
     `You are the \`${profile.agent}\` reviewer for this pull request. You run CONCURRENTLY WITH, and ` +
@@ -195,7 +194,6 @@ export function buildProfileReviewPrompt(
     'finding from you requests changes on the PR even when every other reviewer passed, so the scope rule ' +
     'below is as binding on you as your checklist is.\n\n' +
     `${READ_ONLY_CONTRACT}\n\n${DIFF_SCOPE_CONTRACT}\n\n${VERDICT_CONTRACT}\n\n` +
-    `${lessonText === '' ? '' : `${lessonText}\n`}` +
     `${prClaimSection(pr, claim)}\n\n${reviewFilesSection(changedFiles, exportDir, baseDir)}\n\n` +
     `${reviewDiffSection(diff)}\n`
 }
@@ -204,12 +202,13 @@ export function buildProfileReviewPrompt(
  * What a profile decides about the engine that runs it — spread into
  * `invokeVerifierEngine` by every profile review, so no two can disagree.
  *
- * Decided here, where the profile is known: `crypto-security-reviewer` and
- * `supply-chain-reviewer` require the claude engine whatever
- * `FLEET_REVIEW_PRIMARY` says — both pin a claude model (Fable and Opus
- * respectively), which kimi cannot honour. The engine is chosen per reviewer
- * session, so every other reviewer in the same run (the general one included)
- * still follows the dial.
+ * Decided here, where the profile is known: a profile that PINS a claude
+ * model (security, crypto and supply-chain all pin Opus; the crypto profile's
+ * one Fable pass is a routing upgrade, ci.ts) requires the claude engine
+ * whatever `FLEET_REVIEW_PRIMARY` says — kimi cannot honour a claude model
+ * id. The general reviewer pins nothing (`model: inherit`), so it follows the
+ * dial. The engine is chosen per reviewer session, so every other reviewer
+ * in the same run still follows its own rule.
  *
  * The pinned model travels as a PIN, so a run on an engine that cannot honour
  * it says so (`EngineRun.modelPinNotice`).
@@ -218,8 +217,6 @@ export function profileEngineInputs(
   profile: ReviewerProfile,
 ): Pick<Parameters<typeof invokeVerifierEngine>[0], 'modelPin' | 'requiredEngine'> {
   return {
-    ...(profile.model === undefined ? {} : { modelPin: profile.model }),
-    ...(profile.agent === CRYPTO_SECURITY_REVIEWER_AGENT || profile.agent === SUPPLY_CHAIN_REVIEWER_AGENT
-      ? { requiredEngine: 'claude' } : {}),
+    ...(profile.model === undefined ? {} : { modelPin: profile.model, requiredEngine: 'claude' }),
   }
 }

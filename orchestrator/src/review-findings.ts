@@ -16,6 +16,8 @@
  * only, and every downstream consumer keeps one verdict grammar.
  */
 
+import { reviewIdPrefix } from './review-profiles.js'
+
 /** The heading the reviewer's findings section must carry. */
 export const FINDINGS_HEADING = '## Findings'
 
@@ -324,15 +326,16 @@ export function diffAnchors(diff: string): Set<string> {
 }
 
 /** Render one finding as a Conventional Comments block for the review body.
- *  `id` is the finding's ID in the COMPOSED list (F1..Fn across reviewers). */
-function renderFinding(f: ReviewFinding, id: number, reviewer: string | undefined, anchored: boolean): string {
-  const who = reviewer === undefined ? '' : ` [${reviewer}]`
+ *  `id` is the finding's ID in the COMPOSED list — its profile's prefix
+ *  (`reviewIdPrefix`) and its number WITHIN that profile, so the ID itself
+ *  names the profile and the old `[reviewer]` tag is gone (#3866). */
+function renderFinding(f: ReviewFinding, id: string, anchored: boolean): string {
   const where = f.path !== undefined && f.line !== undefined ? `${f.path}:${f.line}` : '(no line named)'
   const anchorNote = f.path !== undefined && f.line !== undefined && !anchored
     ? ' — not a line this diff changes, so it stays in the body here'
     : ''
   return [
-    `F${id} ${f.label} (${f.decorations.join(', ')}):${who} ${f.subject}`,
+    `${id} ${f.label} (${f.decorations.join(', ')}): ${f.subject}`,
     `- path: ${where}${anchorNote}`,
     `- problem: ${f.problem}`,
     `- fix: ${f.fix}`,
@@ -352,19 +355,40 @@ function renderFinding(f: ReviewFinding, id: number, reviewer: string | undefine
  * The body carries every finding and, folded, each reviewer's full text —
  * nothing is posted anywhere else.
  *
+ * IDs are numbered PER PROFILE with its prefix (#3866): general `F`,
+ * security `S`, supply-chain `SC`, crypto `C`, the Fable pass `CF`. The
+ * prefix replaces the old `[reviewer]` tag, in the body and the inline
+ * comments alike. No de-duplication: two profiles flagging one line are two
+ * findings.
+ *
+ * `notes` — one line per profile from `decideReviewSet` (name, model, why it
+ * ran or was ignored) — is listed in the body, so the review says which
+ * reviewers judged it and why.
+ *
  * Only substantive verdicts compose a payload; an UNREADABLE input means no
  * review at all (`undefined`).
  */
-export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: string): ReviewPayload | undefined {
+export function buildReviewPayload(
+  inputs: readonly ReviewPayloadInput[], diff: string, notes: readonly string[] = [],
+): ReviewPayload | undefined {
   if (inputs.length === 0 || inputs.some((i) => i.verdict === 'UNREADABLE')) return undefined
   const anchors = diffAnchors(diff)
-  const multi = inputs.length > 1
   const blocks: string[] = []
   const comments: ReviewInlineComment[] = []
   let anyBlocking = false
   let anyQuestion = false
   let anyUnparsed = false
-  let id = 0
+  let total = 0
+  // One counter per prefix: each profile's findings number from 1 within
+  // their own ID space (F1…, S1…, SC1…, C1…, CF1…).
+  const counters = new Map<string, number>()
+  const nextId = (reviewer: string): string => {
+    const prefix = reviewIdPrefix(reviewer)
+    const n = (counters.get(prefix) ?? 0) + 1
+    counters.set(prefix, n)
+    total += 1
+    return `${prefix}${n}`
+  }
   for (const input of inputs) {
     // The verdict is authoritative over the parsed labels: a FAIL is a
     // rejection even when its text's LAST findings section happens to parse
@@ -377,9 +401,8 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
       // chunk-composed text). A FAIL still rejects; a PASS cannot approve,
       // because nothing shows what was checked. Its full text is folded below.
       anyUnparsed = true
-      id += 1
       blocks.push(
-        `F${id} ${failByVerdict ? 'issue (blocking)' : 'note (non-blocking)'}:${multi ? ` [${input.reviewer}]` : ''} ` +
+        `${nextId(input.reviewer)} ${failByVerdict ? 'issue (blocking)' : 'note (non-blocking)'}: ` +
         `${failByVerdict ? 'this reviewer rejected the diff' : 'this reviewer passed the diff'} (findings not in the numbered format)`,
         `- path: (see this reviewer's full text below)`,
         `- problem: ${failByVerdict ? 'the reviewer found a blocking defect; its full text is below' : 'no blocking defect found'}`,
@@ -389,9 +412,9 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
     }
     let emittedBlocking = false
     for (const f of findings) {
-      id += 1
+      const id = nextId(input.reviewer)
       const anchored = f.path !== undefined && f.line !== undefined && anchors.has(`${f.path}:${f.line}`)
-      blocks.push(renderFinding(f, id, multi ? input.reviewer : undefined, anchored))
+      blocks.push(renderFinding(f, id, anchored))
       if (f.label === 'question') anyQuestion = true
       if (f.blocking) {
         anyBlocking = true
@@ -400,7 +423,7 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
           comments.push({
             path: f.path,
             line: f.line,
-            body: `F${id} ${f.label} (${f.decorations.join(', ')}): ${f.subject}\n\n${f.problem}\n\nFix: ${f.fix}`,
+            body: `${id} ${f.label} (${f.decorations.join(', ')}): ${f.subject}\n\n${f.problem}\n\nFix: ${f.fix}`,
           })
         }
       }
@@ -408,9 +431,8 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
     // A FAIL whose readable findings carry no blocking label still rejects:
     // state it as a blocking finding so the body and the event agree.
     if (failByVerdict && !emittedBlocking) {
-      id += 1
       blocks.push(
-        `F${id} issue (blocking):${multi ? ` [${input.reviewer}]` : ''} this reviewer rejected the diff ` +
+        `${nextId(input.reviewer)} issue (blocking): this reviewer rejected the diff ` +
         '(its verdict is FAIL; the findings section names no blocking label)',
         `- path: (see this reviewer's full text below)`,
         `- problem: the reviewer's verdict is a rejection; its full text is below`,
@@ -419,19 +441,20 @@ export function buildReviewPayload(inputs: readonly ReviewPayloadInput[], diff: 
     }
   }
   const event: ReviewEvent = anyBlocking ? 'REQUEST_CHANGES' : anyQuestion || anyUnparsed ? 'COMMENT' : 'APPROVE'
-  const count = `${id} finding${id === 1 ? '' : 's'}`
+  const count = `${total} finding${total === 1 ? '' : 's'}`
   const verdictLine = event === 'REQUEST_CHANGES'
     ? `**Changes requested** — ${count}, at least one blocking. Fix the blocking findings, push, and re-request this review.`
     : event === 'COMMENT'
       ? anyQuestion
         ? `**Questions** — no blocking findings, but ${count} include a question to answer before this review can approve. Answer it, then re-request this review.`
         : '**No approval** — no blocking findings, but a reviewer\'s findings were not in the numbered format, so this review cannot show what it checked. Re-request this review.'
-      : `**Approved** — no blocking findings${id > 0 ? ` (${count} below, non-blocking, for follow-up)` : ''}.`
+      : `**Approved** — no blocking findings${total > 0 ? ` (${count} below, non-blocking, for follow-up)` : ''}.`
   const fullTexts = inputs.map((i) =>
     `<details><summary>${i.reviewer} — full review (${i.verdict})</summary>\n\n${i.text.trim()}\n\n</details>`)
   const body = truncateBody([
     FLEET_REVIEW_MARKER,
     verdictLine,
+    ...(notes.length === 0 ? [] : ['', 'Reviewers:', ...notes.map((n) => `- ${n}`)]),
     '',
     'Conventional Comments — the review event derives from the labels: any `(blocking)` finding requests changes.',
     '',

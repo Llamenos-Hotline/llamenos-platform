@@ -3,24 +3,39 @@ import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { FLEET_DIR } from './paths.js'
 
+/**
+ * The weekly Fable ledger (#3866, decision on the plan's open question):
+ * ONE slot = ONE review PASS, not one process. A pass over a large diff may
+ * start several processes (chunks, salvage, verdict re-ask); they all ride
+ * the one reservation the pass made before its first process started. The
+ * cap stays at four passes per ISO week, on the review runner's shared store.
+ *
+ * A PR gets at most ONE pass per week: the slot records carry the PR number,
+ * and a second reservation for the same PR in the same week is refused, so
+ * re-requesting a review after the Fable pass finishes on Opus.
+ */
+
 export const FABLE_REVIEW_WEEKLY_LIMIT = 4
 export const FABLE_REVIEW_BUDGET_SHARED_ENV = 'FLEET_REVIEW_BUDGET_SHARED'
 export const FABLE_REVIEW_BUDGET_DIR = 'fable-review-budget'
 
-export type FableReviewInvocationKind = 'review' | 'chunk' | 'salvage' | 'verdict-reask' | 'smoke'
-
-export interface FableReviewReservationInput {
+export interface FablePassReservationInput {
   model: string
-  kind: FableReviewInvocationKind
-  pr?: string
-  run?: string
-  pid?: number
+  pr: string
 }
 
-export type FableReviewReservation =
+export type FablePassReservation =
   | { status: 'not-fable' }
   | { status: 'reserved'; week: string; slot: number; path: string }
   | { status: 'refused'; reason: string; week?: string }
+
+/** The reserved slot a Fable pass carries into `invokeVerifierEngine`
+ *  (review.ts): the budget guard honours a Fable model id only when the pass
+ *  holds one of these. */
+export interface FablePassSlot {
+  week: string
+  slot: number
+}
 
 interface ReservationOptions {
   fleetDir?: string
@@ -34,8 +49,7 @@ interface SlotRecord {
   slot: number
   timestamp: string
   model: string
-  kind: FableReviewInvocationKind
-  pr?: string
+  pr: string
   run?: string
   pid: number
 }
@@ -48,7 +62,6 @@ const SLOT_RE = /^slot-([1-4])\.json$/
  * entry they do not recognise.
  */
 const CLAIM_TMP_RE = /^\.slot-[1-4]\.\d+\.[0-9a-f-]{36}\.tmp$/
-const KINDS: readonly FableReviewInvocationKind[] = ['review', 'chunk', 'salvage', 'verdict-reask', 'smoke']
 
 export function isFableModel(model: string): boolean {
   return model.toLowerCase().includes('fable')
@@ -73,18 +86,18 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function refused(reason: string, week?: string): FableReviewReservation {
-  return { status: 'refused', reason: `Fable review invocation refused: ${reason}. No Claude process was started`, ...(week === undefined ? {} : { week }) }
+function refused(reason: string, week?: string): FablePassReservation {
+  return { status: 'refused', reason: `Fable review pass refused: ${reason}. The Opus verdict stands`, ...(week === undefined ? {} : { week }) }
 }
 
-async function usedSlots(weekDir: string, week: string): Promise<{ ok: true; slots: Set<number> } | { ok: false; reservation: FableReviewReservation }> {
+async function usedSlots(weekDir: string, week: string): Promise<{ ok: true; slots: Map<number, SlotRecord> } | { ok: false; reservation: FablePassReservation }> {
   let names: string[]
   try {
     names = await readdir(weekDir)
   } catch (error) {
     return { ok: false, reservation: refused(`the shared budget week ${week} cannot be read: ${errorText(error)}`, week) }
   }
-  const slots = new Set<number>()
+  const slots = new Map<number, SlotRecord>()
   for (const name of names.sort()) {
     if (CLAIM_TMP_RE.test(name)) continue
     const match = SLOT_RE.exec(name)
@@ -100,16 +113,16 @@ async function usedSlots(weekDir: string, week: string): Promise<{ ok: true; slo
     }
     if (record.version !== 1 || record.week !== week || record.slot !== slot ||
         typeof record.timestamp !== 'string' || !isFableModel(record.model) ||
-        typeof record.pid !== 'number' || !KINDS.includes(record.kind)) {
+        typeof record.pid !== 'number' || typeof record.pr !== 'string' || record.pr === '') {
       return { ok: false, reservation: refused(`reservation ${name} is invalid and is never refunded`, week) }
     }
-    slots.add(slot)
+    slots.set(slot, record)
   }
   return { ok: true, slots }
 }
 
 /**
- * Reserve one of exactly four Fable process invocations for an ISO week.
+ * Reserve ONE Fable review pass for an ISO week — one of exactly four.
  * A slot is published atomically: the complete record is written to the
  * claimant's own 0600 temporary file, then hard-linked to `slot-<n>.json`.
  * link(2) fails with EEXIST if the name exists, so exactly one claimant owns a
@@ -117,16 +130,21 @@ async function usedSlots(weekDir: string, week: string): Promise<{ ok: true; slo
  * mistake an in-progress claim for corruption. An existing or corrupt slot is
  * spent, never returned to the pool; a failure before publication spends nothing.
  *
+ * A PR that already holds a slot this week is refused: one pass per PR per
+ * week, so a re-request after the Fable pass finishes on the definition's
+ * Opus default.
+ *
  * The ledger is global only because every review entry point uses the one
  * designated shared FLEET_DIR. FLEET_REVIEW_BUDGET_SHARED=1 records that
  * operational choice; without it Fable is refused rather than silently
  * starting an independent per-host allowance.
  */
-export async function reserveFableReviewInvocation(
-  input: FableReviewReservationInput,
+export async function reserveFableReviewPass(
+  input: FablePassReservationInput,
   options: ReservationOptions = {},
-): Promise<FableReviewReservation> {
+): Promise<FablePassReservation> {
   if (!isFableModel(input.model)) return { status: 'not-fable' }
+  if (input.pr === '') return refused('no PR number was given — a pass is reserved for a PR, never anonymously')
   const shared = options.sharedStore ?? process.env[FABLE_REVIEW_BUDGET_SHARED_ENV] === '1'
   if (!shared) {
     return refused(`${FABLE_REVIEW_BUDGET_SHARED_ENV}=1 is required to confirm that FLEET_HOME names the designated shared review-budget store; independent per-host ledgers are not a global cap`)
@@ -151,7 +169,12 @@ export async function reserveFableReviewInvocation(
 
   const existing = await usedSlots(weekDir, week)
   if (!existing.ok) return existing.reservation
-  const occupied = new Set(existing.slots)
+  for (const record of existing.slots.values()) {
+    if (record.pr === input.pr) {
+      return refused(`PR #${input.pr} already used its Fable pass this ISO week (${week}); a re-request finishes on Opus`, week)
+    }
+  }
+  const occupied = new Set(existing.slots.keys())
   for (let slot = 1; slot <= FABLE_REVIEW_WEEKLY_LIMIT; slot++) {
     if (occupied.has(slot)) continue
     const path = join(weekDir, `slot-${slot}.json`)
@@ -161,12 +184,9 @@ export async function reserveFableReviewInvocation(
       slot,
       timestamp: now.toISOString(),
       model: input.model,
-      kind: input.kind,
-      ...(input.pr === undefined || input.pr === '' ? {} : { pr: input.pr }),
-      ...(input.run === undefined || input.run === ''
-        ? (process.env['GITHUB_RUN_ID'] === undefined ? {} : { run: process.env['GITHUB_RUN_ID'] })
-        : { run: input.run }),
-      pid: input.pid ?? process.pid,
+      pr: input.pr,
+      ...(process.env['GITHUB_RUN_ID'] === undefined ? {} : { run: process.env['GITHUB_RUN_ID'] }),
+      pid: process.pid,
     }
     const temp = join(weekDir, `.slot-${slot}.${process.pid}.${randomUUID()}.tmp`)
     try {
@@ -196,5 +216,5 @@ export async function reserveFableReviewInvocation(
       await unlink(temp).catch(() => {})
     }
   }
-  return refused(`the ISO-week ${week} budget is exhausted (${FABLE_REVIEW_WEEKLY_LIMIT}/${FABLE_REVIEW_WEEKLY_LIMIT} reservations); crashed, failed, and unreadable invocations remain spent`, week)
+  return refused(`the ISO-week ${week} budget is exhausted (${FABLE_REVIEW_WEEKLY_LIMIT}/${FABLE_REVIEW_WEEKLY_LIMIT} passes); crashed, failed, and unreadable passes remain spent`, week)
 }

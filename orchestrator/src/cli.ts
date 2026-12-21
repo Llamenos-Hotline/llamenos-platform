@@ -1937,12 +1937,10 @@ function reviewCiDeps(ctx: CiContext, publishPayload: (payload: ReviewPayload) =
     prDiff: () => ciDiff(ctx),
     secondOpinion,
     // The PR's own stated intent, for the `## Pull request` section of every
-    // reviewer's prompt (#1696). The SAME live read the review set already
-    // makes — `readPrFacts` fetches `title,body` and `decideReviewSet` used
-    // the concatenation to pick the crypto reviewer and then discarded it,
-    // so the reviewer was asked whether the diff does what the PR claims and
-    // shown only the PR NUMBER. An unreadable PR yields `undefined`, which
-    // the prompt states as "no claim" rather than inventing one.
+    // reviewer's prompt (#1696). An unreadable PR yields `undefined`, which
+    // the prompt states as "no claim" rather than inventing one. Prose never
+    // selects profiles (#3866) — the claim is shown to the reviewers, not
+    // scanned for keywords.
     prClaim: async () => (await readPrFacts(
       ctx.pr,
       'no reviewer can be shown what this PR claims to do, so each is told plainly that no claim was stated',
@@ -1955,7 +1953,6 @@ function reviewCiDeps(ctx: CiContext, publishPayload: (payload: ReviewPayload) =
       return decideReviewSet({
         labels: facts?.labels,
         changedFiles,
-        description: facts?.description ?? '',
         resolve: (name) => resolveReviewerLabel(name, join(REPO_ROOT, AGENT_REGISTRY_DIR)),
       })
     },
@@ -1966,19 +1963,27 @@ function reviewCiDeps(ctx: CiContext, publishPayload: (payload: ReviewPayload) =
     // the same export machinery the operator-box path uses for the head. See
     // `ReviewCiDeps.exportBase` for why a failure here only costs context.
     exportBase: (repoDir, sha) => exportReviewSnapshot(repoDir, sha),
-    // A profile always gets the high-impact budget: something asked for it
-    // by name, either a human's label or the PR's own crypto content.
-    // `baseDir` is GRANTED as well as named: the profile's brief tells it the
-    // base tree exists, so it must be readable, and the diff parts are
-    // compacted against the same two trees the general reviewer gets.
-    profileReview: async (profile, diff, changedFiles, claim, baseDir) => toSecondOpinion(await invokeVerifierEngine({
+    // A profile always gets the high-impact budget: the changed paths (or a
+    // `review:*` label whose paths agree) asked for it by name. `baseDir` is
+    // GRANTED as well as named: the profile's brief tells it the base tree
+    // exists, so it must be readable, and the diff parts are compacted
+    // against the same two trees the general reviewer gets.
+    //
+    // `fable` is the crypto profile's ONE final pass (#3866): the routing
+    // upgrades the model to Fable and carries the reserved weekly slot, so
+    // the budget guard in `invokeVerifierEngine` honours the Fable id. Every
+    // other run uses the definition's own default (Opus).
+    profileReview: async (profile, diff, changedFiles, claim, baseDir, fable) => toSecondOpinion(await invokeVerifierEngine({
       authorEngine: 'claude',
       exportDir: ctx.headDir,
       baseDir,
       diff,
       brief: (parts) => buildProfileReviewPrompt(profile, ctx.pr, parts, changedFiles, ctx.headDir, claim, baseDir),
-      // The profile's pinned model, and the engine it requires if any.
-      ...profileEngineInputs(profile),
+      // The profile's pinned model and required engine — or the Fable
+      // upgrade with its reserved slot.
+      ...(fable === undefined
+        ? profileEngineInputs(profile)
+        : { modelPin: fable.model, requiredEngine: 'claude' as const, fableSlot: fable.slot }),
       maxTurns: HIGH_IMPACT_MAX_TURNS,
       timeoutMs: HIGH_IMPACT_TIMEOUT_MS,
     })),
@@ -2001,11 +2006,9 @@ async function writeReviewPayload(payload: ReviewPayload): Promise<void> {
 
 interface ReviewPrFacts {
   labels: string[]
-  description: string
   /** The PR's title and body kept SEPARATE — what every reviewer's prompt
-   *  needs (`prClaimSection`, review.ts), as against `description`'s
-   *  concatenation, which exists for the review set's keyword scan and would
-   *  reach a prompt as one unlabelled blob (#1696). One read serves both. */
+   *  needs (`prClaimSection`, review.ts). Prose never selects profiles
+   *  (#3866); the claim is shown to the reviewers, not scanned for keywords. */
   claim: PrClaim
 }
 
@@ -2042,7 +2045,6 @@ async function readPrFacts(
   if (data === undefined) return undefined
   return {
     labels: data.labels.map((l) => l.name),
-    description: `${data.title ?? ''}\n\n${data.body ?? ''}`,
     claim: { title: data.title ?? '', body: data.body ?? '' },
   }
 }

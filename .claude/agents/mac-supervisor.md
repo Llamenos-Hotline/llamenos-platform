@@ -247,7 +247,7 @@ Everything you write lands in a public repo: code, docs, commit messages, PR bod
 
 `fleet/verify` and `fleet/review` sort every changed file. Exactly **three** classes are
 refused, each by an enforced list in `orchestrator/src/config.ts` — `SECRET_PATH_PATTERNS`,
-`TRUST_ANCHOR_FILES` and `GRANT_EXCLUDED_PATHS` — and the refusal names the class and the fact
+`TRUST_ANCHOR_FILES` and `SUPPLY_CHAIN_PATHS` — and the refusal names the class and the fact
 that decided it. A refusal is structural: no test going green clears it, so read the reason
 before anything else.
 
@@ -290,7 +290,11 @@ before anything else.
     `/.codeqlignore`, `/deny.toml`, `/.mise.toml`, `/.mcp.json`, `/CODEOWNERS`,
     `.github/CODEOWNERS`, `docs/CODEOWNERS`, `.claude/`, `scripts/ci/mac-runner-disk-guard.sh`,
     `scripts/mac-run.sh`, `tests/runner-boundary.spec.ts`, `deploy/`, `Dockerfile*`,
-    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`.
+    `Caddyfile*`, `knope.toml`, `package.json`, `bun.lockb`, `orchestrator/`,
+    `scripts/release/`, `scripts/ci/`, `scripts/verify-build.sh`, `bun.lock`,
+    `Cargo.toml`, `Cargo.lock`, `Package.swift`, `Package.resolved`, `Gemfile`,
+    `build.gradle.kts`, `settings.gradle.kts`, `libs.versions.toml`,
+    `gradle-wrapper.properties`.
 - **Everything else is writable, and it is yours to take** — including public certificates and
   annotated chains used as test input. A file outside your lane that is in none of the three
   classes is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports

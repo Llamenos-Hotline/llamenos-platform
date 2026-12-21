@@ -93,7 +93,7 @@ export const SCOPE_ONLY_LANE_IDS = ['mac'] as const
  * unreachable by any grant (owned by no real lane), and a grant that merely
  * "honours the fragment" would have quietly made them reachable by a
  * self-applicable label. The measured need is the runbook, so the runbook is
- * all that is granted; `ios-e2e.yml` is separately `GRANT_EXCLUDED_PATHS`.
+ * all that is granted; `ios-e2e.yml` is separately `SUPPLY_CHAIN_PATHS`.
  * Entries must appear verbatim in the fragment's `**Owned paths:**` — a path
  * the fragment stops owning drops out here, and the "grants something" test
  * fails rather than the grant silently going empty.
@@ -578,10 +578,12 @@ export const TRUST_ANCHOR_APPROVERS: readonly string[] = ['rhonda-rodododo']
  * The supply chain: what decides how the app is built, tested, signed and
  * shipped, and what the scanners and reviewers see. Any PR may write these;
  * one that does needs a supply-chain-reviewer PASS (Opus) on its current head
- * (`decideReviewSet`), and `fleet/verify` names them (#3860). The two standing
- * no-review rulings still hold: knope's version-only release PR (#1944) and a
- * bot-only dependency PR. The name is historical: lanes and grants no longer
- * decide anything about these paths.
+ * (`decideReviewSet`, over the review-profiles table), and `fleet/verify`
+ * names them (#3860). The two standing no-review rulings still hold: knope's
+ * version-only release PR (#1944) and a bot-only dependency PR. Renamed from
+ * `GRANT_EXCLUDED_PATHS` (#3866): lanes and grants no longer decide anything
+ * about these paths; the list is the supply-chain reviewer's scope, shared
+ * by both gates.
  *
  * This is NOT a never-write list and must not be confused with one:
  * `NEVER_WRITE_PATHS` is `SECRET_PATH_PATTERNS`, covers secrets only and
@@ -590,7 +592,7 @@ export const TRUST_ANCHOR_APPROVERS: readonly string[] = ['rhonda-rodododo']
  * `.github/ci/` is intentionally absent: those are lint/tsc baseline files,
  * not part of the supply chain.
  */
-export const GRANT_EXCLUDED_PATHS: readonly string[] = [
+export const SUPPLY_CHAIN_PATHS: readonly string[] = [
   '.github/workflows/',
   // The helper scripts the workflows run — the action-pinning guard, the failure
   // classifier, the changed-platform detector. Supply chain for the same reason
@@ -657,10 +659,30 @@ export const GRANT_EXCLUDED_PATHS: readonly string[] = [
   // being the weaker of the two. Caught by the fleet review on #1172.
   'package.json',
   'bun.lockb',
+  // #3866: the orchestrator is the machinery that judges every PR, and the
+  // release/CI scripts and toolchain manifests decide what builds and ships
+  // — none of these matched before, so a `Cargo.lock` bump got no
+  // supply-chain review. Basename patterns (no `/`) match the file NAME at
+  // any depth: `Cargo.toml` is every crate's manifest, `bun.lock` also covers
+  // `bun.lockb` (basename prefix), `Gemfile` also `Gemfile.lock`.
+  'orchestrator/',
+  'scripts/release/',
+  'scripts/ci/',
+  'scripts/verify-build.sh',
+  'bun.lock',
+  'Cargo.toml',
+  'Cargo.lock',
+  'Package.swift',
+  'Package.resolved',
+  'Gemfile',
+  'build.gradle.kts',
+  'settings.gradle.kts',
+  'libs.versions.toml',
+  'gradle-wrapper.properties',
 ]
 
 /**
- * Carve-outs from `GRANT_EXCLUDED_PATHS` (#3213): files under an excluded
+ * Carve-outs from `SUPPLY_CHAIN_PATHS` (#3213): files under an excluded
  * prefix that are not the supply chain the prefix protects, so a full-stack PR
  * from another lane may write them and the owning lane reviews, exactly as for
  * `.github/ci/` (which is carved out by never being listed).
@@ -704,7 +726,7 @@ export const GRANT_EXCLUSION_EXCEPTIONS: readonly GrantException[] = [
 
 /** The changed files that are supply chain: writable on every branch, and always security-reviewed (#3860). */
 export function supplyChainFiles(changedFiles: readonly string[]): string[] {
-  return changedFiles.filter((file) => isGrantExcluded(file, GRANT_EXCLUDED_PATHS, GRANT_EXCLUSION_EXCEPTIONS))
+  return changedFiles.filter((file) => isGrantExcluded(file, SUPPLY_CHAIN_PATHS, GRANT_EXCLUSION_EXCEPTIONS))
 }
 
 export const MAX_ATTEMPTS_PER_ITEM = 3
