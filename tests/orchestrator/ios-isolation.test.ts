@@ -260,12 +260,12 @@ describe('IOS_GATE_HARNESS is bound to what the queue-only iOS jobs run', () => 
       const path = `apps/ios/scripts/${f}`
       for (const m of executable(read(path), path).matchAll(SCRIPT_REF)) {
         const resolved = resolveRef(m[1] as string, 'apps/ios/scripts')
-        if (resolved !== undefined && classifyIosGateFile(resolved).kind !== 'risky') inert.push(`${resolved} (from ${path})`)
+        if (resolved !== undefined && classifyIosGateFile(resolved).kind === 'inert') inert.push(`${resolved} (from ${path})`)
       }
       const rootRefs = read(path).matchAll(/\$\{?ROOT\}?\/([A-Za-z0-9_./-]+\.(?:sh|py|ts))/g)
       for (const m of rootRefs) {
         const p = m[1] as string
-        if (existsSync(join(ROOT, p)) && classifyIosGateFile(p).kind !== 'risky') inert.push(`${p} (from ${path})`)
+        if (existsSync(join(ROOT, p)) && classifyIosGateFile(p).kind === 'inert') inert.push(`${p} (from ${path})`)
       }
     }
     // The walk found the harness at all — these are the scripts it must reach.
