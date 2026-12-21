@@ -66,9 +66,8 @@ function makeFixture(): Fixture {
   execSync('git config user.email test@example.com', { cwd: mainRepo })
   execSync('git config user.name Test', { cwd: mainRepo })
   writeFileSync(join(mainRepo, 'file.txt'), 'hello\n')
-  // The ignore rules the #1755 artifact classification is exercised against —
-  // same shape as the real repo's `.gitignore:98-99`.
-  writeFileSync(join(mainRepo, '.gitignore'), '/.test-encrypted-seed.sqlite\n/*.sqlite\n')
+  // The ignore rules the #1755 artifact classification is exercised against.
+  writeFileSync(join(mainRepo, '.gitignore'), '/*.sqlite\n')
   execSync('git add file.txt .gitignore', { cwd: mainRepo })
   execSync('git commit -q -m init', { cwd: mainRepo })
   execSync(`git remote add origin ${bareOrigin}`, { cwd: mainRepo })
@@ -83,11 +82,10 @@ function makeFixture(): Fixture {
   return { bareOrigin, mainRepo, worktree, branch }
 }
 
-/** The exact #1755 wedge state: a gitignored test artifact force-staged into
- *  the index (`git status` reports `A`), which a bare dirty-tree check cannot
- *  tell apart from real work. */
-function stageIgnoredArtifact(dir: string, name = '.test-encrypted-seed.sqlite'): string {
-  writeFileSync(join(dir, name), 'fake sqlite seed\n')
+/** A gitignored artifact force-staged into the index (`git status` reports
+ *  `A`), which a bare dirty-tree check cannot tell apart from real work. */
+function stageIgnoredArtifact(dir: string, name = 'artifact.sqlite'): string {
+  writeFileSync(join(dir, name), 'fake artifact\n')
   execSync(`git add -f ${name}`, { cwd: dir })
   return name
 }
@@ -237,8 +235,8 @@ describe('describeRunFailure (issue #2667: the reason must survive into the log)
 
 describe('parsePorcelainPaths', () => {
   it('parses NUL-terminated entries and skips truncated tails', () => {
-    expect(parsePorcelainPaths('A  .test-encrypted-seed.sqlite\0 M src/a.ts\0?? b.txt\0x')).toEqual([
-      '.test-encrypted-seed.sqlite', 'src/a.ts', 'b.txt',
+    expect(parsePorcelainPaths('A  artifact.sqlite\0 M src/a.ts\0?? b.txt\0x')).toEqual([
+      'artifact.sqlite', 'src/a.ts', 'b.txt',
     ])
   })
 
@@ -261,7 +259,7 @@ describe('classifyWorktreeChanges (issue #1755)', () => {
     expect(result.artifacts).toEqual([name])
   })
 
-  it('classifies any root-level *.sqlite as an artifact, not just the one known filename', async () => {
+  it('classifies by the ignore rule, not by one known filename', async () => {
     const f = makeFixture()
     const name = stageIgnoredArtifact(f.worktree, 'other.sqlite')
     const result = await classifyWorktreeChanges(f.worktree)
@@ -302,7 +300,7 @@ describe('salvageUncommittedWork with ignored artifacts (issue #1755)', () => {
 
     // The tree now reads genuinely clean to a porcelain-based check — the
     // artifact is back to untracked-and-ignored — and the file itself is
-    // untouched on disk (a dispatcher seed cache can reuse it).
+    // untouched on disk.
     const status = execSync('git status --porcelain', { cwd: f.worktree }).toString()
     expect(status.trim()).toBe('')
     expect(existsSync(join(f.worktree, name))).toBe(true)
@@ -319,12 +317,12 @@ describe('salvageUncommittedWork with ignored artifacts (issue #1755)', () => {
   it('still salvages real work, and the salvage commit does NOT carry the artifact', async () => {
     const f = makeFixture()
     writeFileSync(join(f.worktree, 'uncommitted.txt'), 'rescue me\n')
-    stageIgnoredArtifact(f.worktree)
+    const name = stageIgnoredArtifact(f.worktree)
     const result = await salvageUncommittedWork(f.worktree, f.branch)
     expect(result.salvaged).toBe(true)
     const files = execSync(`git show --name-only --format= ${result.branch}`, { cwd: f.bareOrigin }).toString()
     expect(files).toContain('uncommitted.txt')
-    expect(files).not.toContain('.test-encrypted-seed.sqlite')
+    expect(files).not.toContain(name)
   })
 })
 
@@ -356,7 +354,7 @@ describe('resolveWedgeForDispatch (issue #1755)', () => {
   /**
    * Builds the wedge: the worktree is checked out onto
    * `salvage/<branch>-<epoch>` with the given files committed there.
-   * `artifact` commits the ignored seed via `git add -f`; `realFile` commits
+   * `artifact` commits an ignored file via `git add -f`; `realFile` commits
    * a genuine source change.
    */
   function wedgeFixture(f: Fixture, opts: { artifact?: boolean; realFile?: boolean; salvageBranch?: string }): string {
@@ -378,14 +376,18 @@ describe('resolveWedgeForDispatch (issue #1755)', () => {
     expect(await resolveWedgeForDispatch(f.mainRepo, f.branch)).toEqual({ kind: 'none' })
   })
 
-  it('clears an artifact-only wedge — the lane dispatches — and KEEPS the salvage branch', async () => {
+  it('refuses a wedge holding no real work too, and destroys nothing — removing a worktree is an operator decision', async () => {
     const f = makeFixture()
     const salvageBranch = wedgeFixture(f, { artifact: true })
     const result = await resolveWedgeForDispatch(f.mainRepo, f.branch)
-    expect(result).toEqual({ kind: 'cleared', worktree: f.worktree, salvageBranch })
-    // The worktree is gone, so the next dispatch cuts a fresh one...
-    expect(existsSync(f.worktree)).toBe(false)
-    // ...but the salvage BRANCH is never this function's to delete.
+    expect(result).toEqual({
+      kind: 'blocked',
+      worktree: f.worktree,
+      salvageBranch,
+      reason: expect.stringContaining('holds no real work'),
+    })
+    // Neither the worktree nor the salvage BRANCH is this function's to remove.
+    expect(existsSync(f.worktree)).toBe(true)
     const branches = execSync('git branch --list', { cwd: f.mainRepo }).toString()
     expect(branches).toContain(salvageBranch)
   })
@@ -425,7 +427,7 @@ describe('resolveWedgeForDispatch (issue #1755)', () => {
     const found = await findWedgedWorktrees(f.mainRepo, 'fleet/ios/7')
     expect(found).toEqual([{ worktree: f.worktree, salvageBranch }])
     const result = await resolveWedgeForDispatch(f.mainRepo, 'fleet/ios/7')
-    expect(result.kind).toBe('cleared')
+    expect(result.kind).toBe('blocked')
   })
 
   it('does NOT wedge item 1 behind item 1755\'s salvage branch — issue ids prefix each other (PR #1772 review)', async () => {
@@ -867,7 +869,7 @@ describe('a running worker is never torn down (#3250)', () => {
       expect(checkLiveWorker({ name })).toEqual({ state: 'none' })
     })
 
-    it('resolveWedgeForDispatch refuses to clear a wedge whose worker is running', async () => {
+    it('resolveWedgeForDispatch refuses a wedge whose worker is running', async () => {
       const f = makeFixture()
       execSync(`git checkout -q -b salvage/${f.branch}-1790000000000`, { cwd: f.worktree })
       stageIgnoredArtifact(f.worktree)

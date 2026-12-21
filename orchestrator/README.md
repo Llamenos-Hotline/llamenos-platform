@@ -1160,12 +1160,9 @@ git -C /path/to/llamenos-fleet-runtime pull --ff-only   # commit/discard/clean l
 
 `settle()` salvages uncommitted work onto a pushed `salvage/<branch>-<epoch>`
 branch before destroying a worktree. The failure mode this section exists
-for: a gitignored test artifact (`.test-encrypted-seed.sqlite`, copied into
-every worktree by dispatch-one.sh's seed cache) ended up **staged** in a
-worktree — `.gitignore` does not apply to a path already in the index, so
-the tree read dirty forever, salvage kept firing on a worthless file, and
-every later dispatch for that item refused on the branch mismatch. Three
-refusals tripped the consecutive-failure breaker and halted the fleet.
+for: a worktree left checked out on a salvage branch made every later
+dispatch for that item refuse on the branch mismatch, and three refusals
+tripped the consecutive-failure breaker and halted the fleet.
 
 The rules now:
 
@@ -1179,14 +1176,13 @@ The rules now:
   only the work.
 - **A wedged lane is resolved BEFORE a worker is spent.** `realDispatch`
   checks for a leftover worktree on this item's `salvage/<branch>-*`
-  (slash or dash form). An artifact-only wedge is removed on the spot (the
-  salvage BRANCH is always kept — deleting one is an operator decision) and
-  the lane dispatches fresh. A wedge holding real work — committed on the
-  salvage branch or uncommitted in the worktree — refuses WITHOUT launching
-  a worker and is recorded as the distinct `WEDGED` ledger outcome, naming
-  the worktree and salvage branch. (Since #2737 no `needs-human` label is
-  written for a wedge — the skip is re-derived every pass and ends with the
-  worktree; only a salvage that *failed* still labels.)
+  (slash or dash form). It refuses WITHOUT launching a worker and is
+  recorded as the distinct `WEDGED` ledger outcome, naming the worktree, the
+  salvage branch and what it holds. Nothing is destroyed here and the
+  salvage BRANCH is always kept — removing either is an operator decision.
+  (Since #2737 no `needs-human` label is written for a wedge — the skip is
+  re-derived every pass and ends with the worktree; only a salvage that
+  *failed* still labels.)
 - **`WEDGED` never feeds the consecutive-failure breaker.** Three identical
   refusals are one stuck condition, not three failures. It does count toward
   the per-item attempt limit (the wedge is the item's own lane state), and
