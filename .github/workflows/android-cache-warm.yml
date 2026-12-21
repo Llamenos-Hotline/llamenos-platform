@@ -131,7 +131,7 @@ jobs:
       # point. cache-cleanup drops entries the build did not use, so the saved
       # entry is exactly the graph below — nothing stale accumulates.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # Keep the first three steps identical to ci.yml's android-build-test. If that
       # job gains a Gradle invocation, add it here too, or the cache will not
