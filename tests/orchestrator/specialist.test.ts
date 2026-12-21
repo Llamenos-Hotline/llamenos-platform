@@ -266,6 +266,24 @@ describe('decideReviewSet', () => {
     expect(r.ok && r.profiles).toEqual([GENERAL, CRYPTO, SUPPLY])
   })
 
+  it('a Cargo.lock bump in the crate earns crypto + supply-chain (#3866)', async () => {
+    const r = await set({ changedFiles: ['packages/crypto/Cargo.lock'] })
+    expect(r.ok && r.profiles).toEqual([GENERAL, CRYPTO, SUPPLY])
+  })
+
+  it('#3735\'s test-only file list earns no crypto review — prose stopped selecting', async () => {
+    // The real #3735 diff: iOS/Android UI tests, a native-backend script and
+    // test warm-up tooling. Its Evidence section quoted "admin sigchain head
+    // sequence 2"; under the old prose scan that spent two crypto reviews.
+    const r = await set({ changedFiles: [
+      'apps/ios/Tests/UI/ActiveCallUITests.swift',
+      'apps/android/app/src/androidTest/java/org/llamenos/hotline/CallScreenTest.kt',
+      'apps/ios/scripts/native-backend.sh',
+      'tests/tools/warm-up-backend.ts',
+    ] })
+    expect(r.ok && r.profiles).toEqual([GENERAL])
+  })
+
   it('prose never selects: there is no description input at all', async () => {
     // The decision takes labels and paths only — a crypto-worded PR body has
     // no channel into the set (#3866, the #3735 misfire).

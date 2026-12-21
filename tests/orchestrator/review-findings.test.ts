@@ -233,6 +233,19 @@ describe('buildReviewPayload — the ONE GitHub review fleet-review.yml posts', 
     expect(p?.comments.map((c) => c.body.split(' ')[0])).toEqual(['S1', 'C1', 'CF1'])
   })
 
+  it('F1 + SC1 + SC2 in one body, with matching inline IDs — numbering increments within a profile (#3866)', () => {
+    const twoSc = {
+      reviewer: 'supply-chain-reviewer', verdict: 'FAIL' as const,
+      text: review(`${finding(1, 'blocking', { path: 'x.ts:2' })}\n\n${finding(2, 'blocking', { path: 'x.ts:2', problem: 'a second defect', fix: 'fix it too' })}`),
+    }
+    const p = buildReviewPayload([blocking, twoSc], DIFF)
+    expect(p?.event).toBe('REQUEST_CHANGES')
+    expect(p?.body).toContain('F1 issue (blocking)')
+    expect(p?.body).toContain('SC1 issue (blocking)')
+    expect(p?.body).toContain('SC2 issue (blocking)')
+    expect(p?.comments.map((c) => c.body.split(' ')[0])).toEqual(['F1', 'SC1', 'SC2'])
+  })
+
   it('the notes list says which profiles ran and why (#3866)', () => {
     const notes = [
       'general-reviewer (engine dial): always runs — the non-author general review',

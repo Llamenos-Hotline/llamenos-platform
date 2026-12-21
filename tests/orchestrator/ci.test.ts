@@ -888,5 +888,27 @@ describe('fleet/review runs the whole review set in one job', () => {
       expect(v.summary).toContain('crypto-security-reviewer (Fable) unavailable: spawn ENOENT')
       expect(v.summary).toContain('general: PASS')
     })
+
+    it('a Fable FAIL requests changes with a CF finding — the approving Opus batch is overruled', async () => {
+      const payloads: ReviewPayload[] = []
+      const fableFail = {
+        verdict: 'FAIL' as const,
+        text: 'checked\n\n## Findings\n\nF1 issue (blocking): raw label\n- path: packages/crypto/src/x.rs:1\n- problem: p\n- fix: f',
+      }
+      const profileReview = vi.fn(async (_p: unknown, _d: unknown, _f: unknown, _c: unknown, _b: unknown, fable?: unknown) =>
+        fable === undefined ? clean : fableFail)
+      const v = await runReviewCi(deps({
+        reviewSet: async () => ({ ok: true, profiles: [CRYPTO], notes: [] }),
+        secondOpinion: async () => clean,
+        profileReview,
+        reserveFableSlot: async () => reserved,
+        publishPayload: async (p) => { payloads.push(p) },
+      }))
+      expect(v.ok).toBe(false)
+      expect(payloads).toHaveLength(1)
+      expect(payloads[0]?.event).toBe('REQUEST_CHANGES')
+      expect(payloads[0]?.body).toContain('CF1 issue (blocking): raw label')
+      expect(v.summary).toContain('crypto-security-reviewer (Fable): FAIL')
+    })
   })
 })
