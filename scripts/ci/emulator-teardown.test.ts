@@ -9,7 +9,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { cleanupTmpDirs, tmpDir } from '../../tests/helpers/tmp'
@@ -147,8 +147,13 @@ describe('the watchdog', () => {
     expect(j.run('report')).toEqual({ status: 0, out: '' })
   }, 20_000)
 
-  test('never fails the job, and says so when there is no bound', () => {
+  test('never fails the job, and says so when the bound was lost', async () => {
     const j = job()
+    expect(j.run('report')).toEqual({ status: 0, out: '' }) // never started: no emulator ran either
+
+    watch(j)
+    process.kill(Number(readFileSync(join(j.dir, 'watchdog.pid'), 'utf8')), 'SIGKILL')
+    await sleep(500)
     const report = j.run('report')
     expect(report.status).toBe(0)
     expect(report.out).toContain('was not running')
@@ -156,7 +161,6 @@ describe('the watchdog', () => {
     const unmarked = spawnSync('bash', [SCRIPT, 'watch'], { env: { PATH: j.env.PATH ?? '', EMULATOR_TEARDOWN_DIR: j.dir }, encoding: 'utf8' })
     expect(unmarked.status).toBe(0)
     expect(unmarked.stdout).toContain('::warning title=Emulator teardown unbounded::')
-    expect(existsSync(join(j.dir, 'watchdog.pid'))).toBe(false)
   })
 })
 

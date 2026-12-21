@@ -76,8 +76,10 @@ case "${1:-}" in
     ;;
   disarm) rm -f "$deadline" ;;
   report)
-    cat "$log" 2>/dev/null
-    if ! kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+    # No pidfile: the job stopped before `watch`, so no emulator ran either.
+    [ -f "$pidfile" ] || exit 0
+    cat "$log"
+    if ! kill -0 "$(cat "$pidfile")" 2>/dev/null; then
       echo "::warning title=Emulator teardown unbounded::The teardown watchdog was not running at the end of the job."
     fi
     ;;
