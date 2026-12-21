@@ -125,7 +125,7 @@ Feature: Inbound messaging webhooks
     Then the verification is refused without echoing the challenge
 
   # This route is a reachability probe only: it checks no token. Google's RCS
-  # webhook handshake is a signed POST, which the server does not implement.
+  # webhook handshake is a signed POST, which the server does not implement (#3935).
   Scenario: The RCS webhook address answers a probe and stores nothing
     Given inbound "rcs" messaging is configured for the deployment
     And the hub has an admin who can read its messages
