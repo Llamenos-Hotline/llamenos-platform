@@ -1184,10 +1184,12 @@ The rules now:
   re-derived every pass and ends with the worktree; only a salvage that
   *failed* still labels.)
 - **`WEDGED` never feeds the consecutive-failure breaker.** Three identical
-  refusals are one stuck condition, not three failures. It does count toward
-  the per-item attempt limit (the wedge is the item's own lane state), and
-  the failure breaker's halt reason now names the latest failing
-  lane/item/note — `halt-reason.txt` carries the cause, not just a count.
+  refusals are one stuck condition, not three failures. It spends no attempt
+  either (#2735): a wedge is a live fact `tick.ts` re-derives and skips on
+  every pass, not a failed dispatch, so it is excluded from the per-item
+  attempt budget (`ledger.ts`) and ends the moment the worktree does. The
+  failure breaker's halt reason now names the latest failing lane/item/note
+  — `halt-reason.txt` carries the cause, not just a count.
 - **`doctor` reports the inventory**: how many `salvage/*` branches exist,
   which hold real work (a diff against `origin/main` with artifact paths
   filtered out), and which have a worktree attached. Branches that cannot be

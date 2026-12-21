@@ -386,8 +386,34 @@ describe('resolveWedgeForDispatch (issue #1755)', () => {
       salvageBranch,
       reason: expect.stringContaining('holds no real work'),
     })
+    // #3906: the hint gives the command that works — a staged artifact makes
+    // plain `git worktree remove` refuse, so it must carry --force.
+    if (result.kind !== 'blocked') throw new Error('unreachable')
+    expect(result.reason).toContain(`git worktree remove --force ${f.worktree}`)
     // Neither the worktree nor the salvage BRANCH is this function's to remove.
     expect(existsSync(f.worktree)).toBe(true)
+    const branches = execSync('git branch --list', { cwd: f.mainRepo }).toString()
+    expect(branches).toContain(salvageBranch)
+  })
+
+  it('the removal hint works on the leftover state: a staged artifact refuses plain remove, --force removes the worktree and keeps the salvage branch (#3906)', async () => {
+    const f = makeFixture()
+    const salvageBranch = wedgeFixture(f, { artifact: true })
+    // The exact leftover the hint addresses: an ignored artifact STAGED but
+    // not committed, so the tree is dirty while holding no real work. A new
+    // name — re-staging the committed artifact byte-for-byte changes nothing.
+    stageIgnoredArtifact(f.worktree, 'leftover.sqlite')
+    const result = await resolveWedgeForDispatch(f.mainRepo, f.branch)
+    expect(result.kind).toBe('blocked')
+    if (result.kind !== 'blocked') throw new Error('unreachable')
+    expect(result.reason).toContain('holds no real work')
+    expect(result.reason).toContain(`git worktree remove --force ${f.worktree}`)
+    // Plain remove refuses on this state — the bug the old hint shipped.
+    expect(() => execSync(`git worktree remove ${f.worktree}`, { cwd: f.mainRepo, stdio: 'pipe' })).toThrow()
+    expect(existsSync(f.worktree)).toBe(true)
+    // The hinted command succeeds and keeps the salvage branch.
+    execSync(`git worktree remove --force ${f.worktree}`, { cwd: f.mainRepo })
+    expect(existsSync(f.worktree)).toBe(false)
     const branches = execSync('git branch --list', { cwd: f.mainRepo }).toString()
     expect(branches).toContain(salvageBranch)
   })

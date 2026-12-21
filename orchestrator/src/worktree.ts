@@ -789,7 +789,10 @@ export async function resolveWedgeForDispatch(repoRoot: string, fleetBranch: str
   if (committed.real.length > 0) {
     return blocked(`salvage branch holds real work (${committed.real.length} file(s): ${committed.real.slice(0, 5).join(', ')})`)
   }
-  return blocked(`leftover worktree holds no real work — remove it by hand (git worktree remove ${wedge.worktree}); the salvage branch is kept`)
+  // #3906: the hint must give the command that WORKS on this state. A staged
+  // artifact (the usual leftover) makes plain `git worktree remove` refuse
+  // with "contains modified or untracked files", so the hint carries --force.
+  return blocked(`leftover worktree holds no real work — remove it by hand (git worktree remove --force ${wedge.worktree}; --force because a staged artifact makes plain remove refuse); the salvage branch is kept`)
 }
 
 export type LeftoverBranchResolution =
