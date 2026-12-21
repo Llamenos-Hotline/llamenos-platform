@@ -21,9 +21,9 @@
  * shallow with no tags. The tag lookup is proven in repositories this file
  * builds, with exactly the tags each assertion is about.
  */
-import { describe, expect, test, afterAll } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { isReleaseCandidate, previousReleaseTag, runReleaseCheck } from './trust-snapshot-cli'
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -32,9 +32,6 @@ import {
   RELEASE_CONTROL_FILES, TRUST_INPUT_PREFIXES, TrustExtractionError, controlDelta, fsReader, extractTrustSnapshot, gitReader, readLedger,
   snapshotDigest, SIGNOFF_LEDGER_PATH,
 } from './trust-snapshot'
-import { tmpDir, cleanupTmpDirs } from '../../../tests/helpers/tmp'
-
-afterAll(cleanupTmpDirs)
 
 const REAL = resolve(import.meta.dir, '..', '..', '..')
 
@@ -53,7 +50,7 @@ const WRAPPER = 'scripts/release/trust-check.sh'
  *  holds the real release-control files (the tool that judges a release) and that ledger — a repository whose
  *  baseline release carries a working check. */
 function repoWithTrustInputs(version: string, ledger?: unknown): { dir: string; run: (...a: string[]) => string } {
-  const dir = tmpDir('trust-release-')
+  const dir = mkdtempSync(join(tmpdir(), 'trust-release-'))
   const files = fsReader(REAL).list(TRUST_INPUT_PREFIXES)
   if (ledger !== undefined) files.push(...RELEASE_CONTROL_FILES.filter((f) => f !== SIGNOFF_LEDGER_PATH), WRAPPER)
   for (const f of files) {
@@ -103,7 +100,7 @@ describe('the release candidate check', () => {
     writeFileSync(join(dir, 'later.txt'), 'later\n')
     run('add', '-A')
     run('commit', '-q', '-m', 'later')
-    const shallow = tmpDir('trust-release-shallow-')
+    const shallow = mkdtempSync(join(tmpdir(), 'trust-release-shallow-'))
     gitIn(tmpdir())('clone', '-q', '--depth', '1', '--no-tags', pathToFileURL(dir).href, shallow)
     expect(gitIn(shallow)('rev-parse', '--is-shallow-repository')).toBe('true')
     expect(() => previousReleaseTag('HEAD', shallow)).toThrow(TrustExtractionError)
@@ -311,8 +308,8 @@ describe('the baseline judges the candidate: a weakened extractor cannot pass it
     // baseline's CLI from inside a temporary export of the baseline's tree and deletes that export on exit, so a
     // record path left relative lands in the export and is lost — and in record mode the check still exits 0.
     const { dir } = weakenedCandidate({ enforcement: 'record', signoffs: [] })
-    const work = tmpDir('trust-release-caller-')
-    const tmp = tmpDir('trust-release-tmp-')
+    const work = mkdtempSync(join(tmpdir(), 'trust-release-caller-'))
+    const tmp = mkdtempSync(join(tmpdir(), 'trust-release-tmp-'))
     mkdirSync(join(work, 'out'))
     const r = wrapperFrom({ cwd: work, tmp }, dir, '--candidate', 'HEAD', '--record', 'out/record.json')
     expect(r.status, r.out).toBe(0)
@@ -346,7 +343,7 @@ describe('the baseline judges the candidate: a weakened extractor cannot pass it
 
     // A stand-in minisign that refuses a key, pubkey or message path that does not exist, so a path resolved
     // against the wrong directory fails here instead of passing.
-    const bin = tmpDir('trust-release-bin-')
+    const bin = mkdtempSync(join(tmpdir(), 'trust-release-bin-'))
     writeFileSync(join(bin, 'minisign'), [
       '#!/usr/bin/env bash',
       'mode=""; msg=""',
@@ -366,8 +363,8 @@ describe('the baseline judges the candidate: a weakened extractor cannot pass it
     ].join('\n'))
     chmodSync(join(bin, 'minisign'), 0o755)
 
-    const work = tmpDir('trust-release-caller-')
-    const tmp = tmpDir('trust-release-tmp-')
+    const work = mkdtempSync(join(tmpdir(), 'trust-release-caller-'))
+    const tmp = mkdtempSync(join(tmpdir(), 'trust-release-tmp-'))
     const releaseDir = join(work, 'llamenos-release-v1.1.0')
     mkdirSync(releaseDir)
     writeFileSync(join(releaseDir, 'CHECKSUMS.txt'), 'deadbeef  llamenos.AppImage\n')
@@ -482,8 +479,8 @@ describe('the baseline judges the candidate: a weakened extractor cannot pass it
     // Run from somewhere that is not the repository, with a relative record: bootstrapping runs the CLI from the
     // repository root, and the record must still land where the caller asked. The export the wrapper made of
     // v1.0.0 before finding no CLI in it is removed too.
-    const work = tmpDir('trust-release-caller-')
-    const tmp = tmpDir('trust-release-tmp-')
+    const work = mkdtempSync(join(tmpdir(), 'trust-release-caller-'))
+    const tmp = mkdtempSync(join(tmpdir(), 'trust-release-tmp-'))
     const r = wrapperFrom({ cwd: work, tmp }, dir, '--candidate', 'HEAD', '--record', 'record.json')
     expect(r.status, r.out).toBe(0)
     expect(r.out).toMatch(/bootstrap/)

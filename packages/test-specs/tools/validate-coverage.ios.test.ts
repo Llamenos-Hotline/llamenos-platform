@@ -11,6 +11,9 @@ import { describe, test, expect, beforeEach, afterEach, afterAll } from "bun:tes
 import { mkdirSync, writeFileSync, rmSync } from "fs";
 import { join, dirname } from "path";
 import { __testing, iosTargetsGatedByCi, type Scenario } from "./validate-coverage";
+import { tmpDir, cleanupTmpDirs } from "../../../tests/helpers/tmp";
+
+afterAll(cleanupTmpDirs);
 
 const { checkIosCoverage } = __testing;
 
@@ -283,7 +286,3 @@ describe("iosTargetsGatedByCi", () => {
     expect(gated.has("LlamenosUITests")).toBe(true);
   });
 });
-
-import { tmpDir, cleanupTmpDirs } from "../../../tests/helpers/tmp";
-
-afterAll(cleanupTmpDirs);

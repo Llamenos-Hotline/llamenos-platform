@@ -61,7 +61,6 @@ const WIDE_TEST_FILES: readonly string[] = [
   'route.test.ts',
   'shared-test-harness-scope.test.ts',
   'review-generated-code.test.ts',
-  'tmp-guard.test.ts',
 ]
 
 /**

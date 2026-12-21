@@ -71,8 +71,4 @@ export const WIDE_TEST_FILES: readonly string[] = [
   // protocol tool and schemas, which the fs fence cannot observe; those changes set
   // backend=true and orchestrator=false, so this integration test must always run wide.
   'review-generated-code.test.ts',
-  // Walks and reads every test-side source file in tests/, scripts/ and the package
-  // tools (#3893). Its answer changes when a test is added anywhere in those trees,
-  // so no list of inputs describes it.
-  'tmp-guard.test.ts',
 ]
