@@ -188,6 +188,9 @@ export const HIGH_IMPACT_PATHS: readonly string[] = [
   'scripts/test-worker-integration-bun.sh',
   'scripts/android-parallel-e2e.sh',
   'scripts/lib/',
+  // Gates whose verdict was inline in ci.yml or a workflow before #3920.
+  'scripts/ci/check-container-configs.ts',
+  'scripts/ci/check-raw-crypto-labels.ts',
 
   // Deanonymization surfaces (PR #794, matching CODEOWNERS): sip-bridge/
   // routes PSTN calls and handles caller phone numbers; signal-notifier/

@@ -226,6 +226,9 @@ scripts/android-parallel-e2e.sh     @rhonda-rodododo
 # bootstrap-admin-keys.ts lands here too, and is key generation — owned
 # either way.)
 scripts/lib/                        @rhonda-rodododo
+# The two input checks of #3920. Their logic was inline in workflow files.
+scripts/ci/check-container-configs.ts  @rhonda-rodododo
+scripts/ci/check-raw-crypto-labels.ts  @rhonda-rodododo
 
 # ─── The fleet judging itself ──────────────────────────────────────────
 # Narrower than #615's blanket `tests/`, deliberately: every other test

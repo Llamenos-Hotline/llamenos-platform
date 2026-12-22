@@ -7,7 +7,7 @@
 #
 # Jobs:
 #   1. Dependency audit (bun audit + cargo audit)
-#   2. Dockerfile scanning (Trivy config scan)
+#   2. Dockerfile (Trivy) and compose file (KICS) misconfiguration scanning
 #   3. Container image scanning (Trivy image scan)
 #   4. Rust dependency audit (cargo-audit)
 
@@ -28,8 +28,15 @@ on:
       # that read it (ci.yml's `audit` job judges the dates).
       - 'deny.toml'
       - '**/audit.toml'
+      # Every file the config scan reads. scripts/container-configs.test.ts fails
+      # when a tracked Dockerfile or compose file matches none of these.
       - '**/Dockerfile*'
+      - '**/*.Dockerfile'
+      - '**/*Containerfile*'
+      - '**/*compose*.yml'
+      - '**/*compose*.yaml'
       - 'deploy/docker/**'
+      - 'scripts/ci/check-container-configs.ts'
       - '.github/workflows/security-audit.yml'
   pull_request:
     paths:
@@ -39,8 +46,15 @@ on:
       - '**/Cargo.lock'
       - 'deny.toml'
       - '**/audit.toml'
+      # Every file the config scan reads. scripts/container-configs.test.ts fails
+      # when a tracked Dockerfile or compose file matches none of these.
       - '**/Dockerfile*'
+      - '**/*.Dockerfile'
+      - '**/*Containerfile*'
+      - '**/*compose*.yml'
+      - '**/*compose*.yaml'
       - 'deploy/docker/**'
+      - 'scripts/ci/check-container-configs.ts'
       - '.github/workflows/security-audit.yml'
   workflow_dispatch:
 
@@ -157,108 +171,53 @@ jobs:
         working-directory: apps/desktop
         run: cargo audit
 
-  # ─── Dockerfile Security Scanning ──────────────────────────
+  # ─── Dockerfile and Compose Config Scanning ────────────────
+  # Trivy reads Dockerfiles; it has no compose checks, so KICS reads the compose
+  # files. The script takes both file lists from git and fails (exit 2) when a
+  # scanner's report does not show that a listed file was read (#3920).
+  # CRITICAL/HIGH fail the job; accepted findings are listed, with reasons, in
+  # the script. This job carries no required context.
   dockerfile-scan:
     # Release-PR exemption (#1817) — see the comment above dependency-audit.
     if: github.event_name != 'pull_request' || github.head_ref != 'release'
-    # aquasecurity/trivy-action restores/installs the trivy binary under
-    # $HOME/.local/bin and adds it to $GITHUB_PATH, but on the self-hosted
-    # runner that PATH update doesn't take effect for the next step ("trivy:
-    # command not found", exit 127) — same class of $HOME/PATH mismatch as
-    # the gitleaks and ansible-lint self-hosted issues. Keep hosted.
+    # aquasecurity/setup-trivy installs the trivy binary under $HOME and adds it
+    # to $GITHUB_PATH, but on the self-hosted runner that PATH update doesn't
+    # take effect for the next step ("trivy: command not found", exit 127).
+    # Keep hosted.
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     permissions:
+      contents: read
       security-events: write
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Scan Dockerfile.build with Trivy (SARIF, informational)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
-          scan-type: 'config'
-          scan-ref: 'Dockerfile.build'
-          format: 'sarif'
-          output: 'dockerfile-build-results.sarif'
-          severity: 'CRITICAL,HIGH,MEDIUM'
-          exit-code: '0'
+          bun-version: ${{ env.BUN_VERSION }}
 
-      # G6 (CI gate audit, 2026-09-11): config scans are clean as of this PR
-      # (fixed DS-0002 — Dockerfile.build ran as root, no USER directive).
-      # Fail the build on CRITICAL/HIGH misconfigurations going forward;
-      # MEDIUM stays report-only via the SARIF upload above.
-      - name: Scan Dockerfile.build with Trivy (fail on CRITICAL/HIGH)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          scan-type: 'config'
-          scan-ref: 'Dockerfile.build'
-          format: 'table'
-          severity: 'CRITICAL,HIGH'
-          exit-code: '1'
+          version: v0.70.0
 
-      - name: Scan deploy/docker/Dockerfile with Trivy (SARIF, informational)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: 'config'
-          scan-ref: 'deploy/docker/Dockerfile'
-          format: 'sarif'
-          output: 'dockerfile-deploy-results.sarif'
-          severity: 'CRITICAL,HIGH,MEDIUM'
-          exit-code: '0'
+      - name: Scan every tracked Dockerfile and compose file
+        run: bun scripts/ci/check-container-configs.ts --sarif dockerfile-results.sarif
 
-      - name: Scan deploy/docker/Dockerfile with Trivy (fail on CRITICAL/HIGH)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: 'config'
-          scan-ref: 'deploy/docker/Dockerfile'
-          format: 'table'
-          severity: 'CRITICAL,HIGH'
-          exit-code: '1'
-
-      - name: Scan Docker Compose files with Trivy (SARIF, informational)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: 'config'
-          scan-ref: 'deploy/docker'
-          format: 'sarif'
-          output: 'docker-compose-results.sarif'
-          severity: 'CRITICAL,HIGH,MEDIUM'
-          exit-code: '0'
-
-      - name: Scan Docker Compose files with Trivy (fail on CRITICAL/HIGH)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: 'config'
-          scan-ref: 'deploy/docker'
-          format: 'table'
-          severity: 'CRITICAL,HIGH'
-          exit-code: '1'
-
-      - name: Upload Dockerfile.build scan results
+      - name: Upload Dockerfile scan results
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         # upload-sarif requires GitHub Advanced Security (public repos or GHAS license).
         # Skip on private repos to avoid action_required failures.
-        if: always() && github.repository_visibility == 'public'
+        # hashFiles: a scan that could not run writes no SARIF, and the upload
+        # must not add a second error on top of the real one.
+        if: always() && github.repository_visibility == 'public' && hashFiles('dockerfile-results.sarif') != ''
         with:
-          sarif_file: 'dockerfile-build-results.sarif'
-          category: 'dockerfile-build'
-
-      - name: Upload deploy Dockerfile scan results
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        if: always() && github.repository_visibility == 'public'
-        with:
-          sarif_file: 'dockerfile-deploy-results.sarif'
-          category: 'dockerfile-deploy'
-
-      - name: Upload Docker Compose scan results
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        if: always() && github.repository_visibility == 'public'
-        with:
-          sarif_file: 'docker-compose-results.sarif'
-          category: 'docker-compose'
+          sarif_file: 'dockerfile-results.sarif'
+          category: 'dockerfile-config'
 
   # ─── Container Image Vulnerability Scan ────────────────────
   image-scan:
