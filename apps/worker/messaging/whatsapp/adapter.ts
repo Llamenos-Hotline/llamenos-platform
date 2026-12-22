@@ -146,6 +146,11 @@ export class WhatsAppAdapter implements MessagingAdapter {
     return this.client.validateSignature(request)
   }
 
+  /** Twilio signs its decoded params, so one delivery has many encodings. Meta signs the body's bytes. */
+  async replayKey(request: Request): Promise<string> {
+    return this.client instanceof TwilioWhatsAppClient ? this.client.signedString(request) : request.clone().text()
+  }
+
   /** Twilio signs the full webhook URL. Meta signs the body, which names the business number. */
   async deliveryTarget(request: Request): Promise<DeliveryTarget> {
     if (this.integrationMode === 'twilio') return { proof: 'signed-url' }

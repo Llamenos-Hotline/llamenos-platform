@@ -499,24 +499,9 @@ describe('TwilioAdapter', () => {
       params.append('StatusCallbackEvent', 'answered')
       params.append('StatusCallbackEvent', 'completed')
 
-      // Compute expected signature using Twilio's algorithm:
-      // URL + sorted(key + value) for ALL values
-      const encoder = new TextEncoder()
-      const url = 'https://example.com/webhook'
-      let dataString = url
-      const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-      for (const [key, value] of sortedEntries) {
-        dataString += key + value
-      }
-      const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode('auth-token-123'),
-        { name: 'HMAC', hash: 'SHA-1' },
-        false,
-        ['sign']
-      )
-      const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-      const expectedSig = btoa(String.fromCharCode(...new Uint8Array(sig)))
+      // Twilio's Node SDK 6.4.1 `getExpectedTwilioSignature`: a repeated name's values
+      // are sorted, not signed as they arrived.
+      const expectedSig = 'r1VS91YlgsxueOuW1TTTJyvjCtc='
 
       const signedRequest = new Request('https://example.com/webhook', {
         method: 'POST',

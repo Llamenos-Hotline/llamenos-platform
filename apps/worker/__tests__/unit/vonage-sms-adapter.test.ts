@@ -129,7 +129,22 @@ describe('VonageSMSAdapter', () => {
     body,
   })
 
+  /** When the known-answer vectors below were signed: 2024-01-01T12:00:00Z. */
+  const SIGNED_AT = 1704110400
+  const at = (seconds: number) => vi.setSystemTime(seconds * 1000)
+
+  /** Ages, in seconds, at both edges of the accepted span: 5 minutes, and 60 seconds of clock skew either way. */
+  const WITHIN_WINDOW = [0, 300, 360, -60]
+  const OUTSIDE_WINDOW = [361, -61, 86_400]
+
   describe('validateWebhook: SMS API `sig`', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      at(SIGNED_AT)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
     // Signatures over these params that @vonage/sms 1.26.0 `verifySignature` accepts.
     const params = {
       msisdn: '15559876543', to: '15551234567', messageId: 'VON-MSG-001', text: 'tea & biscuits = fine', type: 'text',
@@ -169,6 +184,55 @@ describe('VonageSMSAdapter', () => {
       expect(await sms().validateWebhook(folded)).toBe(false)
     })
 
+    /** `changes` applied to the vector's params and signed afresh, as Vonage's SDK signs them. */
+    const resigned = (changes: Record<string, string | undefined>) => {
+      const body = JSON.parse(JSON.stringify({ ...params, ...changes })) as Record<string, string>
+      const canonical = Object.keys(body).sort().map((name) => `&${name}=${body[name].replace(/[&=]/g, '_')}`).join('')
+      return json(JSON.stringify({ ...body, sig: createHmac('sha256', 'vonage-signature-secret').update(canonical).digest('hex') }))
+    }
+
+    it.each(WITHIN_WINDOW)('accepts a delivery signed %i seconds ago', async (age) => {
+      at(SIGNED_AT + age)
+      expect(await sms().validateWebhook(signed())).toBe(true)
+    })
+
+    it.each(OUTSIDE_WINDOW)('refuses a delivery signed %i seconds ago', async (age) => {
+      at(SIGNED_AT + age)
+      expect(await sms().validateWebhook(signed())).toBe(false)
+    })
+
+    it.each([
+      ['no timestamp', { timestamp: undefined }],
+      ['an empty timestamp', { timestamp: '' }],
+      ['a timestamp that is not a number of seconds', { timestamp: '2024-01-01 12:00:00' }],
+      ['no nonce', { nonce: undefined }],
+      ['an empty nonce', { nonce: '' }],
+    ])('refuses a rightly signed delivery with %s', async (_fault, changes) => {
+      expect(await sms().validateWebhook(resigned(changes))).toBe(false)
+    })
+
+    it('accepts a timestamp sent as a number', async () => {
+      expect(await sms().validateWebhook(signed({ timestamp: SIGNED_AT }))).toBe(true)
+    })
+
+    it('keys the replay claim on what the signature covers, however the copy is encoded', async () => {
+      const reversed = Object.fromEntries(Object.entries({ ...params, sig: SHA256 }).reverse())
+      const copies = [
+        signed({ sig: SHA256.toUpperCase() }),
+        signed({ sig: SHA512 }),
+        signed({ timestamp: SIGNED_AT }),
+        // Vonage's canonical form reads `&` and `=` in a value as `_`.
+        signed({ text: 'tea _ biscuits _ fine' }),
+        json(JSON.stringify(reversed, null, 2)),
+      ]
+      const key = await sms().replayKey(signed())
+      for (const copy of copies) {
+        expect(await sms().validateWebhook(copy)).toBe(true)
+        expect(await sms().replayKey(copy)).toBe(key)
+      }
+      expect(await sms().replayKey(resigned({ messageId: 'VON-MSG-002' }))).not.toBe(key)
+    })
+
     it('refuses the API secret used as the signature secret', async () => {
       expect(await new VonageSMSAdapter(apiKey, apiSecret, phoneNumber, apiSecret).validateWebhook(signed())).toBe(false)
     })
@@ -197,7 +261,43 @@ describe('VonageSMSAdapter', () => {
       const signed = `${part(header)}.${part(claims)}`
       return `Bearer ${signed}.${createHmac('sha256', signatureSecret).update(signed).digest('base64url')}`
     }
-    const claims = { iss: 'Vonage', payload_hash: createHash('sha256').update(BODY).digest('hex') }
+    const claims = {
+      iat: SIGNED_AT, jti: VONAGE_CLAIMS.jti, iss: 'Vonage',
+      payload_hash: createHash('sha256').update(BODY).digest('hex'),
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      at(SIGNED_AT)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it.each(WITHIN_WINDOW)('accepts a token issued %i seconds ago', async (age) => {
+      at(SIGNED_AT + age)
+      expect(await adapter.validateWebhook(json(BODY, `Bearer ${TOKEN}`))).toBe(true)
+    })
+
+    it.each(OUTSIDE_WINDOW)('refuses a token issued %i seconds ago', async (age) => {
+      at(SIGNED_AT + age)
+      expect(await adapter.validateWebhook(json(BODY, `Bearer ${TOKEN}`))).toBe(false)
+    })
+
+    it.each([
+      ['no iat', { iat: undefined }],
+      ['an iat that is not a number', { iat: String(SIGNED_AT) }],
+      ['no jti', { jti: undefined }],
+      ['an empty jti', { jti: '' }],
+    ])('refuses a rightly signed token with %s', async (_fault, changes) => {
+      expect(await adapter.validateWebhook(json(BODY, issue(HS256, { ...claims, ...changes })))).toBe(false)
+    })
+
+    it('keys the replay claim on the body, which the token hashes, whichever token carries it', async () => {
+      const retried = json(BODY, issue(HS256, { ...claims, jti: 'another-token' }))
+      expect(await adapter.validateWebhook(retried)).toBe(true)
+      expect(await adapter.replayKey(retried)).toBe(BODY)
+    })
 
     it('accepts the delivery', async () => {
       expect(await adapter.validateWebhook(json(BODY, `Bearer ${TOKEN}`))).toBe(true)
@@ -207,7 +307,7 @@ describe('VonageSMSAdapter', () => {
       ['one byte of the body changed', json(BODY.replace('Hello', 'Hellp'), `Bearer ${TOKEN}`)],
       ['the token signature changed', json(BODY, `Bearer ${TOKEN.slice(0, -2)}Jt`)],
       ['a claim changed', json(BODY, `Bearer ${TOKEN.replace('.eyJpYXQ', '.eyJpYXR')}`)],
-      ['no payload_hash', json(BODY, issue(HS256, { iss: 'Vonage' }))],
+      ['no payload_hash', json(BODY, issue(HS256, { ...claims, payload_hash: undefined }))],
       ['another issuer', json(BODY, issue(HS256, { ...claims, iss: 'Someone' }))],
       ['another algorithm named', json(BODY, issue({ alg: 'none' }, claims))],
       ['an expired token', json(BODY, issue(HS256, { ...claims, exp: 1704110400 }))],

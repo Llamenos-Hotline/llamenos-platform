@@ -134,7 +134,10 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
     }
     case 'vonage': {
       // SMS API: `sig` over the other params, sorted, as `&name=value` with `&` and `=` in values replaced.
-      const params: Record<string, string> = { msisdn: from, to: to.slice(1), text, messageId: id, type: 'text' }
+      const params: Record<string, string> = {
+        msisdn: from, to: to.slice(1), text, messageId: id, type: 'text',
+        timestamp: String(Math.floor(now / 1000)), nonce: randomDigits(12),
+      }
       const canonical = Object.keys(params).sort().map((name) => `&${name}=${params[name].replace(/[&=]/g, '_')}`).join('')
       return { transport, headers: JSON_TYPE, body: JSON.stringify({ ...params, sig: createHmac('sha256', SECRET).update(canonical).digest('hex') }) }
     }
@@ -283,6 +286,43 @@ describe('identical deliveries', () => {
     expect(others).toEqual([])
     expect(after).toMatchObject({ id: stored!.id, status: 'closed', messageCount: 1 })
     expect(await messagesOf(hubId)).toHaveLength(1)
+    await removeHubs()
+  })
+
+  /** The same delivery written another way, which its signature still covers. */
+  const reencoded = ({ transport, headers, body }: Delivery): Delivery => ({
+    transport,
+    headers,
+    body: transport === 'vonage'
+      ? JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(body) as Record<string, string>).reverse()), null, 2)
+      : new URLSearchParams([...new URLSearchParams(body)].reverse()).toString().replaceAll('+', '%20'),
+  })
+
+  // With the message gone, only the replay claim can still know the delivery.
+  it.each(['twilio', 'plivo', 'vonage'] as const)('%s: a re-encoded copy is a replay', async (transport) => {
+    const { hubId, number } = await owningHub()
+    const message = delivery(transport, { hubId, to: number })
+    const copy = reencoded(message)
+    expect(copy.body).not.toBe(message.body)
+    expect((await send(message, hubId)).status).toBe(200)
+    const [stored] = await conversationsOf(hubId)
+    await db.delete(messages).where(eq(messages.conversationId, stored!.id))
+
+    expect(await (await send(copy, hubId)).text()).toBe('OK')
+
+    expect(await messagesOf(hubId)).toEqual([])
+    await removeHubs()
+  })
+
+  it('a replay claim outlives the span in which its delivery is accepted', async () => {
+    const { hubId, number } = await owningHub()
+    await db.delete(webhookNonces).where(eq(webhookNonces.provider, 'sms'))
+
+    expect((await send(delivery('vonage', { hubId, to: number }), hubId)).status).toBe(200)
+
+    const [claim] = await db.select().from(webhookNonces).where(eq(webhookNonces.provider, 'sms'))
+    // 300 seconds of age, and 60 of clock skew on each side. A second less for the insert itself.
+    expect(claim!.expiresAt.getTime() - claim!.receivedAt.getTime()).toBeGreaterThanOrEqual(419_000)
     await removeHubs()
   })
 

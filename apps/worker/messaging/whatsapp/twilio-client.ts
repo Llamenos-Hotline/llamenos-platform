@@ -1,5 +1,5 @@
 import { safeFetch } from '../../lib/safe-fetch'
-import { buildWebhookUrl } from '../../lib/webhook-url'
+import { hasValidTwilioSignature, twilioSignedString } from '../../lib/twilio-signature'
 import type { TwilioSendMessageResponse } from './types'
 
 const TWILIO_API_BASE = 'https://api.twilio.com/2010-04-01/Accounts'
@@ -61,46 +61,14 @@ export class TwilioWhatsAppClient {
     return this.postMessage(params)
   }
 
-  /**
-   * Validate an incoming Twilio webhook signature.
-   * Uses HMAC-SHA1 of the request URL + sorted form params with the auth token.
-   * Identical to the voice webhook validation used by TwilioAdapter.
-   */
+  /** Validate an incoming Twilio webhook signature (lib/twilio-signature.ts). */
   async validateSignature(request: Request): Promise<boolean> {
-    const signature = request.headers.get('X-Twilio-Signature')
-    if (!signature) return false
+    return hasValidTwilioSignature(request, request.headers.get('X-Twilio-Signature'), this.authToken, this.webhookBaseUrl)
+  }
 
-    const url = buildWebhookUrl(request, this.webhookBaseUrl)
-    const body = await request.clone().text()
-    const params = new URLSearchParams(body)
-
-    // Build the data string: full URL + sorted key/value pairs concatenated
-    let dataString = url.toString()
-    const sortedKeys = Array.from(params.keys()).sort()
-    for (const key of sortedKeys) {
-      dataString += key + params.get(key)
-    }
-
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(this.authToken),
-      { name: 'HMAC', hash: 'SHA-1' },
-      false,
-      ['sign'],
-    )
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-    const expected = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-    // Constant-time comparison to prevent timing attacks
-    if (signature.length !== expected.length) return false
-    const aBuf = encoder.encode(signature)
-    const bBuf = encoder.encode(expected)
-    let result = 0
-    for (let i = 0; i < aBuf.length; i++) {
-      result |= aBuf[i] ^ bBuf[i]
-    }
-    return result === 0
+  /** What that signature covers. */
+  async signedString(request: Request): Promise<string> {
+    return twilioSignedString(request, this.webhookBaseUrl)
   }
 
   /**

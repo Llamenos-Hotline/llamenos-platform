@@ -186,39 +186,21 @@ describe('TwilioSMSAdapter', () => {
     })
 
     it('handles multi-value parameters correctly in signature', async () => {
-      const url = 'https://example.com/api/sms/incoming'
       const params = new URLSearchParams()
       params.append('Body', 'Hello')
       params.append('From', '+15559876543')
       params.append('From', '+15551111111')
 
-      let dataString = url
-      const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-      for (const [key, value] of sortedEntries) {
-        dataString += key + value
-      }
-
-      const encoder = new TextEncoder()
-      const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(authToken),
-        { name: 'HMAC', hash: 'SHA-1' },
-        false,
-        ['sign'],
-      )
-      const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-      const signature = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-      const request = new Request(url, {
+      const request = new Request('https://example.com/api/sms/incoming', {
         method: 'POST',
         body: params.toString(),
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Twilio-Signature': signature,
+          // Twilio's Node SDK 6.4.1: the two `From` values sorted, not as they arrived.
+          'X-Twilio-Signature': '2Gt32hO7T1l7z4lCxQTO6Br/M/Q=',
         },
       })
-      const result = await adapter.validateWebhook(request)
-      expect(result).toBe(true)
+      expect(await adapter.validateWebhook(request)).toBe(true)
     })
   })
 

@@ -30,6 +30,13 @@ export interface MessagingAdapter {
   // Validate webhook signature (each provider has its own scheme)
   validateWebhook(request: Request): Promise<boolean>
 
+  /**
+   * What the signature covers, in the one form shared by every copy of a delivery
+   * that passes {@link validateWebhook}: the replay claim is keyed on it. Absent:
+   * the signature covers the body's bytes, or the provider signs nothing.
+   */
+  replayKey?(request: Request): Promise<string>
+
   // What an authenticated delivery proves about the hub it is for (see hub-binding.ts)
   deliveryTarget(request: Request): Promise<DeliveryTarget>
 

@@ -5,9 +5,13 @@
  * - Messages API: `Authorization: Bearer <JWT>`, HS256, whose `payload_hash` is
  *   the SHA-256 of the body.
  * - SMS API: a `sig` param among those in the JSON body, over the others.
+ *
+ * Both sign a time (`iat`, `timestamp`) and a nonce (`jti`, `nonce`). A delivery
+ * without them, or outside the window of lib/webhook-freshness.ts, is refused.
  */
 import { createHash, createHmac } from 'node:crypto'
 import { timingSafeCompare } from '../../lib/timing-safe'
+import { isFreshTimestamp } from '../../lib/webhook-freshness'
 
 export function hasValidVonageJwt(token: string, body: Uint8Array, signatureSecret: string): boolean {
   const [header, claims, signature, ...rest] = token.split('.')
@@ -16,9 +20,11 @@ export function hasValidVonageJwt(token: string, body: Uint8Array, signatureSecr
   if (!timingSafeCompare(signature, expected)) return false
 
   const { alg } = decodeSegment(header)
-  const { iss, exp, payload_hash: payloadHash } = decodeSegment(claims)
+  const { iss, iat, jti, exp, payload_hash: payloadHash } = decodeSegment(claims)
   return alg === 'HS256'
     && iss === 'Vonage'
+    && typeof iat === 'number' && isFreshTimestamp(iat)
+    && typeof jti === 'string' && jti !== ''
     && (exp === undefined || (typeof exp === 'number' && exp * 1000 > Date.now()))
     && payloadHash === createHash('sha256').update(body).digest('hex')
 }
@@ -37,26 +43,40 @@ function decodeSegment(segment: string): Record<string, unknown> {
 const SMS_SIGNATURE_METHODS: Record<number, 'sha256' | 'sha512'> = { 64: 'sha256', 128: 'sha512' }
 
 /**
- * The SMS API's `sig`, as Vonage's SDKs verify it: the other params sorted by
- * name, each `&name=value` with `&` and `=` in the value replaced by `_`, under
- * HMAC with the method chosen in the dashboard. Only SHA-256 and SHA-512 HMAC
- * are accepted; the MD5 and SHA-1 methods are refused.
+ * The string the SMS API signs, as Vonage's SDKs build it: the params other than
+ * `sig` sorted by name, each `&name=value` with `&` and `=` in the value replaced
+ * by `_`. Null when `params` is not a set of params Vonage could have signed.
  *
  * Vonage escapes values and not names, so a name holding `&` or `=` is refused:
  * it could swallow the pair after it (`messageId`, say) and leave the signature
  * as it was. No param Vonage sends has one.
  */
-export function hasValidVonageSmsSignature(params: unknown, signatureSecret: string): boolean {
-  if (!isRecord(params)) return false
-  const { sig, ...signed } = params
-  if (typeof sig !== 'string') return false
-  const method = SMS_SIGNATURE_METHODS[sig.length]
-  if (!method || Object.entries(signed).some(([name, value]) =>
-    !/^[\w.-]+$/.test(name) || !['string', 'number', 'boolean'].includes(typeof value))) return false
-  const canonical = Object.keys(signed).sort()
+export function vonageSmsSignedString(params: unknown): string | null {
+  if (!isRecord(params)) return null
+  const { sig: _sig, ...signed } = params
+  if (Object.entries(signed).some(([name, value]) =>
+    !/^[\w.-]+$/.test(name) || !['string', 'number', 'boolean'].includes(typeof value))) return null
+  return Object.keys(signed).sort()
     .map((name) => `&${name}=${String(signed[name]).replace(/[&=]/g, '_')}`)
     .join('')
-  return timingSafeCompare(sig.toLowerCase(), createHmac(method, signatureSecret).update(canonical).digest('hex'))
+}
+
+/**
+ * The SMS API's `sig`: the signed string under HMAC with the method chosen in the
+ * dashboard. Only SHA-256 and SHA-512 HMAC are accepted; the MD5 and SHA-1
+ * methods are refused.
+ */
+export function hasValidVonageSmsSignature(params: unknown, signatureSecret: string): boolean {
+  const canonical = vonageSmsSignedString(params)
+  if (canonical === null || !isRecord(params)) return false
+  const { sig, timestamp, nonce } = params
+  if (typeof sig !== 'string') return false
+  const method = SMS_SIGNATURE_METHODS[sig.length]
+  return method !== undefined
+    && timingSafeCompare(sig.toLowerCase(), createHmac(method, signatureSecret).update(canonical).digest('hex'))
+    // Unix seconds, which Vonage sends as a string of digits.
+    && /^\d+$/.test(String(timestamp)) && isFreshTimestamp(Number(timestamp))
+    && typeof nonce === 'string' && nonce !== ''
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
