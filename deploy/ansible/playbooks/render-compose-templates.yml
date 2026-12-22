@@ -1,0 +1,33 @@
+---
+# CI verification playbook — NOT part of the deployment flow (#3924).
+#
+# Renders the Compose templates so scripts/ci/check-container-configs.ts can scan
+# what an Ansible deployment runs. The script picks the templates and scenarios,
+# stages a copy of this tree, and runs the copy of this playbook with:
+#
+#   role_defaults  every roles/*/defaults/main.yml, relative to deploy/ansible
+#   renders        [{src, dest}], src relative to deploy/ansible
+#   render_dir     where the rendered files go
+#
+# It lives in playbooks/ so that group_vars/all applies and `playbook_dir` in the
+# templates' own lookups resolves as it does in a deployment. vars.example.yml is
+# passed as extra vars, so it overrides the role defaults as an operator's
+# vars.yml does.
+
+- name: Render the Compose templates for the misconfiguration scan
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Load every role's defaults
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../{{ item }}"
+      loop: "{{ role_defaults }}"
+
+    - name: Render each Compose template
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../{{ item.src }}"
+        dest: "{{ render_dir }}/{{ item.dest }}"
+        mode: "0600"
+      loop: "{{ renders }}"
