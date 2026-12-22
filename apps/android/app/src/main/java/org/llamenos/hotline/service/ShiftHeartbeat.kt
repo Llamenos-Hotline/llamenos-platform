@@ -1,6 +1,5 @@
 package org.llamenos.hotline.service
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +15,7 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.ShiftClockRepository
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.di.ApplicationScope
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.telephony.SipRegistrar
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -137,7 +137,7 @@ class ShiftHeartbeat @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "$what failed", e)
+            AppLog.w(TAG, "shift step failed", detail = what, cause = e)
         }
     }
 

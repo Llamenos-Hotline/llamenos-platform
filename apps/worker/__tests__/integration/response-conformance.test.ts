@@ -276,10 +276,14 @@ describe('Health Routes — response conformance', () => {
 
 describe('Auth Routes — response conformance', () => {
   it('POST /login — conforms to loginResponseSchema', async () => {
+    // Sign-in records the signed request as used before it reads the account,
+    // and refuses an account that is not active.
     const mockIdentity = {
+      checkAndMarkAuthNonce: vi.fn().mockResolvedValue(true),
       getUser: vi.fn().mockResolvedValue({
         pubkey: MOCK_PUBKEY,
         roles: ['role-super-admin'],
+        active: true,
       }),
     }
 

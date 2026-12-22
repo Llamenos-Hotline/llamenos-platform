@@ -24,6 +24,6 @@ message.300B.2_readers	1209	5561	model
 note.2KB.author_and_2_admins	4900	11428	model
 case_list_page.50_summaries_180B.2_readers	48501	266101	model
 sigchain.user_init_link	-	3275	built
-hub_chain.genesis_link	-	756	built
+hub_chain.genesis_link	-	768	built
 hub_chain.escrow_set_link	-	3064	built
 hub_chain.group_epoch_link	-	3247	built

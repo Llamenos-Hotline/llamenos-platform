@@ -537,8 +537,8 @@ export class IdentityService {
    * reopen first-admin bootstrap to anyone on a deployment whose only admin
    * row is revoked.
    */
-  async hasAdmin(): Promise<{ hasAdmin: boolean }> {
-    const rows = await this.db
+  async hasAdmin(db: Database | Tx = this.db): Promise<{ hasAdmin: boolean }> {
+    const rows = await db
       .select({ pubkey: users.pubkey })
       .from(users)
       .where(
@@ -699,32 +699,37 @@ export class IdentityService {
    * Bootstrap the first admin. Fails if an admin already exists.
    */
   async bootstrapAdmin(pubkey: string): Promise<void> {
-    const { hasAdmin } = await this.hasAdmin()
-    if (hasAdmin) throw new ServiceError(403, 'Admin already exists')
+    // The check and the insert are one step: without the lock, keys claiming a new
+    // instance at the same moment would each see no admin and all become one.
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('identity:first-admin'))`)
+      const { hasAdmin } = await this.hasAdmin(tx)
+      if (hasAdmin) throw new ServiceError(403, 'Admin already exists')
 
-    // Use onConflictDoUpdate instead of onConflictDoNothing:
-    // If the user row already exists with role-volunteer (e.g. race between
-    // test-reset and concurrent requests), onConflictDoNothing silently skips
-    // the insert, leaving the user with the wrong role. onConflictDoUpdate
-    // guarantees the admin always ends up with role-super-admin.
-    await this.db.insert(users).values({
-      pubkey,
-      nameSealed: this.sealName(pubkey, DEFAULT_ADMIN_NAME),
-      roles: ['role-super-admin'],
-      active: true,
-      encryptedSecretKey: '',
-      transcriptionEnabled: true,
-      spokenLanguages: ['en', 'es'],
-      uiLanguage: 'en',
-      profileCompleted: false,
-      onBreak: false,
-      callPreference: 'phone',
-    }).onConflictDoUpdate({
-      target: users.pubkey,
-      set: {
+      // Use onConflictDoUpdate instead of onConflictDoNothing:
+      // If the user row already exists with role-volunteer (e.g. race between
+      // test-reset and concurrent requests), onConflictDoNothing silently skips
+      // the insert, leaving the user with the wrong role. onConflictDoUpdate
+      // guarantees the admin always ends up with role-super-admin.
+      await tx.insert(users).values({
+        pubkey,
+        nameSealed: this.sealName(pubkey, DEFAULT_ADMIN_NAME),
         roles: ['role-super-admin'],
         active: true,
-      },
+        encryptedSecretKey: '',
+        transcriptionEnabled: true,
+        spokenLanguages: ['en', 'es'],
+        uiLanguage: 'en',
+        profileCompleted: false,
+        onBreak: false,
+        callPreference: 'phone',
+      }).onConflictDoUpdate({
+        target: users.pubkey,
+        set: {
+          roles: ['role-super-admin'],
+          active: true,
+        },
+      })
     })
   }
 

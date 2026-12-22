@@ -683,7 +683,7 @@ calls.post('/:callId/ban',
   },
 )
 
-// Recording playback — admin or answering volunteer
+// Recording playback — calls:read-recording or the answering volunteer; every playback is audited
 calls.get('/:callId/recording',
   describeRoute({
     tags: ['Calls'],
@@ -701,22 +701,26 @@ calls.get('/:callId/recording',
     const permissions = c.get('permissions')
     const pubkey = c.get('pubkey')
 
-    // Check call record for recording info (try active calls first, then history)
     const hubId = pathHubId(c)
     const activeCall = await services.calls.getActiveCallById(hubId, callId)
     const historyRecord = activeCall ? null : await services.calls.getCallRecord(hubId, callId)
-    const hasRecording = activeCall?.hasRecording ?? historyRecord?.hasRecording
-    const answeredBy = activeCall?.answeredBy ?? null
 
-    if (!hasRecording) {
-      return c.json({ error: 'No recording available for this call' }, 404)
+    // Who may listen — a holder of calls:read-recording, or the volunteer who
+    // answered — is settled before anything is said about the recording: one
+    // refusal, whether there is a recording, no recording or no such call.
+    if (!checkPermission(permissions, 'calls:read-recording')) {
+      // The recording webhook ends the call, so the answerer is normally asking about
+      // history: they hear it while their own history still reaches it (#1342).
+      let answeredBy = activeCall?.answeredBy
+      if (!activeCall) {
+        const scope = await historyReadScope(c)
+        answeredBy = scope ? (await services.calls.getCallRecord(hubId, callId, scope.own))?.answeredBy : null
+      }
+      if (answeredBy !== pubkey) return c.json({ error: 'Forbidden' }, 403)
     }
 
-    // Permission check: admin (calls:read-recording) or the volunteer who answered
-    const isAdmin = checkPermission(permissions, 'calls:read-recording')
-    const isAnsweringVolunteer = answeredBy === pubkey
-    if (!isAdmin && !isAnsweringVolunteer) {
-      return c.json({ error: 'Forbidden' }, 403)
+    if (!(activeCall?.hasRecording ?? historyRecord?.hasRecording)) {
+      return c.json({ error: 'No recording available for this call' }, 404)
     }
 
     // #2309: played back from the server's own sealed copy. The provider's
@@ -725,6 +729,9 @@ calls.get('/:callId/recording',
     // sealed to its hub, so a call of another hub cannot open here.
     const audio = await services.callRecordings.read(hubId, callId)
     if (!audio) return c.json({ error: 'Recording not available' }, 404)
+
+    // Written before the audio leaves: a playback that cannot be recorded is not served.
+    await audit(services.audit, 'callRecordingPlayed', pubkey, { callId }, undefined, hubId)
 
     return new Response(audio, {
       headers: {

@@ -1180,6 +1180,40 @@ describe('Calls Routes', () => {
       expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     })
 
+    it('allows the answerer of an ended call, read under their own-history bound (#1342)', async () => {
+      const callsSvc = makeMockCallsService()
+      const pubkey = 'a'.repeat(64)
+      callsSvc.getActiveCallById.mockResolvedValue(null)
+      callsSvc.getCallRecord.mockResolvedValue({ callId: 'call-1', hasRecording: true, answeredBy: pubkey })
+      const callRecordings = { read: vi.fn().mockResolvedValue(new Uint8Array([7])) }
+      const callSettings = { getCallHistoryAccess: vi.fn().mockResolvedValue({ volunteerAccessDays: 7 }) }
+      const services = makeServices({ calls: callsSvc, callRecordings, callSettings })
+      const { app } = createTestApp({
+        permissions: ['calls:read-active', 'calls:read-own-history'],
+        pubkey,
+        services,
+      })
+
+      const res = await app.request('/call-1/recording')
+      expect(res.status).toBe(200)
+      expect(callsSvc.getCallRecord).toHaveBeenLastCalledWith('hub-1', 'call-1', { answeredBy: pubkey, answeredSince: expect.any(Date) })
+    })
+
+    it('refuses the answerer of an ended call who holds no history permission', async () => {
+      const callsSvc = makeMockCallsService()
+      const pubkey = 'a'.repeat(64)
+      callsSvc.getActiveCallById.mockResolvedValue(null)
+      callsSvc.getCallRecord.mockResolvedValue({ callId: 'call-1', hasRecording: true, answeredBy: pubkey })
+      const { app } = createTestApp({
+        permissions: ['calls:read-active'],
+        pubkey,
+        services: makeServices({ calls: callsSvc }),
+      })
+
+      const res = await app.request('/call-1/recording')
+      expect(res.status).toBe(403)
+    })
+
     it('plays back from the server\'s own copy, read under the request\'s hub — never the provider (#2309)', async () => {
       const callsSvc = makeMockCallsService()
       callsSvc.getActiveCallById.mockResolvedValue(null)
@@ -1211,6 +1245,22 @@ describe('Calls Routes', () => {
       const res = await app.request('/call-1/recording')
       expect(res.status).toBe(404)
       expect((await res.json()).error).toBe('Recording not available')
+    })
+  
+    it('serves no audio when the playback cannot be written to the audit log', async () => {
+      const callsSvc = makeMockCallsService()
+      callsSvc.getActiveCallById.mockResolvedValue({ callId: 'call-1', hasRecording: true, answeredBy: null })
+      const callRecordings = { read: vi.fn().mockResolvedValue(new Uint8Array([4, 2])) }
+      const audit = makeMockAuditService()
+      audit.log.mockRejectedValue(new ServiceError(503, 'audit log unavailable'))
+      const { app } = createTestApp({
+        permissions: ['calls:read-active', 'calls:read-recording'],
+        services: makeServices({ calls: callsSvc, callRecordings, audit }),
+      })
+
+      const res = await app.request('/call-1/recording')
+      expect(res.status).toBe(503)
+      expect(res.headers.get('Content-Type')).toContain('application/json')
     })
   })
 

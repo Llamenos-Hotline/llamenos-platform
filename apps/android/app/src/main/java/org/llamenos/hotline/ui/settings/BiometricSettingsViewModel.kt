@@ -3,7 +3,6 @@ package org.llamenos.hotline.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +17,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.crypto.NativeCryptoLibraryMissingException
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.ui.auth.StoredKeyData
 import javax.crypto.Cipher
 import javax.inject.Inject
@@ -169,7 +169,7 @@ class BiometricSettingsViewModel @Inject constructor(
             else -> {
                 // Class name only: a deserialization failure's message can quote the stored key
                 // record, and nothing derived from key material belongs in logcat.
-                Log.e(TAG, "Biometric enrollment failed for a reason other than the PIN: ${e::class.java.simpleName}")
+                AppLog.e(TAG, "Biometric enrollment failed for a reason other than the PIN", cause = e)
                 PIN_ERROR_INTERNAL
             }
         }

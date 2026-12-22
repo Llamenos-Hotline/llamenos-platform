@@ -360,6 +360,27 @@ export class TestDB {
   }
 
   /**
+   * Every table with a row that holds `probe` anywhere, as written or as the hex
+   * of its UTF-8 bytes (how a `bytea` column prints). Empty means the value is
+   * stored nowhere — for asserting that a plaintext was never persisted.
+   */
+  static async tablesContaining(probe: string): Promise<string[]> {
+    const db = await sql()
+    const tables = await db<{ table_name: string }[]>`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`
+    const hex = Buffer.from(probe, 'utf8').toString('hex')
+    const found: string[] = []
+    for (const { table_name: table } of tables) {
+      const rows = await db`
+        SELECT 1 FROM ${db(table)} t
+        WHERE strpos(t::text, ${probe}) > 0 OR strpos(t::text, ${hex}) > 0 LIMIT 1`
+      if (rows.length > 0) found.push(table)
+    }
+    return found
+  }
+
+  /**
    * The routing state the server persisted on a live call (#1176): who the ringing
    * service decided to ring (`ringSet`, null until it has decided) and the provider
    * legs it dialled (`ringLegSids`, null until the dial returned, and cleared again
@@ -529,6 +550,36 @@ export class TestDB {
         WHERE id = 1`,
       [snapshot.spam, snapshot.call, snapshot.messaging],
     )
+  }
+
+  /**
+   * Move a WebAuthn challenge's issue time `minutes` into the past. Its lifetime is
+   * measured from `webauthn_challenges.created_at` on the server clock, and no API
+   * can make a challenge older.
+   */
+  static async backdateWebAuthnChallenge(challengeId: string, minutes: number): Promise<void> {
+    const rows = await (await sql())`
+      UPDATE webauthn_challenges
+         SET created_at = created_at - make_interval(mins => ${minutes})
+       WHERE challenge_id = ${challengeId}
+      RETURNING challenge_id`
+    if (rows.length !== 1) throw new Error(`backdateWebAuthnChallenge: no challenge ${challengeId}`)
+  }
+
+  /** Pubkeys of the active super-admins: what the server's "an admin exists" check counts. */
+  static async activeSuperAdmins(): Promise<string[]> {
+    const rows = await (await sql())<{ pubkey: string }[]>`
+      SELECT pubkey FROM users WHERE active AND roles @> ARRAY['role-super-admin']::text[]`
+    return rows.map(r => r.pubkey)
+  }
+
+  /**
+   * Activate or deactivate exactly these users. Taking every super-admin out of
+   * service is the state a fresh instance bootstraps from, and unlike
+   * `/test-reset-no-admin` it can be undone without wiping the database.
+   */
+  static async setUsersActive(pubkeys: string[], active: boolean): Promise<void> {
+    await (await sql())`UPDATE users SET active = ${active} WHERE pubkey = ANY(${pubkeys})`
   }
 
   /** Close the database connection pool. */

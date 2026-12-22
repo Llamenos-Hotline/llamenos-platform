@@ -86,6 +86,13 @@ export const MOCK_PROVIDER_TYPE = 'mock'
 export const MOCK_UNDELETABLE_RECORDING_PREFIX = 'mock-undeletable-'
 
 /**
+ * A recording handle with this prefix has audio behind it, which the mock hands
+ * over when asked — so the server's copy and playback (#2309) can be driven from
+ * the real `/call-recording` webhook. Every other handle has none.
+ */
+export const MOCK_AUDIBLE_RECORDING_PREFIX = 'mock-audio-'
+
+/**
  * Undeletable handles whose provider has since "recovered". A refusal that never
  * lifts leaves a hub that cannot be deleted — correctly, since #2364 refuses to
  * destroy the credentials while the provider still holds caller audio — so a
@@ -343,8 +350,9 @@ export class MockTelephonyAdapter implements TelephonyAdapter {
     return null
   }
 
-  async getRecordingAudio(_recordingSid: string): Promise<ArrayBuffer | null> {
-    return null
+  async getRecordingAudio(recordingSid: string): Promise<ArrayBuffer | null> {
+    if (!recordingSid.startsWith(MOCK_AUDIBLE_RECORDING_PREFIX)) return null
+    return new TextEncoder().encode(`mock audio of ${recordingSid}`).buffer
   }
 
   providerAccountId(): string {

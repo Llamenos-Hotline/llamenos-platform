@@ -52,6 +52,23 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# Release logcat (#3916, #3940): remove the calls through which OkHttp and UnifiedPush write
+# to logcat. The `checkReleaseLibraryLogcat` Gradle task runs R8 with this file and fails if a
+# write survives.
+# Platform.log(), whose Android implementations call android.util.Log.
+-assumenosideeffects class okhttp3.internal.platform.Platform {
+    public void log(...);
+}
+# AndroidLog's writer, used by its java.util.logging handler and, on Android 8–9, by
+# StandardAndroidSocketAdapter.
+-assumenosideeffects class okhttp3.internal.platform.android.AndroidLog {
+    void androidLog$okhttp(...);
+}
+# UnifiedPush calls android.util.Log itself; this rule reaches only its classes. R8 (9.5.3)
+# applies it to calls without a Throwable, which covers MessagingReceiver's exception message.
+# WebPushKeysEntries23's Log.e with a stack trace survives it (recorded on #3916).
+-maximumremovedandroidloglevel 7 class org.unifiedpush.android.connector.** { *; }
+
 # Hilt
 -dontwarn dagger.hilt.**
 
@@ -105,7 +122,16 @@
 
 # Strip debug and verbose log calls from release builds (L05/L06).
 # R8 treats these as side-effect-free and removes them entirely.
+# This is a second layer only: the release logcat decision (#3916) is enforced by
+# org.llamenos.hotline.logging.AppLog, the one place app log calls go through —
+# never rely on this stripping alone.
 -assumenosideeffects class android.util.Log {
     public static int d(...);
     public static int v(...);
 }
+
+# Keep exception class NAMES (#3916, F5). AppLog renders a release log's cause as its
+# class name (e.g. "[ApiException HTTP 503]"); without this, R8 renames exceptions and a
+# release log shows "[b]" — useless for diagnosis. Names only: members are still shrunk
+# and obfuscated, and a class name carries no PII. allowshrinking lets unused ones go.
+-keepnames class * extends java.lang.Throwable

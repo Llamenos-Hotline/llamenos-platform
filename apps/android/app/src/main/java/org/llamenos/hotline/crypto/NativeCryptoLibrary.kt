@@ -1,6 +1,6 @@
 package org.llamenos.hotline.crypto
 
-import android.util.Log
+import org.llamenos.hotline.logging.AppLog
 
 /**
  * Thrown when a crypto operation needs the Rust JNI library (`libllamenos_core.so`) and the
@@ -34,7 +34,7 @@ internal object NativeCryptoLibrary {
         System.loadLibrary(LIBRARY_NAME)
         null
     } catch (e: UnsatisfiedLinkError) {
-        Log.e(TAG, missingMessage(e), e)
+        AppLog.e(TAG, "Native crypto library failed to load", detail = missingMessage(e), cause = e)
         e
     }
 

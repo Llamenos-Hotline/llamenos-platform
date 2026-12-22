@@ -1,6 +1,5 @@
 package org.llamenos.hotline.telephony
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +9,7 @@ import kotlinx.coroutines.launch
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.di.ApplicationScope
+import org.llamenos.hotline.logging.AppLog
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -67,7 +67,7 @@ class SipRegistrar @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "SIP registration failed", e)
+            AppLog.e(TAG, "SIP registration failed", cause = e)
             Result.Failed(e)
         }
     }
@@ -123,11 +123,11 @@ class SipRegistrar @Inject constructor(
             if (linphoneService.registeredHubIds().isEmpty()) return@launch
             when (val result = registerMemberHubs()) {
                 // registerMemberHubs re-armed the timer from the new credential's own expiry.
-                is Result.Registered -> Log.i(TAG, "SIP credentials renewed before TURN expiry")
+                is Result.Registered -> AppLog.i(TAG, "SIP credentials renewed before TURN expiry")
                 // The server says in-app calling does not apply any more; nothing to renew.
-                is Result.NotAvailable -> Log.i(TAG, "SIP credentials not renewed: ${result.reason}")
+                is Result.NotAvailable -> AppLog.i(TAG, "SIP credentials not renewed", detail = result.reason)
                 is Result.Failed -> {
-                    Log.w(TAG, "SIP credential renewal failed — retrying", result.cause)
+                    AppLog.w(TAG, "SIP credential renewal failed — retrying", cause = result.cause)
                     scheduleRefreshIn(RENEWAL_RETRY_DELAY_MS)
                 }
             }
