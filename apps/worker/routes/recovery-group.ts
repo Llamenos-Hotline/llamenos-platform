@@ -31,7 +31,8 @@ import { checkPermission } from '../middleware/permission-guard'
 import { authErrors, publicErrors, notFoundError } from '../openapi/helpers'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
 import { checkRateLimit } from '../lib/helpers'
-import { RecoveryGroupError } from '../services/recovery-group'
+import { RecoveryGroupError, type SignalNotifierFn } from '../services/recovery-group'
+import { formatDisappearingTimerSeconds } from '../services/user-notifications'
 import {
   recoveryGroupEnrollSchema,
   recoveryGroupInfoSchema,
@@ -739,11 +740,14 @@ publicRoutes.post('/initiate',
     const body = c.req.valid('json')
 
     // Signal notifier function — sends verification code via sidecar
-    const signalNotifierFn = async (identifierHash: string, code: string): Promise<boolean> => {
+    const signalNotifierFn: SignalNotifierFn = async ({ userPubkey, identifierHash }, code) => {
       const notifierUrl = c.env.SIGNAL_NOTIFIER_URL || 'http://localhost:3100'
       const notifierToken = c.env.SIGNAL_NOTIFIER_BEARER_TOKEN || ''
 
       try {
+        // The code disappears like every other Signal message this person gets:
+        // the sidecar sends nothing if it cannot set the timer.
+        const { disappearingTimerDays } = await services.securityPrefs.get(userPubkey)
         const res = await safeFetch(`${notifierUrl.replace(/\/+$/, '')}/api/notify`, {
           method: 'POST',
           headers: {
@@ -753,6 +757,7 @@ publicRoutes.post('/initiate',
           body: JSON.stringify({
             identifierHash,
             message: `Your Llamenos recovery verification code is: ${code}\n\nIf you did not request account recovery, please contact your administrator immediately.`,
+            disappearingTimerSeconds: formatDisappearingTimerSeconds(disappearingTimerDays),
           }),
           timeoutMs: 10_000,
           ssrfGuard: false,

@@ -11,7 +11,7 @@ import { createHmac } from 'node:crypto'
 import { expect, type APIRequestContext } from '@playwright/test'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { SIGCHAIN_GENESIS_SEQ } from '@protocol/schemas/sigchain'
-import type { RecoveryInitiateResponse, RecoveryInitiateVerifyResponse } from '@protocol/schemas/recovery-group'
+import type { RecoveryContributeResponse, RecoveryInitiateResponse, RecoveryInitiateVerifyResponse } from '@protocol/schemas/recovery-group'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { getSharedState, setLastResponse } from './shared-state'
@@ -41,6 +41,8 @@ interface RecoveryVerificationState {
   sessionId?: string
   code?: string
   otherMemberPubkey?: string
+  /** Recoveries whose shares were sent at the same moment. */
+  roundSessionIds?: string[]
 }
 
 const STATE_KEY = 'recovery_verification'
@@ -218,7 +220,7 @@ Then('the code is refused', async ({ world }) => {
 })
 
 async function recoveryStatus(request: APIRequestContext, sessionId: string) {
-  const { status, data } = await apiGet<{ status: string; expiresAt: string }>(request, `/recovery-group/session/${sessionId}`, ADMIN_SEED)
+  const { status, data } = await apiGet<{ status: string; expiresAt: string; contributionCount: number }>(request, `/recovery-group/session/${sessionId}`, ADMIN_SEED)
   expect(status).toBe(200)
   return data
 }
@@ -288,11 +290,13 @@ async function sendCompletion(
 const newDevice = (cer: Ceremony) => ({ seedHex: cer.newDeviceSeedHex, pubkey: cer.newDeviceEdPubkey })
 const holderPubkeys = (cer: Ceremony): string[] => cer.contributingHolders.map(h => h.pubkey)
 
-async function submitShare(request: APIRequestContext, sessionId: string, holderSeedHex: string): Promise<void> {
-  const { status } = await apiPost(request, `/recovery-group/session/${sessionId}/contribute`, {
+const contribute = (request: APIRequestContext, sessionId: string, holderSeedHex: string) =>
+  apiPost<RecoveryContributeResponse>(request, `/recovery-group/session/${sessionId}/contribute`, {
     encryptedShare: 'share', contributorSignature: 'a'.repeat(128),
   }, holderSeedHex)
-  expect(status).toBe(200)
+
+async function submitShare(request: APIRequestContext, sessionId: string, holderSeedHex: string): Promise<void> {
+  expect((await contribute(request, sessionId, holderSeedHex)).status).toBe(200)
 }
 
 async function seedCeremony(
@@ -312,6 +316,44 @@ Given("the recovery's waiting period is still running", async ({ request, world 
   cer.sessionId = await seedCeremony(request, world, {
     userPubkey: cer.recoveringUserPubkey, status: 'verified', expiresInMs: 60 * 60_000,
   })
+})
+
+// ── Shares arriving ─────────────────────────────────────────────────
+
+When('both holders submit their shares at the same moment, for {int} recoveries', async ({ request, world }, count: number) => {
+  const cer = ceremonyOf(world)
+  const sessionIds: string[] = []
+  for (let i = 0; i < count; i++) {
+    const sessionId = await seedCeremony(request, world, {
+      userPubkey: cer.recoveringUserPubkey, status: 'verified', expiresInMs: 60 * 60_000,
+    })
+    const answers = await Promise.all(cer.contributingHolders.map(h => contribute(request, sessionId, h.seedHex)))
+    expect(answers.map(a => a.status)).toEqual(answers.map(() => 200))
+    sessionIds.push(sessionId)
+  }
+  getS(world).roundSessionIds = sessionIds
+})
+
+Then('every one of those {int} recoveries is {string} with {int} shares', async ({ request, world }, count: number, expected: string, shares: number) => {
+  const sessionIds = required(getS(world).roundSessionIds, 'The recoveries')
+  const found: Array<{ status: string; contributionCount: number }> = []
+  for (const sessionId of sessionIds) {
+    const { status, contributionCount } = await recoveryStatus(request, sessionId)
+    found.push({ status, contributionCount })
+  }
+  expect(found).toEqual(Array.from({ length: count }, () => ({ status: expected, contributionCount: shares })))
+})
+
+When('the first holder submits their share {int} times at the same moment', async ({ request, world }, times: number) => {
+  const cer = ceremonyOf(world)
+  const answers = await Promise.all(Array.from({ length: times }, () =>
+    contribute(request, cer.sessionId, cer.contributingHolders[0].seedHex)))
+  expect(answers.map(a => a.status)).toEqual(answers.map(() => 200))
+})
+
+Then('the recovery is left {string} with {int} share(s)', async ({ request, world }, expected: string, shares: number) => {
+  const { status, contributionCount } = await recoveryStatus(request, ceremonyOf(world).sessionId)
+  expect({ status, contributionCount }).toEqual({ status: expected, contributionCount: shares })
 })
 
 When('only the first holder submits their share', async ({ request, world }) => {
