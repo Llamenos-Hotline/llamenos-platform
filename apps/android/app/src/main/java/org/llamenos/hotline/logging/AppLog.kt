@@ -23,13 +23,15 @@ import org.llamenos.hotline.api.ApiException
  *
  * Third-party logcat writers are handled too. [init], called once from
  * [org.llamenos.hotline.LlamenosApp.onCreate], switches off the Linphone SDK's logcat
- * output. OkHttp's and UnifiedPush's calls to `android.util.Log` are removed from release
- * builds by R8 rules in `proguard-rules.pro`.
+ * output. R8 rules in `proguard-rules.pro` remove OkHttp's and UnifiedPush's calls to
+ * `android.util.Log` from release builds, and every `Log` call that passes a Throwable,
+ * whoever makes it.
  *
- * Two checks fail the build: `ReleaseLogcatGuardTest`, when main sources write to logcat
- * other than through AppLog or pass it a dynamic tag or message; and the
+ * Three checks fail the build: `ReleaseLogcatGuardTest`, when main sources write to logcat
+ * other than through AppLog or pass it a dynamic tag or message; the
  * `checkReleaseLibraryLogcat` Gradle task, when a minified OkHttp or UnifiedPush can still
- * write to logcat.
+ * write to logcat; and `checkReleaseApkLogcat`, when the release APK passes a Throwable to
+ * `Log` or has lost AppLog's output.
  */
 object AppLog {
 

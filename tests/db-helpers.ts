@@ -484,16 +484,23 @@ export class TestDB {
 
   /**
    * Make PostgreSQL refuse every new message of one hub, so a scenario can show what
-   * a failed store leaves behind. Undo with {@link restoreMessageStore}. For
+   * a failed store leaves behind. With `only`, refuse just that one of the inserts
+   * that follow (1 is the next). Undo with {@link restoreMessageStore}. For
    * @global-setting scenarios only: there is one such fault at a time.
    */
-  static async failMessageStore(hubId: string): Promise<void> {
+  static async failMessageStore(hubId: string, { only }: { only?: number } = {}): Promise<void> {
     if (!/^[0-9a-z-]+$/i.test(hubId)) throw new Error(`failMessageStore: not a hub id: ${hubId}`)
+    if (only !== undefined && !Number.isSafeInteger(only)) throw new Error(`failMessageStore: not an insert number: ${only}`)
     await TestDB.restoreMessageStore()
+    // A sequence, because it keeps its count through the rollback the fault causes.
+    const applies = only === undefined ? 'true' : `nextval('bdd_fail_message_store_count') = ${only}`
     await (await sql()).unsafe(`
+      CREATE SEQUENCE bdd_fail_message_store_count;
       CREATE FUNCTION bdd_fail_message_store() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
         IF EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND hub_id = '${hubId}') THEN
-          RAISE EXCEPTION 'injected message store failure';
+          IF ${applies} THEN
+            RAISE EXCEPTION 'injected message store failure';
+          END IF;
         END IF;
         RETURN NEW;
       END $$;
@@ -503,7 +510,9 @@ export class TestDB {
 
   /** Let messages be stored again after {@link failMessageStore}. */
   static async restoreMessageStore(): Promise<void> {
-    await (await sql()).unsafe('DROP FUNCTION IF EXISTS bdd_fail_message_store() CASCADE')
+    await (await sql()).unsafe(`
+      DROP FUNCTION IF EXISTS bdd_fail_message_store() CASCADE;
+      DROP SEQUENCE IF EXISTS bdd_fail_message_store_count`)
   }
 
   /**
