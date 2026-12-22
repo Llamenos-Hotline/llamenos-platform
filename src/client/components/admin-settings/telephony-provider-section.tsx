@@ -176,6 +176,14 @@ export function TelephonyProviderSection({ config, draft, onConfigChange, onDraf
               />
             </div>
             <div className="space-y-1">
+              <Label>{t('telephonyProvider.signatureSecret')}</Label>
+              <Input
+                type="password"
+                value={draft.signatureSecret || ''}
+                onChange={(e) => updateDraft({ signatureSecret: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1">
               <Label>{t('telephonyProvider.applicationId')}</Label>
               <Input
                 value={draft.applicationId || ''}

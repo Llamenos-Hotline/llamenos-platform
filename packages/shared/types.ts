@@ -32,6 +32,7 @@ export interface TelephonyProviderConfig {
   apiSecret?: string
   applicationId?: string
   privateKey?: string       // Vonage Application private key (PEM)
+  signatureSecret?: string  // Vonage signature secret: inbound SMS is refused without it
 
   // Plivo
   authId?: string

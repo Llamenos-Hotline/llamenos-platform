@@ -133,8 +133,10 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
       return { transport, body: params.toString(), headers: { ...FORM_TYPE, 'X-Plivo-Signature-V3': signature, 'X-Plivo-Signature-V3-Nonce': 'nonce' } }
     }
     case 'vonage': {
-      const body = JSON.stringify({ msisdn: from, to: to.slice(1), text, messageId: id, type: 'text' })
-      return { transport, body, headers: { ...JSON_TYPE, 'X-Vonage-Signature': createHmac('sha256', SECRET).update(body).digest('hex') } }
+      // SMS API: `sig` over the other params, sorted, as `&name=value` with `&` and `=` in values replaced.
+      const params: Record<string, string> = { msisdn: from, to: to.slice(1), text, messageId: id, type: 'text' }
+      const canonical = Object.keys(params).sort().map((name) => `&${name}=${params[name].replace(/[&=]/g, '_')}`).join('')
+      return { transport, headers: JSON_TYPE, body: JSON.stringify({ ...params, sig: createHmac('sha256', SECRET).update(canonical).digest('hex') }) }
     }
     case 'whatsapp': {
       const body = JSON.stringify({
@@ -177,7 +179,7 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
 
 function send({ transport, headers, body }: Delivery, hubId: string): Promise<Response> {
   if (transport === 'plivo') provider = { type: 'plivo', authId: 'MA', authToken: SECRET, phoneNumber: '+15550009999' }
-  else if (transport === 'vonage') provider = { type: 'vonage', apiKey: 'k', apiSecret: SECRET, phoneNumber: '+15550009999' }
+  else if (transport === 'vonage') provider = { type: 'vonage', apiKey: 'k', apiSecret: 'api-secret', signatureSecret: SECRET, phoneNumber: '+15550009999' }
   else provider = { type: 'twilio', accountSid: 'AC', authToken: SECRET, phoneNumber: '+15550009999' }
   return Promise.resolve(app.request(hookPath(transport, hubId), { method: 'POST', headers, body }))
 }

@@ -1797,6 +1797,7 @@
     "accountSid": "Account SID",
     "apiKey": "API Key",
     "apiSecret": "API Secret",
+    "signatureSecret": "Sirta saxiixa",
     "applicationId": "Application ID",
     "authId": "Auth ID",
     "authToken": "Auth Token",

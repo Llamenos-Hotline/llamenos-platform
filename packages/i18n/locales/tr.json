@@ -1797,6 +1797,7 @@
     "accountSid": "Hesap SID",
     "apiKey": "API Key",
     "apiSecret": "API Gizli Anahtarı",
+    "signatureSecret": "İmza Gizli Anahtarı",
     "applicationId": "Uygulama Kimliği",
     "authId": "Kimlik Doğrulama Kimliği",
     "authToken": "Kimlik Doğrulama Jetonu",

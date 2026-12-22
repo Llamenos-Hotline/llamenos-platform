@@ -35,13 +35,14 @@ Feature: Inbound messaging webhooks
     And no table stores the text "Please call me back"
 
     Examples:
-      | channel    |
-      | sms        |
-      | whatsapp   |
-      | signal     |
-      | telegram   |
-      | rcs        |
-      | vonage sms |
+      | channel         |
+      | sms             |
+      | whatsapp        |
+      | signal          |
+      | telegram        |
+      | rcs             |
+      | vonage sms      |
+      | vonage messages |
 
   Scenario Outline: A <channel> delivery with <fault> is refused and does not block the genuine one
     Given inbound "<channel>" messaging is configured for the deployment
@@ -55,19 +56,25 @@ Feature: Inbound messaging webhooks
     And the hub admin can decrypt the message "They followed me here"
 
     Examples:
-      | channel  | fault            |
-      | sms      | no signature     |
-      | sms      | the wrong secret |
-      | sms      | an altered body  |
-      | whatsapp | no signature     |
-      | whatsapp | the wrong secret |
-      | whatsapp | an altered body  |
-      | signal   | no signature     |
-      | signal   | the wrong secret |
-      | telegram | no signature     |
-      | telegram | the wrong secret |
-      | rcs      | no signature     |
-      | rcs      | the wrong secret |
+      | channel         | fault            |
+      | sms             | no signature     |
+      | sms             | the wrong secret |
+      | sms             | an altered body  |
+      | whatsapp        | no signature     |
+      | whatsapp        | the wrong secret |
+      | whatsapp        | an altered body  |
+      | vonage sms      | no signature     |
+      | vonage sms      | the wrong secret |
+      | vonage sms      | an altered body  |
+      | vonage messages | no signature     |
+      | vonage messages | the wrong secret |
+      | vonage messages | an altered body  |
+      | signal          | no signature     |
+      | signal          | the wrong secret |
+      | telegram        | no signature     |
+      | telegram        | the wrong secret |
+      | rcs             | no signature     |
+      | rcs             | the wrong secret |
 
   Scenario Outline: A replayed <channel> delivery is acknowledged and stores nothing more
     Given inbound "<channel>" messaging is configured for the deployment

@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'node:crypto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { VonageSMSAdapter } from '@worker/messaging/sms/vonage'
 
@@ -9,9 +10,10 @@ describe('VonageSMSAdapter', () => {
   const apiKey = 'vonage-api-key'
   const apiSecret = 'vonage-api-secret'
   const phoneNumber = '+15551234567'
+  const signatureSecret = 'vonage-signature-secret-of-32-bytes!'
 
   beforeEach(() => {
-    adapter = new VonageSMSAdapter(apiKey, apiSecret, phoneNumber)
+    adapter = new VonageSMSAdapter(apiKey, apiSecret, phoneNumber, signatureSecret)
     fetchMock = vi.fn()
     globalThis.fetch = fetchMock as unknown as typeof fetch
   })
@@ -121,52 +123,130 @@ describe('VonageSMSAdapter', () => {
 
   // --- validateWebhook ---
 
-  describe('validateWebhook', () => {
-    it('rejects missing X-Vonage-Signature header', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: JSON.stringify({ msisdn: '15559876543' }),
-        headers: { 'Content-Type': 'application/json' },
-      })
+  const json = (body: string, authorization?: string) => new Request('https://example.com/webhook', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(authorization && { Authorization: authorization }) },
+    body,
+  })
+
+  describe('validateWebhook: SMS API `sig`', () => {
+    // Signatures over these params that @vonage/sms 1.26.0 `verifySignature` accepts.
+    const params = {
+      msisdn: '15559876543', to: '15551234567', messageId: 'VON-MSG-001', text: 'tea & biscuits = fine', type: 'text',
+      keyword: 'TEA', 'message-timestamp': '2024-01-01 12:00:00', timestamp: '1704110400', nonce: 'aaaa', Zed: '1',
+    }
+    const SHA256 = '4698699aef2452069b72ab5467aab12cd5bfe3f9d2f73d17bc9224e36f68ad03'
+    const SHA512 = '8d3716d3d1aaae0090855384c4eb7781895537cedf491d751d8ffd931cdd01254927be23d31234764331e88de4e70a83ae4d677a5a294723e7c9c182a8fa1ea1'
+    const sms = () => new VonageSMSAdapter(apiKey, apiSecret, phoneNumber, 'vonage-signature-secret')
+    const signed = (changes: Record<string, unknown> = {}) => json(JSON.stringify({ ...params, sig: SHA256, ...changes }))
+
+    it.each([
+      ['SHA-256 HMAC', SHA256],
+      ['SHA-512 HMAC', SHA512],
+      ['SHA-256 HMAC in upper case', SHA256.toUpperCase()],
+    ])('accepts %s', async (_method, sig) => {
+      expect(await sms().validateWebhook(signed({ sig }))).toBe(true)
+    })
+
+    it.each([
+      ['one byte of the text changed', signed({ text: 'tea & biscuits = fin3' })],
+      ['the receiving number changed', signed({ to: '15551234568' })],
+      ['a param added', signed({ extra: '1' })],
+      ['a param that is not a plain value', signed({ extra: { nested: true } })],
+      ['the signature changed', signed({ sig: `5${SHA256.slice(1)}` })],
+      ['an MD5-length signature', signed({ sig: 'a'.repeat(32) })],
+      ['no signature', signed({ sig: undefined })],
+      ['a body that is not JSON', json('msisdn=1')],
+      ['a body that is not an object', json('[]')],
+    ])('refuses %s', async (_fault, request) => {
+      expect(await sms().validateWebhook(request)).toBe(false)
+    })
+
+    it('refuses the API secret used as the signature secret', async () => {
+      expect(await new VonageSMSAdapter(apiKey, apiSecret, phoneNumber, apiSecret).validateWebhook(signed())).toBe(false)
+    })
+  })
+
+  describe('validateWebhook: Messages API JWT', () => {
+    // A known answer from PyJWT, which Vonage's Python SDK verifies with: HS256 over these claims.
+    // The token is put together here so that no whole JWT sits in the source.
+    const BODY = '{"channel":"sms","message_uuid":"aaaaaaaa-bbbb-cccc-dddd-0123456789ab","to":"15551234567","from":"15559876543","message_type":"text","text":"Hello from Vonage","timestamp":"2024-01-01T12:00:00Z"}'
+    const VONAGE_CLAIMS = {
+      iat: 1704110400,
+      jti: 'c5ba8f24-1a14-4c10-bfdf-3fbe8ce511b5',
+      iss: 'Vonage',
+      payload_hash: '9aea8cb2f6e8f0b81c358a306de88b25e26ea0663c2617b1f0033e443d2bff38',
+      api_key: 'vonage-api-key',
+      application_id: 'aaaaaaaa-bbbb-cccc-dddd-0123456789ab',
+    }
+    const PYJWT_SIGNATURE = 'xfy-OUYmFQMZaev2mOBJ-LKDEisO6p--yncmMkMIWJs'
+
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const HS256 = { alg: 'HS256', typ: 'JWT' }
+    const TOKEN = `${part(HS256)}.${part(VONAGE_CLAIMS)}.${PYJWT_SIGNATURE}`
+
+    /** A token signed with the signature secret, but saying what Vonage does not. */
+    const issue = (header: object, claims: object) => {
+      const signed = `${part(header)}.${part(claims)}`
+      return `Bearer ${signed}.${createHmac('sha256', signatureSecret).update(signed).digest('base64url')}`
+    }
+    const claims = { iss: 'Vonage', payload_hash: createHash('sha256').update(BODY).digest('hex') }
+
+    it('accepts the delivery', async () => {
+      expect(await adapter.validateWebhook(json(BODY, `Bearer ${TOKEN}`))).toBe(true)
+    })
+
+    it.each([
+      ['one byte of the body changed', json(BODY.replace('Hello', 'Hellp'), `Bearer ${TOKEN}`)],
+      ['the token signature changed', json(BODY, `Bearer ${TOKEN.slice(0, -2)}Jt`)],
+      ['a claim changed', json(BODY, `Bearer ${TOKEN.replace('.eyJpYXQ', '.eyJpYXR')}`)],
+      ['no payload_hash', json(BODY, issue(HS256, { iss: 'Vonage' }))],
+      ['another issuer', json(BODY, issue(HS256, { ...claims, iss: 'Someone' }))],
+      ['another algorithm named', json(BODY, issue({ alg: 'none' }, claims))],
+      ['an expired token', json(BODY, issue(HS256, { ...claims, exp: 1704110400 }))],
+      ['a token in two parts', json(BODY, `Bearer ${TOKEN.split('.').slice(0, 2).join('.')}`)],
+      ['no Authorization header', json(BODY)],
+    ])('refuses %s', async (_fault, request) => {
       expect(await adapter.validateWebhook(request)).toBe(false)
     })
 
-    it('rejects invalid signature', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: JSON.stringify({ msisdn: '15559876543' }),
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Vonage-Signature': 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
-        },
+    it('refuses every delivery when no signature secret is configured', async () => {
+      const unset = new VonageSMSAdapter(apiKey, apiSecret, phoneNumber)
+      expect(await unset.validateWebhook(json(BODY, `Bearer ${TOKEN}`))).toBe(false)
+      expect(await unset.getChannelStatus()).toMatchObject({ connected: false })
+    })
+  })
+
+  describe('Messages API and delivery statuses', () => {
+    const messages = { channel: 'sms', message_uuid: 'uuid-1', timestamp: '2024-01-01T12:00:00Z' }
+
+    it('reads an inbound message, addressed to our number', async () => {
+      const inbound = JSON.stringify({ ...messages, to: '15551234567', from: '15559876543', message_type: 'text', text: 'Hi' })
+      expect(await adapter.parseIncomingMessage(json(inbound))).toMatchObject({
+        externalId: 'uuid-1', senderIdentifier: '+15559876543', body: 'Hi',
       })
-      expect(await adapter.validateWebhook(request)).toBe(false)
+      expect(await adapter.parseStatusWebhook(json(inbound))).toBeNull()
+      expect(await adapter.deliveryTarget(json(inbound))).toEqual({ proof: 'receiving-address', number: phoneNumber })
     })
 
-    it('accepts valid HMAC-SHA256 signature over raw body', async () => {
-      const body = JSON.stringify({ msisdn: '15559876543', messageId: 'VON-1' })
-      const encoder = new TextEncoder()
-      const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(apiSecret),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign'],
-      )
-      const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(body))
-      const signature = Array.from(new Uint8Array(sig))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('')
+    it.each([
+      ['submitted', 'sent'], ['delivered', 'delivered'], ['read', 'read'], ['rejected', 'failed'], ['undeliverable', 'failed'],
+    ])('reads a Messages status of %s, sent from our number', async (status, expected) => {
+      const body = JSON.stringify({ ...messages, status, to: '15559876543', from: '15551234567' })
+      expect(await adapter.parseStatusWebhook(json(body))).toMatchObject({ externalId: 'uuid-1', status: expected })
+      expect(await adapter.deliveryTarget(json(body))).toEqual({ proof: 'receiving-address', number: phoneNumber })
+      await expect(adapter.parseIncomingMessage(json(body))).rejects.toThrow()
+    })
 
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Vonage-Signature': signature,
-        },
+    it('reads an SMS API delivery receipt, whose `to` is the sender ID we used', async () => {
+      const receipt = JSON.stringify({
+        msisdn: '15559876543', to: '15551234567', messageId: 'VON-OUT-001', status: 'expired', 'err-code': '5',
+        'message-timestamp': '2024-01-01 12:00:00',
       })
-      expect(await adapter.validateWebhook(request)).toBe(true)
+      expect(await adapter.parseStatusWebhook(json(receipt))).toMatchObject({
+        externalId: 'VON-OUT-001', status: 'failed', failureReason: 'Vonage error 5',
+      })
+      expect(await adapter.deliveryTarget(json(receipt))).toEqual({ proof: 'receiving-address', number: phoneNumber })
     })
   })
 

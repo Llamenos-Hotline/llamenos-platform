@@ -6,7 +6,7 @@
  * The channel config is deployment-wide, so these are @global-setting
  * scenarios; see ./global-messaging-config.ts.
  */
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { expect, type APIRequestContext } from '@playwright/test'
 import { LABEL_MESSAGE } from '@shared/crypto-labels'
 import type { MessagingChannelType } from '@shared/types'
@@ -95,7 +95,7 @@ interface Reply {
 interface State {
   channel: MessagingChannelType
   /** SMS is delivered by the deployment's telephony provider: Twilio signs the URL, Vonage only the body. */
-  smsProvider: 'twilio' | 'vonage'
+  smsProvider: 'twilio' | 'vonage' | 'vonage-messages'
   secrets: ChannelSecrets
   sender: Sender
   /** Appended to every message text, so a plaintext search cannot match another scenario's rows. */
@@ -144,8 +144,11 @@ After(async ({ request, world }) => {
 
 // ── Provider request formats ────────────────────────────────────────
 
+/** The SMS providers a scenario can name in place of a channel: both of Vonage's APIs. */
+const VONAGE_CHANNELS: Record<string, State['smsProvider']> = { 'vonage sms': 'vonage', 'vonage messages': 'vonage-messages' }
+
 /** The channel a scenario names: "vonage sms" is the SMS channel, delivered by Vonage. */
-const channelNamed = (name: string) => (name === 'vonage sms' ? 'sms' : name) as MessagingChannelType
+const channelNamed = (name: string) => (name in VONAGE_CHANNELS ? 'sms' : name) as MessagingChannelType
 
 /** Twilio: base64(HMAC-SHA1(authToken, url + POST params sorted case-sensitively by name)). */
 function twilioSignature(authToken: string, url: string, body: string): string {
@@ -173,6 +176,12 @@ function messageBody(state: State, text: string): string {
       if (state.smsProvider === 'vonage') {
         // Vonage writes numbers without a leading "+".
         return JSON.stringify({ msisdn: sender.phone.slice(1), to: state.receivingNumber.slice(1), text, messageId: id, type: 'text' })
+      }
+      if (state.smsProvider === 'vonage-messages') {
+        return JSON.stringify({
+          channel: 'sms', message_uuid: id, from: sender.phone.slice(1), to: state.receivingNumber.slice(1),
+          message_type: 'text', text, timestamp: new Date(now).toISOString(),
+        })
       }
       return new URLSearchParams({
         MessageSid: `SM${id}`,
@@ -278,16 +287,32 @@ function whatsAppDelivery(state: State, ...entries: object[][]): Delivery {
   }))
 }
 
-/** The headers the provider authenticates `body` with, keyed by `secret`; none when `secret` is null. */
-function providerHeaders(state: State, hubId: string, body: string, secret: string | null): Record<string, string> {
+/** Vonage's SMS API signature: the params sorted by name as `&name=value`, `&` and `=` in values replaced. */
+function vonageSmsSigned(body: string, secret: string): string {
+  const params = JSON.parse(body) as Record<string, string>
+  const canonical = Object.keys(params).sort().map((name) => `&${name}=${params[name].replace(/[&=]/g, '_')}`).join('')
+  return JSON.stringify({ ...params, sig: createHmac('sha256', secret).update(canonical).digest('hex') })
+}
+
+/** Vonage's Messages API: an HS256 token whose `payload_hash` is the SHA-256 of the body. */
+function vonageBearer(body: string, secret: string): string {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const claims = { iat: Math.floor(Date.now() / 1000), iss: 'Vonage', payload_hash: createHash('sha256').update(body).digest('hex') }
+  const signed = `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}`
+  return `Bearer ${signed}.${createHmac('sha256', secret).update(signed).digest('base64url')}`
+}
+
+/** `body` as the provider sends it, authenticated with `secret`; unauthenticated when `secret` is null. */
+function providerDelivery(state: State, hubId: string, body: string, secret: string | null): Delivery {
   const headers: Record<string, string> = {
     'Content-Type': state.channel === 'sms' && state.smsProvider === 'twilio' ? 'application/x-www-form-urlencoded' : 'application/json',
   }
-  if (secret === null) return headers
+  if (secret === null) return { hubId, body, headers }
   switch (state.channel) {
     case 'sms': {
-      if (state.smsProvider === 'vonage') {
-        headers['X-Vonage-Signature'] = createHmac('sha256', secret).update(body).digest('hex')
+      if (state.smsProvider === 'vonage') return { hubId, headers, body: vonageSmsSigned(body, secret) }
+      if (state.smsProvider === 'vonage-messages') {
+        headers['Authorization'] = vonageBearer(body, secret)
         break
       }
       // The server signs over WEBHOOK_BASE_URL when configured, else the request's own origin.
@@ -309,11 +334,11 @@ function providerHeaders(state: State, hubId: string, body: string, secret: stri
       headers['Authorization'] = `Bearer ${secret}`
       break
   }
-  return headers
+  return { hubId, body, headers }
 }
 
 function signedDelivery(state: State, body: string): Delivery {
-  return { hubId: state.hubId, body, headers: providerHeaders(state, state.hubId, body, state.secrets.signing) }
+  return providerDelivery(state, state.hubId, body, state.secrets.signing)
 }
 
 async function post(request: APIRequestContext, state: State, delivery: Delivery): Promise<WebhookAnswer> {
@@ -445,7 +470,7 @@ function requireDelivery(state: State): Delivery {
 // ── Given ───────────────────────────────────────────────────────────
 
 Given('inbound {string} messaging is configured for the deployment', async ({ request, world, $tags }, channelName: string) => {
-  const smsProvider = channelName === 'vonage sms' ? 'vonage' : 'twilio'
+  const smsProvider = VONAGE_CHANNELS[channelName] ?? 'twilio'
   const channel = channelNamed(channelName)
   const secrets: ChannelSecrets = {
     signing: randomBytes(24).toString('hex'),
@@ -502,9 +527,9 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
   if (channel === 'sms') {
     state.wroteGlobalProvider = true
     const { status } = await apiPost(request, '/provider-setup/configure', {
-      provider: smsProvider,
-      credentials: smsProvider === 'vonage'
-        ? { apiKey: 'bdd-api-key', apiSecret: secrets.signing }
+      provider: smsProvider === 'twilio' ? 'twilio' : 'vonage',
+      credentials: smsProvider !== 'twilio'
+        ? { apiKey: 'bdd-api-key', apiSecret: randomBytes(8).toString('hex'), signatureSecret: secrets.signing }
         : { accountSid: secrets.twilioAccountSid, authToken: secrets.signing },
       phoneNumber: state.receivingNumber,
     })
@@ -571,14 +596,12 @@ When('a delivery of {string} arrives with {}', async ({ request, world }, text: 
   const body = messageBody(state, `${text} ${state.ref}`)
   state.faultedText = body
   const faulted: Record<string, () => Delivery> = {
-    'no signature': () => ({ hubId: state.hubId, body, headers: providerHeaders(state, state.hubId, body, null) }),
-    'the wrong secret': () => ({
-      hubId: state.hubId, body, headers: providerHeaders(state, state.hubId, body, randomBytes(24).toString('hex')),
-    }),
+    'no signature': () => providerDelivery(state, state.hubId, body, null),
+    'the wrong secret': () => providerDelivery(state, state.hubId, body, randomBytes(24).toString('hex')),
     // Signed correctly, then changed in transit.
     'an altered body': () => {
       const signed = signedDelivery(state, body)
-      return { ...signed, body: body.replace(state.ref, `${state.ref}-altered`) }
+      return { ...signed, body: signed.body.replace(state.ref, `${state.ref}-altered`) }
     },
   }
   const build = faulted[fault]

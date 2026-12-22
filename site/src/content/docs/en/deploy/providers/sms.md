@@ -51,13 +51,14 @@ Without step 5, Twilio does not send a message again when your server answers wi
 
 1. Go to the Vonage API Dashboard > Applications
 2. Select your application
-3. Under **Messages**, set the Inbound URL to the webhook URL above
+3. Under **Messages**, set the Inbound URL and the Status URL to the webhook URL above
+4. [Set up signed webhooks](/docs/deploy/providers/vonage#inbound-sms-signed-webhooks) and enter the signature secret. Vonage SMS is refused without it
 
 ### Plivo
 
 1. Go to the Plivo Console > Messaging > Applications
 2. Create or edit a messaging application
-3. Set the Message URL to the webhook URL above
+3. Set the Message URL to the webhook URL above, with the method **POST**. Plivo signs the whole URL with your Auth Token, so enter it exactly, `?hub=` included
 4. Assign the application to your phone number
 
 ## 3. Test

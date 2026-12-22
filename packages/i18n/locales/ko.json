@@ -4472,6 +4472,7 @@
     "accountSid": "Account SID",
     "apiKey": "API Key",
     "apiSecret": "API Secret",
+    "signatureSecret": "서명 시크릿",
     "applicationId": "Application ID",
     "authId": "Auth ID",
     "authToken": "Auth Token",
