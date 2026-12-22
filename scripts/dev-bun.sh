@@ -55,6 +55,10 @@ cmd_logs() {
 }
 
 cmd_start() {
+  # The server loads the Rust crypto library at startup. Load it first: under
+  # --watch a load error leaves the process waiting instead of exiting.
+  bun -e 'await import("./packages/crypto/ffi.ts").catch((e) => { console.error(e.message); process.exit(1) })'
+
   # Ensure Docker Compose services are running
   if ! $COMPOSE ps --status running 2>/dev/null | grep -q postgres; then
     log "Starting backing services (PostgreSQL, RustFS)..."

@@ -41,7 +41,8 @@ run         = "bash scripts/worktree-setup.sh"
 [tasks.dev]
 description = "Start local backend (PostgreSQL + backing services + Bun server)"
 run         = [
-  "docker compose -f deploy/docker/docker-compose.dev.yml up -d",
+  "docker compose -f deploy/docker/docker-compose.dev.yml up -d --wait",
+  "bun run db:migrate",
   "bun run dev:server",
 ]
 

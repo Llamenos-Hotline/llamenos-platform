@@ -10,11 +10,12 @@ want to work on — you don't need to set up all platforms.
 
 **All contributors need:**
 - [mise](https://mise.jdx.dev/) — polyglot version manager (`curl https://mise.run | sh`)
-- [Docker](https://docs.docker.com/get-docker/) — for local backing services (PostgreSQL, object storage, WebSocket relay)
+- [Docker](https://docs.docker.com/get-docker/) — for local backing services (PostgreSQL, object storage)
 - Git
 
-**Desktop (Tauri) or Crypto (Rust):**
-- [Rust](https://rustup.rs/) — install rustup; toolchain version is managed per workspace by `rust-toolchain.toml`
+**Backend, Desktop (Tauri) or Crypto (Rust):**
+- [Rust](https://rustup.rs/) — install rustup; toolchain version is managed per workspace by `rust-toolchain.toml`. The backend needs it because it loads the crypto crate as a native library
+- A C toolchain for linking (`build-essential` on Debian/Ubuntu, the Xcode command line tools on macOS)
 
 **Android:**
 - Android SDK with NDK r27 — install via Android Studio SDK Manager
@@ -87,8 +88,14 @@ like `feat/ios-*` / `feat/android-*` / `feat/mobile-*` to auto-enable them.
 The backend is a Bun HTTP server (Hono + PostgreSQL) in `apps/worker/`.
 
 ```bash
-# Start backing services (PostgreSQL, object storage, WebSocket relay)
-docker compose -f deploy/docker/docker-compose.dev.yml up -d
+# Build the crypto library the server loads (`mise run setup` has already done this)
+bun run crypto:build:server
+
+# Start backing services (PostgreSQL, object storage)
+docker compose -f deploy/docker/docker-compose.dev.yml up -d --wait
+
+# Create the database schema (first run, and after a pull that adds migrations)
+bun run db:migrate
 
 # Start the backend with file watching
 bun run dev:server            # runs at http://localhost:3000
