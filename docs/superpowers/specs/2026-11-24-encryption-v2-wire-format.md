@@ -530,10 +530,12 @@ sig = Ed25519(granter_device, utf8(L_V2_GRANT_SIG) ‖ 0x00 ‖ grant_aad ‖ en
 2. `owner_user`'s chain-derived state places them in the group.
 3. `granter_device` is active in its user's sigchain at `granter_user_head`, which is not below the
    highest head of that user the hub chain had seen by `granter_head` (D13), and its user may manage
-   this group per the hub chain at `granter_head` (§5.5). Both halves are judged where the grant was
+   this group per the hub chain at `granter_head` (§5.5). `granter_head` is not before the
+   `group_epoch` link that made the epoch. Both halves are judged where the grant was
    signed (#3247): a device removed after signing leaves its grants openable; one removed before is
-   refused (`grant_unauthorised_granter`). Storing a grant is a write, so the server's guard also
-   requires `granter_device` to be active now.
+   refused (`grant_unauthorised_granter`). Storing a grant is a write, and a stored grant takes its
+   recipient's one place for the epoch, so the server's guard also requires `granter_device` to be
+   active now and its user to manage this group at the chain's head.
 4. **`suite.pk_from_sk(epoch_sk)` equals the `pk` in the chain's `group_epoch` link for `(group, epoch)`**,
    and the grant's `crypto_format` equals that link's `format`.
    Without check 4, a server could wrap a key of its own choosing to a device's public key, which

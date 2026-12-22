@@ -9,7 +9,8 @@
  *   GET  /stale-headers   headers below their group's current epoch: the re-wrap job's queue
  *   POST /headers/rewrap  replace one header, compare-and-set on its old epoch
  *
- * Authority over a grant is the chain's, checked by the crate (`verifyGrant`):
+ * Authority over a grant is the chain's, checked by the crate (`verifyGrant`),
+ * at the head the grant names and again at the chain's head when it is uploaded:
  * the server refuses what fails checks 1–3, and every client still runs all
  * four before it adopts a grant.
  */

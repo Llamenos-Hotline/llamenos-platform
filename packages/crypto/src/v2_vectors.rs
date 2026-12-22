@@ -770,6 +770,24 @@ pub(crate) fn generate_group_grant() -> Value {
         json!({"chain": "$chain", "grant": x}),
         "unknown_epoch",
     ));
+    // Check 3: the granter, who may manage the group at every head, names one
+    // from before the epoch was made. Refused on the server and by a reader.
+    let mut x = reader_grant.clone();
+    x.granter_head = ChainHead {
+        seq: 1,
+        hash: ctx.link_hash(1).unwrap(),
+    };
+    let early = resign(&ctx, &x, &f.admin, &f.reader);
+    server.push(bad(
+        "the granter names a head before the epoch's own link",
+        "verifyGrant",
+        json!({"chain": "$chain", "grant": early}),
+        "grant_unauthorised_granter",
+    ));
+    steps.push(named(
+        ok("adoptGrants", json!({"hub": HUB, "grants": [early]}), json!({"adopted": [], "alerts": [{"hub": HUB, "group": admin_group, "epoch": 1, "code": "grant_unauthorised_granter", "detail": ""}]})),
+        "a grant naming a head before the epoch's own link is refused by check 3",
+    ));
     // Escrow grant opens with the escrow key and matches the chain.
     let opened = grants::open_grant(&ctx, &escrow_grant, &f.escrow_sk).unwrap();
     assert_eq!(

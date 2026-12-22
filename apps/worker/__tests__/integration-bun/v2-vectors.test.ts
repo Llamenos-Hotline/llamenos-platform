@@ -161,7 +161,7 @@ function run(f: Fixture, s: Step): { ok: true; answer: unknown } | { ok: false; 
   }
 }
 
-for (const [file, count] of [['sealed-document.json', 1], ['group-grant.json', 19], ['thread-key.json', 7]] as const) {
+for (const [file, count] of [['sealed-document.json', 1], ['group-grant.json', 20], ['thread-key.json', 7]] as const) {
   describe(`${file} serverSteps through ffi_v2 / ffi_v2_seal_for`, () => {
     const f = load(file)
     const steps = f.serverSteps ?? []

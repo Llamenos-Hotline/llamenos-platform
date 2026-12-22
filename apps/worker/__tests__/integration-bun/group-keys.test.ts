@@ -225,6 +225,42 @@ describe('grants (§2.8)', () => {
     // Only the granter uploads a grant.
     await expect(keys.putGrants(hubId, vol.pubkey, grants)).rejects.toMatchObject({ status: 403 })
   })
+
+  // A stored grant holds its recipient key's one place for the epoch, so only
+  // someone who manages the group when it is uploaded may fill it.
+  it('refuses a grant by a member who no longer manages the group, and leaves the place for a manager to fill', async () => {
+    const admin = await makeClient('admin')
+    const manager = await makeClient('manager')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    await appendSigned(hubId, admin, bundle('role-manager', ['hubs:manage-members']))
+    for (const name of ['role-manager', 'role-volunteer']) {
+      await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: name })
+    }
+    await admin.load(hubId)
+    const { grants } = admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    await keys.putGrants(hubId, admin.pubkey, grants.filter(g => g.ownerUser === manager.pubkey))
+    await manager.load(hubId)
+    manager.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, manager.pubkey) })
+    // Signed while they manage; uploaded once they no longer do.
+    const theirs = manager.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) }).grants
+      .filter(g => g.ownerUser === vol.pubkey)
+    expect(theirs.length).toBe(1)
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: manager.pubkey, bundle: 'role-manager' })
+
+    const err = await keys.putGrants(hubId, manager.pubkey, theirs).catch(e => e)
+    expect((err as V2RejectedError).reason).toBe('grant_unauthorised_granter')
+    expect(await keys.grantsFor(hubId, vol.pubkey)).toEqual([])
+
+    // The place is still free: a manager's grant is stored, and it opens.
+    await admin.load(hubId)
+    const mine = admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) }).grants
+      .filter(g => g.ownerUser === vol.pubkey)
+    expect(await keys.putGrants(hubId, admin.pubkey, mine)).toBe(1)
+    await vol.load(hubId)
+    const adopted = vol.call<{ adopted: unknown[]; alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+    expect(adopted).toEqual({ adopted: [{ group: mine[0]!.group, epoch: 1 }], alerts: [] })
+  }, 60_000)
 })
 
 describe('a rotation is appended with its grants (#3247)', () => {

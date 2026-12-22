@@ -5227,6 +5227,97 @@ mod tests {
         assert_eq!(pending_everywhere(&j), (both.clone(), both.clone(), both));
     }
 
+    /// A grant is written on an authority its granter still has, over an epoch
+    /// that existed at the head it names. A manager demoted since writes no new
+    /// one, whatever head they pin; one pinned below the epoch's own link is
+    /// refused by every reader too; and what they granted as a manager stays
+    /// openable.
+    #[test]
+    fn a_grant_needs_a_granter_who_manages_now_and_a_head_at_or_after_the_epoch() {
+        let (admin, manager, vol) = (device(1), device(4), device(3));
+        let (ca, cm, cv) = (user_chain(&admin), user_chain(&manager), user_chain(&vol));
+        let (a, m, v) = (pk(&admin), pk(&manager), pk(&vol));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cm.clone(), cv.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a));
+        for body in [
+            bundle_body("role-hub-admin", ADMIN_PERMS),
+            bundle_body("role-manager", &["hubs:manage-members"]),
+            bundle_body("role-volunteer", &["calls:answer"]),
+            json!({"type": "role_grant", "user": m, "bundle": "role-manager"}),
+            json!({"type": "role_grant", "user": m, "bundle": "role-volunteer"}),
+            json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}),
+        ] {
+            w.b.push(&admin, head_of(&ca), body);
+        }
+        let members = purpose("members");
+        let mut kr_m = Keyring::new();
+        kr_m.load_hub(&w.input()).unwrap();
+        let link = kr_m
+            .rotate_group(&manager, &m, &head_of(&cm), HUB, &members, "create", None)
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_m.load_hub(&w.input()).unwrap();
+        let (granted, _) = kr_m.pending_grants(&manager, &m, HUB, &[]).unwrap();
+        let honest = granted.iter().find(|g| g.owner_user == v).unwrap().clone();
+        let managed = HubContext::verify(&w.input()).unwrap();
+        grants::verify_grant(&managed, &honest).unwrap();
+
+        // Demoted, and still a member of the hub and of `members`.
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": m, "bundle": "role-manager"}),
+        );
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let now = grants::tests_support::resign(&ctx, &honest, &manager, ctx.head(), &head_of(&cm));
+        for (g, why) in [(&honest, "no longer manages"), (&now, "may not manage")] {
+            let e = grants::verify_grant(&ctx, g).unwrap_err();
+            assert_eq!(e.code(), "grant_unauthorised_granter");
+            assert!(e.to_string().contains(why), "{e}");
+        }
+        let adopt = |w: &World, g: &Grant| {
+            let mut kr = Keyring::new();
+            kr.load_hub(&w.input()).unwrap();
+            let (adopted, alerts) = kr.adopt_grants(&vol, HUB, std::slice::from_ref(g)).unwrap();
+            (
+                adopted.len(),
+                alerts.into_iter().map(|a| a.code).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            adopt(&w, &honest),
+            (1, vec![]),
+            "written while they managed"
+        );
+
+        // An epoch the admin makes afterwards, "granted" at a head from when
+        // they still managed: that head has no such epoch.
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        let rotation = kr_a
+            .rotate_group(&admin, &a, &head_of(&ca), HUB, &members, "schedule", None)
+            .unwrap();
+        w.b.links.push(rotation.link.clone());
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let theirs = rotation.grants.iter().find(|g| g.owner_user == v).unwrap();
+        let mut early = theirs.clone();
+        early.granter_user = m.clone();
+        let early =
+            grants::tests_support::resign(&ctx, &early, &manager, managed.head(), &head_of(&cm));
+        let e = grants::verify_grant(&ctx, &early).unwrap_err();
+        assert_eq!(e.code(), "grant_unauthorised_granter");
+        assert!(e.to_string().contains("before epoch 2"), "{e}");
+        assert_eq!(
+            adopt(&w, &early),
+            (0, vec!["grant_unauthorised_granter".to_string()])
+        );
+        assert_eq!(adopt(&w, theirs), (1, vec![]));
+    }
+
     /// Whoever signs an epoch made its secret, in the group or not. While they
     /// manage roles that is their job; once they no longer do, the epoch is
     /// rotation pending like any departed holder's, on every client and the

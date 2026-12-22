@@ -142,7 +142,9 @@ export class GroupKeysService {
    * Store grants an admin (or, for a user group, its own) device made. Each
    * passes checks 1–3 against the stored chain or the whole batch is refused.
    * The caller must be the granter: a grant is accountable to who uploaded it.
-   * Idempotent: a grant already stored is left as it is.
+   * Idempotent: a grant already stored is left as it is. That gives a stored
+   * grant its recipient's one place for the epoch, so the crate's `verifyGrant`
+   * also requires the granter to manage the group now, at the chain's head.
    *
    * A grant owned by an erased or deactivated account is verified and not
    * stored. Erasure and deactivation are the server's acts, and the chain goes

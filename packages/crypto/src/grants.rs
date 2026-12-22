@@ -22,15 +22,19 @@
 //! 1. `grant_rkey_inactive`: the recipient key is not active for its owner.
 //! 2. `grant_not_member`: the chain does not place the owner in the group.
 //! 3. `grant_unauthorised_granter` / `grant_bad_signature`: the granter device
-//!    is not active in its user chain, its user may not manage this group at
-//!    the head it names, or the signature does not verify.
+//!    is not active in its user chain, the head it names is before the epoch's
+//!    own link, its user may not manage this group at that head, or the
+//!    signature does not verify.
 //! 4. `pk_from_sk(epoch_sk)` must be the chain's `pk` for `(group, epoch)` —
 //!    what stops a server substituting a key of its own. Seal/upload verification
 //!    names `grant_pk_mismatch`; the open boundary returns `decryption_failed`.
 //!    `format_mismatch` applies when the grant's format is not the epoch's.
 //!
-//! The server runs 1–3 on every grant it accepts (#2961 Model 4, A2); every
-//! client runs all four on every grant it adopts.
+//! The server runs 1–3 on every grant it accepts (#2961 Model 4, A2), and
+//! accepts one only from a granter who manages the group, from an active
+//! device, at the chain's head ([`verify_grant`]): a stored grant takes its
+//! recipient's place for that epoch. Every client runs all four on every grant
+//! it adopts.
 
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use hpke::rand_core::CryptoRng;
@@ -40,7 +44,7 @@ use zeroize::Zeroizing;
 
 use crate::errors::CryptoError;
 use crate::hpke_envelope::{decode_hex_exact, HpkeEnvelope, OsRng};
-use crate::hub_chain::ChainHead;
+use crate::hub_chain::{ChainHead, GroupState, HubState};
 use crate::hub_context::{HubContext, KIND_USER};
 use crate::kem;
 use crate::labels::{LABEL_V2_GRANT_SIG, LABEL_V2_GROUP_GRANT};
@@ -257,14 +261,32 @@ fn check_member(
     }
 }
 
+/// Whether `user` may grant `g`'s epochs in `state`: a user group's own
+/// subject; for the rest a role manager, or the founder during the bootstrap.
+fn manages_group(state: &HubState, g: &GroupState, user: &str) -> bool {
+    if g.kind == KIND_USER {
+        return g.subject == user;
+    }
+    (state.bootstrap == 1 && state.founder == user)
+        || state.members.iter().any(|m| {
+            m.user == user
+                && m.permissions
+                    .iter()
+                    .any(|p| p == crate::hub_chain::role_management_permission())
+        })
+}
+
 /// Check 3, both halves judged where the grant was signed: `granter_device`
 /// is active in `granter_user`'s chain at `user_head`
 /// ([`HubContext::signer_state_at`]), and `granter_user` may manage `group`
-/// at `head`. A later removal of the device or the user does not reach back:
-/// grants it signed while entitled stay openable.
+/// at `head`, which is not before the link that made `epoch`: a head from
+/// before it says nothing about who may grant it. A later removal of the
+/// device or the user does not reach back: grants it signed while entitled
+/// stay openable.
 fn check_granter(
     ctx: &HubContext,
     group: &str,
+    epoch: u32,
     granter_user: &str,
     granter_device: &str,
     head: &ChainHead,
@@ -272,22 +294,14 @@ fn check_granter(
 ) -> Result<(), CryptoError> {
     let unauth = |d: String| rej("grant_unauthorised_granter", d);
     let at = ctx.signer_state_at(granter_user, granter_device, user_head, head, unauth)?;
-    let g = ctx.group(group)?;
-    let may = if g.kind == KIND_USER {
-        g.subject == granter_user
-    } else {
-        let perms = at
-            .members
-            .iter()
-            .find(|m| m.user == granter_user)
-            .map(|m| m.permissions.clone())
-            .unwrap_or_default();
-        (at.bootstrap == 1 && at.founder == granter_user)
-            || perms
-                .iter()
-                .any(|p| p == crate::hub_chain::role_management_permission())
-    };
-    if may {
+    let made = ctx.epoch(group, u64::from(epoch))?.seq;
+    if head.seq < made {
+        return Err(unauth(format!(
+            "the grant names seq {}, before epoch {epoch} of group {group} was made at seq {made}",
+            head.seq
+        )));
+    }
+    if manages_group(&at, ctx.group(group)?, granter_user) {
         Ok(())
     } else {
         Err(unauth(format!(
@@ -339,6 +353,7 @@ fn verify_inner(ctx: &HubContext, g: &Grant) -> Result<Decoded, CryptoError> {
     check_granter(
         ctx,
         &g.group,
+        g.epoch,
         &g.granter_user,
         &g.granter_device,
         &g.granter_head,
@@ -374,23 +389,32 @@ fn verify_inner(ctx: &HubContext, g: &Grant) -> Result<Decoded, CryptoError> {
     Ok(Decoded { aad })
 }
 
-/// Checks 1–3 and the signature, and — because storing a grant is a write —
-/// that `granterDevice` is still an active device of `granterUser` now: a
-/// removed device's grants that were stored before its removal stay openable
-/// (check 3 judges them where they were signed), but it uploads no new one,
-/// whatever head it pins. The server runs this before storing a grant.
+/// Checks 1–3 and the signature, and — because storing a grant is a write that
+/// takes its recipient's place for the epoch — that the granter could sign it
+/// now: `granterDevice` is still an active device of `granterUser`, who still
+/// manages the group at this chain's head. Grants stored before either ended
+/// stay openable (check 3 judges them where they were signed), but no new one
+/// is accepted, whatever head it pins. The server runs this before storing a
+/// grant.
 pub fn verify_grant(ctx: &HubContext, grant: &Grant) -> Result<(), CryptoError> {
     verify_inner(ctx, grant)?;
-    if !ctx.device_active_now(&grant.granter_user, &grant.granter_device) {
-        return Err(rej(
-            "grant_unauthorised_granter",
-            format!(
-                "{} is no longer an active device of {}: it writes no new grant",
-                grant.granter_device, grant.granter_user
-            ),
-        ));
-    }
-    Ok(())
+    let ended = if !ctx.device_active_now(&grant.granter_user, &grant.granter_device) {
+        format!(
+            "{} is no longer an active device of {}",
+            grant.granter_device, grant.granter_user
+        )
+    } else if !manages_group(ctx.state(), ctx.group(&grant.group)?, &grant.granter_user) {
+        format!(
+            "{} no longer manages group {}",
+            grant.granter_user, grant.group
+        )
+    } else {
+        return Ok(());
+    };
+    Err(rej(
+        "grant_unauthorised_granter",
+        format!("{ended}: it writes no new grant"),
+    ))
 }
 
 /// Check 4: the opened secret is the chain's key for `(group, epoch)`.
@@ -500,7 +524,7 @@ pub(crate) fn seal_grant_with_rng<R: CryptoRng>(
     let user_head = ctx
         .own_user_head(granter_user)
         .map_err(|e| rej("grant_unauthorised_granter", e.to_string()))?;
-    check_granter(ctx, group, granter_user, &device, &head, &user_head)?;
+    check_granter(ctx, group, epoch, granter_user, &device, &head, &user_head)?;
     let aad = grant_aad(
         format,
         ctx.hub(),
