@@ -52,9 +52,11 @@ class InviteRepository @Inject constructor(
      * chain head, carried by the link and never by the server — becomes this device's
      * trusted anchor for the hub before anything loads its chain (wire spec §5.7). A bare
      * code has none and verifies on first use. An anchor naming another hub than the one the
-     * server admitted this device to is refused, and still pinned for the hub it names, so
-     * the answer never leaves that hub to first use. When the outcome is unknown (no answer,
-     * or a 5xx) the redemption may have landed, so the anchor is taken then too.
+     * server admitted this device to is refused, and pinned for both: the inviter vouched for
+     * one chain only, and the other hub's chain cannot contain that link, so it stays a fork
+     * after the refusal is off the screen instead of being taken on first use. When the
+     * outcome is unknown (anything but a 4xx) the redemption may have landed, so the anchor
+     * is taken then too.
      *
      * @return [Result.success] once the server has registered the identity as
      *   a pending member; [Result.failure] with [ApiException] (HTTP status in
@@ -82,13 +84,16 @@ class InviteRepository @Inject constructor(
                     ),
                 )
             } catch (e: Exception) {
-                val refused = e is ApiException && e.code < 500
+                val refused = e is ApiException && e.code in 400..499
                 if (!refused && anchor != null) hubChain.trustInviteAnchor(anchor)
                 throw e
             }
             if (anchor != null) {
                 hubChain.trustInviteAnchor(anchor)
-                if (anchor.hub != redeemed.hubID) throw HubChainService.AnchorForkException("the invite's anchor names another hub")
+                if (anchor.hub != redeemed.hubID) {
+                    hubChain.trustInviteAnchor(InviteAnchor(hash = anchor.hash, hub = redeemed.hubID, seq = anchor.seq))
+                    throw HubChainService.AnchorForkException("the invite's anchor names another hub")
+                }
             }
         }
     }

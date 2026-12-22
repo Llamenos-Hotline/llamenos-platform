@@ -228,12 +228,14 @@ class InviteRepositoryTest {
     }
 
     @Test
-    fun `an anchor naming another hub than the one the server admitted this device to is refused and still pinned`() = runTest {
+    fun `an anchor naming another hub than the one the server admitted this device to is refused and pinned for both`() = runTest {
         server.enqueue(ok("""{"ok":true,"hubId":"another-hub","pending":true}"""))
         val error = repository.redeemInvite(link).exceptionOrNull()
         assertTrue("$error", error is HubChainService.AnchorForkException)
         // The link's hub is never left to first use because of what the server answered.
         coVerify(exactly = 1) { hubChain.trustInviteAnchor(anchor) }
+        // Nor is the other one: its chain cannot contain the link the inviter vouched for.
+        coVerify(exactly = 1) { hubChain.trustInviteAnchor(InviteAnchor(hash = anchor.hash, hub = "another-hub", seq = anchor.seq)) }
     }
 
     @Test

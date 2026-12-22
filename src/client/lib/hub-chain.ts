@@ -40,7 +40,7 @@ import type {
 } from '@protocol/schemas/hub-chain'
 import { hubChainHeadMovedResponseSchema } from '@protocol/schemas/hub-chain'
 import type { V2Rotation, V2RotationPending } from '@protocol/schemas/sealed'
-import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain } from './api'
+import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain, redeemInvite } from './api'
 import { getDevicePubkeys, getHubChainAnchor, getHubChainHeld, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor, setHubChainHeld } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
 import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, toCryptoSigchainLink } from './user-identity'
@@ -1447,6 +1447,48 @@ export function trustInviteAnchor(anchor: InviteAnchor): Promise<void> {
     if (await getHubChainAnchor(anchor.hub)) return
     await advanceHubAnchor(anchor.hub, { seq: anchor.seq, hash: anchor.hash })
   })
+}
+
+/** The server admitted this device to another hub than the one its invite link names. */
+export class InviteHubMismatchError extends Error {
+  constructor() {
+    super('the invite link\'s anchor names another hub')
+    this.name = 'InviteHubMismatchError'
+  }
+}
+
+/**
+ * Redeem an invite and take the link's `anchor` as this device's trusted
+ * anchor. The device's key is already stored by now, so whatever the server
+ * answers, a login can follow: the hub the link names is never left to first use.
+ *
+ * - Refused (4xx): nothing was admitted, and nothing is pinned.
+ * - No answer, a 5xx or an unreadable one: the redemption may have landed, so
+ *   the anchor is pinned, and the failure is rethrown.
+ * - Admitted to another hub than the link names: refused. The inviter vouched
+ *   for one chain only, so its anchor is pinned for BOTH hubs. The other hub's
+ *   chain cannot contain that link, so it stays a fork after this screen is
+ *   gone, instead of being taken on first use at the next login.
+ */
+export async function redeemAnchoredInvite(
+  code: string,
+  auth: { pubkey: string; timestamp: number; token: string },
+  anchor: InviteAnchor | null,
+): Promise<void> {
+  let admittedTo: string
+  try {
+    admittedTo = (await redeemInvite(code, auth.pubkey, auth.timestamp, auth.token)).hubId
+  } catch (err) {
+    const refused = err instanceof ApiError && err.status >= 400 && err.status < 500
+    if (anchor && !refused) await trustInviteAnchor(anchor)
+    throw err
+  }
+  if (!anchor) return
+  await trustInviteAnchor(anchor)
+  if (admittedTo !== anchor.hub) {
+    await trustInviteAnchor({ ...anchor, hub: admittedTo })
+    throw new InviteHubMismatchError()
+  }
 }
 
 /**

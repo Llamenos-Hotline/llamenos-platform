@@ -172,8 +172,6 @@ final class InviteEnrollmentService {
         isRedeeming = true
         redeemError = nil
         defer { isRedeeming = false }
-        let earlierOutcomeUnknown = outcomeUnknown
-
         do {
             let token = try cryptoService.createAuthToken(method: "POST", path: Self.redeemPath)
             let body = RedeemInviteBody(
@@ -183,27 +181,48 @@ final class InviteEnrollmentService {
                 timestamp: Double(token.timestamp),
                 token: token.token
             )
-            let redeemed: RedeemInviteResponse = try await apiService.publicRequest(
-                method: "POST", path: Self.redeemPath, wireBody: body
-            )
-            // A pending member now (#3133). The link's anchor becomes this device's
-            // trusted anchor for its hub; one naming another hub than the one the
-            // server admitted this device to is refused, never downgraded to first use.
-            if let anchor {
-                guard anchor.hub == redeemed.hubID else { throw HubChainService.AnchorFork(description: "invite anchor names another hub") }
-                try await apiService.hubChain?.trustInviteAnchor(anchor)
+            // The hub the server says it admitted this device to; nil when an earlier
+            // attempt landed and this one only found the invite used.
+            var admittedHub: String?
+            do {
+                let redeemed: RedeemInviteResponse = try await apiService.publicRequest(
+                    method: "POST", path: Self.redeemPath, wireBody: body
+                )
+                admittedHub = redeemed.hubID
+                outcomeUnknown = false
+            } catch {
+                var landedEarlier = false
+                if outcomeUnknown { landedEarlier = await refusedBecauseAlreadyEnrolled(error) }
+                if !landedEarlier {
+                    outcomeUnknown = !Self.isRefusal(error)
+                    // It may have landed, and the user may carry on from the error
+                    // screen: the hub is pinned now, not on a retry that may never come.
+                    if outcomeUnknown { try await trustAnchor(admittedTo: nil) }
+                    throw error
+                }
             }
+            try await trustAnchor(admittedTo: admittedHub)
             finish()
             return true
         } catch {
-            outcomeUnknown = Self.isAmbiguous(error)
-            if earlierOutcomeUnknown, await refusedBecauseAlreadyEnrolled(error) {
-                finish()
-                return true
-            }
             redeemError = Self.message(for: error, validating: false)
             return false
         }
+    }
+
+    /// Make the link's anchor this device's trusted anchor (#3133, wire spec §5.7). A bare
+    /// code has none and verifies on first use.
+    ///
+    /// When the server admitted this device to another hub than the link names, the
+    /// admission is refused and the anchor is pinned for both hubs. The inviter vouched for
+    /// one chain only, and the other hub's chain cannot contain that link, so it stays a
+    /// fork after the error screen is gone instead of being taken on first use.
+    private func trustAnchor(admittedTo admittedHub: String?) async throws {
+        guard let anchor else { return }
+        try await apiService.hubChain?.trustInviteAnchor(anchor)
+        guard let admittedHub, admittedHub != anchor.hub else { return }
+        try await apiService.hubChain?.trustInviteAnchor(InviteAnchor(hash: anchor.hash, hub: admittedHub, seq: anchor.seq))
+        throw HubChainService.AnchorFork(description: "invite anchor names another hub")
     }
 
     /// A redemption that lands but whose response never arrives leaves the invite used. The
@@ -246,17 +265,11 @@ final class InviteEnrollmentService {
 
     // MARK: - Errors
 
-    /// A transport failure or a 5xx: the hub could not answer, which says nothing about the
-    /// invite. A 5xx also leaves a redemption's outcome unknown.
-    private static func isAmbiguous(_ error: Error) -> Bool {
-        switch error {
-        case APIError.networkError:
-            return true
-        case APIError.requestFailed(let status, _):
-            return status >= 500
-        default:
-            return false
-        }
+    /// A 4xx: the hub refused the redemption. Anything else (no answer, a 5xx, an answer that
+    /// cannot be read) leaves its outcome unknown.
+    private static func isRefusal(_ error: Error) -> Bool {
+        guard case APIError.requestFailed(let status, _) = error else { return false }
+        return (400..<500).contains(status)
     }
 
     /// The message for a failed invite call.

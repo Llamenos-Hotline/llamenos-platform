@@ -364,6 +364,88 @@ final class InviteEnrollmentTests: XCTestCase {
         )
     }
 
+    // MARK: - The link's anchor (wire spec §5.7, #3133)
+
+    private var linkAnchor: HubChainService.Head { .init(seq: 7, hash: String(repeating: "c", count: 64)) }
+
+    /// A validated invite link whose anchor names `hub`, an unlocked device, and the real
+    /// chain service holding this device's anchors.
+    private func pendingLink(hub: String) async throws -> HubChainService {
+        let chain = HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService())
+        api.hubChain = chain
+        KeychainService().delete(key: KeychainKey.hubChainAnchors)
+        addTeardownBlock { KeychainService().delete(key: KeychainKey.hubChainAnchors) }
+        validation(#"{"valid":true}"#)
+        enrollment.input = "https://hub.example.org/onboarding?code=\(code)&anchor=\(hub).7.\(linkAnchor.hash)"
+        let error = await enrollment.validate()
+        XCTAssertNil(error)
+        try unlock()
+        return chain
+    }
+
+    func testARedeemedLinkPinsItsAnchor() async throws {
+        let chain = try await pendingLink(hub: "hub-1")
+        InviteStubURLProtocol.reset { _ in .status(200, #"{"ok":true,"hubId":"hub-1","pending":true}"#) }
+
+        let redeemed = await enrollment.redeem()
+
+        XCTAssertTrue(redeemed)
+        XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor)
+    }
+
+    func testAnUnknownOutcomePinsTheAnchorAtOnce() async throws {
+        let replies: [InviteStubURLProtocol.Reply] = [.status(502, "bad gateway"), .transportError, .status(200, "<html>")]
+        for reply in replies {
+            let chain = try await pendingLink(hub: "hub-1")
+            InviteStubURLProtocol.reset { _ in reply }
+
+            let redeemed = await enrollment.redeem()
+
+            // The user can carry on without retrying, so it cannot wait for the retry.
+            XCTAssertFalse(redeemed, "\(reply)")
+            XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor, "\(reply)")
+        }
+    }
+
+    func testARetryRefusedBecauseTheFirstLandedLeavesTheAnchorPinned() async throws {
+        let chain = try await pendingLink(hub: "hub-1")
+        InviteStubURLProtocol.reset { _ in .status(503, "{}") }
+        let first = await enrollment.redeem()
+        XCTAssertFalse(first)
+
+        InviteStubURLProtocol.reset { request in
+            request.path == "/api/invites/redeem" ? .status(400, "{}") : .status(200, #"{"hubs":[]}"#)
+        }
+        let second = await enrollment.redeem()
+
+        XCTAssertTrue(second)
+        XCTAssertFalse(enrollment.hasPendingInvite)
+        XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor)
+    }
+
+    func testARefusedInvitePinsNothing() async throws {
+        let chain = try await pendingLink(hub: "hub-1")
+        InviteStubURLProtocol.reset { _ in .status(400, "{}") }
+
+        let redeemed = await enrollment.redeem()
+
+        XCTAssertFalse(redeemed)
+        XCTAssertNil(try chain.anchor(hubId: "hub-1"))
+    }
+
+    func testAnAdmissionToAnotherHubIsRefusedAndPinnedForBoth() async throws {
+        let chain = try await pendingLink(hub: "hub-1")
+        InviteStubURLProtocol.reset { _ in .status(200, #"{"ok":true,"hubId":"hub-2","pending":true}"#) }
+
+        let redeemed = await enrollment.redeem()
+
+        XCTAssertFalse(redeemed)
+        XCTAssertNotNil(enrollment.redeemError)
+        XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor)
+        // The other hub's chain cannot contain this link: a fork, never first use.
+        XCTAssertEqual(try chain.anchor(hubId: "hub-2"), linkAnchor)
+    }
+
     func testAUsedInviteThatDidNotLandHereStaysARefusal() async throws {
         validation(#"{"valid":true}"#)
         enrollment.input = code

@@ -108,7 +108,8 @@ export async function redeemInvite(
       const body = await res.text()
       throw new ApiError(res.status, body)
     }
-    return res.json() as Promise<RedeemInviteResponse>
+    // Awaited here so the timeout covers the body too: an answer cut off after its headers is a lost one.
+    return await res.json() as RedeemInviteResponse
   } catch (err) {
     if (err instanceof ApiError) throw err
     const e = err instanceof Error ? err : new Error(String(err))
