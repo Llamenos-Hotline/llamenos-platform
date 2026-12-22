@@ -1,0 +1,6 @@
+Not a library.
+
+Tauri's bundler copies a prebuilt GStreamer plugin for asset:// media to this path.
+Llamenos does not ship it: this text file replaces it (tauri.conf.json,
+bundle.linux.{deb,rpm}.files). Nothing loads this path, because the
+protocol-asset feature is never enabled.

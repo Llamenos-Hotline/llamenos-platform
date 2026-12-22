@@ -470,6 +470,14 @@ jobs:
         shell: bash
         run: bun scripts/release/check-desktop-voice-artifact.ts --find apps/desktop/target
 
+      # Tauri's bundler copies a prebuilt GStreamer plugin, which this repo cannot rebuild,
+      # into every .deb and .rpm. tauri.conf.json puts a text file of ours at that path
+      # instead (#3976). Read it back from the installers, so a bundler that starts
+      # putting the plugin elsewhere fails the leg rather than shipping it.
+      - name: Prove no installer ships the prebuilt asset GStreamer plugin
+        if: matrix.platform == 'ubuntu-22.04'
+        run: bun scripts/release/check-linux-asset-plugin.ts --find apps/desktop/target
+
       # Marker consumed by the release job: a macOS bundle that is not Apple-signed
       # and notarized is rejected by Gatekeeper on testers' Macs, so the release job
       # keeps it OFF the GitHub Release (it still goes to the updater channel, where
@@ -482,7 +490,8 @@ jobs:
 
       # Upload build artifacts.
       #
-      # bundle.targets is "all" (tauri.conf.json) with no per-OS overrides, so each
+      # bundle.targets (tauri.conf.json) lists the installer types, and each runner builds
+      # the ones its OS supports. With no per-OS overrides, each
       # platform produces BOTH a human-installable installer AND a separate, smaller
       # "updater artifact" (createUpdaterArtifacts: true) used only by the in-app
       # updater. Per Tauri v2 docs, these are NOT the same file:

@@ -85,7 +85,7 @@ function must(cmd: string, args: string[], opts: { cwd?: string } = {}) {
   return r
 }
 
-function walk(dir: string, out: string[] = []): string[] {
+export function walk(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name)
     if (e.isDirectory()) walk(p, out)
@@ -499,7 +499,7 @@ export function findInstallers(dir: string, platform: NodeJS.Platform = process.
   const out: string[] = []
   for (const t of types) {
     const hits = all.filter((p) => t.test(basename(p))).sort()
-    if (hits.length === 0) throw new Error(`no installer matching ${t} under ${dir} — there is nothing to prove in-app audio in`)
+    if (hits.length === 0) throw new Error(`no installer matching ${t} under ${dir} — there is nothing to check`)
     out.push(...hits)
   }
   return out
