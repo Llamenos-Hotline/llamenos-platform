@@ -50,6 +50,8 @@ const mocks = vi.hoisted(() => ({
   refusedInvites: new Set<string>(),
   /** Whether the key manager is unlocked: only then does the keyring follow the chain. */
   unlocked: false,
+  /** The unlocked user, when it is not SIGNER. */
+  user: null as string | null,
   /** Every group whose current epoch the crate would call stale, until a link rotates it. */
   stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[]; firstMembers: string[] }[],
   /**
@@ -94,7 +96,7 @@ vi.mock('react-i18next', async importOriginal => ({
 vi.mock('./key-manager', async importOriginal => ({
   ...(await importOriginal<typeof import('./key-manager')>()),
   isUnlocked: () => mocks.unlocked,
-  getPublicKeyHex: () => SIGNER,
+  getPublicKeyHex: () => mocks.user ?? SIGNER,
 }))
 
 vi.mock('./api', () => ({
@@ -254,7 +256,8 @@ const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
 const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
 const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage')
-const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue, sealNotesExport, sealTier } = await import('./group-keys')
+const { getHubChainPage, getMyGrants } = await import('./api')
+const { erasureRevocations, grantPendingEpochs, groupKeyAlerts, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue, sealNotesExport, sealTier } = await import('./group-keys')
 const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
@@ -294,6 +297,7 @@ beforeEach(() => {
   mocks.templateRoles = []
   mocks.refusedInvites = new Set()
   mocks.unlocked = false
+  mocks.user = null
   mocks.stale = []
   mocks.granted = []
   mocks.keyring = new Set()
@@ -1226,6 +1230,146 @@ describe('a removal rotates in the same action (#2961)', () => {
       expect(screen.queryByTestId('group-keys-alert')?.textContent ?? '').not.toContain('groupKeys.admin.rekeying')
       await expect(sealHubValue(hub, 'tag', 'doc-1', { label: 'x' })).resolves.toBeDefined()
     })
+  })
+})
+
+describe('a grant ahead of the chain this device read (#3247)', () => {
+  // The server commits a rotation's link and its grants in one transaction, but
+  // a client reads the chain and the grants in two requests. A rotation that
+  // lands between them serves a grant whose epoch the chain just read does not
+  // hold yet. The grant is judged again on a chain read AFTER it, and only that
+  // verdict is a refusal.
+  const EPOCH = 'e'.repeat(32)
+  const grantOf = (group: string) => ({ group, epoch: 2, rkeyId: group, ownerUser: SIGNER })
+  /** A `group_epoch` link: the stand-in crate's chain holds the epoch once it holds this link. */
+  const epochLink = (hub: string, seq: number, group: string) => ({ ...link(hub, seq), body: { type: 'group_epoch', group, epoch: 2 } })
+
+  /** The epochs of the chain the keyring last loaded, and what it holds: the crate's rule, a grant opens only for an epoch on the loaded chain. */
+  let loaded: Set<string>
+  let heldNow: Set<string>
+  let errors: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    loaded = new Set()
+    heldNow = new Set()
+    mocks.unlocked = true
+    mocks.verify.mockImplementation((req: { links: { hub: string; seq: number }[] }) => ({
+      ...verified(req.links[0].hub, req.links.length),
+      state: { groups: [], members: [] },
+    }))
+    vi.mocked(v2Call).mockImplementation((async (_user: string, op: string, req: { chain?: { links: { body: { group?: string } }[] }; grants?: { group: string; epoch: number }[] }) => {
+      if (op === 'loadHub') {
+        loaded = new Set(req.chain!.links.flatMap(l => l.body.group ?? []))
+        return {}
+      }
+      if (op === 'adoptGrants') {
+        const known = req.grants!.filter(g => loaded.has(g.group))
+        for (const g of known) heldNow.add(g.group)
+        return {
+          adopted: known.map(({ group, epoch }) => ({ group, epoch })),
+          alerts: req.grants!.filter(g => !loaded.has(g.group)).map(g => ({ hub: 'x', group: g.group, epoch: g.epoch, code: 'unknown_epoch', detail: '' })),
+        }
+      }
+      if (op === 'heldEpochs') return { held: [...heldNow].map(group => ({ group, epoch: 2 })) }
+      throw new Error(`unexpected keyring op ${op}`)
+    }) as never)
+    errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(getHubChainPage).mockClear()
+    vi.mocked(getMyGrants).mockClear()
+  })
+  afterEach(() => {
+    vi.mocked(v2Call).mockImplementation((async (_user: string, op: string, req: KeyringRequest) => keyringCall(op, req)) as never)
+    errors.mockRestore()
+  })
+
+  /** Another client's rotation commits — link and grant together — after this device's chain read, before its grants read. */
+  const rotationLandsBetweenTheReads = (hub: string) => {
+    vi.mocked(getMyGrants).mockImplementationOnce(async () => {
+      mocks.server.get(hub)!.push(epochLink(hub, 2, EPOCH))
+      mocks.granted.push(grantOf(EPOCH))
+      return { grants: mocks.granted } as never
+    })
+  }
+
+  it('a rotation committed between the chain read and the grants read is adopted, not refused', async () => {
+    const hub = newHub()
+    mocks.server.set(hub, [link(hub, 1)])
+    rotationLandsBetweenTheReads(hub)
+
+    const status = await loadHubChain(hub)
+
+    expect(errors).not.toHaveBeenCalled()
+    expect(groupKeyAlerts(hub)).toEqual([])
+    expect(heldEpochs(hub)).toEqual([{ group: EPOCH, epoch: 2 }])
+    // The verdict is on the chain that holds the epoch, and the anchor with it.
+    expect(status).toMatchObject({ kind: 'verified', verified: { head: { seq: 2 } } })
+    expect(await getHubChainAnchor(hub)).toEqual({ seq: 2, hash: H(2) })
+    // The SAME grants are judged again: reading them afresh would reopen the window.
+    expect(getMyGrants).toHaveBeenCalledTimes(1)
+    expect(getHubChainPage).toHaveBeenCalledTimes(2)
+  })
+
+  it('a grant for an epoch the chain never signed is refused, loudly, after one fresh read of the chain', async () => {
+    const hub = newHub()
+    mocks.server.set(hub, [link(hub, 1)])
+    mocks.granted = [grantOf(EPOCH)]
+
+    await loadHubChain(hub)
+
+    expect(errors).toHaveBeenCalledTimes(1)
+    expect(errors).toHaveBeenCalledWith(`[group-keys] hub ${hub}: 1 grant(s) refused`, ['unknown_epoch'])
+    expect(groupKeyAlerts(hub).map(a => a.code)).toEqual(['unknown_epoch'])
+    expect(heldEpochs(hub)).toEqual([])
+    // Bounded: a server serving a forged grant buys one more read, never a loop.
+    expect(getHubChainPage).toHaveBeenCalledTimes(2)
+    expect(getMyGrants).toHaveBeenCalledTimes(1)
+  })
+
+  it('a forged grant beside a raced one: the raced epoch is adopted and only the forged one is refused', async () => {
+    const hub = newHub()
+    mocks.server.set(hub, [link(hub, 1)])
+    mocks.granted = [grantOf('f'.repeat(32))]
+    rotationLandsBetweenTheReads(hub)
+
+    await loadHubChain(hub)
+
+    expect(groupKeyAlerts(hub).map(a => a.group)).toEqual(['f'.repeat(32)])
+    expect(heldEpochs(hub)).toEqual([{ group: EPOCH, epoch: 2 }])
+    expect(errors).toHaveBeenCalledTimes(1)
+  })
+
+  it('a chain that cannot be read again rejects the load: neither adopted nor called refused', async () => {
+    const hub = newHub()
+    mocks.server.set(hub, [link(hub, 1)])
+    vi.mocked(getMyGrants).mockImplementationOnce(async () => {
+      mocks.fetchFails = true
+      return { grants: [grantOf(EPOCH)] } as never
+    })
+
+    await expect(loadHubChain(hub)).rejects.toThrow('network down')
+
+    expect(hubChainStatus(hub)).toBeUndefined()
+    expect(groupKeyAlerts(hub)).toEqual([])
+    expect(heldEpochs(hub)).toEqual([])
+  })
+
+  it('grants served to a user who has since locked are not adopted for the one who unlocks next', async () => {
+    const hub = newHub()
+    mocks.server.set(hub, [link(hub, 1)])
+    rotationLandsBetweenTheReads(hub)
+    // The second user unlocks while the chain is read again.
+    const page = () => ({ links: [...mocks.server.get(hub)!], head: null, hasMore: false }) as never
+    vi.mocked(getHubChainPage)
+      .mockImplementationOnce(async () => page())
+      .mockImplementationOnce(async () => {
+        mocks.user = 'd'.repeat(64)
+        return page()
+      })
+
+    await loadHubChain(hub)
+
+    // Their own grants are asked for; the first user's list is not reused.
+    expect(getMyGrants).toHaveBeenCalledTimes(2)
   })
 })
 

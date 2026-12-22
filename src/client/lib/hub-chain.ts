@@ -23,7 +23,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { grantPendingEpochs, markKeyringForked, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring } from './group-keys'
+import { grantPendingEpochs, markKeyringForked, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring, type ServedGrants } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -257,7 +257,11 @@ export async function hubChainsSettled(): Promise<void> {
   while (inFlight.size > 0 || hubQueues.size > 0) await Promise.allSettled([...inFlight.values(), ...hubQueues.values()])
 }
 
-async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<HubChainStatus> {
+/**
+ * {@link loadHubChain}, for a caller already holding the hub's queue. `served`:
+ * grants read before this chain read, to judge against it ({@link syncKeyring}).
+ */
+async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: ServedGrants): Promise<HubChainStatus> {
   const links = await fetchChain(hubId, fetchPage)
   const anchor = await getHubChainAnchor(hubId)
   if (links.length === 0) {
@@ -303,9 +307,14 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
   // chain event, not at the next unlock (#2831). A key failure is logged and
   // retried on the next verification; it never turns a verified chain into
   // a refused one.
-  await syncKeyring(hubId, { links, userChains, ...(anchor ? { anchor } : {}) }, verified.state).catch((err: unknown) => {
+  const unjudged = await syncKeyring(hubId, { links, userChains, ...(anchor ? { anchor } : {}) }, verified.state, served).catch((err: unknown) => {
     console.error(`[group-keys] hub ${hubId}: the keyring did not load this verification`, err)
+    return null
   })
+  // A grant this chain does not vouch for may be ahead of it: a rotation can
+  // commit between the two reads. The chain is read and verified once more, now
+  // after the grants, and the refusal — if it stands — is that chain's.
+  if (unjudged) return loadHubChainNow(hubId, fetchPage, unjudged)
   return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
 }
 

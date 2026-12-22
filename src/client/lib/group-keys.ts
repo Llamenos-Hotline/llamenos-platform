@@ -9,7 +9,9 @@
  *   device — in EVERY member hub, not only the one on screen (multi-hub axiom);
  *   a new epoch is adopted on the chain event, never at the next unlock (#2831);
  * - each grant passes all four checks in the crate; a refused one is a
- *   visible alert, never a silent skip (#2961 A2);
+ *   visible alert, never a silent skip (#2961 A2). A refusal is judged on a
+ *   chain read AFTER the grants: they are two requests, so a rotation that
+ *   commits between them serves a grant ahead of the chain ({@link syncKeyring});
  * - sealing goes to the declared groups' CURRENT epochs per the chain, and a
  *   forked hub refuses, here (`assertHubSealable`) and in the crate (`chain_fork`);
  * - a fresh epoch is never held by this keyring alone: the crate's
@@ -264,21 +266,40 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** The grants one request served, and the user it served them to. */
+export interface ServedGrants {
+  owner: string
+  grants: GroupGrant[]
+}
+
 /**
  * Load a just-verified chain into the keyring and adopt this device's grants.
  * Called by `loadHubChain` inside the hub's serialised section, with exactly
  * the input the crate verified. Does nothing while locked.
+ *
+ * The chain and the grants are two requests, and the server commits a
+ * rotation's link with its grants: one landing between the two serves a grant
+ * the chain just read cannot vouch for yet. So a refusal is no verdict until
+ * the chain has been read AFTER the grants were. Such a sync records nothing
+ * and answers the grants it was served; the caller verifies the chain again and
+ * passes them back as `served`. That chain holds the link of every grant the
+ * server had stored, so whatever the crate refuses then is refused: an alert.
+ * Answers `null` when the sync is complete. The crate makes every decision: a
+ * grant is adopted only for an epoch on the chain it has verified.
  */
-export async function syncKeyring(hubId: string, input: HubChainInput, state?: HubChainState): Promise<void> {
+export async function syncKeyring(hubId: string, input: HubChainInput, state?: HubChainState, served?: ServedGrants): Promise<ServedGrants | null> {
   const pubkey = keyringUser()
-  if (!pubkey) return
+  if (!pubkey) return null
   required.set(hubId, state?.groups.filter(g => g.members.includes(pubkey)).map(g => ({ group: g.group, epoch: g.epoch })) ?? [])
   await v2Call(pubkey, 'loadHub', { chain: input })
-  const { grants } = await getMyGrants(hubId)
+  // Another user's list says nothing about this one's grants: theirs are read afresh.
+  const chainIsNewer = served?.owner === pubkey
+  const grants = chainIsNewer ? served.grants : (await getMyGrants(hubId)).grants
   // The outbox first: an epoch this device made before a lock or a restart,
   // whose grants never reached the server, is held again from its own grant.
   const outbox = await getGrantOutbox(hubId)
   const adopted = await v2Call(pubkey, 'adoptGrants', { hub: hubId, grants: [...outbox, ...grants] })
+  if (adopted.alerts.length > 0 && !chainIsNewer) return { owner: pubkey, grants }
   if (adopted.alerts.length > 0) {
     console.error(`[group-keys] hub ${hubId}: ${adopted.alerts.length} grant(s) refused`, adopted.alerts.map(a => a.code))
   }
@@ -290,6 +311,7 @@ export async function syncKeyring(hubId: string, input: HubChainInput, state?: H
   // the chain never signed it, or it no longer verifies. The rest stay until stored.
   const heldKeys = new Set(nowHeld.map(h => `${h.group}:${h.epoch}`))
   await changeOutbox(hubId, entries => entries.filter(g => heldKeys.has(`${g.group}:${g.epoch}`)))
+  return null
 }
 
 /**
