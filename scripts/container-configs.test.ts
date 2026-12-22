@@ -5,10 +5,11 @@
  * must be one the scan lists.
  *
  * Report fixtures are cut down from real reports: Trivy 0.69.3 `config --format
- * json` and KICS 2.2.3 `--report-formats json`. Nothing here runs a scanner.
+ * json` and KICS 2.2.3 `--report-formats json`. Nothing here runs a scanner:
+ * the exit-code tests put stand-ins for `trivy` and `docker` on PATH.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawnGit } from './lib/git-ancestry'
 import {
@@ -111,6 +112,94 @@ describe('discovery rules', () => {
   })
 })
 
+const kicsReport = (over: Record<string, unknown> = {}) => ({
+  files_scanned: 1,
+  files_parsed: 1,
+  files_failed_to_scan: 0,
+  queries_total: 21,
+  queries_failed_to_execute: 0,
+  queries: [],
+  ...over,
+})
+
+const stub = (body: string): string => `#!${process.execPath}
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const args = process.argv.slice(2)
+const after = (flag) => args[args.indexOf(flag) + 1]
+${body}`
+
+const STUB_TRIVY = stub(`
+const cacheDir = after('--cache-dir')
+writeFileSync(process.env.TRIVY_CALL, JSON.stringify({ args, cacheDir, cacheExisted: existsSync(cacheDir) }))
+const report = { Results: [{ Target: 'Dockerfile', Class: 'config', Type: 'dockerfile' }] }
+if (process.env.TRIVY_WRITES !== 'nothing') {
+  writeFileSync(after('--output'), process.env.TRIVY_WRITES === 'garbage' ? 'not json' : JSON.stringify(report))
+}
+`)
+
+const STUB_DOCKER = stub(`
+const out = args.find((a) => a.endsWith(':/out')).slice(0, -':/out'.length)
+const report = ${JSON.stringify(kicsReport())}
+if (process.env.DOCKER_WRITES !== 'nothing') {
+  writeFileSync(join(out, after('--output-name') + '.json'), process.env.DOCKER_WRITES === 'garbage' ? 'not json' : JSON.stringify(report))
+}
+`)
+
+/** Run the whole scan over a two-file tree, with only git and the given stubs on PATH. */
+function runScan({ without, ...env }: { without?: 'trivy' | 'docker'; TRIVY_WRITES?: string; DOCKER_WRITES?: string }) {
+  const root = repo({ Dockerfile: 'FROM scratch\n', 'docker-compose.yml': 'services:\n  a:\n    image: x\n' })
+  const bin = tmpDir('container-configs-bin-')
+  symlinkSync(Bun.which('git')!, join(bin, 'git'))
+  if (without !== 'trivy') writeFileSync(join(bin, 'trivy'), STUB_TRIVY, { mode: 0o755 })
+  if (without !== 'docker') writeFileSync(join(bin, 'docker'), STUB_DOCKER, { mode: 0o755 })
+  const call = join(bin, 'trivy-call.json')
+  const script = JSON.stringify(join(REPO, 'scripts/ci/check-container-configs.ts'))
+  const res = Bun.spawnSync(
+    [process.execPath, '-e', `const { run } = await import(${script}); process.exit(run(${JSON.stringify(root)}, undefined))`],
+    { env: { PATH: bin, TRIVY_CALL: call, ...env }, stdout: 'pipe', stderr: 'pipe' },
+  )
+  return {
+    exit: res.exitCode,
+    output: res.stdout.toString() + res.stderr.toString(),
+    trivyCall: () => JSON.parse(readFileSync(call, 'utf8')) as { args: string[]; cacheDir: string; cacheExisted: boolean },
+  }
+}
+
+describe('a whole run', () => {
+  // The control for the cases below: both reports are accepted and a verdict is
+  // reached (the real exclusions are stale in a two-file tree).
+  test('exits 1 on a finding', () => {
+    const { exit, output } = runScan({})
+    expect(output).toContain('Stale exclusion')
+    expect(output).not.toContain('could not run')
+    expect(exit).toBe(1)
+  })
+
+  test.each([
+    ['trivy is not installed', { without: 'trivy' }],
+    ['docker is not installed', { without: 'docker' }],
+    ['Trivy writes no report', { TRIVY_WRITES: 'nothing' }],
+    ['the Trivy report is not JSON', { TRIVY_WRITES: 'garbage' }],
+    ['KICS writes no report', { DOCKER_WRITES: 'nothing' }],
+    ['the KICS report is not JSON', { DOCKER_WRITES: 'garbage' }],
+  ] as const)('exits 2 when %s', (_name, over) => {
+    const { exit, output } = runScan(over)
+    expect(output).toContain('Container config scan could not run')
+    expect(exit).toBe(2)
+  })
+
+  // `--skip-check-update` alone loads whatever bundle an earlier run cached.
+  test('Trivy judges with the checks built into its binary: no update, and no cache to load', () => {
+    const { trivyCall } = runScan({})
+    const { args, cacheDir, cacheExisted } = trivyCall()
+    expect(args).toContain('--skip-check-update')
+    expect(cacheDir).toContain('container-configs-')
+    expect(cacheExisted).toBe(false)
+    expect(existsSync(cacheDir)).toBe(false)
+  })
+})
+
 type Misconfigurations = NonNullable<NonNullable<TrivyReport['Results']>[number]['Misconfigurations']>
 
 const trivyReport = (targets: string[], failures: Misconfigurations = []): TrivyReport => ({
@@ -142,16 +231,6 @@ describe('Trivy report', () => {
       { file: 'sip-bridge/Dockerfile', rule: 'DS-0002', severity: 'HIGH', title: 'root user', line: undefined, at: '' },
     ])
   })
-})
-
-const kicsReport = (over: Record<string, unknown> = {}) => ({
-  files_scanned: 1,
-  files_parsed: 1,
-  files_failed_to_scan: 0,
-  queries_total: 21,
-  queries_failed_to_execute: 0,
-  queries: [],
-  ...over,
 })
 
 describe('KICS report', () => {

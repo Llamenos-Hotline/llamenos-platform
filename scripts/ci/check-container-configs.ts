@@ -9,8 +9,13 @@
  * while exiting 0. So neither scanner is trusted to say what it read: the file
  * list comes from git, and each report is checked against it.
  *
+ * Both scanners judge with rules fixed by what is pinned: KICS by the image
+ * digest, Trivy by its binary (no check bundle is fetched or read from a cache).
+ *
  * Exit codes: 0 clean, 1 a CRITICAL/HIGH finding, a stale exclusion or an inline
- * mute comment, 2 a tracked file was not scanned or a scanner did not run.
+ * mute comment, 2 the scan could not be completed: a tracked file was not
+ * scanned, a scanner is missing or failed, its report is missing or unreadable,
+ * or this script failed.
  *
  *   bun scripts/ci/check-container-configs.ts [--sarif <path>]
  *
@@ -210,8 +215,11 @@ function scanDockerfiles(root: string, work: string, dockerfiles: readonly strin
   const dir = join(work, 'dockerfiles')
   stage(root, dir, dockerfiles, (content) => content)
   const json = join(work, 'trivy.json')
+  // Trivy otherwise fetches its checks from a mutable tag. --skip-check-update
+  // alone still loads a bundle an earlier run cached, so the cache is new too.
+  const pinned = ['--skip-check-update', '--cache-dir', join(work, 'trivy-cache')]
   // Run from the staged tree, so the repo's .trivyignore cannot mute a finding.
-  exec(['trivy', 'config', '--quiet', '--misconfig-scanners', 'dockerfile', '--format', 'json', '--output', json, '.'], dir)
+  exec(['trivy', 'config', '--quiet', ...pinned, '--misconfig-scanners', 'dockerfile', '--format', 'json', '--output', json, '.'], dir)
   const report: TrivyReport = JSON.parse(readFileSync(json, 'utf8'))
   return { report, findings: readTrivyReport(report, dockerfiles) }
 }
@@ -297,8 +305,9 @@ export function run(root: string, sarif: string | undefined, log: (line: string)
     log(`No CRITICAL/HIGH findings in ${files.length} files.`)
     return 0
   } catch (error) {
-    if (!(error instanceof CannotScan)) throw error
-    log(`::error::Container config scan could not run: ${error.message}`)
+    // Anything thrown means no verdict was reached: exit 1 would read as "findings".
+    const why = error instanceof CannotScan ? error.message : error instanceof Error ? error.stack : String(error)
+    log(`::error::Container config scan could not run: ${why}`)
     return 2
   } finally {
     rmSync(work, { recursive: true, force: true })

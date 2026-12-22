@@ -98,6 +98,11 @@ KICS runs from an image pinned by digest, with no network and a read-only
 mount; its tags were overwritten upstream in April 2026, so bump the digest only
 after checking the release.
 
+Trivy judges Dockerfiles with the checks built into its binary
+(`--skip-check-update` and a new, empty cache), not with the check bundle it
+would otherwise fetch from a mutable tag at run time. New checks arrive with a
+Trivy version bump in `security-audit.yml`.
+
 ## Accepted findings and exclusions
 
 `EXCLUSIONS` in `scripts/ci/check-container-configs.ts` is the only place a
