@@ -143,7 +143,7 @@ Point your telephony provider's webhooks to your domain:
 - **Voice (status)**: `https://hotline.example.com/api/telephony/call-status`
 - **SMS**: `https://hotline.example.com/api/messaging/sms/webhook?hub=<hubId>`
 - **WhatsApp**: `https://hotline.example.com/api/messaging/whatsapp/webhook?hub=<hubId>`
-- **Signal**: Configure bridge to forward to `https://hotline.example.com/api/messaging/signal/webhook?hub=<hubId>`
+- **Signal**: Set the URL and the channel's secret on the signal-cli bridge — see [Signal setup](/docs/deploy/providers/signal)
 
 See provider-specific guides: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo).
 

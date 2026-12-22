@@ -24,7 +24,10 @@ describe('SignalAdapter', () => {
           sourceUuid: 'uuid-abc-123',
           timestamp: 1700000000000,
           receiptMessage: {
-            type: 'DELIVERY',
+            when: 1700000000000,
+            isDelivery: true,
+            isRead: false,
+            isViewed: false,
             timestamps: [1699999990000],
           },
         },
@@ -49,7 +52,10 @@ describe('SignalAdapter', () => {
           source: '+15559876543',
           timestamp: 1700000000000,
           receiptMessage: {
-            type: 'READ',
+            when: 1700000000000,
+            isDelivery: false,
+            isRead: true,
+            isViewed: false,
             timestamps: [1699999990000, 1699999995000],
           },
         },
@@ -74,7 +80,10 @@ describe('SignalAdapter', () => {
           source: '+15559876543',
           timestamp: 1700000000000,
           receiptMessage: {
-            type: 'UNKNOWN',
+            when: 1700000000000,
+            isDelivery: false,
+            isRead: false,
+            isViewed: false,
             timestamps: [1699999990000],
           },
         },
@@ -118,7 +127,10 @@ describe('SignalAdapter', () => {
           source: '+15559876543',
           timestamp: 1700000000000,
           receiptMessage: {
-            type: 'DELIVERY',
+            when: 1700000000000,
+            isDelivery: true,
+            isRead: false,
+            isViewed: false,
             timestamps: [],
           },
         },
@@ -147,7 +159,8 @@ describe('SignalAdapter', () => {
             reaction: {
               emoji: '\u{1F44D}',
               targetAuthor: '+15551234567',
-              targetTimestamp: 1699999990000,
+              targetSentTimestamp: 1699999990000,
+              isRemove: false,
             },
           },
         },
@@ -183,7 +196,10 @@ describe('SignalAdapter', () => {
           source: '+15559876543',
           timestamp: 1700000000000,
           receiptMessage: {
-            type: 'DELIVERY',
+            when: 1700000000000,
+            isDelivery: true,
+            isRead: false,
+            isViewed: false,
             timestamps: [1699999990000],
           },
         },
@@ -203,8 +219,8 @@ describe('SignalAdapter', () => {
             reaction: {
               emoji: '\u{1F44D}',
               targetAuthor: '+15551234567',
-              targetTimestamp: 1699999990000,
-              remove: true,
+              targetSentTimestamp: 1699999990000,
+              isRemove: true,
             },
           },
         },
@@ -288,121 +304,77 @@ describe('SignalAdapter', () => {
     })
   })
 
+  // The request signal-cli-rest-api makes: its `RECEIVE_WEBHOOK_URL` is
+  // `http://<user>:<secret>@host/...`, which Go's HTTP client sends as Basic auth.
+  const basic = (credentials: string) => `Basic ${Buffer.from(credentials).toString('base64')}`
+  const delivery = (authorization: string | undefined, body = '{}') => new Request('http://localhost/webhook', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(authorization !== undefined && { Authorization: authorization }) },
+    body,
+  })
+
   describe('validateWebhook', () => {
-    it('validates correct bearer token', async () => {
-      const request = new Request('http://localhost/webhook', {
-        method: 'POST',
-        headers: {
-          'Authorization': 'Bearer test-webhook-secret',
-          'Content-Type': 'application/json',
-        },
-        body: '{}',
+    it.each(['signal:test-webhook-secret', 'any-user:test-webhook-secret', ':test-webhook-secret'])(
+      'accepts the secret as the password of %s', async (credentials) => {
+        expect(await adapter.validateWebhook(delivery(basic(credentials)))).toBe(true)
       })
 
-      const result = await adapter.validateWebhook(request)
-      expect(result).toBe(true)
-    })
-
-    it('rejects incorrect bearer token', async () => {
-      const request = new Request('http://localhost/webhook', {
-        method: 'POST',
-        headers: {
-          'Authorization': 'Bearer wrong-secret',
-          'Content-Type': 'application/json',
-        },
-        body: '{}',
-      })
-
-      const result = await adapter.validateWebhook(request)
-      expect(result).toBe(false)
-    })
-
-    it('rejects missing authorization header', async () => {
-      const request = new Request('http://localhost/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      })
-
-      const result = await adapter.validateWebhook(request)
-      expect(result).toBe(false)
-    })
-
-    it('rejects non-bearer auth scheme', async () => {
-      const request = new Request('http://localhost/webhook', {
-        method: 'POST',
-        headers: {
-          'Authorization': 'Basic dGVzdDp0ZXN0',
-          'Content-Type': 'application/json',
-        },
-        body: '{}',
-      })
-
-      const result = await adapter.validateWebhook(request)
-      expect(result).toBe(false)
+    it.each([
+      ['no Authorization header', undefined],
+      ['a password one byte off', basic('signal:test-webhook-secreu')],
+      ['the secret as the user name', basic('test-webhook-secret:')],
+      ['credentials with no password', basic('test-webhook-secret')],
+      ['the secret as a bearer token', 'Bearer test-webhook-secret'],
+      ['unencoded credentials', 'Basic signal:test-webhook-secret'],
+    ])('refuses %s', async (_fault, authorization) => {
+      expect(await adapter.validateWebhook(delivery(authorization))).toBe(false)
     })
   })
 
-  describe('parseIncomingMessage', () => {
-    it('parses text message with UUID', async () => {
-      const payload: SignalWebhookPayload = {
-        envelope: {
-          source: '+15559876543',
-          sourceUuid: 'uuid-abc-123',
-          sourceName: 'Test User',
-          sourceDevice: 1,
-          timestamp: 1700000000000,
-          dataMessage: {
-            message: 'Hello world',
-            timestamp: 1700000000000,
-          },
-        },
-      }
+  describe('splitDelivery', () => {
+    // What the bridge posts: one line of signal-cli's JSON-RPC stream (signal-cli
+    // JsonReceiveMessageHandler + JsonMessageEnvelope).
+    const params: SignalWebhookPayload = {
+      account: '+15551234567',
+      envelope: {
+        source: '+15559876543',
+        sourceNumber: '+15559876543',
+        sourceUuid: 'uuid-abc-123',
+        sourceName: 'C',
+        sourceDevice: 1,
+        timestamp: 1700000000000,
+        dataMessage: { timestamp: 1700000000000, message: 'Hello' },
+      },
+    }
+    const notification = (value: unknown) => delivery(basic('signal:test-webhook-secret'), `${JSON.stringify(value)}\n`)
 
-      const request = new Request('http://localhost/webhook', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
+    it('reads the message out of the receive notification', async () => {
+      const events = await adapter.splitDelivery(notification({ jsonrpc: '2.0', method: 'receive', params }))
+      expect(events).toHaveLength(1)
+      expect(await adapter.parseIncomingMessage(events[0].clone())).toMatchObject({
+        externalId: '1700000000000', senderIdentifier: 'uuid-abc-123', aliases: ['+15559876543'], body: 'Hello',
       })
-
-      const result = await adapter.parseIncomingMessage(request)
-      expect(result.channelType).toBe('signal')
-      expect(result.senderIdentifier).toBe('uuid-abc-123')
-      expect(result.body).toBe('Hello world')
-      expect(result.externalId).toBe('1700000000000')
-      expect(result.metadata?.sourceUuid).toBe('uuid-abc-123')
-      expect(result.metadata?.sourceName).toBe('Test User')
+      expect(await adapter.deliveryTarget(events[0])).toEqual({ proof: 'receiving-address', number: '+15551234567' })
     })
 
-    it('parses message with attachments', async () => {
-      const payload: SignalWebhookPayload = {
-        envelope: {
-          source: '+15559876543',
-          timestamp: 1700000000000,
-          dataMessage: {
-            message: 'Check this out',
-            timestamp: 1700000000000,
-            attachments: [
-              {
-                id: 'att-1',
-                contentType: 'image/jpeg',
-                size: 12345,
-              },
-            ],
-          },
-        },
-      }
+    it('takes no phone number from a sender who hides it', async () => {
+      const hidden = { ...params, envelope: { ...params.envelope, source: 'uuid-abc-123', sourceNumber: null } }
+      const [event] = await adapter.splitDelivery(notification({ jsonrpc: '2.0', method: 'receive', params: hidden }))
+      const message = await adapter.parseIncomingMessage(event)
+      expect(message.aliases).toBeUndefined()
+      expect(message.metadata?.source).toBeUndefined()
+    })
 
-      const request = new Request('http://localhost/webhook', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
-      })
+    it('has nothing to deal with in a notification that carries no envelope', async () => {
+      const error = { jsonrpc: '2.0', method: 'receive', params: { account: '+15551234567' } }
+      expect(await adapter.splitDelivery(notification(error))).toEqual([])
+    })
 
-      const result = await adapter.parseIncomingMessage(request)
-      expect(result.mediaUrls).toHaveLength(1)
-      expect(result.mediaUrls![0]).toBe('http://localhost:8080/v1/attachments/att-1')
-      expect(result.mediaTypes![0]).toBe('image/jpeg')
+    it.each([
+      ['a bare envelope', params],
+      ['another JSON-RPC method', { jsonrpc: '2.0', method: 'send', params }],
+    ])('refuses %s', async (_name, body) => {
+      await expect(adapter.splitDelivery(notification(body))).rejects.toThrow('Not a signal-cli receive notification')
     })
   })
 })

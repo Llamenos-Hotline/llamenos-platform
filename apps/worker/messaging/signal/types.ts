@@ -2,17 +2,31 @@
  * Signal-specific types for signal-cli-rest-api webhook payloads and API requests.
  */
 
+/**
+ * One line of signal-cli's JSON-RPC stream, which is what signal-cli-rest-api
+ * posts to `RECEIVE_WEBHOOK_URL`.
+ */
+export interface SignalReceiveNotification {
+  jsonrpc: '2.0'
+  method: 'receive'
+  /** Without an envelope signal-cli is reporting an error of its own. */
+  params?: Partial<SignalWebhookPayload>
+}
+
+/** A received envelope, as signal-cli's JSON output shapes it. */
 export interface SignalWebhookPayload {
   /** The registered number the bridge received this on. */
   account?: string
   envelope: {
-    source: string          // phone number
+    /** The sender's number, or their UUID when they hide it. */
+    source: string
+    sourceNumber?: string | null
     sourceUuid?: string     // Signal UUID
     sourceName?: string     // profile name
     sourceDevice?: number
     timestamp: number       // Unix timestamp in milliseconds
     dataMessage?: {
-      message?: string
+      message?: string | null
       timestamp: number
       groupInfo?: {
         groupId: string
@@ -22,12 +36,16 @@ export interface SignalWebhookPayload {
       reaction?: {
         emoji: string
         targetAuthor: string
-        targetTimestamp: number
-        remove?: boolean
+        targetSentTimestamp: number
+        isRemove: boolean
       }
     }
     receiptMessage?: {
-      type: string
+      when: number
+      isDelivery: boolean
+      isRead: boolean
+      isViewed: boolean
+      /** The timestamps of the messages acknowledged. */
       timestamps: number[]
     }
     typingMessage?: {

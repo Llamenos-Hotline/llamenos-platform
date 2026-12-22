@@ -32,7 +32,7 @@ images=(
   "coturn/coturn:4"
   "glitchtip/glitchtip:v4.1"
   "redis:7-alpine"
-  "bbernhard/signal-cli-rest-api:0.92"
+  "bbernhard/signal-cli-rest-api:0.102"
   "ollama/ollama:latest"
   "containrrr/watchtower:1.7.1"
   "tecnativa/docker-socket-proxy:latest"

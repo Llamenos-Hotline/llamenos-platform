@@ -165,7 +165,7 @@ Point your telephony provider's webhooks to your domain:
 | Voice (status) | `https://hotline.yourorg.com/api/telephony/call-status` |
 | SMS | `https://hotline.yourorg.com/api/messaging/sms/webhook?hub=<hubId>` |
 | WhatsApp | `https://hotline.yourorg.com/api/messaging/whatsapp/webhook?hub=<hubId>` |
-| Signal | Forward to `https://hotline.yourorg.com/api/messaging/signal/webhook?hub=<hubId>` |
+| Signal | Set on the bridge as `SIGNAL_RECEIVE_WEBHOOK_URL`, with the channel's secret — see [Signal setup](/docs/deploy/providers/signal) |
 
 ## Updating
 

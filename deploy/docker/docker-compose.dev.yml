@@ -101,14 +101,19 @@ services:
   # ── Optional: Signal notifications (for local dev with Signal)
   # Start with: docker compose -f deploy/docker/docker-compose.dev.yml --profile signal up -d
   signal-cli:
-    image: bbernhard/signal-cli-rest-api:0.92@sha256:702db336aa1a87611595e66755c9ccf65b24c25589857301eabef1d46056b3c5  # pinned 2026-05-18
+    image: bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9  # pinned 2026-12-22
     profiles: ["signal"]
     ports:
       - "8090:8080"
     # AUTO_RECEIVE_SCHEDULE is NOT set — incompatible with MODE=json-rpc, see
     # deploy/docker/docker-compose.yml for the full explanation (#944).
+    # The app runs on the host here, so the bridge posts received messages to it:
+    #   SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@host.docker.internal:3000/api/messaging/signal/webhook?hub=<hub id>
     environment:
       - MODE=json-rpc
+      - "RECEIVE_WEBHOOK_URL=${SIGNAL_RECEIVE_WEBHOOK_URL:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - signal-data:/home/.local/share/signal-cli
     healthcheck:

@@ -204,16 +204,7 @@ function messageBody(state: State, text: string): string {
       })
     }
     case 'signal':
-      return JSON.stringify({
-        envelope: {
-          source: sender.phone,
-          sourceUuid: sender.uuid,
-          sourceDevice: 1,
-          timestamp: now,
-          dataMessage: { timestamp: now, message: text },
-        },
-        account: state.receivingNumber,
-      })
+      return signalNotification(state, now, { dataMessage: { timestamp: now, message: text } })
     case 'telegram':
       return JSON.stringify({
         update_id: now,
@@ -232,6 +223,19 @@ function messageBody(state: State, text: string): string {
         message: { messageId: id, text, sendTime: new Date(now).toISOString() },
       })
   }
+}
+
+/** What signal-cli-rest-api posts: the line of signal-cli's JSON-RPC stream for one received envelope. */
+function signalNotification(state: State, timestamp: number, content: object): string {
+  const { phone, uuid } = state.sender
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'receive',
+    params: {
+      account: state.receivingNumber,
+      envelope: { source: phone, sourceNumber: phone, sourceUuid: uuid, sourceDevice: 1, timestamp, ...content },
+    },
+  })
 }
 
 // ── WhatsApp batches ────────────────────────────────────────────────
@@ -298,6 +302,9 @@ function providerHeaders(state: State, hubId: string, body: string, secret: stri
       headers['X-Telegram-Bot-Api-Secret-Token'] = secret
       break
     case 'signal':
+      // signal-cli-rest-api sends the credentials in its RECEIVE_WEBHOOK_URL as Basic auth.
+      headers['Authorization'] = `Basic ${Buffer.from(`signal:${secret}`).toString('base64')}`
+      break
     case 'rcs':
       headers['Authorization'] = `Bearer ${secret}`
       break
@@ -584,6 +591,13 @@ When('the provider delivers that message correctly signed', async ({ request, wo
   const state = getWebhooks(world)
   if (!state.faultedText) throw new Error('No faulted delivery to retry')
   state.delivery = signedDelivery(state, state.faultedText)
+  await send(request, state, state.delivery)
+})
+
+When('the Signal bridge delivers an envelope that carries no message', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  // A message this account sent from a linked device, synced back to the bridge.
+  state.delivery = signedDelivery(state, signalNotification(state, Date.now(), { syncMessage: {} }))
   await send(request, state, state.delivery)
 })
 

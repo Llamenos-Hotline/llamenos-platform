@@ -127,6 +127,13 @@ Feature: Inbound messaging webhooks
       | telegram |
       | rcs      |
 
+  Scenario: A Signal envelope that carries no message is acknowledged and stores nothing
+    Given inbound "signal" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the Signal bridge delivers an envelope that carries no message
+    Then the webhook accepts the message
+    And the hub has no conversation
+
   Scenario: A message redelivered long after it was stored is not stored again
     Given inbound "telegram" messaging is configured for the deployment
     And the hub has an admin who can read its messages

@@ -148,10 +148,14 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
       return { transport, body, headers: { ...JSON_TYPE, 'X-Hub-Signature-256': `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}` } }
     }
     case 'signal':
+      // signal-cli-rest-api posts signal-cli's JSON-RPC line; the secret is the password in its webhook URL.
       return {
         transport,
-        body: JSON.stringify({ envelope: { source: `+${from}`, timestamp: Number(id), dataMessage: { timestamp: Number(id), message: text } }, account: to }),
-        headers: { ...JSON_TYPE, Authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'receive', params: {
+          account: to,
+          envelope: { source: `+${from}`, sourceNumber: `+${from}`, timestamp: Number(id), dataMessage: { timestamp: Number(id), message: text } },
+        } }),
+        headers: { ...JSON_TYPE, Authorization: `Basic ${Buffer.from(`signal:${SECRET}`).toString('base64')}` },
       }
     case 'telegram':
       return {
