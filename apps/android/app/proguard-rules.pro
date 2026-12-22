@@ -53,8 +53,8 @@
 -dontwarn org.openjsse.**
 
 # Release logcat (#3916, #3940): remove the calls through which OkHttp and UnifiedPush write
-# to logcat. The `checkReleaseLibraryLogcat` Gradle task runs R8 with this file and fails if a
-# write survives.
+# to logcat. The `checkReleaseLibraryLogcat` Gradle task runs R8 with this file on those two
+# libraries and fails if a write survives.
 # Platform.log(), whose Android implementations call android.util.Log.
 -assumenosideeffects class okhttp3.internal.platform.Platform {
     public void log(...);
@@ -65,8 +65,8 @@
     void androidLog$okhttp(...);
 }
 # UnifiedPush calls android.util.Log itself; this rule reaches only its classes. R8 (9.5.3)
-# applies it to calls without a Throwable, which covers MessagingReceiver's exception message.
-# WebPushKeysEntries23's Log.e with a stack trace survives it (recorded on #3916).
+# applies it to calls without a Throwable, which covers MessagingReceiver's exception message;
+# the android.util.Log rule below covers the calls with one.
 -maximumremovedandroidloglevel 7 class org.unifiedpush.android.connector.** { *; }
 
 # Hilt
@@ -120,14 +120,29 @@
 }
 -dontwarn kotlinx.coroutines.**
 
-# Strip debug and verbose log calls from release builds (L05/L06).
-# R8 treats these as side-effect-free and removes them entirely.
-# This is a second layer only: the release logcat decision (#3916) is enforced by
-# org.llamenos.hotline.logging.AppLog, the one place app log calls go through —
-# never rely on this stripping alone.
+# Release logcat (#3916): remove every android.util.Log call that passes a Throwable, in the
+# app and in every library, so no release build prints an exception message or stack trace
+# through Log. getStackTraceString goes where its result is unused; R8 cannot remove a call
+# whose result is used, which `checkReleaseLibraryLogcat` then reports.
+# Debug and verbose calls (L05/L06) go in every form.
+# The app's own log calls go through org.llamenos.hotline.logging.AppLog, which passes no
+# Throwable in release — never rely on this stripping to redact what it is given.
 -assumenosideeffects class android.util.Log {
-    public static int d(...);
     public static int v(...);
+    public static int d(...);
+    public static int i(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int w(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int w(java.lang.String, java.lang.Throwable);
+    public static int e(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int wtf(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int wtf(java.lang.String, java.lang.Throwable);
+    public static java.lang.String getStackTraceString(java.lang.Throwable);
+}
+# CameraX's DeferrableSurface is the one caller that uses that result: in a debug-only block
+# it keeps its construction stack trace, to print with Log.e if it terminates badly. Release
+# strips debug logging, so CameraX's debug guard is false there.
+-assumevalues class androidx.camera.core.Logger {
+    public static boolean isDebugEnabled(java.lang.String) return false;
 }
 
 # Keep exception class NAMES (#3916, F5). AppLog renders a release log's cause as its
