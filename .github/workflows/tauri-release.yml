@@ -414,6 +414,14 @@ jobs:
           VOICE_TARGET: ${{ matrix.voice_target }}
         run: bun run tauri:build -- --features voice --config "apps/desktop/tauri.voice.${VOICE_TARGET}.conf.json"
 
+      # Tauri's bundler copies a GStreamer plugin prebuilt by the Tauri project into the
+      # .deb and .rpm, with no option to leave it out (#3976). It is never loaded. Prove,
+      # before anything is signed, that it is the pinned upstream file the SBOM records
+      # and that the packages hold no other binary nothing accounts for.
+      - name: Account for the binaries in the Linux packages
+        if: matrix.platform == 'ubuntu-22.04'
+        run: bun scripts/release/check-linux-asset-plugin.ts --find apps/desktop/target
+
       # `createUpdaterArtifacts: true` (Tauri v2 layout) makes the bundler sign
       # its updater artifacts itself: on Linux the .AppImage, .deb and .rpm; on
       # Windows the -setup.exe and .msi; on macOS only the .app.tar.gz. The macOS
@@ -482,8 +490,9 @@ jobs:
 
       # Upload build artifacts.
       #
-      # bundle.targets is "all" (tauri.conf.json) with no per-OS overrides, so each
-      # platform produces BOTH a human-installable installer AND a separate, smaller
+      # bundle.targets (tauri.conf.json) lists the installer types, and each runner builds
+      # the ones its OS supports. With no per-OS overrides, each platform produces BOTH a
+      # human-installable installer AND a separate, smaller
       # "updater artifact" (createUpdaterArtifacts: true) used only by the in-app
       # updater. Per Tauri v2 docs, these are NOT the same file:
       #   - macOS:   *.dmg (installable)              + *.app.tar.gz (updater-only)
@@ -570,6 +579,15 @@ jobs:
             echo "::error::the SBOM has no components; refusing to hand an empty SBOM to the release job"
             exit 1
           fi
+
+      # The binary cdxgen cannot see: Tauri's bundler embeds it in the Linux packages
+      # (#3976), and the Linux build leg proves they hold exactly this file.
+      - name: Record Tauri's prebuilt GStreamer plugin in the SBOM
+        run: |
+          set -euo pipefail
+          jq --slurpfile plugin scripts/release/linux-asset-plugin.cdx.json '.components += $plugin' \
+            sbom-desktop.cdx.json > sbom-with-plugin.json
+          mv sbom-with-plugin.json sbom-desktop.cdx.json
 
       - name: Upload SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
