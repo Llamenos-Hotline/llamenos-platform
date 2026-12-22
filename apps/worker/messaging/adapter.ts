@@ -9,6 +9,14 @@ import type { MessageDeliveryStatus } from '../types'
 export interface MessagingAdapter {
   readonly channelType: MessagingChannelType
 
+  /**
+   * For a provider that puts several messages and statuses in one delivery: one
+   * request for each, shaped as a delivery of its own, in the provider's order.
+   * The router calls it after the signature check, and the methods below then
+   * read one of them. Absent: a delivery is one message or event.
+   */
+  splitDelivery?(request: Request): Promise<Request[]>
+
   // Inbound: parse provider-specific webhook into normalized message
   parseIncomingMessage(request: Request): Promise<IncomingMessage>
 

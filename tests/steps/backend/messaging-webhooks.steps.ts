@@ -35,7 +35,7 @@ import {
   type TestHpkeRecipient,
 } from '../../crypto-helpers'
 import { TestDB } from '../../db-helpers'
-import { uniqueCallerNumber } from '../../simulation-helpers'
+import { simulateOutboundMessage, uniqueCallerNumber } from '../../simulation-helpers'
 
 const BASE_URL = process.env.TEST_HUB_URL || 'http://localhost:3000'
 const STATE_KEY = 'messaging_webhooks'
@@ -76,6 +76,22 @@ interface Actor {
   recipient: TestHpkeRecipient
 }
 
+/** One message of a batched WhatsApp delivery, as Meta writes it. */
+interface WhatsAppMessage {
+  from: string
+  id: string
+  timestamp: string
+  type: 'text'
+  text: { body: string }
+}
+
+/** A reply the provider accepted, which its delivery statuses name. */
+interface Reply {
+  conversationId: string
+  messageId: string
+  externalId: string
+}
+
 interface State {
   channel: MessagingChannelType
   /** SMS is delivered by the deployment's telephony provider: Twilio signs the URL, Vonage only the body. */
@@ -97,6 +113,9 @@ interface State {
   /** Answers to copies of one delivery sent at the same moment. */
   answers?: WebhookAnswer[]
   createdHubs: string[]
+  /** The messages of the batch delivered last. */
+  batch?: WhatsAppMessage[]
+  replies?: Reply[]
   wroteGlobalProvider: boolean
   storeFails: boolean
 }
@@ -215,6 +234,46 @@ function messageBody(state: State, text: string): string {
   }
 }
 
+// ── WhatsApp batches ────────────────────────────────────────────────
+
+/** The names a step lists as one string: "First, Second". */
+const listed = (names: string) => names.split(',').map((name) => name.trim())
+
+/** A text message from the scenario's sender, or from the `nth` person after them. */
+function whatsAppMessage(state: State, text: string, nth = 0): WhatsAppMessage {
+  return {
+    from: String(BigInt(state.sender.phone.slice(1)) + BigInt(nth)),
+    id: `wamid.${randomBytes(16).toString('hex')}`,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+    type: 'text',
+    text: { body: `${text} ${state.ref}` },
+  }
+}
+
+/** One `changes[]` item: what arrived on, or happened to, one business number. */
+function whatsAppChange(
+  number: string,
+  { messages, statuses }: { messages?: WhatsAppMessage[]; statuses?: object[] },
+): object {
+  return {
+    field: 'messages',
+    value: {
+      messaging_product: 'whatsapp',
+      metadata: { display_phone_number: number.slice(1), phone_number_id: 'bdd-phone-number-id' },
+      ...(messages && { contacts: messages.map((m) => ({ profile: { name: 'Caller' }, wa_id: m.from })), messages }),
+      ...(statuses && { statuses }),
+    },
+  }
+}
+
+/** One webhook, each list of changes under its own `entry[]` item. */
+function whatsAppDelivery(state: State, ...entries: object[][]): Delivery {
+  return signedDelivery(state, JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: entries.map((changes) => ({ id: 'bdd-business-account', changes })),
+  }))
+}
+
 /** The headers the provider authenticates `body` with, keyed by `secret`; none when `secret` is null. */
 function providerHeaders(state: State, hubId: string, body: string, secret: string | null): Record<string, string> {
   const headers: Record<string, string> = {
@@ -308,6 +367,9 @@ interface StoredConversation {
 }
 
 interface StoredMessage {
+  id: string
+  externalId?: string
+  status?: string
   direction: string
   encryptedContent: string
   readerEnvelopes: Array<{ pubkey: string; enc: string; ct: string }>
@@ -343,6 +405,18 @@ async function readableTexts(messages: StoredMessage[], reader: Actor): Promise<
     texts.push(decryptStoredRecordContent(message.encryptedContent, key))
   }
   return texts
+}
+
+/** Every conversation of the hub, each with its messages. */
+async function hubThreads(request: APIRequestContext, hubId: string, reader: Actor): Promise<Array<{ id: string; messages: StoredMessage[] }>> {
+  const conversations = await listConversations(request, hubId, reader)
+  return Promise.all(conversations.map(async ({ id }) => {
+    const { status, data } = await apiGet<{ messages: StoredMessage[] }>(
+      request, `/hubs/${hubId}/conversations/${id}/messages`, reader.seedHex,
+    )
+    expect(status).toBe(200)
+    return { id, messages: data.messages }
+  }))
 }
 
 /** A volunteer whose device `createVolunteerViaApi` registered, with the key it registered. */
@@ -614,7 +688,138 @@ When('the RCS webhook address is probed', async ({ request, world }) => {
   state.answer = { status: res.status(), headers: res.headers(), body: await res.text() }
 })
 
+When('Meta delivers one webhook batching the messages {string}', async ({ request, world }, texts: string) => {
+  const state = getWebhooks(world)
+  // Two people, and the last message under an entry of its own.
+  state.batch = listed(texts).map((text, i) => whatsAppMessage(state, text, i % 2))
+  const change = (messages: WhatsAppMessage[]) => whatsAppChange(state.receivingNumber, { messages })
+  state.delivery = whatsAppDelivery(state, [change(state.batch.slice(0, -1))], [change(state.batch.slice(-1))])
+  await send(request, state, state.delivery)
+})
+
+When('Meta redelivers only the message {string} from that batch', async ({ request, world }, text: string) => {
+  const state = getWebhooks(world)
+  const message = state.batch?.find((m) => m.text.body === `${text} ${state.ref}`)
+  if (!message) throw new Error(`No batched message says ${text}`)
+  await send(request, state, whatsAppDelivery(state, [whatsAppChange(state.receivingNumber, { messages: [message] })]))
+})
+
+When('the second message the hub stores cannot be written', async ({ world }) => {
+  const state = getWebhooks(world)
+  state.storeFails = true
+  await TestDB.failMessageStore(state.hubId, { only: 2 })
+})
+
+When('the provider accepts a reply to {string} and a reply to {string}', async ({ request, world }, first: string, second: string) => {
+  const state = getWebhooks(world)
+  const admin = requireAdmin(state)
+  const replies: Reply[] = []
+  for (const text of [first, second]) {
+    const threads = await hubThreads(request, state.hubId, admin)
+    let thread: { id: string; inbound: StoredMessage } | undefined
+    for (const { id, messages } of threads) {
+      for (const message of messages) {
+        if ((await readableTexts([message], admin)).includes(`${text} ${state.ref}`)) thread = { id, inbound: message }
+      }
+    }
+    if (!thread) throw new Error(`No conversation holds ${text}`)
+    const claimed = await apiPost(request, `/hubs/${state.hubId}/conversations/${thread.id}/claim`, {}, admin.seedHex)
+    expect(claimed.status).toBe(200)
+    // What the reply says does not matter here, so it borrows the sealed message it answers.
+    const { messageId } = await simulateOutboundMessage(request, {
+      conversationId: thread.id,
+      encryptedContent: thread.inbound.encryptedContent,
+      readerEnvelopes: thread.inbound.readerEnvelopes,
+    })
+    const stored = (await hubThreads(request, state.hubId, admin)).flatMap((t) => t.messages).find((m) => m.id === messageId)
+    replies.push({ conversationId: thread.id, messageId, externalId: stored!.externalId! })
+  }
+  state.replies = replies
+})
+
+When('Meta reports the first reply delivered and the second read, batched with the message {string}', async ({ request, world }, text: string) => {
+  const state = getWebhooks(world)
+  const [first, second] = state.replies!
+  const status = (reply: Reply, value: string) => ({
+    id: reply.externalId, status: value, timestamp: String(Math.floor(Date.now() / 1000)), recipient_id: state.sender.phone.slice(1),
+  })
+  state.delivery = whatsAppDelivery(
+    state,
+    // The last one is a status the server does not record; it must not refuse the batch.
+    [whatsAppChange(state.receivingNumber, { statuses: [status(first, 'delivered'), status(second, 'read'), status(second, 'deleted')] })],
+    [whatsAppChange(state.receivingNumber, { messages: [whatsAppMessage(state, text)] })],
+  )
+  await send(request, state, state.delivery)
+})
+
+When("Meta delivers one webhook batching {string} for the hub and {string} for the second hub's number", async ({ request, world }, ours: string, theirs: string) => {
+  const state = getWebhooks(world)
+  const otherNumber = uniqueCallerNumber()
+  await declareNumbers(request, state.second!.hubId, [otherNumber])
+  state.delivery = whatsAppDelivery(state, [
+    whatsAppChange(state.receivingNumber, { messages: [whatsAppMessage(state, ours)] }),
+    whatsAppChange(otherNumber, { messages: [whatsAppMessage(state, theirs, 1)] }),
+  ])
+  await send(request, state, state.delivery)
+})
+
+When("the hub admin's reply in each chat is sent as Telegram message {int}", async ({ request, world, $tags }, messageId: number) => {
+  const state = getWebhooks(world)
+  const admin = requireAdmin(state)
+  const telegram = { botToken: '1:bdd-bot-token', webhookSecret: state.secrets.signing }
+  // With the channel off, a development server's simulated provider takes the send,
+  // and the id given here stands for the one Telegram answers with. Nothing leaves the server.
+  await writeGlobalMessagingConfig(request, world, $tags, { telegram: { ...telegram, enabled: false } })
+  for (const { id } of await listConversations(request, state.hubId, admin)) {
+    const { status, data } = await apiPost(
+      request, `/hubs/${state.hubId}/conversations/${id}/messages`,
+      { plaintextForSending: 'We are here', externalId: String(messageId) }, admin.seedHex,
+    )
+    expect(status, JSON.stringify(data)).toBe(201)
+  }
+  await writeGlobalMessagingConfig(request, world, $tags, { telegram: { ...telegram, enabled: true } })
+})
+
+When('the same sender delivers {string} as Telegram message {int}', async ({ request, world }, text: string, messageId: number) => {
+  const state = getWebhooks(world)
+  const update = JSON.parse(messageBody(state, `${text} ${state.ref}`)) as { message: { message_id: number } }
+  update.message.message_id = messageId
+  state.delivery = signedDelivery(state, JSON.stringify(update))
+  await send(request, state, state.delivery)
+})
+
 // ── Then ────────────────────────────────────────────────────────────
+
+Then('the hub holds exactly the inbound messages {string}', async ({ request, world }, texts: string) => {
+  const state = getWebhooks(world)
+  const admin = requireAdmin(state)
+  const threads = await hubThreads(request, state.hubId, admin)
+  const inbound = threads.flatMap((t) => t.messages).filter((m) => m.direction === 'inbound')
+  expect(inbound).toHaveLength(listed(texts).length)
+  expect((await readableTexts(inbound, admin)).sort()).toEqual(listed(texts).map((t) => `${t} ${state.ref}`).sort())
+})
+
+Then('the replies show as {string} and {string}', async ({ request, world }, first: string, second: string) => {
+  const state = getWebhooks(world)
+  const messages = (await hubThreads(request, state.hubId, requireAdmin(state))).flatMap((t) => t.messages)
+  expect(state.replies!.map((reply) => messages.find((m) => m.id === reply.messageId)?.status)).toEqual([first, second])
+})
+
+Then('each of the {int} conversations holds the reply', async ({ request, world }, count: number) => {
+  const state = getWebhooks(world)
+  const threads = await hubThreads(request, state.hubId, requireAdmin(state))
+  expect(threads.map((t) => t.messages.map((m) => m.direction).sort())).toEqual(
+    Array.from({ length: count }, () => ['inbound', 'outbound']),
+  )
+})
+
+Then('one conversation holds 2 inbound messages and the reply', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const threads = await hubThreads(request, state.hubId, requireAdmin(state))
+  expect(threads.map((t) => t.messages.map((m) => m.direction).sort().join()).sort()).toEqual(
+    ['inbound,inbound,outbound', 'inbound,outbound'],
+  )
+})
 
 Then('the webhook accepts the message', async ({ world }) => {
   const answer = getWebhooks(world).answer!

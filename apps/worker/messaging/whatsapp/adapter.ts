@@ -12,15 +12,27 @@ import type { MessageDeliveryStatus } from '../../types'
 import type { WhatsAppConfig } from '@shared/types'
 import type {
   MetaWebhookPayload,
+  MetaWebhookValue,
   MetaInboundMessage,
   TwilioWhatsAppInbound,
 } from './types'
 import { receivingNumber } from '../hub-binding'
+import { createLogger } from '../../lib/logger'
 import { MetaDirectClient } from './meta-client'
 import { TwilioWhatsAppClient } from './twilio-client'
 
 /** Union type for the underlying client */
 type WhatsAppClient = MetaDirectClient | TwilioWhatsAppClient
+
+const logger = createLogger('whatsapp')
+
+/** The Meta statuses the server records, as its own. Any other is not stored. */
+const META_STATUSES: Partial<Record<string, MessageDeliveryStatus>> = {
+  sent: 'sent',
+  delivered: 'delivered',
+  read: 'read',
+  failed: 'failed',
+}
 
 /**
  * WhatsAppAdapter -- implements MessagingAdapter for WhatsApp.
@@ -77,6 +89,44 @@ export class WhatsAppAdapter implements MessagingAdapter {
     Object.defineProperty(adapter, 'client', { value: client })
     Object.defineProperty(adapter, 'integrationMode', { value: config.integrationMode })
     return adapter
+  }
+
+  /**
+   * Meta can put several messages and statuses in one webhook, under several
+   * `entry[]` and `changes[]` items, and promises no particular grouping. Each
+   * comes out as a delivery holding only what concerns it, so that it reads the
+   * same however a retry groups it. Twilio sends one per request.
+   *
+   * https://developers.facebook.com/docs/graph-api/webhooks/getting-started
+   */
+  async splitDelivery(request: Request): Promise<Request[]> {
+    if (this.integrationMode === 'twilio') return [request]
+    const payload = await request.clone().json() as MetaWebhookPayload
+
+    return payload.entry.flatMap((entry) => entry.changes.flatMap((change) => {
+      const { messaging_product, metadata, contacts, messages = [], statuses = [], errors } = change.value
+      if (errors?.length) logger.warn('Meta reported webhook errors', { codes: errors.map((e) => e.code) })
+
+      const values: MetaWebhookValue[] = [
+        ...messages.map((message) => ({
+          messaging_product,
+          metadata,
+          contacts: contacts?.filter((contact) => contact.wa_id === message.from),
+          messages: [message],
+        })),
+        ...statuses
+          .filter((status) => status.id && META_STATUSES[status.status])
+          .map((status) => ({ messaging_product, metadata, statuses: [status] })),
+      ]
+      return values.map((value) => {
+        const one: MetaWebhookPayload = { object: payload.object, entry: [{ id: entry.id, changes: [{ field: change.field, value }] }] }
+        return new Request(request.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(one),
+        })
+      })
+    }))
   }
 
   /**
@@ -366,15 +416,7 @@ export class WhatsAppAdapter implements MessagingAdapter {
       const status = statuses[0]
       if (!status.id || !status.status) return null
 
-      // Map Meta status to our normalized status
-      const statusMap: Record<string, MessageDeliveryStatus> = {
-        'sent': 'sent',
-        'delivered': 'delivered',
-        'read': 'read',
-        'failed': 'failed',
-      }
-
-      const normalizedStatus = statusMap[status.status]
+      const normalizedStatus = META_STATUSES[status.status]
       if (!normalizedStatus) return null
 
       return {
