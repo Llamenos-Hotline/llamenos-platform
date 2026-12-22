@@ -5,7 +5,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import type { AppEnv, WebAuthnCredential } from '../types'
 import { uint8ArrayToBase64URL, checkRateLimit } from '../lib/helpers'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
-import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse } from '../lib/webauthn'
+import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin } from '../lib/webauthn'
 import { auth as authMiddleware } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
 import { audit } from '../services/audit'
@@ -77,15 +77,19 @@ webauthn.post('/login/verify',
     if (verifyLimited) return c.json({ error: 'Too many requests. Try again later.' }, 429)
     const body = c.req.valid('json')
     const assertion = body.assertion as unknown as AuthenticationResponseJSON
-    const origin = new URL(c.req.url).origin
+    const origin = webauthnOrigin(c.req.raw)
     const rpID = new URL(c.req.url).hostname
 
-    let challengeData: { challenge: string; allowedCredIds: string[] | null }
+    let challengeData: { challenge: string; pubkey: string | null; allowedCredIds: string[] | null }
     try {
       challengeData = await services.identity.getWebAuthnChallenge(body.challengeId)
     } catch {
       return c.json({ error: 'Invalid or expired challenge' }, 400)
     }
+
+    // Only a registration challenge names a user. It answers a different ceremony,
+    // so here it is as good as no challenge at all.
+    if (challengeData.pubkey !== null) return c.json({ error: 'Invalid or expired challenge' }, 400)
 
     const { credentials } = await services.identity.getAllWebAuthnCredentials()
     const matched = credentials.find(cr => cr.id === assertion.id)
@@ -99,6 +103,9 @@ webauthn.post('/login/verify',
     try {
       const verification = await verifyAuthResponse(assertion, matched, challengeData.challenge, origin, rpID)
       if (!verification.verified) return c.json({ error: 'Authentication failed' }, 401)
+      // A passkey outlives its owner's deactivation; the account behind it does not.
+      const owner = await services.identity.getUserInternal(matched.ownerPubkey)
+      if (!owner?.active) return c.json({ error: 'Authentication failed' }, 401)
       await services.identity.updateWebAuthnCounter({
         pubkey: matched.ownerPubkey,
         credId: matched.id,
@@ -174,7 +181,7 @@ webauthn.post('/register/verify',
     const pubkey = c.get('pubkey')
     const body = c.req.valid('json')
     const attestation = body.attestation as unknown as RegistrationResponseJSON
-    const origin = new URL(c.req.url).origin
+    const origin = webauthnOrigin(c.req.raw)
     const rpID = new URL(c.req.url).hostname
 
     let challengeData: { challenge: string; pubkey: string | null }
@@ -184,8 +191,9 @@ webauthn.post('/register/verify',
       return c.json({ error: 'Invalid or expired challenge' }, 400)
     }
 
-    // B-M14: Verify challenge was bound to this user (registration challenges store pubkey)
-    if (challengeData.pubkey && challengeData.pubkey !== pubkey) {
+    // B-M14: a registration challenge is bound to the user it was issued to. One
+    // bound to nobody is a sign-in challenge, which registers nothing.
+    if (challengeData.pubkey !== pubkey) {
       return c.json({ error: 'Challenge not bound to this user' }, 400)
     }
 

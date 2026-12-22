@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**ခွင့်ပြုချက်:** `calls:read-history`
+**ခွင့်ပြုချက်:** `calls:read-history` (hub ၏ ခေါ်ဆိုမှုအားလုံး) သို့မဟုတ် `calls:read-own-history` (hub ၏ ဝင်ရောက်ခွင့်ကာလအတွင်း သင်ဖြေကြားခဲ့သော ခေါ်ဆိုမှုများသာ)။
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**ခွင့်ပြုချက်:** `calls:answer`။ သင့်ခေါ်ဆိုမှုမဟုတ်ပါက `403` ကို ပြန်ပေးသည်။
+**ခွင့်ပြုချက်:** `calls:hangup`။ သင့်ခေါ်ဆိုမှုမဟုတ်ပါက `403` ကို ပြန်ပေးသည်။
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**ခွင့်ပြုချက်:** `calls:answer`။ ခေါ်ဆိုမှုကို စပမ်းအဖြစ် မှတ်သားသည်။
+**ခွင့်ပြုချက်:** `calls:report-spam`။ ခေါ်ဆိုမှုကို စပမ်းအဖြစ် မှတ်သားသည်။
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**ခွင့်ပြုချက်:** `calls:read-recording` သို့မဟုတ် ဖြေကြားသော စေတနာ့ဝန်ထမ်း။
+**ခွင့်ပြုချက်:** `calls:read-active` အပြင် `calls:read-recording` သို့မဟုတ် ခေါ်ဆိုမှုကို ဖြေကြားခဲ့သော စေတနာ့ဝန်ထမ်း ဖြစ်ရန် လိုအပ်သည်။ ခေါ်ဆိုမှုပြီးဆုံးပြီးနောက် ဖြေကြားသော စေတနာ့ဝန်ထမ်းသည် ခေါ်ဆိုမှုမှတ်တမ်း ခွင့်ပြုချက်တစ်ခုလည်း လိုအပ်သည်— `calls:read-history`၊ သို့မဟုတ် ခေါ်ဆိုမှုသည် hub ၏ ဝင်ရောက်ခွင့်ကာလအတွင်း ရှိနေစဉ် `calls:read-own-history`။
+
+အခြားမည်သူမဆို အသံဖမ်းချက် ရှိသည်ဖြစ်စေ မရှိသည်ဖြစ်စေ `403` ရရှိသည်။ ခွင့်ပြုထားသော အသုံးပြုသူသည် အသံဖမ်းချက်မရှိပါက `404` ရရှိသည်။ ပြန်ဖွင့်မှုတိုင်းကို hub ၏ စစ်ဆေးမှုမှတ်တမ်းတွင် ရေးသားသည် (`callRecordingPlayed`)။
 
 **တုံ့ပြန်မှု:** `Cache-Control: private, no-store` ပါသော `audio/wav` binary။
 

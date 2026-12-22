@@ -10,6 +10,20 @@ import {
 } from '@simplewebauthn/server'
 import type { WebAuthnCredential } from '../types'
 
+/**
+ * The origin the browser was on, which it signs into `clientDataJSON`.
+ *
+ * TLS ends at the reverse proxy and the server itself is reached over plain
+ * HTTP, so `request.url` says `http:` for a site the browser loaded over
+ * `https:`. The proxy reports the real scheme in `X-Forwarded-Proto`, believed
+ * under the same condition as the other proxy headers (lib/client-ip.ts).
+ */
+export function webauthnOrigin(request: Request): string {
+  const url = new URL(request.url)
+  const forwardedProto = process.env.TRUST_PROXY_HEADERS === 'true' ? request.headers.get('X-Forwarded-Proto') : null
+  return forwardedProto === 'https' ? `https://${url.host}` : url.origin
+}
+
 export async function generateRegOptions(
   volunteer: { pubkey: string; name: string },
   existingCreds: WebAuthnCredential[],

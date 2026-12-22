@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**مجوز:** `calls:read-history`
+**مجوز:** `calls:read-history` (همه تماس‌های هاب) یا `calls:read-own-history` (فقط تماس‌هایی که خودتان پاسخ داده‌اید، در بازه دسترسی هاب).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**مجوز:** `calls:answer`. `403` را برمی‌گرداند اگر تماس شما نباشد.
+**مجوز:** `calls:hangup`. `403` را برمی‌گرداند اگر تماس شما نباشد.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**مجوز:** `calls:answer`. تماس را به عنوان هرزنامه علامت‌گذاری می‌کند.
+**مجوز:** `calls:report-spam`. تماس را به عنوان هرزنامه علامت‌گذاری می‌کند.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**مجوز:** `calls:read-recording` یا داوطلب پاسخ‌دهنده.
+**مجوز:** `calls:read-active`، به‌علاوه `calls:read-recording` یا اینکه داوطلبی باشید که تماس را پاسخ داده است. پس از پایان تماس، داوطلب پاسخ‌دهنده به یک مجوز تاریخچه تماس نیز نیاز دارد: `calls:read-history`، یا `calls:read-own-history` تا زمانی که تماس در بازه دسترسی هاب باشد.
+
+هر کس دیگری `403` دریافت می‌کند، چه ضبطی وجود داشته باشد و چه نه. کاربر مجاز در صورت نبود ضبط `404` دریافت می‌کند. هر پخش در گزارش ممیزی هاب ثبت می‌شود (`callRecordingPlayed`).
 
 **پاسخ:** باینری `audio/wav` با `Cache-Control: private, no-store`.
 

@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**İzin:** `calls:read-history`
+**İzin:** `calls:read-history` (hub'daki tüm çağrılar) veya `calls:read-own-history` (yalnızca hub'ın erişim süresi içinde sizin yanıtladığınız çağrılar).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**İzin:** `calls:answer`. Çağrı size ait değilse `403` döndürür.
+**İzin:** `calls:hangup`. Çağrı size ait değilse `403` döndürür.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**İzin:** `calls:answer`. Çağrıyı spam olarak işaretler.
+**İzin:** `calls:report-spam`. Çağrıyı spam olarak işaretler.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**İzin:** `calls:read-recording` veya yanıtlayan gönüllü.
+**İzin:** `calls:read-active` ve ayrıca ya `calls:read-recording` izni ya da çağrıyı yanıtlayan gönüllü olmak. Çağrı bittikten sonra yanıtlayan gönüllünün bir çağrı geçmişi iznine de ihtiyacı vardır: `calls:read-history` veya çağrı hub'ın erişim süresi içindeyken `calls:read-own-history`.
+
+Bunların dışındaki herkes, kayıt olsun ya da olmasın `403` alır. İzinli kullanıcı, kayıt yoksa `404` alır. Her dinleme hub'ın denetim günlüğüne yazılır (`callRecordingPlayed`).
 
 **Yanıt:** `audio/wav` ikili, `Cache-Control: private, no-store` ile birlikte.
 

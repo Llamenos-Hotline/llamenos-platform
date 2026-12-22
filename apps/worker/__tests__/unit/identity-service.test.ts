@@ -167,12 +167,18 @@ describe('IdentityService — Admin Bootstrap', () => {
   })
 
   describe('bootstrapAdmin', () => {
+    /** The check and the insert run on one locked transaction, so only `tx` has them. */
+    function inTransaction<T extends object>(statements: T) {
+      const tx = { execute: vi.fn().mockResolvedValue([]), ...statements }
+      return { db: { transaction: vi.fn(async (run: (t: typeof tx) => Promise<unknown>) => run(tx)) }, tx }
+    }
+
     it('creates admin when none exists', async () => {
       const insertValues = vi.fn().mockReturnValue({
         onConflictDoUpdate: vi.fn().mockResolvedValue(undefined),
       })
 
-      const db = {
+      const { db, tx } = inTransaction({
         select: vi.fn().mockReturnValue({
           from: vi.fn().mockReturnValue({
             where: vi.fn().mockReturnValue({
@@ -183,7 +189,7 @@ describe('IdentityService — Admin Bootstrap', () => {
         insert: vi.fn().mockReturnValue({
           values: insertValues,
         }),
-      }
+      })
 
       const svc = new IdentityService(db as never, undefined, KEK)
       await svc.bootstrapAdmin('new-admin-pk')
@@ -193,10 +199,12 @@ describe('IdentityService — Admin Bootstrap', () => {
       expect(vals.pubkey).toBe('new-admin-pk')
       expect(vals.roles).toEqual(['role-super-admin'])
       expect(vals.active).toBe(true)
+      // The lock is taken before anyone looks for an admin.
+      expect(tx.execute.mock.invocationCallOrder[0]).toBeLessThan(tx.select.mock.invocationCallOrder[0])
     })
 
     it('throws 403 when admin already exists', async () => {
-      const db = {
+      const { db } = inTransaction({
         select: vi.fn().mockReturnValue({
           from: vi.fn().mockReturnValue({
             where: vi.fn().mockReturnValue({
@@ -204,7 +212,7 @@ describe('IdentityService — Admin Bootstrap', () => {
             }),
           }),
         }),
-      }
+      })
 
       const svc = new IdentityService(db as never, undefined, KEK)
       await expect(svc.bootstrapAdmin('new-pk')).rejects.toThrow('Admin already exists')
