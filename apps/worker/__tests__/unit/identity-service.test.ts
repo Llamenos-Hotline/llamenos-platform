@@ -67,11 +67,7 @@ function makeUserRow(overrides: Partial<{
   }
 }
 
-/**
- * A db that records a plain (non-transactional) update. Global `roles` carry no
- * hub-admin authority (D1, #2190), so rewriting them does not run under the
- * admin invariant — only `hubRoles` and deactivation do.
- */
+/** A db that records a plain (non-transactional) update. */
 function plainUpdateDb(updatedRow: ReturnType<typeof makeUserRow>) {
   const updateSet = vi.fn()
   const db = {
@@ -82,6 +78,30 @@ function plainUpdateDb(updatedRow: ReturnType<typeof makeUserRow>) {
     }),
     transaction: vi.fn(),
   }
+  return { db, updateSet }
+}
+
+/**
+ * A db for an update that runs in a transaction because it can take away the
+ * super-admin role: it reads the user's row, then who the super-admins are.
+ */
+function guardedUpdateDb(updatedRow: ReturnType<typeof makeUserRow>, superAdmins: string[]) {
+  const updateSet = vi.fn().mockReturnValue({
+    where: () => ({ returning: async () => [updatedRow] }),
+  })
+  const tx = {
+    execute: async () => [],
+    select: () => ({
+      from: () => ({
+        where: () => Object.assign(
+          Promise.resolve(superAdmins.map(pubkey => ({ pubkey, active: true, status: 'active', hubRoles: [] }))),
+          { for: () => ({ limit: async () => [updatedRow] }) },
+        ),
+      }),
+    }),
+    update: () => ({ set: updateSet }),
+  }
+  const db = { transaction: async (run: (t: typeof tx) => Promise<unknown>) => run(tx) }
   return { db, updateSet }
 }
 
@@ -134,88 +154,64 @@ function makeSessionRow(overrides: Partial<{
 // ---------------------------------------------------------------------------
 
 describe('IdentityService — Admin Bootstrap', () => {
-  describe('hasAdmin', () => {
-    it('returns false when no super-admin exists', async () => {
-      const db = {
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([]),
-            }),
-          }),
+  /**
+   * The two facts the server asks about, keyed by table: the record that the
+   * instance has had an admin (`system_settings`) and the accounts holding
+   * role-super-admin (`users`). `recorded` is what writing the record returns:
+   * empty when an earlier write already made it.
+   */
+  function instanceDb(state: { claimedAt?: Date; superAdmins?: string[] }) {
+    const adminRows = (state.superAdmins ?? []).map(pubkey => ({ pubkey }))
+    const userValues = vi.fn().mockReturnValue({ onConflictDoUpdate: vi.fn().mockResolvedValue(undefined) })
+    const recorded = state.claimedAt ? [] : [{ id: 1 }]
+    const statements = {
+      select: () => ({
+        from: (table: Table) => ({
+          where: () => getTableName(table) === 'system_settings'
+            ? Promise.resolve([{ firstAdminClaimedAt: state.claimedAt ?? null }])
+            : { limit: async () => adminRows },
         }),
-      }
-      const svc = new IdentityService(db as never, undefined, KEK)
-      const result = await svc.hasAdmin()
-      expect(result).toEqual({ hasAdmin: false })
+      }),
+      insert: (table: Table) => getTableName(table) === 'system_settings'
+        ? { values: () => ({ onConflictDoUpdate: () => ({ returning: async () => recorded }) }) }
+        : { values: userValues },
+    }
+    const db = { ...statements, transaction: async (run: (tx: typeof statements) => Promise<unknown>) => run(statements) }
+    return { svc: new IdentityService(db as never, undefined, KEK), userValues }
+  }
+
+  describe('hasAdmin', () => {
+    it('is false on an instance with no record and no super-admin', async () => {
+      expect(await instanceDb({}).svc.hasAdmin()).toEqual({ hasAdmin: false })
     })
 
-    it('returns true when active super-admin exists', async () => {
-      const db = {
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([{ pubkey: 'admin-pk' }]),
-            }),
-          }),
-        }),
-      }
-      const svc = new IdentityService(db as never, undefined, KEK)
-      const result = await svc.hasAdmin()
-      expect(result).toEqual({ hasAdmin: true })
+    it('stays true from the record when no super-admin is left', async () => {
+      expect(await instanceDb({ claimedAt: new Date() }).svc.hasAdmin()).toEqual({ hasAdmin: true })
+    })
+
+    it('is true when an account holds role-super-admin and nothing was recorded', async () => {
+      expect(await instanceDb({ superAdmins: ['admin-pk'] }).svc.hasAdmin()).toEqual({ hasAdmin: true })
     })
   })
 
   describe('bootstrapAdmin', () => {
-    /** The check and the insert run on one locked transaction, so only `tx` has them. */
-    function inTransaction<T extends object>(statements: T) {
-      const tx = { execute: vi.fn().mockResolvedValue([]), ...statements }
-      return { db: { transaction: vi.fn(async (run: (t: typeof tx) => Promise<unknown>) => run(tx)) }, tx }
-    }
+    it('creates the admin on an instance that never had one', async () => {
+      const { svc, userValues } = instanceDb({})
 
-    it('creates admin when none exists', async () => {
-      const insertValues = vi.fn().mockReturnValue({
-        onConflictDoUpdate: vi.fn().mockResolvedValue(undefined),
-      })
-
-      const { db, tx } = inTransaction({
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([]),
-            }),
-          }),
-        }),
-        insert: vi.fn().mockReturnValue({
-          values: insertValues,
-        }),
-      })
-
-      const svc = new IdentityService(db as never, undefined, KEK)
       await svc.bootstrapAdmin('new-admin-pk')
 
-      expect(insertValues).toHaveBeenCalled()
-      const vals = insertValues.mock.calls[0][0]
-      expect(vals.pubkey).toBe('new-admin-pk')
-      expect(vals.roles).toEqual(['role-super-admin'])
-      expect(vals.active).toBe(true)
-      // The lock is taken before anyone looks for an admin.
-      expect(tx.execute.mock.invocationCallOrder[0]).toBeLessThan(tx.select.mock.invocationCallOrder[0])
+      expect(userValues).toHaveBeenCalledTimes(1)
+      expect(userValues.mock.calls[0][0]).toMatchObject({ pubkey: 'new-admin-pk', roles: ['role-super-admin'], active: true })
     })
 
-    it('throws 403 when admin already exists', async () => {
-      const { db } = inTransaction({
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([{ pubkey: 'existing-admin' }]),
-            }),
-          }),
-        }),
-      })
+    it.each([
+      ['has a record of an admin', { claimedAt: new Date() }],
+      ['holds a super-admin account', { superAdmins: ['existing-admin'] }],
+    ])('throws 403 and writes no account on an instance that %s', async (_what, state) => {
+      const { svc, userValues } = instanceDb(state)
 
-      const svc = new IdentityService(db as never, undefined, KEK)
       await expect(svc.bootstrapAdmin('new-pk')).rejects.toThrow('Admin already exists')
+      expect(userValues).not.toHaveBeenCalled()
     })
   })
 })
@@ -495,7 +491,7 @@ describe('IdentityService — User CRUD', () => {
 
     it('admin can update restricted fields like roles', async () => {
       const updatedRow = makeUserRow({ pubkey: 'pk-1', roles: ['role-admin'] })
-      const { db, updateSet } = plainUpdateDb(updatedRow)
+      const { db, updateSet } = guardedUpdateDb(updatedRow, ['another-admin'])
 
       const svc = new IdentityService(db as never, undefined, KEK)
       await svc.updateUser(
@@ -506,7 +502,15 @@ describe('IdentityService — User CRUD', () => {
 
       const setVals = updateSet.mock.calls[0][0]
       expect(setVals.roles).toEqual(['role-admin'])
-      expect(db.transaction).not.toHaveBeenCalled()
+    })
+
+    it('refuses to take the role from the only super-admin, and writes nothing', async () => {
+      const { db, updateSet } = guardedUpdateDb(makeUserRow({ pubkey: 'pk-1' }), ['pk-1'])
+
+      const svc = new IdentityService(db as never, undefined, KEK)
+
+      await expect(svc.updateUser('pk-1', { roles: ['role-volunteer'] }, true)).rejects.toMatchObject({ status: 409 })
+      expect(updateSet).not.toHaveBeenCalled()
     })
 
     it('never allows overwriting pubkey', async () => {

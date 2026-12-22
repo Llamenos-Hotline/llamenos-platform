@@ -22,7 +22,7 @@ import {
 } from '../db/schema'
 import { anonymiseUserRow, deleteErasedUserRows, removeUserRow, scrubErasedUserFromOtherRows } from './erasure-user-references'
 import { HubNotFoundError, ServiceError } from './service-error'
-import { adminStateOf, assertHubsKeepEffectiveAuthority, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
+import { adminStateOf, assertHubsKeepEffectiveAuthority, assertInstanceKeepsSuperAdmin, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
 import { markHubKeyRotationDue } from '../lib/hub-key'
 import { createLogger } from '../lib/logger'
 import { ERASED_ACTOR, type AuditService } from './audit'
@@ -337,6 +337,8 @@ export class ErasureService {
    * The subject is never counted as their own replacement: `assertHubsKeepEffectiveAuthority`
    * counts the hub's admins excluding them, and its candidate filter (the one
    * `listAdminPubkeys` uses) already drops anyone with an erasure in flight.
+   *
+   * The instance's last super-admin is refused on the same terms (#3947).
    */
   private async assertErasureKeepsHubAdmins(
     tx: Pick<Database, 'select' | 'execute'>,
@@ -347,6 +349,7 @@ export class ErasureService {
     // this row, so it must not be a snapshot a concurrent grant can outdate.
     const [current] = await tx.select().from(users).where(eq(users.pubkey, userId)).for('update').limit(1)
     if (!current) return
+    await assertInstanceKeepsSuperAdmin(tx, userId, mode === 'delete' ? 'delete this user' : 'erase this account')
     try {
       await assertHubsKeepEffectiveAuthority(
         tx,

@@ -106,7 +106,7 @@ interface Harness {
  */
 function terminalFor(value: Promise<unknown[]>) {
   const t = value as Promise<unknown[]> & Record<string, () => unknown>
-  for (const m of ['where', 'orderBy', 'limit']) t[m] = () => t
+  for (const m of ['where', 'orderBy', 'limit', 'for']) t[m] = () => t
   return t
 }
 
@@ -130,21 +130,16 @@ function makeDb(h: Harness) {
   const txUpdate = vi
     .fn()
     .mockReturnValue({ set: () => ({ where: () => Promise.resolve(undefined) }) })
-  // `recovery_session_contributions` is read twice inside the transaction —
-  // the duplicate probe (must be empty) and then the post-insert count — so
-  // its results are a queue, drained in order, while every other table
-  // answers the same rows however often it is read.
-  const contributionReads: unknown[][] = [[], [{ count: 1 }]]
+  // Inside the transaction: the locked session, no share counted yet, and a
+  // threshold of 2, so a single contribution leaves the session 'verified'.
   const txSelect = vi.fn().mockImplementation(() => ({
-    from: (table: Table) => {
-      if (table === recoverySessionContributions) {
-        return terminalFor(Promise.resolve(contributionReads.shift() ?? []))
-      }
-      // Threshold 2, so a single contribution leaves the session 'verified'.
-      return terminalFor(
-        Promise.resolve(table === hubRecoveryGroups ? [{ threshold: 2 }] : []),
-      )
-    },
+    from: (table: Table) => terminalFor(
+      Promise.resolve(
+        table === recoverySessionContributions ? []
+          : table === hubRecoveryGroups ? [{ threshold: 2 }]
+            : h.rows.get(table) ?? [],
+      ),
+    ),
   }))
   const transaction = vi
     .fn()

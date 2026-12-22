@@ -145,6 +145,12 @@ export interface PlatformSettingsSnapshot {
   messaging: string
 }
 
+/** What {@link TestDB.forgetAdmins} took away. */
+export interface AdminRecord {
+  pubkeys: string[]
+  claimedAt: string | null
+}
+
 export class TestDB {
   /**
    * Get a raw row by id from any table.
@@ -566,7 +572,7 @@ export class TestDB {
     if (rows.length !== 1) throw new Error(`backdateWebAuthnChallenge: no challenge ${challengeId}`)
   }
 
-  /** Pubkeys of the active super-admins: what the server's "an admin exists" check counts. */
+  /** Pubkeys of the super-admins who can act. */
   static async activeSuperAdmins(): Promise<string[]> {
     const rows = await (await sql())<{ pubkey: string }[]>`
       SELECT pubkey FROM users WHERE active AND roles @> ARRAY['role-super-admin']::text[]`
@@ -574,10 +580,39 @@ export class TestDB {
   }
 
   /**
-   * Activate or deactivate exactly these users. Taking every super-admin out of
-   * service is the state a fresh instance bootstraps from, and unlike
-   * `/test-reset-no-admin` it can be undone without wiping the database.
+   * Make the instance one that has never had an admin: no account holds
+   * `role-super-admin` and no admin is on record. Unlike `/test-reset-no-admin`
+   * it wipes nothing, and {@link restoreAdmins} undoes it.
    */
+  static async forgetAdmins(): Promise<AdminRecord> {
+    const db = await sql()
+    const admins = await db<{ pubkey: string }[]>`
+      UPDATE users SET roles = array_remove(roles, 'role-super-admin')
+       WHERE roles @> ARRAY['role-super-admin']::text[]
+      RETURNING pubkey`
+    const [settings] = await db<{ claimed_at: string | null }[]>`
+      SELECT first_admin_claimed_at::text AS claimed_at FROM system_settings WHERE id = 1`
+    await db`UPDATE system_settings SET first_admin_claimed_at = NULL WHERE id = 1`
+    return { pubkeys: admins.map(r => r.pubkey), claimedAt: settings?.claimed_at ?? null }
+  }
+
+  /** Put back exactly the admins and the record {@link forgetAdmins} took. */
+  static async restoreAdmins({ pubkeys, claimedAt }: AdminRecord): Promise<void> {
+    const db = await sql()
+    await db`
+      UPDATE users SET roles = array_remove(roles, 'role-super-admin')
+       WHERE roles @> ARRAY['role-super-admin']::text[]`
+    await db`UPDATE users SET roles = array_append(roles, 'role-super-admin') WHERE pubkey = ANY(${pubkeys})`
+    await db`UPDATE system_settings SET first_admin_claimed_at = ${claimedAt}::timestamptz WHERE id = 1`
+  }
+
+  /** Remove a user's row outright, as an erasure or an operator with database access could. */
+  static async removeUser(pubkey: string): Promise<void> {
+    const rows = await (await sql())`DELETE FROM users WHERE pubkey = ${pubkey} RETURNING pubkey`
+    if (rows.length !== 1) throw new Error(`removeUser: no user ${pubkey}`)
+  }
+
+  /** Activate or deactivate exactly these users. */
   static async setUsersActive(pubkeys: string[], active: boolean): Promise<void> {
     await (await sql())`UPDATE users SET active = ${active} WHERE pubkey = ANY(${pubkeys})`
   }
