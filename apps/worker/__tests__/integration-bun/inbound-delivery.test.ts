@@ -118,7 +118,7 @@ const randomDigits = (n: number) => Array.from(randomBytes(n), (b) => String(b %
 
 function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from = `1555${randomDigits(7)}`, text = 'I need help' }: MessageFields): Delivery {
   const now = Date.now()
-  const formData = (params: URLSearchParams) => [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + v).join('')
+  const formData = (params: URLSearchParams) => [...params.entries()].sort().map(([k, v]) => k + v).join('')
   switch (transport) {
     case 'twilio': {
       const params = new URLSearchParams({ MessageSid: `SM${id}`, From: `+${from}`, To: to, Body: text, NumMedia: '0' })
@@ -128,8 +128,8 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
     case 'plivo': {
       // Plivo writes numbers without a leading "+".
       const params = new URLSearchParams({ MessageUUID: id, From: from, To: to.slice(1), Text: text, Type: 'sms' })
-      const url = BASE + hookPath(transport, hubId).split('?')[0]
-      const signature = createHmac('sha256', SECRET).update(`${url}${formData(params)}.nonce`).digest('base64')
+      // V3: the URL with its query, `.`, the sorted POST params, `.`, the nonce.
+      const signature = createHmac('sha256', SECRET).update(`${BASE}${hookPath(transport, hubId)}.${formData(params)}.nonce`).digest('base64')
       return { transport, body: params.toString(), headers: { ...FORM_TYPE, 'X-Plivo-Signature-V3': signature, 'X-Plivo-Signature-V3-Nonce': 'nonce' } }
     }
     case 'vonage': {

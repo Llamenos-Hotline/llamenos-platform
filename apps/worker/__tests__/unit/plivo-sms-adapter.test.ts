@@ -110,79 +110,65 @@ describe('PlivoSMSAdapter', () => {
   // --- validateWebhook ---
 
   describe('validateWebhook', () => {
-    it('rejects missing signature header', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: 'From=%2B15559876543&Text=Hello',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Plivo-Signature-V3-Nonce': 'some-nonce',
-        },
-      })
-      expect(await adapter.validateWebhook(request)).toBe(false)
+    // Known answers made with Plivo's Python SDK 4.64.0 (`utils/signature_v3.py`,
+    // construct_post_url + get_signature_v3) for the token above and this nonce.
+    const NONCE = 'nonce-12345'
+    const URL_WITH_QUERY = 'https://hotline.example/api/messaging/sms/webhook?hub=hub-1&b=2'
+    const SIGNATURE = 'VCVvngk92oQAsy3JRZfrQUQQS0G640cAd6V0Z3UCRVQ='
+    const URL_WITHOUT_QUERY = 'https://hotline.example/api/messaging/sms/webhook'
+    const SIGNATURE_WITHOUT_QUERY = 'Zu/xXz1Z06H2imGNWXZ5OzQ1PQBbMDLc+prAKUP1nYo='
+    // MCC, MNC, Media0, MessageUUID: code-unit order, which a locale sort gets wrong.
+    const BODY = new URLSearchParams({
+      From: '15559876543', To: '15551234567', Text: 'Hello & goodbye = now', Type: 'sms',
+      MessageUUID: 'uuid-1', MCC: '310', MNC: '260', Media0: 'https://media.example/a.jpg',
+    }).toString()
+
+    const delivery = (headers: Record<string, string>, url = URL_WITH_QUERY, body = BODY) => new Request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Plivo-Signature-V3-Nonce': NONCE, ...headers },
+      body,
+    })
+    const signed = { 'X-Plivo-Signature-V3': SIGNATURE }
+
+    it.each([
+      ['the V3 header', signed],
+      ['the Ma-V3 header', { 'X-Plivo-Signature-Ma-V3': SIGNATURE }],
+      ['a list of signatures, one per token', { 'X-Plivo-Signature-V3': `b3RoZXI=,${SIGNATURE}` }],
+    ])('accepts a delivery signed in %s', async (_where, headers) => {
+      expect(await adapter.validateWebhook(delivery(headers))).toBe(true)
     })
 
-    it('rejects missing nonce header', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: 'From=%2B15559876543&Text=Hello',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Plivo-Signature-V3': 'some-signature==',
-        },
-      })
-      expect(await adapter.validateWebhook(request)).toBe(false)
-    })
-
-    it('rejects invalid signature', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: 'From=%2B15559876543&Text=Hello',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Plivo-Signature-V3': 'aW52YWxpZA==',
-          'X-Plivo-Signature-V3-Nonce': 'test-nonce',
-        },
-      })
-      expect(await adapter.validateWebhook(request)).toBe(false)
-    })
-
-    it('accepts valid HMAC-SHA256 + nonce signature', async () => {
-      const url = 'https://example.com/api/sms/incoming'
-      const bodyStr = 'From=%2B15559876543&Text=Hello'
-      const nonce = 'test-nonce-12345'
-      const params = new URLSearchParams(bodyStr)
-
-      // Build validation string: origin + pathname + sorted params + '.' + nonce
-      const parsedUrl = new URL(url)
-      let dataString = parsedUrl.origin + parsedUrl.pathname
-      const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-      for (const [key, value] of sortedEntries) {
-        dataString += key + value
-      }
-      dataString += '.' + nonce
-
-      const encoder = new TextEncoder()
-      const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(authToken),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign'],
-      )
-      const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-      const signature = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-      const request = new Request(url, {
-        method: 'POST',
-        body: bodyStr,
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Plivo-Signature-V3': signature,
-          'X-Plivo-Signature-V3-Nonce': nonce,
-        },
-      })
+    it('accepts a delivery to a URL without a query', async () => {
+      const request = delivery({ 'X-Plivo-Signature-V3': SIGNATURE_WITHOUT_QUERY }, URL_WITHOUT_QUERY)
       expect(await adapter.validateWebhook(request)).toBe(true)
+    })
+
+    it('accepts the same query and params in another order', async () => {
+      const reordered = new URLSearchParams([...new URLSearchParams(BODY)].reverse()).toString()
+      const url = 'https://hotline.example/api/messaging/sms/webhook?b=2&hub=hub-1'
+      expect(await adapter.validateWebhook(delivery(signed, url, reordered))).toBe(true)
+    })
+
+    it.each([
+      ['a param byte changed', delivery(signed, URL_WITH_QUERY, BODY.replace('uuid-1', 'uuid-2'))],
+      ['the hub in the query changed', delivery(signed, URL_WITH_QUERY.replace('hub-1', 'hub-2'))],
+      ['the query removed', delivery(signed, URL_WITHOUT_QUERY)],
+      ['the path changed', delivery(signed, URL_WITH_QUERY.replace('webhook', 'webhooj'))],
+      ['the nonce changed', delivery({ ...signed, 'X-Plivo-Signature-V3-Nonce': 'nonce-12346' })],
+      ['the signature changed', delivery({ 'X-Plivo-Signature-V3': `W${SIGNATURE.slice(1)}` })],
+      ['no signature', delivery({})],
+      ['an empty nonce', delivery({ ...signed, 'X-Plivo-Signature-V3-Nonce': '' })],
+      ['only a V2 signature, which covers no params', delivery({
+        'X-Plivo-Signature-V2': SIGNATURE, 'X-Plivo-Signature-V2-Nonce': NONCE,
+      })],
+    ])('refuses a delivery with %s', async (_fault, request) => {
+      expect(await adapter.validateWebhook(request)).toBe(false)
+    })
+
+    it('signs over the configured public base URL, not the host the request arrived on', async () => {
+      const behindProxy = new PlivoSMSAdapter(authId, authToken, phoneNumber, 'https://hotline.example')
+      const internal = URL_WITH_QUERY.replace('https://hotline.example', 'http://app:3000')
+      expect(await behindProxy.validateWebhook(delivery(signed, internal))).toBe(true)
     })
   })
 

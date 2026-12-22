@@ -390,8 +390,8 @@ export class TwilioAdapter implements TelephonyAdapter {
     const url = buildWebhookUrl(request, this.webhookBaseUrl)
     const params = new URLSearchParams(await request.clone().text())
     let dataString = url.toString()
-    const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-    for (const [key, value] of sortedEntries) {
+    params.sort() // by name in code-unit order, as Twilio orders them
+    for (const [key, value] of params) {
       dataString += key + value
     }
     return dataString
