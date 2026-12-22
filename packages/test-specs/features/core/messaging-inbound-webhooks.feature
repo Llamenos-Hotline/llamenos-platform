@@ -186,6 +186,48 @@ Feature: Inbound messaging webhooks
     Then the webhook accepts the message
     And one conversation holds 2 inbound messages and the reply
 
+  # A person writing to the bot privately and in a group it is in sends messages from
+  # two chats, each with its own numbering.
+  Scenario: One person's Telegram messages with the same id in two chats are both stored
+    Given inbound "telegram" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the same sender delivers "In private" as Telegram message 57
+    And the same sender delivers "In the group" as message 57 of a Telegram group
+    Then the webhook accepts the message
+    And the hub holds exactly the inbound messages "In private, In the group"
+    When the server no longer remembers that delivery
+    And the provider redelivers that exact message
+    Then the replay is acknowledged without being processed
+    And the hub holds exactly the inbound messages "In private, In the group"
+    And no table stores the Telegram group's id
+
+  # Meta leaves out a sender's phone number when it cannot share it, and names them by
+  # a business-scoped user id alone.
+  Scenario: A WhatsApp message with no phone number is stored once under the sender's user id
+    Given inbound "whatsapp" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When Meta delivers the message "No number here" with a user id and no phone number
+    Then the webhook accepts the message
+    And the hub admin can decrypt the message "No number here"
+    When that exact delivery is replayed
+    Then the replay is acknowledged without being processed
+    When the server no longer remembers that delivery
+    And the provider redelivers that exact message
+    Then the replay is acknowledged without being processed
+    When Meta delivers the message "Me again" with a user id and no phone number
+    Then the webhook accepts the message
+    And the hub has one "whatsapp" conversation
+    And the conversation holds 2 inbound messages
+    And no table stores the sender's user id
+
+  Scenario: A batch from two people with no phone number keeps their threads apart
+    Given inbound "whatsapp" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When Meta delivers one webhook batching "First" and "Second" from two user ids with no phone numbers
+    Then the webhook accepts the message
+    And the hub has 2 conversations with one message each
+    And the hub holds exactly the inbound messages "First, Second"
+
   # Meta can put several messages and statuses in one delivery, under more than one
   # entry, and may group them differently when it retries.
   Scenario: Every message of a batched WhatsApp delivery is stored exactly once

@@ -6,10 +6,22 @@ import type {
   MetaSendResponse,
   MetaMediaUrlResponse,
   MetaTemplateComponent,
+  MetaAddressee,
 } from './types'
 import { MIME_TO_META_TYPE } from './types'
 
 const GRAPH_API_BASE = 'https://graph.facebook.com/v21.0'
+
+/**
+ * A business-scoped user id: a country code, `ENT` for a parent one, then letters
+ * and digits. No phone number has this shape.
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids
+ */
+const BUSINESS_SCOPED_USER_ID = /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/
+
+function addressee(identifier: string): MetaAddressee {
+  return BUSINESS_SCOPED_USER_ID.test(identifier) ? { recipient: identifier } : { to: identifier }
+}
 
 /**
  * MetaDirectClient -- direct Meta Graph API client for WhatsApp Cloud API.
@@ -42,11 +54,10 @@ export class MetaDirectClient {
     const payload: MetaSendTextRequest = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to,
       type: 'text',
       text: { body },
     }
-    return this.postMessage(payload)
+    return this.postMessage(to, payload)
   }
 
   /**
@@ -69,7 +80,6 @@ export class MetaDirectClient {
         payload = {
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
-          to,
           type: 'image',
           image: { link: mediaUrl },
         }
@@ -78,7 +88,6 @@ export class MetaDirectClient {
         payload = {
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
-          to,
           type: 'video',
           video: { link: mediaUrl },
         }
@@ -87,7 +96,6 @@ export class MetaDirectClient {
         payload = {
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
-          to,
           type: 'audio',
           audio: { link: mediaUrl },
         }
@@ -96,7 +104,6 @@ export class MetaDirectClient {
         payload = {
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
-          to,
           type: 'document',
           document: { link: mediaUrl },
         }
@@ -108,7 +115,7 @@ export class MetaDirectClient {
       }
     }
 
-    return this.postMessage(payload)
+    return this.postMessage(to, payload)
   }
 
   /**
@@ -124,7 +131,6 @@ export class MetaDirectClient {
     const payload: MetaSendTemplateRequest = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to,
       type: 'template',
       template: {
         name: templateName,
@@ -132,7 +138,7 @@ export class MetaDirectClient {
         ...(components ? { components } : {}),
       },
     }
-    return this.postMessage(payload)
+    return this.postMessage(to, payload)
   }
 
   /**
@@ -231,6 +237,7 @@ export class MetaDirectClient {
   // --- Private helpers ---
 
   private async postMessage(
+    to: string,
     payload: MetaSendTextRequest | MetaSendMediaRequest | MetaSendTemplateRequest,
   ): Promise<MetaSendResponse> {
     const res = await safeFetch(
@@ -241,7 +248,7 @@ export class MetaDirectClient {
           Authorization: `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, ...addressee(to) }),
       },
     )
 

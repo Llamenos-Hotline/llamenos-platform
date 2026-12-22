@@ -78,6 +78,18 @@ describe('TelegramAdapter', () => {
       expect(result.metadata?.languageCode).toBe('en')
     })
 
+    it('names the chat its message ids are numbered in', async () => {
+      const request = new Request('https://example.com/webhook', {
+        method: 'POST',
+        body: JSON.stringify(makeUpdate({ chat: { id: -1001234567890, type: 'supergroup' } })),
+        headers: { 'Content-Type': 'application/json' },
+      })
+
+      const result = await adapter.parseIncomingMessage(request)
+      expect(result.chatIdentifier).toBe('-1001234567890')
+      expect(result.senderIdentifier).toBe('987654321')
+    })
+
     it('parses a photo message', async () => {
       const update = {
         update_id: 101,
