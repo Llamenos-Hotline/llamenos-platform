@@ -657,10 +657,10 @@ providerSetup.get('/numbers',
   requirePermission('telephony:view-numbers'),
   describeRoute({
     tags: ['Provider Setup'],
-    summary: 'List the numbers a hub answers on (declared and provisioned)',
+    summary: 'List the numbers a hub answers on (declared and provisioned) and its assigned messaging channels',
     responses: {
       200: {
-        description: 'The hub\'s numbers, primary first',
+        description: 'The hub\'s numbers, primary first, and its channels',
         content: { 'application/json': { schema: resolver(hubNumberListSchema) } },
       },
       ...authErrors,
@@ -670,8 +670,8 @@ providerSetup.get('/numbers',
     const target = resolveTargetHub(c, c.req.query('hubId'), 'telephony:view-numbers')
     if (!target.ok) return c.json({ error: target.error }, target.status)
     if (!target.hubId) return c.json({ error: 'hubId is required' }, 400)
-    const numbers = await c.get('services').providerSetup.hubNumbers(target.hubId)
-    return c.json({ numbers })
+    const { providerSetup } = c.get('services')
+    return c.json({ numbers: await providerSetup.hubNumbers(target.hubId), channels: await providerSetup.hubChannels(target.hubId) })
   },
 )
 
@@ -679,17 +679,18 @@ providerSetup.put('/numbers',
   requirePermission('telephony:manage-providers'),
   describeRoute({
     tags: ['Provider Setup'],
-    summary: 'Declare the numbers a hub answers on',
+    summary: 'Declare the numbers a hub answers on and assign it messaging channels',
     description:
       'For a self-hosted PBX, where the carrier delivers the DIDs and there is no number API to list or buy them: ' +
-      'tell the server which numbers are this hub\'s. Replaces the hub\'s declared set; numbers bought through a ' +
-      'provider are untouched. 409 when a number already belongs to another hub.',
+      'tell the server which numbers are this hub\'s. An instance administrator (system:manage-hubs) also assigns ' +
+      'here the messaging channels whose inbound messages are this hub\'s. Send either numbers or channels; it ' +
+      'replaces that set, and numbers bought through a provider are untouched. 409 when one belongs to another hub.',
     responses: {
       200: {
-        description: 'The hub\'s numbers after the change, primary first',
+        description: 'The hub\'s numbers and channels after the change',
         content: { 'application/json': { schema: resolver(hubNumberListSchema) } },
       },
-      409: { description: 'A number already belongs to another hub' },
+      409: { description: 'A number or channel already belongs to another hub' },
       ...authErrors,
     },
   }),
@@ -699,9 +700,18 @@ providerSetup.put('/numbers',
     try {
       const hubId = validateBodyHubAccess(c, body.hubId, 'telephony:manage-providers')
       if (!hubId) return c.json({ error: 'hubId is required' }, 400)
-      const numbers = await c.get('services').providerSetup.declareNumbers(hubId, body.numbers, numberScope(c))
-      await audit(c.get('services').audit, 'hubNumbersDeclared', c.get('pubkey'), { count: numbers.length }, undefined, hubId)
-      return c.json({ numbers })
+      const { providerSetup } = c.get('services')
+      const scope = numberScope(c)
+      // Whose a channel is decides which hub reads its messages, so no hub's own administrator says.
+      if (body.channels && scope !== 'platform') {
+        return c.json({ error: 'Only an instance administrator can assign a messaging channel to a hub' }, 403)
+      }
+      if (body.channels) await providerSetup.assignChannels(hubId, body.channels)
+      if (body.numbers) await providerSetup.declareNumbers(hubId, body.numbers, scope)
+      const numbers = await providerSetup.hubNumbers(hubId)
+      const channels = await providerSetup.hubChannels(hubId)
+      await audit(c.get('services').audit, 'hubNumbersDeclared', c.get('pubkey'), { count: numbers.length, channels }, undefined, hubId)
+      return c.json({ numbers, channels })
     } catch (err) {
       if (err instanceof ProviderApiError) {
         return providerErrorResponse(c, err)

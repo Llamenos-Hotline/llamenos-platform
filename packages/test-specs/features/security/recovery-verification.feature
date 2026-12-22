@@ -90,6 +90,22 @@ Feature: Proving who is recovering an account
     And completing it gets the same answer for that recovery and an invented one
     And asking for its envelope gets the same answer for that recovery and an invented one
 
+  # ─── Shares arriving ──────────────────────────────────────────────
+
+  Scenario: Shares sent at the same moment always reach the threshold
+    Given a recovery group is enrolled with two real contributing holders
+    When both holders submit their shares at the same moment, for 25 recoveries
+    Then every one of those 25 recoveries is "active" with 2 shares
+
+  Scenario: A holder's share sent again is counted once and not refused
+    Given a recovery group is enrolled with two real contributing holders
+    When the first holder submits their share 5 times at the same moment
+    Then the recovery is left "verified" with 1 share
+    When each contributing holder submits their share to the new device
+    Then the recovery is left "active" with 2 shares
+    When only the first holder submits their share
+    Then the recovery is left "active" with 2 shares
+
   # ─── Completing with the hub's share holders ──────────────────────
 
   Scenario: Too few shares do not recover an account

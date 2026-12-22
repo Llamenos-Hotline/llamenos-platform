@@ -2,63 +2,61 @@ import { createHash } from 'crypto'
 import { webhookNonces } from '../db/schema/webhook-nonces'
 import { eq, lt } from 'drizzle-orm'
 import { createLogger } from '../lib/logger'
-import { isDuplicateKeyError } from '../lib/db-errors'
 import type { Database } from '../db'
 
 const logger = createLogger('webhook-replay')
 
 const DEFAULT_WINDOW_S = 300
 
+/** What a claim needs: a `Database`, or the transaction the claim should commit or roll back with. */
+type Claimer = Pick<Database, 'insert'>
+
 /**
- * Check if a webhook has already been processed.
+ * Claim this delivery's replay slot.
  * Returns true if this is the first delivery (proceed with processing).
  * Returns false if this is a replay (skip processing, return idempotent 200).
+ *
+ * Inside a transaction the slot is taken only if that transaction commits, and an
+ * identical delivery claiming at the same moment waits for it: it is a replay if
+ * the first one commits, and the first delivery if that one rolls back.
  */
 export async function checkWebhookReplay(
-  db: Database,
+  db: Claimer,
   provider: string,
   bodyText: string,
   windowSeconds: number = DEFAULT_WINDOW_S,
 ): Promise<boolean> {
-  const hash = nonceHash(provider, bodyText)
-
-  const expiresAt = new Date(Date.now() + windowSeconds * 1000)
-
-  try {
-    await db.insert(webhookNonces).values({
-      nonceHash: hash,
+  // ON CONFLICT, not a caught duplicate-key error: an error would abort the caller's transaction.
+  const claimed = await db
+    .insert(webhookNonces)
+    .values({
+      nonceHash: nonceHash(provider, bodyText),
       provider,
-      expiresAt,
+      expiresAt: new Date(Date.now() + windowSeconds * 1000),
     })
-    return true
-  } catch (e: unknown) {
-    if (isDuplicateKeyError(e)) {
-      logger.info('Webhook replay detected', { provider })
-      return false
-    }
-    throw e
-  }
+    .onConflictDoNothing()
+    .returning({ nonceHash: webhookNonces.nonceHash })
+  if (claimed.length > 0) return true
+  logger.info('Webhook replay detected', { provider })
+  return false
+}
+
+/** Has this delivery's slot already been claimed? Reads only; it claims nothing. */
+export async function isWebhookReplay(
+  db: Pick<Database, 'select'>,
+  provider: string,
+  bodyText: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ nonceHash: webhookNonces.nonceHash })
+    .from(webhookNonces)
+    .where(eq(webhookNonces.nonceHash, nonceHash(provider, bodyText)))
+    .limit(1)
+  return rows.length > 0
 }
 
 function nonceHash(provider: string, bodyText: string): string {
   return createHash('sha256').update(`${provider}:${bodyText}`).digest('hex')
-}
-
-/**
- * Give back the slot `checkWebhookReplay` claimed for this delivery, so the
- * provider's redelivery is processed instead of answered as a duplicate.
- *
- * For a delivery the server REFUSED after claiming it (an inbound message no
- * hub admin could read, #1034). Without this, the refusal's 503 prompts a retry
- * that the replay guard answers with an idempotent 200 — and the provider
- * stops retrying a message that was never stored.
- */
-export async function releaseWebhookReplay(
-  db: Database,
-  provider: string,
-  bodyText: string,
-): Promise<void> {
-  await db.delete(webhookNonces).where(eq(webhookNonces.nonceHash, nonceHash(provider, bodyText)))
 }
 
 /**

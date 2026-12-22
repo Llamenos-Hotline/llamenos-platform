@@ -145,6 +145,12 @@ export interface PlatformSettingsSnapshot {
   messaging: string
 }
 
+/** What {@link TestDB.forgetAdmins} took away. */
+export interface AdminRecord {
+  pubkeys: string[]
+  claimedAt: string | null
+}
+
 export class TestDB {
   /**
    * Get a raw row by id from any table.
@@ -483,6 +489,55 @@ export class TestDB {
   }
 
   /**
+   * Make PostgreSQL refuse every new message of one hub, so a scenario can show what
+   * a failed store leaves behind. With `only`, refuse just that one of the inserts
+   * that follow (1 is the next). Undo with {@link restoreMessageStore}. For
+   * @global-setting scenarios only: there is one such fault at a time.
+   */
+  static async failMessageStore(hubId: string, { only }: { only?: number } = {}): Promise<void> {
+    if (!/^[0-9a-z-]+$/i.test(hubId)) throw new Error(`failMessageStore: not a hub id: ${hubId}`)
+    if (only !== undefined && !Number.isSafeInteger(only)) throw new Error(`failMessageStore: not an insert number: ${only}`)
+    await TestDB.restoreMessageStore()
+    // A sequence, because it keeps its count through the rollback the fault causes.
+    const applies = only === undefined ? 'true' : `nextval('bdd_fail_message_store_count') = ${only}`
+    await (await sql()).unsafe(`
+      CREATE SEQUENCE bdd_fail_message_store_count;
+      CREATE FUNCTION bdd_fail_message_store() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND hub_id = '${hubId}') THEN
+          IF ${applies} THEN
+            RAISE EXCEPTION 'injected message store failure';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER bdd_fail_message_store BEFORE INSERT ON messages
+        FOR EACH ROW EXECUTE FUNCTION bdd_fail_message_store()`)
+  }
+
+  /** Let messages be stored again after {@link failMessageStore}. */
+  static async restoreMessageStore(): Promise<void> {
+    await (await sql()).unsafe(`
+      DROP FUNCTION IF EXISTS bdd_fail_message_store() CASCADE;
+      DROP SEQUENCE IF EXISTS bdd_fail_message_store_count`)
+  }
+
+  /**
+   * Remove every channel-to-hub assignment. Assignments are deployment-wide, one
+   * per channel, so a @global-setting scenario clears what another left behind.
+   */
+  static async deleteChannelAssignments(): Promise<void> {
+    await (await sql())`DELETE FROM channel_assignments`
+  }
+
+  /**
+   * Forget the webhook deliveries of one provider that were already seen, as the
+   * server does itself once the replay window has passed.
+   */
+  static async forgetWebhookDeliveries(provider: string): Promise<void> {
+    await (await sql())`DELETE FROM webhook_nonces WHERE provider = ${provider}`
+  }
+
+  /**
    * Remove saved setup-wizard answers: one admin's, or every admin's. There is no
    * API that does so short of completing setup, which also marks it complete; a
    * scenario that needs a genuine first run (nobody has started the wizard) clears
@@ -566,7 +621,7 @@ export class TestDB {
     if (rows.length !== 1) throw new Error(`backdateWebAuthnChallenge: no challenge ${challengeId}`)
   }
 
-  /** Pubkeys of the active super-admins: what the server's "an admin exists" check counts. */
+  /** Pubkeys of the super-admins who can act. */
   static async activeSuperAdmins(): Promise<string[]> {
     const rows = await (await sql())<{ pubkey: string }[]>`
       SELECT pubkey FROM users WHERE active AND roles @> ARRAY['role-super-admin']::text[]`
@@ -574,10 +629,39 @@ export class TestDB {
   }
 
   /**
-   * Activate or deactivate exactly these users. Taking every super-admin out of
-   * service is the state a fresh instance bootstraps from, and unlike
-   * `/test-reset-no-admin` it can be undone without wiping the database.
+   * Make the instance one that has never had an admin: no account holds
+   * `role-super-admin` and no admin is on record. Unlike `/test-reset-no-admin`
+   * it wipes nothing, and {@link restoreAdmins} undoes it.
    */
+  static async forgetAdmins(): Promise<AdminRecord> {
+    const db = await sql()
+    const admins = await db<{ pubkey: string }[]>`
+      UPDATE users SET roles = array_remove(roles, 'role-super-admin')
+       WHERE roles @> ARRAY['role-super-admin']::text[]
+      RETURNING pubkey`
+    const [settings] = await db<{ claimed_at: string | null }[]>`
+      SELECT first_admin_claimed_at::text AS claimed_at FROM system_settings WHERE id = 1`
+    await db`UPDATE system_settings SET first_admin_claimed_at = NULL WHERE id = 1`
+    return { pubkeys: admins.map(r => r.pubkey), claimedAt: settings?.claimed_at ?? null }
+  }
+
+  /** Put back exactly the admins and the record {@link forgetAdmins} took. */
+  static async restoreAdmins({ pubkeys, claimedAt }: AdminRecord): Promise<void> {
+    const db = await sql()
+    await db`
+      UPDATE users SET roles = array_remove(roles, 'role-super-admin')
+       WHERE roles @> ARRAY['role-super-admin']::text[]`
+    await db`UPDATE users SET roles = array_append(roles, 'role-super-admin') WHERE pubkey = ANY(${pubkeys})`
+    await db`UPDATE system_settings SET first_admin_claimed_at = ${claimedAt}::timestamptz WHERE id = 1`
+  }
+
+  /** Remove a user's row outright, as an erasure or an operator with database access could. */
+  static async removeUser(pubkey: string): Promise<void> {
+    const rows = await (await sql())`DELETE FROM users WHERE pubkey = ${pubkey} RETURNING pubkey`
+    if (rows.length !== 1) throw new Error(`removeUser: no user ${pubkey}`)
+  }
+
+  /** Activate or deactivate exactly these users. */
   static async setUsersActive(pubkeys: string[], active: boolean): Promise<void> {
     await (await sql())`UPDATE users SET active = ${active} WHERE pubkey = ANY(${pubkeys})`
   }

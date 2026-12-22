@@ -1,5 +1,6 @@
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -17,6 +18,7 @@ import type {
   SignalReaction,
 } from './types'
 import { timingSafeEqual } from 'node:crypto'
+import { receivingNumber } from '../hub-binding'
 import { safeFetch } from '../../lib/safe-fetch'
 
 /**
@@ -120,6 +122,12 @@ export class SignalAdapter implements MessagingAdapter {
     const secretBuf = Buffer.from(this.webhookSecret)
     if (tokenBuf.length !== secretBuf.length) return false
     return timingSafeEqual(tokenBuf, secretBuf)
+  }
+
+  /** The bridge signs nothing. Its payload names the account that received the message. */
+  async deliveryTarget(request: Request): Promise<DeliveryTarget> {
+    const { account } = await request.clone().json() as SignalWebhookPayload
+    return { proof: 'receiving-address', number: receivingNumber(account ?? this.registeredNumber) }
   }
 
   /**
