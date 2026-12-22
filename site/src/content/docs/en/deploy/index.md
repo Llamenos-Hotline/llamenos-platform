@@ -80,7 +80,7 @@ After deploying, point your telephony provider's webhooks to your deployment URL
 | Voice (status) | `https://your-domain/api/telephony/call-status` |
 | SMS | `https://your-domain/api/messaging/sms/webhook?hub=<hubId>` |
 | WhatsApp | `https://your-domain/api/messaging/whatsapp/webhook?hub=<hubId>` |
-| Signal | Forward to `https://your-domain/api/messaging/signal/webhook?hub=<hubId>` |
+| Signal | Set on the signal-cli bridge, with the channel's secret — see [Signal setup](/docs/deploy/providers/signal) |
 
 ### Which hub a message belongs to
 

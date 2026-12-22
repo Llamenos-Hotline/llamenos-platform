@@ -5,7 +5,8 @@
 # `build` over shipping code, a `feat`/`fix` over nothing that ships, an unknown
 # type, or a title that is not conventional. The scope is free text.
 #
-# `knope-release-pr.yml` runs `notes-scope.ts check` on every push to main. By then
+# `knope-release-pr.yml` runs `notes-scope.ts check` when it prepares the release PR,
+# after a green main canary. By then
 # the commit is merged and its message is immutable, so a mistyped commit can only be
 # repaired by a permanent `[package.retitled_commits]` entry, and no release PR is
 # prepared until someone notices (run 47543200459, three commits at once). This runs

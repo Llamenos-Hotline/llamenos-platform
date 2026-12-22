@@ -24,12 +24,16 @@ import { ServiceError } from '../services/service-error'
 import { isIpInCidrs } from '../middleware/webhook-ip-allowlist'
 import { getClientIp } from '../lib/client-ip'
 import { webhookAuth } from '../middleware/webhook-auth'
+import { WEBHOOK_ACCEPTANCE_SPAN_S } from '../lib/webhook-freshness'
 import { tryAutoAssign } from './auto-assign'
 
 const logger = createLogger('messaging')
 
-/** How long an event's replay slot is kept. A stored message stays a duplicate after that by its provider id. */
-const REPLAY_WINDOW_S = 300
+/**
+ * How long an event's replay slot is kept: at least as long as a dated delivery
+ * stays acceptable. A stored message stays a duplicate after that by its provider id.
+ */
+const REPLAY_WINDOW_S = WEBHOOK_ACCEPTANCE_SPAN_S
 
 const messaging = new Hono<AppEnv>()
 
@@ -58,15 +62,6 @@ messaging.get('/whatsapp/webhook', async (c) => {
   } catch { /* fall through */ }
 
   return c.text('Forbidden', 403)
-})
-
-/**
- * RCS webhook verification (GET).
- * Google RBM sends a GET request to verify webhook ownership during setup.
- */
-messaging.get('/rcs/webhook', async (c) => {
-  // Google RBM webhook verification — just return 200
-  return c.text('OK', 200)
 })
 
 /**
@@ -125,6 +120,10 @@ messaging.post('/:channel/webhook',
       return new Response('Forbidden', { status: 403 })
     }
   }
+
+  // A provider's setup handshake arrives at the same URL, ahead of any delivery.
+  const setupAnswer = await adapter.answerSetupRequest?.(c.req.raw)
+  if (setupAnswer) return setupAnswer
 
   // Validate webhook signature
   const isValid = await adapter.validateWebhook(c.req.raw)
@@ -222,7 +221,9 @@ async function handleEvent(
 
   // W05-H02: Replay protection — an event already dealt with is acknowledged.
   // Only read here. The slot is claimed once the event has been dealt with.
-  const eventKey = `${hubId}\n${await request.clone().text()}`
+  // Keyed on what the signature covers, so a re-encoded copy is the same event.
+  const signed = adapter.replayKey ? await adapter.replayKey(request) : await request.clone().text()
+  const eventKey = `${hubId}\n${signed}`
   if (await isWebhookReplay(getDb(), channel, eventKey)) return null
   /** Acknowledge an event that stores no message (a receipt, a reaction, a typing indicator). */
   const acknowledge = async () => {

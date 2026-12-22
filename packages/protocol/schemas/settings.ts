@@ -400,6 +400,8 @@ export const telephonyProviderSchema = z.strictObject({
   signalwireSpace: z.string().optional(),
   apiKey: z.string().optional(),
   apiSecret: z.string().optional(),
+  // Vonage: the key its webhooks are signed with
+  signatureSecret: z.string().optional(),
   authId: z.string().optional(),
   // Telnyx: the TeXML application id. PROVIDER_REQUIRED_FIELDS names it for
   // Telnyx, and a z.object() drops keys it does not declare.

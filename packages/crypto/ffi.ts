@@ -1,16 +1,27 @@
 /**
- * TypeScript wrapper around the Rust crypto FFI (.so) loaded via bun:ffi.
+ * TypeScript wrapper around the Rust crypto FFI shared library loaded via bun:ffi.
  *
  * All consumers work with Uint8Array. Buffer marshaling is internal.
  * Error details are read immediately after failure via ffi_last_error().
  */
-import { dlopen, FFIType, ptr } from 'bun:ffi'
+import { dlopen, FFIType, ptr, suffix } from 'bun:ffi'
+import { existsSync } from 'node:fs'
 import { resolve } from 'path'
 import { SHAPES, type Shape } from '../shared/crypto-shapes'
 
 // Resolve library path — configurable via LLAMENOS_CRYPTO_LIB env var
-const LIB_PATH = process.env.LLAMENOS_CRYPTO_LIB ??
-  resolve(import.meta.dir, 'dist/server/libllamenos_core.so')
+const LIB_OVERRIDE = process.env.LLAMENOS_CRYPTO_LIB
+const LIB_PATH = LIB_OVERRIDE ||
+  resolve(import.meta.dir, `dist/server/libllamenos_core.${suffix}`)
+
+// The library is a build output, so a fresh clone has none: say how to make it.
+// An override is the caller's own path or loader name, which dlopen reports.
+if (!LIB_OVERRIDE && !existsSync(LIB_PATH)) {
+  throw new Error(
+    `Rust crypto library not found: ${LIB_PATH}\n` +
+      'Build it with `bun run crypto:build:server` (needs a Rust toolchain, https://rustup.rs).',
+  )
+}
 
 const lib = dlopen(LIB_PATH, {
   ffi_last_error: {

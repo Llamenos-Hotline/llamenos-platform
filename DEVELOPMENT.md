@@ -4,8 +4,8 @@
 
 | Tool | Install |
 |------|---------|
-| [Bun](https://bun.sh/) (v1.3.5+) | `curl -fsSL https://bun.sh/install \| bash` |
-| [Rust](https://rustup.rs/) (rustup installs the pinned toolchains) | Required for desktop and crypto crate |
+| [Bun](https://bun.sh/) 1.5.0 (pinned in `.mise.toml`) | `curl -fsSL https://bun.sh/install \| bash` |
+| [Rust](https://rustup.rs/) (rustup installs the pinned toolchains) and a C toolchain | Required for the backend (it loads the crypto crate as a native library), desktop and the crypto crate |
 | [Docker + Docker Compose](https://docs.docker.com/engine/install/) | Required for backend development |
 | [mise](https://mise.jdx.dev/) | Polyglot version manager — run `mise install` once after cloning |
 
@@ -21,6 +21,7 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
 
 ```bash
 bun install
+bun run crypto:build:server      # The crypto library the backend loads (needs Rust)
 cp .env.example .env             # Configure Twilio creds + ADMIN_PUBKEY
 bun run bootstrap-admin          # Generate admin keypair
 ```
@@ -31,11 +32,16 @@ Always use the dev compose for backing services + `bun run dev:server` for the a
 
 ```bash
 # 1. Start PostgreSQL, RustFS
-docker compose -f deploy/docker/docker-compose.dev.yml up -d
+docker compose -f deploy/docker/docker-compose.dev.yml up -d --wait
 
-# 2. Start the Bun HTTP server with file watching
+# 2. Create the database schema (first run, and after a pull that adds migrations)
+bun run db:migrate
+
+# 3. Start the Bun HTTP server with file watching
 bun run dev:server
 ```
+
+`dev:server` stops and names the build command if the crypto library is missing. Rebuild it with `bun run crypto:build:server` after a change to `packages/crypto/`.
 
 **Never** use the production compose (`deploy/docker/docker-compose.yml`) for local development — it bundles the app into a Docker image and won't reflect code changes.
 

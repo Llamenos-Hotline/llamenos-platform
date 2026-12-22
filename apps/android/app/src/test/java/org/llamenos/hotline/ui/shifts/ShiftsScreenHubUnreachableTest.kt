@@ -33,7 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.net.ServerSocket
 
-private class ShiftsScreenHubUnreachableTestApp : Application()
+internal class ShiftsScreenHubUnreachableTestApp : Application()
 
 /**
  * The Android twin of iOS `ShiftFlowUITests.testErrorMessageDisplays` (#2565, #2478).

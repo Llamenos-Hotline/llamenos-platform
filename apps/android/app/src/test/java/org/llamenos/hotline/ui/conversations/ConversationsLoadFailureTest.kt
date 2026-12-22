@@ -32,7 +32,7 @@ import org.llamenos.hotline.ui.theme.LlamenosTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-private class ConversationsLoadFailureTestApp : Application()
+internal class ConversationsLoadFailureTestApp : Application()
 
 /**
  * A list the client could not understand is a failure, not an empty list (#2118).

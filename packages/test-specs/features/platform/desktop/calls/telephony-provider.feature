@@ -39,6 +39,7 @@ Feature: Telephony Provider Configuration
     Then I should see "API Key"
     And I should see "API Secret"
     And I should see "Application ID"
+    And I should see "Signature Secret"
     And I should not see "Account SID"
     When I switch the provider to "plivo"
     Then I should see "Auth ID"

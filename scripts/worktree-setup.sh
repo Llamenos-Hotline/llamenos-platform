@@ -113,9 +113,10 @@ run_i18n_codegen() {
 
 build_crypto_server() {
   local crypto_dir="$PROJECT_ROOT/packages/crypto"
-  local target_dir="$crypto_dir/target"
+  # The library itself: `cargo test` fills target/ without ever producing it.
+  local dist_dir="$crypto_dir/dist/server"
 
-  if ! needs_rebuild "$crypto_dir/src $crypto_dir/Cargo.toml" "$target_dir"; then
+  if ! needs_rebuild "$crypto_dir/src $crypto_dir/Cargo.toml" "$dist_dir"; then
     ok "Server crypto build is up to date — skipping"
     return 0
   fi

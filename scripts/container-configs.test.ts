@@ -1,12 +1,13 @@
 // @suite: repo
 /**
- * Rails for scripts/ci/check-container-configs.ts (#3920): a scanner that skips a
- * file and exits 0 must fail here, and every tracked Dockerfile and compose file
- * must be one the scan lists.
+ * Rails for scripts/ci/check-container-configs.ts (#3920, #3924): a scanner that
+ * skips a file and exits 0 must fail here, and every tracked Dockerfile, compose
+ * file and Ansible Compose template must be one the scan lists.
  *
  * Report fixtures are cut down from real reports: Trivy 0.69.3 `config --format
- * json` and KICS 2.2.3 `--report-formats json`. Nothing here runs a scanner:
- * the exit-code tests put stand-ins for `trivy` and `docker` on PATH.
+ * json` and KICS 2.2.3 `--report-formats json`. Nothing here runs a scanner or
+ * Ansible: the exit-code tests put stand-ins for `trivy`, `docker` and
+ * `ansible-playbook` on PATH.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -17,8 +18,11 @@ import {
   discover,
   EXCLUSIONS,
   inlineMutes,
+  isComposeTemplate,
   judge,
+  markLines,
   readKicsReport,
+  readMarkers,
   readTrivyReport,
   withDetectionMarker,
   type Finding,
@@ -73,13 +77,44 @@ describe('discovery on the real tree', () => {
     expect(found.composeFiles).not.toContain('deploy/ansible/playbooks/group_vars/all/compose.yml')
   })
 
+  test('lists the Compose templates, role copies and partials included, and no other template', () => {
+    expect(found.templates).toEqual(
+      expect.arrayContaining([
+        'deploy/ansible/roles/llamenos-app/templates/compose/app.j2',
+        'deploy/ansible/roles/llamenos-ntfy/templates/compose/_ntfy-service.j2',
+        'deploy/ansible/roles/llamenos/templates/docker-compose.j2',
+        'deploy/ansible/templates/compose/promtail.j2',
+      ]),
+    )
+    expect(found.templates.filter((t) => /\/(env|maintenance)\//.test(t))).toEqual([])
+  })
+
+  // The rail for a template the naming and content rules would not recognise.
+  test('every template a role task installs as a compose file is listed', () => {
+    const tasks = spawnGit(REPO)(['ls-files', '-z', '--', 'deploy/ansible/roles/*/tasks/*.yml']).stdout.split('\0').filter(Boolean)
+    const installed = tasks.flatMap((file) => {
+      const role = dirname(dirname(file))
+      const actions = Bun.YAML.parse(readFileSync(join(REPO, file), 'utf8')) as Record<string, unknown>[] | null
+      return (actions ?? []).flatMap((action) => {
+        const template = action['ansible.builtin.template'] as { src: string; dest: string } | undefined
+        // A relative src is looked up in the role's templates/ directory.
+        return template?.dest.endsWith('docker-compose.yml')
+          ? [template.src.startsWith('../') ? join(role, 'tasks', template.src) : join(role, 'templates', template.src)]
+          : []
+      })
+    })
+    expect(installed.length).toBeGreaterThanOrEqual(19)
+    expect(installed.filter((src) => !found.templates.includes(src))).toEqual([])
+  })
+
   test('the workflow path filter starts the scan for every file it lists', () => {
     const workflow = Bun.YAML.parse(readFileSync(join(REPO, '.github/workflows/security-audit.yml'), 'utf8')) as {
       on: Record<'push' | 'pull_request', { paths: string[] }>
     }
     for (const event of ['push', 'pull_request'] as const) {
       const globs = workflow.on[event].paths.map((p) => new Bun.Glob(p))
-      const unmatched = [...found.dockerfiles, ...found.composeFiles].filter((file) => !globs.some((g) => g.match(file)))
+      const inputs = [...found.dockerfiles, ...found.composeFiles, ...found.templates, 'deploy/ansible/vars.example.yml']
+      const unmatched = inputs.filter((file) => !globs.some((g) => g.match(file)))
       expect(unmatched).toEqual([])
     }
   })
@@ -94,11 +129,26 @@ describe('discovery rules', () => {
       'Containerfile': 'FROM scratch\n',
       'a/b.dockerfile': 'FROM scratch\n',
       'a/.dockerignore': 'x\n',
+      'deploy/ansible/roles/a/templates/stack.j2': 'services:\n  a: {}\n',
+      'deploy/ansible/templates/env/app.j2': 'A={{ a }}\n',
     })
     expect(discover(root)).toEqual({
       composeFiles: ['infra/stack.yaml', 'x/docker-compose.networks.yml'],
       dockerfiles: ['Containerfile', 'a/b.dockerfile'],
+      templates: ['deploy/ansible/roles/a/templates/stack.j2'],
     })
+  })
+
+  test.each(['roles/a/templates/compose/_body.j2', 'templates/docker-compose.prod.j2', 'templates/x.jinja2'])(
+    'takes %s for a compose template',
+    (path) => {
+      expect(isComposeTemplate(path, path.endsWith('jinja2') ? 'services:\n' : 'image: x\n')).toBe(true)
+    },
+  )
+
+  test('a compose template the Ansible render cannot reach stops the scan', () => {
+    const root = repo({ Dockerfile: 'FROM scratch\n', 'docker-compose.yml': 'services: {}\n', 'other/compose/a.j2': 'services:\n' })
+    expect(() => discover(root)).toThrow('other/compose/a.j2')
   })
 
   test('a YAML file that does not parse stops the scan instead of dropping out of it', () => {
@@ -138,6 +188,17 @@ if (process.env.TRIVY_WRITES !== 'nothing') {
 }
 `)
 
+// Stands in for the render: each template comes out as it went in, except that
+// lines naming DROP are left out, as an untaken branch would be.
+const STUB_ANSIBLE = stub(`
+import { readFileSync } from 'node:fs'
+const vars = JSON.parse(args[args.length - 1])
+for (const { src, dest } of vars.renders) {
+  const lines = readFileSync(src, 'utf8').split('\\n').filter((line) => !line.includes('DROP'))
+  writeFileSync(join(vars.render_dir, dest), lines.join('\\n'))
+}
+`)
+
 const STUB_DOCKER = stub(`
 const out = args.find((a) => a.endsWith(':/out')).slice(0, -':/out'.length)
 const report = ${JSON.stringify(kicsReport())}
@@ -146,13 +207,24 @@ if (process.env.DOCKER_WRITES !== 'nothing') {
 }
 `)
 
-/** Run the whole scan over a two-file tree, with only git and the given stubs on PATH. */
-function runScan({ without, ...env }: { without?: 'trivy' | 'docker'; TRIVY_WRITES?: string; DOCKER_WRITES?: string }) {
-  const root = repo({ Dockerfile: 'FROM scratch\n', 'docker-compose.yml': 'services:\n  a:\n    image: x\n' })
+type Tool = 'trivy' | 'docker' | 'ansible-playbook'
+
+/** Run the whole scan over a three-file tree, with only git and the given stubs on PATH. */
+function runScan({
+  without,
+  template = 'services:\n  a:\n    image: x\n',
+  ...env
+}: { without?: Tool; template?: string; TRIVY_WRITES?: string; DOCKER_WRITES?: string }) {
+  const root = repo({
+    Dockerfile: 'FROM scratch\n',
+    'docker-compose.yml': 'services:\n  a:\n    image: x\n',
+    'deploy/ansible/templates/compose/a.j2': template,
+  })
   const bin = tmpDir('container-configs-bin-')
   symlinkSync(Bun.which('git')!, join(bin, 'git'))
   if (without !== 'trivy') writeFileSync(join(bin, 'trivy'), STUB_TRIVY, { mode: 0o755 })
   if (without !== 'docker') writeFileSync(join(bin, 'docker'), STUB_DOCKER, { mode: 0o755 })
+  if (without !== 'ansible-playbook') writeFileSync(join(bin, 'ansible-playbook'), STUB_ANSIBLE, { mode: 0o755 })
   const call = join(bin, 'trivy-call.json')
   const script = JSON.stringify(join(REPO, 'scripts/ci/check-container-configs.ts'))
   const res = Bun.spawnSync(
@@ -179,6 +251,7 @@ describe('a whole run', () => {
   test.each([
     ['trivy is not installed', { without: 'trivy' }],
     ['docker is not installed', { without: 'docker' }],
+    ['ansible is not installed', { without: 'ansible-playbook' }],
     ['Trivy writes no report', { TRIVY_WRITES: 'nothing' }],
     ['the Trivy report is not JSON', { TRIVY_WRITES: 'garbage' }],
     ['KICS writes no report', { DOCKER_WRITES: 'nothing' }],
@@ -186,6 +259,12 @@ describe('a whole run', () => {
   ] as const)('exits 2 when %s', (_name, over) => {
     const { exit, output } = runScan(over)
     expect(output).toContain('Container config scan could not run')
+    expect(exit).toBe(2)
+  })
+
+  test('a template line that no render reads stops the scan, naming it', () => {
+    const { exit, output } = runScan({ template: 'services:\n  a:\n    image: x\n    privileged: true # DROP\n' })
+    expect(output).toContain('deploy/ansible/templates/compose/a.j2:4')
     expect(exit).toBe(2)
   })
 
@@ -228,7 +307,7 @@ describe('Trivy report', () => {
       ],
     )
     expect(readTrivyReport(report, ['sip-bridge/Dockerfile'])).toEqual([
-      { file: 'sip-bridge/Dockerfile', rule: 'DS-0002', severity: 'HIGH', title: 'root user', line: undefined, at: '' },
+      { file: 'sip-bridge/Dockerfile', rule: 'DS-0002', severity: 'HIGH', title: 'root user', line: undefined, at: '', source: '' },
     ])
   })
 })
@@ -263,6 +342,7 @@ describe('KICS report', () => {
         title: 'Privileged Containers Enabled',
         line: 265,
         at: 'services.proxy.privileged',
+        source: '',
       },
     ])
   })
@@ -275,6 +355,46 @@ describe('KICS report', () => {
     const detects = /(^|\n)\s*"?services"?\s*:[\w\W]*\n\s*"?(image|build)"?\s*:/
     expect(detects.test(overlay)).toBe(false)
     expect(detects.test(marked)).toBe(true)
+  })
+})
+
+describe('template line markers', () => {
+  const template = [
+    '{# a comment',
+    '   over two lines #}',
+    '# a YAML comment',
+    'services:',
+    '{% if on %}',
+    '  - {{ host }}:/data',
+    '{% endif %}',
+    '  image: {{ a',
+    '    | default(b) }}',
+    '{# a #} privileged: true {# b #}',
+    '  user: root {# trailing',
+    '  comment #}',
+  ].join('\n')
+
+  test('marks the start of each line that renders text, and nothing inside an expression or comment', () => {
+    const { marked, lines } = markLines('a.j2', template, 3)
+    expect(lines).toEqual([4, 6, 8, 10, 11])
+    expect(marked.split('\n')[5]).toBe('#@3:6@  - {{ host }}:/data')
+    expect(marked.split('\n')[8]).toBe('    | default(b) }}')
+  })
+
+  test.each([
+    '{% if x %}privileged: true{% endif %}',
+    'privileged: true{% endif %}',
+    '{% if x %}privileged: true',
+    '{% if a',
+  ])('a statement that is not a line of its own stops the scan: %s', (line) => {
+    expect(() => markLines('a.j2', `services:\n${line}\n`, 0)).toThrow('a.j2:2')
+  })
+
+  test('removing the markers gives the render back, with the template line of each rendered line', () => {
+    const { content, origins, seen } = readMarkers('#@0:4@services:\n#@0:6@  - a:/data\n\n#@0:9@    #@1:2@image: x')
+    expect(content).toBe('services:\n  - a:/data\n\n    image: x')
+    expect(origins.map((o) => `${o?.id}:${o?.line}`)).toEqual(['0:4', '0:6', '0:6', '1:2'])
+    expect(seen).toHaveLength(4)
   })
 })
 
@@ -302,8 +422,8 @@ describe('inline mute comments', () => {
   })
 
   test('no tracked file carries one', () => {
-    const { dockerfiles, composeFiles } = discover(REPO)
-    expect([...dockerfiles, ...composeFiles].flatMap((f) => inlineMutes(f, readFileSync(join(REPO, f), 'utf8')))).toEqual([])
+    const { dockerfiles, composeFiles, templates } = discover(REPO)
+    expect([...dockerfiles, ...composeFiles, ...templates].flatMap((f) => inlineMutes(f, readFileSync(join(REPO, f), 'utf8')))).toEqual([])
   })
 })
 
@@ -315,6 +435,7 @@ describe('verdict', () => {
     title: 'root user',
     line: 1,
     at: '',
+    source: '',
     ...over,
   })
 
@@ -337,15 +458,25 @@ describe('verdict', () => {
     }
   })
 
+  // KICS reports every mount of a service under one search key.
+  test('an exclusion naming a mount leaves another mount, and the same one writable, blocking', () => {
+    const exclusion = { file: 'a.yml', rule: 'r', at: 'services.a.', source: '- /proc:/host/proc:ro', reason: 'why (#1)' }
+    const mount = (source: string) => finding({ file: 'a.yml', rule: 'r', at: 'services.a.volumes', source })
+    const others = [mount('- /etc:/host/etc:ro'), mount('- /proc:/host/proc')]
+    const verdict = judge([mount('- /proc:/host/proc:ro'), ...others], [exclusion])
+    expect(verdict.excluded).toEqual([mount('- /proc:/host/proc:ro')])
+    expect(verdict.blocking).toEqual(others)
+  })
+
   test('an exclusion that matches nothing is stale', () => {
     const exclusion = { file: 'a.yml', rule: 'r', reason: 'why (#1)' }
     expect(judge([], [exclusion]).stale).toEqual([exclusion])
   })
 
   test('every exclusion names a tracked file and gives a reason', () => {
-    const { dockerfiles, composeFiles } = discover(REPO)
+    const { dockerfiles, composeFiles, templates } = discover(REPO)
     for (const exclusion of EXCLUSIONS) {
-      expect([...dockerfiles, ...composeFiles]).toContain(exclusion.file)
+      expect([...dockerfiles, ...composeFiles, ...templates]).toContain(exclusion.file)
       expect(exclusion.reason.length).toBeGreaterThan(40)
     }
   })

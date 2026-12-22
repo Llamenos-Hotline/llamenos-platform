@@ -22,23 +22,61 @@ Llamenos supports Signal messaging via a self-hosted [signal-cli-rest-api](https
 
 The signal-cli bridge runs on your infrastructure and forwards messages to your server via HTTP webhooks. This means you control the entire message path from Signal to your application.
 
-## 1. Deploy the signal-cli bridge
+## How a delivery is authenticated
 
-Run the signal-cli-rest-api Docker container:
+The bridge posts each message it receives to the URL in its `RECEIVE_WEBHOOK_URL` setting. It cannot add a header or sign the request, so the shared secret goes in the URL as a password:
+
+```
+http://signal:<secret>@app:3000/api/messaging/signal/webhook?hub=<hubId>
+```
+
+The bridge sends a password in a URL as an HTTP `Authorization: Basic` header, so the secret is not part of the address the server logs. The app compares it with the **Webhook Secret** of its Signal channel and answers `403` to a delivery without it. The user name before the colon is ignored.
+
+Use a secret made for this deployment and nothing else:
+
+```bash
+openssl rand -hex 32
+```
+
+A secret sent this way is only as private as the connection. Keep the bridge and the app on one private network, as the Compose and Ansible setups do, or use an `https://` URL if the bridge is on another host.
+
+## 1. Run the signal-cli bridge
+
+The bridge needs signal-cli-rest-api **0.94 or later** (earlier versions have no `RECEIVE_WEBHOOK_URL`), in `json-rpc` mode.
+
+**Docker Compose** — set the URL in `deploy/docker/.env`, then start the `signal` profile:
+
+```env
+SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@app:3000/api/messaging/signal/webhook?hub=<hubId>
+```
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.production.yml --profile signal up -d
+```
+
+**Ansible** — set `llamenos_signal_enabled: true`, put the same URL in your vault as `llamenos_signal_receive_webhook_url`, and run the deploy playbook.
+
+**Anywhere else** (including Kubernetes: the Helm chart does not run the bridge):
 
 ```bash
 docker run -d \
   --name signal-cli \
   --restart unless-stopped \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
+  --tmpfs /run:exec,uid=1000,gid=1000 \
   -v signal-cli-data:/home/.local/share/signal-cli \
   -e MODE=json-rpc \
-  bbernhard/signal-cli-rest-api:latest
+  -e RECEIVE_WEBHOOK_URL='https://signal:<secret>@your-domain.com/api/messaging/signal/webhook?hub=<hubId>' \
+  bbernhard/signal-cli-rest-api:0.102
 ```
+
+The bridge's own API has no authentication: whoever can reach port 8080 can send as your number. Do not publish it to the internet.
+
+Do not set `AUTO_RECEIVE_SCHEDULE`: the bridge refuses to start with it in `json-rpc` mode.
 
 ## 2. Register a phone number
 
-Register the bridge with a dedicated phone number:
+Register the bridge with a dedicated phone number. With Docker Compose, run these inside the container (`docker compose exec signal-cli curl ...`):
 
 ```bash
 # Request a verification code via SMS
@@ -48,38 +86,25 @@ curl -X POST http://localhost:8080/v1/register/+1234567890
 curl -X POST http://localhost:8080/v1/register/+1234567890/verify/123456
 ```
 
-## 3. Configure webhook forwarding
+Restart the bridge afterwards, so that it starts receiving for the new number.
 
-Set up the bridge to forward incoming messages to your server:
-
-```bash
-curl -X PUT http://localhost:8080/v1/about \
-  -H "Content-Type: application/json" \
-  -d '{
-    "webhook": {
-      "url": "https://your-domain.com/api/messaging/signal/webhook?hub=<hubId>",
-      "headers": {
-        "Authorization": "Bearer your-webhook-secret"
-      }
-    }
-  }'
-```
-
-If you have more than one hub, also [give the Signal number to its hub](/docs/deploy/#which-hub-a-message-belongs-to). Until you do, messages are refused.
-
-## 4. Enable Signal in admin settings
+## 3. Enable Signal in admin settings
 
 Navigate to **Admin Settings > Messaging Channels** (or use the setup wizard) and toggle **Signal** on.
 
 Enter the following:
-- **Bridge URL** — the URL of your signal-cli bridge (e.g., `https://signal-bridge.example.com:8080`)
-- **Bridge API Key** — a bearer token for authenticating requests to the bridge
-- **Webhook Secret** — the secret used to validate incoming webhooks (must match what you configured in step 3)
+- **Bridge URL** — the URL of your signal-cli bridge (`http://signal-cli:8080` for the bundled one)
+- **Bridge API Key** — the bearer token the app sends to the bridge. The bridge itself checks none; enter the one your proxy expects, or any value if nothing sits in front of it
+- **Webhook Secret** — the secret from the webhook URL above
 - **Registered Number** — the phone number registered with Signal
 
-## 5. Test
+If you have more than one hub, also [give the Signal number to its hub](/docs/deploy/#which-hub-a-message-belongs-to). Until you do, messages are refused.
+
+## 4. Test
 
 Send a Signal message to your registered phone number. The conversation should appear in the **Conversations** tab.
+
+The bridge sends each message once and does not retry. A message it delivers while the app is down, or while the secret or the hub in the URL is wrong, is not delivered again.
 
 ## Health monitoring
 
@@ -96,7 +121,7 @@ Signal voice messages can be transcribed directly in the volunteer's browser usi
 
 - Signal provides end-to-end encryption between the user and the signal-cli bridge
 - The bridge decrypts messages to forward them as webhooks — the bridge server has plaintext access
-- Webhook authentication uses bearer tokens with constant-time comparison
+- A webhook delivery is authenticated by the per-deployment secret in `RECEIVE_WEBHOOK_URL`, compared in constant time
 - Keep the bridge on the same network as your Asterisk server (if applicable) for minimal exposure
 - The bridge stores message history locally in its Docker volume — consider encryption at rest
 - For maximum privacy: self-host both Asterisk (voice) and signal-cli (messaging) on your own infrastructure
@@ -104,6 +129,6 @@ Signal voice messages can be transcribed directly in the volunteer's browser usi
 ## Troubleshooting
 
 - **Bridge not receiving messages**: Check that the phone number is correctly registered with `GET /v1/about`
-- **Webhook delivery failures**: Verify the webhook URL is reachable from the bridge server and the authorization header matches
+- **Webhook delivery failures**: `docker compose logs signal-cli` shows the status the app answered. A `403` means the password in `RECEIVE_WEBHOOK_URL` differs from the channel's Webhook Secret; a connection error means the bridge cannot reach the URL
 - **Webhook answered with `403` or `503` when you have several hubs**: See [which hub a message belongs to](/docs/deploy/#which-hub-a-message-belongs-to)
 - **Registration issues**: Some phone numbers may need to be unlinked from an existing Signal account first

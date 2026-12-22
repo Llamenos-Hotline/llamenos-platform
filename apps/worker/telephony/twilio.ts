@@ -1,5 +1,5 @@
 import { safeFetch } from '../lib/safe-fetch'
-import { buildWebhookUrl } from '../lib/webhook-url'
+import { hasValidTwilioSignature, twilioSignedString } from '../lib/twilio-signature'
 import { createLogger } from '../lib/logger'
 import {
   assertHangupResponse,
@@ -353,52 +353,15 @@ export class TwilioAdapter implements TelephonyAdapter {
   }
 
   async validateWebhook(request: Request): Promise<boolean> {
-    const signature = request.headers.get('X-Twilio-Signature')
-    if (!signature) return false
-
-    const dataString = await this.signingInput(request)
-
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(this.authToken),
-      { name: 'HMAC', hash: 'SHA-1' },
-      false,
-      ['sign']
-    )
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-    const expected = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-    // Constant-time comparison to prevent timing attacks
-    if (signature.length !== expected.length) return false
-    const aBuf = encoder.encode(signature)
-    const bBuf = encoder.encode(expected)
-    let result = 0
-    for (let i = 0; i < aBuf.length; i++) {
-      result |= aBuf[i] ^ bBuf[i]
-    }
-    return result === 0
+    return hasValidTwilioSignature(request, request.headers.get('X-Twilio-Signature'), this.authToken, this.webhookBaseUrl)
   }
 
   /**
-   * The canonical string Twilio signs: the full URL, query included, then the
-   * POST params sorted by name and decoded. Shared by `validateWebhook` and
-   * `webhookReplayKey`, so a request re-encoded or with its params reordered —
+   * The signed string, so a request re-encoded or with its params reordered —
    * which still validates — is recognised as the same request.
    */
-  protected async signingInput(request: Request): Promise<string> {
-    const url = buildWebhookUrl(request, this.webhookBaseUrl)
-    const params = new URLSearchParams(await request.clone().text())
-    let dataString = url.toString()
-    const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-    for (const [key, value] of sortedEntries) {
-      dataString += key + value
-    }
-    return dataString
-  }
-
   async webhookReplayKey(request: Request): Promise<string> {
-    return this.signingInput(request)
+    return twilioSignedString(request, this.webhookBaseUrl)
   }
 
   async getCallRecording(callSid: string): Promise<ArrayBuffer | null> {

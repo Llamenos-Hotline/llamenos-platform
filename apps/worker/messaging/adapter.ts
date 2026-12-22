@@ -17,11 +17,25 @@ export interface MessagingAdapter {
    */
   splitDelivery?(request: Request): Promise<Request[]>
 
+  /**
+   * For a provider that proves a webhook URL with a request of its own (Google
+   * RBM): the answer to it, or null when `request` is a delivery. The request
+   * carries no delivery signature, so the adapter authenticates it here.
+   */
+  answerSetupRequest?(request: Request): Promise<Response | null>
+
   // Inbound: parse provider-specific webhook into normalized message
   parseIncomingMessage(request: Request): Promise<IncomingMessage>
 
   // Validate webhook signature (each provider has its own scheme)
   validateWebhook(request: Request): Promise<boolean>
+
+  /**
+   * What the signature covers, in the one form shared by every copy of a delivery
+   * that passes {@link validateWebhook}: the replay claim is keyed on it. Absent:
+   * the signature covers the body's bytes, or the provider signs nothing.
+   */
+  replayKey?(request: Request): Promise<string>
 
   // What an authenticated delivery proves about the hub it is for (see hub-binding.ts)
   deliveryTarget(request: Request): Promise<DeliveryTarget>

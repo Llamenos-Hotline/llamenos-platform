@@ -4473,6 +4473,7 @@
     "accountSid": "Account SID",
     "apiKey": "API Key",
     "apiSecret": "API Secret",
+    "signatureSecret": "हस्ताक्षर गुप्त कुंजी",
     "applicationId": "Application ID",
     "authId": "Auth ID",
     "authToken": "Auth Token",

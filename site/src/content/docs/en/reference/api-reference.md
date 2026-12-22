@@ -1630,11 +1630,12 @@ Called by messaging providers. Each adapter validates its own webhook signature.
 
 ```
 GET  /api/messaging/whatsapp/webhook    (Meta webhook verification)
-GET  /api/messaging/rcs/webhook         (Google RBM webhook verification)
 POST /api/messaging/:channel/webhook?hub=<hubId>
 ```
 
 Supported channels: `sms`, `whatsapp`, `signal`, `telegram`, `rcs`.
+
+For `rcs`, Google verifies the webhook URL with a `POST` of `{"clientToken", "secret"}`, and signs every delivery with `X-Goog-Signature`. Save the RCS channel with the client token as its webhook secret before you select **Verify** in the RCS for Business Developer Console.
 
 The hub in `?hub=` is checked against the message, see [which hub a message belongs to](/docs/deploy/#which-hub-a-message-belongs-to).
 

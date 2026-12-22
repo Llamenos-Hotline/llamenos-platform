@@ -92,13 +92,14 @@ const schemes: Scheme[] = [
   },
   {
     name: 'plivo',
-    covers: false,
+    covers: true,
     adapter: new PlivoAdapter('id', 'plivo-token', '+15551234567'),
     sign: async (url) => {
       const u = new URL(url)
       const nonce = 'nonce-1'
-      // V3: the URL WITHOUT its query, the sorted POST params, then the nonce.
-      const input = `${u.origin}${u.pathname}CallSid` + 'CA1' + 'CallStatus' + 'completed' + `.${nonce}`
+      // V3: the URL, `?` + sorted query, `.` + sorted POST params, `.` + nonce.
+      const query = [...u.searchParams.entries()].sort().map(([k, v]) => `${k}=${v}`).join('&')
+      const input = `${u.origin}${u.pathname}?${query}.CallSid` + 'CA1' + 'CallStatus' + 'completed' + `.${nonce}`
       return {
         url,
         body: FORM,

@@ -85,7 +85,7 @@ function must(cmd: string, args: string[], opts: { cwd?: string } = {}) {
   return r
 }
 
-function walk(dir: string, out: string[] = []): string[] {
+export function walk(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name)
     if (e.isDirectory()) walk(p, out)
@@ -103,6 +103,16 @@ function sevenZip(): string {
   throw new Error('7-Zip (7z) is required to unpack this installer and was not found')
 }
 
+/** Run `use` in a fresh temp directory, removed however it returns. */
+export function withScratch<T>(prefix: string, use: (dir: string) => T): T {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  try {
+    return use(dir)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 /** Unpack an installer into `dest` the way an install lays the files out. */
 export function unpack(installer: string, dest: string): void {
   const name = basename(installer)
@@ -117,16 +127,13 @@ export function unpack(installer: string, dest: string): void {
     must('dpkg-deb', ['-x', installer, dest])
   } else if (name.endsWith('.rpm')) {
     // 7-Zip unwraps the rpm's compressed cpio payload; cpio lays it out as installed.
-    const payload = mkdtempSync(join(tmpdir(), 'voice-rpm-'))
-    try {
+    withScratch('voice-rpm-', (payload) => {
       must(sevenZip(), ['x', '-y', `-o${payload}`, installer])
       const cpio = readdirSync(payload).filter((f) => f.endsWith('.cpio'))
       if (cpio.length !== 1) throw new Error(`expected one cpio payload in ${name}, found: ${readdirSync(payload).join(', ')}`)
       const r = spawnSync('cpio', ['-idm', '--quiet', '-F', join(payload, cpio[0]!)], { cwd: dest, encoding: 'utf8' })
       if (r.error || r.status !== 0) throw new Error(`cpio failed: ${r.error?.message ?? r.stderr}`)
-    } finally {
-      rmSync(payload, { recursive: true, force: true })
-    }
+    })
   } else if (name.endsWith('.msi')) {
     // An administrative install: the MSI's file table, unpacked to TARGETDIR, no system change.
     const log = join(dest, '..', `${name}.msiexec.log`)
@@ -499,7 +506,7 @@ export function findInstallers(dir: string, platform: NodeJS.Platform = process.
   const out: string[] = []
   for (const t of types) {
     const hits = all.filter((p) => t.test(basename(p))).sort()
-    if (hits.length === 0) throw new Error(`no installer matching ${t} under ${dir} — there is nothing to prove in-app audio in`)
+    if (hits.length === 0) throw new Error(`no installer matching ${t} under ${dir} — there is nothing to check`)
     out.push(...hits)
   }
   return out

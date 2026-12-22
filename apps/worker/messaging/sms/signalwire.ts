@@ -1,7 +1,7 @@
 import { safeFetch } from '../../lib/safe-fetch'
 import type { ChannelStatus } from '../adapter'
 import { TwilioSMSAdapter } from './twilio'
-import { buildWebhookUrl } from '../../lib/webhook-url'
+import { hasValidTwilioSignature } from '../../lib/twilio-signature'
 
 /**
  * SignalWireSMSAdapter -- extends TwilioSMSAdapter since SignalWire is API-compatible.
@@ -24,39 +24,7 @@ export class SignalWireSMSAdapter extends TwilioSMSAdapter {
     // SignalWire may send either X-SignalWire-Signature or X-Twilio-Signature
     const signature = request.headers.get('X-SignalWire-Signature')
       || request.headers.get('X-Twilio-Signature')
-    if (!signature) return false
-
-    const url = buildWebhookUrl(request, this.webhookBaseUrl)
-    const body = await request.clone().text()
-    const params = new URLSearchParams(body)
-
-    // Build the data string: full URL + sorted form key-value pairs concatenated
-    let dataString = url.toString()
-    const sortedKeys = Array.from(params.keys()).sort()
-    for (const key of sortedKeys) {
-      dataString += key + params.get(key)
-    }
-
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(this.authToken),
-      { name: 'HMAC', hash: 'SHA-1' },
-      false,
-      ['sign']
-    )
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-    const expected = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-    // Constant-time comparison to prevent timing attacks
-    if (signature.length !== expected.length) return false
-    const aBuf = encoder.encode(signature)
-    const bBuf = encoder.encode(expected)
-    let result = 0
-    for (let i = 0; i < aBuf.length; i++) {
-      result |= aBuf[i] ^ bBuf[i]
-    }
-    return result === 0
+    return hasValidTwilioSignature(request, signature, this.authToken, this.webhookBaseUrl)
   }
 
   override async getChannelStatus(): Promise<ChannelStatus> {

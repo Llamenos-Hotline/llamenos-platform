@@ -1,6 +1,7 @@
 # CI Security Scanning — What Actually Runs
 
-**Last updated:** 2026-12-22 (#3920 made the config scan read every Dockerfile
+**Last updated:** 2026-12-22 (#3924 added the Ansible Compose templates to the
+config scan; #3920 made the config scan read every Dockerfile
 and Compose file, and the raw-label scan fail when it cannot read its input;
 #3921 extended the required dependency audit to Rust, Ruby, Python and Swift;
 #3918 removed the Semgrep workflow, which never loaded a rule — its history and
@@ -22,6 +23,7 @@ exactly `ci-status`, `gitleaks`, `CodeQL`,
 | `bun audit`, `cargo audit`, `cargo deny` | `security-audit.yml` | JS and Rust dependency trees | daily; push/PR on manifests, lockfiles, Dockerfiles, Compose files, `deploy/docker/**`; dispatch; skips release PRs | no |
 | Trivy config scan | `security-audit.yml` `dockerfile-scan` | every tracked Dockerfile (`scripts/ci/check-container-configs.ts`) | same as above | no |
 | KICS Compose scan | the same job and script | every tracked Compose file: any YAML with a top-level `services:`, or named `docker-compose*` | same as above | no |
+| KICS Compose template scan | the same job and script | every tracked Ansible Compose template, as Ansible renders it: any `*.j2` in a `compose/` directory, named `docker-compose*`, or with a top-level `services:` | same as above | no |
 | Trivy image scan | `security-audit.yml` `image-scan` | the `app`, `static` and `build` images | same as above | no |
 | Trivy release gate | `release.yml` `docker-stable` | the exact release image, before anything is published | release dispatch on main | gates publish, not merge |
 | Crypto guardrails (gate) | `ci.yml` `crypto-guardrails` | raw crypto-label literals in every tracked TS/Rust/Swift/Kotlin file that is not test code (`scripts/ci/check-raw-crypto-labels.ts`); pinned-index snapshots against the merge base | every non-docs change | via `ci-status` |
@@ -90,6 +92,15 @@ A scanner that skips a file exits 0, so neither check trusts an exit code alone.
   therefore gets an `x-kics-detect` extension, which Compose ignores and no
   query reads. `scripts/container-configs.test.ts` fails when a tracked file does
   not match the workflow's `paths` filter.
+- **Template scan.** The templates are rendered by the Ansible pinned in
+  `deploy/ansible/requirements.txt` (hash-locked), from `vars.example.yml`, the
+  role defaults and each set of placeholder values in `SCENARIOS`
+  (`scripts/ci/check-container-configs.ts`), and KICS judges each distinct
+  output. The job fails (exit 2) if a render fails (a new variable with no value
+  is one), if a line of a template appears in no output (a branch no scenario
+  takes), if a Jinja statement shares a line with text (the scan could not tell
+  whether that text rendered), or if a compose template sits outside
+  `deploy/ansible/`. Findings are reported at the template line.
 - **Raw-label scan.** The job fails (exit 2) if git cannot list the tree, a
   tracked source file cannot be read, or one of the product trees named in
   `REQUIRED_ROOTS` has no tracked source (renamed or removed).
@@ -107,12 +118,17 @@ Trivy version bump in `security-audit.yml`.
 
 `EXCLUSIONS` in `scripts/ci/check-container-configs.ts` is the only place a
 finding is accepted. Each entry has a reason, and an entry that matches nothing
-fails the job. Inline `kics-scan` / `trivy:ignore` comments fail it too, and the
-repo's `.trivyignore` (secret rules) is not applied to this scan.
+fails the job. A template's mount is accepted by its exact rendered string, so
+another sensitive mount on the same service, or the same one made writable, still
+blocks. Inline `kics-scan` / `trivy:ignore` comments fail
+it too, and the repo's `.trivyignore` (secret rules) is not applied to this
+scan.
 
 | Excluded | Why |
 |---|---|
 | Privileged mode, Docker socket mount, host path mount on the socket proxy in `docker-compose.production.yml` | #3589 removes the service and Watchtower |
+| `/`, `/proc`, `/sys` mounted by node-exporter; `/var/log`, `/var/lib/docker/containers` by promtail (Ansible templates) | read-only; the host metrics and logs they exist to collect |
+| `/var/lib/llamenos/outage-export` mounted by the app (Ansible templates) | the outage export's own directory; off unless the operator names it |
 | Root user in the desktop SDK build Dockerfile | root only during a local build; the last stage is `FROM scratch` |
 | Root user in `scripts/iso-builder/Dockerfile` | local build tool, never deployed or published; #3925 |
 | All KICS secret rules (`--disable-secrets`) | gitleaks owns secrets and is required; on the first run KICS's rules matched `${VAR}` interpolation and test values |
@@ -138,8 +154,10 @@ repo's `.trivyignore` (secret rules) is not applied to this scan.
 - **Gradle dependencies are not audited.** No Gradle lockfile or verification
   metadata is tracked, so the dependency audit has nothing to read for
   `apps/android/`.
-- **Ansible Compose templates are not scanned (#3924).** The `*.j2` templates
-  under `deploy/ansible/` are not YAML until rendered.
+- **Templates are judged with placeholder values.** A misconfiguration that comes
+  from an operator's own `vars.yml` or inventory is not seen, nor is one that
+  only a value no scenario uses produces on a line that renders either way
+  (`privileged: {{ flag }}`).
 - **Compose files are judged one at a time, unrendered.** An overlay is not
   merged with its base, and `${VAR}` values are not resolved.
 - **A Compose file with an unusual name, outside `deploy/docker/`, is missed by

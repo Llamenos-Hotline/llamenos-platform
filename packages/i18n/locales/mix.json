@@ -1797,6 +1797,7 @@
     "accountSid": "Account SID",
     "apiKey": "API Key",
     "apiSecret": "API Secret",
+    "signatureSecret": "Secreto de firma",
     "applicationId": "ID de Aplicación",
     "authId": "Auth ID",
     "authToken": "Auth Token",

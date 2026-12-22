@@ -7,7 +7,7 @@
  *
  * Supported: string/number/boolean/null literals, property paths
  * (`github.event.pull_request.number`), `!`, `==`, `!=`, `&&`, `||`,
- * parentheses, and the functions `contains`, `fromJSON`, `format`,
+ * parentheses, and the functions `always`, `contains`, `fromJSON`, `format`,
  * `startsWith`, `endsWith`. Semantics follow GitHub's documentation:
  * `&&`/`||` return an OPERAND (not a boolean), falsy is `false`, `0`, `''`,
  * `null` and a missing property, and string equality ignores case.
@@ -84,6 +84,7 @@ function eq(a: ExprValue | undefined, b: ExprValue | undefined): boolean {
 }
 
 const FUNCTIONS: Record<string, (args: (ExprValue | undefined)[]) => ExprValue> = {
+  always: () => true,
   contains: ([hay, needle]) => {
     if (Array.isArray(hay)) return hay.some((x) => eq(x, needle))
     return str(hay).toLowerCase().includes(str(needle).toLowerCase())

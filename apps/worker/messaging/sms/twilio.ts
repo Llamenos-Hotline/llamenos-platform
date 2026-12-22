@@ -1,5 +1,5 @@
 import { safeFetch } from '../../lib/safe-fetch'
-import { buildWebhookUrl } from '../../lib/webhook-url'
+import { hasValidTwilioSignature, twilioSignedString } from '../../lib/twilio-signature'
 import type {
   MessagingAdapter,
   DeliveryTarget,
@@ -16,7 +16,7 @@ import type { MessagingChannelType } from '@shared/types'
 /**
  * TwilioSMSAdapter -- Twilio SMS implementation of MessagingAdapter.
  * Parses Twilio SMS webhooks (form-encoded), sends messages via Twilio REST API,
- * and validates webhook signatures using HMAC-SHA1.
+ * and validates webhook signatures (lib/twilio-signature.ts).
  */
 export class TwilioSMSAdapter implements MessagingAdapter {
   readonly channelType: MessagingChannelType = 'sms' as const
@@ -65,40 +65,11 @@ export class TwilioSMSAdapter implements MessagingAdapter {
   }
 
   async validateWebhook(request: Request): Promise<boolean> {
-    const signature = request.headers.get('X-Twilio-Signature')
-    if (!signature) return false
+    return hasValidTwilioSignature(request, request.headers.get('X-Twilio-Signature'), this.authToken, this.webhookBaseUrl)
+  }
 
-    const url = buildWebhookUrl(request, this.webhookBaseUrl)
-    const body = await request.clone().text()
-    const params = new URLSearchParams(body)
-
-    // Build the data string: full URL + sorted form key-value pairs concatenated
-    let dataString = url.toString()
-    const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-    for (const [key, value] of sortedEntries) {
-      dataString += key + value
-    }
-
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(this.authToken),
-      { name: 'HMAC', hash: 'SHA-1' },
-      false,
-      ['sign']
-    )
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-    const expected = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-    // Constant-time comparison to prevent timing attacks
-    if (signature.length !== expected.length) return false
-    const aBuf = encoder.encode(signature)
-    const bBuf = encoder.encode(expected)
-    let result = 0
-    for (let i = 0; i < aBuf.length; i++) {
-      result |= aBuf[i] ^ bBuf[i]
-    }
-    return result === 0
+  async replayKey(request: Request): Promise<string> {
+    return twilioSignedString(request, this.webhookBaseUrl)
   }
 
   /** The signature covers the full webhook URL. */

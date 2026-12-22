@@ -18,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-private class SensitiveClipboardApiLevelTestApp : Application()
+internal class SensitiveClipboardApiLevelTestApp : Application()
 
 /**
  * "Every copy expires" has to hold on the real framework of every API level the app

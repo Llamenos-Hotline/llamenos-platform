@@ -1,5 +1,5 @@
+import { hasValidPlivoSignature, plivoSignedString } from '../../lib/plivo-signature'
 import { safeFetch } from '../../lib/safe-fetch'
-import { buildWebhookUrl } from '../../lib/webhook-url'
 import type {
   MessagingAdapter,
   DeliveryTarget,
@@ -15,7 +15,7 @@ import type { MessagingChannelType } from '@shared/types'
 /**
  * PlivoSMSAdapter -- Plivo SMS implementation of MessagingAdapter.
  * Plivo sends form-encoded webhooks with From, To, Text, MessageUUID, Type, Media0..N.
- * Uses HMAC-SHA256 + nonce for webhook validation (X-Plivo-Signature-V3).
+ * Webhooks are authenticated by Plivo's V3 signature (lib/plivo-signature.ts).
  */
 export class PlivoSMSAdapter implements MessagingAdapter {
   readonly channelType: MessagingChannelType = 'sms' as const
@@ -63,49 +63,18 @@ export class PlivoSMSAdapter implements MessagingAdapter {
   }
 
   async validateWebhook(request: Request): Promise<boolean> {
-    // Plivo V3 signature validation:
-    // 1. Build string: URL (without query) + sorted POST params + nonce
-    // 2. HMAC-SHA256 with auth token
-    // 3. Compare with X-Plivo-Signature-V3 header
-    const signature = request.headers.get('X-Plivo-Signature-V3')
-    const nonce = request.headers.get('X-Plivo-Signature-V3-Nonce')
-    if (!signature || !nonce) return false
-
-    const url = buildWebhookUrl(request, this.webhookBaseUrl)
-    const body = await request.clone().text()
-    const params = new URLSearchParams(body)
-
-    // Build validation string: URL (origin + pathname) + sorted params + nonce
-    let dataString = url.origin + url.pathname
-    const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-    for (const [key, value] of sortedEntries) {
-      dataString += key + value
-    }
-    dataString += '.' + nonce
-
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(this.authToken),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    )
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-    const expected = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-    // Constant-time comparison to prevent timing attacks
-    if (signature.length !== expected.length) return false
-    const aBuf = encoder.encode(signature)
-    const bBuf = encoder.encode(expected)
-    let result = 0
-    for (let i = 0; i < aBuf.length; i++) {
-      result |= aBuf[i] ^ bBuf[i]
-    }
-    return result === 0
+    return hasValidPlivoSignature(request, this.authToken, this.webhookBaseUrl)
   }
 
-  /** The string checked above leaves out the URL's query, so `?hub=` is unsigned; `To` is signed. */
+  /** Plivo signs its params sorted and decoded, so one delivery has many encodings. */
+  async replayKey(request: Request): Promise<string> {
+    return plivoSignedString(request, this.webhookBaseUrl)
+  }
+
+  /**
+   * One set of credentials serves every hub, so the signature (which covers the
+   * URL, `?hub=` included) does not say whose number this is: `To` does.
+   */
   async deliveryTarget(request: Request): Promise<DeliveryTarget> {
     const form = await request.clone().formData()
     return { proof: 'receiving-address', number: receivingNumber(form.get('To')) }

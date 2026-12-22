@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { RCSAdapter } from '@worker/messaging/rcs/adapter'
 import { RBMClient } from '@worker/messaging/rcs/rbm-client'
@@ -21,6 +22,34 @@ const rcsConfig: RCSConfig = {
   serviceAccountKey: FAKE_SERVICE_ACCOUNT,
   webhookSecret: 'rcs-webhook-secret',
   fallbackToSms: false,
+}
+
+const post = (body: unknown, headers: Record<string, string> = {}) =>
+  new Request('https://example.com/webhook', {
+    method: 'POST',
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...headers },
+  })
+
+const userMessage = {
+  senderPhoneNumber: '+15559876543',
+  messageId: 'MxTestMessage0001',
+  sendTime: '2026-01-01T12:00:00Z',
+  agentId: 'test-agent@rbm.goog',
+}
+
+/** A delivery as Google posts it: a Pub/Sub push whose `data` is the base64 event. */
+const delivery = (event: object, headers: Record<string, string> = {}) =>
+  post({ message: { data: Buffer.from(JSON.stringify(event)).toString('base64') } }, headers)
+
+/**
+ * A known answer computed outside this code base (Python's hmac module) with the
+ * algorithm in Google's webhook guide: base64 HMAC-SHA512, keyed by the client
+ * token, of the base64-decoded `message.data`.
+ */
+const VECTOR = {
+  data: 'eyJzZW5kZXJQaG9uZU51bWJlciI6IisxNTU1OTg3NjU0MyIsIm1lc3NhZ2VJZCI6Ik14VGVzdE1lc3NhZ2UwMDAxIiwic2VuZFRpbWUiOiIyMDI2LTAxLTAxVDEyOjAwOjAwWiIsImFnZW50SWQiOiJ0ZXN0LWFnZW50QHJibS5nb29nIiwidGV4dCI6IkhlbGxvIHZpYSBSQ1MifQ==',
+  signature: 'VxQ/7PYToQ2gb1xKZnshuqheNNISebWsNtbMR8ty31dKZeT1DH8Kx6zBMwHBEcN26U60li6Fh0WU+D18EccOTg==',
 }
 
 // Mock RBMClient to avoid real JWT/OAuth calls
@@ -60,147 +89,121 @@ describe('RCSAdapter', () => {
 
   describe('parseIncomingMessage', () => {
     it('parses a text message', async () => {
-      const payload = {
-        agentId: 'test-agent',
-        senderId: '+15559876543',
-        message: {
-          messageId: 'RCS-MSG-001',
-          text: 'Hello via RCS',
-          sendTime: '2024-01-01T12:00:00Z',
-        },
-      }
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const result = await adapter.parseIncomingMessage(request)
+      const result = await adapter.parseIncomingMessage(post({ ...userMessage, text: 'Hello via RCS' }))
       expect(result.channelType).toBe('rcs')
-      expect(result.externalId).toBe('RCS-MSG-001')
+      expect(result.externalId).toBe('MxTestMessage0001')
       expect(result.senderIdentifier).toBe('+15559876543')
       expect(result).not.toHaveProperty('senderIdentifierHash')
       expect(result.body).toBe('Hello via RCS')
-      expect(result.timestamp).toBe('2024-01-01T12:00:00Z')
-      expect(result.metadata?.agentId).toBe('test-agent')
+      expect(result.timestamp).toBe('2026-01-01T12:00:00Z')
+      expect(result.metadata?.agentId).toBe('test-agent@rbm.goog')
     })
 
     it('parses a message with media file', async () => {
-      const payload = {
-        agentId: 'test-agent',
-        senderId: '+15559876543',
-        message: {
-          messageId: 'RCS-MSG-002',
-          sendTime: '2024-01-01T12:00:00Z',
-          userFile: {
-            payload: {
-              fileUri: 'https://storage.googleapis.com/file.jpg',
-              mimeType: 'image/jpeg',
-            },
-          },
-        },
-      }
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const result = await adapter.parseIncomingMessage(request)
+      const result = await adapter.parseIncomingMessage(post({
+        ...userMessage,
+        userFile: { payload: { fileUri: 'https://storage.googleapis.com/file.jpg', mimeType: 'image/jpeg' } },
+      }))
       expect(result.mediaUrls).toEqual(['https://storage.googleapis.com/file.jpg'])
       expect(result.mediaTypes).toEqual(['image/jpeg'])
     })
 
     it('parses a suggestion response', async () => {
-      const payload = {
-        agentId: 'test-agent',
-        senderId: '+15559876543',
-        message: {
-          messageId: 'RCS-MSG-003',
-          sendTime: '2024-01-01T12:00:00Z',
-          suggestionResponse: {
-            text: 'Yes',
-            postbackData: 'confirm_yes',
-            type: 'REPLY',
-          },
-        },
-      }
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const result = await adapter.parseIncomingMessage(request)
+      const result = await adapter.parseIncomingMessage(post({
+        ...userMessage,
+        suggestionResponse: { text: 'Yes', postbackData: 'confirm_yes', type: 'REPLY' },
+      }))
       expect(result.body).toBe('Yes')
       expect(result.metadata?.postbackData).toBe('confirm_yes')
       expect(result.metadata?.suggestionType).toBe('REPLY')
     })
 
     it('parses a location message', async () => {
-      const payload = {
-        agentId: 'test-agent',
-        senderId: '+15559876543',
-        message: {
-          messageId: 'RCS-MSG-004',
-          sendTime: '2024-01-01T12:00:00Z',
-          location: {
-            latitude: 40.7128,
-            longitude: -74.006,
-            label: 'New York',
-          },
-        },
-      }
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const result = await adapter.parseIncomingMessage(request)
+      const result = await adapter.parseIncomingMessage(post({
+        ...userMessage,
+        location: { latitude: 40.7128, longitude: -74.006 },
+      }))
       expect(result.metadata?.locationLat).toBe('40.7128')
       expect(result.metadata?.locationLng).toBe('-74.006')
-      expect(result.metadata?.locationLabel).toBe('New York')
     })
 
     it('throws when webhook has no message content', async () => {
-      const payload = {
-        agentId: 'test-agent',
-        senderId: '+15559876543',
-        event: { eventType: 'DELIVERED', eventId: 'evt-1', sendTime: '2024-01-01T12:00:00Z' },
-      }
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      await expect(adapter.parseIncomingMessage(request)).rejects.toThrow(
-        'RCS webhook has no message content',
-      )
+      const receipt = post({ senderPhoneNumber: '+15559876543', eventType: 'DELIVERED', eventId: 'evt-1' })
+      await expect(adapter.parseIncomingMessage(receipt)).rejects.toThrow('RCS webhook has no message content')
     })
   })
 
   // --- validateWebhook ---
 
   describe('validateWebhook', () => {
-    it.each([undefined, '', '   '])('fails closed when webhookSecret is %j, even with a Bearer header', async (secret) => {
-      const adapterNoSecret = new RCSAdapter(
-        { ...rcsConfig, webhookSecret: secret as unknown as string },
-      )
-      const unsigned = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: '{}',
-        headers: { 'Content-Type': 'application/json' },
-      })
-      expect(await adapterNoSecret.validateWebhook(unsigned)).toBe(false)
+    const signed = (data: string, signature: string) =>
+      post({ message: { data } }, { 'X-Goog-Signature': signature })
+
+    it('accepts the known answer for Google\'s signature', async () => {
+      expect(await adapter.validateWebhook(signed(VECTOR.data, VECTOR.signature))).toBe(true)
+    })
+
+    it('rejects the known answer with one byte of the data changed', async () => {
+      const bytes = Buffer.from(VECTOR.data, 'base64')
+      bytes[bytes.length - 3] ^= 1
+      expect(await adapter.validateWebhook(signed(bytes.toString('base64'), VECTOR.signature))).toBe(false)
+    })
+
+    it('rejects the known answer with one character of the signature changed', async () => {
+      expect(await adapter.validateWebhook(signed(VECTOR.data, `W${VECTOR.signature.slice(1)}`))).toBe(false)
+    })
+
+    it('rejects a signature over the base64 text instead of the decoded data', async () => {
+      const overText = createHmac('sha512', 'rcs-webhook-secret').update(VECTOR.data).digest('base64')
+      expect(await adapter.validateWebhook(signed(VECTOR.data, overText))).toBe(false)
+    })
+
+    it('rejects a delivery with no signature, and the client token sent as a bearer secret', async () => {
+      expect(await adapter.validateWebhook(post({ message: { data: VECTOR.data } }))).toBe(false)
+      expect(await adapter.validateWebhook(
+        post({ message: { data: VECTOR.data } }, { Authorization: 'Bearer rcs-webhook-secret' }),
+      )).toBe(false)
+    })
+
+    it.each(['not json', '{}', '{"message":{}}', '{"message":{"data":""}}'])(
+      'rejects a body with no data to check: %s',
+      async (body) => {
+        expect(await adapter.validateWebhook(post(body, { 'X-Goog-Signature': VECTOR.signature }))).toBe(false)
+      },
+    )
+
+    it.each([undefined, '', '   '])('fails closed when webhookSecret is %j', async (secret) => {
+      const adapterNoSecret = new RCSAdapter({ ...rcsConfig, webhookSecret: secret as unknown as string })
       // A forger who guesses the empty secret must not get in either.
-      const emptyBearer = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: '{}',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret ?? ''}` },
-      })
-      expect(await adapterNoSecret.validateWebhook(emptyBearer)).toBe(false)
+      const forged = createHmac('sha512', secret ?? '').update(Buffer.from(VECTOR.data, 'base64')).digest('base64')
+      expect(await adapterNoSecret.validateWebhook(signed(VECTOR.data, forged))).toBe(false)
+    })
+
+    /** An event signed with the client token, as Google signs whatever the agent's webhook receives. */
+    const signedEvent = (event: string) => {
+      const data = Buffer.from(event)
+      return signed(data.toString('base64'), createHmac('sha512', 'rcs-webhook-secret').update(data).digest('base64'))
+    }
+
+    it.each([
+      ['the agent configured by its full id', 'test-agent@rbm.goog', 'test-agent@rbm.goog'],
+      ['the agent configured without the RBM domain', 'test-agent', 'test-agent@rbm.goog'],
+      ['the agent named as it is configured', 'test-agent', 'test-agent'],
+    ])('accepts an event for %s', async (_case, configured, agentId) => {
+      const configuredAdapter = new RCSAdapter({ ...rcsConfig, agentId: configured })
+      expect(await configuredAdapter.validateWebhook(signedEvent(JSON.stringify({ ...userMessage, agentId })))).toBe(true)
+    })
+
+    it.each([
+      ['another agent', JSON.stringify({ ...userMessage, agentId: 'other-agent@rbm.goog' })],
+      ['an agent whose id only starts with ours', JSON.stringify({ ...userMessage, agentId: 'test-agent-2@rbm.goog' })],
+      ['our name under another domain', JSON.stringify({ ...userMessage, agentId: 'test-agent@example.com' })],
+      ['no agent', JSON.stringify({ ...userMessage, agentId: undefined })],
+      ['a receipt for another agent', JSON.stringify({ eventType: 'READ', messageId: 'm1', agentId: 'other-agent@rbm.goog' })],
+      ['data that is not JSON', 'test-agent@rbm.goog'],
+      ['data that is not an object', 'null'],
+    ])('refuses a rightly signed event for %s', async (_case, event) => {
+      expect(await adapter.validateWebhook(signedEvent(event))).toBe(false)
     })
 
     it('reports the missing secret in channel status instead of probing RBM', async () => {
@@ -211,50 +214,58 @@ describe('RCSAdapter', () => {
       expect(status.connected).toBe(false)
       expect(status.error).toContain('webhook secret is required')
     })
+  })
 
-    it('rejects missing Authorization header', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: '{}',
-        headers: { 'Content-Type': 'application/json' },
-      })
-      expect(await adapter.validateWebhook(request)).toBe(false)
+  // --- answerSetupRequest ---
+
+  describe('answerSetupRequest', () => {
+    it('returns the secret when the client token is the configured one', async () => {
+      const answer = await adapter.answerSetupRequest(post({ clientToken: 'rcs-webhook-secret', secret: 'echo-me' }))
+      expect(answer?.status).toBe(200)
+      expect(await answer?.text()).toBe('echo-me')
     })
 
-    it('rejects non-Bearer Authorization', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: '{}',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Basic dXNlcjpwYXNz',
-        },
-      })
-      expect(await adapter.validateWebhook(request)).toBe(false)
+    it('refuses a wrong client token without echoing the secret', async () => {
+      const answer = await adapter.answerSetupRequest(post({ clientToken: 'rcs-webhook-secreT', secret: 'echo-me' }))
+      expect(answer?.status).toBe(403)
+      expect(await answer?.text()).not.toContain('echo-me')
     })
 
-    it('rejects wrong Bearer token', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: '{}',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer wrong-token',
-        },
-      })
-      expect(await adapter.validateWebhook(request)).toBe(false)
+    it('refuses every client token when no secret is configured', async () => {
+      const adapterNoSecret = new RCSAdapter({ ...rcsConfig, webhookSecret: '' })
+      const answer = await adapterNoSecret.answerSetupRequest(post({ clientToken: '', secret: 'echo-me' }))
+      expect(answer?.status).toBe(403)
     })
 
-    it('accepts correct Bearer token', async () => {
-      const request = new Request('https://example.com/webhook', {
-        method: 'POST',
-        body: '{}',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer rcs-webhook-secret',
-        },
-      })
-      expect(await adapter.validateWebhook(request)).toBe(true)
+    it('leaves a delivery for signature checking', async () => {
+      expect(await adapter.answerSetupRequest(delivery(userMessage))).toBeNull()
+      expect(await adapter.answerSetupRequest(post('not json'))).toBeNull()
+    })
+  })
+
+  // --- splitDelivery ---
+
+  describe('splitDelivery', () => {
+    it('hands on the decoded event and nothing from the unsigned envelope', async () => {
+      const events = await adapter.splitDelivery(post({
+        message: { data: VECTOR.data, attributes: { senderPhoneNumber: '+15550000000' } },
+        text: 'unsigned',
+      }))
+      expect(events).toHaveLength(1)
+      expect(await events[0].json()).toEqual({ ...userMessage, text: 'Hello via RCS' })
+    })
+
+    it.each(['DELIVERED', 'READ'])('hands on a %s receipt', async (eventType) => {
+      const events = await adapter.splitDelivery(delivery({ ...userMessage, eventType, eventId: 'evt-1' }))
+      expect(events).toHaveLength(1)
+    })
+
+    it.each([
+      ['a typing notification', { senderPhoneNumber: '+15559876543', eventType: 'IS_TYPING', eventId: 'evt-1' }],
+      ['an agent event', { agentId: 'test-agent@rbm.goog', agentLaunchEvent: {} }],
+      ['a receipt that names no message', { senderPhoneNumber: '+15559876543', eventType: 'READ', eventId: 'evt-1' }],
+    ])('has nothing to do for %s', async (_label, event) => {
+      expect(await adapter.splitDelivery(delivery(event))).toEqual([])
     })
   })
 
@@ -273,7 +284,8 @@ describe('RCSAdapter', () => {
       })
 
       expect(result.success).toBe(true)
-      expect(result.externalId).toBe('phones/15559876543/agentMessages/RCS-OUT-001')
+      // The id alone: the resource name holds the recipient's number.
+      expect(result.externalId).toBe('RCS-OUT-001')
       expect(rbmClientMock.sendMessage).toHaveBeenCalledWith('+15559876543', { text: 'Hello via RCS' })
     })
 
@@ -323,7 +335,7 @@ describe('RCSAdapter', () => {
       })
 
       expect(result.success).toBe(true)
-      expect(result.externalId).toBe('phones/15559876543/agentMessages/RCS-MEDIA-001')
+      expect(result.externalId).toBe('RCS-MEDIA-001')
       expect(rbmClientMock.sendMessage).toHaveBeenCalledWith(
         '+15559876543',
         expect.objectContaining({
@@ -379,54 +391,26 @@ describe('RCSAdapter', () => {
   // --- parseStatusWebhook ---
 
   describe('parseStatusWebhook', () => {
-    const makeEventRequest = (eventType: string) =>
-      new Request('https://example.com/status', {
-        method: 'POST',
-        body: JSON.stringify({
-          agentId: 'test-agent',
-          senderId: '+15559876543',
-          event: {
-            eventType,
-            eventId: 'EVT-001',
-            sendTime: '2024-01-01T12:00:00Z',
-          },
-        }),
-        headers: { 'Content-Type': 'application/json' },
-      })
+    const receipt = (eventType: string) =>
+      post({ ...userMessage, eventType, eventId: 'EVT-001' })
 
-    it('maps DELIVERED → delivered', async () => {
-      const result = await adapter.parseStatusWebhook(makeEventRequest('DELIVERED'))
-      expect(result).not.toBeNull()
-      if (!result || Array.isArray(result)) throw new Error('Expected single result')
-      expect(result.status).toBe('delivered')
-      expect(result.externalId).toBe('EVT-001')
-      expect(result.timestamp).toBe('2024-01-01T12:00:00Z')
+    it.each([['DELIVERED', 'delivered'], ['READ', 'read']])(
+      'maps %s to %s, naming the message rather than the event',
+      async (eventType, status) => {
+        expect(await adapter.parseStatusWebhook(receipt(eventType))).toEqual({
+          externalId: 'MxTestMessage0001',
+          status,
+          timestamp: '2026-01-01T12:00:00Z',
+        })
+      },
+    )
+
+    it('returns null for any other event type', async () => {
+      expect(await adapter.parseStatusWebhook(receipt('IS_TYPING'))).toBeNull()
     })
 
-    it('maps READ → read', async () => {
-      const result = await adapter.parseStatusWebhook(makeEventRequest('READ'))
-      expect(result).not.toBeNull()
-      if (!result || Array.isArray(result)) throw new Error('Expected single result')
-      expect(result.status).toBe('read')
-    })
-
-    it('returns null for unknown event type', async () => {
-      const result = await adapter.parseStatusWebhook(makeEventRequest('TYPING'))
-      expect(result).toBeNull()
-    })
-
-    it('returns null when event field is missing', async () => {
-      const request = new Request('https://example.com/status', {
-        method: 'POST',
-        body: JSON.stringify({
-          agentId: 'test-agent',
-          senderId: '+15559876543',
-          message: { messageId: 'MSG-1', text: 'hello', sendTime: '2024-01-01T12:00:00Z' },
-        }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-      const result = await adapter.parseStatusWebhook(request)
-      expect(result).toBeNull()
+    it('returns null for a message from a user', async () => {
+      expect(await adapter.parseStatusWebhook(post({ ...userMessage, text: 'hello' }))).toBeNull()
     })
   })
 })

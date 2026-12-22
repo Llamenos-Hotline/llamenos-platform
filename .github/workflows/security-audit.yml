@@ -7,7 +7,8 @@
 #
 # Jobs:
 #   1. Dependency audit (bun audit + cargo audit)
-#   2. Dockerfile (Trivy) and compose file (KICS) misconfiguration scanning
+#   2. Dockerfile (Trivy), compose file and Ansible Compose template (KICS)
+#      misconfiguration scanning
 #   3. Container image scanning (Trivy image scan)
 #   4. Rust dependency audit (cargo-audit)
 
@@ -36,6 +37,8 @@ on:
       - '**/*compose*.yml'
       - '**/*compose*.yaml'
       - 'deploy/docker/**'
+      # The Compose templates, and everything that decides what they render to.
+      - 'deploy/ansible/**'
       - 'scripts/ci/check-container-configs.ts'
       - '.github/workflows/security-audit.yml'
   pull_request:
@@ -54,6 +57,8 @@ on:
       - '**/*compose*.yml'
       - '**/*compose*.yaml'
       - 'deploy/docker/**'
+      # The Compose templates, and everything that decides what they render to.
+      - 'deploy/ansible/**'
       - 'scripts/ci/check-container-configs.ts'
       - '.github/workflows/security-audit.yml'
   workflow_dispatch:
@@ -173,8 +178,10 @@ jobs:
 
   # ─── Dockerfile and Compose Config Scanning ────────────────
   # Trivy reads Dockerfiles; it has no compose checks, so KICS reads the compose
-  # files. The script takes both file lists from git and fails (exit 2) when a
-  # scanner's report does not show that a listed file was read (#3920).
+  # files, and the Ansible Compose templates as Ansible renders them (#3924). The
+  # script takes the file lists from git and fails (exit 2) when a scanner's
+  # report does not show that a listed file was read (#3920), or when no render
+  # reads a line of a template.
   # CRITICAL/HIGH fail the job; accepted findings are listed, with reasons, in
   # the script. This job carries no required context.
   dockerfile-scan:
@@ -185,7 +192,8 @@ jobs:
     # take effect for the next step ("trivy: command not found", exit 127).
     # Keep hosted.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # One KICS container per file and per distinct template render.
+    timeout-minutes: 20
 
     permissions:
       contents: read
@@ -194,6 +202,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # Renders the templates. The controller's hash-locked requirements, so this
+      # is the Ansible an operator deploys with.
+      - name: Install Ansible
+        run: pip install --require-hashes -r deploy/ansible/requirements.txt
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -205,7 +223,7 @@ jobs:
         with:
           version: v0.70.0
 
-      - name: Scan every tracked Dockerfile and compose file
+      - name: Scan every tracked Dockerfile, compose file and Compose template
         run: bun scripts/ci/check-container-configs.ts --sarif dockerfile-results.sarif
 
       - name: Upload Dockerfile scan results

@@ -1,13 +1,20 @@
 #!/usr/bin/env bun
 /**
- * Misconfiguration scan of every tracked Dockerfile (Trivy) and compose file
- * (KICS), for security-audit.yml (#3920).
+ * Misconfiguration scan of every tracked Dockerfile (Trivy), compose file and
+ * Ansible Compose template (KICS), for security-audit.yml (#3920, #3924).
  *
  * Trivy has no compose checks: it read `deploy/docker/` and reported only the
  * Dockerfiles in it. KICS recognises a compose file only when an `image:` or
  * `build:` line follows `services:`, and skips the rest (7 of 12 overlay files)
  * while exiting 0. So neither scanner is trusted to say what it read: the file
  * list comes from git, and each report is checked against it.
+ *
+ * A template is not YAML until rendered, so the scanner reads what Ansible makes
+ * of it under each of SCENARIOS. A render can silently leave part of a template
+ * out (a branch no scenario takes), so every line that renders text carries a
+ * marker in a staged copy, and a line whose marker appears in no output stops the
+ * scan. The markers map a finding back to its template line, and are removed
+ * before scanning.
  *
  * Both scanners judge with rules fixed by what is pinned: KICS by the image
  * digest, Trivy by its binary (no check bundle is fetched or read from a cache).
@@ -19,7 +26,7 @@
  *
  *   bun scripts/ci/check-container-configs.ts [--sarif <path>]
  *
- * Needs `docker` and `trivy` on PATH.
+ * Needs `docker`, `trivy` and `ansible-playbook` on PATH.
  */
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,6 +45,12 @@ export interface Exclusion {
   rule: string
   /** Prefix of the KICS search key; omit for Dockerfiles. */
   at?: string
+  /**
+   * The rendered line the finding must be on, for templates. A volume rule reports
+   * every mount of a service under one search key, so the exact mount string is
+   * what keeps another mount, or the same one made writable, blocking.
+   */
+  source?: string
   reason: string
 }
 
@@ -48,11 +61,42 @@ const socketProxy = (rule: string, what: string): Exclusion => ({
   reason: `${what} on the Watchtower socket proxy. #3589 removes both services; drop this entry with them.`,
 })
 
+/** KICS "Volume Has Sensitive Host Directory", accepted one mount at a time. */
+function hostMounts(file: string, service: string, mounts: readonly string[], reason: string): Exclusion[] {
+  return mounts.map((mount) => ({
+    file,
+    rule: '1c1325ff-831d-43a1-973e-839ae57dfcc0',
+    at: `services.${service}.`,
+    source: `- ${mount}`,
+    reason,
+  }))
+}
+
 /** Every accepted finding. An entry that matches nothing fails the scan. */
 export const EXCLUSIONS: readonly Exclusion[] = [
   socketProxy('ae5b6871-7f45-42e0-bb4c-ab300c4d2026', 'Privileged mode'),
   socketProxy('d6355c88-1e8d-49e9-b2f2-f8a1ca12c75b', 'Docker socket mount'),
   socketProxy('1c1325ff-831d-43a1-973e-839ae57dfcc0', 'Host path mount'),
+  ...hostMounts(
+    'deploy/ansible/templates/compose/node-exporter.j2',
+    'node-exporter',
+    ['/:/rootfs:ro', '/proc:/host/proc:ro', '/sys:/host/sys:ro'],
+    'Read-only; node-exporter reports the metrics of the host, which it reads from these.',
+  ),
+  ...hostMounts(
+    'deploy/ansible/templates/compose/promtail.j2',
+    'promtail',
+    ['/var/log:/var/log:ro', '/var/lib/docker/containers:/var/lib/docker/containers:ro'],
+    'Read-only; promtail ships the host and container logs, which live here.',
+  ),
+  ...['deploy/ansible/roles/llamenos-app/templates/compose/app.j2', 'deploy/ansible/roles/llamenos/templates/docker-compose.j2'].flatMap((file) =>
+    hostMounts(
+      file,
+      'app',
+      ['/var/lib/llamenos/outage-export:/var/lib/llamenos/outage-export'],
+      'The outage export (#2170): a directory holding that export only, off unless the operator names it.',
+    ),
+  ),
   {
     file: 'apps/desktop/linphone-sdk-linux-x86_64.Dockerfile',
     rule: 'DS-0002',
@@ -73,6 +117,8 @@ export interface Finding {
   line: number | undefined
   /** KICS search key (`services.<name>.<key>`); empty for Dockerfiles. */
   at: string
+  /** The rendered line, trimmed, for template findings; empty otherwise. */
+  source: string
 }
 
 /** The scan could not establish what it read. Never the same as "no findings". */
@@ -95,20 +141,31 @@ function declaresServices(path: string, content: string): boolean {
   return [parsed].flat().some((doc) => typeof doc === 'object' && doc !== null && 'services' in doc)
 }
 
-export function discover(root: string): { dockerfiles: string[]; composeFiles: string[] } {
+function trackedFiles(root: string): string[] {
   const ls = spawnGit(root)(['ls-files', '-z'])
   if (ls.exitCode !== 0) throw new CannotScan(`git ls-files failed in ${root}: ${ls.stderr.trim() || ls.signal}`)
-  const tracked = ls.stdout.split('\0').filter(Boolean)
+  return ls.stdout.split('\0').filter(Boolean)
+}
+
+export function discover(root: string): { dockerfiles: string[]; composeFiles: string[]; templates: string[] } {
+  const tracked = trackedFiles(root)
   const dockerfiles = tracked.filter((path) => DOCKERFILE.test(basename(path)))
   const composeFiles = tracked.filter(
     (path) =>
       /\.ya?ml$/.test(path) &&
       (COMPOSE_NAME.test(basename(path)) || declaresServices(path, readFileSync(join(root, path), 'utf8'))),
   )
-  if (dockerfiles.length === 0 || composeFiles.length === 0) {
-    throw new CannotScan(`found ${dockerfiles.length} Dockerfile(s) and ${composeFiles.length} compose file(s); expected both`)
+  const templates = tracked.filter((path) => isComposeTemplate(path, readFileSync(join(root, path), 'utf8')))
+  const elsewhere = templates.filter((path) => !path.startsWith(ANSIBLE_DIR))
+  if (elsewhere.length > 0) {
+    throw new CannotScan(`cannot render compose templates outside ${ANSIBLE_DIR}: ${elsewhere.join(', ')}`)
   }
-  return { dockerfiles, composeFiles }
+  if (dockerfiles.length === 0 || composeFiles.length === 0 || templates.length === 0) {
+    throw new CannotScan(
+      `found ${dockerfiles.length} Dockerfile(s), ${composeFiles.length} compose file(s) and ${templates.length} template(s); expected all three`,
+    )
+  }
+  return { dockerfiles, composeFiles, templates }
 }
 
 /**
@@ -152,7 +209,7 @@ export function readTrivyReport(report: TrivyReport, dockerfiles: readonly strin
   return results.flatMap((r) =>
     (r.Misconfigurations ?? [])
       .filter((m) => m.Status === 'FAIL')
-      .map((m) => ({ file: r.Target, rule: m.ID, severity: m.Severity, title: m.Title, line: m.CauseMetadata?.StartLine, at: '' })),
+      .map((m) => ({ file: r.Target, rule: m.ID, severity: m.Severity, title: m.Title, line: m.CauseMetadata?.StartLine, at: '', source: '' })),
   )
 }
 
@@ -174,12 +231,12 @@ export function readKicsReport(report: KicsReport, file: string): Finding[] {
     )
   }
   return report.queries.flatMap((q) =>
-    q.files.map((hit) => ({ file, rule: q.query_id, severity: q.severity, title: q.query_name, line: hit.line, at: hit.search_key })),
+    q.files.map((hit) => ({ file, rule: q.query_id, severity: q.severity, title: q.query_name, line: hit.line, at: hit.search_key, source: '' })),
   )
 }
 
 const covers = (e: Exclusion, f: Finding): boolean =>
-  e.file === f.file && e.rule === f.rule && f.at.startsWith(e.at ?? '')
+  e.file === f.file && e.rule === f.rule && f.at.startsWith(e.at ?? '') && (e.source === undefined || f.source === e.source)
 
 export function judge(findings: readonly Finding[], exclusions: readonly Exclusion[]) {
   const isExcluded = (f: Finding) => exclusions.some((e) => covers(e, f))
@@ -191,6 +248,115 @@ export function judge(findings: readonly Finding[], exclusions: readonly Exclusi
     stale: exclusions.filter((e) => !findings.some((f) => covers(e, f))),
   }
 }
+
+// ─── Ansible Compose templates (#3924) ───────────────────────
+
+export const ANSIBLE_DIR = 'deploy/ansible/'
+
+const PINNED_EXAMPLE = `registry.example.org/llamenos@sha256:${'0'.repeat(64)}`
+
+/** Values a role's tasks set during a deployment, which no vars file holds. */
+const SET_BY_TASKS = {
+  llamenos_app_image: PINNED_EXAMPLE,
+  // roles/llamenos-asterisk/tasks/main.yml
+  _sip_bridge_image: PINNED_EXAMPLE,
+  // roles/llamenos-caddy/tasks/placement.yml
+  _caddy_serves_app: true,
+}
+
+/**
+ * Values on top of vars.example.yml and the role defaults. Placeholders only:
+ * what an operator's own values would do is not judged here. Between them the
+ * scenarios must take every branch of every template.
+ */
+export const SCENARIOS: Readonly<Record<string, Record<string, unknown>>> = {
+  // A single host with the optional features off.
+  minimal: {
+    ...SET_BY_TASKS,
+    llamenos_disk_encrypted: false,
+    turn_listening_ip: '127.0.0.1',
+  },
+  // Every optional feature on.
+  everything: {
+    ...SET_BY_TASKS,
+    llamenos_disk_encrypted: true,
+    llamenos_update_server_enabled: true,
+    observability_enabled: true,
+    kamailio_enabled: true,
+    llamenos_ntfy_enabled: true,
+    llamenos_coturn_enabled: true,
+    turn_listening_ip: '192.0.2.10',
+    turn_relay_ip: '192.0.2.11',
+    turn_external_ip: '198.51.100.10',
+    app_environment: 'staging',
+    dev_routes_enabled: true,
+    outage_export_dir: '/var/lib/llamenos/outage-export',
+  },
+}
+
+const TEMPLATE_NAME = /\.(j2|jinja2?)$/
+
+/** A template in a `compose/` directory, named like a compose file, or declaring services. */
+export function isComposeTemplate(path: string, content: string): boolean {
+  if (!TEMPLATE_NAME.test(path)) return false
+  return /(^|\/)compose\//.test(path) || basename(path).startsWith('docker-compose') || /^["']?services["']?\s*:/m.test(content)
+}
+
+/** `_name.j2` is only rendered through the templates that look it up. */
+export const isPartial = (path: string): boolean => basename(path).startsWith('_')
+
+const MARKER = /#@(\d+):(\d+)@/g
+/** A Jinja statement that is the whole line. */
+const STATEMENT_LINE = /^\s*\{%(?:(?!%\}).)*%\}\s*$/
+
+/**
+ * Puts a marker at the start of every line that renders text, so the marker is
+ * output exactly when the block around the line is taken. A statement sharing a
+ * line with text would defeat that (`{% if x %}privileged: true{% endif %}`
+ * renders its marker either way), so it stops the scan.
+ */
+export function markLines(path: string, content: string, id: number): { marked: string; lines: number[] } {
+  // Comments blanked, line structure kept: what is left is statements, expressions and text.
+  const code = content.replace(/\{#[\s\S]*?#\}/g, (comment) => comment.replace(/[^\n]/g, '')).split('\n')
+  const lines: number[] = []
+  let inExpression = 0
+  const marked = content.split('\n').map((line, i) => {
+    const text = (code[i] ?? '').trim()
+    const startsInside = inExpression > 0
+    // A dict literal closes more braces than it opens; never go below zero.
+    inExpression = Math.max(0, inExpression + (text.match(/\{\{/g)?.length ?? 0) - (text.match(/\}\}/g)?.length ?? 0))
+    if (text.includes('{%') && !STATEMENT_LINE.test(text)) {
+      throw new CannotScan(`${path}:${i + 1}: put the Jinja statement on a line of its own, so the scan can tell what it renders`)
+    }
+    if (startsInside || text === '' || text.startsWith('#') || STATEMENT_LINE.test(text)) return line
+    lines.push(i + 1)
+    return `#@${id}:${i + 1}@${line}`
+  })
+  return { marked: marked.join('\n'), lines }
+}
+
+export interface Origin {
+  id: number
+  line: number
+}
+
+/** The rendered text without markers, and for each of its lines the template line it came from. */
+export function readMarkers(rendered: string): { content: string; origins: (Origin | undefined)[]; seen: Origin[] } {
+  const seen: Origin[] = []
+  let last: Origin | undefined
+  const origins: (Origin | undefined)[] = []
+  const content = rendered.split('\n').map((line) => {
+    const here = [...line.matchAll(MARKER)].map((m) => ({ id: Number(m[1]), line: Number(m[2]) }))
+    seen.push(...here)
+    // The last one is the innermost: a lookup's own marker precedes the partial's.
+    last = here.at(-1) ?? last
+    origins.push(last)
+    return line.replace(MARKER, '')
+  })
+  return { content: content.join('\n'), origins, seen }
+}
+
+// ─── Scanners ────────────────────────────────────────────────
 
 function exec(cmd: string[], cwd: string, okExits: readonly number[] = [0]): void {
   const res = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
@@ -224,27 +390,102 @@ function scanDockerfiles(root: string, work: string, dockerfiles: readonly strin
   return { report, findings: readTrivyReport(report, dockerfiles) }
 }
 
+/** One compose file under `src`, as KICS reports it. `name` keeps the report files apart. */
+function runKics(src: string, out: string, file: string, name: string): KicsReport {
+  const user = `${process.getuid?.()}:${process.getgid?.()}`
+  mkdirSync(out, { recursive: true })
+  exec(
+    [
+      'docker', 'run', '--rm', '--network=none', '--user', user,
+      '-v', `${src}:/src:ro`, '-v', `${out}:/out`, KICS_IMAGE,
+      // Secrets are gitleaks' job (required check, every commit); KICS's
+      // secret rules match `${VAR}` interpolation and throwaway test values.
+      'scan', '--ci', '--disable-secrets', '-t', 'DockerCompose', '-p', `/src/${file}`,
+      '-o', '/out', '--output-name', name, '--report-formats', 'json',
+    ],
+    src,
+    KICS_EXITS,
+  )
+  return JSON.parse(readFileSync(join(out, `${name}.json`), 'utf8'))
+}
+
 function scanComposeFiles(root: string, work: string, composeFiles: readonly string[]): Finding[] {
   const src = join(work, 'compose')
-  const out = join(work, 'kics')
   stage(root, src, composeFiles, withDetectionMarker)
-  mkdirSync(out)
-  const user = `${process.getuid?.()}:${process.getgid?.()}`
-  return composeFiles.flatMap((file, i) => {
+  return composeFiles.flatMap((file, i) => readKicsReport(runKics(src, join(work, 'kics'), file, `${i}`), file))
+}
+
+/**
+ * Renders every template under every scenario from a marked copy of the Ansible
+ * tree, scans each output, and reports findings at their template lines.
+ */
+function scanTemplates(root: string, work: string, templates: readonly string[]): Finding[] {
+  const tree = join(work, 'ansible')
+  const ansible = trackedFiles(root).filter((path) => path.startsWith(ANSIBLE_DIR))
+  stage(root, tree, ansible, (content) => content)
+  const inTree = (path: string) => path.slice(ANSIBLE_DIR.length)
+  const marked = templates.map((path, id) => {
+    const { marked, lines } = markLines(path, readFileSync(join(root, path), 'utf8'), id)
+    writeFileSync(join(tree, path), marked)
+    return { path, lines, seen: new Set<number>() }
+  })
+
+  const out = join(work, 'rendered')
+  const scanned = join(work, 'templates')
+  const roleDefaults = ansible.map(inTree).filter((path) => /^roles\/[^/]+\/defaults\/main\.yml$/.test(path))
+  const renders = templates
+    .filter((path) => !isPartial(path))
+    .map((path) => ({ path, src: inTree(path), dest: `${inTree(path).replace(/\.[^./]+$/, '')}.yml` }))
+
+  // Keyed by what is scanned: most templates render the same under every scenario.
+  const outputs = new Map<string, { file: string; content: string; lines: (Origin | undefined)[]; template: string; scenario: string }>()
+  for (const [scenario, values] of Object.entries(SCENARIOS)) {
+    for (const { dest } of renders) mkdirSync(dirname(join(out, scenario, dest)), { recursive: true })
+    const vars = { ...values, role_defaults: roleDefaults, renders, render_dir: join(out, scenario) }
     exec(
       [
-        'docker', 'run', '--rm', '--network=none', '--user', user,
-        '-v', `${src}:/src:ro`, '-v', `${out}:/out`, KICS_IMAGE,
-        // Secrets are gitleaks' job (required check, every commit); KICS's
-        // secret rules match `${VAR}` interpolation and throwaway test values.
-        'scan', '--ci', '--disable-secrets', '-t', 'DockerCompose', '-p', `/src/${file}`,
-        '-o', '/out', '--output-name', `${i}`, '--report-formats', 'json',
+        'ansible-playbook', '-i', 'localhost,', 'playbooks/render-compose-templates.yml',
+        // Later wins: a scenario overrides the example vars.
+        '-e', '@vars.example.yml', '-e', JSON.stringify(vars),
       ],
-      root,
-      KICS_EXITS,
+      join(tree, ANSIBLE_DIR),
     )
-    return readKicsReport(JSON.parse(readFileSync(join(out, `${i}.json`), 'utf8')), file)
-  })
+    for (const { path, dest } of renders) {
+      const { content, origins: lines, seen } = readMarkers(readFileSync(join(out, scenario, dest), 'utf8'))
+      for (const { id, line } of seen) marked[id]?.seen.add(line)
+      const key = `${path}\0${content}`
+      if (outputs.has(key)) continue
+      const file = `${scenario}/${dest}`
+      mkdirSync(dirname(join(scanned, file)), { recursive: true })
+      writeFileSync(join(scanned, file), withDetectionMarker(content))
+      outputs.set(key, { file, content, lines, template: path, scenario })
+    }
+  }
+
+  const unread = marked.flatMap(({ path, lines, seen }) => lines.filter((line) => !seen.has(line)).map((line) => `${path}:${line}`))
+  if (unread.length > 0) {
+    throw new CannotScan(
+      `no scenario renders these template lines; add the values that do to SCENARIOS (scripts/ci/check-container-configs.ts):${unread.join(', ')}`,
+    )
+  }
+
+  const findings = new Map<string, Finding>()
+  for (const [i, { file, content, lines, template, scenario }] of [...outputs.values()].entries()) {
+    const rendered = content.split('\n')
+    const report = runKics(scanned, join(work, 'kics-templates'), file, `${i}`)
+    for (const finding of readKicsReport(report, `${template} (${scenario} scenario)`)) {
+      const origin = lines[(finding.line ?? 1) - 1]
+      const at = {
+        ...finding,
+        file: (origin && marked[origin.id]?.path) || template,
+        line: origin?.line,
+        source: rendered[(finding.line ?? 1) - 1]?.trim() ?? '',
+      }
+      // The same finding in two scenarios is one finding; two mounts of one service are two.
+      findings.set(`${at.file}|${at.line}|${at.rule}|${at.at}|${at.source}`, at)
+    }
+  }
+  return [...findings.values()]
 }
 
 /** SARIF of the Dockerfile findings that are not excluded, for code scanning. */
@@ -280,23 +521,25 @@ function summarise(files: readonly string[], verdict: ReturnType<typeof judge>):
 export function run(root: string, sarif: string | undefined, log: (line: string) => void = console.log): 0 | 1 | 2 {
   const work = mkdtempSync(join(tmpdir(), 'container-configs-'))
   try {
-    const { dockerfiles, composeFiles } = discover(root)
-    const files = [...dockerfiles, ...composeFiles]
+    const { dockerfiles, composeFiles, templates } = discover(root)
+    const files = [...dockerfiles, ...composeFiles, ...templates]
     const mutes = files.flatMap((f) => inlineMutes(f, readFileSync(join(root, f), 'utf8')))
 
     log(`Scanning ${dockerfiles.length} Dockerfile(s) with Trivy:\n${dockerfiles.map((f) => `  ${f}`).join('\n')}`)
     const trivy = scanDockerfiles(root, work, dockerfiles)
     log(`Scanning ${composeFiles.length} compose file(s) with KICS:\n${composeFiles.map((f) => `  ${f}`).join('\n')}`)
-    const verdict = judge([...trivy.findings, ...scanComposeFiles(root, work, composeFiles)], EXCLUSIONS)
+    const compose = scanComposeFiles(root, work, composeFiles)
+    log(`Rendering and scanning ${templates.length} compose template(s) with KICS:\n${templates.map((f) => `  ${f}`).join('\n')}`)
+    const verdict = judge([...trivy.findings, ...compose, ...scanTemplates(root, work, templates)], EXCLUSIONS)
     if (sarif) writeSarif(work, trivy.report, sarif)
 
     const summary = summarise(files, verdict)
     log(summary)
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
     for (const f of verdict.reported) log(`report-only ${f.severity} ${where(f)} ${f.rule} ${f.title} ${f.at}`)
-    for (const f of verdict.blocking) log(`::error file=${f.file},line=${f.line ?? 1}::${f.severity} ${f.rule} ${f.title} ${f.at}`)
+    for (const f of verdict.blocking) log(`::error file=${f.file},line=${f.line ?? 1}::${f.severity} ${f.rule} ${f.title} ${f.at} ${f.source}`)
     for (const e of verdict.stale) {
-      log(`::error::Stale exclusion: ${e.rule} in ${e.file} matches no finding. Remove it from scripts/ci/check-container-configs.ts.`)
+      log(`::error::Stale exclusion: ${e.rule}${e.source ? ` \`${e.source}\`` : ''} in ${e.file} matches no finding. Remove it from scripts/ci/check-container-configs.ts.`)
     }
     for (const at of mutes) {
       log(`::error::Inline mute comment at ${at}. Accept a finding in EXCLUSIONS (scripts/ci/check-container-configs.ts), with a reason.`)

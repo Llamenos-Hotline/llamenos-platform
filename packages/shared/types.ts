@@ -32,6 +32,7 @@ export interface TelephonyProviderConfig {
   apiSecret?: string
   applicationId?: string
   privateKey?: string       // Vonage Application private key (PEM)
+  signatureSecret?: string  // Vonage signature secret: inbound SMS is refused without it
 
   // Plivo
   authId?: string
@@ -195,7 +196,7 @@ export interface SignalConfig {
 export interface RCSConfig {
   agentId: string
   serviceAccountKey: string    // JSON string of Google service account key
-  webhookSecret: string        // required: the inbound webhook fails closed without it (#2154)
+  webhookSecret: string        // required: the webhook's client token, which keys Google's signature (#2154)
   fallbackToSms: boolean
   autoResponse?: string
   afterHoursResponse?: string

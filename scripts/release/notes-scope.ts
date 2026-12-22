@@ -934,8 +934,7 @@ export function changesetFileName(e: NoteEntry, index: number): string {
  * `### <section>` heading in the `## <version>` section knope wrote for the
  * release being prepared, exactly as many times as the rule asked for it: two
  * commits with the same description legitimately produce two identical bullets.
- * That section is located by version, not by position: CHANGELOG.md keeps its
- * pre-knope `## [x.y.z]` sections above the knope ones. Returns one
+ * That section is located by version, not by position. Returns one
  * human-readable problem per violation.
  */
 export function verifyEntries(changelog: string, version: string, entries: readonly NoteEntry[]): string[] {

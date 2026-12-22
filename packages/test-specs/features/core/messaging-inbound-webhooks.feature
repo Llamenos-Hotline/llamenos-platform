@@ -5,11 +5,16 @@ Feature: Inbound messaging webhooks
   webhook URL names, the hub's own readers can open it, and its text is never
   stored in the clear.
 
-  Every delivery here is authenticated the way the channel's webhook route checks
-  it: SMS with Twilio's request signature, WhatsApp with Meta's
-  X-Hub-Signature-256, Telegram with the secret token header, and Signal and RCS
-  with a bearer secret. Messaging config is deployment-wide, hence the
+  Every delivery here is authenticated the way its provider builds it: SMS with
+  Twilio's request signature, or Vonage's `sig` or signed token, WhatsApp with
+  Meta's X-Hub-Signature-256, Telegram with the secret token header, Signal with
+  the Basic auth the bridge takes from its webhook URL, and RCS with Google's
+  X-Goog-Signature. Messaging config is deployment-wide, hence the
   "global-setting" tag.
+
+  Vonage signs the time it sends a delivery, which is accepted for five minutes
+  with sixty seconds of clock skew either way. An RCS event is accepted only for
+  the configured agent.
 
   Only Twilio's signature covers the URL and so the hub it names. On the other
   channels only the instance administrator says which hub a message is for: by
@@ -35,13 +40,14 @@ Feature: Inbound messaging webhooks
     And no table stores the text "Please call me back"
 
     Examples:
-      | channel    |
-      | sms        |
-      | whatsapp   |
-      | signal     |
-      | telegram   |
-      | rcs        |
-      | vonage sms |
+      | channel         |
+      | sms             |
+      | whatsapp        |
+      | signal          |
+      | telegram        |
+      | rcs             |
+      | vonage sms      |
+      | vonage messages |
 
   Scenario Outline: A <channel> delivery with <fault> is refused and does not block the genuine one
     Given inbound "<channel>" messaging is configured for the deployment
@@ -55,19 +61,33 @@ Feature: Inbound messaging webhooks
     And the hub admin can decrypt the message "They followed me here"
 
     Examples:
-      | channel  | fault            |
-      | sms      | no signature     |
-      | sms      | the wrong secret |
-      | sms      | an altered body  |
-      | whatsapp | no signature     |
-      | whatsapp | the wrong secret |
-      | whatsapp | an altered body  |
-      | signal   | no signature     |
-      | signal   | the wrong secret |
-      | telegram | no signature     |
-      | telegram | the wrong secret |
-      | rcs      | no signature     |
-      | rcs      | the wrong secret |
+      | channel         | fault                                  |
+      | sms             | no signature                           |
+      | sms             | the wrong secret                       |
+      | sms             | an altered body                        |
+      | whatsapp        | no signature                           |
+      | whatsapp        | the wrong secret                       |
+      | whatsapp        | an altered body                        |
+      | vonage sms      | no signature                           |
+      | vonage sms      | the wrong secret                       |
+      | vonage sms      | an altered body                        |
+      | vonage messages | no signature                           |
+      | vonage messages | the wrong secret                       |
+      | vonage messages | an altered body                        |
+      | signal          | no signature                           |
+      | signal          | the wrong secret                       |
+      | telegram        | no signature                           |
+      | telegram        | the wrong secret                       |
+      | rcs             | no signature                           |
+      | rcs             | the wrong secret                       |
+      | rcs             | an altered body                        |
+      | rcs             | an agent other than the configured one |
+      | vonage sms      | a signing time ten minutes old         |
+      | vonage sms      | a signing time five minutes ahead      |
+      | vonage sms      | no signing time                        |
+      | vonage messages | a signing time ten minutes old         |
+      | vonage messages | a signing time five minutes ahead      |
+      | vonage messages | no signing time                        |
 
   Scenario Outline: A replayed <channel> delivery is acknowledged and stores nothing more
     Given inbound "<channel>" messaging is configured for the deployment
@@ -126,6 +146,13 @@ Feature: Inbound messaging webhooks
       | signal   |
       | telegram |
       | rcs      |
+
+  Scenario: A Signal envelope that carries no message is acknowledged and stores nothing
+    Given inbound "signal" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the Signal bridge delivers an envelope that carries no message
+    Then the webhook accepts the message
+    And the hub has no conversation
 
   Scenario: A message redelivered long after it was stored is not stored again
     Given inbound "telegram" messaging is configured for the deployment
@@ -320,11 +347,17 @@ Feature: Inbound messaging webhooks
     When Meta verifies the WhatsApp webhook with a wrong token
     Then the verification is refused without echoing the challenge
 
-  # This route is a reachability probe only: it checks no token. Google's RCS
-  # webhook handshake is a signed POST, which the server does not implement (#3935).
-  Scenario: The RCS webhook address answers a probe and stores nothing
+  Scenario: Google verifies the RCS webhook with the configured client token
     Given inbound "rcs" messaging is configured for the deployment
-    And the hub has an admin who can read its messages
-    When the RCS webhook address is probed
-    Then the probe is answered
-    And the hub has no conversation
+    When Google verifies the RCS webhook with the configured client token
+    Then the verification answers with the challenge
+
+  Scenario: Google's verification of the RCS webhook is refused with a wrong client token
+    Given inbound "rcs" messaging is configured for the deployment
+    When Google verifies the RCS webhook with a wrong client token
+    Then the verification is refused without echoing the challenge
+
+  Scenario: The RCS webhook address serves nothing to a GET
+    Given inbound "rcs" messaging is configured for the deployment
+    When the RCS webhook address is read with a GET
+    Then the GET is turned away as unauthenticated

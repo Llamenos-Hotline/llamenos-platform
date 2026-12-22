@@ -50,7 +50,13 @@ if (explicitBuildDir != null) {
 
 android {
     namespace = "org.llamenos.hotline"
-    compileSdk = 36
+    // 37.1, not 37.0: Compose 1.13's AAR metadata requires the minor level. compileSdk only
+    // widens the APIs the code may call; targetSdk, which changes runtime behaviour, stays.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "org.llamenos.hotline"

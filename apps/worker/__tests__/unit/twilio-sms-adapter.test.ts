@@ -116,6 +116,18 @@ describe('TwilioSMSAdapter', () => {
   // --- validateWebhook ---
 
   describe('validateWebhook', () => {
+    it('orders param names by code unit, as Twilio\'s SDK does', async () => {
+      // Node SDK 6.4.1 getExpectedTwilioSignature: `Zed` sorts before `abc`, which a locale sort reverses.
+      const signed = new Request('https://hotline.example/api/messaging/sms/webhook?hub=hub-1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': 'S6WN6/n9CoEQV7iMnCK1rv+O4Uk=' },
+        body: new URLSearchParams({
+          MessageSid: 'SM1', From: '+15559876543', To: '+15551234567', Body: 'Hello', zed: '1', Zed: '2', abc: '3',
+        }).toString(),
+      })
+      expect(await new TwilioSMSAdapter(accountSid, 'twilio-auth-token', phoneNumber).validateWebhook(signed)).toBe(true)
+    })
+
     it('rejects missing X-Twilio-Signature header', async () => {
       const request = new Request('https://example.com/webhook', {
         method: 'POST',
@@ -174,39 +186,21 @@ describe('TwilioSMSAdapter', () => {
     })
 
     it('handles multi-value parameters correctly in signature', async () => {
-      const url = 'https://example.com/api/sms/incoming'
       const params = new URLSearchParams()
       params.append('Body', 'Hello')
       params.append('From', '+15559876543')
       params.append('From', '+15551111111')
 
-      let dataString = url
-      const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-      for (const [key, value] of sortedEntries) {
-        dataString += key + value
-      }
-
-      const encoder = new TextEncoder()
-      const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(authToken),
-        { name: 'HMAC', hash: 'SHA-1' },
-        false,
-        ['sign'],
-      )
-      const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-      const signature = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-      const request = new Request(url, {
+      const request = new Request('https://example.com/api/sms/incoming', {
         method: 'POST',
         body: params.toString(),
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Twilio-Signature': signature,
+          // Twilio's Node SDK 6.4.1: the two `From` values sorted, not as they arrived.
+          'X-Twilio-Signature': '2Gt32hO7T1l7z4lCxQTO6Br/M/Q=',
         },
       })
-      const result = await adapter.validateWebhook(request)
-      expect(result).toBe(true)
+      expect(await adapter.validateWebhook(request)).toBe(true)
     })
   })
 

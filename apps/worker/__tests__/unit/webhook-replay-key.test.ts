@@ -3,8 +3,8 @@
  *
  * Twilio and Plivo post byte-identical bodies for two CAPTCHA timeouts on one
  * call, so a body-only key dropped the second as a replay. Keying on the whole
- * URL instead would let a captured Plivo or Bandwidth request be replayed with
- * an unsigned query parameter changed. Each adapter's key is therefore built
+ * URL instead would let a captured Bandwidth request be replayed with an
+ * unsigned query parameter changed. Each adapter's key is therefore built
  * from its own signing rule — asserted here against requests that pass that
  * adapter's real `validateWebhook`.
  */
@@ -26,8 +26,10 @@ function twilioSigned(url: string, token: string): Request {
 
 function plivoSigned(url: string, token: string, nonce: string): Request {
   const u = new URL(url)
-  const params = [...new URLSearchParams(BODY).entries()].sort(([a], [b]) => a.localeCompare(b))
-  const data = u.origin + u.pathname + params.map(([k, v]) => k + v).join('') + '.' + nonce
+  // `?` + sorted query + `.` + sorted params + `.` + nonce (plivo signature_v3).
+  const query = [...u.searchParams.entries()].sort().map(([k, v]) => `${k}=${v}`).join('&')
+  const params = [...new URLSearchParams(BODY).entries()].sort().map(([k, v]) => k + v).join('')
+  const data = `${u.origin}${u.pathname}?${query}.${params}.${nonce}`
   const signature = createHmac('sha256', token).update(data).digest('base64')
   return new Request(url, {
     method: 'POST',
@@ -48,12 +50,15 @@ describe('webhookReplayKey', () => {
     expect(await twilio.webhookReplayKey(round1.clone())).toBe(await twilio.webhookReplayKey(round1))
   })
 
-  it('Plivo: an unsigned query change still validates, so it must not change the key', async () => {
+  it('Plivo: the query is signed — a changed one is refused, a reordered one is the same event', async () => {
     const plivo = new PlivoAdapter('MA1', 'pl-token', '+15550000000')
     const captured = plivoSigned('https://hotline.example/api/telephony/captcha?callSid=CA123&round=0', 'pl-token', 'nonce-1')
-    const tampered = plivoSigned('https://hotline.example/api/telephony/captcha?callSid=CA123&round=7', 'pl-token', 'nonce-1')
-    expect(await plivo.validateWebhook(tampered)).toBe(true)
-    expect(await plivo.webhookReplayKey(tampered)).toBe(await plivo.webhookReplayKey(captured))
+    const resend = (url: string) => new Request(url, { method: 'POST', headers: captured.headers, body: BODY })
+    const tampered = resend('https://hotline.example/api/telephony/captcha?callSid=CA123&round=7')
+    const reordered = resend('https://hotline.example/api/telephony/captcha?round=0&callSid=CA123')
+    expect(await plivo.validateWebhook(tampered)).toBe(false)
+    expect(await plivo.validateWebhook(reordered)).toBe(true)
+    expect(await plivo.webhookReplayKey(reordered)).toBe(await plivo.webhookReplayKey(captured))
   })
 
   it('Plivo: two identical bodies with their own signed nonces are different events', async () => {

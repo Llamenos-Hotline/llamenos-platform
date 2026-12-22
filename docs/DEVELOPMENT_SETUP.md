@@ -99,8 +99,8 @@ containers or ports), so parallel worktrees do not `test-reset` each other's dat
 - **Migrations**: the template is keyed by a hash of `drizzle/migrations/*.sql` and
   `scripts/run-migrations.ts`, so a new migration set builds a new template (~4s,
   once). An existing worktree database is migrated forward in place on the next
-  `dev:server` start. Use `bun scripts/worktree-db.ts ensure`, not `bun run db:migrate`
-  (drizzle-kit keeps a different ledger).
+  `dev:server` start. The shared `llamenos` database is not: from the primary checkout,
+  `bun run db:migrate` applies the same runner to whichever database that checkout uses.
 - **Running a second server**: `PORT=3101 bun run dev:server`, then point the tests
   at it with `TEST_HUB_URL=http://localhost:3101 TEST_RELAY_URL=ws://127.0.0.1:3101/ws`.
 

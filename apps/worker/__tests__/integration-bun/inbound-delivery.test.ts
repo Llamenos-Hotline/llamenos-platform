@@ -116,7 +116,7 @@ const randomDigits = (n: number) => Array.from(randomBytes(n), (b) => String(b %
 
 function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from = `1555${randomDigits(7)}`, text = 'I need help' }: MessageFields): Delivery {
   const now = Date.now()
-  const formData = (params: URLSearchParams) => [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + v).join('')
+  const formData = (params: URLSearchParams) => [...params.entries()].sort().map(([k, v]) => k + v).join('')
   switch (transport) {
     case 'twilio': {
       const params = new URLSearchParams({ MessageSid: `SM${id}`, From: `+${from}`, To: to, Body: text, NumMedia: '0' })
@@ -126,13 +126,18 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
     case 'plivo': {
       // Plivo writes numbers without a leading "+".
       const params = new URLSearchParams({ MessageUUID: id, From: from, To: to.slice(1), Text: text, Type: 'sms' })
-      const url = BASE + hookPath(transport, hubId).split('?')[0]
-      const signature = createHmac('sha256', SECRET).update(`${url}${formData(params)}.nonce`).digest('base64')
+      // V3: the URL with its query, `.`, the sorted POST params, `.`, the nonce.
+      const signature = createHmac('sha256', SECRET).update(`${BASE}${hookPath(transport, hubId)}.${formData(params)}.nonce`).digest('base64')
       return { transport, body: params.toString(), headers: { ...FORM_TYPE, 'X-Plivo-Signature-V3': signature, 'X-Plivo-Signature-V3-Nonce': 'nonce' } }
     }
     case 'vonage': {
-      const body = JSON.stringify({ msisdn: from, to: to.slice(1), text, messageId: id, type: 'text' })
-      return { transport, body, headers: { ...JSON_TYPE, 'X-Vonage-Signature': createHmac('sha256', SECRET).update(body).digest('hex') } }
+      // SMS API: `sig` over the other params, sorted, as `&name=value` with `&` and `=` in values replaced.
+      const params: Record<string, string> = {
+        msisdn: from, to: to.slice(1), text, messageId: id, type: 'text',
+        timestamp: String(Math.floor(now / 1000)), nonce: randomDigits(12),
+      }
+      const canonical = Object.keys(params).sort().map((name) => `&${name}=${params[name].replace(/[&=]/g, '_')}`).join('')
+      return { transport, headers: JSON_TYPE, body: JSON.stringify({ ...params, sig: createHmac('sha256', SECRET).update(canonical).digest('hex') }) }
     }
     case 'whatsapp': {
       const body = JSON.stringify({
@@ -146,10 +151,14 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
       return { transport, body, headers: { ...JSON_TYPE, 'X-Hub-Signature-256': `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}` } }
     }
     case 'signal':
+      // signal-cli-rest-api posts signal-cli's JSON-RPC line; the secret is the password in its webhook URL.
       return {
         transport,
-        body: JSON.stringify({ envelope: { source: `+${from}`, timestamp: Number(id), dataMessage: { timestamp: Number(id), message: text } }, account: to }),
-        headers: { ...JSON_TYPE, Authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'receive', params: {
+          account: to,
+          envelope: { source: `+${from}`, sourceNumber: `+${from}`, timestamp: Number(id), dataMessage: { timestamp: Number(id), message: text } },
+        } }),
+        headers: { ...JSON_TYPE, Authorization: `Basic ${Buffer.from(`signal:${SECRET}`).toString('base64')}` },
       }
     case 'telegram':
       return {
@@ -160,18 +169,21 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
         }),
         headers: { ...JSON_TYPE, 'X-Telegram-Bot-Api-Secret-Token': SECRET },
       }
-    case 'rcs':
+    case 'rcs': {
+      // Google RBM: a Pub/Sub push, signed over the decoded data with the webhook's client token.
+      const event = JSON.stringify({ senderPhoneNumber: `+${from}`, agentId: 'agent', messageId: id, text, sendTime: new Date(now).toISOString() })
       return {
         transport,
-        body: JSON.stringify({ senderId: `+${from}`, agentId: 'agent', message: { messageId: id, text, sendTime: new Date(now).toISOString() } }),
-        headers: { ...JSON_TYPE, Authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify({ message: { data: Buffer.from(event).toString('base64') } }),
+        headers: { ...JSON_TYPE, 'X-Goog-Signature': createHmac('sha512', SECRET).update(event).digest('base64') },
       }
+    }
   }
 }
 
 function send({ transport, headers, body }: Delivery, hubId: string): Promise<Response> {
   if (transport === 'plivo') provider = { type: 'plivo', authId: 'MA', authToken: SECRET, phoneNumber: '+15550009999' }
-  else if (transport === 'vonage') provider = { type: 'vonage', apiKey: 'k', apiSecret: SECRET, phoneNumber: '+15550009999' }
+  else if (transport === 'vonage') provider = { type: 'vonage', apiKey: 'k', apiSecret: 'api-secret', signatureSecret: SECRET, phoneNumber: '+15550009999' }
   else provider = { type: 'twilio', accountSid: 'AC', authToken: SECRET, phoneNumber: '+15550009999' }
   return Promise.resolve(app.request(hookPath(transport, hubId), { method: 'POST', headers, body }))
 }
@@ -310,6 +322,43 @@ describe('identical deliveries', () => {
     expect(others).toEqual([])
     expect(after).toMatchObject({ id: stored!.id, status: 'closed', messageCount: 1 })
     expect(await messagesOf(hubId)).toHaveLength(1)
+    await removeHubs()
+  })
+
+  /** The same delivery written another way, which its signature still covers. */
+  const reencoded = ({ transport, headers, body }: Delivery): Delivery => ({
+    transport,
+    headers,
+    body: transport === 'vonage'
+      ? JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(body) as Record<string, string>).reverse()), null, 2)
+      : new URLSearchParams([...new URLSearchParams(body)].reverse()).toString().replaceAll('+', '%20'),
+  })
+
+  // With the message gone, only the replay claim can still know the delivery.
+  it.each(['twilio', 'plivo', 'vonage'] as const)('%s: a re-encoded copy is a replay', async (transport) => {
+    const { hubId, number } = await owningHub()
+    const message = delivery(transport, { hubId, to: number })
+    const copy = reencoded(message)
+    expect(copy.body).not.toBe(message.body)
+    expect((await send(message, hubId)).status).toBe(200)
+    const [stored] = await conversationsOf(hubId)
+    await db.delete(messages).where(eq(messages.conversationId, stored!.id))
+
+    expect(await (await send(copy, hubId)).text()).toBe('OK')
+
+    expect(await messagesOf(hubId)).toEqual([])
+    await removeHubs()
+  })
+
+  it('a replay claim outlives the span in which its delivery is accepted', async () => {
+    const { hubId, number } = await owningHub()
+    await db.delete(webhookNonces).where(eq(webhookNonces.provider, 'sms'))
+
+    expect((await send(delivery('vonage', { hubId, to: number }), hubId)).status).toBe(200)
+
+    const [claim] = await db.select().from(webhookNonces).where(eq(webhookNonces.provider, 'sms'))
+    // 300 seconds of age, and 60 of clock skew on each side. A second less for the insert itself.
+    expect(claim!.expiresAt.getTime() - claim!.receivedAt.getTime()).toBeGreaterThanOrEqual(419_000)
     await removeHubs()
   })
 

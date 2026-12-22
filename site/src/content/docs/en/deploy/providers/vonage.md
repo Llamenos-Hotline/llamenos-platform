@@ -53,9 +53,21 @@ Vonage groups configuration into "Applications":
 4. Enter:
    - **API Key**: from the Vonage Dashboard home page
    - **API Secret**: from the Vonage Dashboard home page
+   - **Signature Secret**: from the Vonage Dashboard settings (needed for SMS, see below)
    - **Application ID**: from step 3
    - **Phone Number**: the number you bought (E.164 format)
 5. Click **Save**
+
+## Inbound SMS: signed webhooks
+
+Llamenos accepts an inbound SMS or delivery status from Vonage only if it is signed with your account's **signature secret**. The signature secret is not the API secret. Copy it from the settings page of the Vonage API Dashboard and enter it as **Signature Secret** in step 5. Without it, every inbound SMS is refused with `403`.
+
+Which of Vonage's two APIs delivers your messages depends on how the account is set up:
+
+- **Messages API** (webhooks set on the application): Vonage signs each webhook with a token in the `Authorization` header. Keep signed webhooks turned on for the application.
+- **SMS API** (webhooks set on the number or the account): ask Vonage support to enable signed webhooks, then in the dashboard settings set the signature method to **SHA-256 HMAC** or **SHA-512 HMAC**, and the webhook HTTP method to **POST-JSON**. The default method, *MD5 hash*, and the MD5 and SHA-1 HMAC methods are refused.
+
+Vonage also signs the time it sends each webhook. Llamenos accepts a webhook for five minutes after that time, with sixty seconds of clock difference allowed either way, and refuses one that is older, is from the future, or carries no time, with `403`. Keep the server's clock synchronized (NTP). If Llamenos could not take a message (for example, no hub admin could read it yet) and Vonage retries it with its original signing time after that window has closed, the retry is refused, so check Vonage's logs for messages you still need.
 
 ## 6. Test the setup
 

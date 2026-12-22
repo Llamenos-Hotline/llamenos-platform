@@ -23,6 +23,7 @@ export const vonageCredentialsSchema = z.object({
   apiKey: z.string(),
   apiSecret: z.string(),
   applicationId: z.string().optional(),
+  signatureSecret: z.string().optional(),
 })
 export type VonageCredentials = z.infer<typeof vonageCredentialsSchema>
 

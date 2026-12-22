@@ -75,6 +75,6 @@ jobs:
           if grep -q 'inconsistent_versions' "${log}"; then
             echo "::error file=knope.toml::knope.toml's versioned_files disagree on the version (see the log above). Bring every tracked file to the version package.json holds — this is the one place a version is edited by hand, because you are repairing knope's starting state, not bumping a release."
           else
-            echo "::error::knope prepare-release --dry-run failed (exit ${status}). The next push to main would fail the same way in knope-release-pr.yml. See the log above."
+            echo "::error::knope prepare-release --dry-run failed (exit ${status}). The next release-PR preparation would fail the same way in knope-release-pr.yml. See the log above."
           fi
           exit "${status}"

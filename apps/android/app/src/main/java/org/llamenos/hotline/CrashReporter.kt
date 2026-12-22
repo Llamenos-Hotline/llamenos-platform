@@ -8,12 +8,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.llamenos.hotline.crypto.CacheKeys
 import org.llamenos.hotline.crypto.KeyValueStore
+import org.llamenos.hotline.logging.RedactedThrowable
+import org.llamenos.hotline.logging.uncaughtForPlatform
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -26,17 +33,26 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Privacy-first crash reporter that captures uncaught exceptions to app-private storage
- * and optionally uploads them to a GlitchTip/Sentry-compatible endpoint.
+ * Captures uncaught exceptions to app-private storage, and can upload them to a
+ * GlitchTip/Sentry-compatible endpoint.
  *
- * Key privacy guarantees:
- * - Crash reporting is strictly opt-in — user must explicitly consent.
- * - No PII is ever included in crash reports (no user IDs, keys, names, or phone numbers).
- * - Reports contain only: error type, stack trace, app version, OS version, device model.
- * - The Sentry DSN is fetched from the hub server config, not hardcoded.
+ * A report follows the release-log rule (#3916) in every build. It holds the time, the
+ * device model, the Android and app versions, and for the exception and its whole cause and
+ * suppressed chain: class names, HTTP status codes and stack frames. It never holds an
+ * exception message or a thread name.
  *
- * Crash logs are stored locally in `files/crashes/` within the app's private storage.
- * On next launch, if consent is granted, pending logs are uploaded then deleted.
+ * Every uncaught exception is written to `files/crash-reports/` (the newest
+ * [MAX_CRASH_FILES] are kept), whether or not the user has consented; consent gates upload
+ * only. A report is deleted once uploaded. Upload needs both [crashReportingEnabled] and a
+ * DSN from [setSentryDsn]; the app sets neither yet, so nothing is uploaded.
+ *
+ * The exception then goes to the handler that was there before, Android's. Release builds
+ * hand it the same message-free copy, so what it reports to the system holds no message.
+ *
+ * Android's logcat line does not follow the rule everywhere. An exception thrown out of a
+ * thread is logged, message included, before any app handler runs, and an app cannot prevent
+ * that. An uncaught coroutine exception reaches this handler first from Android 9 (API 28),
+ * so there the line is message-free; on Android 8 the coroutines library logs the original.
  */
 @Singleton
 class CrashReporter @Inject constructor(
@@ -84,20 +100,33 @@ class CrashReporter @Inject constructor(
 
     /**
      * Install as the default uncaught exception handler.
-     * Chains to the previous handler (Android's default) after logging.
+     * Chains to the previous handler (Android's default) after writing the report.
      */
     fun install() {
+        // Earlier versions wrote exception messages into their reports. A message cannot be
+        // told apart from the rest of the text reliably, and none was ever uploaded, so the
+        // old reports are deleted rather than rewritten.
+        File(context.filesDir, MESSAGE_BEARING_CRASH_DIR).deleteRecursively()
+
         previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        val unavailable = RedactedThrowable.unavailable()
 
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            // Throwable, not Exception: a crash may be an OutOfMemoryError, and the chain
+            // below must still run.
+            val redacted = try {
+                RedactedThrowable.of(throwable)
+            } catch (_: Throwable) {
+                unavailable
+            }
             try {
-                writeCrashLog(thread, throwable)
-            } catch (_: Exception) {
+                writeCrashLog(redacted)
+            } catch (_: Throwable) {
                 // If crash logging itself fails, don't recurse
             }
 
             // Chain to previous handler (Android's default kills the process)
-            previousHandler?.uncaughtException(thread, throwable)
+            previousHandler?.uncaughtException(thread, uncaughtForPlatform(throwable, redacted))
         }
     }
 
@@ -139,7 +168,7 @@ class CrashReporter @Inject constructor(
         for (log in logs) {
             try {
                 val content = log.readText()
-                val payload = buildSentryEnvelope(content, dsn)
+                val payload = buildSentryEvent(content)
                 val success = sendToSentry(endpoint, payload, dsn)
                 if (success) {
                     log.delete()
@@ -169,7 +198,7 @@ class CrashReporter @Inject constructor(
         }
     }
 
-    private fun writeCrashLog(thread: Thread, throwable: Throwable) {
+    private fun writeCrashLog(crash: RedactedThrowable) {
         val dir = crashDir()
         dir.mkdirs()
 
@@ -187,13 +216,12 @@ class CrashReporter @Inject constructor(
 
         pw.println("=== Llamenos Crash Report ===")
         pw.println("Timestamp: ${Date()}")
-        pw.println("Thread: ${thread.name} (id=${thread.id})")
         pw.println("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
         pw.println("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         pw.println("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         pw.println()
-        pw.println("--- Stack Trace ---")
-        throwable.printStackTrace(pw)
+        pw.println(STACK_TRACE_HEADER)
+        crash.printStackTrace(pw)
         pw.flush()
 
         file.writeText(sw.toString())
@@ -237,62 +265,36 @@ class CrashReporter @Inject constructor(
     }
 
     /**
-     * Build a Sentry-compatible JSON event payload from a crash log.
-     * Only includes technical information — never PII.
+     * Build a Sentry-compatible JSON event from a report file. The file holds no exception
+     * message, so neither does the event.
      */
-    private fun buildSentryEnvelope(crashLog: String, dsn: String): String {
-        // Extract structured info from the crash log text
-        val lines = crashLog.lines()
-        val exceptionLine = lines.firstOrNull { it.startsWith("--- Stack Trace ---") }
-        val stackIndex = lines.indexOf(exceptionLine ?: "")
-        val stackTrace = if (stackIndex >= 0) {
-            lines.drop(stackIndex + 1).joinToString("\n")
-        } else {
-            crashLog
-        }
-
-        // Extract the first exception line from stack trace
-        val firstExceptionLine = stackTrace.lines().firstOrNull()?.trim() ?: "Unknown"
-        val (exceptionType, exceptionValue) = if (":" in firstExceptionLine) {
-            val parts = firstExceptionLine.split(":", limit = 2)
-            parts[0].trim() to parts[1].trim()
-        } else {
-            firstExceptionLine to ""
-        }
-
-        val eventId = UUID.randomUUID().toString().replace("-", "")
-
-        // Build Sentry JSON event — minimal, no PII
-        return """
-        {
-            "event_id": "$eventId",
-            "timestamp": "${SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())}",
-            "platform": "java",
-            "level": "fatal",
-            "logger": "CrashReporter",
-            "server_name": "",
-            "release": "${BuildConfig.VERSION_NAME}",
-            "environment": "${if (BuildConfig.DEBUG) "development" else "production"}",
-            "tags": {
-                "os.name": "Android",
-                "os.version": "${Build.VERSION.RELEASE}",
-                "device.model": "${Build.MANUFACTURER} ${Build.MODEL}",
-                "device.arch": "${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}"
-            },
-            "exception": {
-                "values": [{
-                    "type": "${exceptionType.replace("\"", "\\\"")}",
-                    "value": "${exceptionValue.replace("\"", "\\\"").replace("\n", "\\n").take(500)}",
-                    "stacktrace": {
-                        "frames": []
-                    }
-                }]
-            },
-            "extra": {
-                "raw_crash_log": "${stackTrace.replace("\"", "\\\"").replace("\n", "\\n").take(8000)}"
+    private fun buildSentryEvent(report: String): String {
+        val stackTrace = report.substringAfter("$STACK_TRACE_HEADER\n")
+        return buildJsonObject {
+            put("event_id", UUID.randomUUID().toString().replace("-", ""))
+            put("timestamp", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()))
+            put("platform", "java")
+            put("level", "fatal")
+            put("logger", "CrashReporter")
+            put("server_name", "")
+            put("release", BuildConfig.VERSION_NAME)
+            put("environment", if (BuildConfig.DEBUG) "development" else "production")
+            putJsonObject("tags") {
+                put("os.name", "Android")
+                put("os.version", Build.VERSION.RELEASE)
+                put("device.model", "${Build.MANUFACTURER} ${Build.MODEL}")
+                put("device.arch", Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown")
             }
-        }
-        """.trimIndent()
+            putJsonObject("exception") {
+                putJsonArray("values") {
+                    // The trace's first line is the class name (and HTTP status).
+                    addJsonObject { put("type", stackTrace.substringBefore('\n').trim()) }
+                }
+            }
+            putJsonObject("extra") {
+                put("raw_crash_log", stackTrace.take(MAX_UPLOADED_TRACE_CHARS))
+            }
+        }.toString()
     }
 
     /**
@@ -323,8 +325,12 @@ class CrashReporter @Inject constructor(
     private fun crashDir(): File = File(context.filesDir, CRASH_DIR)
 
     companion object {
-        private const val CRASH_DIR = "crashes"
+        private const val CRASH_DIR = "crash-reports"
+        /** Where versions before #3923 wrote reports that hold exception messages. */
+        private const val MESSAGE_BEARING_CRASH_DIR = "crashes"
         private const val MAX_CRASH_FILES = 10
+        private const val MAX_UPLOADED_TRACE_CHARS = 8000
+        private const val STACK_TRACE_HEADER = "--- Stack Trace ---"
         private const val PREFS_NAME = "crash_reporter_prefs"
         private const val KEY_CONSENT = "crash_reporting_enabled"
     }

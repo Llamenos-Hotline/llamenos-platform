@@ -12,13 +12,14 @@ import type { SignalConfig } from '@shared/types'
 import type { MessageDeliveryStatus } from '../../types'
 import type {
   SignalWebhookPayload,
+  SignalReceiveNotification,
   SignalSendRequest,
   SignalSendResponse,
   SignalAboutResponse,
   SignalReaction,
 } from './types'
-import { timingSafeEqual } from 'node:crypto'
 import { receivingNumber } from '../hub-binding'
+import { constantTimeEqual, hasWebhookSecret } from '../webhook-secret'
 import { safeFetch } from '../../lib/safe-fetch'
 
 /**
@@ -45,16 +46,35 @@ export class SignalAdapter implements MessagingAdapter {
   }
 
   /**
-   * Parse an incoming signal-cli-rest-api webhook into a normalized IncomingMessage.
+   * The bridge posts signal-cli's JSON-RPC notification as it reads it. The
+   * methods below read its `params`; a body that is not a `receive`
+   * notification is not a delivery.
+   */
+  async splitDelivery(request: Request): Promise<Request[]> {
+    const { jsonrpc, method, params } = await request.clone().json() as SignalReceiveNotification
+    if (jsonrpc !== '2.0' || method !== 'receive') {
+      throw new Error('Not a signal-cli receive notification')
+    }
+    if (!params?.envelope) return []
+    return [new Request(request.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    })]
+  }
+
+  /**
+   * Parse one received envelope into a normalized IncomingMessage.
    */
   async parseIncomingMessage(request: Request): Promise<IncomingMessage> {
     const payload = await request.json() as SignalWebhookPayload
     const { envelope } = payload
 
-    const source = envelope.source
+    // `source` repeats the UUID when the sender hides their number.
+    const source = envelope.sourceNumber ?? undefined
     const sourceUuid = envelope.sourceUuid
     // Use Signal UUID as the sender identifier when available, fall back to phone
-    const senderIdentifier = sourceUuid ?? source
+    const senderIdentifier = sourceUuid ?? envelope.source
 
     const dataMessage = envelope.dataMessage
     const body = dataMessage?.message ?? undefined
@@ -103,25 +123,18 @@ export class SignalAdapter implements MessagingAdapter {
   }
 
   /**
-   * Validate the webhook request by checking the Authorization bearer token.
-   * Uses constant-time comparison to prevent timing attacks.
+   * signal-cli-rest-api adds nothing to a delivery but `Content-Type`.
+   * Credentials written into its `RECEIVE_WEBHOOK_URL`
+   * (`http://signal:<secret>@app:3000/...`) are sent by its HTTP client as Basic
+   * authentication, which keeps the secret out of the request line and so out of
+   * access logs. The password is the webhook secret; the user name is not read.
    */
   async validateWebhook(request: Request): Promise<boolean> {
-    const authHeader = request.headers.get('Authorization')
-    if (!authHeader) {
-      return false
-    }
-
-    const parts = authHeader.split(' ')
-    if (parts.length !== 2 || parts[0] !== 'Bearer') {
-      return false
-    }
-
-    const token = parts[1]
-    const tokenBuf = Buffer.from(token)
-    const secretBuf = Buffer.from(this.webhookSecret)
-    if (tokenBuf.length !== secretBuf.length) return false
-    return timingSafeEqual(tokenBuf, secretBuf)
+    const encoded = /^Basic ([A-Za-z0-9+/]+={0,2})$/.exec(request.headers.get('Authorization') ?? '')?.[1]
+    if (!encoded || !hasWebhookSecret(this.webhookSecret)) return false
+    const credentials = Buffer.from(encoded, 'base64').toString('utf8')
+    const separator = credentials.indexOf(':')
+    return separator >= 0 && constantTimeEqual(credentials.slice(separator + 1), this.webhookSecret)
   }
 
   /** The bridge signs nothing. Its payload names the account that received the message. */
@@ -287,16 +300,11 @@ export class SignalAdapter implements MessagingAdapter {
 
       // Handle receipt messages (delivery/read receipts)
       if (envelope.receiptMessage) {
-        const { type, timestamps } = envelope.receiptMessage
+        const { isDelivery, isRead, isViewed, timestamps } = envelope.receiptMessage
         if (!timestamps || timestamps.length === 0) return []
 
-        // Map Signal receipt type to normalized status
-        const statusMap: Record<string, MessageDeliveryStatus> = {
-          'DELIVERY': 'delivered',
-          'READ': 'read',
-        }
-
-        const normalizedStatus = statusMap[type.toUpperCase()]
+        const normalizedStatus: MessageDeliveryStatus | undefined =
+          isRead || isViewed ? 'read' : isDelivery ? 'delivered' : undefined
         if (!normalizedStatus) return []
 
         const webhookTimestamp = new Date(envelope.timestamp).toISOString()
@@ -325,8 +333,8 @@ export class SignalAdapter implements MessagingAdapter {
     return {
       emoji: reaction.emoji,
       targetAuthor: reaction.targetAuthor,
-      targetTimestamp: reaction.targetTimestamp,
-      isRemove: reaction.remove ?? false,
+      targetTimestamp: reaction.targetSentTimestamp,
+      isRemove: reaction.isRemove,
     }
   }
 
