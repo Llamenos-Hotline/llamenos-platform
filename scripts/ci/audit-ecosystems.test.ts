@@ -91,7 +91,31 @@ const crateError = (name: string, id: string, informational: string | null = nul
   graphs: [{ Krate: { name, version: '1.0.0' } }],
 })
 
+// cargo-deny 0.20.2, captured: a yank is an error with a crate and no advisory; a crate it could
+// not look up in the registry index is only a warning.
+const yankedError = {
+  severity: 'error',
+  code: 'yanked',
+  message: 'detected yanked crate (try `cargo update -p sha2`)',
+  graphs: [{ Krate: { name: 'sha2', version: '0.11.2' } }],
+}
+const unchecked = JSON.stringify({
+  type: 'diagnostic',
+  fields: { severity: 'warning', code: 'index-failure', message: 'unable to check for yanked crates', graphs: [{ Krate: { name: 'sha2', version: '0.10.9' } }] },
+})
+
 describe('parseCargoDeny', () => {
+  test('a yanked crate is named with the version that is locked', () => {
+    const out = parseCargoDeny(deny([yankedError, crateError('time', 'RUSTSEC-2020-0071')]), 'x')
+    expect(out.yanked).toEqual([{ tree: 'x', pkg: 'sha2', version: '0.11.2' }])
+    expect(out.advisories).toMatchObject([{ pkg: 'time' }])
+  })
+
+  test('a crate whose yank status could not be read is not "not yanked"', () => {
+    expect(() => parseCargoDeny(`${unchecked}\n${deny([])}`, 'x')).toThrow(/sha2 0\.10\.9/)
+  })
+
+
   test('a vulnerability is `high`; an informational advisory is a notice', () => {
     const out = parseCargoDeny(deny([crateError('time', 'RUSTSEC-2020-0071'), crateError('basic-toml', 'RUSTSEC-2026-0374', 'unmaintained')]), 'x')
     expect(out.advisories).toMatchObject([{ pkg: 'time', ghsa: 'RUSTSEC-2020-0071', severity: 'high', range: '1.0.0', tree: 'x' }])
@@ -100,7 +124,7 @@ describe('parseCargoDeny', () => {
 
   test('a clean run is a summary with no errors, and ignored advisories are not errors', () => {
     const note = JSON.stringify({ type: 'diagnostic', fields: { severity: 'note', code: 'vulnerability' } })
-    expect(parseCargoDeny(`${note}\n${deny([])}`, '.')).toEqual({ advisories: [], notices: [] })
+    expect(parseCargoDeny(`${note}\n${deny([])}`, '.')).toEqual({ advisories: [], notices: [], yanked: [] })
   })
 
   test('a stale lockfile says how to fix it', () => {
@@ -113,7 +137,7 @@ describe('parseCargoDeny', () => {
     ['a cargo error with no summary (advisory db not fetched, stale lockfile)', 'error: the lock file needs to be updated'],
     ['a truncated JSON line', '{"type":"summ'],
     ['fewer errors than the summary counts', deny([], 1)],
-    ['an error that names no advisory', deny([{ severity: 'error', code: 'index-failure', message: 'x' }])],
+    ['an error that names no advisory', deny([{ severity: 'error', code: 'index-cache-load-failure', message: 'x' }])],
   ])('%s throws', (_name, text) => {
     expect(() => parseCargoDeny(text, '.')).toThrow(AuditUnreadableError)
   })
@@ -176,6 +200,10 @@ describe('the exit code must agree with the output (a crash is not a verdict)', 
     ['osv-scanner is killed by a signal', osvRun(empty, null)],
   ])('%s', (_name, gem) => {
     expect(() => audit(denyRun(clean), gem)).toThrow(AuditUnreadableError)
+  })
+
+  test('a yanked crate reaches the verdict once, from the run over everything locked', () => {
+    expect(audit(denyRun(deny([yankedError]))).yanked).toEqual([{ tree: 'x', pkg: 'sha2', version: '0.11.2' }])
   })
 
   test('agreeing runs pass', () => {
@@ -241,6 +269,10 @@ describe('a notice blocks only the change that introduces it', () => {
   test('the notice carries the version cargo-deny reports', () => {
     const out = parseCargoDeny(deny([crateError('lru', 'RUSTSEC-2026-0253', 'unsound')]), 'x')
     expect(out.notices).toMatchObject([{ pkg: 'lru', version: '1.0.0', kind: 'unsound' }])
+  })
+
+  test('deny.toml makes a yanked crate an error, which is all parseCargoDeny judges', () => {
+    expect(read('deny.toml')).toMatch(/^yanked = "deny"$/m)
   })
 
   test('deny.toml reports unsound crates at any depth, not only direct dependencies', () => {

@@ -23,8 +23,9 @@ unmaintained = "all"
 # reports only direct dependencies, so `lru` under `ratatui` passed.
 unsound = "all"
 
-# Always error on yanked crates — these are explicitly retracted.
-yanked = "warn"
+# Always error on yanked crates — these are explicitly retracted. The required
+# `audit` job fails on one, and on any crate whose yank status cannot be read.
+yanked = "deny"
 
 # Advisories we have explicitly assessed and accepted. This list is the ONLY
 # way an advisory may fail to fail the build, so:
