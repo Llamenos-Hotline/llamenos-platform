@@ -3,9 +3,12 @@ package org.llamenos.hotline.api
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.hub.HubChainService
 import org.llamenos.hotline.model.InviteCodeParser
 import org.llamenos.hotline.model.RedeemInviteRequest
+import org.llamenos.protocol.InviteAnchor
 import org.llamenos.protocol.InviteValidationResponse
+import org.llamenos.protocol.RedeemInviteResponse
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,6 +31,7 @@ import javax.inject.Singleton
 class InviteRepository @Inject constructor(
     private val apiService: ApiService,
     private val cryptoService: CryptoService,
+    private val hubChain: HubChainService,
 ) {
 
     companion object {
@@ -44,27 +48,48 @@ class InviteRepository @Inject constructor(
      * [code] may be a bare UUID or a full invite URL — it is normalized via
      * [InviteCodeParser] before sending.
      *
+     * The redeemer is a pending member now (#3133), and [anchor] — the inviter's verified
+     * chain head, carried by the link and never by the server — becomes this device's
+     * trusted anchor for the hub before anything loads its chain (wire spec §5.7). A bare
+     * code has none and verifies on first use. An anchor naming another hub than the one the
+     * server admitted this device to is refused, never downgraded to first use. When the
+     * outcome is unknown (no answer, or a 5xx) the redemption may have landed, so the anchor
+     * is taken then too.
+     *
      * @return [Result.success] once the server has registered the identity as
-     *   a hub member; [Result.failure] with [ApiException] (HTTP status in
-     *   [ApiException.code]) or [IOException] on failure.
+     *   a pending member; [Result.failure] with [ApiException] (HTTP status in
+     *   [ApiException.code]), [IOException], or [HubChainService.AnchorForkException].
      */
-    suspend fun redeemInvite(code: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun redeemInvite(
+        code: String,
+        anchor: InviteAnchor? = InviteCodeParser.extractAnchor(code),
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val normalized = InviteCodeParser.extract(code)
                 ?: throw IllegalArgumentException("No invite code found in input")
 
             val token = cryptoService.createAuthTokenWithoutNonce("POST", REDEEM_PATH)
 
-            apiService.requestNoContent(
-                "POST",
-                REDEEM_PATH,
-                RedeemInviteRequest(
-                    code = normalized,
-                    pubkey = token.pubkey,
-                    timestamp = token.timestamp,
-                    token = token.token,
-                ),
-            )
+            val redeemed = try {
+                apiService.request<RedeemInviteResponse>(
+                    "POST",
+                    REDEEM_PATH,
+                    RedeemInviteRequest(
+                        code = normalized,
+                        pubkey = token.pubkey,
+                        timestamp = token.timestamp,
+                        token = token.token,
+                    ),
+                )
+            } catch (e: Exception) {
+                val refused = e is ApiException && e.code < 500
+                if (!refused && anchor != null) hubChain.trustInviteAnchor(anchor)
+                throw e
+            }
+            if (anchor != null) {
+                if (anchor.hub != redeemed.hubID) throw HubChainService.AnchorForkException("the invite's anchor names another hub")
+                hubChain.trustInviteAnchor(anchor)
+            }
         }
     }
 }

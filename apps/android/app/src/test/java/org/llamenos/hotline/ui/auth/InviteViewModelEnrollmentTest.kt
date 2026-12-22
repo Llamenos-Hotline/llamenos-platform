@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.auth
 
+import android.app.Application
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -17,10 +18,14 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.InviteRepository
 import org.llamenos.hotline.service.DeviceRegistrationManager
+import org.llamenos.protocol.InviteAnchor
 import org.llamenos.protocol.InviteValidationResponse
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * #2119: enrolment ends with the device keys on the server.
@@ -30,6 +35,8 @@ import org.llamenos.protocol.InviteValidationResponse
  * an unknown identity. A phone with no UnifiedPush distributor has no other trigger.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class) // the real android.net.Uri, which parses the invite link
+@Config(sdk = [34], application = Application::class)
 class InviteViewModelEnrollmentTest {
 
     private val code = "3f6f8f2c-9f3e-4a2b-b1c1-2d4e6f8091a2"
@@ -60,8 +67,8 @@ class InviteViewModelEnrollmentTest {
         }
     }
 
-    private suspend fun validated() {
-        viewModel.updateInput(code)
+    private suspend fun validated(input: String = code) {
+        viewModel.updateInput(input)
         viewModel.validate()
         assertEquals(InviteStage.VALID, redeemed().stage)
     }
@@ -79,6 +86,21 @@ class InviteViewModelEnrollmentTest {
             invites.redeemInvite(code)
             deviceRegistration.register()
             deviceRegistration.ensureIdentity()
+        }
+    }
+
+    @Test
+    fun `the validated link's anchor is redeemed with its code, and pinned before the device loads the hub`() = runTest {
+        val anchor = InviteAnchor(hash = "e".repeat(64), hub = "hub-1", seq = 7)
+        coEvery { invites.redeemInvite(code, anchor) } returns Result.success(Unit)
+        validated("https://hub.example.org/onboarding?code=$code&anchor=hub-1.7.${"e".repeat(64)}")
+
+        viewModel.redeem()
+
+        assertEquals(InviteStage.REDEEMED, redeemed().stage)
+        coVerifyOrder {
+            invites.redeemInvite(code, anchor)
+            deviceRegistration.register()
         }
     }
 

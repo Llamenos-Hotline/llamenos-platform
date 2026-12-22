@@ -1,6 +1,7 @@
 package org.llamenos.hotline.api
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +27,8 @@ import org.llamenos.hotline.crypto.AuthToken
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.HubChainService
+import org.llamenos.protocol.InviteAnchor
 import java.io.IOException
 
 /**
@@ -46,6 +49,10 @@ class InviteRepositoryTest {
 
     private val code = "3f6f8f2c-9f3e-4a2b-b1c1-2d4e6f8091a2"
     private val signingPubkey = "ab".repeat(32)
+    private val hub = "0d9c1f7e-1111-4222-8333-444455556666"
+    private val anchor = InviteAnchor(hash = "e".repeat(64), hub = hub, seq = 7)
+    private val link = "https://hub.example.org/onboarding?code=$code&anchor=$hub.7.${"e".repeat(64)}"
+    private lateinit var hubChain: HubChainService
 
     private lateinit var server: MockWebServer
     private lateinit var cryptoService: CryptoService
@@ -78,7 +85,9 @@ class InviteRepositoryTest {
             token = "cd".repeat(64),
             nonce = null,
         )
-        repository = InviteRepository(apiService, cryptoService)
+        hubChain = mockk()
+        coEvery { hubChain.trustInviteAnchor(any()) } returns Unit
+        repository = InviteRepository(apiService, cryptoService, hubChain)
     }
 
     @After
@@ -86,7 +95,7 @@ class InviteRepositoryTest {
         server.shutdown()
     }
 
-    private fun ok(body: String = """{"ok":true}""") =
+    private fun ok(body: String = """{"ok":true,"hubId":"$hub","pending":true}""") =
         MockResponse().setResponseCode(200).setBody(body)
 
     @Test
@@ -193,10 +202,47 @@ class InviteRepositoryTest {
 
     @Test
     fun `ok response body does not confuse success`() = runTest {
-        server.enqueue(ok("""{"ok":true}"""))
+        server.enqueue(ok())
 
         val result = repository.redeemInvite(code)
 
         assertTrue(result.isSuccess)
+    }
+
+    // ── The link's anchor (wire spec §5.7, #3133) ──
+
+    @Test
+    fun `redeeming an invite link makes its anchor this device's trusted anchor for the hub`() = runTest {
+        server.enqueue(ok())
+        assertTrue(repository.redeemInvite(link).isSuccess)
+        coVerify(exactly = 1) { hubChain.trustInviteAnchor(anchor) }
+    }
+
+    @Test
+    fun `a bare code or a malformed anchor pins nothing`() = runTest {
+        for (invite in listOf(code, "https://hub.example.org/onboarding?code=$code&anchor=$hub.0.${"e".repeat(64)}")) {
+            server.enqueue(ok())
+            assertTrue(repository.redeemInvite(invite).isSuccess)
+        }
+        coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
+    }
+
+    @Test
+    fun `an anchor naming another hub than the one the server admitted this device to is refused`() = runTest {
+        server.enqueue(ok("""{"ok":true,"hubId":"another-hub","pending":true}"""))
+        val error = repository.redeemInvite(link).exceptionOrNull()
+        assertTrue("$error", error is HubChainService.AnchorForkException)
+        coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
+    }
+
+    @Test
+    fun `a redemption whose outcome is unknown still pins the anchor, and a refused one does not`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(410).setBody("""{"error":"Invite expired"}"""))
+        assertTrue(repository.redeemInvite(link).isFailure)
+        coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
+        // It may have landed: this user may already be a pending member of the hub.
+        server.enqueue(MockResponse().setResponseCode(502))
+        assertTrue(repository.redeemInvite(link).isFailure)
+        coVerify(exactly = 1) { hubChain.trustInviteAnchor(anchor) }
     }
 }

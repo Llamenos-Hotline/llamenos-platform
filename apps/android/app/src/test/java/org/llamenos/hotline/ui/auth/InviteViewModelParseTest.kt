@@ -3,6 +3,7 @@ package org.llamenos.hotline.ui.auth
 import android.app.Application
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.llamenos.protocol.InviteAnchor
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
@@ -51,6 +52,19 @@ class InviteViewModelParseTest {
             InviteViewModel.ParsedInvite(code, hubUrl = "https://hub.example.org"),
             InviteViewModel.parseInvite(link),
         )
+    }
+
+    @Test
+    fun `an invite link carries the inviter's anchor, on both schemes`() {
+        val hash = "e".repeat(64)
+        val anchor = InviteAnchor(hash = hash, hub = "hub-1", seq = 7)
+        for (base in listOf(link, "llamenos://hub-invite?code=$code")) {
+            assertEquals(anchor, InviteViewModel.parseInvite("$base&anchor=hub-1.7.$hash")?.anchor)
+            // Not the shape every client writes: read as no anchor, as desktop and iOS do.
+            for (bad in listOf("hub-1.0.$hash", "hub-1.7.${hash.dropLast(1)}", "hub-1.7", "Hub.7.$hash", "")) {
+                assertNull(InviteViewModel.parseInvite("$base&anchor=$bad")?.anchor, "expected no anchor for $bad")
+            }
+        }
     }
 
     @Test
