@@ -1,4 +1,0 @@
--- "Forget" step (docs/runbooks/migrations.md): this release stops declaring
--- webauthn_challenges.allowed_cred_ids, and the previous release, which still
--- names it, keeps finding it. The column is nullable, so inserts that omit it
--- succeed. A later release drops it.

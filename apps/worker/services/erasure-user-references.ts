@@ -233,6 +233,7 @@ export async function anonymiseUserRow(tx: Pick<Database, 'update'>, userPubkey:
       status: 'erased',
       nameSealed: null,
       phoneSealed: null,
+      webauthnUserHandle: null,
       active: false,
       encryptedSecretKey: '',
       availability: 'unavailable',

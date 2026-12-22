@@ -19,7 +19,7 @@ vi.mock('@simplewebauthn/server', () => ({
   verifyAuthenticationResponse: (...args: unknown[]) => mockVerifyAuthenticationResponse(...args),
 }))
 
-import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin, userHandleFor } from '@worker/lib/webauthn'
+import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin, newUserHandle } from '@worker/lib/webauthn'
 
 describe('webauthnOrigin', () => {
   afterEach(() => vi.unstubAllEnvs())
@@ -44,12 +44,26 @@ describe('webauthnOrigin', () => {
 })
 
 describe('webauthn lib', () => {
+  describe('newUserHandle', () => {
+    it('is 32 random bytes, new every time', () => {
+      const handles = Array.from({ length: 64 }, () => Buffer.from(newUserHandle(), 'base64url'))
+
+      expect(new Set(handles.map(h => h.length))).toEqual(new Set([32]))
+      expect(new Set(handles.map(h => h.toString('hex'))).size).toBe(64)
+      // No position is fixed, so no part of a handle is a prefix, version or padding.
+      for (let i = 0; i < 32; i++) expect(new Set(handles.map(h => h[i])).size).toBeGreaterThan(1)
+    })
+  })
+
   describe('generateRegOptions', () => {
+    // 32 bytes beginning a3 f9.
+    const handle = Buffer.from([0xa3, 0xf9, ...new Array<number>(30).fill(7)]).toString('base64url')
+
     it('passes correct params to @simplewebauthn/server', async () => {
       mockGenerateRegistrationOptions.mockResolvedValue({ challenge: 'ch' })
 
       const result = await generateRegOptions(
-        { pubkey: 'pk123', name: 'Test User' },
+        handle,
         [{ id: 'cred-1', transports: ['internal'] }] as never,
         'example.com',
         'My App',
@@ -60,7 +74,6 @@ describe('webauthn lib', () => {
         expect.objectContaining({
           rpName: 'My App',
           rpID: 'example.com',
-          userName: 'Test User',
           attestationType: 'none',
           authenticatorSelection: {
             residentKey: 'required',
@@ -70,31 +83,24 @@ describe('webauthn lib', () => {
       )
     })
 
-    // Passkeys already registered return these bytes at sign-in; a different
-    // encoding would lock their owners out.
-    it('gives the authenticator the pubkey as the user handle sign-in expects', async () => {
+    it('gives the authenticator the stored user handle as user.id', async () => {
       mockGenerateRegistrationOptions.mockResolvedValue({ challenge: 'ch' })
 
-      await generateRegOptions({ pubkey: 'ab12', name: 'User' }, [], 'example.com', 'App')
+      await generateRegOptions(handle, [], 'example.com', 'App')
 
       const [{ userID }] = mockGenerateRegistrationOptions.mock.lastCall ?? []
-      expect(new TextDecoder().decode(userID)).toBe('ab12')
-      expect(userHandleFor('ab12')).toBe('YWIxMg')
+      expect(Buffer.from(userID).toString('base64url')).toBe(handle)
     })
 
-    it('uses pubkey prefix when name is empty', async () => {
+    it('names the passkey after the hotline, with a suffix that tells accounts apart', async () => {
       mockGenerateRegistrationOptions.mockResolvedValue({ challenge: 'ch' })
 
-      await generateRegOptions(
-        { pubkey: '1234567890abcdef1234567890abcdef', name: '' },
-        [],
-        'example.com',
-        'App',
-      )
+      await generateRegOptions(handle, [], 'example.com', 'Night Line')
 
       expect(mockGenerateRegistrationOptions).toHaveBeenCalledWith(
         expect.objectContaining({
-          userName: '1234567890abcdef', // First 16 chars
+          userName: 'Night Line (a3f9)',
+          userDisplayName: 'Night Line (a3f9)',
         }),
       )
     })
@@ -103,7 +109,7 @@ describe('webauthn lib', () => {
       mockGenerateRegistrationOptions.mockResolvedValue({ challenge: 'ch' })
 
       await generateRegOptions(
-        { pubkey: 'pk', name: 'User' },
+        handle,
         [
           { id: 'cred-1', transports: ['internal'] },
           { id: 'cred-2', transports: ['hybrid', 'usb'] },

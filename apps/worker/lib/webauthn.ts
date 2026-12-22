@@ -26,30 +26,38 @@ export function webauthnOrigin(request: Request): string {
 }
 
 /**
- * The WebAuthn user handle of a member's passkeys. The authenticator stores it at
- * registration and returns it with every sign-in, so changing this encoding
- * strands every registered passkey.
+ * A new WebAuthn user handle: 32 random bytes, base64url. Authenticators file a
+ * member's passkeys under it and passkey providers keep a copy, so it is derived
+ * from nothing and identifies nobody (WebAuthn §14.6.1).
  */
-function userIdFor(pubkey: string) {
-  return new TextEncoder().encode(pubkey)
+export function newUserHandle(): string {
+  return uint8ArrayToBase64URL(crypto.getRandomValues(new Uint8Array(32)))
 }
 
-/** The user handle as it arrives in an assertion's JSON. */
-export function userHandleFor(pubkey: string): string {
-  return uint8ArrayToBase64URL(userIdFor(pubkey))
+/**
+ * The name an authenticator stores a passkey under, and lists before anyone is
+ * verified, so it says nothing about the member: the hotline's name, and a
+ * suffix from the random handle that tells two accounts apart.
+ */
+function passkeyName(rpName: string, userHandle: Uint8Array): string {
+  const suffix = Array.from(userHandle.slice(0, 2), b => b.toString(16).padStart(2, '0')).join('')
+  return `${rpName} (${suffix})`
 }
 
 export async function generateRegOptions(
-  volunteer: { pubkey: string; name: string },
+  userHandle: string,
   existingCreds: WebAuthnCredential[],
   rpID: string,
   rpName: string,
 ) {
+  const userID = new Uint8Array(base64URLToUint8Array(userHandle))
+  const name = passkeyName(rpName, userID)
   return generateRegistrationOptions({
     rpName,
     rpID,
-    userName: volunteer.name || volunteer.pubkey.slice(0, 16),
-    userID: userIdFor(volunteer.pubkey),
+    userID,
+    userName: name,
+    userDisplayName: name,
     attestationType: 'none',
     authenticatorSelection: {
       // Discoverable: sign-in names no credential, so the authenticator must

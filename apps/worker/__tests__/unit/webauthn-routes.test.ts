@@ -20,7 +20,6 @@ const mockHashIP = vi.fn().mockReturnValue('hashed')
 const mockAudit = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@worker/lib/webauthn', () => ({
-  userHandleFor: (pubkey: string) => `handle-of-${pubkey}`,
   generateRegOptions: (...args: unknown[]) => mockGenerateRegOptions(...args),
   verifyRegResponse: (...args: unknown[]) => mockVerifyRegResponse(...args),
   generateAuthOptions: (...args: unknown[]) => mockGenerateAuthOptions(...args),
@@ -72,6 +71,9 @@ function createApp(pubkey = 'user-pk-1', permissions: string[] = []) {
       getWebAuthnSettings: vi.fn().mockResolvedValue({ requireForAdmins: false, requireForUsers: false }),
       storeWebAuthnChallenge: vi.fn().mockResolvedValue(undefined),
       getWebAuthnChallenge: vi.fn().mockResolvedValue({ challenge: 'test-challenge', pubkey: null }),
+      // The stored handle is random; these stand-ins only have to differ per owner.
+      getWebAuthnUserHandle: vi.fn().mockImplementation(async (owner: string) => `handle-of-${owner}`),
+      getOrCreateWebAuthnUserHandle: vi.fn().mockImplementation(async (owner: string) => `handle-of-${owner}`),
       getUserInternal: vi.fn().mockImplementation(async (owner: string) => ({ pubkey: owner, active: true })),
       updateWebAuthnCounter: vi.fn().mockResolvedValue(undefined),
       createSession: vi.fn().mockResolvedValue({ token: 'session-token', pubkey }),
@@ -291,6 +293,18 @@ describe('webauthn routes', () => {
       expect(services.identity.createSession).not.toHaveBeenCalled()
     })
 
+    // A stored NULL must never match an assertion that names no account.
+    it.each([
+      ['no account', {}],
+      ['the account as null', { userHandle: null as unknown as string }],
+    ])('refuses an owner with no stored handle and an assertion that names %s', async (_why, response) => {
+      const { res, services } = await signIn(s => s.identity.getWebAuthnUserHandle.mockResolvedValue(null), response)
+
+      expect(res.status).toBe(401)
+      expect(mockVerifyAuthResponse).not.toHaveBeenCalled()
+      expect(services.identity.createSession).not.toHaveBeenCalled()
+    })
+
     it('refuses a registration challenge before verifying anything', async () => {
       const { res, services } = await signIn(s => s.identity.getWebAuthnChallenge.mockResolvedValue({
         challenge: 'test-challenge', pubkey: 'owner-pk',
@@ -324,8 +338,9 @@ describe('webauthn routes', () => {
       const body = await res.json()
       expect(body.challenge).toBe('reg-ch')
       expect(body.challengeId).toBeDefined()
-      // The passkey is named for the hotline the admin named, not the deployment default.
-      expect(mockGenerateRegOptions).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.anything(), 'Audit Crisis Line')
+      // The caller's stored handle, and the hotline name the admin chose rather than
+      // the deployment default. Nothing else about the member is passed on.
+      expect(mockGenerateRegOptions).toHaveBeenCalledWith('handle-of-user-pk-1', [], expect.any(String), 'Audit Crisis Line')
     })
   })
 

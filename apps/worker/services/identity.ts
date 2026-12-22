@@ -8,6 +8,7 @@
 import { clearTables } from '../db/reset-tables'
 import { eq, and, or, lt, sql, inArray, asc, isNotNull, ne, type SQL } from 'drizzle-orm'
 import { timingSafeCompare } from '../lib/timing-safe'
+import { newUserHandle } from '../lib/webauthn'
 import { isHubMember } from '../lib/hub-membership'
 import { openDeviceName, openInviteContact, openPushToken, openUserName, openUserPhone, sealDeviceName, sealInviteContact, sealPushToken, sealUserName, sealUserPhone, type InviteContact } from '../lib/crypto'
 import { buildReaderPubkeys, resolveEncryptionPubkeys } from '../lib/encryption-keys'
@@ -791,6 +792,7 @@ export class IdentityService {
           roles: excluded(users.roles),
           nameSealed: excluded(users.nameSealed),
           phoneSealed: excluded(users.phoneSealed),
+          webauthnUserHandle: excluded(users.webauthnUserHandle),
           status: excluded(users.status),
           availability: excluded(users.availability),
           onBreak: excluded(users.onBreak),
@@ -1698,6 +1700,31 @@ export class IdentityService {
   // =========================================================================
   // WebAuthn Credentials
   // =========================================================================
+
+  /**
+   * The user handle to register a passkey under, made on the member's first
+   * registration and the same ever after. One statement, so two first
+   * registrations at once cannot each be given their own.
+   */
+  async getOrCreateWebAuthnUserHandle(pubkey: string): Promise<string> {
+    const [row] = await this.db
+      .update(users)
+      .set({ webauthnUserHandle: sql`COALESCE(${users.webauthnUserHandle}, ${newUserHandle()})` })
+      .where(eq(users.pubkey, pubkey))
+      .returning({ userHandle: users.webauthnUserHandle })
+    if (!row?.userHandle) throw new ServiceError(404, 'User not found')
+    return row.userHandle
+  }
+
+  /** The stored user handle, or null for a member who never asked to register. */
+  async getWebAuthnUserHandle(pubkey: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ userHandle: users.webauthnUserHandle })
+      .from(users)
+      .where(eq(users.pubkey, pubkey))
+      .limit(1)
+    return row?.userHandle ?? null
+  }
 
   /**
    * Get all WebAuthn credentials for a pubkey.

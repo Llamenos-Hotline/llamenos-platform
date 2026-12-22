@@ -41,6 +41,13 @@ export const users = pgTable('users', {
    * trigger refuses a write to it and the boot-time re-seal moves its rows here.
    */
   phoneSealed: text('phone_sealed'),
+  /**
+   * The WebAuthn user handle of this member's passkeys: 32 random bytes,
+   * base64url (`newUserHandle`), made at their first registration and kept.
+   * Authenticators and passkey providers hold a copy, so it is derived from
+   * nothing. NULL until then.
+   */
+  webauthnUserHandle: text('webauthn_user_handle'),
     // Valid values: 'active', 'inactive', 'erased' (EP08: set on account erasure)
     status: text('status').notNull().default('active'),
   hubRoles: jsonb('hub_roles').notNull().default([]),

@@ -1,5 +1,5 @@
 {
-  "id": "eaf44d72-4a19-438a-8c40-a05a77bc917c",
+  "id": "5be81e7b-c6d2-42e3-8a94-67152378f6c2",
   "prevId": "5510b75f-4211-4994-81ed-8d2abb71daba",
   "prevIds": [
     "5510b75f-4211-4994-81ed-8d2abb71daba",
@@ -12113,6 +12113,12 @@
         },
         "phone_sealed": {
           "name": "phone_sealed",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "webauthn_user_handle": {
+          "name": "webauthn_user_handle",
           "type": "text",
           "primaryKey": false,
           "notNull": false

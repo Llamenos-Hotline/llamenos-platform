@@ -20,6 +20,8 @@ import {
   authHeaders,
   createUserViaApi,
   listPlatformAuditLogViaApi,
+  deleteUserViaApi,
+  apiPost,
   readJsonResponse,
   simulatedClientIp,
   updateUserViaApi,
@@ -36,11 +38,11 @@ import {
 
 const BASE_URL = process.env.TEST_HUB_URL ?? 'http://localhost:3000'
 
-interface Member { seedHex: string; pubkey: string }
+interface Member { seedHex: string; pubkey: string; name: string; phone: string }
 interface CeremonyOptions { challenge: string; challengeId: string }
 type RegistrationOptions = CeremonyOptions & {
   rp: { id?: string; name: string }
-  user: { id: string }
+  user: { id: string; name: string; displayName: string }
   authenticatorSelection?: { residentKey?: string; requireResidentKey?: boolean }
 }
 type JsonResponse<T> = { status: number; data: T }
@@ -59,6 +61,9 @@ interface PasskeyState {
   /** Option sets handed out before the member was known to the caller. */
   signInOptions?: CeremonyOptions[]
   registrationOptions?: RegistrationOptions
+  /** Every set of options the member was given by the registration steps, oldest first. */
+  memberRegistrations?: RegistrationOptions[]
+  otherRegistration?: RegistrationOptions
   /** An admin who turned the instance-wide passkey requirement on. */
   policyAdmin?: Member
 }
@@ -294,6 +299,10 @@ When("the member's passkey signs in without naming an account", async ({ request
   await signInNaming(request, world, undefined)
 })
 
+When("the member's passkey signs in naming the member's public key", async ({ request, world }) => {
+  await signInNaming(request, world, base64url(new TextEncoder().encode(memberOf(world).pubkey)))
+})
+
 When("the member's passkey signs in naming another member's account", async ({ request, world }) => {
   const other = await createUserViaApi(request)
   const { user } = await registrationOptions(request, world, other)
@@ -302,8 +311,77 @@ When("the member's passkey signs in naming another member's account", async ({ r
 
 // ── Registering ─────────────────────────────────────────────────────
 
+async function askToRegister(request: APIRequestContext, world: Record<string, unknown>): Promise<void> {
+  const s = getS(world)
+  const options = await registrationOptions(request, world, memberOf(world))
+  s.registrationOptions = options
+  s.memberRegistrations = [...(s.memberRegistrations ?? []), options]
+}
+
+/** The user handles of the member's registrations, decoded; there must be two. */
+function twoUserHandles(world: Record<string, unknown>): [Buffer, Buffer] {
+  const handles = (getS(world).memberRegistrations ?? []).map(o => Buffer.from(o.user.id, 'base64url'))
+  expect(handles).toHaveLength(2)
+  return handles as [Buffer, Buffer]
+}
+
 When('the member asks to register a passkey', async ({ request, world }) => {
-  getS(world).registrationOptions = await registrationOptions(request, world, memberOf(world))
+  await askToRegister(request, world)
+})
+
+// At once, so that two first registrations cannot each be given their own handle.
+When('the member asks to register a passkey twice at once', async ({ request, world }) => {
+  await Promise.all([askToRegister(request, world), askToRegister(request, world)])
+})
+
+When('another member asks to register a passkey', async ({ request, world }) => {
+  getS(world).otherRegistration = await registrationOptions(request, world, await createUserViaApi(request))
+})
+
+When("the member's account is removed and created again with the same public key", async ({ request, world }) => {
+  const { pubkey, name, phone } = memberOf(world)
+  await deleteUserViaApi(request, pubkey)
+  const { status } = await apiPost(request, '/users', { pubkey, name, phone, roleIds: ['role-volunteer'] })
+  expect(status).toBe(201)
+})
+
+Then("the member's two registrations carry the same {int}-byte user handle", async ({ world }, length: number) => {
+  const [first, second] = twoUserHandles(world)
+  expect(first).toHaveLength(length)
+  expect(second.equals(first)).toBe(true)
+})
+
+Then("the other member's user handle is different", async ({ world }) => {
+  const [first] = twoUserHandles(world)
+  const other = getS(world).otherRegistration
+  if (!other) throw new Error('No other member registered in this scenario')
+  expect(Buffer.from(other.user.id, 'base64url').equals(first)).toBe(false)
+})
+
+// Anything computed from the public key would come out the same both times.
+Then("the member's two registrations carry different user handles", async ({ world }) => {
+  const [first, second] = twoUserHandles(world)
+  const { pubkey } = memberOf(world)
+  expect(second.equals(first)).toBe(false)
+  for (const handle of [first, second]) {
+    expect(handle.equals(Buffer.from(pubkey, 'utf8'))).toBe(false)
+    expect(handle.equals(Buffer.from(pubkey, 'hex'))).toBe(false)
+  }
+})
+
+Then("the passkey's account name identifies nobody", async ({ world }) => {
+  const options = getS(world).registrationOptions
+  if (!options) throw new Error('No registration options in this scenario')
+  const { name, displayName } = options.user
+  const member = memberOf(world)
+  for (const identifier of [member.name, member.phone, member.pubkey.slice(0, 8)]) {
+    expect(name).not.toContain(identifier)
+    expect(displayName).not.toContain(identifier)
+  }
+  // The hotline's name and a suffix that tells two accounts apart.
+  expect(name.startsWith(`${options.rp.name} (`), name).toBe(true)
+  expect(name.slice(options.rp.name.length)).toMatch(/^ \([0-9a-f]{4}\)$/)
+  expect(displayName).toBe(name)
 })
 
 Then('the authenticator is required to keep the account with the passkey', async ({ world }) => {
@@ -334,7 +412,7 @@ When('the member answers a registration challenge issued to another member', asy
 
 When('the member answers a sign-in challenge as a registration', async ({ request, world }) => {
   const { challenge, challengeId } = await signInOptions(request, world)
-  const user = { id: base64url(new TextEncoder().encode(memberOf(world).pubkey)) }
+  const user = { id: base64url(crypto.getRandomValues(new Uint8Array(32))) }
   const { response } = createPasskey({ challenge, rp: {}, user }, siteOrigin(world))
   await sendRegistration(request, world, memberOf(world), { attestation: response, challengeId })
 })

@@ -185,7 +185,13 @@ Passkeys are discoverable credentials. The login options carry an empty
 `allowCredentials` — the same answer whoever is registered — and the
 authenticator offers the passkeys it holds for the instance. The assertion must
 return the credential's `userHandle`; verification refuses one that is missing or
-names a different account.
+differs from the handle stored for the credential's owner.
+
+What an authenticator keeps about the member identifies nobody. `user.id` is 32
+random bytes, stored per user at their first registration and derived from
+nothing (not the pubkey). `user.name` and `user.displayName` are the hotline's
+name and four hex digits of that handle, e.g. `Night Line (a3f9)`: never the
+member's name, phone number or pubkey.
 
 #### Registration Flow (Auth Required)
 

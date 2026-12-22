@@ -5,7 +5,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import type { AppEnv, WebAuthnCredential } from '../types'
 import { uint8ArrayToBase64URL, checkRateLimit } from '../lib/helpers'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
-import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin, userHandleFor } from '../lib/webauthn'
+import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin } from '../lib/webauthn'
 import { auth as authMiddleware } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
 import { audit } from '../services/audit'
@@ -90,9 +90,11 @@ webauthn.post('/login/verify',
 
     const { credentials } = await services.identity.getAllWebAuthnCredentials()
     const matched = credentials.find(cr => cr.id === assertion.id)
+    if (!matched) return c.json({ error: 'Authentication failed' }, 401)
     // Nobody was named before this ceremony, so the assertion has to name the
     // account that holds the credential (WebAuthn §7.2 step 6).
-    if (!matched || assertion.response?.userHandle !== userHandleFor(matched.ownerPubkey)) {
+    const userHandle = await services.identity.getWebAuthnUserHandle(matched.ownerPubkey)
+    if (!userHandle || assertion.response?.userHandle !== userHandle) {
       return c.json({ error: 'Authentication failed' }, 401)
     }
 
@@ -141,12 +143,12 @@ webauthn.post('/register/options',
   async (c) => {
     const services = c.get('services')
     const pubkey = c.get('pubkey')
-    const user = c.get('user')
     c.req.valid('json') // validated but not destructured — addCredentialBodySchema is a guard only
     const rpID = new URL(c.req.url).hostname
     const rpName = await services.setupState.getHotlineName(c.env.HOTLINE_NAME)
     const { credentials: existing } = await services.identity.getWebAuthnCredentials(pubkey)
-    const options = await generateRegOptions({ pubkey, name: user.name }, existing, rpID, rpName)
+    const userHandle = await services.identity.getOrCreateWebAuthnUserHandle(pubkey)
+    const options = await generateRegOptions(userHandle, existing, rpID, rpName)
     const challengeId = crypto.randomUUID()
     // RACE-08 Phase 2: Bind challenge to authenticated user
     await services.identity.storeWebAuthnChallenge(challengeId, options.challenge, pubkey)
