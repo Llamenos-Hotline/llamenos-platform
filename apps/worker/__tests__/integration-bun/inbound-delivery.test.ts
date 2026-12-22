@@ -168,12 +168,15 @@ function delivery(transport: Transport, { hubId, to, id = randomDigits(9), from 
         }),
         headers: { ...JSON_TYPE, 'X-Telegram-Bot-Api-Secret-Token': SECRET },
       }
-    case 'rcs':
+    case 'rcs': {
+      // Google RBM: a Pub/Sub push, signed over the decoded data with the webhook's client token.
+      const event = JSON.stringify({ senderPhoneNumber: `+${from}`, agentId: 'agent', messageId: id, text, sendTime: new Date(now).toISOString() })
       return {
         transport,
-        body: JSON.stringify({ senderId: `+${from}`, agentId: 'agent', message: { messageId: id, text, sendTime: new Date(now).toISOString() } }),
-        headers: { ...JSON_TYPE, Authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify({ message: { data: Buffer.from(event).toString('base64') } }),
+        headers: { ...JSON_TYPE, 'X-Goog-Signature': createHmac('sha512', SECRET).update(event).digest('base64') },
       }
+    }
   }
 }
 

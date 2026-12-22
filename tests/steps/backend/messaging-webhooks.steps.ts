@@ -44,7 +44,7 @@ const STATE_KEY = 'messaging_webhooks'
 
 /** The deployment's secrets for the channel under test, new in every scenario. */
 interface ChannelSecrets {
-  /** HMAC key (SMS, WhatsApp) or shared secret (Signal, Telegram, RCS). */
+  /** HMAC key (SMS, WhatsApp), shared secret (Signal, Telegram) or client token (RCS). */
   signing: string
   whatsappVerifyToken: string
   twilioAccountSid: string
@@ -226,12 +226,24 @@ function messageBody(state: State, text: string): string {
         },
       })
     case 'rcs':
-      return JSON.stringify({
-        senderId: sender.phone,
+      return rbmPush(JSON.stringify({
+        senderPhoneNumber: sender.phone,
         agentId: 'bdd-agent',
-        message: { messageId: id, text, sendTime: new Date(now).toISOString() },
-      })
+        messageId: id,
+        text,
+        sendTime: new Date(now).toISOString(),
+      }))
   }
+}
+
+/** What Google RBM posts: a Pub/Sub push whose `data` is the base64 of the event. */
+function rbmPush(event: string): string {
+  return JSON.stringify({ message: { data: Buffer.from(event).toString('base64') } })
+}
+
+/** The event in an RBM push, which is all of it that Google signs. */
+function rbmEvent(push: string): string {
+  return Buffer.from((JSON.parse(push) as { message: { data: string } }).message.data, 'base64').toString('utf8')
 }
 
 /** What signal-cli-rest-api posts: the line of signal-cli's JSON-RPC stream for one received envelope. */
@@ -331,7 +343,7 @@ function providerDelivery(state: State, hubId: string, body: string, secret: str
       headers['Authorization'] = `Basic ${Buffer.from(`signal:${secret}`).toString('base64')}`
       break
     case 'rcs':
-      headers['Authorization'] = `Bearer ${secret}`
+      headers['X-Goog-Signature'] = createHmac('sha512', secret).update(rbmEvent(body)).digest('base64')
       break
   }
   return { hubId, body, headers }
@@ -601,7 +613,8 @@ When('a delivery of {string} arrives with {}', async ({ request, world }, text: 
     // Signed correctly, then changed in transit.
     'an altered body': () => {
       const signed = signedDelivery(state, body)
-      return { ...signed, body: signed.body.replace(state.ref, `${state.ref}-altered`) }
+      const alter = (text: string) => text.replace(state.ref, `${state.ref}-altered`)
+      return { ...signed, body: state.channel === 'rcs' ? rbmPush(alter(rbmEvent(signed.body))) : alter(signed.body) }
     },
   }
   const build = faulted[fault]
@@ -719,9 +732,27 @@ When('Meta verifies the WhatsApp webhook with a wrong token', async ({ request, 
   await verifyWhatsApp(request, getWebhooks(world), randomBytes(16).toString('hex'))
 })
 
-When('the RCS webhook address is probed', async ({ request, world }) => {
+/** The request Google makes when the webhook URL is saved in its console. */
+const verifyRcs = async (request: APIRequestContext, state: State, clientToken: string): Promise<void> => {
+  const res = await request.post(`${BASE_URL}${webhookPath('rcs', state.hubId)}`, {
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Webhook-Type': 'verification' },
+    data: JSON.stringify({ clientToken, secret: state.ref }),
+  })
+  state.answer = { status: res.status(), headers: res.headers(), body: await res.text() }
+}
+
+When('Google verifies the RCS webhook with the configured client token', async ({ request, world }) => {
   const state = getWebhooks(world)
-  const res = await request.get(`${BASE_URL}/api/messaging/rcs/webhook?hub=${state.hubId}`)
+  await verifyRcs(request, state, state.secrets.signing)
+})
+
+When('Google verifies the RCS webhook with a wrong client token', async ({ request, world }) => {
+  await verifyRcs(request, getWebhooks(world), randomBytes(16).toString('hex'))
+})
+
+When('the RCS webhook address is read with a GET', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const res = await request.get(`${BASE_URL}${webhookPath('rcs', state.hubId)}`)
   state.answer = { status: res.status(), headers: res.headers(), body: await res.text() }
 })
 
@@ -959,8 +990,6 @@ Then('the verification is refused without echoing the challenge', async ({ world
   expect(state.answer!.body).not.toContain(state.ref)
 })
 
-Then('the probe is answered', async ({ world }) => {
-  const answer = getWebhooks(world).answer!
-  expect(answer.status).toBe(200)
-  expect(answer.body).toBe('OK')
+Then('the GET finds nothing', async ({ world }) => {
+  expect(getWebhooks(world).answer!.status).toBe(404)
 })

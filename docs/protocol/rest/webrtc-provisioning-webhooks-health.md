@@ -137,7 +137,6 @@ These endpoints are called by messaging providers. Each adapter validates its ow
 
 ```
 GET  /api/messaging/whatsapp/webhook    (Meta webhook verification)
-GET  /api/messaging/rcs/webhook         (Google RBM webhook verification)
 POST /api/messaging/:channel/webhook?hub=<hubId>
 // channel: sms | whatsapp | signal | telegram | rcs
 ```

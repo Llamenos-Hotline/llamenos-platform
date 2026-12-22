@@ -5,10 +5,11 @@ Feature: Inbound messaging webhooks
   webhook URL names, the hub's own readers can open it, and its text is never
   stored in the clear.
 
-  Every delivery here is authenticated the way the channel's webhook route checks
-  it: SMS with Twilio's request signature, WhatsApp with Meta's
-  X-Hub-Signature-256, Telegram with the secret token header, and Signal and RCS
-  with a bearer secret. Messaging config is deployment-wide, hence the
+  Every delivery here is authenticated the way its provider builds it: SMS with
+  Twilio's request signature, or Vonage's `sig` or signed token, WhatsApp with
+  Meta's X-Hub-Signature-256, Telegram with the secret token header, Signal with
+  the Basic auth the bridge takes from its webhook URL, and RCS with Google's
+  X-Goog-Signature. Messaging config is deployment-wide, hence the
   "global-setting" tag.
 
   Only Twilio's signature covers the URL and so the hub it names. On the other
@@ -75,6 +76,7 @@ Feature: Inbound messaging webhooks
       | telegram        | the wrong secret |
       | rcs             | no signature     |
       | rcs             | the wrong secret |
+      | rcs             | an altered body  |
 
   Scenario Outline: A replayed <channel> delivery is acknowledged and stores nothing more
     Given inbound "<channel>" messaging is configured for the deployment
@@ -333,11 +335,17 @@ Feature: Inbound messaging webhooks
     When Meta verifies the WhatsApp webhook with a wrong token
     Then the verification is refused without echoing the challenge
 
-  # This route is a reachability probe only: it checks no token. Google's RCS
-  # webhook handshake is a signed POST, which the server does not implement (#3935).
-  Scenario: The RCS webhook address answers a probe and stores nothing
+  Scenario: Google verifies the RCS webhook with the configured client token
     Given inbound "rcs" messaging is configured for the deployment
-    And the hub has an admin who can read its messages
-    When the RCS webhook address is probed
-    Then the probe is answered
-    And the hub has no conversation
+    When Google verifies the RCS webhook with the configured client token
+    Then the verification answers with the challenge
+
+  Scenario: Google's verification of the RCS webhook is refused with a wrong client token
+    Given inbound "rcs" messaging is configured for the deployment
+    When Google verifies the RCS webhook with a wrong client token
+    Then the verification is refused without echoing the challenge
+
+  Scenario: The RCS webhook address serves nothing to a GET
+    Given inbound "rcs" messaging is configured for the deployment
+    When the RCS webhook address is read with a GET
+    Then the GET finds nothing
