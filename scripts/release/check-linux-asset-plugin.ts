@@ -18,10 +18,9 @@
  * applies to it.
  */
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
-import { BINARY, findInstallers, PRODUCT, unpack, walk } from './check-desktop-voice-artifact'
+import { BINARY, findInstallers, PRODUCT, unpack, walk, withScratch } from './check-desktop-voice-artifact'
 import { MANIFEST, parseManifest, PLUGIN_MANIFEST } from './stage-linphone-runtime'
 
 const pin = JSON.parse(readFileSync(join(import.meta.dir, 'linux-asset-plugin.cdx.json'), 'utf8')) as {
@@ -79,15 +78,14 @@ export function checkTree(root: string, type: PackageType, pluginSha256 = PLUGIN
 export function checkInstaller(installer: string): string[] {
   const type = /\.(deb|rpm|AppImage)$/.exec(installer)?.[1] as PackageType | undefined
   if (!type) return [`not a Linux installer: ${installer}`]
-  const root = mkdtempSync(join(tmpdir(), 'asset-plugin-'))
-  try {
-    unpack(installer, root)
-    return checkTree(root, type)
-  } catch (e) {
-    return [(e as Error).message]
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
+  return withScratch('asset-plugin-', (root) => {
+    try {
+      unpack(installer, root)
+      return checkTree(root, type)
+    } catch (e) {
+      return [(e as Error).message]
+    }
+  })
 }
 
 function main(): void {
