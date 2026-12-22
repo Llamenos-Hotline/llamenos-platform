@@ -42,6 +42,15 @@ export const systemSettings = pgTable('system_settings', {
    * it is theirs (`setup_progress`, #3522).
    */
   setupCompleted: boolean('setup_completed').notNull().default(false),
+  /**
+   * When this instance first had an admin; null on one that never has. Set
+   * once and never cleared: `/auth/bootstrap` is open only while it is null, so
+   * losing every super-admin later does not let a stranger claim the instance.
+   * On this row because it is a fact about the whole deployment, like
+   * `setupCompleted`, and the test reset that empties the instance clears it
+   * with the rest of the row.
+   */
+  firstAdminClaimedAt: timestamp('first_admin_claimed_at', { withTimezone: true }),
   /** What the admin named the hotline when completing setup; null until then. */
   hotlineName: text('hotline_name'),
   /**

@@ -39,7 +39,7 @@ function contactOf(userPubkey: string, hubId: string) {
 }
 
 /** Runs the route over a database holding one recovery group and `contacts`. */
-function setup(contacts: Array<ReturnType<typeof contactOf>>, store = async (): Promise<void> => {}) {
+function setup(contacts: Array<ReturnType<typeof contactOf>>, store = async (): Promise<void> => {}, disappearingTimerDays = 1) {
   const sessions: Array<Record<string, unknown>> = []
   const rowsOf = (table: unknown): unknown[] =>
     table === hubRecoveryGroups ? [{ delayHours: 24 }] : table === userSignalContacts ? contacts : []
@@ -58,6 +58,7 @@ function setup(contacts: Array<ReturnType<typeof contactOf>>, store = async (): 
   app.use('*', async (c, next) => {
     c.set('services', {
       rateLimits: { checkRateLimit: async () => ({ limited: false }) },
+      securityPrefs: { get: async () => ({ disappearingTimerDays }) },
       recoveryGroup: new RecoveryGroupService(db as never, { getRoles: async () => ({ roles }) } as never),
     } as never)
     await next()
@@ -75,9 +76,10 @@ function setup(contacts: Array<ReturnType<typeof contactOf>>, store = async (): 
   return { start, sessions }
 }
 
-/** The real sidecar router at its real mount, recording what reaches the bridge. */
+/** The real sidecar router at its real mount, recording what reaches the bridge: messages sent and timers set. */
 function sidecar(registeredHash: string) {
   const delivered: Array<{ recipients: string[]; message: string }> = []
+  const timers: Array<{ recipient: string; expiration_in_seconds: number }> = []
   const store = {
     lookup: async (hash: string) => (hash === registeredHash ? { plaintext: NUMBER, identifierType: 'phone' } : null),
   } as unknown as IdentifierStore
@@ -86,12 +88,13 @@ function sidecar(registeredHash: string) {
     { apiKey: BEARER }, 'token-secret', store,
     { bridgeUrl: 'http://bridge', bridgeApiKey: 'k', registeredNumber: '+15550000001' }, audit,
   ))
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
-    delivered.push(JSON.parse(init.body))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body: string }) => {
+    if (url.includes('/v1/contacts/')) timers.push(JSON.parse(init.body))
+    else delivered.push(JSON.parse(init.body))
     return new Response('{}', { status: 201 })
   }))
   mockSafeFetch.mockImplementation((url: string, init: RequestInit) => app.request(url, init))
-  return delivered
+  return { delivered, timers }
 }
 
 /** Lets the work that follows the answer start: it is queued before the answer is. */
@@ -105,7 +108,7 @@ describe('POST /recovery-group/initiate', () => {
 
   it('delivers a code to a member through the sidecar, and stores only its hash', async () => {
     const contact = contactOf(MEMBER, HUB)
-    const delivered = sidecar(contact.identifierHash)
+    const { delivered } = sidecar(contact.identifierHash)
     const { start, sessions } = setup([contactOf('33'.repeat(32), 'another-hub'), contact])
 
     const { status, body } = await start('+1 (555) 010-7788')
@@ -118,6 +121,21 @@ describe('POST /recovery-group/initiate', () => {
     expect(sessions).toEqual([expect.objectContaining({ sessionId: body.sessionId, userPubkey: MEMBER, status: 'pending' })])
     expect(JSON.stringify(sessions)).not.toContain(`"${code}"`)
     expect(body).toEqual({ sessionId: body.sessionId, verificationSent: true })
+  })
+
+  it.each([
+    [1, 86_400],
+    [7, 604_800],
+    [0, 0],
+  ])("sets the conversation to the member's %i-day disappearing timer before sending the code", async (days, seconds) => {
+    const contact = contactOf(MEMBER, HUB)
+    const { delivered, timers } = sidecar(contact.identifierHash)
+    const { start } = setup([contact], undefined, days)
+
+    await start(NUMBER)
+
+    await vi.waitFor(() => expect(delivered).toHaveLength(1))
+    expect(timers).toEqual([{ recipient: NUMBER, expiration_in_seconds: seconds }])
   })
 
   it.each([

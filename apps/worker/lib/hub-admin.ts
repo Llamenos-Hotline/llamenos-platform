@@ -332,6 +332,23 @@ async function loadActionableUsers(db: Executor, scope: SQL) {
 }
 
 /**
+ * Refuse to remove the last super-admin, by deactivation, demotion, deletion or
+ * erasure (#3947). First-admin bootstrap stays closed once an instance has had
+ * an admin, so an instance left with none could not get one back through the API.
+ *
+ * Call inside the transaction that makes the change, after locking the user's
+ * row and before any hub lock. These changes take turns on one lock, or two
+ * super-admins removing each other at once would both see the other still there.
+ */
+export async function assertInstanceKeepsSuperAdmin(tx: Executor, pubkey: string, action: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('identity:super-admins'))`)
+  const superAdmins = await loadActionableUsers(tx, sql`${users.roles} @> ARRAY['role-super-admin']::text[]`)
+  if (superAdmins.length === 1 && superAdmins[0].pubkey === pubkey) {
+    throw new ServiceError(409, `Cannot ${action}: this is the instance's only super-admin. Make someone else a super-admin first.`)
+  }
+}
+
+/**
  * Which of `pubkeys` belong to a user who can act ({@link loadActionableUsers}).
  * A pubkey with no user row — granted on a chain before it registered — cannot.
  */

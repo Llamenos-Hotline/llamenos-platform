@@ -6,7 +6,7 @@
  * All state is stored in PostgreSQL via Drizzle ORM.
  */
 import { clearTables } from '../db/reset-tables'
-import { eq, and, or, lt, sql, inArray, asc, isNotNull, ne, type SQL } from 'drizzle-orm'
+import { eq, and, or, lt, sql, inArray, asc, isNotNull, isNull, ne, type SQL } from 'drizzle-orm'
 import { timingSafeCompare } from '../lib/timing-safe'
 import { isHubMember } from '../lib/hub-membership'
 import { openDeviceName, openInviteContact, openPushToken, openUserName, openUserPhone, sealDeviceName, sealInviteContact, sealPushToken, sealUserName, sealUserPhone, type InviteContact } from '../lib/crypto'
@@ -62,7 +62,8 @@ import {
   type Role,
 } from '@shared/permissions'
 import { getCircuitBreaker } from '../lib/circuit-breaker'
-import { adminStateOf, assertHubsKeepEffectiveAuthority } from '../lib/hub-admin'
+import { adminStateOf, assertHubsKeepEffectiveAuthority, assertInstanceKeepsSuperAdmin } from '../lib/hub-admin'
+import { SINGLETON_ID } from './system-settings-row'
 
 const log = createLogger('services.identity')
 
@@ -530,24 +531,45 @@ export class IdentityService {
   // =========================================================================
 
   /**
-   * Check whether any active super-admin volunteer exists.
-   *
-   * Counts rows under revoked signing keys too: treating them as absent would
-   * reopen first-admin bootstrap to anyone on a deployment whose only admin
-   * row is revoked.
+   * Whether this instance has ever had an admin, which closes first-admin
+   * bootstrap for good (#3947): the record of it, or any account holding
+   * role-super-admin, whatever its state (deactivated, or under a revoked key).
    */
   async hasAdmin(db: Database | Tx = this.db): Promise<{ hasAdmin: boolean }> {
+    const [settings] = await db
+      .select({ firstAdminClaimedAt: systemSettings.firstAdminClaimedAt })
+      .from(systemSettings)
+      .where(eq(systemSettings.id, SINGLETON_ID))
+    if (settings?.firstAdminClaimedAt) return { hasAdmin: true }
+    return { hasAdmin: await this.superAdminRowExists(db) }
+  }
+
+  private async superAdminRowExists(db: Database | Tx): Promise<boolean> {
     const rows = await db
       .select({ pubkey: users.pubkey })
       .from(users)
-      .where(
-        and(
-          eq(users.active, true),
-          sql`${users.roles} @> ARRAY['role-super-admin']::text[]`,
-        ),
-      )
+      .where(sql`${users.roles} @> ARRAY['role-super-admin']::text[]`)
       .limit(1)
-    return { hasAdmin: rows.length > 0 }
+    return rows.length > 0
+  }
+
+  /**
+   * Record that this instance has had an admin. The first record is kept, and
+   * nothing clears it, so removing every admin later does not reopen bootstrap.
+   * Everything that can give an instance its first admin calls this. True when
+   * this call made the record.
+   */
+  private async recordFirstAdmin(db: Database | Tx): Promise<boolean> {
+    const recorded = await db
+      .insert(systemSettings)
+      .values({ id: SINGLETON_ID, firstAdminClaimedAt: sql`now()` })
+      .onConflictDoUpdate({
+        target: systemSettings.id,
+        set: { firstAdminClaimedAt: sql`now()` },
+        setWhere: isNull(systemSettings.firstAdminClaimedAt),
+      })
+      .returning({ id: systemSettings.id })
+    return recorded.length > 0
   }
 
   /**
@@ -665,15 +687,14 @@ export class IdentityService {
   }
 
   /**
-   * Bootstrap the first admin. Fails if an admin already exists.
+   * Bootstrap the first admin. Refused on an instance that has ever had one.
    */
   async bootstrapAdmin(pubkey: string): Promise<void> {
-    // The check and the insert are one step: without the lock, keys claiming a new
-    // instance at the same moment would each see no admin and all become one.
     await this.db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('identity:first-admin'))`)
-      const { hasAdmin } = await this.hasAdmin(tx)
-      if (hasAdmin) throw new ServiceError(403, 'Admin already exists')
+      // Recording comes first: it takes the settings row, so keys claiming a new
+      // instance at the same moment take turns and only one of them records it.
+      const first = await this.recordFirstAdmin(tx)
+      if (!first || await this.superAdminRowExists(tx)) throw new ServiceError(403, 'Admin already exists')
 
       // Use onConflictDoUpdate instead of onConflictDoNothing:
       // If the user row already exists with role-volunteer (e.g. race between
@@ -720,6 +741,7 @@ export class IdentityService {
         active: true,
       },
     })
+    await this.recordFirstAdmin(this.db)
   }
 
   /**
@@ -780,6 +802,7 @@ export class IdentityService {
         },
         setWhere: eq(users.status, 'erased'),
       })
+      if (account.roleIds.includes('role-super-admin')) await this.recordFirstAdmin(this.db)
     }
   }
 
@@ -801,6 +824,7 @@ export class IdentityService {
       },
       setWhere: sql`NOT (${users.roles} @> ARRAY['role-super-admin']::text[])`,
     })
+    await this.recordFirstAdmin(this.db)
   }
 
   /**
@@ -1244,25 +1268,26 @@ export class IdentityService {
     updates.updatedAt = new Date()
 
     // Deactivating can take away admin authority; that update runs under the
-    // admin invariant (#2126, #2190). Global `roles` carry none: only a role
-    // held in a hub makes a user an admin of it.
-    const touchesAdminAuthority = updates.active === false
-    const [row] = touchesAdminAuthority
+    // admin invariant (#2126, #2190). Global `roles` carry none over a hub: only
+    // a role held in it makes a user its admin. They do decide who is a
+    // super-admin, and the instance must not lose its last one (#3947).
+    const deactivates = updates.active === false
+    const demotes = updates.roles !== undefined && !updates.roles.includes('role-super-admin')
+    const [row] = deactivates || demotes
       ? await this.db.transaction(async (tx) => {
           const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
           if (!current) throw new ServiceError(404, 'Not found')
-          await assertHubsKeepEffectiveAuthority(
-            tx,
-            pubkey,
-            adminStateOf(current),
-            adminStateOf({
-              active: updates.active ?? current.active,
-              status: current.status,
-              hubRoles: current.hubRoles,
-            }),
-            'deactivate this user',
-          )
-          await releaseAssignedConversations(tx, pubkey)
+          await assertInstanceKeepsSuperAdmin(tx, pubkey, deactivates ? 'deactivate this user' : 'remove the super-admin role')
+          if (deactivates) {
+            await assertHubsKeepEffectiveAuthority(
+              tx,
+              pubkey,
+              adminStateOf(current),
+              adminStateOf({ active: false, status: current.status, hubRoles: current.hubRoles }),
+              'deactivate this user',
+            )
+            await releaseAssignedConversations(tx, pubkey)
+          }
           return tx.update(users).set(updates).where(eq(users.pubkey, pubkey)).returning()
         })
       : await this.db.update(users).set(updates).where(eq(users.pubkey, pubkey)).returning()
@@ -1280,6 +1305,7 @@ export class IdentityService {
     await this.db.transaction(async (tx) => {
       const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
       if (!current) return
+      await assertInstanceKeepsSuperAdmin(tx, pubkey, 'delete this user')
       await assertHubsKeepEffectiveAuthority(tx, pubkey, adminStateOf(current), null, 'delete this user')
       await removeUserRow(tx, pubkey)
     })

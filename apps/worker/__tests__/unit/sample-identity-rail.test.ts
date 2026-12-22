@@ -239,8 +239,9 @@ describe('the signing keys whose seeds this repository published', () => {
     })
 
     it('still count as an admin, so first-admin bootstrap stays closed', async () => {
+      // No record of an admin, only the revoked account's row.
       const onlyRevoked = new IdentityService({
-        select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ pubkey: revoked[0] }] }) }) }),
+        select: () => ({ from: () => ({ where: () => Object.assign(Promise.resolve([]), { limit: async () => [{ pubkey: revoked[0] }] }) }) }),
       } as never)
       expect((await onlyRevoked.hasAdmin()).hasAdmin).toBe(true)
     })

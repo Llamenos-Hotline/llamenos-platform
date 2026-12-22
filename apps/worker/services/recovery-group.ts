@@ -49,6 +49,12 @@ type ShareEnvelopeInput = {
   livenessPublicKey: string
 }
 
+/** The member a recovery was started for, and where to reach them on Signal. */
+export type RecoveryContact = { userPubkey: string; identifierHash: string }
+
+/** Deliver a recovery code to `contact`; false when it could not be sent. */
+export type SignalNotifierFn = (contact: RecoveryContact, code: string) => Promise<boolean>
+
 export class RecoveryGroupError extends Error {
   constructor(
     message: string,
@@ -454,7 +460,7 @@ export class RecoveryGroupService {
     hubId: string
     userIdentifier: string
     newDevicePubkey: string
-    signalNotifierFn: (identifierHash: string, code: string) => Promise<boolean>
+    signalNotifierFn: SignalNotifierFn
     hmacSecret: string
   }): Promise<{ sessionId: string; verificationSent: boolean }> {
     const { hubId, userIdentifier, newDevicePubkey, signalNotifierFn, hmacSecret } = params
@@ -484,8 +490,8 @@ export class RecoveryGroupService {
     hubId: string
     newDevicePubkey: string
     hmacSecret: string
-    signalNotifierFn: (identifierHash: string, code: string) => Promise<boolean>
-    contact: { userPubkey: string; identifierHash: string }
+    signalNotifierFn: SignalNotifierFn
+    contact: RecoveryContact
     delayHours: number
   }): Promise<void> {
     const { sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours } = params
@@ -502,7 +508,7 @@ export class RecoveryGroupService {
     })
     logger.info('Recovery session initiated', { sessionId, hubId })
 
-    if (!(await signalNotifierFn(contact.identifierHash, code))) {
+    if (!(await signalNotifierFn(contact, code))) {
       logger.error('Recovery code was not sent', { sessionId })
     }
   }
@@ -518,7 +524,7 @@ export class RecoveryGroupService {
     hubId: string,
     userIdentifier: string,
     hmacSecret: string,
-  ): Promise<{ userPubkey: string; identifierHash: string } | undefined> {
+  ): Promise<RecoveryContact | undefined> {
     const [contacts, { roles: allRoles }] = await Promise.all([
       this.db
         .select({
@@ -597,6 +603,18 @@ export class RecoveryGroupService {
     return { ok: true, expiresAt: expiresAt.toISOString() }
   }
 
+  /**
+   * Store one holder's share and, once the threshold is met, move a `verified`
+   * session to `active`.
+   *
+   * Contributions to one session take turns on its row lock, so each reads the
+   * status and counts only after the one before it committed: shares sent at the
+   * same moment cannot each count without the others and leave it short (#3947).
+   *
+   * Sending a share that is already counted changes nothing and answers with the
+   * session as it stands, so a holder whose answer got lost can retry. The first
+   * share a holder sent is the one kept.
+   */
   async contributeShare(params: {
     sessionId: string
     contributorPubkey: string
@@ -604,59 +622,58 @@ export class RecoveryGroupService {
     contributorSignature: string
   }): Promise<{ ok: boolean; status: string; contributionCount: number }> {
     const { sessionId, contributorPubkey, encryptedShare, contributorSignature } = params
+    const thisSession = eq(recoverySessions.sessionId, sessionId)
 
-    const sessions = await this.db
-      .select()
+    // Only for the hub, which never changes. Everything that can is read under the lock.
+    const [found] = await this.db
+      .select({ hubId: recoverySessions.hubId })
       .from(recoverySessions)
-      .where(eq(recoverySessions.sessionId, sessionId))
+      .where(thisSession)
       .limit(1)
 
-    if (sessions.length === 0) {
+    if (!found) {
       throw new RecoveryGroupError('Session not found', 404)
-    }
-
-    const session = sessions[0]
-
-    if (session.status !== 'verified' && session.status !== 'active') {
-      throw new RecoveryGroupError(
-        `Session is in '${session.status}' state — contributions only accepted in 'verified' or 'active' state`,
-        400,
-      )
     }
 
     // Current hub membership first, enrollment second (#1620). Enrollment is
     // evidence that this pubkey was GIVEN a share; it is not evidence that the
     // pubkey may still use it. Ordered this way so a pubkey with no authority
     // in the hub is refused without the enrolled-holder set ever being read.
-    await this.assertStillHubMember(contributorPubkey, session.hubId)
+    await this.assertStillHubMember(contributorPubkey, found.hubId)
 
     const holders = await this.db
       .select({ holderPubkey: hubRecoveryGroupShares.holderPubkey })
       .from(hubRecoveryGroupShares)
-      .where(eq(hubRecoveryGroupShares.hubId, session.hubId))
+      .where(eq(hubRecoveryGroupShares.hubId, found.hubId))
 
-    const isHolder = holders.some((h) => h.holderPubkey === contributorPubkey)
-    if (!isHolder) {
+    if (!holders.some((h) => h.holderPubkey === contributorPubkey)) {
       throw new RecoveryGroupError(NOT_A_SHARE_HOLDER, 403)
     }
 
-    let contributionCount = 0
-    let newStatus = session.status
+    const result = await this.db.transaction(async (tx) => {
+      const [session] = await tx
+        .select({ status: recoverySessions.status })
+        .from(recoverySessions)
+        .where(thisSession)
+        .for('update')
+      if (!session) {
+        throw new RecoveryGroupError('Session not found', 404)
+      }
 
-    await this.db.transaction(async (tx) => {
-      const existing = await tx
+      const counted = await tx
         .select({ contributorPubkey: recoverySessionContributions.contributorPubkey })
         .from(recoverySessionContributions)
-        .where(
-          and(
-            eq(recoverySessionContributions.sessionId, sessionId),
-            eq(recoverySessionContributions.contributorPubkey, contributorPubkey),
-          ),
-        )
-        .limit(1)
+        .where(eq(recoverySessionContributions.sessionId, sessionId))
 
-      if (existing.length > 0) {
-        throw new RecoveryGroupError('Duplicate contribution — already submitted', 409)
+      if (counted.some((c) => c.contributorPubkey === contributorPubkey)) {
+        return { status: session.status, contributionCount: counted.length }
+      }
+
+      if (session.status !== 'verified' && session.status !== 'active') {
+        throw new RecoveryGroupError(
+          `Session is in '${session.status}' state — contributions only accepted in 'verified' or 'active' state`,
+          400,
+        )
       }
 
       await tx.insert(recoverySessionContributions).values({
@@ -665,39 +682,24 @@ export class RecoveryGroupService {
         encryptedShare,
         contributorSignature,
       })
+      const contributionCount = counted.length + 1
 
-      const countResult = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(recoverySessionContributions)
-        .where(eq(recoverySessionContributions.sessionId, sessionId))
-
-      contributionCount = countResult[0]?.count ?? 0
-
-      const group = await tx
+      const [group] = await tx
         .select({ threshold: hubRecoveryGroups.threshold })
         .from(hubRecoveryGroups)
-        .where(eq(hubRecoveryGroups.hubId, session.hubId))
+        .where(eq(hubRecoveryGroups.hubId, found.hubId))
         .limit(1)
 
-      const threshold = group[0]?.threshold ?? 2
-
-      if (contributionCount >= threshold && session.status === 'verified') {
-        newStatus = 'active'
-        await tx
-          .update(recoverySessions)
-          .set({ status: 'active' })
-          .where(eq(recoverySessions.sessionId, sessionId))
+      if (session.status === 'verified' && contributionCount >= (group?.threshold ?? 2)) {
+        await tx.update(recoverySessions).set({ status: 'active' }).where(thisSession)
+        return { status: 'active', contributionCount }
       }
+      return { status: session.status, contributionCount }
     })
 
-    logger.info('Share contribution received', {
-      sessionId,
-      contributorPubkey,
-      contributionCount,
-      newStatus,
-    })
+    logger.info('Share contribution received', { sessionId, contributorPubkey, ...result })
 
-    return { ok: true, status: newStatus, contributionCount }
+    return { ok: true, ...result }
   }
 
   async getSession(sessionId: string) {
