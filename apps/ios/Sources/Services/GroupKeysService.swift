@@ -275,31 +275,46 @@ final class GroupKeysService: @unchecked Sendable {
 
     private struct Adopted: Decodable { let alerts: [KeyAlert] }
 
+    /// The grants one request served, and the user it served them to.
+    struct ServedGrants {
+        let owner: String?
+        let grants: [Any]
+    }
+
     /// Load a just-verified chain into the keyring and adopt this device's grants.
     /// `chain` is exactly the input the crate verified (`links`, `userChains`,
     /// `anchor`). Called by `HubChainService` inside the hub's serialised section.
-    func sync(hubId: String, chain: [String: Any], state: HubChainState? = nil) async throws {
-        guard cryptoService.isUnlocked else { return }
+    ///
+    /// The chain and the grants are two requests, and the server commits a rotation's
+    /// link with its grants: one landing between the two serves a grant the chain just
+    /// read cannot vouch for yet. So a refusal is no verdict until the chain has been read
+    /// AFTER the grants were. Such a sync records nothing and answers the grants it was
+    /// served; the caller verifies the chain again and passes them back as `served`. That
+    /// chain holds the link of every grant the server had stored, so whatever the crate
+    /// refuses then is refused: an alert. Answers `nil` when the sync is complete. The
+    /// crate makes every decision: a grant is adopted only for an epoch on the chain it
+    /// has verified.
+    func sync(
+        hubId: String, chain: [String: Any], state: HubChainState? = nil, served: ServedGrants? = nil
+    ) async throws -> ServedGrants? {
+        guard cryptoService.isUnlocked else { return nil }
         let me = cryptoService.signingPubkeyHex
         lock.withLock {
             required[hubId] = state?.groups.filter { group in me.map { group.members.contains($0) } ?? false }
                 .map { HeldEpoch(group: $0.group, epoch: $0.epoch) } ?? []
         }
         _ = try cryptoService.v2Call(["op": "loadHub", "chain": chain])
-        let (status, body) = try await apiService.rawRequest(
-            method: "GET", path: APIService.hubPath(hubId, "/api/keys/grants"), body: nil
-        )
-        guard status == 200,
-              let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-              let grants = response["grants"] as? [Any] else {
-            throw APIError.requestFailed(statusCode: status, body: body)
-        }
+        // Another user's list says nothing about this one's grants: theirs are read afresh.
+        let readBeforeChain = served.flatMap { $0.owner == me ? $0.grants : nil }
+        let grants: [Any]
+        if let readBeforeChain { grants = readBeforeChain } else { grants = try await myGrants(hubId: hubId) }
         // The outbox first: an epoch this device made before a lock or a restart, whose
         // grants never reached the server, is held again from its own grant.
         let unstored = try outbox(hubId: hubId)
         let adopted = try JSONDecoder().decode(
             Adopted.self, from: try cryptoService.v2Call(["op": "adoptGrants", "hub": hubId, "grants": unstored + grants])
         )
+        if !adopted.alerts.isEmpty, readBeforeChain == nil { return ServedGrants(owner: me, grants: grants) }
         #if DEBUG
         if !adopted.alerts.isEmpty {
             print("[group-keys] hub \(hubId): \(adopted.alerts.count) grant(s) refused: \(adopted.alerts.map(\.code))")
@@ -313,6 +328,20 @@ final class GroupKeysService: @unchecked Sendable {
         // chain never signed it, or it no longer verifies. Every other one stays until stored.
         let heldKeys = Set(try held(hubId: hubId).map { "\($0.group):\($0.epoch)" })
         try updateOutbox(hubId: hubId) { entries in entries.filter { heldKeys.contains(Self.groupEpoch($0)) } }
+        return nil
+    }
+
+    /// The grants the server holds for this user's devices.
+    private func myGrants(hubId: String) async throws -> [Any] {
+        let (status, body) = try await apiService.rawRequest(
+            method: "GET", path: APIService.hubPath(hubId, "/api/keys/grants"), body: nil
+        )
+        guard status == 200,
+              let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+              let grants = response["grants"] as? [Any] else {
+            throw APIError.requestFailed(statusCode: status, body: body)
+        }
+        return grants
     }
 
     // MARK: - The grant outbox (#2961)

@@ -311,7 +311,9 @@ final class HubChainService: @unchecked Sendable {
         }
     }
 
-    private func loadNow(hubId: String) async throws -> Status {
+    /// `load`, inside the hub's queue. `served`: grants read before this chain read, to
+    /// judge against it (`GroupKeysService.sync`).
+    private func loadNow(hubId: String, served: GroupKeysService.ServedGrants? = nil) async throws -> Status {
         let links = try await fetchLinks(hubId: hubId)
         let anchor = try anchor(hubId: hubId)
         if links.isEmpty {
@@ -321,6 +323,7 @@ final class HubChainService: @unchecked Sendable {
         if let anchor { chain["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
         var request = chain
         request["op"] = "verify"
+        var unjudged: GroupKeysService.ServedGrants?
         do {
             let verified = try JSONDecoder().decode(HubChainVerified.self, from: try crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
@@ -334,12 +337,12 @@ final class HubChainService: @unchecked Sendable {
             // chain event, not at the next unlock (#2831). A key failure is logged and
             // retried on the next verification; it never turns a verified chain into a
             // refused one.
-            do { try await groupKeys.sync(hubId: hubId, chain: chain, state: verified.state) } catch {
+            do { unjudged = try await groupKeys.sync(hubId: hubId, chain: chain, state: verified.state, served: served) } catch {
                 #if DEBUG
                 print("[group-keys] hub \(hubId): the keyring did not load this verification: \(error)")
                 #endif
             }
-            return record(hubId, .verified(head: head, staleSigners: verified.alerts.count))
+            if unjudged == nil { return record(hubId, .verified(head: head, staleSigners: verified.alerts.count)) }
         } catch let fork as AnchorFork {
             return record(hubId, .fork(fork.description))
         } catch is DecodingError {
@@ -350,6 +353,10 @@ final class HubChainService: @unchecked Sendable {
             if code == "chain_fork" { return try await forkOrBehind(hubId: hubId, links: links, anchor: anchor, forkDetail: detail) }
             return record(hubId, .refused(code: code, detail: detail))
         }
+        // A grant this chain does not vouch for may be ahead of it: a rotation can commit
+        // between the two reads. The chain is read and verified once more, now after the
+        // grants, and the refusal — if it stands — is that chain's.
+        return try await loadNow(hubId: hubId, served: unjudged)
     }
 
     private struct BehindAnswer: Decodable { let servedHead: Head; let verified: HubChainVerified }
