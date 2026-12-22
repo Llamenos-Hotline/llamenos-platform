@@ -668,6 +668,8 @@ export const SUPPLY_CHAIN_PATHS: readonly string[] = [
   'scripts/ci/',
   'scripts/verify-build.sh',
   'bun.lock',
+  // `bun patch` diffs: code the frozen install writes into a dependency (#3996).
+  'patches/',
   'Cargo.toml',
   'Cargo.lock',
   'Package.swift',

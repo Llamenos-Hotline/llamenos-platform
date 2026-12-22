@@ -58,6 +58,7 @@ describe('classifyIosGateFile — what one file means for "can this fail the iOS
     ['scripts/ci/ios-e2e-request.ts', 'inert'], // local request helper; privileged workflow jobs do not check out PR code
     ['scripts/ci/mac-runner-disk-guard.sh', 'risky'],
     ['bun.lock', 'risky'],
+    ['patches/domutils@4.1.2.patch', 'risky'],
     ['.mise.toml', 'risky'],
     ['tsconfig.json', 'risky'],
     [PLIST, 'content'],

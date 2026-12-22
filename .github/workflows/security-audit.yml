@@ -23,6 +23,7 @@ on:
     paths:
       - 'package.json'
       - 'bun.lock'
+      - 'patches/**'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       # The files that can mute an advisory: editing one must re-run the scanners
@@ -45,6 +46,7 @@ on:
     paths:
       - 'package.json'
       - 'bun.lock'
+      - 'patches/**'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - 'deny.toml'

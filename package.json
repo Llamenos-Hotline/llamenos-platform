@@ -192,7 +192,7 @@
     "seroval-plugins": ">=1.6.11 <2",
     "protobufjs": ">=8.4.1 <9",
     "ws": ">=8.23.0",
-    "axios": ">=1.20.0 <2",
+    "axios": ">=1.21.0 <2",
     "undici": ">=7.30.1 <8",
     "postcss": ">=8.5.18 <9",
     "devalue": ">=5.9.3 <6",
@@ -226,6 +226,10 @@
     "cross-spawn": ">=7.1.0 <8",
     "parse5": ">=8.1.1 <9",
     "zod": "^4.6.7",
-    "happy-dom": "^21.0.4"
+    "happy-dom": "^21.0.4",
+    "domutils": "4.1.2"
+  },
+  "patchedDependencies": {
+    "domutils@4.1.2": "patches/domutils@4.1.2.patch"
   }
 }

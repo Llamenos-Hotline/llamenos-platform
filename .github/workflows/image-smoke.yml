@@ -24,6 +24,7 @@ on:
       - 'scripts/check-migration-safety.ts'
       - 'drizzle/migrations/**'
       - 'bun.lock'
+      - 'patches/**'
       - '.github/workflows/image-smoke.yml'
   workflow_dispatch:
 

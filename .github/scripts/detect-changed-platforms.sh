@@ -32,7 +32,7 @@ CHANGED_FILES=$(cat)
 # change to it gets the same "run everything" treatment as ci.yml itself —
 # anything narrower risks a broken rewrite of this script shipping with its
 # own blast radius silently gated to `false`.
-SHARED_DEPS_RE='^(packages/crypto/|packages/protocol/|packages/shared/|packages/i18n/|package\.json$|bun\.lock|\.mise\.toml$|tsconfig[^/]*\.json$|vitest[^/]*\.(config|setup)\.ts$|scripts/|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+SHARED_DEPS_RE='^(packages/crypto/|packages/protocol/|packages/shared/|packages/i18n/|package\.json$|bun\.lock|patches/|\.mise\.toml$|tsconfig[^/]*\.json$|vitest[^/]*\.(config|setup)\.ts$|scripts/|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
 # Carved out of SHARED_DEPS_RE's `vitest*` catch-all: the vitest files whose
 # ONLY reader is `vitest run --config <that config>` (plus the config's own
 # `setupFiles`). Nothing else loads them — not tsc (tsconfig.json's `include`
@@ -173,7 +173,7 @@ IOS_FULL_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|\.gi
 # can change the generated Swift. So are the composite action the job installs
 # through and the script behind it (#3312): an edit to either changes what the
 # install does.
-IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|package\.json$|bun\.lock|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|package\.json$|bun\.lock|patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
 ANDROID_RE='^apps/android/'
 # No `.github/workflows/desktop-e2e\.yml$` term: that workflow no longer
 # exists. Its chromium tier is ci.yml's `desktop-e2e` job, and ci.yml is in
@@ -303,7 +303,7 @@ CRYPTO_CRATE_RE="^(packages/crypto/|packages/protocol/(crypto-formats|crypto-lab
 # orchestrator/src/gh-pr-files.ts, apps/worker/db, the crypto-format pair,
 # docker-compose.dev.yml, package.json, tsconfig.json), and
 # check-migration-safety.test.ts reads the backup role's template.
-MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|tsconfig\.json$|tests/helpers/tmp\.ts$|$CI_DEFINITION_RE)"
+MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|orchestrator/src/gh-pr-files\.ts$|packages/protocol/crypto-format(s\.json|\.ts)$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/backup-postgres/|package\.json$|bun\.lock|patches/|tsconfig\.json$|tests/helpers/tmp\.ts$|$CI_DEFINITION_RE)"
 # `repo-tests`' CI-tooling tier (`bun scripts/test-repo.ts --tier=ci-tooling`,
 # scripts/ci/*.test.ts). What those tests read from the repo: the workflows,
 # actions and scripts they assert on (.github/), every dependency manifest and
@@ -323,7 +323,7 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # The dependency lockfiles of every ecosystem are inputs too: audit-ecosystems.test.ts plans
 # the real repo's, and fails on one nothing audits (#3921); it also holds deny.toml's
 # `unsound` scope, and audit-dependency-trees.test.ts reads every audit.toml (#3941).
-CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|audit\.toml|requirements\.(txt|yml))$"
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|bun\.lock|patches/)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|audit\.toml|requirements\.(txt|yml))$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
