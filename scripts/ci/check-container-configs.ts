@@ -46,10 +46,11 @@ export interface Exclusion {
   /** Prefix of the KICS search key; omit for Dockerfiles. */
   at?: string
   /**
-   * Text the KICS actual value must contain. A volume rule reports every mount of
-   * a service under one search key, so this is what keeps a new mount blocking.
+   * The rendered line the finding must be on, for templates. A volume rule reports
+   * every mount of a service under one search key, so the exact mount string is
+   * what keeps another mount, or the same one made writable, blocking.
    */
-  value?: string
+  source?: string
   reason: string
 }
 
@@ -60,13 +61,13 @@ const socketProxy = (rule: string, what: string): Exclusion => ({
   reason: `${what} on the Watchtower socket proxy. #3589 removes both services; drop this entry with them.`,
 })
 
-/** KICS "Volume Has Sensitive Host Directory", accepted one directory at a time. */
-function hostMounts(file: string, service: string, directories: readonly string[], reason: string): Exclusion[] {
-  return directories.map((directory) => ({
+/** KICS "Volume Has Sensitive Host Directory", accepted one mount at a time. */
+function hostMounts(file: string, service: string, mounts: readonly string[], reason: string): Exclusion[] {
+  return mounts.map((mount) => ({
     file,
     rule: '1c1325ff-831d-43a1-973e-839ae57dfcc0',
     at: `services.${service}.`,
-    value: `(${directory})`,
+    source: `- ${mount}`,
     reason,
   }))
 }
@@ -79,18 +80,22 @@ export const EXCLUSIONS: readonly Exclusion[] = [
   ...hostMounts(
     'deploy/ansible/templates/compose/node-exporter.j2',
     'node-exporter',
-    ['/', '/proc', '/sys'],
+    ['/:/rootfs:ro', '/proc:/host/proc:ro', '/sys:/host/sys:ro'],
     'Read-only; node-exporter reports the metrics of the host, which it reads from these.',
   ),
   ...hostMounts(
     'deploy/ansible/templates/compose/promtail.j2',
     'promtail',
-    ['/var/log', '/var/lib/docker/containers'],
+    ['/var/log:/var/log:ro', '/var/lib/docker/containers:/var/lib/docker/containers:ro'],
     'Read-only; promtail ships the host and container logs, which live here.',
   ),
-  ...['deploy/ansible/roles/llamenos-app/templates/compose/app.j2', 'deploy/ansible/roles/llamenos/templates/docker-compose.j2'].flatMap(
-    (file) =>
-      hostMounts(file, 'app', ['/var/lib/llamenos/outage-export'], 'The outage export (#2170): a directory holding that export only, off unless the operator names it.'),
+  ...['deploy/ansible/roles/llamenos-app/templates/compose/app.j2', 'deploy/ansible/roles/llamenos/templates/docker-compose.j2'].flatMap((file) =>
+    hostMounts(
+      file,
+      'app',
+      ['/var/lib/llamenos/outage-export:/var/lib/llamenos/outage-export'],
+      'The outage export (#2170): a directory holding that export only, off unless the operator names it.',
+    ),
   ),
   {
     file: 'apps/desktop/linphone-sdk-linux-x86_64.Dockerfile',
@@ -112,8 +117,8 @@ export interface Finding {
   line: number | undefined
   /** KICS search key (`services.<name>.<key>`); empty for Dockerfiles. */
   at: string
-  /** KICS actual value; empty for Dockerfiles. */
-  value: string
+  /** The rendered line, trimmed, for template findings; empty otherwise. */
+  source: string
 }
 
 /** The scan could not establish what it read. Never the same as "no findings". */
@@ -204,7 +209,7 @@ export function readTrivyReport(report: TrivyReport, dockerfiles: readonly strin
   return results.flatMap((r) =>
     (r.Misconfigurations ?? [])
       .filter((m) => m.Status === 'FAIL')
-      .map((m) => ({ file: r.Target, rule: m.ID, severity: m.Severity, title: m.Title, line: m.CauseMetadata?.StartLine, at: '', value: '' })),
+      .map((m) => ({ file: r.Target, rule: m.ID, severity: m.Severity, title: m.Title, line: m.CauseMetadata?.StartLine, at: '', source: '' })),
   )
 }
 
@@ -214,7 +219,7 @@ export interface KicsReport {
   files_failed_to_scan: number
   queries_total: number
   queries_failed_to_execute: number
-  queries: { query_id: string; query_name: string; severity: string; files: { line: number; search_key: string; actual_value: string }[] }[]
+  queries: { query_id: string; query_name: string; severity: string; files: { line: number; search_key: string }[] }[]
 }
 
 /** The report of a KICS run over exactly one compose file. */
@@ -226,20 +231,12 @@ export function readKicsReport(report: KicsReport, file: string): Finding[] {
     )
   }
   return report.queries.flatMap((q) =>
-    q.files.map((hit) => ({
-      file,
-      rule: q.query_id,
-      severity: q.severity,
-      title: q.query_name,
-      line: hit.line,
-      at: hit.search_key,
-      value: hit.actual_value,
-    })),
+    q.files.map((hit) => ({ file, rule: q.query_id, severity: q.severity, title: q.query_name, line: hit.line, at: hit.search_key, source: '' })),
   )
 }
 
 const covers = (e: Exclusion, f: Finding): boolean =>
-  e.file === f.file && e.rule === f.rule && f.at.startsWith(e.at ?? '') && f.value.includes(e.value ?? '')
+  e.file === f.file && e.rule === f.rule && f.at.startsWith(e.at ?? '') && (e.source === undefined || f.source === e.source)
 
 export function judge(findings: readonly Finding[], exclusions: readonly Exclusion[]) {
   const isExcluded = (f: Finding) => exclusions.some((e) => covers(e, f))
@@ -308,19 +305,32 @@ export function isComposeTemplate(path: string, content: string): boolean {
 /** `_name.j2` is only rendered through the templates that look it up. */
 export const isPartial = (path: string): boolean => basename(path).startsWith('_')
 
-const MARKER = / #@(\d+):(\d+)@/g
-/** Blank, a YAML comment, a line that is nothing but a Jinja statement or comment, or the end of a comment. */
-const RENDERS_NOTHING = /^\s*($|#|\{%.*%\}\s*$|\{#.*#\}\s*$)|^(?!.*\{#).*#\}\s*$/
+const MARKER = /#@(\d+):(\d+)@/g
+/** A Jinja statement that is the whole line. */
+const STATEMENT_LINE = /^\s*\{%(?:(?!%\}).)*%\}\s*$/
 
-export function markLines(content: string, id: number): { marked: string; lines: number[] } {
+/**
+ * Puts a marker at the start of every line that renders text, so the marker is
+ * output exactly when the block around the line is taken. A statement sharing a
+ * line with text would defeat that (`{% if x %}privileged: true{% endif %}`
+ * renders its marker either way), so it stops the scan.
+ */
+export function markLines(path: string, content: string, id: number): { marked: string; lines: number[] } {
+  // Comments blanked, line structure kept: what is left is statements, expressions and text.
+  const code = content.replace(/\{#[\s\S]*?#\}/g, (comment) => comment.replace(/[^\n]/g, '')).split('\n')
   const lines: number[] = []
-  let open = 0
+  let inExpression = 0
   const marked = content.split('\n').map((line, i) => {
-    // A marker inside an unclosed `{{ }}`, `{% %}` or `{# #}` would be a syntax error or vanish.
-    open = Math.max(0, open + (line.match(/\{[{%#]/g)?.length ?? 0) - (line.match(/[}%#]\}/g)?.length ?? 0))
-    if (open > 0 || RENDERS_NOTHING.test(line)) return line
+    const text = (code[i] ?? '').trim()
+    const startsInside = inExpression > 0
+    // A dict literal closes more braces than it opens; never go below zero.
+    inExpression = Math.max(0, inExpression + (text.match(/\{\{/g)?.length ?? 0) - (text.match(/\}\}/g)?.length ?? 0))
+    if (text.includes('{%') && !STATEMENT_LINE.test(text)) {
+      throw new CannotScan(`${path}:${i + 1}: put the Jinja statement on a line of its own, so the scan can tell what it renders`)
+    }
+    if (startsInside || text === '' || text.startsWith('#') || STATEMENT_LINE.test(text)) return line
     lines.push(i + 1)
-    return `${line} #@${id}:${i + 1}@`
+    return `#@${id}:${i + 1}@${line}`
   })
   return { marked: marked.join('\n'), lines }
 }
@@ -338,7 +348,8 @@ export function readMarkers(rendered: string): { content: string; origins: (Orig
   const content = rendered.split('\n').map((line) => {
     const here = [...line.matchAll(MARKER)].map((m) => ({ id: Number(m[1]), line: Number(m[2]) }))
     seen.push(...here)
-    last = here[0] ?? last
+    // The last one is the innermost: a lookup's own marker precedes the partial's.
+    last = here.at(-1) ?? last
     origins.push(last)
     return line.replace(MARKER, '')
   })
@@ -414,7 +425,7 @@ function scanTemplates(root: string, work: string, templates: readonly string[])
   stage(root, tree, ansible, (content) => content)
   const inTree = (path: string) => path.slice(ANSIBLE_DIR.length)
   const marked = templates.map((path, id) => {
-    const { marked, lines } = markLines(readFileSync(join(root, path), 'utf8'), id)
+    const { marked, lines } = markLines(path, readFileSync(join(root, path), 'utf8'), id)
     writeFileSync(join(tree, path), marked)
     return { path, lines, seen: new Set<number>() }
   })
@@ -427,7 +438,7 @@ function scanTemplates(root: string, work: string, templates: readonly string[])
     .map((path) => ({ path, src: inTree(path), dest: `${inTree(path).replace(/\.[^./]+$/, '')}.yml` }))
 
   // Keyed by what is scanned: most templates render the same under every scenario.
-  const outputs = new Map<string, { file: string; lines: (Origin | undefined)[]; template: string; scenario: string }>()
+  const outputs = new Map<string, { file: string; content: string; lines: (Origin | undefined)[]; template: string; scenario: string }>()
   for (const [scenario, values] of Object.entries(SCENARIOS)) {
     for (const { dest } of renders) mkdirSync(dirname(join(out, scenario, dest)), { recursive: true })
     const vars = { ...values, role_defaults: roleDefaults, renders, render_dir: join(out, scenario) }
@@ -447,7 +458,7 @@ function scanTemplates(root: string, work: string, templates: readonly string[])
       const file = `${scenario}/${dest}`
       mkdirSync(dirname(join(scanned, file)), { recursive: true })
       writeFileSync(join(scanned, file), withDetectionMarker(content))
-      outputs.set(key, { file, lines, template: path, scenario })
+      outputs.set(key, { file, content, lines, template: path, scenario })
     }
   }
 
@@ -459,13 +470,19 @@ function scanTemplates(root: string, work: string, templates: readonly string[])
   }
 
   const findings = new Map<string, Finding>()
-  for (const [i, { file, lines, template, scenario }] of [...outputs.values()].entries()) {
+  for (const [i, { file, content, lines, template, scenario }] of [...outputs.values()].entries()) {
+    const rendered = content.split('\n')
     const report = runKics(scanned, join(work, 'kics-templates'), file, `${i}`)
     for (const finding of readKicsReport(report, `${template} (${scenario} scenario)`)) {
       const origin = lines[(finding.line ?? 1) - 1]
-      const at = { ...finding, file: (origin && marked[origin.id]?.path) || template, line: origin?.line }
+      const at = {
+        ...finding,
+        file: (origin && marked[origin.id]?.path) || template,
+        line: origin?.line,
+        source: rendered[(finding.line ?? 1) - 1]?.trim() ?? '',
+      }
       // The same finding in two scenarios is one finding; two mounts of one service are two.
-      findings.set(`${at.file}|${at.line}|${at.rule}|${at.at}|${at.value}`, at)
+      findings.set(`${at.file}|${at.line}|${at.rule}|${at.at}|${at.source}`, at)
     }
   }
   return [...findings.values()]
@@ -520,9 +537,9 @@ export function run(root: string, sarif: string | undefined, log: (line: string)
     log(summary)
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
     for (const f of verdict.reported) log(`report-only ${f.severity} ${where(f)} ${f.rule} ${f.title} ${f.at}`)
-    for (const f of verdict.blocking) log(`::error file=${f.file},line=${f.line ?? 1}::${f.severity} ${f.rule} ${f.title} ${f.at} ${f.value}`)
+    for (const f of verdict.blocking) log(`::error file=${f.file},line=${f.line ?? 1}::${f.severity} ${f.rule} ${f.title} ${f.at} ${f.source}`)
     for (const e of verdict.stale) {
-      log(`::error::Stale exclusion: ${e.rule}${e.value ? ` ${e.value}` : ''} in ${e.file} matches no finding. Remove it from scripts/ci/check-container-configs.ts.`)
+      log(`::error::Stale exclusion: ${e.rule}${e.source ? ` \`${e.source}\`` : ''} in ${e.file} matches no finding. Remove it from scripts/ci/check-container-configs.ts.`)
     }
     for (const at of mutes) {
       log(`::error::Inline mute comment at ${at}. Accept a finding in EXCLUSIONS (scripts/ci/check-container-configs.ts), with a reason.`)

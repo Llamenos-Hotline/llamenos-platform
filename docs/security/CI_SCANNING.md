@@ -98,8 +98,9 @@ A scanner that skips a file exits 0, so neither check trusts an exit code alone.
   (`scripts/ci/check-container-configs.ts`), and KICS judges each distinct
   output. The job fails (exit 2) if a render fails (a new variable with no value
   is one), if a line of a template appears in no output (a branch no scenario
-  takes), or if a compose template sits outside `deploy/ansible/`. Findings are
-  reported at the template line.
+  takes), if a Jinja statement shares a line with text (the scan could not tell
+  whether that text rendered), or if a compose template sits outside
+  `deploy/ansible/`. Findings are reported at the template line.
 - **Raw-label scan.** The job fails (exit 2) if git cannot list the tree, a
   tracked source file cannot be read, or one of the product trees named in
   `REQUIRED_ROOTS` has no tracked source (renamed or removed).
@@ -117,8 +118,9 @@ Trivy version bump in `security-audit.yml`.
 
 `EXCLUSIONS` in `scripts/ci/check-container-configs.ts` is the only place a
 finding is accepted. Each entry has a reason, and an entry that matches nothing
-fails the job. A mount is accepted by its directory, so another sensitive mount on
-the same service still blocks. Inline `kics-scan` / `trivy:ignore` comments fail
+fails the job. A template's mount is accepted by its exact rendered string, so
+another sensitive mount on the same service, or the same one made writable, still
+blocks. Inline `kics-scan` / `trivy:ignore` comments fail
 it too, and the repo's `.trivyignore` (secret rules) is not applied to this
 scan.
 

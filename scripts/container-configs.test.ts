@@ -307,7 +307,7 @@ describe('Trivy report', () => {
       ],
     )
     expect(readTrivyReport(report, ['sip-bridge/Dockerfile'])).toEqual([
-      { file: 'sip-bridge/Dockerfile', rule: 'DS-0002', severity: 'HIGH', title: 'root user', line: undefined, at: '', value: '' },
+      { file: 'sip-bridge/Dockerfile', rule: 'DS-0002', severity: 'HIGH', title: 'root user', line: undefined, at: '', source: '' },
     ])
   })
 })
@@ -330,7 +330,7 @@ describe('KICS report', () => {
           query_id: 'ae5b6871',
           query_name: 'Privileged Containers Enabled',
           severity: 'HIGH',
-          files: [{ file_name: '../../src/a', line: 265, search_key: 'services.proxy.privileged', actual_value: 'privileged is true' }],
+          files: [{ file_name: '../../src/a', line: 265, search_key: 'services.proxy.privileged' }],
         },
       ],
     })
@@ -342,7 +342,7 @@ describe('KICS report', () => {
         title: 'Privileged Containers Enabled',
         line: 265,
         at: 'services.proxy.privileged',
-        value: 'privileged is true',
+        source: '',
       },
     ])
   })
@@ -369,18 +369,30 @@ describe('template line markers', () => {
     '{% endif %}',
     '  image: {{ a',
     '    | default(b) }}',
+    '{# a #} privileged: true {# b #}',
+    '  user: root {# trailing',
+    '  comment #}',
   ].join('\n')
 
-  test('marks each line that renders text, and nothing inside a Jinja construct', () => {
-    const { marked, lines } = markLines(template, 3)
-    expect(lines).toEqual([4, 6, 9])
-    expect(marked.split('\n')[5]).toBe('  - {{ host }}:/data #@3:6@')
-    expect(marked.split('\n')[7]).toBe('  image: {{ a')
+  test('marks the start of each line that renders text, and nothing inside an expression or comment', () => {
+    const { marked, lines } = markLines('a.j2', template, 3)
+    expect(lines).toEqual([4, 6, 8, 10, 11])
+    expect(marked.split('\n')[5]).toBe('#@3:6@  - {{ host }}:/data')
+    expect(marked.split('\n')[8]).toBe('    | default(b) }}')
+  })
+
+  test.each([
+    '{% if x %}privileged: true{% endif %}',
+    'privileged: true{% endif %}',
+    '{% if x %}privileged: true',
+    '{% if a',
+  ])('a statement that is not a line of its own stops the scan: %s', (line) => {
+    expect(() => markLines('a.j2', `services:\n${line}\n`, 0)).toThrow('a.j2:2')
   })
 
   test('removing the markers gives the render back, with the template line of each rendered line', () => {
-    const { content, origins, seen } = readMarkers('services: #@0:4@\n  - a:/data #@0:6@\n\n  image: x #@1:2@ #@0:9@')
-    expect(content).toBe('services:\n  - a:/data\n\n  image: x')
+    const { content, origins, seen } = readMarkers('#@0:4@services:\n#@0:6@  - a:/data\n\n#@0:9@    #@1:2@image: x')
+    expect(content).toBe('services:\n  - a:/data\n\n    image: x')
     expect(origins.map((o) => `${o?.id}:${o?.line}`)).toEqual(['0:4', '0:6', '0:6', '1:2'])
     expect(seen).toHaveLength(4)
   })
@@ -423,7 +435,7 @@ describe('verdict', () => {
     title: 'root user',
     line: 1,
     at: '',
-    value: '',
+    source: '',
     ...over,
   })
 
@@ -447,13 +459,13 @@ describe('verdict', () => {
   })
 
   // KICS reports every mount of a service under one search key.
-  test('an exclusion with a value leaves another mount of the same service blocking', () => {
-    const exclusion = { file: 'a.yml', rule: 'r', at: 'services.a.', value: '(/proc)', reason: 'why (#1)' }
-    const mount = (directory: string) =>
-      finding({ file: 'a.yml', rule: 'r', at: 'services.a.volumes', value: `There is a sensitive directory (${directory}) mounted` })
-    const verdict = judge([mount('/proc'), mount('/etc')], [exclusion])
-    expect(verdict.excluded).toEqual([mount('/proc')])
-    expect(verdict.blocking).toEqual([mount('/etc')])
+  test('an exclusion naming a mount leaves another mount, and the same one writable, blocking', () => {
+    const exclusion = { file: 'a.yml', rule: 'r', at: 'services.a.', source: '- /proc:/host/proc:ro', reason: 'why (#1)' }
+    const mount = (source: string) => finding({ file: 'a.yml', rule: 'r', at: 'services.a.volumes', source })
+    const others = [mount('- /etc:/host/etc:ro'), mount('- /proc:/host/proc')]
+    const verdict = judge([mount('- /proc:/host/proc:ro'), ...others], [exclusion])
+    expect(verdict.excluded).toEqual([mount('- /proc:/host/proc:ro')])
+    expect(verdict.blocking).toEqual(others)
   })
 
   test('an exclusion that matches nothing is stale', () => {
