@@ -146,6 +146,70 @@ Feature: Inbound messaging webhooks
     Then the webhook accepts the message
     And the hub has 2 conversations with one message each
 
+  # Telegram numbers messages per chat in both directions, so replies to two people
+  # can carry the same id, and so can a reply and a later message.
+  Scenario: Replies to two Telegram chats that carry the same message id are both stored
+    Given inbound "telegram" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the provider delivers a signed message "First person"
+    And another person sends "Second person" under the same message id
+    And the hub admin's reply in each chat is sent as Telegram message 57
+    Then each of the 2 conversations holds the reply
+    When the same sender delivers "Are you still there" as Telegram message 57
+    Then the webhook accepts the message
+    And one conversation holds 2 inbound messages and the reply
+
+  # Meta can put several messages and statuses in one delivery, under more than one
+  # entry, and may group them differently when it retries.
+  Scenario: Every message of a batched WhatsApp delivery is stored exactly once
+    Given inbound "whatsapp" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When Meta delivers one webhook batching the messages "First, Second, Third"
+    Then the webhook accepts the message
+    And the hub holds exactly the inbound messages "First, Second, Third"
+    When that exact delivery is replayed
+    Then the replay is acknowledged without being processed
+    When the server no longer remembers that delivery
+    And the provider redelivers that exact message
+    Then the replay is acknowledged without being processed
+    When Meta redelivers only the message "Second" from that batch
+    Then the replay is acknowledged without being processed
+    And the hub holds exactly the inbound messages "First, Second, Third"
+
+  Scenario: A batched WhatsApp message that could not be stored is retried without duplicating the others
+    Given inbound "whatsapp" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the second message the hub stores cannot be written
+    And Meta delivers one webhook batching the messages "First, Second, Third"
+    Then the webhook refuses it with status 500
+    And the hub holds exactly the inbound messages "First, Third"
+    When the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the hub holds exactly the inbound messages "First, Second, Third"
+    When that exact delivery is replayed
+    Then the replay is acknowledged without being processed
+    And the hub holds exactly the inbound messages "First, Second, Third"
+
+  Scenario: Every status of a batched WhatsApp delivery is recorded, beside a new message
+    Given inbound "whatsapp" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When Meta delivers one webhook batching the messages "First, Second"
+    And the provider accepts a reply to "First" and a reply to "Second"
+    And Meta reports the first reply delivered and the second read, batched with the message "Third"
+    Then the webhook accepts the message
+    And the replies show as "delivered" and "read"
+    And the hub holds exactly the inbound messages "First, Second, Third"
+
+  Scenario: A batched WhatsApp message for another hub's number never lands in this hub
+    Given inbound "whatsapp" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    And a second hub has its own admin
+    When Meta delivers one webhook batching "Ours" for the hub and "Theirs" for the second hub's number
+    Then the webhook refuses it with status 403
+    And the hub holds exactly the inbound messages "Ours"
+    And the second hub has no conversation
+    And no table stores the text "Theirs"
+
   Scenario Outline: A <channel> delivery made for one hub is refused at another hub's webhook
     Given inbound "<channel>" messaging is configured for the deployment
     And the hub has an admin who can read its messages

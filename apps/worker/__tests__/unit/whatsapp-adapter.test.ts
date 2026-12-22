@@ -226,6 +226,61 @@ describe('WhatsAppAdapter', () => {
       })
     })
 
+    // --- splitDelivery ---
+
+    describe('splitDelivery', () => {
+      const metadata = { display_phone_number: '15550001111', phone_number_id: 'phone-id-123' }
+      const contact = (waId: string) => ({ wa_id: waId, profile: { name: `Caller ${waId}` } })
+      const message = (id: string, from: string) => ({ id, from, type: 'text', timestamp: '1700000000', text: { body: id } })
+      const status = (id: string, value: string) => ({ id, status: value, timestamp: '1700000000', recipient_id: '1555' })
+      const delivery = (...entries: object[][]) => new Request('https://example.com/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          object: 'whatsapp_business_account',
+          entry: entries.map((values) => ({ id: 'ba', changes: values.map((value) => ({ field: 'messages', value })) })),
+        }),
+      })
+      const split = (request: Request) => adapter.splitDelivery(request)
+
+      it('gives one delivery per message, across entries, changes and arrays, in order', async () => {
+        const events = await split(delivery(
+          [
+            { metadata, contacts: [contact('1'), contact('2')], messages: [message('a', '1'), message('b', '2')] },
+            { metadata, contacts: [contact('1')], messages: [message('c', '1')] },
+          ],
+          [{ metadata: { ...metadata, display_phone_number: '15550002222' }, messages: [message('d', '3')] }],
+        ))
+
+        const parsed = await Promise.all(events.map((e) => adapter.parseIncomingMessage(e.clone())))
+        expect(parsed.map((m) => [m.externalId, m.senderIdentifier, m.body])).toEqual([
+          ['a', '1', 'a'], ['b', '2', 'b'], ['c', '1', 'c'], ['d', '3', 'd'],
+        ])
+        // Each keeps its own sender's contact and its own receiving number.
+        expect(parsed[1]!.metadata?.profileName).toBe('Caller 2')
+        expect(await adapter.deliveryTarget(events[3]!)).toEqual({ proof: 'receiving-address', number: '+15550002222' })
+      })
+
+      it('gives one delivery per status the server records, and none for the rest', async () => {
+        const events = await split(delivery([{ metadata, statuses: [status('x', 'delivered'), status('x', 'deleted'), status('y', 'read')] }]))
+
+        const updates = await Promise.all(events.map((e) => adapter.parseStatusWebhook(e)))
+        expect(updates.map((u) => [u?.externalId, u?.status])).toEqual([['x', 'delivered'], ['y', 'read']])
+      })
+
+      it('writes a message the same way however it was grouped', async () => {
+        const value = (messages: object[], contacts: object[]) => ({ metadata, contacts, messages })
+        const [, grouped] = await split(delivery([value([message('a', '1'), message('b', '2')], [contact('1'), contact('2')])]))
+        const [alone] = await split(delivery([value([message('b', '2')], [contact('2')])]))
+
+        expect(await grouped!.text()).toBe(await alone!.text())
+      })
+
+      it('gives nothing for a notification with no message or status', async () => {
+        expect(await split(delivery([{ metadata, errors: [{ code: 130429, title: 't', message: 'm' }] }]))).toEqual([])
+      })
+    })
+
     // --- validateWebhook ---
 
     describe('validateWebhook', () => {
@@ -456,6 +511,11 @@ describe('WhatsAppAdapter', () => {
     beforeEach(() => {
       twilioClient = new TwilioWhatsAppClient('AC-acct-123', 'auth-token-abc', '+15551234567')
       adapter = WhatsAppAdapter.createWithTwilioClient(twilioConfig, twilioClient)
+    })
+
+    it('leaves a delivery whole: Twilio sends one message per request', async () => {
+      const request = new Request('https://example.com/webhook', { method: 'POST', body: 'MessageSid=SM1' })
+      expect(await adapter.splitDelivery(request)).toEqual([request])
     })
 
     describe('parseIncomingMessage', () => {
