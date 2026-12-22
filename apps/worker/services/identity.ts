@@ -1811,12 +1811,11 @@ export class IdentityService {
   /**
    * Store a WebAuthn challenge (5-minute TTL, consumed on read).
    */
-  async storeWebAuthnChallenge(id: string, challenge: string, pubkey?: string, allowedCredIds?: string[]): Promise<void> {
+  async storeWebAuthnChallenge(id: string, challenge: string, pubkey?: string): Promise<void> {
     await this.db.insert(webauthnChallenges).values({
       challengeId: id,
       challenge,
       pubkey: pubkey ?? null,
-      allowedCredIds: allowedCredIds ? allowedCredIds.join(',') : null,
     })
   }
 
@@ -1824,7 +1823,7 @@ export class IdentityService {
    * Retrieve and consume a WebAuthn challenge. Throws if not found or expired.
    * Returns the stored pubkey binding (if any) for caller-side verification (B-M14).
    */
-  async getWebAuthnChallenge(id: string): Promise<{ challenge: string; pubkey: string | null; allowedCredIds: string[] | null }> {
+  async getWebAuthnChallenge(id: string): Promise<{ challenge: string; pubkey: string | null }> {
     // RACE-08: Atomic consume — DELETE...RETURNING with TTL in WHERE clause.
     // Fixes two issues: (1) concurrent consume race, (2) delete-before-validate
     // bug where expired challenges were deleted then errored, wasting the entry.
@@ -1839,11 +1838,7 @@ export class IdentityService {
       )
       .returning()
 
-    if (row) return {
-      challenge: row.challenge,
-      pubkey: row.pubkey ?? null,
-      allowedCredIds: row.allowedCredIds ? row.allowedCredIds.split(',') : null,
-    }
+    if (row) return { challenge: row.challenge, pubkey: row.pubkey ?? null }
 
     // No row deleted — either doesn't exist or expired. Check which case
     // to return the appropriate error code (H08 error differentiation).

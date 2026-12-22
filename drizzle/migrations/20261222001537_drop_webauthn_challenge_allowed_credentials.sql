@@ -1,0 +1,1 @@
+ALTER TABLE "webauthn_challenges" DROP COLUMN "allowed_cred_ids";

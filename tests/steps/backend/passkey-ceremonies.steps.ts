@@ -38,7 +38,11 @@ const BASE_URL = process.env.TEST_HUB_URL ?? 'http://localhost:3000'
 
 interface Member { seedHex: string; pubkey: string }
 interface CeremonyOptions { challenge: string; challengeId: string }
-type RegistrationOptions = CeremonyOptions & { rp: { id?: string; name: string } }
+type RegistrationOptions = CeremonyOptions & {
+  rp: { id?: string; name: string }
+  user: { id: string }
+  authenticatorSelection?: { residentKey?: string; requireResidentKey?: boolean }
+}
 type JsonResponse<T> = { status: number; data: T }
 
 interface PasskeyState {
@@ -52,6 +56,9 @@ interface PasskeyState {
   lastRegistration?: { attestation: RegistrationResponseJSON; challengeId: string }
   lastAssertion?: { assertion: AuthenticationResponseJSON; challengeId: string }
   sessionToken?: string
+  /** Option sets handed out before the member was known to the caller. */
+  signInOptions?: CeremonyOptions[]
+  registrationOptions?: RegistrationOptions
   /** An admin who turned the instance-wide passkey requirement on. */
   policyAdmin?: Member
 }
@@ -244,7 +251,67 @@ When("the member's passkey signs in without a PIN or biometric check", async ({ 
   await sendAssertion(request, world, { assertion, challengeId })
 })
 
+// ── Naming nobody ───────────────────────────────────────────────────
+
+Given('an anonymous caller has asked for sign-in options', async ({ request, world }) => {
+  getS(world).signInOptions = [await signInOptions(request, world)]
+})
+
+When('an anonymous caller asks for sign-in options again', async ({ request, world }) => {
+  const s = getS(world)
+  s.signInOptions = [...(s.signInOptions ?? []), await signInOptions(request, world)]
+})
+
+Then('both sets of sign-in options name no passkey and differ only in their challenge', async ({ world }) => {
+  const answers = getS(world).signInOptions ?? []
+  expect(answers).toHaveLength(2)
+  for (const { challenge, challengeId, ...rest } of answers) {
+    expect(challenge).toBeTruthy()
+    expect(challengeId).toBeTruthy()
+    // The whole of what is left: none of it depends on who is registered.
+    expect(rest).toStrictEqual({
+      rpId: new URL(BASE_URL).hostname,
+      allowCredentials: [],
+      timeout: 60000,
+      userVerification: 'required',
+    })
+  }
+})
+
+/** The member's passkey answers properly, apart from the account it names. */
+async function signInNaming(
+  request: APIRequestContext, world: Record<string, unknown>, userHandle: string | undefined,
+): Promise<void> {
+  const { challenge, challengeId } = await signInOptions(request, world)
+  const assertion = assertPasskey(passkeyOf(world), challenge, siteOrigin(world))
+  await sendAssertion(request, world, {
+    assertion: { ...assertion, response: { ...assertion.response, userHandle } },
+    challengeId,
+  })
+}
+
+When("the member's passkey signs in without naming an account", async ({ request, world }) => {
+  await signInNaming(request, world, undefined)
+})
+
+When("the member's passkey signs in naming another member's account", async ({ request, world }) => {
+  const other = await createUserViaApi(request)
+  const { user } = await registrationOptions(request, world, other)
+  await signInNaming(request, world, user.id)
+})
+
 // ── Registering ─────────────────────────────────────────────────────
+
+When('the member asks to register a passkey', async ({ request, world }) => {
+  getS(world).registrationOptions = await registrationOptions(request, world, memberOf(world))
+})
+
+Then('the authenticator is required to keep the account with the passkey', async ({ world }) => {
+  expect(getS(world).registrationOptions?.authenticatorSelection).toMatchObject({
+    residentKey: 'required',
+    requireResidentKey: true,
+  })
+})
 
 When('the same registration response is sent again', async ({ request, world }) => {
   const { lastRegistration } = getS(world)
@@ -267,7 +334,8 @@ When('the member answers a registration challenge issued to another member', asy
 
 When('the member answers a sign-in challenge as a registration', async ({ request, world }) => {
   const { challenge, challengeId } = await signInOptions(request, world)
-  const { response } = createPasskey({ challenge, rp: {} }, siteOrigin(world))
+  const user = { id: base64url(new TextEncoder().encode(memberOf(world).pubkey)) }
+  const { response } = createPasskey({ challenge, rp: {}, user }, siteOrigin(world))
   await sendRegistration(request, world, memberOf(world), { attestation: response, challengeId })
 })
 

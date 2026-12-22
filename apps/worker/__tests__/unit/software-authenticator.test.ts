@@ -26,6 +26,7 @@ const credential: SoftwareCredential = {
   privateKey: derive(0x01, 32),
   id: derive(0x05, 32),
   rpId: 'example.org',
+  userHandle: derive(0x06, 32),
   signCount: 0,
 }
 

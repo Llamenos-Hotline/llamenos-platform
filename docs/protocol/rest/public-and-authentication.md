@@ -181,6 +181,12 @@ Response: { "token": "hex64", "pubkey": "hex64" }
 // Returns a session token for subsequent requests
 ```
 
+Passkeys are discoverable credentials. The login options carry an empty
+`allowCredentials` — the same answer whoever is registered — and the
+authenticator offers the passkeys it holds for the instance. The assertion must
+return the credential's `userHandle`; verification refuses one that is missing or
+names a different account.
+
 #### Registration Flow (Auth Required)
 
 ```

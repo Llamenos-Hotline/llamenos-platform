@@ -23,6 +23,31 @@ Feature: Registering and signing in with a passkey
     And the "webauthnLogin" audit entry names the member and the passkey
     And no audit entry carries the session token
 
+  # ─── Nobody is named before the authenticator answers ─────────────
+
+  Scenario: Registration requires a passkey the authenticator can find by itself
+    Given a member without a passkey
+    When the member asks to register a passkey
+    Then the authenticator is required to keep the account with the passkey
+
+  Scenario: Sign-in options name no passkey, whoever is registered
+    Given an anonymous caller has asked for sign-in options
+    And a member with a passkey labelled "Work laptop"
+    When an anonymous caller asks for sign-in options again
+    Then both sets of sign-in options name no passkey and differ only in their challenge
+
+  Scenario: A passkey response that names no account is refused
+    Given a member with a passkey labelled "Work laptop"
+    When the member's passkey signs in without naming an account
+    Then the passkey sign-in is refused with status 401
+    And the member's open session count is 0
+
+  Scenario: A passkey response that names someone else's account is refused
+    Given a member with a passkey labelled "Work laptop"
+    When the member's passkey signs in naming another member's account
+    Then the passkey sign-in is refused with status 401
+    And the member's open session count is 0
+
   # ─── A response is good for one challenge, once ───────────────────
 
   Scenario: A captured passkey sign-in cannot be sent again

@@ -20,6 +20,7 @@ const mockHashIP = vi.fn().mockReturnValue('hashed')
 const mockAudit = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@worker/lib/webauthn', () => ({
+  userHandleFor: (pubkey: string) => `handle-of-${pubkey}`,
   generateRegOptions: (...args: unknown[]) => mockGenerateRegOptions(...args),
   verifyRegResponse: (...args: unknown[]) => mockVerifyRegResponse(...args),
   generateAuthOptions: (...args: unknown[]) => mockGenerateAuthOptions(...args),
@@ -70,7 +71,7 @@ function createApp(pubkey = 'user-pk-1', permissions: string[] = []) {
       getWebAuthnCredentials: vi.fn().mockResolvedValue({ credentials: [] }),
       getWebAuthnSettings: vi.fn().mockResolvedValue({ requireForAdmins: false, requireForUsers: false }),
       storeWebAuthnChallenge: vi.fn().mockResolvedValue(undefined),
-      getWebAuthnChallenge: vi.fn().mockResolvedValue({ challenge: 'test-challenge', pubkey: null, allowedCredIds: null }),
+      getWebAuthnChallenge: vi.fn().mockResolvedValue({ challenge: 'test-challenge', pubkey: null }),
       getUserInternal: vi.fn().mockImplementation(async (owner: string) => ({ pubkey: owner, active: true })),
       updateWebAuthnCounter: vi.fn().mockResolvedValue(undefined),
       createSession: vi.fn().mockResolvedValue({ token: 'session-token', pubkey }),
@@ -123,6 +124,18 @@ describe('webauthn routes', () => {
       expect(body.challengeId).toBeDefined()
     })
 
+    it('reads no credential for an anonymous caller', async () => {
+      mockGenerateAuthOptions.mockResolvedValue({ challenge: 'ch-1', allowCredentials: [] })
+      const { app, services } = createApp()
+
+      const res = await app.request('/webauthn/login/options', { method: 'POST' }, defaultEnv)
+
+      expect(res.status).toBe(200)
+      expect(mockGenerateAuthOptions).toHaveBeenCalledWith(expect.any(String))
+      expect(services.identity.getAllWebAuthnCredentials).not.toHaveBeenCalled()
+      expect(services.identity.getWebAuthnCredentials).not.toHaveBeenCalled()
+    })
+
     it('rate limits login attempts', async () => {
       mockCheckRateLimit.mockResolvedValue(true)
       const { app } = createApp()
@@ -147,7 +160,7 @@ describe('webauthn routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           challengeId: 'ch-id',
-          assertion: { id: 'cred-1', rawId: 'raw', response: {} },
+          assertion: { id: 'cred-1', rawId: 'raw', response: { userHandle: 'handle-of-owner-pk' } },
         }),
       }, defaultEnv)
 
@@ -204,7 +217,7 @@ describe('webauthn routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           challengeId: 'ch-id',
-          assertion: { id: 'cred-1', rawId: 'r', response: {} },
+          assertion: { id: 'cred-1', rawId: 'r', response: { userHandle: 'handle-of-pk' } },
         }),
       }, defaultEnv)
 
@@ -225,7 +238,7 @@ describe('webauthn routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           challengeId: 'ch-id',
-          assertion: { id: 'cred-1', rawId: 'r', response: {} },
+          assertion: { id: 'cred-1', rawId: 'r', response: { userHandle: 'handle-of-owner-pk' } },
         }),
       }, defaultEnv)
 
@@ -238,7 +251,10 @@ describe('webauthn routes', () => {
   describe('POST /webauthn/login/verify — who and what it refuses', () => {
     const cred = { id: 'cred-1', publicKey: 'pk', counter: 0, transports: [], ownerPubkey: 'owner-pk' }
 
-    async function signIn(prepare: (services: ReturnType<typeof createApp>['services']) => void) {
+    async function signIn(
+      prepare: (services: ReturnType<typeof createApp>['services']) => void,
+      response: { userHandle?: string } = { userHandle: 'handle-of-owner-pk' },
+    ) {
       const { app, services } = createApp()
       services.identity.getAllWebAuthnCredentials.mockResolvedValue({ credentials: [cred] })
       mockVerifyAuthResponse.mockResolvedValue({ verified: true, authenticationInfo: { newCounter: 1 } })
@@ -246,7 +262,7 @@ describe('webauthn routes', () => {
       const res = await app.request('/webauthn/login/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ challengeId: 'ch-id', assertion: { id: 'cred-1', rawId: 'cred-1', response: {} } }),
+        body: JSON.stringify({ challengeId: 'ch-id', assertion: { id: 'cred-1', rawId: 'cred-1', response } }),
       }, defaultEnv)
       return { res, services }
     }
@@ -264,9 +280,20 @@ describe('webauthn routes', () => {
       expect(mockAudit).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['no account', {}],
+      ['another account', { userHandle: 'handle-of-someone-else' }],
+    ])('refuses an assertion that names %s', async (_why, response) => {
+      const { res, services } = await signIn(() => {}, response)
+
+      expect(res.status).toBe(401)
+      expect(mockVerifyAuthResponse).not.toHaveBeenCalled()
+      expect(services.identity.createSession).not.toHaveBeenCalled()
+    })
+
     it('refuses a registration challenge before verifying anything', async () => {
       const { res, services } = await signIn(s => s.identity.getWebAuthnChallenge.mockResolvedValue({
-        challenge: 'test-challenge', pubkey: 'owner-pk', allowedCredIds: null,
+        challenge: 'test-challenge', pubkey: 'owner-pk',
       }))
 
       expect(res.status).toBe(400)
@@ -312,7 +339,7 @@ describe('webauthn routes', () => {
         },
       })
       const { app, services } = createApp()
-      services.identity.getWebAuthnChallenge.mockResolvedValue({ challenge: 'test-challenge', pubkey: 'user-pk-1', allowedCredIds: null })
+      services.identity.getWebAuthnChallenge.mockResolvedValue({ challenge: 'test-challenge', pubkey: 'user-pk-1' })
 
       const res = await app.request('/webauthn/register/verify', {
         method: 'POST',
@@ -336,7 +363,7 @@ describe('webauthn routes', () => {
       ['nobody (a sign-in challenge)', null],
     ])('refuses a challenge issued to %s', async (_who, issuedTo) => {
       const { app, services } = createApp()
-      services.identity.getWebAuthnChallenge.mockResolvedValue({ challenge: 'test-challenge', pubkey: issuedTo, allowedCredIds: null })
+      services.identity.getWebAuthnChallenge.mockResolvedValue({ challenge: 'test-challenge', pubkey: issuedTo })
 
       const res = await app.request('/webauthn/register/verify', {
         method: 'POST',
@@ -352,7 +379,7 @@ describe('webauthn routes', () => {
     it('returns 400 on verification failure', async () => {
       mockVerifyRegResponse.mockResolvedValue({ verified: false, registrationInfo: null })
       const { app, services } = createApp()
-      services.identity.getWebAuthnChallenge.mockResolvedValue({ challenge: 'test-challenge', pubkey: 'user-pk-1', allowedCredIds: null })
+      services.identity.getWebAuthnChallenge.mockResolvedValue({ challenge: 'test-challenge', pubkey: 'user-pk-1' })
 
       const res = await app.request('/webauthn/register/verify', {
         method: 'POST',

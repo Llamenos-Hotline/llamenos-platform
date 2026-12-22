@@ -9,6 +9,7 @@ import {
   type AuthenticationResponseJSON,
 } from '@simplewebauthn/server'
 import type { WebAuthnCredential } from '../types'
+import { uint8ArrayToBase64URL } from './helpers'
 
 /**
  * The origin the browser was on, which it signs into `clientDataJSON`.
@@ -24,6 +25,20 @@ export function webauthnOrigin(request: Request): string {
   return forwardedProto === 'https' ? `https://${url.host}` : url.origin
 }
 
+/**
+ * The WebAuthn user handle of a member's passkeys. The authenticator stores it at
+ * registration and returns it with every sign-in, so changing this encoding
+ * strands every registered passkey.
+ */
+function userIdFor(pubkey: string) {
+  return new TextEncoder().encode(pubkey)
+}
+
+/** The user handle as it arrives in an assertion's JSON. */
+export function userHandleFor(pubkey: string): string {
+  return uint8ArrayToBase64URL(userIdFor(pubkey))
+}
+
 export async function generateRegOptions(
   volunteer: { pubkey: string; name: string },
   existingCreds: WebAuthnCredential[],
@@ -34,10 +49,12 @@ export async function generateRegOptions(
     rpName,
     rpID,
     userName: volunteer.name || volunteer.pubkey.slice(0, 16),
-    userID: new TextEncoder().encode(volunteer.pubkey),
+    userID: userIdFor(volunteer.pubkey),
     attestationType: 'none',
     authenticatorSelection: {
-      residentKey: 'preferred',
+      // Discoverable: sign-in names no credential, so the authenticator must
+      // be able to find this one by itself.
+      residentKey: 'required',
       userVerification: 'required',
     },
     excludeCredentials: existingCreds.map(c => ({
@@ -61,17 +78,15 @@ export async function verifyRegResponse(
   })
 }
 
-export async function generateAuthOptions(
-  credentials: WebAuthnCredential[],
-  rpID: string,
-) {
+/**
+ * Sign-in options are handed to anyone, so they list no credential: the
+ * authenticator offers the passkeys it holds for this site (WebAuthn §5.5).
+ */
+export async function generateAuthOptions(rpID: string) {
   return generateAuthenticationOptions({
     rpID,
     userVerification: 'required',
-    allowCredentials: credentials.length > 0 ? credentials.map(c => ({
-      id: c.id,
-      transports: c.transports as AuthenticatorTransport[],
-    })) : undefined,
+    allowCredentials: [],
   })
 }
 

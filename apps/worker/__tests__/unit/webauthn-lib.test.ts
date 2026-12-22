@@ -19,7 +19,7 @@ vi.mock('@simplewebauthn/server', () => ({
   verifyAuthenticationResponse: (...args: unknown[]) => mockVerifyAuthenticationResponse(...args),
 }))
 
-import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin } from '@worker/lib/webauthn'
+import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse, webauthnOrigin, userHandleFor } from '@worker/lib/webauthn'
 
 describe('webauthnOrigin', () => {
   afterEach(() => vi.unstubAllEnvs())
@@ -62,11 +62,24 @@ describe('webauthn lib', () => {
           rpID: 'example.com',
           userName: 'Test User',
           attestationType: 'none',
-          authenticatorSelection: expect.objectContaining({
+          authenticatorSelection: {
+            residentKey: 'required',
             userVerification: 'required',
-          }),
+          },
         }),
       )
+    })
+
+    // Passkeys already registered return these bytes at sign-in; a different
+    // encoding would lock their owners out.
+    it('gives the authenticator the pubkey as the user handle sign-in expects', async () => {
+      mockGenerateRegistrationOptions.mockResolvedValue({ challenge: 'ch' })
+
+      await generateRegOptions({ pubkey: 'ab12', name: 'User' }, [], 'example.com', 'App')
+
+      const { userID } = mockGenerateRegistrationOptions.mock.lastCall![0]
+      expect(new TextDecoder().decode(userID)).toBe('ab12')
+      expect(userHandleFor('ab12')).toBe('YWIxMg')
     })
 
     it('uses pubkey prefix when name is empty', async () => {
@@ -132,32 +145,17 @@ describe('webauthn lib', () => {
   })
 
   describe('generateAuthOptions', () => {
-    it('generates options with credentials', async () => {
+    it('lists no credential and requires the owner to be verified', async () => {
       mockGenerateAuthenticationOptions.mockResolvedValue({ challenge: 'auth-ch' })
 
-      const creds = [{ id: 'c1', transports: ['internal'] }] as never
-      const result = await generateAuthOptions(creds, 'example.com')
+      const result = await generateAuthOptions('example.com')
 
       expect(result.challenge).toBe('auth-ch')
-      expect(mockGenerateAuthenticationOptions).toHaveBeenCalledWith(
-        expect.objectContaining({
-          rpID: 'example.com',
-          userVerification: 'required',
-          allowCredentials: [{ id: 'c1', transports: ['internal'] }],
-        }),
-      )
-    })
-
-    it('passes undefined allowCredentials when no credentials', async () => {
-      mockGenerateAuthenticationOptions.mockResolvedValue({ challenge: 'auth-ch' })
-
-      await generateAuthOptions([], 'example.com')
-
-      expect(mockGenerateAuthenticationOptions).toHaveBeenCalledWith(
-        expect.objectContaining({
-          allowCredentials: undefined,
-        }),
-      )
+      expect(mockGenerateAuthenticationOptions).toHaveBeenCalledWith({
+        rpID: 'example.com',
+        userVerification: 'required',
+        allowCredentials: [],
+      })
     })
   })
 

@@ -12,6 +12,8 @@
  *   - assertion signature over authData || SHA-256(clientDataJSON): §6.3.3,
  *     DER-encoded ECDSA: §6.5.5
  *   - clientDataJSON serialization: §5.8.1.1
+ *   - a discoverable credential stores the user handle and returns it with
+ *     every assertion: §4 ("User Handle")
  *
  * `apps/worker/__tests__/unit/software-authenticator.test.ts` checks it byte for
  * byte against the spec's own ES256 test vectors (§16.2).
@@ -36,6 +38,8 @@ export interface SoftwareCredential {
   id: Uint8Array
   privateKey: Uint8Array
   rpId: string
+  /** `user.id` from registration, kept by the authenticator with the key. */
+  userHandle: Uint8Array
   signCount: number
 }
 
@@ -135,13 +139,14 @@ export function clientData(
 
 /** `navigator.credentials.create()`: makes a new credential for `rpId` and attests it. */
 export function createPasskey(
-  options: { challenge: string; rp: { id?: string } },
+  options: { challenge: string; rp: { id?: string }; user: { id: string } },
   origin: string,
 ): { credential: SoftwareCredential; response: RegistrationResponseJSON } {
   const credential: SoftwareCredential = {
     id: crypto.getRandomValues(new Uint8Array(32)),
     privateKey: p256.utils.randomSecretKey(),
     rpId: options.rp.id ?? new URL(origin).hostname,
+    userHandle: Buffer.from(options.user.id, 'base64url'),
     signCount: 0,
   }
   return { credential, response: attestPasskey(credential, options.challenge, origin) }
@@ -189,6 +194,7 @@ export function assertPasskey(
       clientDataJSON: base64url(clientDataJSON),
       authenticatorData: base64url(authenticatorData),
       signature: base64url(signature),
+      userHandle: base64url(credential.userHandle),
     },
   }
 }
