@@ -18,6 +18,7 @@ import type {
   callPresenceResponseSchema,
 } from '@protocol/schemas/calls'
 import type { ConversationListResponse } from '@protocol/schemas/conversations'
+import type { ReportListResponse } from '@protocol/schemas/reports'
 import type {
   AppendHubChainLinkBody,
   GroupGrantIndex,
@@ -681,6 +682,13 @@ type BackgroundHubReads = {
    * hub nobody has been invited into has erased nobody.
    */
   readonly 'erased-members': HubErasedMembersResponse
+  /**
+   * An admin client sweeps every member hub's active reports for assignees who
+   * cannot open them yet (src/client/lib/report-assignee-rewrap.ts, PROTOCOL.md
+   * §2.4.1). Left to the real backend, that read answers `HUB_NOT_FOUND`
+   * and the client drops the pinned hub (#2855). A hub with no reports has none.
+   */
+  readonly reports: ReportListResponse
 }
 
 const BACKGROUND_HUB_READS: BackgroundHubReads = {
@@ -696,6 +704,7 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
   'simulated-telephony/status': { available: false, enabled: false },
   'pending-members': { members: [] },
   'erased-members': { members: [] },
+  reports: { conversations: [], total: 0 },
 }
 
 /**
