@@ -551,8 +551,8 @@ describe('changesets and verify', () => {
     expect(renderChangeset(entries[0])).toBe('---\ndefault: security\n---\n\n# upgrade hono past GHSA-88fw-hqm2-52qc (#922)\n')
   })
 
-  // Shaped like the real file: pre-knope `## [x.y.z]` sections sit ABOVE the
-  // knope ones, so the release section must be found by version.
+  // Other `## ` sections sit above the release being verified, so it must be
+  // found by version, not by position.
   const changelog = (security: string[], perf: string[]): string =>
     [
       '# Changelog', '', '## [Unreleased]', '', '### Added', '- old', '', '## [0.19.2] - 2026-02-27', '',

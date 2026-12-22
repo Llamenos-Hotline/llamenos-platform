@@ -1,214 +1,9 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-### Added
-- Tauri v2 desktop app with native Rust crypto backend
-- Desktop security: isolation pattern, CSP, single-instance, Stronghold vault
-- Multi-platform monorepo (desktop, iOS, Android, shared crypto, protocol codegen)
-
-## [0.19.2] - 2026-02-27
-
-### Notes
-
-- No product changes in this release.
-
-## [0.19.1] - 2026-02-27
-
-### Bug Fixes
-
-- fix WebSocket relay config for CI instead of disabling it
-
-## [0.19.0] - 2026-02-27
-
-### Bug Fixes
-
-- handle WebSocket upgrades directly for Node.js platform
-- fix presence endpoint — use correct ShiftManagerDO response key
-- promote WebSocket relay (WebSocket relay) from optional profile to core service
-- CI change detection + WebSocket relay dependency for Docker E2E
-- disable WebSocket relay in Docker E2E tests, replace --wait with targeted health check
-
-### Features
-
-- create authoritative crypto domain separation labels
-- add SAS verification to device provisioning protocol
-- generic backup file format without identifying strings
-- generic ECIES, multi-admin envelopes, admin key separation, hub key manager
-- WebSocketPublisher interface, server keypair, relay infrastructure
-- migrate real-time events from WebSocket to WebSocket relay
-- complete WS removal — clean DO, WebSocket-only broadcasts
-- E2EE messaging with envelope encryption pattern
-- metadata encryption — per-record DO storage, encrypted call history, hash-chained audit log
-- reproducible builds — deterministic output, checksums, verification tooling
-- migrate transcription to envelope encryption, remove dead ECIES code
-- client-side transcription with Whisper WASM via transformers.js
-- add DEMO_MODE env flag with CF Cron Trigger for scheduled reset
-
-## [0.18.0] - 2026-02-25
-
-### Features
-
-- implement volunteer assignment and two-way conversation UI
-
-## [0.17.0] - 2026-02-24
-
-### Notes
-
-- No product changes in this release.
-
-## [0.16.1] - 2026-02-24
-
-### Notes
-
-- No product changes in this release.
-
-## [0.16.0] - 2026-02-24
-
-### Features
-
-- add panic wipe, SRI hashes, and PIN challenge
-- add RCS Business Messaging channel (Epic 63)
-- add message blasts with subscriber management (Epic 62)
-- add call recording playback and dev tunnel script
-- add Ansible playbooks, OpenTofu modules, and ops docs (Epic 66)
-
-## [0.15.0] - 2026-02-24
-
-### Bug Fixes
-
-- audit round 6 — supply chain, crypto hygiene, permission guards
-- audit R6 high — remove V1 encrypt, gate resets, tree-shake demo, lockfile, ARI creds
-- audit R6 medium — SSRF guard, DO admin routes, HMAC-SHA256 hashing
-- audit R6 medium — dep scanning, image pinning, PG egress
-- request-bound auth tokens, adminPubkey migration, CI test fixes
-- complete keyPair→keyManager migration in remaining components
-- complete L-3 keyPair removal from auth context
-- add token verification fallback and fix test token creation
-- strip query params from token path to match server pathname
-- handle deep link section expansion on search-only navigation
-
-### Features
-
-- add in-browser admin bootstrap
-- add permission-based access control, UI polish, and admin improvements
-- add storage migration framework and PostgreSQL improvements
-- add multi-hub architecture with per-hub isolation
-- dynamic role assignment UI, notification/PWA banners, logo refresh, and setup wizard improvements
-- add live telephony E2E tests, UX improvements, and phone input upgrade
-
-## [0.14.0] - 2026-02-22
-
-### Features
-
-- add demo mode with sample data and one-click login
-
-## [0.13.0] - 2026-02-21
-
-### Bug Fixes
-
-- use correct CallSettings property names in status summary
-
-### Features
-
-- UI polish and admin UX improvements (epics 56-57)
-
-## [0.12.0] - 2026-02-19
-
-### Bug Fixes
-
-- copy index.html into frontend build stage
-
-## [0.11.1] - 2026-02-19
-
-### Notes
-
-- No product changes in this release.
-
-## [0.11.0] - 2026-02-19
-
-### Features
-
-- add multi-platform deployment (Docker Compose + Helm)
-- add CI/CD pipeline, security hardening, and self-hosting docs
-
-## [0.9.1] - 2026-02-18
-
-### Notes
-
-- No product changes in this release.
-
-## [0.9.0] - 2026-02-18
-
-### Bug Fixes
-
-- WebSocket auth via query params, add Playwright config
-- E2E test reliability + HOTLINE_NAME greeting for callers
-- admin/volunteer profile save — name & phone now persisted via API
-- Schnorr auth signatures + security audit fixes
-- E2E test fixes + revert ban list hashing for admin usability
-- auto-clean stale calls from dashboard (5min ringing, 8hr in-progress)
-- replace sidebar flag buttons with LanguageSelect combobox
-- un-nest volunteer profile route from parent volunteers layout
-- show keyboard shortcuts in command palette and use note sheet for new note
-- call lifecycle — hibernation-safe WS, polling fallback, audit enrichment, transcription flag
-- call lifecycle, transcription pipeline, and UI cleanup
-- show masked phone numbers in audit/history, deploy to custom domain
-- add call lifecycle logging, debug endpoint, and error visibility
-- StatusCallbackEvent params and call-recording lifecycle
-- clickable transcript badges, Whisper model upgrade, call status map
-- notes page — rich call headers, custom fields in edit form
-- style features/security pages, fix Spanish docs double-prefix links
-- fixes, remove finished epics
-- link color
-- security hardening from comprehensive audit
-- medium-severity security hardening
-- redesign logo with recognizable phone handset silhouette
-
-### Features
-
-- complete project scaffold — frontend, backend, telephony, encryption
-- complete volunteer call handling, notes, transcription, rate limiting
-- security hardening — headers, auth redirects, route protection
-- UI polish, on-break toggle, confirm dialogs, server-side validation
-- E2EE transcriptions, security hardening, search/filter, deploy
-- multilingual support — 12 languages for UI and call intake
-- epics 15–18 — light mode, volunteer status, notifications, notes search
-- more features and fixes
-- admin-configurable IVR language menu
-- Epic 24 — shift & call status awareness throughout the app
-- Epic 25 — command palette enhancements
-- Epic 26 — custom IVR audio recording for admin voice prompts
-- Epic 27 — remaining polish & backlog items
-- PWA support — installable app with offline caching
-- security hardening + voicemail fallback
-- WebAuthn passkeys, configurable call settings, session expiry UX, phone validation, test isolation
-- security hardening — phone hashing, DO rate limits, encrypted exports, i18n
-- collapsible settings sections with deep links (Epic 30)
-- admin-configurable custom note fields with E2EE (Epic 31)
-- show volunteer names in audit log with linked profile pages
-- move key backup to user settings, add admin transcription opt-out control
-- replace shift volunteer checkboxes with autocomplete multi-select
-- show hotline number in sidebar and fix bottom section alignment
-- marketing site with Astro Content Collections i18n
-- Epic 32 — multi-provider telephony configuration system
-- Epic 33 — cloud provider adapters (SignalWire, Vonage, Plivo)
-- Epic 34 — WebRTC volunteer calling
-- Epics 35+36 — Asterisk ARI adapter, bridge service, and telephony docs
-- Epic 42 — messaging architecture foundation & threaded conversations
-- Epics 43 & 47 — admin setup wizard and reporter role with encrypted file uploads
-- Epics 44-46 — SMS, WhatsApp, and Signal channel adapters
-- add help page, getting started checklist, and in-app guidance
-- Epics 48-52 — UI/UX design overhaul with teal brand identity
-- Epic 54 Phase 1 — PIN-first local key store & security hardening
-- Epic 54 Phase 4 — simplified invite & recovery flow
-- Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
-- Epic 54 Phase 2 — Signal-style device linking via QR provisioning
+Entries are generated for each release, newest first, and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## 0.23.2 (2026-12-19)
 
@@ -3639,3 +3434,209 @@ Also shipped in 0.19.6, which has no release of its own:
 - sync tauri.conf.json version to 0.19.2 — unblocks knope prepare-release
 - resolve 5 CI failures on main — crypto flake, RustFS hash, android paths
 - schema updates — blasts, cases, contacts, conversations, settings, users
+
+## 0.19.2 (2026-02-27)
+
+### Notes
+
+- No product changes in this release.
+
+## 0.19.1 (2026-02-27)
+
+### Fixes
+
+- fix WebSocket relay config for CI instead of disabling it
+
+## 0.19.0 (2026-02-27)
+
+### Features
+
+- create authoritative crypto domain separation labels
+- add SAS verification to device provisioning protocol
+- generic backup file format without identifying strings
+- generic ECIES, multi-admin envelopes, admin key separation, hub key manager
+- WebSocketPublisher interface, server keypair, relay infrastructure
+- migrate real-time events from WebSocket to WebSocket relay
+- complete WS removal — clean DO, WebSocket-only broadcasts
+- E2EE messaging with envelope encryption pattern
+- metadata encryption — per-record DO storage, encrypted call history, hash-chained audit log
+- reproducible builds — deterministic output, checksums, verification tooling
+- migrate transcription to envelope encryption, remove dead ECIES code
+- client-side transcription with Whisper WASM via transformers.js
+- add DEMO_MODE env flag with CF Cron Trigger for scheduled reset
+
+### Fixes
+
+- handle WebSocket upgrades directly for Node.js platform
+- fix presence endpoint — use correct ShiftManagerDO response key
+- promote WebSocket relay (WebSocket relay) from optional profile to core service
+- CI change detection + WebSocket relay dependency for Docker E2E
+- disable WebSocket relay in Docker E2E tests, replace --wait with targeted health check
+
+## 0.18.0 (2026-02-25)
+
+### Features
+
+- implement volunteer assignment and two-way conversation UI
+
+## 0.17.0 (2026-02-24)
+
+### Notes
+
+- No product changes in this release.
+
+## 0.16.1 (2026-02-24)
+
+### Notes
+
+- No product changes in this release.
+
+## 0.16.0 (2026-02-24)
+
+### Features
+
+- add panic wipe, SRI hashes, and PIN challenge
+- add RCS Business Messaging channel (Epic 63)
+- add message blasts with subscriber management (Epic 62)
+- add call recording playback and dev tunnel script
+- add Ansible playbooks, OpenTofu modules, and ops docs (Epic 66)
+
+## 0.15.0 (2026-02-24)
+
+### Features
+
+- add in-browser admin bootstrap
+- add permission-based access control, UI polish, and admin improvements
+- add storage migration framework and PostgreSQL improvements
+- add multi-hub architecture with per-hub isolation
+- dynamic role assignment UI, notification/PWA banners, logo refresh, and setup wizard improvements
+- add live telephony E2E tests, UX improvements, and phone input upgrade
+
+### Fixes
+
+- audit round 6 — supply chain, crypto hygiene, permission guards
+- audit R6 high — remove V1 encrypt, gate resets, tree-shake demo, lockfile, ARI creds
+- audit R6 medium — SSRF guard, DO admin routes, HMAC-SHA256 hashing
+- audit R6 medium — dep scanning, image pinning, PG egress
+- request-bound auth tokens, adminPubkey migration, CI test fixes
+- complete keyPair→keyManager migration in remaining components
+- complete L-3 keyPair removal from auth context
+- add token verification fallback and fix test token creation
+- strip query params from token path to match server pathname
+- handle deep link section expansion on search-only navigation
+
+## 0.14.0 (2026-02-22)
+
+### Features
+
+- add demo mode with sample data and one-click login
+
+## 0.13.0 (2026-02-21)
+
+### Features
+
+- UI polish and admin UX improvements (epics 56-57)
+
+### Fixes
+
+- use correct CallSettings property names in status summary
+
+## 0.12.0 (2026-02-19)
+
+### Fixes
+
+- copy index.html into frontend build stage
+
+## 0.11.1 (2026-02-19)
+
+### Notes
+
+- No product changes in this release.
+
+## 0.11.0 (2026-02-19)
+
+### Features
+
+- add multi-platform deployment (Docker Compose + Helm)
+- add CI/CD pipeline, security hardening, and self-hosting docs
+
+## 0.9.1 (2026-02-18)
+
+### Notes
+
+- No product changes in this release.
+
+## 0.9.0 (2026-02-18)
+
+### Features
+
+- complete project scaffold — frontend, backend, telephony, encryption
+- complete volunteer call handling, notes, transcription, rate limiting
+- security hardening — headers, auth redirects, route protection
+- UI polish, on-break toggle, confirm dialogs, server-side validation
+- E2EE transcriptions, security hardening, search/filter, deploy
+- multilingual support — 12 languages for UI and call intake
+- epics 15–18 — light mode, volunteer status, notifications, notes search
+- more features and fixes
+- admin-configurable IVR language menu
+- Epic 24 — shift & call status awareness throughout the app
+- Epic 25 — command palette enhancements
+- Epic 26 — custom IVR audio recording for admin voice prompts
+- Epic 27 — remaining polish & backlog items
+- PWA support — installable app with offline caching
+- security hardening + voicemail fallback
+- WebAuthn passkeys, configurable call settings, session expiry UX, phone validation, test isolation
+- security hardening — phone hashing, DO rate limits, encrypted exports, i18n
+- collapsible settings sections with deep links (Epic 30)
+- admin-configurable custom note fields with E2EE (Epic 31)
+- show volunteer names in audit log with linked profile pages
+- move key backup to user settings, add admin transcription opt-out control
+- replace shift volunteer checkboxes with autocomplete multi-select
+- show hotline number in sidebar and fix bottom section alignment
+- marketing site with Astro Content Collections i18n
+- Epic 32 — multi-provider telephony configuration system
+- Epic 33 — cloud provider adapters (SignalWire, Vonage, Plivo)
+- Epic 34 — WebRTC volunteer calling
+- Epics 35+36 — Asterisk ARI adapter, bridge service, and telephony docs
+- Epic 42 — messaging architecture foundation & threaded conversations
+- Epics 43 & 47 — admin setup wizard and reporter role with encrypted file uploads
+- Epics 44-46 — SMS, WhatsApp, and Signal channel adapters
+- add help page, getting started checklist, and in-app guidance
+- Epics 48-52 — UI/UX design overhaul with teal brand identity
+- Epic 54 Phase 1 — PIN-first local key store & security hardening
+- Epic 54 Phase 4 — simplified invite & recovery flow
+- Epic 54 Phase 3 — per-note ephemeral keys for forward secrecy
+- Epic 54 Phase 2 — Signal-style device linking via QR provisioning
+
+### Fixes
+
+- WebSocket auth via query params, add Playwright config
+- E2E test reliability + HOTLINE_NAME greeting for callers
+- admin/volunteer profile save — name & phone now persisted via API
+- Schnorr auth signatures + security audit fixes
+- E2E test fixes + revert ban list hashing for admin usability
+- auto-clean stale calls from dashboard (5min ringing, 8hr in-progress)
+- replace sidebar flag buttons with LanguageSelect combobox
+- un-nest volunteer profile route from parent volunteers layout
+- show keyboard shortcuts in command palette and use note sheet for new note
+- call lifecycle — hibernation-safe WS, polling fallback, audit enrichment, transcription flag
+- call lifecycle, transcription pipeline, and UI cleanup
+- show masked phone numbers in audit/history, deploy to custom domain
+- add call lifecycle logging, debug endpoint, and error visibility
+- StatusCallbackEvent params and call-recording lifecycle
+- clickable transcript badges, Whisper model upgrade, call status map
+- notes page — rich call headers, custom fields in edit form
+- style features/security pages, fix Spanish docs double-prefix links
+- fixes, remove finished epics
+- link color
+- security hardening from comprehensive audit
+- medium-severity security hardening
+- redesign logo with recognizable phone handset silhouette
+
+## Before 0.9.0
+
+### Features
+
+- Tauri v2 desktop app with native Rust crypto backend
+- Desktop security: isolation pattern, CSP, single-instance, Stronghold vault
+- Multi-platform monorepo (desktop, iOS, Android, shared crypto, protocol codegen)
