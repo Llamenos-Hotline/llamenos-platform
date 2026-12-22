@@ -213,7 +213,7 @@ describe('the verdict', () => {
   test('a RustSec id can be tracked, so its deadline is read back', () => {
     const line = JSON.stringify({ number: 1, title: 'Dependency advisory RUSTSEC-2020-0071 (tooling-only, high): fix', created_at: '2026-01-01T00:00:00Z' })
     expect(parseTracking(line)[0]?.ghsa).toBe('RUSTSEC-2020-0071')
-    expect([...parseAllowlist('RUSTSEC-2020-0071  # why [expires 2026-02-01]', new Date('2026-01-01')).ids]).toEqual(['RUSTSEC-2020-0071'])
+    expect([...parseAllowlist('RUSTSEC-2020-0071  # why [expires 2026-01-31]', new Date('2026-01-01')).ids]).toEqual(['RUSTSEC-2020-0071'])
   })
 })
 

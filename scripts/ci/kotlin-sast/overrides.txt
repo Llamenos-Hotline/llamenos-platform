@@ -1,12 +1,14 @@
 # Versions forced past an upstream exact pin, each to reach an advisory fix.
+# Each carries a date to re-check it, at most 90 days out; the required `audit` job
+# (scripts/ci/audit-dependency-trees.ts) fails once it passes.
 # The lock then disagrees with that pin, so kotlin-sast.yml installs it with
 # --no-deps: requirements.txt is the whole closure, hash for hash.
 #
 # mobsfscan 1.2.0 (latest) pins semgrep==1.172.0, which holds pyjwt at 2.13.0
 # (critical GHSA-ffc3-869f-jxw9). Semgrep >=1.179.0 allows the fixed pyjwt.
 # Delete once a mobsfscan release does.
-semgrep==1.188.0
+semgrep==1.188.0  # mobsfscan 1.2.0 still pins semgrep==1.172.0 (checked 2026-12-21) [expires 2027-02-19]
 # Semgrep pins mcp==1.29.0 (high GHSA-84m7-p3x7-pcfv, GHSA-qx49-fqc8-xw99);
 # 1.30.0 fixes them. CI runs `semgrep scan` only, never `semgrep mcp`.
 # Delete once Semgrep pins 1.30.0 or later.
-mcp==1.30.0
+mcp==1.30.0  # Semgrep 1.190.0 still pins mcp==1.29.0 (checked 2026-12-21) [expires 2027-02-19]

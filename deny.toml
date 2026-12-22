@@ -27,98 +27,43 @@ unsound = "all"
 yanked = "warn"
 
 # Advisories we have explicitly assessed and accepted. This list is the ONLY
-# way an advisory may fail to fail the build (the `cargo-deny` job in
-# .github/workflows/security-audit.yml has no continue-on-error), so:
+# way an advisory may fail to fail the build, so:
 #
 #   * one entry per advisory ID — never a wildcard, never a whole crate;
 #   * `reason` states why it is not exploitable / not fixable today;
-#   * `reason` MUST end with `[expires YYYY-MM-DD]`. The "Enforce advisory
-#     ignore expiry" step in the workflow fails the build once that date has
-#     passed (or if the marker is missing), forcing a re-triage instead of a
-#     silent, permanent suppression. The same step enforces it on every
-#     `.cargo/audit.toml` (cargo-audit reads those, not this file) — an
-#     advisory ignored in one place must carry the same dated reason in both.
+#   * `reason` MUST end with `[expires YYYY-MM-DD]`, at most 90 days out. The
+#     required `audit` job (scripts/ci/audit-dependency-trees.ts) fails every
+#     merge once that date has passed, or if the marker is missing — cargo-deny
+#     itself keeps honouring a lapsed entry. It holds every `.cargo/audit.toml`
+#     to the same rule (cargo-audit reads those, not this file): an advisory
+#     ignored in one place must carry the same dated reason in both.
 #
-# Vulnerabilities (rustls, quick-xml, rkyv) are deliberately NOT listed: they
-# are fixed by upgrading, not by ignoring. The only vulnerabilities listed are
-# RUSTSEC-2026-0387 (crypto-bigint), RUSTSEC-2026-0620 (curve25519-dalek, the
-# one entry that is conditional on a CI guard — see it below) and the four zip
-# advisories at the end, for which no patched version is reachable.
-#
-# Every other entry is an UNMAINTAINED crate (not vulnerable), or the one
-# UNSOUND one (glib), in apps/desktop's Tauri-side dependency graph. Removing them needs an upstream release of
-# Tauri / tauri-plugin-stronghold; we do not control it. Track re-triage in #646.
+# Vulnerabilities are fixed by upgrading, not by ignoring. Every entry below is
+# an UNMAINTAINED crate or the one UNSOUND one (glib), all in apps/desktop's
+# Tauri-side dependency graph.
 ignore = [
-  # tauri-plugin-stronghold -> iota-crypto 0.23.2 -> k256 0.13.4 -> elliptic-curve
-  # 0.13.8 -> crypto-bigint 0.5.5. Fixed only in >=0.7.6, which elliptic-curve 0.13
-  # excludes; iota-crypto/iota_stronghold/tauri-plugin-stronghold have no release
-  # on k256 0.14. A VULNERABILITY, kept only because no upgrade is reachable (see
-  # apps/desktop/.cargo/audit.toml for the full analysis). Re-verified 2026-12-02
-  # (#3293): still no upgrade, and the unreachability claim re-proved from source —
-  # the plugin's procedure DTO has no secp256k1 variant. Renewed to 2026-12-31 to
-  # retire with its Stronghold siblings (#3207).
-  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing variability; no release reaches >=0.7.6 (iota-crypto/iota_stronghold/tauri-plugin-stronghold still pin k256 ^0.13, re-checked 2026-12-02); secp256k1 unreachable: tauri-plugin-stronghold's procedure DTO has no secp256k1 variant (SLIP10 fixed to Ed25519, KeyType ed25519/x25519 only) and the app calls no procedure, removal in #3207, tracked with #1956 [expires 2026-12-31]" },
-  # tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (pins
-  # `curve25519-dalek ^4.1.3`, `x25519-dalek ^2.0.1`, `ed25519-zebra ^4`) ->
-  # curve25519-dalek 4.1.3. The advisory is a wrong-result bug in the AVX-512
-  # (IFMA) backend ONLY; serial, fiat and AVX2 are unaffected. No 4.x release
-  # carries the fix (>= 5.1.0), iota-crypto / iota_stronghold / stronghold_engine
-  # have no newer release, and ed25519-zebra 5 needs dalek `>=5.0, <5.1`. A
-  # `[patch]` would be an unpinned fork of crypto. Operator decision 2026-11-29
-  # (#3201): a scoped, dated exemption for this copy only — desktop's own deps
-  # and the whole crypto crate upgrade to 5.1.0 (#3203) and get no exemption.
-  #
-  # CONDITIONAL, NOT PERMANENT. 4.1.3 compiles its AVX-512 path only under
-  # `cfg(nightly)` and selects it from the CPU at run time, so the shipped binary
-  # is safe exactly while (1) every toolchain is the stable channel and (2) no
-  # IFMA target feature or backend cfg is set. `.github/scripts/check-dalek-backend.ts`
-  # (the `docs-guard` job in ci.yml) enforces both on every run — stable channel
-  # only, no `avx512ifma` in `rustc --print cfg` — and is proved by mutation in
-  # `check-dalek-backend.test.ts`. This entry and that guard must be removed or
-  # kept together, never separately. Removal tracked in #3207 (replace Stronghold).
-  # An ignore is per advisory ID, so until #3203 merges it also covers the 4.1.3
-  # and 5.0.0 copies reached from packages/crypto and desktop's direct deps; the
-  # guard's build properties are what make that equally true of them.
-  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 AVX-512 (IFMA) backend wrong result, via tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (^4.1.3 pin, no fixed 4.x); the backend is nightly-only in 4.1.x and runtime-selected, and CI proves the stable channel and no avx512ifma (check-dalek-backend.ts), removal in #3207 [expires 2026-12-31]" },
   # tauri (and tray-icon, muda, wry) -> gtk 0.18 -> glib 0.18.5 (Linux GTK3).
   # Unsound `VariantStrIter` iterator impls, fixed in glib >=0.20.0. No crate in
   # the desktop graph calls it (searched 2026-12-21: only glib itself names
-  # `VariantStrIter` / `array_iter_str`). The fix is reachable only by moving to
-  # Tauri 2.13 (gtk 0.19, Rust 1.92), a desktop upgrade from `=2.12.4` / 1.90.
-  { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5 VariantStrIter unsoundness; no crate in the desktop graph calls it, and glib >=0.20 needs the Tauri 2.13 (gtk 0.19) desktop upgrade [expires 2027-01-20]" },
-  # tauri-plugin-stronghold -> iota_stronghold -> bincode 1.3.3. Serialises the
-  # local Stronghold snapshot only; maintainer stepped down, no vulnerability.
-  { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 unmaintained; only via tauri-plugin-stronghold/iota_stronghold snapshot (de)serialisation of local data, no known vulnerability, needs upstream migration [expires 2026-12-31]" },
-  # tauri-plugin-stronghold -> iota_stronghold -> stronghold_engine -> paste.
-  { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 unmaintained; compile-time proc-macro only (via stronghold_engine), absent from the shipped binary [expires 2026-12-31]" },
+  # `VariantStrIter` / `array_iter_str`).
+  #
+  # Tauri 2.13 fixes this and RUSTSEC-2024-0370 (gtk 0.19 -> glib 0.22, whose
+  # macros do not use proc-macro-error). It is a desktop upgrade, not a lockfile
+  # bump: Rust 1.90 -> 1.92 or later, webkit2gtk 2 -> 3, libappindicator
+  # 0.9 -> 0.10, and a trial resolve from `=2.12.4` took tauri-plugin-updater
+  # back to 2.12.0, which brings zip 4.6.1 with it. Tracked in #3958.
+  { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5 VariantStrIter unsoundness; no crate in the desktop graph calls it, and glib >=0.20 needs the Tauri 2.13 (gtk 0.19) desktop upgrade, tracked in #3958 [expires 2027-01-20]" },
   # tauri -> tray-icon -> libappindicator -> gtk -> glib-macros -> proc-macro-error.
-  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 unmaintained; compile-time proc-macro only (via gtk-rs 0.18 glib-macros), absent from the shipped binary, waits on Tauri's move to gtk4/gtk-rs 0.20 [expires 2026-12-31]" },
+  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 unmaintained; compile-time proc-macro only (via gtk-rs 0.18 glib-macros), absent from the shipped binary, gone with the Tauri 2.13 desktop upgrade, tracked in #3958 [expires 2027-01-20]" },
   # tauri-plugin-notification -> notify-rust -> zbus 5 and tauri-plugin-single-instance
   # -> zbus 5 (Linux D-Bus). zvariant/zbus_names/zvariant_derive were merged into
-  # zbus 6.0.0, but every published notify-rust / tauri-plugin-notification /
-  # tauri-plugin-single-instance still requires `zbus ^5` (checked 2026-10-18). Tracked in #1956.
-  { id = "RUSTSEC-2026-0370", reason = "zvariant 5.9.2 unmaintained (merged into zbus 6); via zbus 5 <- notify-rust and tauri-plugin-single-instance, no vulnerability, no upstream release on zbus 6 yet, tracked in #1956 [expires 2026-12-31]" },
-  { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.1 unmaintained; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2026-12-31]" },
-  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.9.2 unmaintained; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2026-12-31]" },
-  # zip: every advisory below is fixed only in >=9.0.0 (tracked in #1956).
-  #   * zip 4.6.1 <- tauri-plugin-updater is GONE: tauri-plugin-updater 2.14.1
-  #     (2026-10-28) moved to `zip ^9`, so the updater now builds against zip 9.3.0.
-  #     That release needs tauri ^2.12 and Rust 1.90 (hence the Tauri 2.12.4 and
-  #     apps/desktop/rust-toolchain.toml 1.90.0 bumps that landed with it).
-  #   * zip 8.6.0 <- libsodium-sys-stable build script REMAINS (latest 1.24.3 still
-  #     requires `zip ^8.6`), via stronghold-runtime <- iota_stronghold <-
-  #     tauri-plugin-stronghold. `[patch]` cannot lift a `^8.6` requirement to 9.
-  # All four advisories concern `extract()` on an ATTACKER-SUPPLIED archive. The
-  # remaining call site never sees one: libsodium-sys-stable's build script only
-  # extracts the precompiled MSVC libsodium zip, after `retrieve_and_verify_archive`
-  # has minisign-verified it against libsodium's pinned key (build.rs). Forging it
-  # needs that signing key, which would already allow arbitrary code execution
-  # without any zip bug. Build-time and MSVC-target only; absent from the binary.
-  { id = "RUSTSEC-2026-0367", reason = "zip 8.6.0 (<9.0.0) keeps SUID/SGID bits on extract; only via the libsodium-sys-stable build script, which extracts a minisign-verified archive only, no release on zip 9, tracked in #1956 [expires 2026-12-31]" },
-  { id = "RUSTSEC-2026-0368", reason = "zip 8.6.0 (<9.0.0) extract() follows attacker symlinks; same minisign-verified-only libsodium-sys-stable build-script call site as RUSTSEC-2026-0367, tracked in #1956 [expires 2026-12-31]" },
-  { id = "RUSTSEC-2026-0369", reason = "zip 8.6.0 (<9.0.0) applies Unix permissions through symlinks on extract(); same minisign-verified-only libsodium-sys-stable build-script call site as RUSTSEC-2026-0367, tracked in #1956 [expires 2026-12-31]" },
-  # Operator decision 2026-11-04: a dated exception, like its three siblings.
-  { id = "RUSTSEC-2026-0429", reason = "zip 8.6.0 (<9.0.0) extract() aborts the process on a symlink entry with a large declared size (DoS); same minisign-verified-only libsodium-sys-stable build-script call site as RUSTSEC-2026-0367, worst case a failed MSVC build, tracked in #1956 [expires 2026-12-31]" },
+  # zbus 6.0.0, but the newest tauri-plugin-notification (2.8.1) and
+  # tauri-plugin-single-instance (2.5.5) still require `zbus ^5` (checked
+  # 2026-12-21). The moves to zbus 6 are open upstream:
+  # tauri-apps/plugins-workspace#3759 (single-instance) and #3792 (notification).
+  { id = "RUSTSEC-2026-0370", reason = "zvariant 5.9.2 unmaintained (merged into zbus 6), no vulnerability; via zbus 5 <- tauri-plugin-notification and tauri-plugin-single-instance, whose latest releases still require it (2026-12-21), tracked in #1956 [expires 2027-02-19]" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.1 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.9.2 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
 ]
 
 # ── Licenses ────────────────────────────────────────────────────────────────
