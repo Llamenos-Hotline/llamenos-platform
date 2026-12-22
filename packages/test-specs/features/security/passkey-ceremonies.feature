@@ -23,6 +23,58 @@ Feature: Registering and signing in with a passkey
     And the "webauthnLogin" audit entry names the member and the passkey
     And no audit entry carries the session token
 
+  # ─── Nobody is named before the authenticator answers ─────────────
+
+  Scenario: Registration requires a passkey the authenticator can find by itself
+    Given a member without a passkey
+    When the member asks to register a passkey
+    Then the authenticator is required to keep the account with the passkey
+
+  Scenario: Sign-in options name no passkey, whoever is registered
+    Given an anonymous caller has asked for sign-in options
+    And a member with a passkey labelled "Work laptop"
+    When an anonymous caller asks for sign-in options again
+    Then both sets of sign-in options name no passkey and differ only in their challenge
+
+  Scenario: A passkey response that names no account is refused
+    Given a member with a passkey labelled "Work laptop"
+    When the member's passkey signs in without naming an account
+    Then the passkey sign-in is refused with status 401
+    And the member's open session count is 0
+
+  Scenario: A passkey response that names someone else's account is refused
+    Given a member with a passkey labelled "Work laptop"
+    When the member's passkey signs in naming another member's account
+    Then the passkey sign-in is refused with status 401
+    And the member's open session count is 0
+
+  Scenario: A passkey response that names the member's public key is refused
+    Given a member with a passkey labelled "Work laptop"
+    When the member's passkey signs in naming the member's public key
+    Then the passkey sign-in is refused with status 401
+    And the member's open session count is 0
+
+  # ─── What the authenticator keeps identifies nobody ───────────────
+
+  Scenario: A member keeps one random user handle
+    Given a member without a passkey
+    When the member asks to register a passkey twice at once
+    And another member asks to register a passkey
+    Then the member's two registrations carry the same 32-byte user handle
+    And the other member's user handle is different
+
+  Scenario: A registration's user handle is not derived from the member's public key
+    Given a member without a passkey
+    When the member asks to register a passkey
+    And the member's account is removed and created again with the same public key
+    And the member asks to register a passkey
+    Then the member's two registrations carry different user handles
+
+  Scenario: A passkey is stored under a name that identifies nobody
+    Given a member without a passkey
+    When the member asks to register a passkey
+    Then the passkey's account name identifies nobody
+
   # ─── A response is good for one challenge, once ───────────────────
 
   Scenario: A captured passkey sign-in cannot be sent again
