@@ -49,6 +49,9 @@
  * A RustSec notice (unmaintained, unsound) is not a vulnerability and gets no deadline: it
  * blocks only the change that introduces it (see introduces()), and is a warning everywhere
  * else. deny.toml's dated ignores are the way to accept one.
+ *
+ * A yanked crate blocks every run, whether or not this change touched it: its registry has
+ * withdrawn that version. Update the lockfile, or accept it with a dated ignore in deny.toml.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -70,7 +73,7 @@ import {
   type Finding,
   type TrackingRecord,
 } from './audit-policy'
-import { auditLocks, lockedCrates, planLockfiles, type Notice } from './audit-ecosystems'
+import { auditLocks, lockedCrates, planLockfiles, type Notice, type Yanked } from './audit-ecosystems'
 import { applySync, listTrackingIssues, planSync } from './audit-tracking'
 
 export const ALLOWLIST_PATH = '.github/ci/audit-allowlist.txt'
@@ -258,10 +261,12 @@ function main(): number {
 
   let findings: Finding[]
   let notices: readonly Notice[]
+  let yanked: readonly Yanked[]
   try {
     const other = auditLocks(locks)
     findings = [...auditTrees(plan.trees), ...classify(other.all, other.prod)]
     notices = other.notices
+    yanked = other.yanked
   } catch (e) {
     if (!(e instanceof AuditUnreadableError)) throw e
     console.error(`::error title=audit evidence unreadable::${e.message} — failing closed; this is not "no advisories"`)
@@ -315,16 +320,20 @@ function main(): number {
     console.log(`::${blocks ? 'error' : 'warning'} title=audit ${blocks ? 'blocks' : 'notes'} (${n.kind})::${n.pkg} (${n.id}, tree ${n.tree}) — ${n.title}${blocks ? '; this change introduces it — drop or upgrade the crate, or accept it with a dated ignore in deny.toml' : ''}`)
   }
 
+  for (const y of yanked) {
+    console.log(`::error title=audit blocks (yanked)::${y.pkg} ${y.version} (tree ${y.tree}) is yanked — update it (\`cargo update -p ${y.pkg}@${y.version}\`), or accept it with a dated ignore in deny.toml`)
+  }
+
   const verdict = decide({ findings, allowlist, depsChanged: changed, tracking, now })
   console.log(`dependencies changed by this change: ${changed}`)
   for (const l of renderVerdict(verdict)) console.log(l)
 
-  if (verdict.blocked || introduced > 0 || problems.length > 0 || undated.length > 0) {
+  if (verdict.blocked || introduced > 0 || yanked.length > 0 || problems.length > 0 || undated.length > 0) {
     const also = [
       ...(problems.length > 0 ? [`${problems.length} unaudited tree problem(s)`] : []),
       ...(undated.length > 0 ? [`${undated.length} invalid dated exception(s)`] : []),
     ]
-    console.error(`\naudit FAILED — ${[`${verdict.blocks.length + introduced} blocking finding(s)`, ...also].join(', ')}`)
+    console.error(`\naudit FAILED — ${[`${verdict.blocks.length + introduced + yanked.length} blocking finding(s)`, ...also].join(', ')}`)
     return 1
   }
   console.log(`\naudit passed over ${audited.length} tree(s)`)
