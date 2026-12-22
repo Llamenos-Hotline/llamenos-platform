@@ -313,6 +313,26 @@ export function readerPurposeIntroducedIn(purpose: string): number {
 }
 
 /**
+ * The catalogue ids each wildcard covers, in catalogue order: what
+ * {@link permissionGranted} answers for that wildcard alone, over a catalogue
+ * that never changes at run time. Built once because {@link boundToCatalog}
+ * asks it for every wildcard of every role in every hub the caller belongs to,
+ * on every authenticated request; scanning the catalogue there cost half a
+ * millisecond per hub and most of the server's CPU (#3247). A wildcard over a
+ * domain the catalogue does not list has no entry: it covers nothing.
+ */
+const COVERED_BY_WILDCARD: ReadonlyMap<string, readonly string[]> = (() => {
+  const covered = new Map<string, string[]>([['*', Object.keys(PERMISSION_CATALOG)]])
+  for (const p of Object.keys(PERMISSION_CATALOG)) {
+    const wildcard = `${p.split(':')[0]}:*`
+    const ids = covered.get(wildcard)
+    if (ids) ids.push(p)
+    else covered.set(wildcard, [p])
+  }
+  return covered
+})()
+
+/**
  * `granted` as it stands under catalogue `version`: an explicit id survives if
  * a bundle there could name it ({@link nameableAt}); a wildcard (`domain:*`, `*`) survives unchanged when no
  * later version added anything under it, and otherwise is replaced by the ids
@@ -335,11 +355,10 @@ export function readerPurposeIntroducedIn(purpose: string): number {
  * granted before they were catalogued.
  */
 export function boundToCatalog(granted: readonly string[], version: number): string[] {
-  const all = Object.keys(PERMISSION_CATALOG)
   const out = new Set<string>()
   for (const g of granted) {
-    if (g === '*' || g.endsWith(':*')) {
-      const covered = all.filter(p => permissionGranted([g], p))
+    if (isWildcard(g)) {
+      const covered = COVERED_BY_WILDCARD.get(g) ?? []
       if (covered.every(p => nameableAt(p, version))) out.add(g)
       else for (const p of covered) if (nameableAt(p, version)) out.add(p)
     } else if (Object.hasOwn(PERMISSION_CATALOG, g) && nameableAt(g, version)) {

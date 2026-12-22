@@ -34,7 +34,7 @@ vi.mock('../../../../packages/protocol/hub-chain-permissions.json', async import
   }
 })
 
-const { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, boundToCatalog, expandPermissions, permissionGranted, resolveHubPermissions } = await import('@shared/permissions')
+const { CATALOG_VERSION, DEFAULT_ROLES, PERMISSION_CATALOG, READER_PURPOSE_PERMISSIONS, boundToCatalog, expandPermissions, permissionGranted, resolveHubPermissions } = await import('@shared/permissions')
 const { administersHub, holdsInHub } = await import('../../lib/hub-admin')
 const { assertMayManageHubEscrow, hubEscrowManagePermissions } = await import('../../lib/readers')
 const { chainDerivedHubRoles } = await import('../../services/hub-chain')
@@ -162,5 +162,25 @@ describe('catalogue growth on the server (#3648)', () => {
     expect(boundToCatalog(['shifts:manage-fallback', 'calls:answer'], 1)).toEqual(['calls:answer'])
     // A wildcard nothing grew under survives as itself, uncatalogued guards included.
     expect(boundToCatalog(['reports:*'], 1)).toEqual(['reports:*'])
+  })
+
+  // boundToCatalog looks a wildcard's ids up in a table built once (#3247);
+  // the permission check stays the definition of what a wildcard covers.
+  it('boundToCatalog expands every wildcard to exactly the ids permissionGranted says it covers', () => {
+    const all = Object.keys(PERMISSION_CATALOG)
+    const wildcards = ['*', ...new Set(all.map(p => `${p.split(':')[0]}:*`))]
+    // A version before the first has no ids at all, so every wildcard is replaced
+    // by its (empty) expansion there and none may survive as itself.
+    for (const wildcard of wildcards) expect(boundToCatalog([wildcard], 0), wildcard).toEqual([])
+    for (let version = 1; version <= CATALOG_VERSION; version++) {
+      const nameable = new Set(all.filter(p => boundToCatalog([p], version).length > 0))
+      for (const wildcard of wildcards) {
+        const covered = all.filter(p => permissionGranted([wildcard], p))
+        const expected = covered.every(p => nameable.has(p)) ? [wildcard] : covered.filter(p => nameable.has(p))
+        expect(boundToCatalog([wildcard], version), `${wildcard} at version ${version}`).toEqual(expected)
+      }
+    }
+    // A domain the catalogue does not list: nothing is covered, so nothing grew under it.
+    expect(boundToCatalog(['nope:*'], 1)).toEqual(['nope:*'])
   })
 })
