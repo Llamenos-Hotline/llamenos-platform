@@ -165,6 +165,20 @@ describe('PlivoSMSAdapter', () => {
       expect(await adapter.validateWebhook(request)).toBe(false)
     })
 
+    it('keys the replay claim on what the signature covers, however the copy is encoded', async () => {
+      const captured = delivery(signed)
+      const copy = delivery(
+        { 'X-Plivo-Signature-Ma-V3': SIGNATURE },
+        'https://hotline.example/api/messaging/sms/webhook?b=2&hub=hub-1',
+        new URLSearchParams([...new URLSearchParams(BODY)].reverse()).toString().replaceAll('+', '%20'),
+      )
+      expect(await copy.clone().text()).not.toBe(await captured.clone().text())
+      expect(await adapter.validateWebhook(copy)).toBe(true)
+      expect(await adapter.replayKey(copy)).toBe(await adapter.replayKey(captured))
+      expect(await adapter.replayKey(delivery(signed, URL_WITH_QUERY, BODY.replace('uuid-1', 'uuid-2'))))
+        .not.toBe(await adapter.replayKey(captured))
+    })
+
     it('signs over the configured public base URL, not the host the request arrived on', async () => {
       const behindProxy = new PlivoSMSAdapter(authId, authToken, phoneNumber, 'https://hotline.example')
       const internal = URL_WITH_QUERY.replace('https://hotline.example', 'http://app:3000')

@@ -23,6 +23,7 @@ import type {
 import type { MessageDeliveryStatus } from '../../types'
 import { constantTimeEqual, hasWebhookSecret, missingWebhookSecretMessage } from '../webhook-secret'
 import { RBMClient } from './rbm-client'
+import { createLogger } from '../../lib/logger'
 import type {
   RBMDelivery,
   RBMSetupRequest,
@@ -32,6 +33,8 @@ import type {
   RBMSuggestion,
   RBMCardContent,
 } from './types'
+
+const logger = createLogger('messaging:rcs')
 
 const RECEIPT_STATUSES: Partial<Record<RBMUserEvent['eventType'], MessageDeliveryStatus>> = {
   DELIVERED: 'delivered',
@@ -80,16 +83,35 @@ export class RCSAdapter implements MessagingAdapter {
   }
 
   /**
+   * Is `data` an event of the configured agent? Events name it `<id>@rbm.goog`,
+   * and it may be configured with or without the domain.
+   */
+  private isForThisAgent(data: Buffer): boolean {
+    let event: unknown
+    try {
+      event = JSON.parse(data.toString('utf8'))
+    } catch {
+      return false
+    }
+    const agentId = typeof event === 'object' && event !== null && 'agentId' in event ? event.agentId : undefined
+    return agentId === this.config.agentId || agentId === `${this.config.agentId}@rbm.goog`
+  }
+
+  /**
    * `X-Goog-Signature` is the base64 HMAC-SHA512, keyed by the client token, of
-   * the decoded `message.data`. Fails closed: with no webhookSecret configured
-   * nothing can be authenticated, so nothing is accepted.
+   * the decoded `message.data`, and the event has to be the configured agent's.
+   * Fails closed: with no webhookSecret configured nothing can be authenticated,
+   * so nothing is accepted.
    */
   async validateWebhook(request: Request): Promise<boolean> {
     if (!hasWebhookSecret(this.config.webhookSecret)) return false
     const signature = request.headers.get('X-Goog-Signature')
     const data = await this.signedData(request)
     if (!signature || !data) return false
-    return constantTimeEqual(signature, createHmac('sha512', this.config.webhookSecret).update(data).digest('base64'))
+    if (!constantTimeEqual(signature, createHmac('sha512', this.config.webhookSecret).update(data).digest('base64'))) return false
+    if (this.isForThisAgent(data)) return true
+    logger.warn('A signed RBM event names another agent, or none — refused; check the configured agent ID')
+    return false
   }
 
   /**

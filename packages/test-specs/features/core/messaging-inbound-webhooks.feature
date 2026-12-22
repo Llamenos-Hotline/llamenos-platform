@@ -12,6 +12,10 @@ Feature: Inbound messaging webhooks
   X-Goog-Signature. Messaging config is deployment-wide, hence the
   "global-setting" tag.
 
+  Vonage signs the time it sends a delivery, which is accepted for five minutes
+  with sixty seconds of clock skew either way. An RCS event is accepted only for
+  the configured agent.
+
   Only Twilio's signature covers the URL and so the hub it names. On the other
   channels only the instance administrator says which hub a message is for: by
   giving a hub the receiving number (WhatsApp, Signal, SMS through Vonage) or by
@@ -57,26 +61,33 @@ Feature: Inbound messaging webhooks
     And the hub admin can decrypt the message "They followed me here"
 
     Examples:
-      | channel         | fault            |
-      | sms             | no signature     |
-      | sms             | the wrong secret |
-      | sms             | an altered body  |
-      | whatsapp        | no signature     |
-      | whatsapp        | the wrong secret |
-      | whatsapp        | an altered body  |
-      | vonage sms      | no signature     |
-      | vonage sms      | the wrong secret |
-      | vonage sms      | an altered body  |
-      | vonage messages | no signature     |
-      | vonage messages | the wrong secret |
-      | vonage messages | an altered body  |
-      | signal          | no signature     |
-      | signal          | the wrong secret |
-      | telegram        | no signature     |
-      | telegram        | the wrong secret |
-      | rcs             | no signature     |
-      | rcs             | the wrong secret |
-      | rcs             | an altered body  |
+      | channel         | fault                                  |
+      | sms             | no signature                           |
+      | sms             | the wrong secret                       |
+      | sms             | an altered body                        |
+      | whatsapp        | no signature                           |
+      | whatsapp        | the wrong secret                       |
+      | whatsapp        | an altered body                        |
+      | vonage sms      | no signature                           |
+      | vonage sms      | the wrong secret                       |
+      | vonage sms      | an altered body                        |
+      | vonage messages | no signature                           |
+      | vonage messages | the wrong secret                       |
+      | vonage messages | an altered body                        |
+      | signal          | no signature                           |
+      | signal          | the wrong secret                       |
+      | telegram        | no signature                           |
+      | telegram        | the wrong secret                       |
+      | rcs             | no signature                           |
+      | rcs             | the wrong secret                       |
+      | rcs             | an altered body                        |
+      | rcs             | an agent other than the configured one |
+      | vonage sms      | a signing time ten minutes old         |
+      | vonage sms      | a signing time five minutes ahead      |
+      | vonage sms      | no signing time                        |
+      | vonage messages | a signing time ten minutes old         |
+      | vonage messages | a signing time five minutes ahead      |
+      | vonage messages | no signing time                        |
 
   Scenario Outline: A replayed <channel> delivery is acknowledged and stores nothing more
     Given inbound "<channel>" messaging is configured for the deployment

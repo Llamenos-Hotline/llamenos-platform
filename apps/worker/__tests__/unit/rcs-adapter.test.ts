@@ -179,6 +179,33 @@ describe('RCSAdapter', () => {
       expect(await adapterNoSecret.validateWebhook(signed(VECTOR.data, forged))).toBe(false)
     })
 
+    /** An event signed with the client token, as Google signs whatever the agent's webhook receives. */
+    const signedEvent = (event: string) => {
+      const data = Buffer.from(event)
+      return signed(data.toString('base64'), createHmac('sha512', 'rcs-webhook-secret').update(data).digest('base64'))
+    }
+
+    it.each([
+      ['the agent configured by its full id', 'test-agent@rbm.goog', 'test-agent@rbm.goog'],
+      ['the agent configured without the RBM domain', 'test-agent', 'test-agent@rbm.goog'],
+      ['the agent named as it is configured', 'test-agent', 'test-agent'],
+    ])('accepts an event for %s', async (_case, configured, agentId) => {
+      const configuredAdapter = new RCSAdapter({ ...rcsConfig, agentId: configured })
+      expect(await configuredAdapter.validateWebhook(signedEvent(JSON.stringify({ ...userMessage, agentId })))).toBe(true)
+    })
+
+    it.each([
+      ['another agent', JSON.stringify({ ...userMessage, agentId: 'other-agent@rbm.goog' })],
+      ['an agent whose id only starts with ours', JSON.stringify({ ...userMessage, agentId: 'test-agent-2@rbm.goog' })],
+      ['our name under another domain', JSON.stringify({ ...userMessage, agentId: 'test-agent@example.com' })],
+      ['no agent', JSON.stringify({ ...userMessage, agentId: undefined })],
+      ['a receipt for another agent', JSON.stringify({ eventType: 'READ', messageId: 'm1', agentId: 'other-agent@rbm.goog' })],
+      ['data that is not JSON', 'test-agent@rbm.goog'],
+      ['data that is not an object', 'null'],
+    ])('refuses a rightly signed event for %s', async (_case, event) => {
+      expect(await adapter.validateWebhook(signedEvent(event))).toBe(false)
+    })
+
     it('reports the missing secret in channel status instead of probing RBM', async () => {
       const adapterNoSecret = new RCSAdapter(
         { ...rcsConfig, webhookSecret: '' },

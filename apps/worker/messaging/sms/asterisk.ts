@@ -33,6 +33,10 @@ export class AsteriskSMSAdapter implements MessagingAdapter {
     return this.delegate.validateWebhook(request)
   }
 
+  async replayKey(request: Request): Promise<string> {
+    return this.delegate.replayKey?.(request) ?? request.clone().text()
+  }
+
   async deliveryTarget(request: Request): Promise<DeliveryTarget> {
     return this.delegate.deliveryTarget(request)
   }

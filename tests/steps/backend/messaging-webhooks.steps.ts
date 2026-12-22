@@ -175,7 +175,10 @@ function messageBody(state: State, text: string): string {
     case 'sms':
       if (state.smsProvider === 'vonage') {
         // Vonage writes numbers without a leading "+".
-        return JSON.stringify({ msisdn: sender.phone.slice(1), to: state.receivingNumber.slice(1), text, messageId: id, type: 'text' })
+        return JSON.stringify({
+          msisdn: sender.phone.slice(1), to: state.receivingNumber.slice(1), text, messageId: id, type: 'text',
+          timestamp: String(Math.floor(now / 1000)), nonce: id,
+        })
       }
       if (state.smsProvider === 'vonage-messages') {
         return JSON.stringify({
@@ -307,9 +310,9 @@ function vonageSmsSigned(body: string, secret: string): string {
 }
 
 /** Vonage's Messages API: an HS256 token whose `payload_hash` is the SHA-256 of the body. */
-function vonageBearer(body: string, secret: string): string {
+function vonageBearer(body: string, secret: string, issuedAt: number | undefined): string {
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const claims = { iat: Math.floor(Date.now() / 1000), iss: 'Vonage', payload_hash: createHash('sha256').update(body).digest('hex') }
+  const claims = { iat: issuedAt, jti: randomBytes(16).toString('hex'), iss: 'Vonage', payload_hash: createHash('sha256').update(body).digest('hex') }
   const signed = `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}`
   return `Bearer ${signed}.${createHmac('sha256', secret).update(signed).digest('base64url')}`
 }
@@ -324,7 +327,7 @@ function providerDelivery(state: State, hubId: string, body: string, secret: str
     case 'sms': {
       if (state.smsProvider === 'vonage') return { hubId, headers, body: vonageSmsSigned(body, secret) }
       if (state.smsProvider === 'vonage-messages') {
-        headers['Authorization'] = vonageBearer(body, secret)
+        headers['Authorization'] = vonageBearer(body, secret, Math.floor(Date.now() / 1000))
         break
       }
       // The server signs over WEBHOOK_BASE_URL when configured, else the request's own origin.
@@ -607,6 +610,16 @@ When('a delivery of {string} arrives with {}', async ({ request, world }, text: 
   const state = getWebhooks(world)
   const body = messageBody(state, `${text} ${state.ref}`)
   state.faultedText = body
+  /** Signed correctly by Vonage, but for a moment `seconds` away from now, or for none. */
+  const vonageDated = (seconds: number | undefined): Delivery => {
+    const genuine = signedDelivery(state, body)
+    const signedAt = seconds === undefined ? undefined : Math.floor(Date.now() / 1000) + seconds
+    if (state.smsProvider === 'vonage') {
+      const params = { ...(JSON.parse(body) as Record<string, string>), timestamp: signedAt?.toString() }
+      return { ...genuine, body: vonageSmsSigned(JSON.stringify(params), state.secrets.signing) }
+    }
+    return { ...genuine, headers: { ...genuine.headers, Authorization: vonageBearer(body, state.secrets.signing, signedAt) } }
+  }
   const faulted: Record<string, () => Delivery> = {
     'no signature': () => providerDelivery(state, state.hubId, body, null),
     'the wrong secret': () => providerDelivery(state, state.hubId, body, randomBytes(24).toString('hex')),
@@ -615,6 +628,14 @@ When('a delivery of {string} arrives with {}', async ({ request, world }, text: 
       const signed = signedDelivery(state, body)
       const alter = (text: string) => text.replace(state.ref, `${state.ref}-altered`)
       return { ...signed, body: state.channel === 'rcs' ? rbmPush(alter(rbmEvent(signed.body))) : alter(signed.body) }
+    },
+    'a signing time ten minutes old': () => vonageDated(-600),
+    'a signing time five minutes ahead': () => vonageDated(300),
+    'no signing time': () => vonageDated(undefined),
+    // Signed correctly with this agent's client token, naming another agent.
+    'an agent other than the configured one': () => {
+      const event = { ...(JSON.parse(rbmEvent(body)) as object), agentId: 'another-agent@rbm.goog' }
+      return signedDelivery(state, rbmPush(JSON.stringify(event)))
     },
   }
   const build = faulted[fault]

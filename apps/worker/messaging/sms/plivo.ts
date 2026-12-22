@@ -1,4 +1,4 @@
-import { hasValidPlivoSignature } from '../../lib/plivo-signature'
+import { hasValidPlivoSignature, plivoSignedString } from '../../lib/plivo-signature'
 import { safeFetch } from '../../lib/safe-fetch'
 import type {
   MessagingAdapter,
@@ -64,6 +64,11 @@ export class PlivoSMSAdapter implements MessagingAdapter {
 
   async validateWebhook(request: Request): Promise<boolean> {
     return hasValidPlivoSignature(request, this.authToken, this.webhookBaseUrl)
+  }
+
+  /** Plivo signs its params sorted and decoded, so one delivery has many encodings. */
+  async replayKey(request: Request): Promise<string> {
+    return plivoSignedString(request, this.webhookBaseUrl)
   }
 
   /**

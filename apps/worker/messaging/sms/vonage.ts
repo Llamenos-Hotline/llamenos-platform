@@ -10,7 +10,7 @@ import type {
   MessageStatusUpdate,
 } from '../adapter'
 import { receivingNumber } from '../hub-binding'
-import { hasValidVonageJwt, hasValidVonageSmsSignature } from './vonage-signature'
+import { hasValidVonageJwt, hasValidVonageSmsSignature, vonageSmsSignedString } from './vonage-signature'
 import type { MessageDeliveryStatus } from '../../types'
 import type { MessagingChannelType } from '@shared/types'
 
@@ -47,6 +47,10 @@ interface VonageMessagesWebhook {
 type VonageWebhook = VonageSmsApiWebhook | VonageMessagesWebhook
 
 const isMessagesApi = (data: VonageWebhook): data is VonageMessagesWebhook => 'message_uuid' in data
+
+/** The Messages API's token; absent on an SMS API delivery, which carries `sig`. */
+const bearerToken = (request: Request): string | undefined =>
+  /^Bearer (\S+)$/.exec(request.headers.get('Authorization') ?? '')?.[1]
 
 /** The statuses of both APIs. */
 const DELIVERY_STATUSES: Record<string, MessageDeliveryStatus> = {
@@ -128,12 +132,18 @@ export class VonageSMSAdapter implements MessagingAdapter {
 
   async validateWebhook(request: Request): Promise<boolean> {
     if (!this.signatureSecret) return false
-    const token = /^Bearer (\S+)$/.exec(request.headers.get('Authorization') ?? '')?.[1]
+    const token = bearerToken(request)
     if (token) {
       return hasValidVonageJwt(token, new Uint8Array(await request.clone().arrayBuffer()), this.signatureSecret)
     }
     const params: unknown = await request.clone().json().catch(() => null)
     return hasValidVonageSmsSignature(params, this.signatureSecret)
+  }
+
+  /** The token hashes the body's bytes; `sig` covers the params, however they are written. */
+  async replayKey(request: Request): Promise<string> {
+    const signed = bearerToken(request) ? null : vonageSmsSignedString(await request.clone().json())
+    return signed ?? request.clone().text()
   }
 
   /**

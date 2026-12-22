@@ -39,6 +39,8 @@
     owner: "{{ deploy_user }}"
     group: "{{ deploy_group }}"
     mode: "0600"
+  # RECEIVE_WEBHOOK_URL carries the webhook secret, which --diff would print.
+  no_log: true
   notify: Restart signal service
 
 - name: Pull signal image

@@ -1,4 +1,5 @@
 import { TwilioAdapter } from './twilio'
+import { hasValidTwilioSignature } from '../lib/twilio-signature'
 import type {
   ProviderRetentionStatement,
   ProviderSettingEnforcement,
@@ -93,28 +94,6 @@ export class SignalWireAdapter extends TwilioAdapter {
     // SignalWire uses the same X-Twilio-Signature HMAC-SHA1 validation as Twilio
     // but may send X-SignalWire-Signature header instead
     const signature = request.headers.get('X-SignalWire-Signature') || request.headers.get('X-Twilio-Signature')
-    if (!signature) return false
-
-    const dataString = await this.signingInput(request)
-
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(this.authToken),
-      { name: 'HMAC', hash: 'SHA-1' },
-      false,
-      ['sign']
-    )
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-    const expected = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-    if (signature.length !== expected.length) return false
-    const aBuf = encoder.encode(signature)
-    const bBuf = encoder.encode(expected)
-    let result = 0
-    for (let i = 0; i < aBuf.length; i++) {
-      result |= aBuf[i] ^ bBuf[i]
-    }
-    return result === 0
+    return hasValidTwilioSignature(request, signature, this.authToken, this.webhookBaseUrl)
   }
 }
