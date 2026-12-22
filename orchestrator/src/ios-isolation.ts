@@ -158,7 +158,7 @@ export function classifyIosGateFile(path: string): IosGateFileClass {
   if (path === IOS_E2E_YML) return { kind: 'content', check: 'ios-e2e-yml' }
   if (IOS_GATE_HARNESS.includes(path)) return { kind: 'risky', why: 'run by the queue-only iOS jobs' }
   if (path === 'package.json') return { kind: 'content', check: 'package-json' }
-  if (path === 'bun.lock' || path === '.mise.toml' || /^tsconfig[^/]*\.json$/.test(path)) {
+  if (path === 'bun.lock' || path.startsWith('scripts/ci/patches/') || path === '.mise.toml' || /^tsconfig[^/]*\.json$/.test(path)) {
     return { kind: 'risky', why: 'toolchain the iOS gate bootstraps on macOS' }
   }
   return { kind: 'inert' }
