@@ -19,6 +19,7 @@ equivalents, if Asterisk is your edge) at the files inside
 `/etc/llamenos/sip-tls`.
 
 The full recipe, including the renewal reload that Let's Encrypt makes
-mandatory, is in `.env.example` under "Telephony: SIP TLS trust".
+mandatory, is in `docs/deployment/first-deploy.md` under
+"Serving a Let's Encrypt certificate on the SIP edge".
 
 **Never commit a certificate or a private key here.**

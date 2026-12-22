@@ -583,7 +583,7 @@ services:
       # entrypoint generates and serves a self-signed combined PEM, exactly as
       # before these were configurable. To serve a real certificate, mount it
       # via SIP_TLS_CERT_DIR and point these at it under /etc/llamenos/sip-tls
-      # — see .env.example, and note that a renewal needs `kamcmd tls.reload`.
+      # — see docs/deployment/first-deploy.md; a renewal needs `kamcmd tls.reload`.
       - KAMAILIO_TLS_CERT_FILE=${KAMAILIO_TLS_CERT_FILE:-}
       - KAMAILIO_TLS_KEY_FILE=${KAMAILIO_TLS_KEY_FILE:-}
       # What a client dials for TLS, written into Record-Route and Path: a

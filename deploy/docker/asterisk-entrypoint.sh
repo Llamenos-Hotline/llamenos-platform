@@ -39,8 +39,8 @@ chown asterisk:asterisk /var/cache/asterisk
 # that sets neither behaves byte for byte as before. They are TWO settings
 # because a real certificate is two files: Let's Encrypt via Caddy gives
 # `<domain>.crt` + `<domain>.key`, certbot `fullchain.pem` + `privkey.pem`, and
-# a single path cannot name either pair. See .env.example for the recipe that
-# points these at Caddy's Let's Encrypt storage.
+# a single path cannot name either pair. See docs/deployment/first-deploy.md for
+# the recipe that points these at Caddy's Let's Encrypt storage.
 #
 # The default lives OUTSIDE /etc/asterisk, which is mounted read-only.
 # sip-tls-cert.sh generates a self-signed keypair when none is present —
