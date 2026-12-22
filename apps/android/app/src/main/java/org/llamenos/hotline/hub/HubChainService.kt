@@ -323,7 +323,8 @@ class HubChainService @Inject constructor(
         return load(hubId)
     }
 
-    private suspend fun loadNow(hubId: String): Status {
+    /** [load], inside the hub's queue. [served]: grants read before this chain read, to judge against it ([GroupKeysService.sync]). */
+    private suspend fun loadNow(hubId: String, served: GroupKeysService.ServedGrants? = null): Status {
         val links = fetchLinks(hubId)
         val anchor = anchor(hubId)
         if (links.isEmpty()) {
@@ -335,7 +336,8 @@ class HubChainService @Inject constructor(
             if (anchor != null) put("anchor", json.encodeToJsonElement(ChainHead.serializer(), anchor))
         }
         val request = JsonObject(chain + ("op" to JsonPrimitive("verify")))
-        return try {
+        var unjudged: GroupKeysService.ServedGrants? = null
+        val status = try {
             val verified = json.decodeFromString<HubChainVerified>(crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
             if (verified.hub != hubId) return record(hubId, Status.Refused("chain_hub_mismatch", "the served chain is hub ${verified.hub}'s"))
@@ -344,14 +346,15 @@ class HubChainService @Inject constructor(
             // The keyring follows every verification: a new epoch is adopted on the chain
             // event, not at the next unlock (#2831). A key failure is logged and retried on
             // the next verification. It never turns a verified chain into a refused one.
-            try {
-                groupKeys.sync(hubId, chain, verified.state)
+            unjudged = try {
+                groupKeys.sync(hubId, chain, verified.state, served)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 AppLog.w("HubChainService", "the keyring did not load this verification", detail = "hub=$hubId", cause = e)
+                null
             }
-            record(hubId, Status.Verified(verified.head.seq, verified.head.hash, verified.alerts.size))
+            if (unjudged == null) record(hubId, Status.Verified(verified.head.seq, verified.head.hash, verified.alerts.size)) else null
         } catch (e: AnchorForkException) {
             record(hubId, Status.Fork(e.message ?: "chain_fork"))
         } catch (e: kotlinx.serialization.SerializationException) {
@@ -361,6 +364,10 @@ class HubChainService @Inject constructor(
             if (code == "chain_fork") forkOrBehind(hubId, links, anchor, e.message ?: code)
             else record(hubId, Status.Refused(code, e.message ?: code))
         }
+        // A grant this chain does not vouch for may be ahead of it: a rotation can commit
+        // between the two reads. The chain is read and verified once more, now after the
+        // grants, and the refusal — if it stands — is that chain's.
+        return status ?: loadNow(hubId, unjudged)
     }
 
     @Serializable

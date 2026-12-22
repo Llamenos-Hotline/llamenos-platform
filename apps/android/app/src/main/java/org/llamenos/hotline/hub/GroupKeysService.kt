@@ -260,23 +260,41 @@ class GroupKeysService @Inject constructor(
         synchronized(erasureNoticeLock) { _erasureRevoked.value = storedErasureNotices() }
     }
 
+    /** The grants one request served, and the user it served them to. */
+    class ServedGrants(val owner: String?, val grants: JsonArray)
+
     /**
      * Load a just-verified chain into the keyring and adopt this device's grants.
      * [chain] is exactly the input the crate verified (`links`, `userChains`,
      * `anchor`). Called by [HubChainService] inside the hub's serialised section.
+     *
+     * The chain and the grants are two requests, and the server commits a rotation's
+     * link with its grants: one landing between the two serves a grant the chain just
+     * read cannot vouch for yet. So a refusal is no verdict until the chain has been
+     * read AFTER the grants were. Such a sync records nothing and answers the grants it
+     * was served; the caller verifies the chain again and passes them back as [served].
+     * That chain holds the link of every grant the server had stored, so whatever the
+     * crate refuses then is refused: an alert. Answers `null` when the sync is complete.
+     * The crate makes every decision: a grant is adopted only for an epoch on the chain
+     * it has verified.
      */
-    suspend fun sync(hubId: String, chain: JsonObject, state: HubChainState? = null) {
-        if (!cryptoService.isUnlocked) return
-        _required.value = _required.value + (hubId to state?.groups.orEmpty().filter { cryptoService.signingPubkeyHex in it.members }.map { HeldEpoch(it.group, it.epoch) })
+    suspend fun sync(hubId: String, chain: JsonObject, state: HubChainState? = null, served: ServedGrants? = null): ServedGrants? {
+        if (!cryptoService.isUnlocked) return null
+        val me = cryptoService.signingPubkeyHex
+        _required.value = _required.value + (hubId to state?.groups.orEmpty().filter { me in it.members }.map { HeldEpoch(it.group, it.epoch) })
         cryptoService.v2Call(buildJsonObject { put("op", "loadHub"); put("chain", chain) }.toString())
-        val response = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/grants"))
+        // Another user's list says nothing about this one's grants: theirs are read afresh.
+        val readBeforeChain = served?.takeIf { it.owner == me }
+        val mine = readBeforeChain?.grants
+            ?: apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/grants"))["grants"]?.jsonArray
+            ?: JsonArray(emptyList())
         // The outbox first: an epoch this device made before a lock or a restart, whose
         // grants never reached the server, is held again from its own grant.
-        val outbox = outbox(hubId)
-        val grants = JsonArray(outbox + (response["grants"]?.jsonArray ?: JsonArray(emptyList())))
+        val grants = JsonArray(outbox(hubId) + mine)
         val adopted = json.decodeFromString<Adopted>(
             cryptoService.v2Call(buildJsonObject { put("op", "adoptGrants"); put("hub", hubId); put("grants", grants) }.toString()),
         )
+        if (adopted.alerts.isNotEmpty() && readBeforeChain == null) return ServedGrants(me, mine)
         if (adopted.alerts.isNotEmpty()) {
             AppLog.w(TAG, "key grants refused", detail = "hub=$hubId codes=${adopted.alerts.map { it.code }}")
         }
@@ -289,6 +307,7 @@ class GroupKeysService @Inject constructor(
         // chain never signed it, or it no longer verifies. Every other one stays until stored.
         val heldKeys = held.held.map { it.group to it.epoch }.toSet()
         updateOutbox(hubId) { entries -> entries.filter { (it.group to it.epoch) in heldKeys } }
+        return null
     }
 
     // ── The grant outbox ──

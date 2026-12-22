@@ -48,6 +48,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * Every chain read is numbered, and the stood-in crate verifies read `n` as head seq
  * `n`, so a [HubChainService.Status.Verified] names the read it came from. Every step
  * is ordered by a latch or a join; [HANG_SECONDS] only bounds a hang.
+ *
+ * Also what a verification does with a grant ahead of the chain it read (#3247): the
+ * stood-in crate adopts a grant of epoch `n` only once the chain it loaded is read `n`
+ * or later, as the real one adopts only an epoch on the chain it verified.
  */
 class HubChainReloadTest {
 
@@ -62,6 +66,18 @@ class HubChainReloadTest {
 
     /** Hold chain read [nth] at the server; returns (arrived, release). */
     private fun hold(nth: Int) = (CountDownLatch(1) to CountDownLatch(1)).also { synchronized(holds) { holds[nth] = it } }
+
+    /** The epochs of the grants the server serves this user, and how often it was asked. */
+    @Volatile
+    private var servedEpochs = emptyList<Int>()
+    private val grantReads = AtomicInteger()
+
+    /** The chain read the stood-in keyring last loaded, and the epochs it holds. */
+    @Volatile
+    private var loadedRead = 0
+    private val heldEpochs = sortedSetOf<Int>()
+
+    private fun grant(epoch: Int) = """{"group":"g","epoch":$epoch,"rkeyId":"r$epoch","ownerUser":"$signer"}"""
 
     private lateinit var server: MockWebServer
 
@@ -81,7 +97,10 @@ class HubChainReloadTest {
                         """{"links":[{"hub":"$hub","read":$n}],"hasMore":false}"""
                     }
                     path.endsWith("/sigchain") -> """{"links":[]}"""
-                    path.endsWith("/keys/grants") -> """{"grants":[]}"""
+                    path.endsWith("/keys/grants") -> {
+                        grantReads.incrementAndGet()
+                        """{"grants":[${servedEpochs.joinToString(",", transform = ::grant)}]}"""
+                    }
                     else -> return MockResponse().setResponseCode(404).setBody("""{"error":"Not Found"}""")
                 }
                 return MockResponse().setResponseCode(200).setBody(body)
@@ -137,17 +156,27 @@ class HubChainReloadTest {
             }
         }
         coEvery { v2Call(any()) } answers {
-            when (val op = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("op").jsonPrimitive.content) {
-                "loadHub" -> "{}"
-                "adoptGrants" -> """{"alerts":[]}"""
-                "heldEpochs" -> """{"held":[]}"""
+            val request = Json.parseToJsonElement(firstArg<String>()).jsonObject
+            when (val op = request.getValue("op").jsonPrimitive.content) {
+                "loadHub" -> {
+                    loadedRead = request.getValue("chain").jsonObject.getValue("links").jsonArray[0].jsonObject.getValue("read").jsonPrimitive.int
+                    "{}"
+                }
+                "adoptGrants" -> {
+                    val (known, unknown) = request.getValue("grants").jsonArray
+                        .map { it.jsonObject.getValue("epoch").jsonPrimitive.int }.partition { it <= loadedRead }
+                    heldEpochs += known
+                    """{"alerts":[${unknown.joinToString(",") { """{"hub":"$hub","group":"g","epoch":$it,"code":"unknown_epoch","detail":""}""" }}]}"""
+                }
+                "heldEpochs" -> """{"held":[${heldEpochs.joinToString(",") { """{"group":"g","epoch":$it}""" }}]}"""
                 else -> error("unexpected keyring op $op")
             }
         }
     }
 
     private val store = InMemoryKeyValueStore()
-    private val service by lazy { HubChainService(apiService, crypto, store, GroupKeysService(apiService, crypto, store)) }
+    private val groupKeys by lazy { GroupKeysService(apiService, crypto, store) }
+    private val service by lazy { HubChainService(apiService, crypto, store, groupKeys) }
     private val background = CoroutineScope(Dispatchers.Default)
 
     private fun <T> bounded(what: String, step: suspend () -> T): T = runBlocking {
@@ -266,6 +295,33 @@ class HubChainReloadTest {
         bounded("the cancelled verification") { first.join() }
         assertTrue(first.isCancelled)
         assertEquals(2, bounded("the reload") { reloaded.await() }.seq())
+    }
+
+    @Test
+    fun `a rotation committed between the chain read and the grants read is adopted, not refused`() {
+        // Its link is on the chain from read 2: the first chain read missed it.
+        servedEpochs = listOf(1, 2)
+
+        assertEquals(2, bounded("the load") { service.load(hub) }.seq())
+
+        assertEquals(emptyList<GroupKeysService.KeyAlert>(), groupKeys.keyAlerts.value[hub])
+        assertEquals(listOf(1, 2), groupKeys.heldEpochs.value[hub]?.map { it.epoch })
+        // The same grants are judged again: reading them afresh would reopen the window.
+        assertEquals(1, grantReads.get())
+        assertEquals(2, reads.get())
+    }
+
+    @Test
+    fun `a grant for an epoch the chain never signed is refused after one fresh read of the chain`() {
+        servedEpochs = listOf(1, 99)
+
+        bounded("the load") { service.load(hub) }
+
+        assertEquals(listOf(99 to "unknown_epoch"), groupKeys.keyAlerts.value[hub]?.map { it.epoch to it.code })
+        assertEquals(listOf(1), groupKeys.heldEpochs.value[hub]?.map { it.epoch })
+        // Bounded: a forged grant buys one more read, never a loop.
+        assertEquals(2, reads.get())
+        assertEquals(1, grantReads.get())
     }
 
     private companion object {
