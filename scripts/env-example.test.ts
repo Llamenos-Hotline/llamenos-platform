@@ -101,9 +101,9 @@ describe('the dev server starts from the copied example', () => {
     for (const key of ['ACCESS', 'SECRET']) {
       // Compose uses its default when the .env value is blank, and the documented
       // `docker compose -f deploy/docker/…` command does not read the root .env at all.
-      const fallback = new RegExp(`\\$\\{STORAGE_${key}_KEY:-([^}]+)\\}`).exec(compose)?.[1]
-      expect(fallback).toBeDefined()
-      expect(env[`STORAGE_${key}_KEY`]).toBe(fallback!)
+      const fallback = new RegExp(`\\$\\{STORAGE_${key}_KEY:-([^}]+)\\}`).exec(compose)?.[1] ?? ''
+      expect(fallback).not.toBe('')
+      expect(env[`STORAGE_${key}_KEY`]).toBe(fallback)
     }
   })
 })
