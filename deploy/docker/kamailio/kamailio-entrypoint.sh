@@ -27,8 +27,9 @@
 #   KAMAILIO_TLS_KEY_FILE=…/<domain>.key
 #   SIP_TLS_CA_FILE=            # publish no anchor; the chain is public
 #
-# See .env.example ("Telephony: SIP TLS trust") for the full recipe, including
-# the read-only mount and why a renewal needs `kamcmd tls.reload`.
+# See docs/deployment/first-deploy.md ("Serving a Let's Encrypt certificate on
+# the SIP edge") for the full recipe, including the read-only mount and why a
+# renewal needs `kamcmd tls.reload`.
 #
 # tls.cfg is RENDERED, not mounted: it holds the two paths literally and has no
 # variable expansion of its own, so the values can only reach Kamailio by

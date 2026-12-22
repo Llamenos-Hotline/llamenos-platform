@@ -6,7 +6,8 @@
  *
  *   Cargo.lock        cargo-deny with the repo's deny.toml (and its dated ignores), over ALL
  *                     features. RustSec publishes no severity rating, so every vulnerability is
- *                     `high`. `--exclude-dev` is what `bun audit --prod` is to `bun audit`.
+ *                     `high`. `--exclude-dev` is what `bun audit --prod` is to `bun audit`. A
+ *                     yanked crate is not an advisory and always blocks (deny.toml).
  *   Gemfile.lock      osv-scanner. Fastlane release tooling: tooling scope.
  *   requirements.txt  osv-scanner. The operator's Ansible controller: tooling scope.
  *   Package.resolved  osv-scanner, for pins that carry a version. Ships in the iOS app: production.
@@ -92,6 +93,13 @@ export interface Notice {
   readonly title: string
 }
 
+/** A locked version its registry has withdrawn. No advisory, so no severity or deadline: it blocks. */
+export interface Yanked {
+  readonly tree: string
+  readonly pkg: string
+  readonly version: string
+}
+
 interface DenyLine {
   readonly type?: string
   readonly fields?: {
@@ -106,7 +114,7 @@ interface DenyLine {
 }
 
 /** Parse `cargo deny --format json check advisories` (it reports on stderr). Ignored advisories arrive as notes. */
-export function parseCargoDeny(text: string, tree: string): { advisories: Advisory[]; notices: Notice[] } {
+export function parseCargoDeny(text: string, tree: string): { advisories: Advisory[]; notices: Notice[]; yanked: Yanked[] } {
   const what = `cargo deny output for ${tree}`
   const lines: DenyLine[] = []
   for (const l of text.split('\n')) {
@@ -124,6 +132,12 @@ export function parseCargoDeny(text: string, tree: string): { advisories: Adviso
     const hint = why.includes('--locked') ? ' — commit the Cargo.lock that `cargo metadata --manifest-path <crate>/Cargo.toml` writes' : ''
     throw new AuditUnreadableError(what, `no advisories summary, so the check did not finish: ${why}${hint}`)
   }
+  // cargo-deny only warns when it cannot look a crate up in the registry index, and passes.
+  const unchecked = lines.find((l) => l.type === 'diagnostic' && l.fields?.code === 'index-failure')?.fields
+  if (unchecked) {
+    const krate = unchecked.graphs?.[0]?.Krate
+    throw new AuditUnreadableError(what, `${unchecked.message}: ${krate?.name} ${krate?.version}`)
+  }
   const errors = lines.filter((l) => l.type === 'diagnostic' && l.fields?.severity === 'error')
   if (errors.length !== summary.errors) {
     throw new AuditUnreadableError(what, `summary counts ${summary.errors} error(s), ${errors.length} were reported`)
@@ -131,9 +145,14 @@ export function parseCargoDeny(text: string, tree: string): { advisories: Adviso
 
   const advisories: Advisory[] = []
   const notices: Notice[] = []
+  const yanked: Yanked[] = []
   for (const { fields } of errors) {
     const id = fields?.advisory?.id
     const krate = fields?.graphs?.[0]?.Krate
+    if (krate?.name && fields?.code === 'yanked') {
+      yanked.push({ tree, pkg: krate.name, version: krate.version ?? '' })
+      continue
+    }
     if (!id || !krate?.name) throw new AuditUnreadableError(what, `an error that names no advisory and crate: ${fields?.code} ${fields?.message}`)
     const title = fields.advisory?.title ?? ''
     if (fields.advisory?.informational) {
@@ -142,7 +161,7 @@ export function parseCargoDeny(text: string, tree: string): { advisories: Adviso
       advisories.push({ tree, pkg: krate.name, ghsa: id, severity: 'high', title, url: `https://rustsec.org/advisories/${id}`, range: krate.version ?? '' })
     }
   }
-  return { advisories, notices }
+  return { advisories, notices, yanked }
 }
 
 interface OsvReport {
@@ -241,12 +260,13 @@ export interface LockAudit {
   /** The subset that ships, as `bun audit --prod` is for the Bun trees. */
   readonly prod: readonly Advisory[]
   readonly notices: readonly Notice[]
+  readonly yanked: readonly Yanked[]
 }
 
 /** `check advisories` exits 1 when it reports an error and 0 when it does not; a panic after the summary (101) is not an answer. */
 function readCargoDeny(run: ScanRun, dir: string): ReturnType<typeof parseCargoDeny> {
   const report = parseCargoDeny(run.output, dir)
-  const expected = report.advisories.length + report.notices.length > 0 ? 1 : 0
+  const expected = report.advisories.length + report.notices.length + report.yanked.length > 0 ? 1 : 0
   if (run.status !== expected) {
     throw new AuditUnreadableError(`cargo deny in ${dir}`, `exit ${run.status}, but its report calls for exit ${expected}`)
   }
@@ -268,10 +288,12 @@ export function auditLocks(plan: LockPlan, cargo: CargoExec = cargoDeny, osv: Os
   const all: Advisory[] = []
   const prod: Advisory[] = []
   const notices: Notice[] = []
+  const yanked: Yanked[] = []
   for (const dir of plan.cargo) {
     const full = readCargoDeny(cargo(dir, false), dir)
     all.push(...full.advisories)
     notices.push(...full.notices)
+    yanked.push(...full.yanked)
     prod.push(...readCargoDeny(cargo(dir, true), dir).advisories)
   }
   for (const file of plan.osv) {
@@ -279,5 +301,5 @@ export function auditLocks(plan: LockPlan, cargo: CargoExec = cargoDeny, osv: Os
     all.push(...found)
     if (posix.basename(file) === 'Package.resolved') prod.push(...found)
   }
-  return { all, prod, notices }
+  return { all, prod, notices, yanked }
 }

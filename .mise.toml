@@ -3,7 +3,7 @@
 # Run `mise install` once to activate all tool versions.
 # Run `mise run --list` to see available tasks.
 #
-# Rust: NOT pinned here — apps/desktop/rust-toolchain.toml (1.85.0) and
+# Rust: NOT pinned here — apps/desktop/rust-toolchain.toml and
 # packages/crypto/rust-toolchain.toml (stable) handle per-workspace pinning.
 # mise respects rust-toolchain.toml automatically via rustup. Ensure rustup
 # is installed: https://rustup.rs — or install the `rust` backend via mise

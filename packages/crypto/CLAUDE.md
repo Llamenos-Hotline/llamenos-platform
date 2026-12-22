@@ -77,7 +77,7 @@ bun run crypto:fmt           # cargo fmt --check
 
 ## Curve backend (`curve25519-dalek`)
 
-Which field/scalar backend a build compiles decides whether RUSTSEC-2026-0620 (an AVX-512 scalar-multiplication bug in `curve25519-dalek` 1.1.0 to 5.0.0, patched in 5.1.0) could ever apply. Nothing in this repo opts in to AVX-512: no `avx512` feature, no `RUSTFLAGS`, no `target-cpu` / `target-feature`, no `.cargo/config.toml`, no nightly toolchain (`packages/crypto/rust-toolchain.toml` is `stable`, `apps/desktop/rust-toolchain.toml` is `1.90.0`, CI uses `dtolnay/rust-toolchain@stable`). Two defaults are easy to get wrong:
+Which field/scalar backend a build compiles decides whether RUSTSEC-2026-0620 (an AVX-512 scalar-multiplication bug in `curve25519-dalek` 1.1.0 to 5.0.0, patched in 5.1.0) could ever apply. Nothing in this repo opts in to AVX-512: no `avx512` feature, no `RUSTFLAGS`, no `target-cpu` / `target-feature`, no `.cargo/config.toml`, no nightly toolchain (`packages/crypto/rust-toolchain.toml` is `stable`, `apps/desktop/rust-toolchain.toml` pins a stable release, CI uses `dtolnay/rust-toolchain@stable`). Two defaults are easy to get wrong:
 
 - On `x86_64` the default is **not** `serial`: `curve25519-dalek` 4.1.x selects `simd` and chooses AVX2 at run time. Its AVX-512 path is additionally gated on a `nightly` cfg, which a stable toolchain never sets.
 - `curve25519-dalek` 5.x only selects its `avx512` backend at build time, when the target statically enables `avx512ifma` and `avx512vl`. The default `x86_64` target does not.

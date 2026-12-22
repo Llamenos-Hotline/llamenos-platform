@@ -23,8 +23,9 @@ unmaintained = "all"
 # reports only direct dependencies, so `lru` under `ratatui` passed.
 unsound = "all"
 
-# Always error on yanked crates — these are explicitly retracted.
-yanked = "warn"
+# Always error on yanked crates — these are explicitly retracted. The required
+# `audit` job fails on one, and on any crate whose yank status cannot be read.
+yanked = "deny"
 
 # Advisories we have explicitly assessed and accepted. This list is the ONLY
 # way an advisory may fail to fail the build, so:
@@ -39,22 +40,8 @@ yanked = "warn"
 #     ignored in one place must carry the same dated reason in both.
 #
 # Vulnerabilities are fixed by upgrading, not by ignoring. Every entry below is
-# an UNMAINTAINED crate or the one UNSOUND one (glib), all in apps/desktop's
-# Tauri-side dependency graph.
+# an UNMAINTAINED crate in apps/desktop's Tauri-side dependency graph.
 ignore = [
-  # tauri (and tray-icon, muda, wry) -> gtk 0.18 -> glib 0.18.5 (Linux GTK3).
-  # Unsound `VariantStrIter` iterator impls, fixed in glib >=0.20.0. No crate in
-  # the desktop graph calls it (searched 2026-12-21: only glib itself names
-  # `VariantStrIter` / `array_iter_str`).
-  #
-  # Tauri 2.13 fixes this and RUSTSEC-2024-0370 (gtk 0.19 -> glib 0.22, whose
-  # macros do not use proc-macro-error). It is a desktop upgrade, not a lockfile
-  # bump: Rust 1.90 -> 1.92 or later, webkit2gtk 2 -> 3, libappindicator
-  # 0.9 -> 0.10, and a trial resolve from `=2.12.4` took tauri-plugin-updater
-  # back to 2.12.0, which brings zip 4.6.1 with it. Tracked in #3958.
-  { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5 VariantStrIter unsoundness; no crate in the desktop graph calls it, and glib >=0.20 needs the Tauri 2.13 (gtk 0.19) desktop upgrade, tracked in #3958 [expires 2027-01-20]" },
-  # tauri -> tray-icon -> libappindicator -> gtk -> glib-macros -> proc-macro-error.
-  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 unmaintained; compile-time proc-macro only (via gtk-rs 0.18 glib-macros), absent from the shipped binary, gone with the Tauri 2.13 desktop upgrade, tracked in #3958 [expires 2027-01-20]" },
   # tauri-plugin-notification -> notify-rust -> zbus 5 and tauri-plugin-single-instance
   # -> zbus 5 (Linux D-Bus). zvariant/zbus_names/zvariant_derive were merged into
   # zbus 6.0.0, but the newest tauri-plugin-notification (2.8.1) and
