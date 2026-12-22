@@ -205,10 +205,13 @@ describe('VonageSMSAdapter', () => {
       ['no timestamp', { timestamp: undefined }],
       ['an empty timestamp', { timestamp: '' }],
       ['a timestamp that is not a number of seconds', { timestamp: '2024-01-01 12:00:00' }],
-      ['no nonce', { nonce: undefined }],
-      ['an empty nonce', { nonce: '' }],
     ])('refuses a rightly signed delivery with %s', async (_fault, changes) => {
       expect(await sms().validateWebhook(resigned(changes))).toBe(false)
+    })
+
+    // Signing adds `timestamp`. Vonage documents `nonce` for inbound messages only, so a receipt may have none.
+    it('accepts a delivery receipt that carries no nonce', async () => {
+      expect(await sms().validateWebhook(resigned({ nonce: undefined, status: 'delivered' }))).toBe(true)
     })
 
     it('accepts a timestamp sent as a number', async () => {

@@ -6,8 +6,10 @@
  *   the SHA-256 of the body.
  * - SMS API: a `sig` param among those in the JSON body, over the others.
  *
- * Both sign a time (`iat`, `timestamp`) and a nonce (`jti`, `nonce`). A delivery
- * without them, or outside the window of lib/webhook-freshness.ts, is refused.
+ * Both sign a time (`iat`, `timestamp`), and a delivery without one, or outside
+ * the window of lib/webhook-freshness.ts, is refused. A token must carry `jti`
+ * too. The SMS API's `nonce` is documented for inbound messages only, so none is
+ * demanded of it: where it is sent, the signature and the replay claim cover it.
  */
 import { createHash, createHmac } from 'node:crypto'
 import { timingSafeCompare } from '../../lib/timing-safe'
@@ -69,14 +71,13 @@ export function vonageSmsSignedString(params: unknown): string | null {
 export function hasValidVonageSmsSignature(params: unknown, signatureSecret: string): boolean {
   const canonical = vonageSmsSignedString(params)
   if (canonical === null || !isRecord(params)) return false
-  const { sig, timestamp, nonce } = params
+  const { sig, timestamp } = params
   if (typeof sig !== 'string') return false
   const method = SMS_SIGNATURE_METHODS[sig.length]
   return method !== undefined
     && timingSafeCompare(sig.toLowerCase(), createHmac(method, signatureSecret).update(canonical).digest('hex'))
     // Unix seconds, which Vonage sends as a string of digits.
     && /^\d+$/.test(String(timestamp)) && isFreshTimestamp(Number(timestamp))
-    && typeof nonce === 'string' && nonce !== ''
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
