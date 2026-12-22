@@ -367,6 +367,8 @@ describe('placeCommit — test work under a product scope', () => {
     'eslint.config.js',
     'apps/ios/Gemfile.lock',
     'apps/android/Gemfile',
+    'deploy/ansible/playbooks/render-compose-templates.yml',
+    'deploy/ansible/templates/compose/app.j2',
   ])('%s does not ship', (path) => {
     expect(touchesOnlyNonShippingPaths([path])).toBe(true)
   })
@@ -388,6 +390,9 @@ describe('placeCommit — test work under a product scope', () => {
     'signal-notifier/src/routes.ts',
     'deploy/docker/docker-compose.yml',
     'deploy/ansible/roles/llamenos-caddy/templates/caddy.j2',
+    // Near misses of the deleted compose templates: these are rendered.
+    'deploy/ansible/roles/llamenos-app/templates/compose/app.j2',
+    'deploy/ansible/templates/compose/loki.j2',
     'drizzle/0042_add_column.sql',
     // Scripts that reach a deployment: a fix in one of these is a real fix.
     'scripts/run-migrations.ts',
