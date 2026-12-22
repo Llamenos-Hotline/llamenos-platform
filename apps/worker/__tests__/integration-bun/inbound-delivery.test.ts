@@ -293,6 +293,55 @@ describe('identical deliveries', () => {
   })
 })
 
+describe('a delivery that batches several messages', () => {
+  const sender = () => `1555${randomDigits(7)}`
+
+  /** One signed Meta webhook holding these messages, as the signed single-message one holds one. */
+  function batch(hubId: string, to: string, fields: Array<{ from: string; text: string }>): Delivery {
+    const singles = fields.map((f) => JSON.parse(delivery('whatsapp', { hubId, to, ...f }).body) as {
+      entry: [{ changes: [{ value: { messages: object[] } }] }]
+    })
+    const [first, ...rest] = singles
+    for (const other of rest) first!.entry[0].changes[0].value.messages.push(...other.entry[0].changes[0].value.messages)
+    const body = JSON.stringify(first)
+    return { transport: 'whatsapp', body, headers: { ...JSON_TYPE, 'X-Hub-Signature-256': `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}` } }
+  }
+
+  it('at the same moment as identical copies: stores each message once', async () => {
+    const { hubId, number } = await owningHub()
+    const message = batch(hubId, number, [{ from: sender(), text: 'one' }, { from: sender(), text: 'two' }, { from: sender(), text: 'three' }])
+
+    const answers = await Promise.all(Array.from({ length: 4 }, () => send(message, hubId)))
+
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200])
+    expect(await conversationsOf(hubId)).toHaveLength(3)
+    expect(await messagesOf(hubId)).toHaveLength(3)
+    await removeHubs()
+  })
+
+  it('files an opt-out that is not its first message', async () => {
+    const { hubId, number } = await owningHub()
+    const stopper = sender()
+
+    expect((await send(batch(hubId, number, [{ from: sender(), text: 'hello' }, { from: stopper, text: 'STOP' }]), hubId)).status).toBe(200)
+
+    expect(await services.messagingSuppression.isSuppressed('whatsapp', [stopper])).toBe(true)
+    await removeHubs()
+  })
+
+  it('files an opt-out that is not its first message, even while no hub has the channel', async () => {
+    const hubId = await makeHub()
+    await makeHub()
+    const stopper = sender()
+
+    expect((await send(batch(hubId, uniqueNumber(), [{ from: sender(), text: 'hello' }, { from: stopper, text: 'STOP' }]), hubId)).status).toBe(503)
+
+    expect(await services.messagingSuppression.isSuppressed('whatsapp', [stopper])).toBe(true)
+    await db.delete(messagingSuppressions).where(eq(messagingSuppressions.channel, 'whatsapp'))
+    await removeHubs()
+  })
+})
+
 describe('different messages that share a provider id', () => {
   // Telegram numbers messages per chat and Signal by millisecond, so two people's
   // messages can carry the same id. Neither is a duplicate of the other.
