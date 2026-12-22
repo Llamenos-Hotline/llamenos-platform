@@ -111,6 +111,22 @@ function inboundExternalId(contactHash: string, externalId: string): string | un
   return externalId ? `${contactHash}:${externalId}` : undefined
 }
 
+/**
+ * The `external_id` a message we sent is stored under. Telegram numbers messages
+ * per chat, so its id alone names a different message in every chat. The chat is
+ * the contact's, named by the same per-hub hash as their inbound ids — never by
+ * the chat id, which is their Telegram user id. `out:` keeps the two apart: what
+ * they write in a group is numbered by the group, and could carry a reply's id.
+ */
+function sentExternalId(
+  conversation: { channelType: string; contactIdentifierHash: string },
+  externalId: string | undefined,
+): string | undefined {
+  return conversation.channelType === 'telegram' && externalId
+    ? `${conversation.contactIdentifierHash}:out:${externalId}`
+    : externalId
+}
+
 export interface ConversationFilters {
   hubId: string
   status?: ConversationStatus
@@ -816,7 +832,7 @@ export class ConversationsService {
           readerEnvelopes: input.readerEnvelopes,
           hasAttachments: input.hasAttachments ?? false,
           attachmentIds,
-          externalId: input.externalId,
+          externalId: input.direction === 'outbound' ? sentExternalId(conversation, input.externalId) : input.externalId,
           status: input.direction === 'outbound' ? (input.status ?? 'pending') : (input.status ?? 'sent'),
           failureReason: input.failureReason,
         })

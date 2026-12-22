@@ -28,7 +28,7 @@ import { hasHubPermission } from '@shared/permissions'
 
 const logger = createLogger('messaging')
 
-/** How long a delivery's replay slot is kept. A stored message stays a duplicate after that by its provider id. */
+/** How long an event's replay slot is kept. A stored message stays a duplicate after that by its provider id. */
 const REPLAY_WINDOW_S = 300
 
 const messaging = new Hono<AppEnv>()
@@ -79,9 +79,9 @@ messaging.get('/rcs/webhook', async (c) => {
  * webhookAuth provides content-type enforcement and IP allowlisting. Each adapter
  * validates its own provider-specific webhook signature.
  *
- * A delivery claims its replay slot only once it has been dealt with. For a message
- * that is the transaction that stores it, so any answer other than 200 leaves the
- * provider's retry to be processed in full (#3938).
+ * Each message or event of a delivery claims its own replay slot, and only once it
+ * has been dealt with. For a message that is the transaction that stores it, so any
+ * answer other than 200 leaves the provider's retry to do what is left (#3938, #3950).
  */
 messaging.post('/:channel/webhook',
   webhookAuth({
@@ -155,11 +155,60 @@ messaging.post('/:channel/webhook',
     throw err
   }
 
+  // One delivery can carry several messages and statuses (Meta batches them). Each
+  // is bound, claimed and stored on its own: one that fails leaves the others
+  // stored, and the provider's retry of the whole delivery adds only what is missing.
+  let events: Request[]
+  try {
+    events = adapter.splitDelivery ? await adapter.splitDelivery(c.req.raw) : [c.req.raw]
+  } catch (err) {
+    logger.error(`Failed to parse ${channel} webhook`, err)
+    return c.json({ error: 'Failed to parse message' }, 400)
+  }
+
+  const answers: Array<Response | null> = []
+  let failure: { error: unknown } | undefined
+  for (const event of events) {
+    try {
+      answers.push(await handleEvent(c, { adapter, channel, hubId, services }, event))
+    } catch (error) {
+      // The name only: the first is rethrown below, and a query error carries its parameters.
+      logger.error(`Failed to process a ${channel} webhook event`, { hubId, error: error instanceof Error ? error.name : typeof error })
+      failure ??= { error }
+    }
+  }
+  // Anything but a 200 has the provider send the delivery again.
+  if (failure) throw failure.error
+  const refused = answers.find((answer) => answer !== null && !answer.ok)
+  if (refused) return refused
+
+  if (answers.length > 0 && answers.every((answer) => answer === null)) {
+    logger.info(`Messaging webhook replay detected for ${channel}, returning idempotent 200`)
+    return new Response('OK', { status: 200 })
+  }
+  // Return 200 to acknowledge webhook (providers expect fast acknowledgment)
+  return c.json({ ok: true })
+})
+
+/**
+ * Deal with one message or event of an authenticated delivery, as `request`.
+ * Returns the answer it calls for, or null when it was already dealt with.
+ */
+async function handleEvent(
+  c: Context<AppEnv>,
+  { adapter, channel, hubId, services }: {
+    adapter: MessagingAdapter
+    channel: MessagingChannelType
+    hubId: string
+    services: Services
+  },
+  request: Request,
+): Promise<Response | null> {
   // The URL's word is not enough where the provider does not sign it: the same
   // delivery would pass at every hub's URL. Confirm the hub before anything acts on it.
   let target: DeliveryTarget
   try {
-    target = await adapter.deliveryTarget(c.req.raw)
+    target = await adapter.deliveryTarget(request)
   } catch (err) {
     logger.error(`Failed to parse ${channel} webhook`, err)
     return c.json({ error: 'Failed to parse message' }, 400)
@@ -169,19 +218,15 @@ messaging.post('/:channel/webhook',
     logger.error(`Messaging webhook for ${channel} was delivered to a hub it does not belong to — refused; check the webhook URL set at the provider`, { hubId })
     return c.json({ error: 'This delivery does not belong to the hub its URL names' }, 403)
   }
-  if (binding === 'unassigned') return refuseUnassigned(c, services, adapter, channel, hubId)
+  if (binding === 'unassigned') return refuseUnassigned(c, services, adapter, request, channel, hubId)
 
-  // W05-H02: Replay protection — return idempotent 200 for duplicate deliveries.
-  // Only read here. The slot is claimed when the delivery has been dealt with.
-  const deliveryKey = `${hubId}\n${await c.req.raw.clone().text()}`
-  const duplicate = () => {
-    logger.info(`Messaging webhook replay detected for ${channel}, returning idempotent 200`)
-    return new Response('OK', { status: 200 })
-  }
-  if (await isWebhookReplay(getDb(), channel, deliveryKey)) return duplicate()
-  /** Acknowledge a delivery that stores no message (a receipt, a reaction, a typing indicator). */
+  // W05-H02: Replay protection — an event already dealt with is acknowledged.
+  // Only read here. The slot is claimed once the event has been dealt with.
+  const eventKey = `${hubId}\n${await request.clone().text()}`
+  if (await isWebhookReplay(getDb(), channel, eventKey)) return null
+  /** Acknowledge an event that stores no message (a receipt, a reaction, a typing indicator). */
   const acknowledge = async () => {
-    await checkWebhookReplay(getDb(), channel, deliveryKey, REPLAY_WINDOW_S)
+    await checkWebhookReplay(getDb(), channel, eventKey, REPLAY_WINDOW_S)
     return c.json({ ok: true })
   }
 
@@ -191,7 +236,7 @@ messaging.post('/:channel/webhook',
   if (adapter.parseStatusWebhook) {
     try {
       // Normalize to array (Signal can batch multiple timestamps per receipt)
-      statusUpdates = [await adapter.parseStatusWebhook(c.req.raw) ?? []].flat()
+      statusUpdates = [await adapter.parseStatusWebhook(request) ?? []].flat()
     } catch {
       // Not a status update, continue to parse as message
     }
@@ -233,7 +278,7 @@ messaging.post('/:channel/webhook',
   // somebody who asked it to stop. Nothing else about the message is kept.
   if (await refuseIfChannelDisabled(services, hubId, channel)) {
     try {
-      const refused = await adapter.parseIncomingMessage(c.req.raw)
+      const refused = await adapter.parseIncomingMessage(request)
       if (isOptOut(refused.body)) await recordOptOut(services, refused, hubId, c.env.MESSAGING_HASH_KEY)
     } catch (err) {
       logger.error(`Could not check a refused ${channel} message for an opt-out`, err)
@@ -243,7 +288,7 @@ messaging.post('/:channel/webhook',
 
   // Signal-specific: handle reactions and typing indicators
   if (channel === 'signal' && adapter instanceof SignalAdapter) {
-    const event = await parseSignalEvent(adapter, c.req.raw)
+    const event = await parseSignalEvent(adapter, request)
 
     // Typing indicators — broadcast as ephemeral event
     if (event?.typing) {
@@ -279,7 +324,7 @@ messaging.post('/:channel/webhook',
   // Parse the incoming message
   let incoming: IncomingMessage
   try {
-    incoming = await adapter.parseIncomingMessage(c.req.raw)
+    incoming = await adapter.parseIncomingMessage(request)
   } catch (err) {
     logger.error(`Failed to parse ${channel} webhook`, err)
     return c.json({ error: 'Failed to parse message' }, 400)
@@ -293,7 +338,7 @@ messaging.post('/:channel/webhook',
 
   // Already stored, though its replay slot has expired: nothing below may run again.
   // A replayed START would otherwise lift an opt-out the person sent after it.
-  if (await services.conversations.isIncomingStored(senderHash, incoming.externalId)) return duplicate()
+  if (await services.conversations.isIncomingStored(senderHash, incoming.externalId)) return null
 
   // Who can read it, resolved before anything acts on the message (#1034): the
   // hub's own admin readers — its admins' registered devices and its escrow
@@ -349,9 +394,9 @@ messaging.post('/:channel/webhook',
   let convResult: StoredInbound
   try {
     convResult = await services.conversations.handleIncoming(incoming, senderHash, adminReaders, hubId, (tx) =>
-      checkWebhookReplay(tx, channel, deliveryKey, REPLAY_WINDOW_S))
+      checkWebhookReplay(tx, channel, eventKey, REPLAY_WINDOW_S))
   } catch (err) {
-    if (err instanceof DuplicateInboundError) return duplicate()
+    if (err instanceof DuplicateInboundError) return null
     if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId)
     throw err
   }
@@ -447,9 +492,8 @@ messaging.post('/:channel/webhook',
     }, undefined, hubId)
   )
 
-  // Return 200 to acknowledge webhook (providers expect fast acknowledgment)
   return c.json({ ok: true })
-})
+}
 
 /**
  * Refuse an inbound message no admin of its hub could read (#1034,
@@ -480,6 +524,7 @@ async function refuseUnassigned(
   c: Context<AppEnv>,
   services: Services,
   adapter: MessagingAdapter,
+  request: Request,
   channel: MessagingChannelType,
   hubId: string,
 ): Promise<Response> {
@@ -491,7 +536,7 @@ async function refuseUnassigned(
   )
   let refused: IncomingMessage | null = null
   try {
-    refused = await adapter.parseIncomingMessage(c.req.raw.clone())
+    refused = await adapter.parseIncomingMessage(request.clone())
   } catch {
     // A receipt or another event: there is no message to look for a STOP in.
   }
