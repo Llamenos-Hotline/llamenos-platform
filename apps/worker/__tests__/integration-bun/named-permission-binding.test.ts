@@ -169,6 +169,11 @@ class SignedHub {
     await this.append({ type: 'policy', kind: 'bundle', bundle, permissions, permsHash: bundlePermsHashMock(permissions) })
   }
 
+  /** Advance the chain to catalogue `version`; every bundle stays at the version it was signed under. */
+  async adopt(version: number): Promise<void> {
+    await this.append({ type: 'policy', kind: 'catalog', version })
+  }
+
   /** A new member holding `roleId`, whose bundle is signed as exactly `signed`. */
   async memberWith(roleId: string, signed: string[]): Promise<TestUser> {
     const member = await makeUser('member')
@@ -193,6 +198,8 @@ class SignedHub {
 
 const NAMED = ['shifts:manage', 'shifts:read', 'shifts:read-availability']
 const ALL = { shifts: 200, clockedIn: 200, availability: 200, reader: true }
+/** {@link ALL} at catalogue `version`: a version-1 chain has no `shift-availability` readers at all (#3949). */
+const allAt = (version: number) => ({ ...ALL, reader: version >= 2 })
 const NOTHING = { shifts: 403, clockedIn: 403, availability: 403, reader: false }
 
 type MakeRole = (hubId: string, permissions: string[]) => Promise<string>
@@ -218,7 +225,7 @@ describe('a role that names shift permissions, over HTTP', () => {
         const id = await make(hub.id, NAMED)
         const offered = (await hub.offered()).get(id)
         expect(offered).toEqual(NAMED)
-        expect(await hub.answers(await hub.memberWith(id, offered!))).toEqual(ALL)
+        expect(await hub.answers(await hub.memberWith(id, offered!))).toEqual(allAt(version))
       })
 
       it.each(NAMED)('is dropped whole when its signed bundle omits %s', async omitted => {
@@ -249,7 +256,7 @@ describe('wildcard and shipped roles, over HTTP', () => {
     // Version 1 has neither id to offer; a version-1 shifts:* keeps both anyway.
     expect(offered.includes('shifts:manage')).toBe(version === 2)
     expect(offered.includes('shifts:read-availability')).toBe(version === 2)
-    expect(await hub.answers(await hub.memberWith(id, offered))).toEqual(ALL)
+    expect(await hub.answers(await hub.memberWith(id, offered))).toEqual(allAt(version))
   })
 
   it.each([1, 2])('* at catalogue %i is never offered, and a bundle named after it confers nothing', async version => {
@@ -264,7 +271,31 @@ describe('wildcard and shipped roles, over HTTP', () => {
     const offered = await hub.offered()
     for (const r of DEFAULT_ROLES.filter(r => offered.has(r.id))) expect(offered.get(r.id), r.id).toEqual(expandPermissions(r.permissions, version))
     expect(offered.has('role-super-admin')).toBe(false)
-    expect(await hub.answers(hub.founder)).toEqual(ALL)
+    expect(await hub.answers(hub.founder)).toEqual(allAt(version))
     expect(await hub.answers(await hub.memberWith('role-volunteer', offered.get('role-volunteer')!))).toEqual({ ...NOTHING, shifts: 200 })
+  })
+})
+
+// #3949: a purpose's readers are served only where the chain has adopted it, and
+// only to roles whose signed bundle declares its permission: the members the crate
+// gives the purpose's group.
+describe('availability readers follow the signed chain, over HTTP', () => {
+  it('chain at 2, bundles still at 1: a wildcard is no reader until its bundle is re-signed; a named id is', async () => {
+    const hub = await SignedHub.found(1)
+    const wildcard = await platformRole(hub.id, ['shifts:*'])
+    const named = await platformRole(hub.id, NAMED)
+    const offered = await hub.offered()
+    const byWildcard = await hub.memberWith(wildcard, offered.get(wildcard)!)
+    const byName = await hub.memberWith(named, offered.get(named)!)
+    for (const member of [hub.founder, byWildcard, byName]) expect((await hub.answers(member)).reader).toBe(false)
+
+    await hub.adopt(2)
+    expect((await hub.answers(byName)).reader).toBe(true)
+    for (const member of [hub.founder, byWildcard]) expect(await hub.answers(member)).toEqual({ ...ALL, reader: false })
+
+    const upgraded = await hub.offered()
+    await hub.signBundle(wildcard, upgraded.get(wildcard)!)
+    await hub.signBundle('role-hub-admin', upgraded.get('role-hub-admin')!)
+    for (const member of [hub.founder, byWildcard, byName]) expect(await hub.answers(member)).toEqual(ALL)
   })
 })

@@ -50,6 +50,7 @@ import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { getErasureNotices, getGrantOutbox, updateErasureNotices, updateGrantOutbox, v2Call, v2OpenTier, v2SealTier, type ErasureNotices } from './platform'
 import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock, onUnlock } from './key-manager'
 import { utf8ToBytes, bytesToUtf8 } from '@shared/encoding'
+import { catalogVersionOf, readerPurposeIntroducedIn } from '@shared/permissions'
 
 /**
  * The unlocked user, whose devices' grants the keyring adopts — the key
@@ -389,19 +390,21 @@ function hubDoc(hubId: string, typeRef: string, docId: string): DocRef {
 
 // --- The admin-client jobs' steps (#2961 Models 3 and 5, A3, A4; run by lib/admin-jobs.ts) ---
 
-/** Every reader purpose the hub keeps a group for (`hub-chain-permissions.json` `readerPurposes`). */
-export const READER_PURPOSES: readonly string[] = Object.keys(vocabulary.readerPurposes).sort()
-
 /**
- * Every purpose group an admin's app keeps in a hub: the reader purposes, then
- * each channel's responders (`perm:conversations:claim-<channel>`), which a
- * waiting conversation's thread key is sealed to (#2961 decision 1, §2.7).
+ * Every purpose group an admin's app keeps in a hub whose chain is at
+ * `catalogVersion`: the reader purposes that version knows
+ * (`hub-chain-permissions.json`), then each channel's responders
+ * (`perm:conversations:claim-<channel>`), which a waiting conversation's thread
+ * key is sealed to (#2961 decision 1, §2.7).
+ *
+ * A purpose the chain has not adopted has no group there (#3949): the crate
+ * refuses its epoch (`chain_purpose_after_catalog`), so asking for one would
+ * stop the job before every group after it.
  */
-export const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = [
-  ...READER_PURPOSES.map(subject => ({ kind: 'purpose' as const, subject })),
-  ...RESPONDER_GROUPS,
-]
-
+export function hubPurposeGroups(catalogVersion: number): ReadonlyArray<{ kind: 'purpose'; subject: string }> {
+  const purposes = Object.keys(vocabulary.readerPurposes).filter(p => readerPurposeIntroducedIn(p) <= catalogVersion).sort()
+  return [...purposes.map(subject => ({ kind: 'purpose' as const, subject })), ...RESPONDER_GROUPS]
+}
 
 /**
  * The next `group_epoch` link this device should sign in a hub whose chain it
@@ -416,7 +419,7 @@ export const HUB_PURPOSE_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: strin
  */
 export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<V2Rotation | null> {
   const signer = user()
-  const missing = HUB_PURPOSE_GROUPS.find(target => !state.groups.some(g => g.kind === target.kind && g.subject === target.subject))
+  const missing = hubPurposeGroups(catalogVersionOf(state)).find(target => !state.groups.some(g => g.kind === target.kind && g.subject === target.subject))
   if (missing !== undefined) {
     return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: missing, reason: 'create' })
   }

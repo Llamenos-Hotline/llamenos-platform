@@ -473,5 +473,5 @@ export interface HubChainOps {
   verifyInvite: { request: HubInviteInput; answer: HubInviteVerified }
   build: { request: LinkIntentRequest; answer: UnsignedHubLink }
   usersNamed: { request: { links: HubChainLink[] }; answer: { users: string[] } }
-  vocabulary: { request: Record<string, never>; answer: { roleManagement: string; readerPurposes: Record<string, string[]> } }
+  vocabulary: { request: { catalogVersion?: number }; answer: { roleManagement: string; readerPurposes: Record<string, string[]> } }
 }

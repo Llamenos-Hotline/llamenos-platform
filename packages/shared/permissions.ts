@@ -748,14 +748,19 @@ export function rolesGrantAll(roleIds: readonly string[], required: readonly str
  * ({@link boundToCatalog}). THE resolution of a user's authority inside a hub:
  * {@link resolveHubPermissions} and the server's admin and reader predicates
  * both build on it.
+ *
+ * `resolve` is {@link boundToCatalog}, or {@link expandPermissions} for exactly
+ * what each signed bundle had to declare: the two differ only in a version-1
+ * wildcard's {@link V1_COMPATIBILITY} ids, which no bundle lists.
  */
 export function assignmentPermissions(
   assignment: Pick<HubRoleAssignment, 'roleIds' | 'catalogVersions'>,
   catalog: RoleCatalog,
+  resolve: (granted: readonly string[], version: number) => string[] = boundToCatalog,
 ): string[] {
   const out = new Set<string>()
   for (const id of assignment.roleIds) {
-    for (const p of boundToCatalog(permissionsOfRole(id, catalog), assignmentCatalogVersion(assignment, id))) out.add(p)
+    for (const p of resolve(permissionsOfRole(id, catalog), assignmentCatalogVersion(assignment, id))) out.add(p)
   }
   return [...out]
 }

@@ -179,7 +179,9 @@ describe('readersFor: who is in a purpose\'s reader set', () => {
     const readers = await readersOf(hubId, 'shift-availability')
     expect(readers).toContain(reader.deviceKey)
     expect(readers).toContain(founder.deviceKey) // role-hub-admin grants shifts:*
-    expect(readers).toContain(legacyAdmin.deviceKey) // v1 shifts:* already granted this capability
+    // A v1 bundle's shifts:* declares no such id: still an admin reader, not this one (#3949).
+    expect(readers).not.toContain(legacyAdmin.deviceKey)
+    expect(await readersOf(hubId, 'admin')).toContain(legacyAdmin.deviceKey)
     expect(readers).not.toContain(manager.deviceKey)
     expect(readers).not.toContain(volunteer.deviceKey)
   })

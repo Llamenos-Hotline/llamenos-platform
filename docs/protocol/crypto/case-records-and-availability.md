@@ -117,8 +117,9 @@ the two reads as `null`.
 **Readers.** The sealing device is always a reader. The others are the hub's
 `admin` reader set (§2.4.2) and the set of whoever else lists those rows: for an
 availability reason the `shift-availability` set (`shifts:read-availability`, the
-permission the hub-wide list requires), for an override note the `shift-overrides`
-set (`shifts:manage-overrides`). A reason is never sealed to every hub member, and
+permission the hub-wide list requires; empty until the hub's chain adopts catalogue
+version 2, so the reason then goes to the `admin` set alone), for an override note the
+`shift-overrides` set (`shifts:manage-overrides`). A reason is never sealed to every hub member, and
 readers are fixed at write time: a member granted the permission later does not
 open earlier text. A client with no `admin` reader refuses to write. The server refuses (422) a field whose envelopes
 name no admin recipient, and 503 when the hub has no admin recipient at all (§4.7

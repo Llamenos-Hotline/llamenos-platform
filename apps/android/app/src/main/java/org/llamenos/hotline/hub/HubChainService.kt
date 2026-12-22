@@ -34,6 +34,7 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.protocol.ChainHead
 import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.HubChainVerified
@@ -348,7 +349,7 @@ class HubChainService @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("HubChainService", "hub $hubId: the keyring did not load this verification: ${e.message}")
+                AppLog.w("HubChainService", "the keyring did not load this verification", detail = "hub=$hubId", cause = e)
             }
             record(hubId, Status.Verified(verified.head.seq, verified.head.hash, verified.alerts.size))
         } catch (e: AnchorForkException) {
@@ -572,7 +573,7 @@ class HubChainService @Inject constructor(
                 // The keyring holds the secret of the link that never landed until it
                 // next loads the chain, and refuses to grant while it does.
                 runCatching { loadNow(hubId) }
-                    .onFailure { android.util.Log.w("HubChainService", "hub $hubId: could not re-verify after a refused append: ${it.message}") }
+                    .onFailure { AppLog.w("HubChainService", "could not re-verify after a refused append", detail = "hub=$hubId", cause = it) }
                 // A caller cancelled during that re-verification gets its cancellation, not the refusal.
                 currentCoroutineContext().ensureActive()
                 throw e
@@ -589,7 +590,18 @@ class HubChainService @Inject constructor(
     @Serializable
     data class Vocabulary(val roleManagement: String, val readerPurposes: Map<String, List<String>>)
 
-    suspend fun vocabulary(): Vocabulary = json.decodeFromString(crate(buildJsonObject { put("op", "vocabulary") }))
+    /**
+     * The newest vocabulary, or — given a chain's [catalogVersion] — the one that chain
+     * has adopted: only its reader purposes may have a group in the hub (#3949).
+     */
+    suspend fun vocabulary(catalogVersion: Int? = null): Vocabulary = json.decodeFromString(
+        crate(
+            buildJsonObject {
+                put("op", "vocabulary")
+                catalogVersion?.let { put("catalogVersion", it) }
+            },
+        ),
+    )
 
     suspend fun managesRoles(state: HubChainState, user: String): Boolean {
         val held = permissionsOf(user, state) ?: return false
@@ -683,7 +695,7 @@ class HubChainService @Inject constructor(
                     throw e
                 } catch (e: Exception) {
                     // The grant stands; the group stays rotation pending for `maintain-groups`.
-                    android.util.Log.w("HubChainService", "hub $hubId: the grant stands; its first-member rotation stopped: ${e.message}")
+                    AppLog.w("HubChainService", "the grant stands; its first-member rotation stopped", detail = "hub=$hubId", cause = e)
                 }
                 _verified.value[hubId] ?: signedIn
             } else {
@@ -732,7 +744,7 @@ class HubChainService @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("HubChainService", "hub $hubId: the $cause stands; a key rotation is pending: ${e.message}")
+            AppLog.w("HubChainService", "the change stands; a key rotation is pending", detail = "hub=$hubId change=$cause", cause = e)
         }
         try {
             groupKeys.grantPendingEpochs(hubId)
@@ -741,7 +753,7 @@ class HubChainService @Inject constructor(
         } catch (e: Exception) {
             // Not forgotten: the outbox keeps this user's own, the result below counts
             // their groups, and the grant-pending-epochs job retries them.
-            android.util.Log.w("HubChainService", "hub $hubId: some grants of the new epochs are not yet stored: ${e.message}")
+            AppLog.w("HubChainService", "some grants of the new epochs are not yet stored", detail = "hub=$hubId", cause = e)
         }
         val rotations = groupKeys.refreshRotationPending(hubId).filter(due).map { it.group }
         val ungranted = groupKeys.awaitingGrants.value[hubId].orEmpty()

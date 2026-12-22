@@ -258,7 +258,8 @@ const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, heldEpochs
 const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
-const HUB_PURPOSE_SUBJECTS = (await import('./group-keys')).HUB_PURPOSE_GROUPS.map(g => g.subject)
+/** The groups of a hub whose chain is at catalogue 1, as this file's chains are. */
+const HUB_PURPOSE_SUBJECTS = (await import('./group-keys')).hubPurposeGroups(1).map(g => g.subject)
 
 afterEach(() => cleanup())
 

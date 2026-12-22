@@ -80,6 +80,12 @@ class HubChainRemovalRotationTest {
     /** The crate vocabulary's reader purposes. */
     private var readerPurposes = mapOf<String, List<String>>()
 
+    /** The catalogue version the chain is at, absent at version 1 as the crate leaves it. */
+    private var chainCatalog: Int? = null
+
+    /** The reader purposes the crate names only from catalogue version 2 on. */
+    private val purposesFrom2 = setOf("shift-availability")
+
     /** The rotation policies the chain declares: group id to period in days. */
     private val rotations = mutableMapOf<String, Int>()
 
@@ -143,7 +149,7 @@ class HubChainRemovalRotationTest {
         )
         val head = """{"seq":$seq,"hash":"${hash(seq)}"}"""
         return """{"alerts":[],"head":$head,"hub":"$hub","stateHash":"${hash(0)}","state":{"bootstrap":0,"founder":"$signer",
-            "bundles":$bundles,"connectors":[],"groups":${groupsJson()},"head":$head,"hub":"$hub","members":$members,"rotations":${rotationsJson()},"userHeads":[]}}"""
+            "bundles":$bundles,"connectors":[],"groups":${groupsJson()},"head":$head,"hub":"$hub","members":$members,"rotations":${rotationsJson()},"userHeads":[]${chainCatalog?.let { ""","catalogVersion":$it""" }.orEmpty()}}}"""
     }
 
     private fun groupsJson(): String {
@@ -178,7 +184,11 @@ class HubChainRemovalRotationTest {
                 "usersNamed" -> """{"users":[]}"""
                 "verify" -> verifiedJson()
                 "verifySigchain" -> """{"activeDevicePubkeys":["$signer"],"headSeq":1,"headHash":"${hash(1)}"}"""
-                "vocabulary" -> """{"roleManagement":"hubs:manage-members","readerPurposes":${Json.encodeToString(readerPurposes)}}"""
+                "vocabulary" -> {
+                    val at = parse(firstArg())["catalogVersion"]?.jsonPrimitive?.int ?: 2
+                    val known = readerPurposes.filterKeys { at >= 2 || it !in purposesFrom2 }
+                    """{"roleManagement":"hubs:manage-members","readerPurposes":${Json.encodeToString(known)}}"""
+                }
                 else -> error("unexpected hub-chain op $op")
             }
         }
@@ -633,6 +643,19 @@ class HubChainRemovalRotationTest {
         )
         // Each new epoch's own grant went with its link.
         assertTrue(granted.containsAll(listOf("g-admin", "g-members", "fax")))
+    }
+
+    // #3949: the crate refuses a group for a purpose the chain has not adopted, and the job
+    // signs the first missing one, so asking for it would stop every group after it.
+    @Test
+    fun `maintain-groups creates only the purposes the chain has adopted`() {
+        readerPurposes = mapOf("shift-availability" to listOf("shifts:read-availability"), "shift-overrides" to listOf("shifts:manage-overrides"))
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(listOf("create:g-shift-overrides"), appended)
+        // The chain adopts version 2: the next run creates the group it was missing.
+        chainCatalog = 2
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
+        assertEquals(listOf("create:g-shift-overrides", "create:g-shift-availability"), appended)
     }
 
     @Test

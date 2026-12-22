@@ -2990,7 +2990,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `verifyInvite` | [`HubInviteInput`] | [`HubInviteVerified`] |
 /// | `build` | [`LinkIntentRequest`] | [`UnsignedHubLink`] (for hosts whose key is outside a crate session) |
 /// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder, each user a role link names), sorted |
-/// | `vocabulary` | `{}` | `{roleManagement, readerPurposes, catalogVersion}`: the permission ids the chain evaluates and the newest catalogue version this crate knows, so no host restates them |
+/// | `vocabulary` | `{catalogVersion?}` | `{roleManagement, readerPurposes, catalogVersion}`: the permission ids the chain evaluates and the newest catalogue version this crate knows, so no host restates them. Given a chain's `catalogVersion`, `readerPurposes` holds only what that version knows: the purpose groups a hub at it may have |
 pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
     Ok(match op {
         "verify" => serde_json::to_value(verify_hub_chain(&parse(request, op)?)?)?,
@@ -3023,11 +3023,29 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
             )?)?
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,
-        "vocabulary" => serde_json::json!({
-            "roleManagement": ROLE_MANAGEMENT,
-            "readerPurposes": RULES.purposes_at(RULES.current()),
-            "catalogVersion": RULES.current(),
-        }),
+        "vocabulary" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct R {
+                catalog_version: Option<u64>,
+            }
+            let r: R = parse(request, op)?;
+            let at = r.catalog_version.unwrap_or(RULES.current());
+            if !(1..=RULES.current()).contains(&at) {
+                return Err(rej(
+                    "chain_catalog_unknown",
+                    format!(
+                        "this verifier knows catalogue versions 1 to {}, not {at}",
+                        RULES.current()
+                    ),
+                ));
+            }
+            serde_json::json!({
+                "roleManagement": ROLE_MANAGEMENT,
+                "readerPurposes": RULES.purposes_at(at),
+                "catalogVersion": RULES.current(),
+            })
+        }
         "usersNamed" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -3502,6 +3520,22 @@ pub(crate) mod tests {
             vocab["readerPurposes"]["admin"],
             serde_json::json!(["notes:read-all", "settings:manage"])
         );
+        // #3949: a host asks which purposes a chain has adopted, so it never
+        // tries to create a group the chain refuses.
+        let known = |at: u64, purpose: &str| {
+            call("vocabulary", serde_json::json!({"catalogVersion": at})).unwrap()["readerPurposes"]
+                .get(purpose)
+                .is_some()
+        };
+        assert!(!known(1, "shift-availability"));
+        assert!(known(1, "shift-overrides"));
+        assert!(known(2, "shift-availability"));
+        assert!(vocab["readerPurposes"].get("shift-availability").is_some());
+        for unknown in [0, catalogue_version() + 1] {
+            let err =
+                call("vocabulary", serde_json::json!({"catalogVersion": unknown})).unwrap_err();
+            assert_eq!(err.code(), "chain_catalog_unknown");
+        }
         // `usersNamed` names each signer once.
         let named = call("usersNamed", serde_json::json!({"links": [g.link, p.link]})).unwrap();
         assert_eq!(named["users"], serde_json::json!([a]));

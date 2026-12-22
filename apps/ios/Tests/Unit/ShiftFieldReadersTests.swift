@@ -26,6 +26,12 @@ struct ShiftFieldReadersTests {
         }
     }
 
+    /// A hub whose chain has not adopted `shift-availability` serves an empty second set
+    /// (#3949): the reason is sealed to the admins alone, never refused.
+    @Test func anEmptySecondSetLeavesTheAdmins() throws {
+        #expect(try ShiftFieldReaders.compose(admin: [admin], others: []) == [admin])
+    }
+
     @Test func adminsComeFirstAndKeysAreDeduplicatedCaseInsensitively() throws {
         let readers = try ShiftFieldReaders.compose(admin: [admin.uppercased()], others: [manager, admin])
         #expect(readers == [admin, manager])

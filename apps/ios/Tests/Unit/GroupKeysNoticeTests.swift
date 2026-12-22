@@ -170,6 +170,22 @@ struct MobileGroupMaintenanceTests {
         ])
     }
 
+    /// #3949: the crate refuses a group for a purpose the chain has not adopted, and the
+    /// job signs the first missing one, so asking for it would stop every group after it.
+    @Test func aHubKeepsOnlyThePurposesItsChainHasAdopted() throws {
+        let crypto = CryptoService()
+        let chain = HubChainService(
+            apiService: APIService(cryptoService: crypto, hubContext: HubContext()),
+            cryptoService: crypto,
+            keychainService: KeychainService()
+        )
+        let atVersion1 = try chain.vocabulary(catalogVersion: 1).readerPurposes
+        #expect(atVersion1["shift-availability"] == nil)
+        #expect(atVersion1["shift-overrides"] != nil)
+        #expect(try chain.vocabulary(catalogVersion: 2).readerPurposes["shift-availability"] != nil)
+        #expect(try chain.vocabulary().readerPurposes["shift-availability"] != nil)
+    }
+
     @Test func theWeeklyRotationIsDeclaredOnceForAdminAndMembersOnly() throws {
         let fresh = try Self.state(groups: [
             Self.group("ga", subject: "admin"), Self.group("gm", subject: "members"),

@@ -458,9 +458,9 @@ final class GroupKeysService: @unchecked Sendable {
     }
 
     /// Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
-    /// vocabulary names (`readerPurposes`), sorted, then each channel's responders, which
+    /// vocabulary names for the hub chain's catalogue version (`readerPurposes`), sorted, then each channel's responders, which
     /// a waiting conversation's thread key is sealed to (#2961 decision 1, §2.7).
-    /// Desktop's `HUB_PURPOSE_GROUPS` is the same list; the channels and the responders
+    /// Desktop's `hubPurposeGroups` is the same list; the channels and the responders
     /// subject come from the generated `SealedConstants`.
     static func hubPurposeSubjects(readerPurposes: some Collection<String>) -> [String] {
         readerPurposes.sorted() + SealedConstants.threadChannels.map(SealedConstants.respondersSubject)

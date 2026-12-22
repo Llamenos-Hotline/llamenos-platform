@@ -648,8 +648,12 @@ final class HubChainService: @unchecked Sendable {
     /// The permission ids the chain evaluates, from the crate — never restated here.
     struct Vocabulary: Decodable { let roleManagement: String; let readerPurposes: [String: [String]] }
 
-    func vocabulary() throws -> Vocabulary {
-        try JSONDecoder().decode(Vocabulary.self, from: try crate(["op": "vocabulary"]))
+    /// The newest vocabulary, or — given a chain's `catalogVersion` — the one that chain has
+    /// adopted: only its reader purposes may have a group in the hub (#3949).
+    func vocabulary(catalogVersion: Int? = nil) throws -> Vocabulary {
+        var request: [String: Any] = ["op": "vocabulary"]
+        if let catalogVersion { request["catalogVersion"] = catalogVersion }
+        return try JSONDecoder().decode(Vocabulary.self, from: try crate(request))
     }
 
     /// What the verified `state` grants `user`: `["*"]` for the founder during the

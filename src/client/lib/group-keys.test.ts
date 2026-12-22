@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HubChainState } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, SealedHeader } from '@protocol/schemas/sealed'
+import { CATALOG_VERSION } from '@shared/permissions'
 
 const USER = 'a'.repeat(64)
 const GROUP = 'b'.repeat(32)
@@ -86,13 +87,15 @@ vi.mock('./api', () => ({
 }))
 
 const gk = await import('./group-keys')
+/** The groups of a hub whose chain is at the newest catalogue, which {@link state} is. */
+const PURPOSE_GROUPS = gk.hubPurposeGroups(CATALOG_VERSION)
 
 function header(over: Partial<SealedHeader> = {}): SealedHeader {
   return { tier: 4, rk: 1, rid: GROUP, epoch: 1, head: HEAD, enc: '0'.repeat(2240), ct: '0'.repeat(96), ...over }
 }
 
 function state(over: Partial<HubChainState> = {}): HubChainState {
-  return { groups: [], rotations: [], members: [], bundles: [], ...over } as unknown as HubChainState
+  return { catalogVersion: CATALOG_VERSION, groups: [], rotations: [], members: [], bundles: [], ...over } as unknown as HubChainState
 }
 
 const purpose = (subject: string, group = GROUP) => ({ group, kind: 'purpose' as const, subject, epoch: 1, format: 2, pk: '00', reason: 'create' as const, members: [] as string[] })
@@ -118,18 +121,37 @@ beforeEach(() => {
 describe('nextGroupEpochLink', () => {
   it('creates the first missing reader-purpose group before anything else', async () => {
     mocks.answers.rotateGroup = { seq: 5 }
-    const all = gk.HUB_PURPOSE_GROUPS.map(g => g.subject)
+    const all = PURPOSE_GROUPS.map(g => g.subject)
     const have = state({ groups: all.slice(1).map((s, i) => purpose(s, String(i).repeat(32))) })
     expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 5 })
     expect(mocks.calls).toEqual([{ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { kind: 'purpose', subject: all[0] }, reason: 'create' } }])
   })
 
+  // #3949: the crate refuses a group for a purpose the chain has not adopted, and
+  // the job signs the first missing one. Asked for `shift-availability`, a hub at
+  // version 1 would never get `shift-overrides` or a responders group.
+  it('at catalogue 1, skips the purposes a later version introduced and creates the rest', async () => {
+    mocks.answers.rotateGroup = { seq: 5 }
+    const v1 = gk.hubPurposeGroups(1).map(g => g.subject)
+    expect(PURPOSE_GROUPS.map(g => g.subject).filter(s => !v1.includes(s))).toEqual(['shift-availability'])
+    for (const catalogVersion of [undefined, 1]) {
+      mocks.calls = []
+      const have = state({ catalogVersion, groups: ['admin', 'call-history', 'members'].map((s, i) => purpose(s, String(i).repeat(32))) })
+      await gk.nextGroupEpochLink('hub-1', have, HEAD)
+      expect(mocks.calls.map(c => (c.request as { target: unknown }).target)).toEqual([{ kind: 'purpose', subject: 'shift-overrides' }])
+    }
+    // Once the chain adopts version 2, the same hub gets the new group.
+    mocks.calls = []
+    await gk.nextGroupEpochLink('hub-1', state({ catalogVersion: 2, groups: v1.map((s, i) => purpose(s, String(i).repeat(32))) }), HEAD)
+    expect(mocks.calls.map(c => (c.request as { target: unknown }).target)).toEqual([{ kind: 'purpose', subject: 'shift-availability' }])
+  })
+
   it("creates every channel's responders group once the reader purposes exist (#2961 §2.7)", async () => {
     mocks.answers.rotateGroup = { seq: 6 }
-    const have = state({ groups: gk.READER_PURPOSES.map((s, i) => purpose(s, String(i).repeat(32))) })
+    const have = state({ groups: PURPOSE_GROUPS.map(g => g.subject).filter(s => !s.startsWith('perm:')).map((s, i) => purpose(s, String(i).repeat(32))) })
     expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 6 })
     expect(mocks.calls).toEqual([{ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { kind: 'purpose', subject: 'perm:conversations:claim-sms' }, reason: 'create' } }])
-    expect(gk.HUB_PURPOSE_GROUPS.filter(g => g.subject.startsWith('perm:')).map(g => g.subject)).toEqual([
+    expect(PURPOSE_GROUPS.filter(g => g.subject.startsWith('perm:')).map(g => g.subject)).toEqual([
       'perm:conversations:claim-sms',
       'perm:conversations:claim-whatsapp',
       'perm:conversations:claim-signal',
@@ -144,7 +166,7 @@ describe('nextGroupEpochLink', () => {
     const theirs = { group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [] }
     mocks.answers.rotationPending = { pending: [theirs, due] }
     mocks.answers.rotateGroup = { seq: 9 }
-    const have = state({ groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))) })
+    const have = state({ groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))) })
     expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 9 })
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
     expect(gk.groupKeysPendingWork('hub-1')?.rotationPending).toEqual([theirs, due])
@@ -152,7 +174,7 @@ describe('nextGroupEpochLink', () => {
 
   it('answers null once every group exists and none is pending rotation', async () => {
     mocks.answers.rotationPending = { pending: [] }
-    const have = state({ groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, String(i).repeat(32))) })
+    const have = state({ groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, String(i).repeat(32))) })
     expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toBeNull()
     expect(mocks.calls.map(c => c.op)).toEqual(['rotationPending'])
   })
@@ -205,7 +227,7 @@ describe('scheduledRotationDue (decision 4)', () => {
     mocks.answers.rotationPending = { pending: [] }
     mocks.answers.rotateGroup = { seq: 12 }
     const have = state({
-      groups: gk.HUB_PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))),
+      groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))),
       rotations: [{ group: GROUP, periodDays: 7 }],
     })
     const key = `${gk.EPOCH_FIRST_SEEN_KEY}:hub-sched:${GROUP}:1`

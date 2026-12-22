@@ -223,12 +223,12 @@ function canAct(state: AdminState): boolean {
  * `required` — read from `hubRoles` only, never from the global `roles`, so a
  * super-admin's `*` reaches no hub. Empty for a user who is inactive or erased.
  */
-function hubsWhereGranted(state: AdminState, catalog: RoleCatalog, required: readonly string[]): string[] {
-  return canAct(state) ? hubsWhereRolesGrant(state.hubRoles, catalog, required) : []
+function hubsWhereGranted(state: AdminState, catalog: RoleCatalog, required: readonly string[], resolve?: typeof expandPermissions): string[] {
+  return canAct(state) ? hubsWhereRolesGrant(state.hubRoles, catalog, required, resolve) : []
 }
 
 /** {@link hubsWhereGranted} for roles alone: whether the user can act is a separate, server-side fact. */
-function hubsWhereRolesGrant(hubRoles: readonly HubRoleAssignment[], catalog: RoleCatalog, required: readonly string[]): string[] {
+function hubsWhereRolesGrant(hubRoles: readonly HubRoleAssignment[], catalog: RoleCatalog, required: readonly string[], resolve?: typeof expandPermissions): string[] {
   const grantedByHub = new Map<string, Set<string>>()
   for (const assignment of hubRoles) {
     // Same backstop as resolveHubRoleIds: another hub's role confers nothing here.
@@ -236,7 +236,7 @@ function hubsWhereRolesGrant(hubRoles: readonly HubRoleAssignment[], catalog: Ro
     // Each role bounded to its chain bundle's catalogue version (#3648) — the
     // same resolution resolveHubPermissions makes for the permission guards.
     const granted = grantedByHub.get(assignment.hubId) ?? new Set<string>()
-    for (const p of assignmentPermissions(usable, catalog)) granted.add(p)
+    for (const p of assignmentPermissions(usable, catalog, resolve)) granted.add(p)
     grantedByHub.set(assignment.hubId, granted)
   }
   return [...grantedByHub]
@@ -258,6 +258,16 @@ function hubsWhereHubAdmin(state: AdminState, catalog: RoleCatalog): string[] {
  */
 export function holdsInHub(state: AdminState, hubId: string, required: readonly string[], catalog: RoleCatalog): boolean {
   return hubsWhereGranted(state, catalog, required).includes(hubId)
+}
+
+/**
+ * {@link holdsInHub}, counting only what `state`'s signed bundles declare
+ * (#3949): a version-1 `shifts:*` still passes the guards of the two ids it
+ * reached before they were catalogued, but no signature names it a reader. The
+ * crate derives a purpose group's members from the same declared ids.
+ */
+export function declaredInHub(state: AdminState, hubId: string, required: readonly string[], catalog: RoleCatalog): boolean {
+  return hubsWhereGranted(state, catalog, required, expandPermissions).includes(hubId)
 }
 
 /**
@@ -506,7 +516,8 @@ export async function listAdminPubkeys(db: Executor, hubId: string | undefined):
 
 /**
  * The pubkeys (Ed25519 auth keys) of every member of `hubId` who holds, in that
- * hub, every permission in `required` and could act on it: the same candidate
+ * hub, every permission in `required` by a signed declaration
+ * ({@link declaredInHub}) and could act on it: the same candidate
  * filter as the admin count (active, un-erased, no erasure in flight, signing
  * key not revoked). `listAdminPubkeys` is this with the admin minimum. None
  * when `hubId` is undefined.
@@ -519,7 +530,7 @@ export async function listHolderPubkeys(
   if (hubId === undefined) return []
   const catalog = await loadRoleCatalog(db)
   const candidates = await loadCandidateAdmins(db, [hubId])
-  return candidates.filter(candidate => holdsInHub(candidate, hubId, required, catalog)).map(candidate => candidate.pubkey)
+  return candidates.filter(candidate => declaredInHub(candidate, hubId, required, catalog)).map(candidate => candidate.pubkey)
 }
 
 /**

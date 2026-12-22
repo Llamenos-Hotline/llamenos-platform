@@ -180,6 +180,12 @@ async function verifyHubLinks(db: Reader, links: HubChainLink[]): Promise<HubCha
   }
 }
 
+/** {@link HubChainService.catalogVersion}, for a module that holds only a database. */
+export async function hubCatalogVersion(db: Reader, hubId: string): Promise<number> {
+  const links = await allHubLinks(db, hubId)
+  return links.length === 0 ? CATALOG_VERSION : catalogVersionOf((await verifyHubLinks(db, links)).state)
+}
+
 /**
  * Where a `group_epoch` link's grants are verified and stored, in the
  * transaction that appends it (`GroupKeysService.putRotationGrantsInTx`). An
@@ -250,8 +256,7 @@ export class HubChainService {
    * hub with no chain (service-level fixtures only) is at the newest.
    */
   async catalogVersion(hubId: string): Promise<number> {
-    const state = await this.state(hubId)
-    return state ? catalogVersionOf(state) : CATALOG_VERSION
+    return hubCatalogVersion(this.db, hubId)
   }
 
   /**

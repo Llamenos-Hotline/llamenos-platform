@@ -13,13 +13,13 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import android.util.Log
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.api.failureMessage
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.ConversationThreadKeys
 import org.llamenos.hotline.hub.ThreadOpenOutcome
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.DecryptedMessage
 import org.llamenos.hotline.model.LlamenosEvent
 import org.llamenos.hotline.model.SendMessageRequest
@@ -277,7 +277,7 @@ class ConversationsViewModel @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "conversation ${conversation.id}: the thread key could not be brought current: ${e.message}")
+            AppLog.w(TAG, "the thread key could not be brought current", detail = "conversation=${conversation.id}", cause = e)
         }
     }
 
@@ -586,7 +586,7 @@ class ConversationsViewModel @Inject constructor(
                 deliveryFailed = message.status == "failed",
             )
             is ThreadOpenOutcome.Failed -> {
-                Log.w(TAG, "message ${message.id} did not open: ${outcome.code}")
+                AppLog.w(TAG, "a message did not open", detail = "message=${message.id} code=${outcome.code}")
                 null
             }
             ThreadOpenOutcome.NoKeyForThisDevice, null -> null

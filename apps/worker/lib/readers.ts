@@ -34,6 +34,7 @@ import type { Database } from '../db'
 import { CATALOG_VERSION, READER_PURPOSE_PERMISSIONS, SUBJECT_READER_PURPOSE_PERMISSIONS, permissionIntroducedIn, readerPurposeIntroducedIn, type HubRoleAssignment, type Permission, type RoleCatalog } from '@shared/permissions'
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
 import { ServiceError } from '../services/service-error'
+import { hubCatalogVersion } from '../services/hub-chain'
 import { resolveEncryptionPubkeys } from './encryption-keys'
 import { adminStateOf, holdsInHub, listHolderPubkeys } from './hub-admin'
 import { hpkeRecipientPubkey, type HpkeRecipientPubkey } from './hpke-recipient'
@@ -92,16 +93,24 @@ export const HUB_ESCROW_MANAGE_PERMISSIONS: readonly string[] = hubEscrowManageP
 
 /**
  * The reader set of `hubId` for `purpose`: the registered device X25519 keys
- * of every member holding the purpose's permissions in that hub. Deduplicated,
- * in a stable order.
+ * of every member whose signed bundles declare the purpose's permissions in
+ * that hub. Deduplicated, in a stable order.
+ *
+ * Empty for a purpose the hub's chain has not adopted (#3949): the hub has no
+ * such reader yet, exactly as the crate refuses it a purpose group
+ * (`chain_purpose_after_catalog`). What the purpose seals goes to the `admin`
+ * set alone until an admin signs the upgrade.
  *
  * A holder with no registered device contributes nothing — there is no key to
  * address them by, and inventing one is the defect `HpkeRecipientPubkey`
- * exists to prevent. An EMPTY set is possible only on a hub that breaks the
- * last-admin invariant; callers that seal must refuse it
- * (A8), never store under it.
+ * exists to prevent. An EMPTY `admin` set is possible only on a hub that breaks
+ * the last-admin invariant; callers that seal must refuse it (A8), never store
+ * under it.
  */
 export async function readersFor(db: Database, hubId: string, purpose: ReaderPurpose): Promise<HpkeRecipientPubkey[]> {
+  // Every chain has the version-1 purposes, so only a later one costs a chain read.
+  const since = readerPurposeIntroducedIn(purpose)
+  if (since > 1 && since > await hubCatalogVersion(db, hubId)) return []
   return deviceReaders(db, await listHolderPubkeys(db, hubId, READER_PURPOSE_PERMISSIONS[purpose]))
 }
 

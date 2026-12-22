@@ -1,6 +1,5 @@
 package org.llamenos.hotline.hub
 
-import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +30,7 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.protocol.ChainHead
 import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.SealedConstants
@@ -231,7 +231,7 @@ class GroupKeysService @Inject constructor(
         return try {
             json.decodeFromString<Map<String, List<String>>>(raw)
         } catch (e: kotlinx.serialization.SerializationException) {
-            Log.e(TAG, "the stored erasure-revoke notices are unreadable: ${e.message}")
+            AppLog.e(TAG, "the stored erasure-revoke notices are unreadable", cause = e)
             emptyMap()
         }
     }
@@ -278,7 +278,7 @@ class GroupKeysService @Inject constructor(
             cryptoService.v2Call(buildJsonObject { put("op", "adoptGrants"); put("hub", hubId); put("grants", grants) }.toString()),
         )
         if (adopted.alerts.isNotEmpty()) {
-            Log.w(TAG, "hub $hubId: ${adopted.alerts.size} grant(s) refused: ${adopted.alerts.map { it.code }}")
+            AppLog.w(TAG, "key grants refused", detail = "hub=$hubId codes=${adopted.alerts.map { it.code }}")
         }
         val held = json.decodeFromString<Held>(
             cryptoService.v2Call(buildJsonObject { put("op", "heldEpochs"); put("hub", hubId) }.toString()),
@@ -392,9 +392,9 @@ class GroupKeysService @Inject constructor(
 
     /**
      * Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
-     * vocabulary names ([readerPurposes]), sorted, then each channel's responders, which a
+     * vocabulary names for the hub chain's catalogue version ([readerPurposes]), sorted, then each channel's responders, which a
      * waiting conversation's thread key is sealed to (#2961 decision 1, §2.7). Desktop's
-     * `HUB_PURPOSE_GROUPS` is the same list; the channels and the responders subject come
+     * `hubPurposeGroups` is the same list; the channels and the responders subject come
      * from the generated [SealedConstants].
      */
     fun hubPurposeSubjects(readerPurposes: Collection<String>): List<String> =
@@ -517,7 +517,7 @@ class GroupKeysService @Inject constructor(
             } catch (e: CryptoException) {
                 // No secret for this header on this device, or the crate refused it: it
                 // stays pending for a device that can, and the next run tries again.
-                Log.w(TAG, "hub $hubId: a stale header was not re-wrapped: ${e.message}")
+                AppLog.w(TAG, "a stale header was not re-wrapped", detail = "hub=$hubId", cause = e)
                 continue
             }
             val body = buildJsonObject {

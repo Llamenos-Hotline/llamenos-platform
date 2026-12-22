@@ -168,16 +168,19 @@ readersFor(hub, purpose) =
                         u an active member of hub with no erasure in flight
                           and an unrevoked signing key,
                         u's roles IN hub (users.hub_roles for hub, never the
-                          global users.roles) together grant every permission
+                          global users.roles) together declare every permission
                           in READER_PURPOSE_PERMISSIONS[purpose] }
+    = {}  when hub's chain has not adopted the catalogue version that
+          introduced purpose
 ```
 
-| Purpose        | Permissions held in the hub                | Operator decision |
-|----------------|--------------------------------------------|-------------------|
-| `admin`        | `settings:manage` + `notes:read-all` (the admin minimum) | D1 |
-| `call-history` | `calls:read-history`                       | D2 |
-| `shift-overrides` | `shifts:manage-overrides`              | #2778 |
-| `shift-availability` | `shifts:read-availability`          | #2821 |
+| Purpose        | Since catalogue | Permissions held in the hub                | Operator decision |
+|----------------|-----------------|--------------------------------------------|-------------------|
+| `admin`        | 1 | `settings:manage` + `notes:read-all` (the admin minimum) | D1 |
+| `members`      | 1 | none: every member of the hub              | #2961 |
+| `call-history` | 1 | `calls:read-history`                       | D2 |
+| `shift-overrides` | 1 | `shifts:manage-overrides`              | #2778 |
+| `shift-availability` | 2 | `shifts:read-availability`          | #2821 |
 
 **Subject readers.** Some records are additionally sealed to the one member
 they are *about*. A subject reader purpose maps to permissions in
@@ -199,6 +202,16 @@ Rules:
   against the live role definitions (`READER_PURPOSE_PERMISSIONS` in
   `packages/shared/permissions.ts`, evaluated by `holdsInHub` in
   `apps/worker/lib/hub-admin.ts`). No role id or name appears in the rule.
+- **A purpose has readers only where the hub's chain has adopted it, and only
+  through a signed declaration** (#3949). Below the catalogue version that
+  introduced a purpose, the set is empty and no purpose group exists: the crate
+  refuses one (`chain_purpose_after_catalog`), and `maintain-groups` does not
+  ask for it. At or above it, a member counts by the permission ids their signed
+  bundles declare (`declaredInHub`). A version-1 `shifts:*` still passes the
+  guard for `shifts:read-availability` without declaring it (permissions.md
+  §7.8), so its holder can list availability blocks but is no reader of their
+  reasons until the bundle is signed again. The server's set and the crate's
+  group membership therefore name the same members.
 - **The `admin` set is the admin invariant.** Its holders are exactly the
   admins the hub last-admin invariant (§4.15) refuses to let reach zero, so a
   hub that keeps an admin keeps an admin reader as soon as that admin registers
@@ -222,7 +235,8 @@ Rules:
 - **Zero readers is an invariant violation, never a fallback** (A8: "a write
   with zero readers must never be possible ... refuse, alert the operator, and
   log loudly. Do NOT add a quarantine or 'store unreadable' fallback."). A
-  writer that finds an empty set refuses the write.
+  writer that finds an empty `admin` set refuses the write. An empty set for a
+  second purpose adds no reader: the record is sealed to the `admin` set.
 - **Readers are fixed at write time.** A reader added later (a new admin, a new
   device) does not gain earlier records. The one exception is a format-1
   report's assignee, whom an admin client adds to the report's existing

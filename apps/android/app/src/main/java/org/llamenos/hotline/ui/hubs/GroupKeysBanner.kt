@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,6 +27,7 @@ import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.GroupKeysService
 import org.llamenos.hotline.hub.HubChainService
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.LlamenosEvent
 import javax.inject.Inject
 
@@ -172,7 +172,7 @@ class GroupKeysViewModel @Inject constructor(
                     } catch (e: Exception) {
                         // "Could not check" is not a verdict: the next ring or the sealing
                         // gate verifies again.
-                        Log.w("GroupKeysViewModel", "hub ${attributed.hubId}: could not re-verify after a key change: ${e.message}")
+                        AppLog.w("GroupKeysViewModel", "could not re-verify after a key change", detail = "hub=${attributed.hubId}", cause = e)
                     }
                 }
             }

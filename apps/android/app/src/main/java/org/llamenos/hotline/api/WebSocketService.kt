@@ -577,7 +577,7 @@ class WebSocketService @Inject constructor(
                 val doorbell = strictJson.decodeFromString<HubKeysRelayEvent>(content)
                 LlamenosEvent.HubKeysChanged(doorbell.change.value)
             } catch (_: Exception) {
-                android.util.Log.w("WebSocketService", "Dropped a hub keys event that does not match its schema")
+                AppLog.w("WebSocketService", "Dropped a hub keys event that does not match its schema")
                 null
             }
         }

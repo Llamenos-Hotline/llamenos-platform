@@ -146,7 +146,8 @@ links remain valid; the added `shifts:read-availability` requirement applies to 
 a version-1 hub that names only `shifts:manage` therefore no longer lists availability blocks. This
 is intended: the reasons are sealed to the holders of `shifts:read-availability`, so listing them is
 granted by that name. To give a role both, name both and sign its bundle again. A role that holds
-`shifts:*` keeps both.
+`shifts:*` keeps both. In a version-1 bundle that lets it list the blocks, not open the reasons: it is
+a reader only once its re-signed bundle declares `shifts:read-availability` (§2.4.2).
 
 #### Bans
 
@@ -364,7 +365,8 @@ used to break when the catalogue grew:
     bundle omits it is dropped whole, and an empty bundle confers nothing. There is no exception for
     roles that predate this rule: sign the role's bundle again to restore it.
   - **A version-1 `shifts:*` keeps both** without its bundle listing them, and is offered for signing
-    without them.
+    without them. It passes the guards of both; it is in no reader set by them, because no signature
+    declares them (§2.4.2).
 
   Everywhere else they are version-2 ids.
 - **What a device signs with nobody looking, and what waits for an admin.** No signature may cover

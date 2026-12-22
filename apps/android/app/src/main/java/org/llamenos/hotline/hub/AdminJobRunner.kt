@@ -223,7 +223,7 @@ class AdminJobRunner @Inject constructor(
                         hubChain.appendIntents(hubId) { current ->
                             revocationsFor(hubChain, current.state, signer, user).also { if (it.isNotEmpty()) signed = true }
                         }
-                    }.onFailure { Log.w(TAG, "revoke-erased-members in hub $hubId: an erased member stays on the chain", it) }
+                    }.onFailure { AppLog.w(TAG, "an erased member stays on the chain", detail = "hub=$hubId", cause = it) }
                     if (signed) hubChain.groupKeys.noteErasureRevoked(hubId, user)
                     // A cancelled run signs nobody else out: `runCatching` caught its
                     // cancellation too. The notice above is shown first, whatever landed.
@@ -258,9 +258,10 @@ class AdminJobRunner @Inject constructor(
             id = "maintain-groups",
             applies = { hubChain, state, signer -> hubChain.managesRoles(state, signer) },
             run = { hubChain, _, hubId, signer, _ ->
-                val readerPurposes = hubChain.vocabulary().readerPurposes.keys
                 hubChain.appendKeyringLinks(hubId) { verified, head ->
                     if (hubChain.managesRoles(verified.state, signer)) {
+                        // Only the purposes this chain has adopted (absent: version 1, #3949).
+                        val readerPurposes = hubChain.vocabulary(verified.state.catalogVersion ?: 1).readerPurposes.keys
                         hubChain.groupKeys.nextGroupEpochLink(hubId, verified.state, head, readerPurposes)
                     } else {
                         null

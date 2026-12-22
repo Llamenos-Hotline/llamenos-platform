@@ -1,6 +1,5 @@
 package org.llamenos.hotline.hub
 
-import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +19,7 @@ import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.protocol.HubChainGroup
 import org.llamenos.protocol.Message
 import org.llamenos.protocol.PostThreadGenerationBody
@@ -155,7 +155,7 @@ class ThreadKeysService @Inject constructor(
                 )
             } catch (e: CryptoException) {
                 val code = rejectionCode(e)
-                if (code != "no_held_epoch") Log.w(TAG, "conversation $conversationId: generation ${generation.record.gen} refused: $code")
+                if (code != "no_held_epoch") AppLog.w(TAG, "a thread key generation was refused", detail = "conversation=$conversationId gen=${generation.record.gen} code=$code")
             }
         }
         return generations
@@ -253,7 +253,7 @@ class ThreadKeysService @Inject constructor(
             throw e
         } catch (e: Exception) {
             // Messages sealed straight to the reader groups still open without the generations.
-            Log.w(TAG, "conversation $conversationId: generations could not be loaded: ${e.message}")
+            AppLog.w(TAG, "thread key generations could not be loaded", detail = "conversation=$conversationId", cause = e)
         }
         return messages.associate { message ->
             message.id to try {

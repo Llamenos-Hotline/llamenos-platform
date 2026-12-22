@@ -221,7 +221,8 @@ GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides|members|
 Auth: Required (hub member)
 Response: { "hubId": string, "purpose": "admin" | "call-history" | "shift-overrides" | "members" | "shift-availability", "recipients": hex64[] }  // HubReadersResponse
 // The hub's reader set for the purpose (§2.4.2): X25519 device keys of every member holding the
-// purpose's permissions in this hub's own role assignments (`members` needs none). Never an Ed25519
+// purpose's permissions in this hub's own role assignments (`members` needs none), counting only
+// ids their signed bundles declare. Empty for a purpose the hub's chain has not adopted (§2.4.2). Never an Ed25519
 // identity key, never ADMIN_DECRYPTION_PUBKEY, never a super-admin's device unless it holds the
 // permissions through a role in this hub. `purpose` outside the enum is 400. The hub's escrow key is
 // not in it: escrow is an rkind 3 grant of every format-2 group epoch to the chain's `escrow_set` key
