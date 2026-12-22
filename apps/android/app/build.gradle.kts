@@ -782,7 +782,9 @@ abstract class CheckReleaseLibraryLogcat @Inject constructor(
                     }
                 }
             }
+            // Scanned: keep both out of the task's cached output.
             listing.delete()
+            dex.delete()
         }
         logger.lifecycle("release logcat: ${dexes.size} dex files, calls with a Throwable: ${withThrowable.size}")
 
