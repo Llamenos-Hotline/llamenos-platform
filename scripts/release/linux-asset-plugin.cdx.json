@@ -1,0 +1,15 @@
+{
+  "type": "library",
+  "bom-ref": "tauri-gstreamer-plugin/libgsttauriasset.so@0.0.2",
+  "name": "libgsttauriasset.so",
+  "version": "0.0.2",
+  "description": "GStreamer plugin prebuilt by the Tauri project (release gst-plugin-tauri-v0.0.2) and copied into the Linux x86_64 .deb and .rpm by Tauri's bundler. Shipped but not loaded: the Tauri protocol-asset feature is off.",
+  "hashes": [{ "alg": "SHA-256", "content": "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8" }],
+  "externalReferences": [
+    { "type": "vcs", "url": "https://github.com/tauri-apps/tauri-gstreamer-plugin" },
+    {
+      "type": "distribution",
+      "url": "https://github.com/tauri-apps/tauri-gstreamer-plugin/releases/download/gst-plugin-tauri-v0.0.2/libgsttauriasset-x86_64.so"
+    }
+  ]
+}
