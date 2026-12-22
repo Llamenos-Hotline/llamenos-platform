@@ -162,6 +162,16 @@ struct ConversationThreadTests {
         })
     }
 
+    @Test func claimOnTelegramIsOfferedOnlyToAnAdminWhoCanReadIt() throws {
+        let telegram = try conversation(channel: "telegram")
+        #expect(!ConversationAccess.canClaim(telegram) {
+            PermissionService.permissionGranted(["conversations:*"], required: $0)
+        })
+        #expect(ConversationAccess.canClaim(telegram) {
+            PermissionService.permissionGranted(["conversations:claim-any", "settings:manage", "notes:read-all"], required: $0)
+        })
+    }
+
     @Test func claimIsNotOfferedWithoutPermissionOrOnAConversationThatIsNotWaiting() throws {
         #expect(!ConversationAccess.canClaim(try conversation()) { _ in false })
         #expect(!ConversationAccess.canClaim(try conversation(status: "active", assignedTo: Self.device)) { _ in true })

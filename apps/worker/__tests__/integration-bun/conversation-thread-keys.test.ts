@@ -463,12 +463,33 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
   it('threadHolders names exactly the candidates a claim accepts, so auto-assignment never picks a refused one', async () => {
     const { hubId, vol1, vol2 } = await hub(true)
     const outsider = (await makeClient('outsider')).pubkey
-    expect(await service.threadHolders(hubId, [vol2.pubkey, outsider, vol1.pubkey])).toEqual([vol1.pubkey])
+    expect(await service.threadHolders(hubId, 'sms', [vol2.pubkey, outsider, vol1.pubkey])).toEqual([vol1.pubkey])
     // The claim path agrees on each of them.
     const r = await receive(hubId, sender(), 'hello')
     expect(await service.claim(r.conversationId, vol2.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
     expect(await service.claim(r.conversationId, outsider).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_not_member' })
     expect((await service.claim(r.conversationId, vol1.pubkey)).assignedTo).toBe(vol1.pubkey)
+  }, SCENARIO_MS)
+
+  it('a thread on a channel with no responders group (telegram) is held by an admin or by nobody', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    await rotate(hubId, admin, { kind: 'user', subject: admin.pubkey }, 'create')
+    await grantPending(hubId, admin)
+    const r = await receive(hubId, sender(), 'I need help tonight', 'telegram')
+    // vol1 can hold an SMS thread, and could not open this one's first message.
+    expect(await vol1.read(hubId, r.conversationId, r.messageId)).toBe('refused:no_held_epoch')
+    expect(await service.threadHolders(hubId, 'sms', [vol1.pubkey, admin.pubkey])).toEqual([vol1.pubkey, admin.pubkey])
+    expect(await service.threadHolders(hubId, 'telegram', [vol1.pubkey, admin.pubkey])).toEqual([admin.pubkey])
+
+    // Every way to be assigned one refuses vol1: a claim, a transfer, and a thread created assigned.
+    const refused = { status: 409, code: 'assignee_cannot_read_channel' }
+    expect(await service.claim(r.conversationId, vol1.pubkey).catch(e => e)).toMatchObject(refused)
+    expect(await service.update(r.conversationId, { assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject(refused)
+    expect(await service.create({ hubId, channelType: 'telegram', assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject(refused)
+    expect((await service.getById(r.conversationId)).assignedTo).toBeNull()
+
+    expect((await service.claim(r.conversationId, admin.pubkey)).assignedTo).toBe(admin.pubkey)
+    expect(await admin.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
   }, SCENARIO_MS)
 
   it('a transfer to someone with no user group is refused before anything changes', async () => {
@@ -886,7 +907,7 @@ describe('deactivation releases and refuses thread assignment (#3247 review)', (
     const { hubId, vol1 } = await hub(true)
     const { conversationId: conv } = await receive(hubId, sender(), 'hello')
     await db.update(users).set({ active: false }).where(eq(users.pubkey, vol1.pubkey))
-    expect(await service.threadHolders(hubId, [vol1.pubkey])).toEqual([])
+    expect(await service.threadHolders(hubId, 'sms', [vol1.pubkey])).toEqual([])
     expect(await service.claim(conv, vol1.pubkey).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_deactivated' })
     expect(await service.update(conv, { assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_deactivated' })
     expect(await service.create({ hubId, channelType: 'sms', assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_deactivated' })

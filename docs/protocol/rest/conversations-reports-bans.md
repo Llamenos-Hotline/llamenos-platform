@@ -87,12 +87,14 @@ Permission: conversations:update or assigned volunteer
 Body: { "status"?: "waiting" | "active" | "closed", "assignedTo"?: pubkey | null, "metadata"?: ConversationMetadata }
 Response: Conversation
 Error: 400 { "code": "conversation_type_immutable" } -- `metadata.type` is fixed at creation
-       409 assignee_erased | assignee_not_member | assignee_has_no_user_group (see claim)
+       409 assignee_erased | assignee_not_member | assignee_has_no_user_group |
+           assignee_cannot_read_channel (see claim)
 // `metadata` is merged. Assigning a waiting conversation without naming a `status` makes it active.
 
 POST /api/hubs/:hubId/conversations/:id/claim
 Permission: conversations:claim-<channel> or conversations:claim-any, with messaging enabled for the
-            caller and the channel among their supported channels, when they have set any
+            caller and the channel among their supported channels, when they have set any. A channel with no
+            claim permission (Telegram) takes claim-any and the admin minimum (§7.7)
 Response: Conversation
 Error: 403 "No permission to claim this channel type"
        409 "Conversation is not in waiting state"
@@ -100,6 +102,8 @@ Error: 403 "No permission to claim this channel type"
            assignee_erased | assignee_not_member |
            assignee_has_no_user_group -- their app has made no user-group epoch, or none since they
            last left the hub; it does when they next open it
+           assignee_cannot_read_channel -- the channel has no responders group (Telegram), so only a
+           member of the hub's `admins` group can read what arrived before the claim
 ```
 
 Message and thread-key shapes (`packages/protocol/schemas/conversations.ts`, `sealed.ts`). Every byte string is lowercase hex; sizes below are in bytes. The AADs, labels and checks are in §2.7 and the wire spec it names.

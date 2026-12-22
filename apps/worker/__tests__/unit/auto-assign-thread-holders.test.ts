@@ -16,7 +16,7 @@ const NOT_READY = 'aa'.repeat(32)
 const READY = 'bb'.repeat(32)
 
 const claimRole: Role = {
-  id: 'role-claim', name: null, hubId: HUB, slug: 'role-claim', permissions: ['conversations:claim'],
+  id: 'role-claim', name: null, hubId: HUB, slug: 'role-claim', permissions: ['conversations:claim', 'conversations:claim-sms'],
   isDefault: false, isSystem: false, description: '', createdAt: '', updatedAt: '',
 }
 
@@ -36,7 +36,7 @@ function services(holders: string[], loads: Record<string, number>) {
     identity: { listUserFacts: async () => ({ users: [volunteer(NOT_READY), volunteer(READY)] }) },
     roles: { getRoles: async () => ({ roles: [claimRole] }) },
     conversations: {
-      threadHolders: async (_hub, candidates) => candidates.filter(c => holders.includes(c)),
+      threadHolders: async (_hub, _channel, candidates) => candidates.filter(c => holders.includes(c)),
       getAllVolunteerLoads: async () => loads,
       claim: async (_id, pubkey) => {
         claims.push(pubkey)
@@ -57,6 +57,13 @@ describe('tryAutoAssign — candidates are those the claim accepts', () => {
   test('when nobody on shift can hold the thread, no claim is attempted', async () => {
     const { svc, claims } = services([], { [NOT_READY]: 0, [READY]: 0 })
     await tryAutoAssign(svc, {} as Env, 'conv-1', 'sms', HUB)
+    expect(claims).toEqual([])
+  })
+
+  // The claim route refuses these volunteers the channel; assignment must not hand it to them.
+  test.each(['telegram', 'whatsapp'] as const)('a volunteer who may not claim %s is never assigned a conversation on it', async channel => {
+    const { svc, claims } = services([NOT_READY, READY], { [NOT_READY]: 0, [READY]: 0 })
+    await tryAutoAssign(svc, {} as Env, 'conv-1', channel, HUB)
     expect(claims).toEqual([])
   })
 })

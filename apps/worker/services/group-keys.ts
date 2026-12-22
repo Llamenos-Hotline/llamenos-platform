@@ -130,6 +130,12 @@ export class GroupKeysService {
     return statuses
   }
 
+  /** The members of the hub's `admins` group, per the chain; none before an admin's app creates it. */
+  async adminMembers(hubId: string, db: Reader = this.db): Promise<Set<string>> {
+    const { groups } = await this.chainView(hubId, db)
+    return new Set(resolveGroup(groups, ADMINS_GROUP)?.members)
+  }
+
   // --- Grants (§2.8) ---
 
   /**
@@ -501,8 +507,9 @@ export class GroupKeysService {
    * Content a carrier already sees in clear is sealed regardless (#3247,
    * operator ruling): a caller's inbound message, and a reply the carrier
    * transmits to them. Refusing to seal what the carrier can read buys no
-   * confidentiality and costs a caller their reply; the re-wrap after the
-   * rotation moves its headers on like any other.
+   * confidentiality and costs a caller their reply. Such a message keeps the
+   * headers it was sealed with: they are in `messages.headers`, and the re-wrap
+   * after the rotation moves only `sealed_document_headers`.
    */
   private refuseRotationPending(view: ChainView, groups: readonly string[]): void {
     const held = groups.find(g => view.pendingRotation.has(g))

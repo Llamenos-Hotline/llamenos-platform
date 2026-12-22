@@ -1021,14 +1021,6 @@ export const CHANNEL_CLAIM_PERMISSIONS: Record<string, string> = {
   web: 'conversations:claim-web',
 }
 
-/**
- * Check if a user can claim conversations on a specific channel.
- * Returns true if user has:
- * - Global wildcard (*)
- * - conversations:* wildcard
- * - conversations:claim-any (bypass channel restrictions)
- * - The specific channel claim permission (e.g., conversations:claim-sms)
- */
 // --- Permission Group Labels (for role editor UI) ---
 
 export const PERMISSION_GROUP_LABELS: Record<string, string> = {
@@ -1079,15 +1071,21 @@ export function isValidPermission(perm: string): boolean {
   return perm in PERMISSION_CATALOG
 }
 
+/**
+ * Whether `permissions` let their holder claim a conversation on `channelType`:
+ * `conversations:claim-any` or the channel's own claim permission (wildcards
+ * count for either).
+ *
+ * A channel with no claim permission (Telegram) has no responders group, so its
+ * waiting threads are sealed to the hub's admins alone (#2961). Only someone who
+ * is also an admin ({@link HUB_ADMIN_PERMISSIONS}) can read one, so only they may
+ * claim it: `claim-any` by itself is not enough there.
+ */
 export function canClaimChannel(permissions: string[], channelType: string): boolean {
-  // Global or domain wildcard
-  if (permissionGranted(permissions, 'conversations:claim-any')) return true
-
-  // Check specific channel permission
+  const claimAny = permissionGranted(permissions, 'conversations:claim-any')
   const channelPerm = CHANNEL_CLAIM_PERMISSIONS[channelType]
-  if (channelPerm && permissionGranted(permissions, channelPerm)) return true
-
-  return false
+  if (!channelPerm) return claimAny && HUB_ADMIN_PERMISSIONS.every(p => permissionGranted(permissions, p))
+  return claimAny || permissionGranted(permissions, channelPerm)
 }
 
 /**

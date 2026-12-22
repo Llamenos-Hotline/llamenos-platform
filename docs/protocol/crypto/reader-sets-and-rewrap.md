@@ -11,8 +11,9 @@ generation. Each generation's secret is itself sealed to a fixed rule
 (`threadReadersFor`): the channel's responders group and `admins` while the
 conversation waits, and the assignee's own user group and `admins` once it is
 claimed or transferred. A channel with no claim permission (Telegram) has no
-responders group, so its waiting conversations are sealed to `admins` alone. A
-claim or transfer does not touch earlier messages.
+responders group, so its waiting conversations are sealed to `admins` alone, and
+only a member of `admins` may be assigned one: by a claim, by auto-assignment or
+by a transfer. A claim or transfer does not touch earlier messages.
 The next client to touch the thread mints a new generation, sealed to the new
 rule's groups at their current epochs, and later messages are sealed to that
 generation. The server refuses any other reader set. So what a new assignee
@@ -179,7 +180,7 @@ readersFor(hub, purpose) =
 | Purpose        | Since catalogue | Permissions held in the hub                | Operator decision |
 |----------------|-----------------|--------------------------------------------|-------------------|
 | `admin`        | 1 | `settings:manage` + `notes:read-all` (the admin minimum) | D1 |
-| `members`      | 1 | none: every member of the hub              | #2961 |
+| `members`      | 3 | none: every member of the hub              | #2961 |
 | `call-history` | 1 | `calls:read-history`                       | D2 |
 | `shift-overrides` | 1 | `shifts:manage-overrides`              | #2778 |
 | `shift-availability` | 2 | `shifts:read-availability`          | #2821 |

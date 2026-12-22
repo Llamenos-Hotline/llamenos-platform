@@ -494,10 +494,15 @@ enum ConversationAccess {
     }
 
     /// Whether to offer Claim: the conversation is waiting and unassigned, and the user
-    /// holds `conversations:claim-any` or the claim permission for its channel.
+    /// holds `conversations:claim-any` or the claim permission for its channel. A channel
+    /// whose waiting threads only `admins` read (Telegram, which has no claim permission)
+    /// takes `claim-any` and the admin minimum, as the server's `canClaimChannel` does.
     static func canClaim(_ conversation: AppConversation, hasPermission: (String) -> Bool) -> Bool {
         guard conversation.conversationStatus == .waiting,
               conversation.assignedVolunteerPubkey == nil else { return false }
+        if !SealedConstants.threadChannels.contains(conversation.channelType) {
+            return ["conversations:claim-any", "settings:manage", "notes:read-all"].allSatisfy(hasPermission)
+        }
         return hasPermission("conversations:claim-any")
             || hasPermission(claimPermission(forChannelType: conversation.channelType))
     }

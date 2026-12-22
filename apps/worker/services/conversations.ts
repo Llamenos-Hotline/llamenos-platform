@@ -34,6 +34,7 @@ import { mayRewrapHistoryTo } from '@shared/history-rewrap-gate'
 import {
   messageDocRef,
   carrierTransmits,
+  hasRespondersGroup,
   threadReadersFor,
   type SealedHeader,
   type SealedTier,
@@ -445,7 +446,7 @@ export class ConversationsService {
         })
         .returning()
       if (isThread(row)) {
-        if (row.assignedTo) await this.assertAssigneeCanHoldThread(row.hubId, row.assignedTo, tx)
+        if (row.assignedTo) await this.assertAssigneeCanHoldThread(row, row.assignedTo, tx)
         await this.keys.mintGeneration1(tx, row.hubId, row.id, threadReadersFor(row.channelType, row.assignedTo))
       }
       return row
@@ -461,11 +462,16 @@ export class ConversationsService {
    * cannot have: not yet created, or from before they last left. Their app
    * makes it when they next open it.
    *
+   * A channel with no responders group (Telegram) is sealed to `admins` alone
+   * while it waits, so its opening messages are unreadable to anyone else: only
+   * a member of `admins`, per the chain, may be assigned one. No thread there
+   * is held by someone who cannot read it.
+   *
    * Run it before the caller's transaction locks an existing conversation's row:
    * the chain is held still to commit, so a removal either is seen here or runs
    * afterwards and releases what this assignment wrote.
    */
-  private async assertAssigneeCanHoldThread(hubId: string, assignee: string, db: Pick<Database, 'select' | 'execute'>): Promise<void> {
+  private async assertAssigneeCanHoldThread({ hubId, channelType }: Pick<ConversationRow, 'hubId' | 'channelType'>, assignee: string, db: Pick<Database, 'select' | 'execute'>): Promise<void> {
     await lockHubChainShared(db, hubId)
     // An erased account's user group stays on the chain, and its device kept
     // the secret: nothing may be sealed to it again. FOR SHARE, held by the
@@ -485,16 +491,20 @@ export class ConversationsService {
     if (status !== 'ready') {
       throw new ServiceError(409, 'The assignee has no current user group in this hub: they must open the app once before a conversation can be assigned to them', 'assignee_has_no_user_group')
     }
+    if (!hasRespondersGroup(channelType) && !(await this.keys.adminMembers(hubId, db)).has(assignee)) {
+      throw new ServiceError(409, 'Only an admin of this hub can read a conversation on this channel, so it can be assigned to nobody else', 'assignee_cannot_read_channel')
+    }
   }
 
   /**
-   * Which of `candidates` a thread of `hubId` may be assigned to now: the same
+   * Which of `candidates` a `channelType` thread of `hubId` may be assigned to now: the same
    * rule {@link assertAssigneeCanHoldThread} refuses a claim by (a member whose
-   * user group's current epoch their devices can have, and not erased), read
+   * user group's current epoch their devices can have, not erased, and an admin
+   * where only admins can read the channel), read
    * once for the whole roster. Auto-assignment picks only among these, so a
    * claim it makes is one the claim path accepts.
    */
-  async threadHolders(hubId: string, candidates: readonly string[]): Promise<string[]> {
+  async threadHolders(hubId: string, channelType: string, candidates: readonly string[]): Promise<string[]> {
     if (candidates.length === 0) return []
     const unavailable = new Set(
       (await this.db.select({ pubkey: users.pubkey }).from(users)
@@ -502,7 +512,10 @@ export class ConversationsService {
         .map(r => r.pubkey),
     )
     const statuses = await this.keys.threadAssignees(hubId, candidates.filter(c => !unavailable.has(c)))
-    return candidates.filter(c => statuses.get(c) === 'ready')
+    const ready = candidates.filter(c => statuses.get(c) === 'ready')
+    if (hasRespondersGroup(channelType) || ready.length === 0) return ready
+    const admins = await this.keys.adminMembers(hubId)
+    return ready.filter(c => admins.has(c))
   }
 
   /** Every thread-key generation of a conversation, in order. */
@@ -650,7 +663,7 @@ export class ConversationsService {
       // Whenever an assignee is named, even the one `current` shows: that row
       // was read outside this transaction and an erasure may have released it.
       if (input.assignedTo && isThread(current)) {
-        await this.assertAssigneeCanHoldThread(current.hubId, input.assignedTo, tx)
+        await this.assertAssigneeCanHoldThread(current, input.assignedTo, tx)
       }
       return tx
         .update(conversations)
@@ -692,7 +705,7 @@ export class ConversationsService {
   async claim(id: string, pubkey: string): Promise<ConversationRow> {
     const target = await this.getById(id)
     const [row] = await this.db.transaction(async (tx) => {
-      if (isThread(target)) await this.assertAssigneeCanHoldThread(target.hubId, pubkey, tx)
+      if (isThread(target)) await this.assertAssigneeCanHoldThread(target, pubkey, tx)
       return tx
         .update(conversations)
         .set({

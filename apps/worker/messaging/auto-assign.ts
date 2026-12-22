@@ -1,7 +1,7 @@
 import type { Env } from '../types'
 import type { MessagingChannelType } from '@shared/types'
 import { KIND_CONVERSATION_ASSIGNED } from '@shared/event-kinds'
-import { hasHubPermission } from '@shared/permissions'
+import { canClaimChannel, permissionGranted, resolveHubPermissions } from '@shared/permissions'
 import { publishEvent } from '../lib/ws-events'
 import { createLogger } from '../lib/logger'
 import type { Services } from '../services'
@@ -23,7 +23,8 @@ export type AutoAssignServices = {
  *
  * Only someone the claim would accept is a candidate (#2961): a claimed thread is
  * read through the assignee's user group, and `claim()` refuses an assignee whose
- * devices cannot have its current epoch. Without that filter such a person never
+ * devices cannot have its current epoch, or who is no admin on a channel only
+ * admins read (Telegram). Without that filter such a person never
  * receives a conversation, stays at load 0, and wins the least-loaded choice every
  * time — so every conversation stalls in the waiting queue behind a refused claim.
  */
@@ -51,9 +52,13 @@ export async function tryAutoAssign(
     const { users: allUsers } = await services.identity.listUserFacts()
     const { roles: roleDefs } = await services.roles.getRoles()
     // The assignee must be able to claim conversations in the conversation's
-    // hub — a volunteer removed from the hub may linger in its shift roster (#1037).
-    const canClaimHere = (v: (typeof allUsers)[number]) =>
-      hasHubPermission(v.roles, v.hubRoles ?? [], roleDefs, hubId, 'conversations:claim')
+    // hub — a volunteer removed from the hub may linger in its shift roster (#1037)
+    // — and on its channel, by the rule the claim route applies: whoever may not
+    // claim it could not read what it holds (#2961).
+    const canClaimHere = (v: (typeof allUsers)[number]) => {
+      const permissions = resolveHubPermissions(v.roles, v.hubRoles ?? [], roleDefs, hubId)
+      return permissionGranted(permissions, 'conversations:claim') && canClaimChannel(permissions, channelType)
+    }
     const onShiftVolunteers = allUsers.filter(v =>
       onShiftPubkeys.includes(v.pubkey) &&
       v.active &&
@@ -75,7 +80,7 @@ export async function tryAutoAssign(
 
     // 4. Only those the claim accepts: a member whose devices can have their
     // user group's current epoch in this hub, and not erased.
-    const holders = await services.conversations.threadHolders(hubId, eligibleVolunteers.map(v => v.pubkey))
+    const holders = await services.conversations.threadHolders(hubId, channelType, eligibleVolunteers.map(v => v.pubkey))
     if (holders.length === 0) {
       // Said, not swallowed: the conversation waits for a manual claim, and an
       // admin reading the log learns why nobody on shift received it.

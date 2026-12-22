@@ -12,6 +12,7 @@ import {
   hasAnyHubAccess,
   getUserHubIds,
   isSuperAdmin,
+  HUB_ADMIN_PERMISSIONS,
   canClaimChannel,
   getClaimableChannels,
   PERMISSION_CATALOG,
@@ -406,6 +407,16 @@ describe('canClaimChannel', () => {
 
   it('returns false for unknown channel type', () => {
     expect(canClaimChannel(['conversations:claim-sms'], 'telegram')).toBe(false)
+  })
+
+  // Telegram has no claim permission, so no responders group: a waiting thread is
+  // sealed to admins alone (#2961), and whoever claimed it otherwise could not read it.
+  it('on a channel with no claim permission, claim-any is enough only for an admin', () => {
+    expect(canClaimChannel(['conversations:claim-any'], 'telegram')).toBe(false)
+    expect(canClaimChannel(['conversations:*'], 'telegram')).toBe(false)
+    expect(canClaimChannel(['conversations:claim-any', ...HUB_ADMIN_PERMISSIONS], 'telegram')).toBe(true)
+    expect(canClaimChannel([...HUB_ADMIN_PERMISSIONS], 'telegram')).toBe(false)
+    expect(canClaimChannel(['*'], 'telegram')).toBe(true)
   })
 
   it('returns false when no matching permissions', () => {

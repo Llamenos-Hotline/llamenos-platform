@@ -200,6 +200,11 @@ export const THREAD_CHANNELS = ['sms', 'whatsapp', 'signal', 'rcs', 'web'] as co
 /** The thread channels no carrier transmits: their messages exist only in the app ({@link carrierTransmits}). */
 export const CARRIERLESS_CHANNELS = ['web'] as const satisfies ReadonlyArray<(typeof THREAD_CHANNELS)[number]>
 
+/** Whether `channel` has a responders group. On one without, only an admin can read a waiting thread, so only an admin may hold one. */
+export function hasRespondersGroup(channel: string): boolean {
+  return (THREAD_CHANNELS as readonly string[]).includes(channel)
+}
+
 /** Every responders group a hub keeps, one per channel; an admin's app creates them with the reader purposes. */
 export const RESPONDER_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string }> = THREAD_CHANNELS.map(respondersGroup)
 
@@ -214,7 +219,7 @@ export const RESPONDER_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string 
  */
 export function threadReadersFor(channel: string, assignedTo: string | null | undefined): Array<{ kind: 'purpose' | 'user'; subject: string }> {
   if (assignedTo) return [{ kind: 'user', subject: assignedTo }, ADMINS_GROUP]
-  return (THREAD_CHANNELS as readonly string[]).includes(channel) ? [respondersGroup(channel), ADMINS_GROUP] : [ADMINS_GROUP]
+  return hasRespondersGroup(channel) ? [respondersGroup(channel), ADMINS_GROUP] : [ADMINS_GROUP]
 }
 
 /**

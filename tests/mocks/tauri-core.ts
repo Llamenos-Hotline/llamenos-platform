@@ -224,9 +224,7 @@ function recordFailedPinAttempt(): void {
   pinLockoutState.failedAttempts++
 
   if (pinLockoutState.failedAttempts >= WIPE_THRESHOLD) {
-    // Wipe keys
-    mockSecrets = null
-    mockDeviceState = null
+    endMockSession()
     wipeMockVault()
     pinLockoutState = { failedAttempts: 0, lockoutUntil: 0 }
     saveLockoutState()
@@ -658,8 +656,25 @@ let mockV2Snapshot: unknown = { hubs: [] }
  */
 let mockV2Queue: Promise<unknown> = Promise.resolve()
 
-/** Bumped by `lock_crypto`: a call in flight when the keyring was dropped must not restore it. */
+/** Bumped by {@link endMockSession}: a call in flight when the keyring was dropped must not restore it. */
 let mockV2Generation = 0
+
+/**
+ * Mirrors CryptoState::lock (apps/desktop/src/crypto.rs), which the lock, both
+ * wipes and the PIN-lockout wipe all end the session through: every key it holds
+ * goes, not just the device key — a test must not be able to use a group key,
+ * hub key or PUK seed that the real app would already have lost.
+ */
+function endMockSession(): void {
+  mockSecrets = null
+  mockDeviceState = null
+  mockV2Snapshot = { hubs: [] }
+  mockV2Generation++
+  mockServerEventKeys = []
+  mockRecoveryGroupKey = null
+  mockProvisioningEphemeral = null
+  mockPukSeed = null
+}
 
 /**
  * One client step on {@link mockV2Snapshot}, run by the REAL `group_keys::call`
@@ -969,19 +984,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     return data.state
   },
 
-  // Mirrors CryptoState::lock (apps/desktop/src/crypto.rs): every key it holds
-  // goes, not just the device key — a test must not be able to use a hub key or
-  // PUK seed that the real app would already have lost.
-  lock_crypto: () => {
-    mockSecrets = null
-    mockDeviceState = null
-    mockV2Snapshot = { hubs: [] }
-    mockV2Generation++
-    mockServerEventKeys = []
-    mockRecoveryGroupKey = null
-    mockProvisioningEphemeral = null
-    mockPukSeed = null
-  },
+  lock_crypto: () => endMockSession(),
 
   is_crypto_unlocked: () => mockSecrets !== null,
 
@@ -1562,12 +1565,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
 
   // H17: Wipe all keys and vault
   wipe_keys: () => {
-    mockSecrets = null
-    mockDeviceState = null
-    mockServerEventKeys = []
-    mockPukSeed = null
-    mockRecoveryGroupKey = null
-    mockProvisioningEphemeral = null
+    endMockSession()
     // Reset lockout state in memory without calling saveLockoutState().
     // localStorage.clear() has already run before wipe_keys is called (panic wipe
     // clears storage first, then calls wipeVaultFile which invokes this command).

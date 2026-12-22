@@ -311,6 +311,13 @@ Claiming a conversation requires both the general `conversations:claim` permissi
 | RCS | `conversations:claim-rcs` |
 | Web | `conversations:claim-web` |
 | Any (bypass) | `conversations:claim-any` |
+| Telegram | `conversations:claim-any`, `settings:manage` and `notes:read-all` |
+
+Telegram has no claim permission of its own, so it has no responders group and its waiting conversations are
+sealed to the hub's admins alone (§2.4.1). **Nobody who is not an admin may hold a conversation they cannot
+read**: the server applies this to a claim, to auto-assignment and to a transfer, and checks it against the
+members of the chain's `admins` group. Auto-assignment also passes over anyone who may not claim the
+conversation's channel.
 
 ### 7.8 Growing the catalogue (#3648)
 
