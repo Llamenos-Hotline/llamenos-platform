@@ -340,11 +340,6 @@ const CI_PATHS: readonly RegExp[] = [
   /^scripts\/lib\/git-ancestry\.ts$/,
   // The Ansible guard runner and its manifests. Playbooks do run some `check-*.py` beside it.
   /^deploy\/ansible\/(ci-guards\/|scripts\/run-ci-guards\.py$)/,
-  // The config scan's render playbook, and the top-level compose templates no role
-  // rendered (deleted, #3924). The templates that deployments render live under roles/
-  // or keep other names in templates/compose/.
-  /^deploy\/ansible\/playbooks\/render-compose-templates\.yml$/,
-  /^deploy\/ansible\/templates\/compose\/(app|caddy|kamailio|postgres|rustfs|signal|whisper)\.j2$/,
 ]
 
 /** The project's own machinery, which no client or deployment contains (#3424); entries stay narrow. */
