@@ -141,7 +141,7 @@ bun run version:bump minor "New feature"
 bun run version:bump major "Breaking change"
 ```
 
-The release PR (branch `release`) is created by the manually dispatched `knope-release-pr.yml` workflow. Review and squash-merge it to `main`, then manually run `release.yml` on `main` at the resulting squash commit. The release gate requires that commit to be current `main`, its parent to carry green full-regression evidence, and the associated release PR to have a current-head approval and the same reviewed tree. The workflow then tags that exact commit and runs the full release pipeline; merging the PR alone never publishes a release. Squash-merging before tagging keeps the release tag reachable from `main` for subsequent release notes and trust checks.
+The release PR (branch `release`) is created by the `knope-release-pr.yml` workflow, which each fully green main canary dispatches (it can also be run by hand). Review and squash-merge it to `main`, then manually run `release.yml` on `main` at the resulting squash commit. The release gate requires that commit to be current `main`, its parent to carry green full-regression evidence, and the associated release PR to have a current-head approval and the same reviewed tree. The workflow then tags that exact commit and runs the full release pipeline; merging the PR alone never publishes a release. Squash-merging before tagging keeps the release tag reachable from `main` for subsequent release notes and trust checks.
 
 ## Troubleshooting
 

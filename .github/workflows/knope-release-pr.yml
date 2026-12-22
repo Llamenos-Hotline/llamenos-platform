@@ -1,6 +1,8 @@
-# Prepare a release PR only on explicit manual dispatch. An empty SHA selects
-# the newest first-parent main commit with green full-regression evidence; an
-# explicit SHA selects that exact main ancestor. Knope creates one version and
+# Prepare a release PR on dispatch only: a fully green main-canary.yml run
+# dispatches it with the SHA it just recorded as release-ready, and a person may
+# too. An empty SHA selects the newest first-parent main commit with green
+# full-regression evidence; an explicit SHA selects that exact main ancestor.
+# Knope creates one version and
 # changelog commit on that selected commit. A human reviews and squash-merges
 # the release PR, then dispatches release.yml on main at the resulting squash
 # commit. Tagging that reachable main commit keeps later release baselines correct.
@@ -246,7 +248,7 @@ jobs:
       # Requested ONCE per PR, via the timeline check below: GitHub consumes
       # a pending request when the review lands, so an unconditional POST
       # would emit a fresh `review_requested` event after every review — a
-      # full model review on EVERY manual preparation. If the operator wants a
+      # full model review on EVERY preparation. If the operator wants a
       # fresh look at a changed diff they re-request by hand. This also runs
       # on the `no_release` path above (the step exits 0, not the job),
       # deliberately: a release PR opened BEFORE this step existed gets its
@@ -270,7 +272,7 @@ jobs:
           already=$(gh api --paginate "repos/$REPO/issues/$pr/timeline?per_page=100" \
             --jq "[.[] | select(.event == \"review_requested\" and .requested_reviewer.login == \"$REVIEWER\")] | length")
           if [[ "$already" != "0" ]]; then
-            echo "A review from $REVIEWER was already requested on #${pr} — not re-requesting. A consumed request re-POSTed would emit a fresh event and spend a full model review on every manual preparation."
+            echo "A review from $REVIEWER was already requested on #${pr} — not re-requesting. A consumed request re-POSTed would emit a fresh event and spend a full model review on every preparation."
             exit 0
           fi
           gh api -X POST "repos/$REPO/pulls/$pr/requested_reviewers" -f "reviewers[]=$REVIEWER" --silent
