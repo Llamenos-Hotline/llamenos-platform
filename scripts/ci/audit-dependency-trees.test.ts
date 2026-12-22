@@ -16,8 +16,9 @@ import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { allowlistIds, auditTrees, planTrees, workspaceGlobs } from './audit-dependency-trees'
-import { AuditUnreadableError } from './audit-policy'
+import { auditTrees, planTrees, workspaceGlobs } from './audit-dependency-trees'
+import { LOCKFILE_RE } from './audit-ecosystems'
+import { AuditUnreadableError, parseAllowlist } from './audit-policy'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
@@ -55,11 +56,12 @@ describe('the real repo', () => {
     expect(plan.trees).toContain('sip-bridge')
   })
 
-  test('the allowlist yields one advisory id per GHSA line and nothing else', () => {
+  test('every entry in the allowlist has a reason and a date (the gate itself fails once it passes)', () => {
     const text = read('.github/ci/audit-allowlist.txt')
-    const ids = text.split('\n').filter((l) => /^GHSA-/.test(l)).length
-    expect(ids).toBeGreaterThan(0)
-    expect(allowlistIds(text)).toHaveLength(ids)
+    // Read as of the epoch: this checks the form, never today's date.
+    const { ids, problems } = parseAllowlist(text, new Date(0))
+    expect(problems).toEqual([])
+    expect(ids.size).toBe(text.split('\n').filter((l) => /^(GHSA|RUSTSEC|PYSEC|CVE)-/.test(l)).length)
   })
 })
 
@@ -197,8 +199,37 @@ describe('CI wiring', () => {
     'scripts/ci/audit-dependency-trees.ts',
     'scripts/ci/audit-policy.ts',
     'scripts/ci/audit-tracking.ts',
+    'scripts/ci/audit-ecosystems.ts',
+    'deny.toml',
+    'newcar/Cargo.lock',
+    'newcar/Cargo.toml',
+    'newcar/Gemfile.lock',
+    'newcar/Package.resolved',
+    'newcar/requirements.txt',
+    // Lockfile types nothing audits: the gate refuses them, so their own PR has to run it (under
+    // site/ such a file is otherwise "docs only").
+    'site/go.sum',
+    'site/uv.lock',
+    'site/Podfile.lock',
+    'site/poetry.lock',
+    'site/gradle.lockfile',
+    'site/requirements-dev.txt',
+    'site/deno.lock',
+    'site/.terraform.lock.hcl',
+    'site/packages.lock.json',
+    'site/gradle/verification-metadata.xml',
   ])('a change to %s triggers the audit', (file) => {
     expect(auditRe.test(file)).toBe(true)
+  })
+
+  test('the path filter carries the whole lockfile pattern the gate uses', () => {
+    expect(auditRe.source.replaceAll('\\/', '/')).toContain(LOCKFILE_RE.source.replaceAll('\\/', '/').replace(/\$$/, ''))
+  })
+
+  test('the path filter script reports audit=true for a new lockfile under site/ alone', () => {
+    const r = spawnSync('bash', ['.github/scripts/detect-changed-platforms.sh'], { cwd: ROOT, input: 'site/go.sum\n', encoding: 'utf8' })
+    expect(r.status).toBe(0)
+    expect(r.stdout).toMatch(/^audit=true$/m)
   })
 
   test.each(['README.md', 'signal-notifier/src/index.ts', 'docs/package.json.md', 'apps/worker/app.ts', 'site/src/package.jsonx'])(

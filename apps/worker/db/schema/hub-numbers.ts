@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import type { MessagingChannelType } from '@shared/types'
 import { hubs } from './settings'
 import { providerConfigs } from './provider-setup'
 
@@ -58,3 +59,18 @@ export const hubNumbers = pgTable('hub_numbers', {
 
 export type HubNumberSource = 'declared' | 'provisioned'
 export type HubNumberScope = 'platform' | 'hub'
+
+/**
+ * The hub a messaging channel's inbound messages are for, assigned by instance
+ * authority (`system:manage-hubs`, the authority behind a `platform` number).
+ * The messaging settings are deployment-wide, one sender per channel, and a
+ * Telegram bot or an RCS agent has no number to declare, so the channel itself
+ * is what gets a hub (#3938, `messaging/hub-binding.ts`). A receiving number
+ * declared in `hub_numbers` outranks this.
+ */
+export const channelAssignments = pgTable('channel_assignments', {
+  channel: text('channel').$type<MessagingChannelType>().primaryKey(),
+  hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
+}, (table) => [
+  index('channel_assignments_hub_idx').on(table.hubId),
+])

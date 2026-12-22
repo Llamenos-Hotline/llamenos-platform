@@ -39,7 +39,7 @@ env:
 jobs:
   audit-tracking:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -53,10 +53,24 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      # No install step: `bun audit` reads the tracked lockfiles, and a scheduled job that
-      # holds `issues: write` has no reason to execute package install scripts.
+      # The same pinned tools as ci.yml's `audit`: an advisory only one of the two saw would
+      # have its tracking issue opened by neither, or closed here as "fixed".
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
+
+      - name: Install cargo-deny and osv-scanner (pinned)
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.20.2,osv-scanner@2.7.1
+          fallback: none
+
+      # No dependency install step: the scanners read the tracked lockfiles, and a scheduled
+      # job that holds `issues: write` has no reason to execute package install scripts.
       - name: Audit every tree and sync the tracking issues
         env:
+          RUSTUP_TOOLCHAIN: stable
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: bun scripts/ci/audit-dependency-trees.ts --sync-tracking

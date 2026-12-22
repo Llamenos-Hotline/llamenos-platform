@@ -1,6 +1,7 @@
 import type { TelegramConfig } from '@shared/types'
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -9,7 +10,17 @@ import type {
 } from '../adapter'
 import { constantTimeEqual, hasWebhookSecret, missingWebhookSecretMessage } from '../webhook-secret'
 import { TelegramBotClient } from './client'
-import type { TelegramUpdate } from './types'
+import type { TelegramMessage, TelegramUpdate } from './types'
+
+/**
+ * The id a message is known by within its chat. An edit keeps the original's id, and
+ * Telegram sends `0` for messages it gives none (ephemeral ones), so those two are told
+ * apart by the update that carried them, which a retry repeats unchanged.
+ */
+function inboundMessageId(update: TelegramUpdate, message: TelegramMessage): string {
+  if (update.edited_message) return `${message.message_id}:edit:${update.update_id}`
+  return message.message_id === 0 ? `update:${update.update_id}` : String(message.message_id)
+}
 
 /**
  * TelegramAdapter — MessagingAdapter implementation for Telegram.
@@ -90,7 +101,7 @@ export class TelegramAdapter implements MessagingAdapter {
 
     return {
       channelType: 'telegram',
-      externalId: String(message.message_id),
+      externalId: inboundMessageId(raw, message),
       senderIdentifier,
       body,
       mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
@@ -117,6 +128,11 @@ export class TelegramAdapter implements MessagingAdapter {
     if (!token) return false
 
     return constantTimeEqual(token, this.webhookSecret)
+  }
+
+  /** Telegram proves only that it knows the bot's secret, and an update does not name the bot. */
+  async deliveryTarget(): Promise<DeliveryTarget> {
+    return { proof: 'receiving-address' }
   }
 
   /**

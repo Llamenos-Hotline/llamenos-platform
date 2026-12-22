@@ -13,7 +13,7 @@
  * the real `ConversationsService.handleIncoming`.
  *
  * And when the hub has no admin reader at all, the message is REFUSED (503,
- * replay slot released) — never stored contentless behind a 200.
+ * replay slot unclaimed) — never stored contentless behind a 200.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
@@ -32,7 +32,7 @@ import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 vi.mock('@worker/lib/service-factories')
 vi.mock('@worker/services/webhook-replay', () => ({
   checkWebhookReplay: vi.fn().mockResolvedValue(true),
-  releaseWebhookReplay: vi.fn().mockResolvedValue(undefined),
+  isWebhookReplay: vi.fn().mockResolvedValue(false),
 }))
 vi.mock('@worker/db', () => ({
   getDb: vi.fn().mockReturnValue({}),
@@ -41,7 +41,7 @@ vi.mock('@worker/lib/ws-events', () => ({
   publishEvent: vi.fn(),
 }))
 import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
-import { releaseWebhookReplay } from '@worker/services/webhook-replay'
+import { checkWebhookReplay } from '@worker/services/webhook-replay'
 
 const PLAINTEXT = 'I need help tonight'
 
@@ -103,6 +103,7 @@ function setup(hubAdminReaders: string[]) {
   // Capture what would be persisted; everything upstream of the write is real.
   const addMessage = vi.spyOn(conversations, 'addMessage')
     .mockImplementation(async (input) => ({ id: 'msg-1283', ...input }) as never)
+  vi.spyOn(conversations, 'isIncomingStored').mockResolvedValue(false)
   const readersFor = vi.fn().mockResolvedValue(hubAdminReaders)
 
   const services = {
@@ -159,6 +160,7 @@ describe('inbound messaging webhook — sealed to the hub admin readers (#1034, 
     vi.clearAllMocks()
     vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
       validateWebhook: vi.fn().mockResolvedValue(true),
+      deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
       parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
     } as unknown as MessagingAdapter)
   })
@@ -219,7 +221,7 @@ describe('inbound messaging webhook — sealed to the hub admin readers (#1034, 
     // Before #1034's fix this answered 200 and stored the message with empty
     // content and no envelope: the provider believed it delivered and the text
     // was gone. Now nothing is stored, the provider is told to retry, and the
-    // replay slot is handed back so that retry is processed, not deduplicated.
+    // replay slot is never claimed, so that retry is processed, not deduplicated.
     const operator = makeAdmin()
     const { services, addMessage } = setup([])
     const app = await createApp(services, makeAdmin(), operator.decryptionPubkey)
@@ -229,7 +231,6 @@ describe('inbound messaging webhook — sealed to the hub admin readers (#1034, 
     expect(res.status).toBe(503)
     expect(res.headers.get('Retry-After')).toBe('60')
     expect(addMessage).not.toHaveBeenCalled()
-    expect(releaseWebhookReplay).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(releaseWebhookReplay).mock.calls[0][1]).toBe('sms')
+    expect(checkWebhookReplay).not.toHaveBeenCalled()
   })
 })

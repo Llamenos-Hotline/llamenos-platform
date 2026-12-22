@@ -5,6 +5,7 @@ import type { Database } from '../../db'
 import { RETIRED_PROVIDER_FIELDS } from '@protocol/schemas/settings'
 import { providerConfigs, oauthStates, signalRegistrations, a2pRegistrations, systemSettings } from '../../db/schema'
 import type { TelephonyProviderType } from '@protocol/schemas/settings'
+import type { MessagingChannelType } from '@shared/types'
 import type {
   OwnedNumber,
   AvailableNumber,
@@ -16,7 +17,7 @@ import type {
 } from '@protocol/schemas/provider-setup'
 import { buildProviderWebhookUrls } from '../../lib/provider-webhook-urls'
 import { ProviderConfigService } from '../provider-config'
-import { loadHubNumbers, recordProvisionedNumber, replaceDeclaredNumbers, setPrimaryDeclaredNumber, type HubNumber } from '../hub-numbers'
+import { loadAssignedChannels, loadHubNumbers, recordProvisionedNumber, replaceAssignedChannels, replaceDeclaredNumbers, setPrimaryDeclaredNumber, type HubNumber } from '../hub-numbers'
 import type { HubNumberScope } from '../../db/schema'
 import { getProviderCapability, hasCapability } from './registry'
 import { encryptCredentials, decryptCredentials } from './crypto'
@@ -234,6 +235,16 @@ export class ProviderSetup {
    */
   async declareNumbers(hubId: string, numbers: readonly string[], numberScope: HubNumberScope): Promise<HubNumber[]> {
     return replaceDeclaredNumbers(this.db, hubId, numbers, numberScope)
+  }
+
+  /** The messaging channels assigned to a hub. */
+  async hubChannels(hubId: string): Promise<MessagingChannelType[]> {
+    return loadAssignedChannels(this.db, hubId)
+  }
+
+  /** Replace the channels assigned to a hub, all or nothing. Instance authority only; the caller checks it. */
+  async assignChannels(hubId: string, channels: readonly MessagingChannelType[]): Promise<MessagingChannelType[]> {
+    return this.db.transaction((tx) => replaceAssignedChannels(tx, hubId, channels))
   }
 
   /** Every provider-facing webhook URL for a hub (or the global config). */

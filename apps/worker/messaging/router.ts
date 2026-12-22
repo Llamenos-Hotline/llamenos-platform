@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import type { AppEnv, Env } from '../types'
 import type { MessagingChannelType, WhatsAppConfig } from '@shared/types'
-import type { MessagingAdapter, IncomingMessage } from './adapter'
+import type { DeliveryTarget, MessagingAdapter, IncomingMessage, MessageStatusUpdate } from './adapter'
 import { getMessagingAdapterFromService } from '../lib/service-factories'
 import { audit } from '../services/audit'
 import { KIND_MESSAGE_NEW, KIND_CONVERSATION_ASSIGNED, KIND_MESSAGE_REACTION, KIND_TYPING_INDICATOR } from '@shared/event-kinds'
@@ -16,8 +16,9 @@ import type { SignalWebhookPayload } from './signal/types'
 import { OPT_IN_KEYWORDS } from '../services/messaging-suppression'
 import { observeFirehoseMessage } from './firehose-observer'
 import { refuseIfChannelDisabled } from './channel-guard'
-import { checkWebhookReplay, releaseWebhookReplay } from '../services/webhook-replay'
-import { InboundUnreadableError } from '../services/conversations'
+import { checkWebhookReplay, isWebhookReplay } from '../services/webhook-replay'
+import { DuplicateInboundError, InboundUnreadableError, type StoredInbound } from '../services/conversations'
+import { bindDeliveryToHub } from './hub-binding'
 import { getDb } from '../db'
 import { ServiceError } from '../services/service-error'
 import { isIpInCidrs } from '../middleware/webhook-ip-allowlist'
@@ -26,6 +27,9 @@ import { webhookAuth } from '../middleware/webhook-auth'
 import { hasHubPermission } from '@shared/permissions'
 
 const logger = createLogger('messaging')
+
+/** How long a delivery's replay slot is kept. A stored message stays a duplicate after that by its provider id. */
+const REPLAY_WINDOW_S = 300
 
 const messaging = new Hono<AppEnv>()
 
@@ -73,8 +77,11 @@ messaging.get('/rcs/webhook', async (c) => {
  *   /api/messaging/signal/webhook?hub={hubId}
  *
  * webhookAuth provides content-type enforcement and IP allowlisting. Each adapter
- * validates its own provider-specific webhook signature, and only an authenticated
- * delivery claims a replay slot.
+ * validates its own provider-specific webhook signature.
+ *
+ * A delivery claims its replay slot only once it has been dealt with. For a message
+ * that is the transaction that stores it, so any answer other than 200 leaves the
+ * provider's retry to be processed in full (#3938).
  */
 messaging.post('/:channel/webhook',
   webhookAuth({
@@ -83,9 +90,9 @@ messaging.post('/:channel/webhook',
     // read `formData()`); JSON alone 415'd every one of those messages at a
     // URL the provider had accepted, so inbound SMS was lost silently (#2068).
     allowedContentTypes: ['application/json', 'application/x-www-form-urlencoded'],
-    // Replay is checked below, after the signature: a slot claimed here would
-    // be taken by a delivery that was then refused, and the genuine delivery of
-    // the same body would be answered as a duplicate and dropped.
+    // Replay is handled below: a slot claimed here would be taken by a delivery
+    // that was then refused or failed, and the provider's retry of the same body
+    // would be answered as a duplicate and dropped.
     skipReplay: true,
   }),
   async (c) => {
@@ -126,10 +133,9 @@ messaging.post('/:channel/webhook',
     return new Response('Forbidden', { status: 403 })
   }
 
-  // An inbound message belongs to a hub, and only the URL can say which (#2395).
-  // The messaging senders are deployment-wide (`messagingConfig`), so unlike a
-  // voice call, whose dialled number names its hub, the receiving address does
-  // not identify one. A message that named no hub used to be stored as a hubless
+  // An inbound message belongs to a hub, and the URL has to name it (#2395).
+  // The messaging senders are deployment-wide (`messagingConfig`), so the receiving
+  // address does not always identify one. A message that named no hub used to be stored as a hubless
   // conversation: never pushed, sealed for admins only, and since #2381 readable
   // through no route at all. It is refused instead — loudly, here and in the
   // provider's delivery log — and the URLs we hand out always carry `?hub=`.
@@ -149,51 +155,70 @@ messaging.post('/:channel/webhook',
     throw err
   }
 
-  // W05-H02: Replay protection — return idempotent 200 for duplicate deliveries
-  const bodyText = await c.req.raw.clone().text()
-  const isFirst = await checkWebhookReplay(getDb(), channel, bodyText, 300)
-  if (!isFirst) {
+  // The URL's word is not enough where the provider does not sign it: the same
+  // delivery would pass at every hub's URL. Confirm the hub before anything acts on it.
+  let target: DeliveryTarget
+  try {
+    target = await adapter.deliveryTarget(c.req.raw)
+  } catch (err) {
+    logger.error(`Failed to parse ${channel} webhook`, err)
+    return c.json({ error: 'Failed to parse message' }, 400)
+  }
+  const binding = await bindDeliveryToHub(services, hubId, channel, target)
+  if (binding === 'other-hub') {
+    logger.error(`Messaging webhook for ${channel} was delivered to a hub it does not belong to — refused; check the webhook URL set at the provider`, { hubId })
+    return c.json({ error: 'This delivery does not belong to the hub its URL names' }, 403)
+  }
+  if (binding === 'unassigned') return refuseUnassigned(c, services, adapter, channel, hubId)
+
+  // W05-H02: Replay protection — return idempotent 200 for duplicate deliveries.
+  // Only read here. The slot is claimed when the delivery has been dealt with.
+  const deliveryKey = `${hubId}\n${await c.req.raw.clone().text()}`
+  const duplicate = () => {
     logger.info(`Messaging webhook replay detected for ${channel}, returning idempotent 200`)
     return new Response('OK', { status: 200 })
   }
+  if (await isWebhookReplay(getDb(), channel, deliveryKey)) return duplicate()
+  /** Acknowledge a delivery that stores no message (a receipt, a reaction, a typing indicator). */
+  const acknowledge = async () => {
+    await checkWebhookReplay(getDb(), channel, deliveryKey, REPLAY_WINDOW_S)
+    return c.json({ ok: true })
+  }
 
-  // Try to parse as status update first (if adapter supports it)
+  // Try to parse as status update first (if adapter supports it). Only parsing may
+  // fail quietly; a receipt that could not be recorded is an error the provider retries.
+  let statusUpdates: MessageStatusUpdate[] = []
   if (adapter.parseStatusWebhook) {
     try {
-      const rawStatusUpdate = await adapter.parseStatusWebhook(c.req.raw)
       // Normalize to array (Signal can batch multiple timestamps per receipt)
-      const statusUpdates = rawStatusUpdate
-        ? Array.isArray(rawStatusUpdate) ? rawStatusUpdate : [rawStatusUpdate]
-        : []
-
-      if (statusUpdates.length > 0) {
-        for (const statusUpdate of statusUpdates) {
-          const result = await services.conversations.updateMessageStatus(statusUpdate)
-
-          if ('conversationId' in result && result.conversationId && 'messageId' in result && result.messageId) {
-            // Publish status update to WebSocket relay
-            publishEvent(c.env, KIND_MESSAGE_NEW, {
-              type: 'message:status',
-              conversationId: result.conversationId,
-              messageId: result.messageId,
-              status: statusUpdate.status,
-              timestamp: statusUpdate.timestamp,
-            }, hubId)
-          }
-
-          // Also correlate with blast deliveries (non-blocking)
-          if (statusUpdate.externalId) {
-            backgroundTask(c,
-              correlateBlastDeliveryStatus(services, statusUpdate.externalId, statusUpdate.status, statusUpdate.failureReason)
-            )
-          }
-        }
-
-        return c.json({ ok: true })
-      }
+      statusUpdates = [await adapter.parseStatusWebhook(c.req.raw) ?? []].flat()
     } catch {
       // Not a status update, continue to parse as message
     }
+  }
+  if (statusUpdates.length > 0) {
+    for (const statusUpdate of statusUpdates) {
+      const result = await services.conversations.updateMessageStatus(statusUpdate)
+
+      if ('conversationId' in result && result.conversationId && 'messageId' in result && result.messageId) {
+        // Publish status update to WebSocket relay
+        publishEvent(c.env, KIND_MESSAGE_NEW, {
+          type: 'message:status',
+          conversationId: result.conversationId,
+          messageId: result.messageId,
+          status: statusUpdate.status,
+          timestamp: statusUpdate.timestamp,
+        }, hubId)
+      }
+
+      // Also correlate with blast deliveries (non-blocking)
+      if (statusUpdate.externalId) {
+        backgroundTask(c,
+          correlateBlastDeliveryStatus(services, statusUpdate.externalId, statusUpdate.status, statusUpdate.failureReason)
+        )
+      }
+    }
+    return acknowledge()
   }
 
   // The hub's own switch for this channel (#2384). Everything below is inbound
@@ -218,45 +243,37 @@ messaging.post('/:channel/webhook',
 
   // Signal-specific: handle reactions and typing indicators
   if (channel === 'signal' && adapter instanceof SignalAdapter) {
-    try {
-      const signalPayload = await c.req.raw.clone().json() as SignalWebhookPayload
+    const event = await parseSignalEvent(adapter, c.req.raw)
 
-      // Handle typing indicators — broadcast as ephemeral event
-      const typing = adapter.parseTypingIndicator(signalPayload)
-      if (typing) {
-        publishEvent(c.env, KIND_TYPING_INDICATOR, {
-          type: 'typing',
-          sender: typing.sender,
-          isTyping: typing.isTyping,
-          channelType: 'signal',
-          timestamp: typing.timestamp,
-        }, hubId)
-        return c.json({ ok: true })
-      }
-
-      // Handle reactions — store and broadcast
-      const reaction = adapter.parseReaction(signalPayload)
-      if (reaction) {
-        publishEvent(c.env, KIND_MESSAGE_REACTION, {
-          type: 'message:reaction',
-          emoji: reaction.emoji,
-          targetAuthor: reaction.targetAuthor,
-          targetTimestamp: reaction.targetTimestamp,
-          isRemove: reaction.isRemove ?? false,
-          sender: signalPayload.envelope.sourceUuid ?? signalPayload.envelope.source,
-          channelType: 'signal',
-        }, hubId)
-        return c.json({ ok: true })
-      }
-
-      // If this is a receipt-only message (no dataMessage), skip message parsing
-      if (!signalPayload.envelope.dataMessage) {
-        // Already handled by parseStatusWebhook above, or it's an unknown envelope type
-        return c.json({ ok: true })
-      }
-    } catch {
-      // Failed to parse as JSON for Signal-specific handling; fall through to normal parsing
+    // Typing indicators — broadcast as ephemeral event
+    if (event?.typing) {
+      const { typing } = event
+      publishEvent(c.env, KIND_TYPING_INDICATOR, {
+        type: 'typing',
+        sender: typing.sender,
+        isTyping: typing.isTyping,
+        channelType: 'signal',
+        timestamp: typing.timestamp,
+      }, hubId)
+      return acknowledge()
     }
+
+    if (event?.reaction) {
+      const { reaction, envelope } = event
+      publishEvent(c.env, KIND_MESSAGE_REACTION, {
+        type: 'message:reaction',
+        emoji: reaction.emoji,
+        targetAuthor: reaction.targetAuthor,
+        targetTimestamp: reaction.targetTimestamp,
+        isRemove: reaction.isRemove ?? false,
+        sender: envelope.sourceUuid ?? envelope.source,
+        channelType: 'signal',
+      }, hubId)
+      return acknowledge()
+    }
+
+    // No dataMessage: a receipt handled by parseStatusWebhook above, or an unknown envelope type
+    if (event && !event.envelope.dataMessage) return acknowledge()
   }
 
   // Parse the incoming message
@@ -274,6 +291,10 @@ messaging.post('/:channel/webhook',
   // adapter hashes, so there is no second value that could disagree with it.
   const senderHash = messagingContactHash(incoming.senderIdentifier, hubId, c.env.MESSAGING_HASH_KEY)
 
+  // Already stored, though its replay slot has expired: nothing below may run again.
+  // A replayed START would otherwise lift an opt-out the person sent after it.
+  if (await services.conversations.isIncomingStored(senderHash, incoming.externalId)) return duplicate()
+
   // Who can read it, resolved before anything acts on the message (#1034): the
   // hub's own admin readers — its admins' registered devices and its escrow
   // key. With none, the message is refused here, ahead of every side effect,
@@ -282,7 +303,57 @@ messaging.post('/:channel/webhook',
   const adminReaders = await services.identity.readersFor(hubId, 'admin')
   if (adminReaders.length === 0) {
     if (isOptOut(incoming.body)) await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
-    return refuseUnreadableInbound(c, channel, hubId, bodyText)
+    return refuseUnreadableInbound(c, channel, hubId)
+  }
+
+  // Keyword interception for blast subscribe/unsubscribe. Before the store, so a
+  // STOP is recorded even when the message is not; a retry only repeats it.
+  if (incoming.body) {
+    const normalizedBody = incoming.body.trim().toUpperCase()
+    // STOP is always recognized (TCPA compliance) — on a switched-off channel too, above
+    if (isOptOut(incoming.body)) {
+      await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
+      // Still forward to conversation for logging
+    } else {
+      // START / UNSTOP: the one message that lifts an opt-out, for exactly the
+      // identifiers it carries (never a number merely recorded for the sender).
+      if (OPT_IN_KEYWORDS.has(normalizedBody)) {
+        await services.messagingSuppression.clear(incoming.channelType, carriedIdentifiers(incoming))
+      }
+      // Check if it matches the subscribe keyword
+      try {
+        const settings = await services.blasts.getBlastSettings(hubId)
+        if (normalizedBody === settings.subscribeKeyword.toUpperCase()) {
+          await services.blasts.handleSubscriberKeyword(hubId, {
+            identifier: incoming.senderIdentifier,
+            ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
+            externalId: incoming.externalId,
+            keyword: normalizedBody,
+            channel: incoming.channelType,
+          })
+        }
+      } catch { /* blast settings not configured — ignore */ }
+    }
+  }
+
+  // Forward to ConversationsService for processing.
+  //
+  // #1140: `hubId` must be forwarded. It is read from `?hub=` above and used for
+  // the relay event and the push below, but was omitted here — so every inbound
+  // conversation was created with `hub_id = NULL`, and
+  // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
+  //
+  // The reader set re-checked inside `handleIncoming` can only be empty here if
+  // the hub's last readable admin lost their device between the check above and
+  // this call; it is refused the same way.
+  let convResult: StoredInbound
+  try {
+    convResult = await services.conversations.handleIncoming(incoming, senderHash, adminReaders, hubId, (tx) =>
+      checkWebhookReplay(tx, channel, deliveryKey, REPLAY_WINDOW_S))
+  } catch (err) {
+    if (err instanceof DuplicateInboundError) return duplicate()
+    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId)
+    throw err
   }
 
   // Identity trust tracking: record/refresh the sender's Signal identity on
@@ -326,53 +397,6 @@ messaging.post('/:channel/webhook',
         hubId,
       })
     )
-  }
-
-  // Keyword interception for blast subscribe/unsubscribe
-  if (incoming.body) {
-    const normalizedBody = incoming.body.trim().toUpperCase()
-    // STOP is always recognized (TCPA compliance) — on a switched-off channel too, above
-    if (isOptOut(incoming.body)) {
-      await recordOptOut(services, incoming, hubId, c.env.MESSAGING_HASH_KEY)
-      // Still forward to conversation for logging
-    } else {
-      // START / UNSTOP: the one message that lifts an opt-out, for exactly the
-      // identifiers it carries (never a number merely recorded for the sender).
-      if (OPT_IN_KEYWORDS.has(normalizedBody)) {
-        await services.messagingSuppression.clear(incoming.channelType, carriedIdentifiers(incoming))
-      }
-      // Check if it matches the subscribe keyword
-      try {
-        const settings = await services.blasts.getBlastSettings(hubId)
-        if (normalizedBody === settings.subscribeKeyword.toUpperCase()) {
-          await services.blasts.handleSubscriberKeyword(hubId, {
-            identifier: incoming.senderIdentifier,
-            ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
-            externalId: incoming.externalId,
-            keyword: normalizedBody,
-            channel: incoming.channelType,
-          })
-        }
-      } catch { /* blast settings not configured — ignore */ }
-    }
-  }
-
-  // Forward to ConversationsService for processing.
-  //
-  // #1140: `hubId` must be forwarded. It is read from `?hub=` above and used for
-  // the relay event and the push below, but was omitted here — so every inbound
-  // conversation was created with `hub_id = NULL`, and
-  // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
-  //
-  // The reader set re-checked inside `handleIncoming` can only be empty here if
-  // the hub's last readable admin lost their device between the check above and
-  // this call; it is refused the same way.
-  let convResult: Awaited<ReturnType<typeof services.conversations.handleIncoming>>
-  try {
-    convResult = await services.conversations.handleIncoming(incoming, senderHash, adminReaders, hubId)
-  } catch (err) {
-    if (err instanceof InboundUnreadableError) return refuseUnreadableInbound(c, channel, hubId, bodyText)
-    throw err
   }
 
   // Publish new inbound message event to the webhook's hub — clients subscribe per hub
@@ -430,35 +454,72 @@ messaging.post('/:channel/webhook',
 /**
  * Refuse an inbound message no admin of its hub could read (#1034,
  * `InboundUnreadableError`), loudly and recoverably: an error-level log naming
- * the hub, the replay slot handed back so a redelivery is processed, and a 503
- * with `Retry-After` so the provider records the failure and keeps the message
- * in its own log. Never a 200 for a message that was not stored.
+ * the hub, and a 503 with `Retry-After` so the provider records the failure and
+ * keeps the message in its own log. Its replay slot was never claimed, so the
+ * redelivery is processed. Never a 200 for a message that was not stored.
  */
-async function refuseUnreadableInbound(
-  c: Context<AppEnv>,
-  channel: string,
-  hubId: string,
-  bodyText: string,
-): Promise<Response> {
+function refuseUnreadableInbound(c: Context<AppEnv>, channel: string, hubId: string): Response {
   logger.error(
     `Inbound ${channel} message REFUSED: hub has no admin reader (no hub admin has a registered device and the hub has no escrow key). ` +
     'A hub admin must sign in on a device, or set the hub escrow key.',
     { hubId, channel },
   )
-  try {
-    await releaseWebhookReplay(getDb(), channel, bodyText)
-  } catch (err) {
-    logger.error('Could not release the replay slot of a refused inbound message; a redelivery will be answered as a duplicate', {
-      hubId,
-      channel,
-      error: err instanceof Error ? err.message : String(err),
-    })
-  }
   c.header('Retry-After', '60')
   return c.json({ error: 'No admin of this hub can read inbound messages yet' }, 503)
 }
 
-/** Every identifier this message itself carries for its sender. */
+/**
+ * Refuse a delivery no instance administrator has given a hub, on a deployment
+ * with several (`hub-binding.ts`): stored under the wrong hub, it would be read by
+ * people it was not sent to. 503, so the provider retries until it is assigned.
+ *
+ * A STOP is still recorded. It was sent to the deployment's one sender on this
+ * channel, and the opt-out record is deployment-wide, so it needs no hub.
+ */
+async function refuseUnassigned(
+  c: Context<AppEnv>,
+  services: Services,
+  adapter: MessagingAdapter,
+  channel: MessagingChannelType,
+  hubId: string,
+): Promise<Response> {
+  logger.error(
+    `Inbound ${channel} delivery REFUSED: there are several hubs and nothing says which this channel's messages are for. ` +
+    "An instance administrator adds the channel's receiving number to its hub's phone numbers, " +
+    'or assigns the channel: PUT /api/provider-setup/numbers {"hubId": "...", "channels": ["..."]}.',
+    { hubId, channel },
+  )
+  let refused: IncomingMessage | null = null
+  try {
+    refused = await adapter.parseIncomingMessage(c.req.raw.clone())
+  } catch {
+    // A receipt or another event: there is no message to look for a STOP in.
+  }
+  if (refused && isOptOut(refused.body)) {
+    await services.messagingSuppression.suppress({
+      channel,
+      identifiers: carriedIdentifiers(refused),
+      sourceExternalId: refused.externalId,
+    })
+  }
+  c.header('Retry-After', '300')
+  return c.json({ error: 'No hub has been assigned this channel, and the delivery does not say which it is for' }, 503)
+}
+
+/** The Signal envelope and what it carries besides a message, or null when the body is not one. */
+async function parseSignalEvent(adapter: SignalAdapter, request: Request) {
+  try {
+    const payload = await request.clone().json() as SignalWebhookPayload
+    return {
+      envelope: payload.envelope,
+      typing: adapter.parseTypingIndicator(payload),
+      reaction: adapter.parseReaction(payload),
+    }
+  } catch {
+    return null
+  }
+}
+
 /** Is this message an opt-out (STOP)? */
 function isOptOut(body: string | undefined): boolean {
   return body?.trim().toUpperCase() === 'STOP'
@@ -480,6 +541,7 @@ async function recordOptOut(
   })
 }
 
+/** Every identifier this message itself carries for its sender. */
 function carriedIdentifiers(incoming: IncomingMessage): string[] {
   return [incoming.senderIdentifier, ...(incoming.aliases ?? [])]
 }

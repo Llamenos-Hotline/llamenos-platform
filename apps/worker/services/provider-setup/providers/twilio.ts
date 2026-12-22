@@ -17,6 +17,15 @@ function isTestCredentials(credentials: Record<string, unknown>): boolean {
     || authToken.startsWith('test_auth_token_')
 }
 
+/**
+ * Twilio's webhook connection overrides, carried in the URL fragment. Left alone,
+ * Twilio retries only a connection it could not open, so a message the server
+ * answered with a 5xx is never sent again and is lost (#3938). Twilio leaves the
+ * fragment out of its signature.
+ * https://www.twilio.com/docs/usage/webhooks/webhooks-connection-overrides
+ */
+const SMS_RETRY_POLICY = '#rc=5&rp=5xx,ct,rt'
+
 export const twilioProvider: ProviderCapabilityImpl = {
   providerType: 'twilio',
   capabilities: ['oauth', 'listNumbers', 'provisionNumbers', 'autoWebhooks', 'sipTrunks', 'a2p'],
@@ -202,7 +211,7 @@ export const twilioProvider: ProviderCapabilityImpl = {
       StatusCallbackMethod: 'POST',
     })
     if (urls.sms) {
-      params.set('SmsUrl', urls.sms)
+      params.set('SmsUrl', `${urls.sms}${SMS_RETRY_POLICY}`)
       params.set('SmsMethod', 'POST')
     }
 

@@ -21,6 +21,7 @@ import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 vi.mock('@worker/lib/service-factories')
 vi.mock('@worker/services/webhook-replay', () => ({
   checkWebhookReplay: vi.fn().mockResolvedValue(true),
+  isWebhookReplay: vi.fn().mockResolvedValue(false),
 }))
 vi.mock('@worker/db', () => ({ getDb: vi.fn().mockReturnValue({}) }))
 vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
@@ -30,6 +31,7 @@ import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
 function makeFormAdapter(): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
+    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
     parseIncomingMessage: vi.fn(async (request: Request): Promise<IncomingMessage> => {
       const form = await request.clone().formData()
       return {
@@ -54,6 +56,7 @@ function makeServices() {
     // The hub's admin reader set (#1034): one hub admin with a registered device.
     identity: { readersFor: vi.fn().mockResolvedValue(['ad'.repeat(32)]) },
     conversations: {
+      isIncomingStored: vi.fn().mockResolvedValue(false),
       handleIncoming: vi.fn().mockResolvedValue({
         conversationId: 'conv-2068',
         messageId: 'msg-2068',
