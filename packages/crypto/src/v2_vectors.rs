@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use crate::device_keys::DeviceSecrets;
 use crate::grants::{self, Grant, GrantRecipient};
 use crate::group_keys::{call, server_call, GroupRef, Keyring};
-use crate::hub_chain::tests::{bundle_body, genesis_body, Builder, PRE_GROWTH_ADMIN_PERMS};
+use crate::hub_chain::tests::{bundle_body, genesis_body, Builder, ADMIN_PERMS};
 use crate::hub_chain::{ChainHead, HubChainInput};
 use crate::hub_context::HubContext;
 use crate::sealed::{self, DocRef, Tier};
@@ -177,11 +177,13 @@ impl Fixture {
         let cv = user_chain(&vol, "vol", &[]);
         let (a, v) = (pk(&admin), pk(&vol));
         let mut b = Builder::new(HUB);
-        // These chains are at catalogue version 1 and keep the bundle they were
-        // first generated with, so growing the catalogue moves no vector.
-        let mut perms: Vec<&str> = [PRE_GROWTH_ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+        // These chains are pinned to catalogue version 3, the first with a
+        // `members` group, so growing the catalogue moves no vector.
+        let mut perms: Vec<&str> = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
         perms.sort_unstable();
-        b.push(&admin, head_of(&ca), genesis_body(&a))
+        let mut genesis = genesis_body(&a);
+        genesis["catalog"] = json!(3);
+        b.push(&admin, head_of(&ca), genesis)
             .push(&admin, head_of(&ca), bundle_body("role-hub-admin", &perms))
             .push(&admin, head_of(&ca), bundle_body("role-volunteer", &["calls:answer", "conversations:claim-sms"]))
             .push(&admin, head_of(&ca), json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}))
@@ -535,6 +537,13 @@ pub(crate) fn generate_sealed_document() -> Value {
         "a header re-wrapped to epoch 2 opens the same blob (the DEK is kept)",
     ));
 
+    steps.push(bad(
+        "a header re-wrapped to another group, which would be a new reader",
+        "rewrap",
+        json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
+        "rewrap_new_reader",
+    ));
+
     // A header sealed to a key of another format is refused at seal time.
     let mut wrong = ctx.current_recipient(&admin_group).unwrap();
     wrong.format = 1;
@@ -605,7 +614,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     out["chain"] = serde_json::to_value(chain1).unwrap();
     out["chain2"] = serde_json::to_value(chain2).unwrap();
     out["chain3"] = serde_json::to_value(f2.input()).unwrap();
-    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK, and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
+    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
     out

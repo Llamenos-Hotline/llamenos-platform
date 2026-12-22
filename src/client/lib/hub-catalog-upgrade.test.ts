@@ -8,9 +8,10 @@
  * re-signed — is finished by the next confirmation or run instead of being
  * left half-done, and never reported as done while it is not.
  *
- * The real catalogue has two versions, so this file extends version 2 the way
- * apps/worker/__tests__/unit/catalog-growth.test.ts does: two version-1 ids,
- * and the reader purpose gated by one of them, move into it. Every module
+ * This file runs under a two-version catalogue made the way
+ * apps/worker/__tests__/unit/catalog-growth.test.ts makes it: everything after
+ * version 1 is folded into version 2, and two version-1 ids, and the reader
+ * purpose gated by one of them, move into it. Every module
  * — the client, `@shared/permissions` and the server's role resolution — then
  * sees the same two-version catalogue.
  *
@@ -31,13 +32,14 @@ const NEW_ID = GROWN[0]
 vi.mock('../../../packages/protocol/hub-chain-permissions.json', async importOriginal => {
   const real = (await importOriginal<{ default: { catalogVersions: { version: number; permissions: string[]; readerPurposes: string[] }[] } }>()).default
   const v1 = real.catalogVersions[0]
-  const v2 = real.catalogVersions[1]
+  // Everything later than version 1, in one version.
+  const later = real.catalogVersions.slice(1)
   return {
     default: {
       ...real,
       catalogVersions: [
         { ...v1, permissions: v1.permissions.filter(p => !GROWN.includes(p)), readerPurposes: v1.readerPurposes.filter(p => p !== 'shift-overrides') },
-        { ...v2, permissions: [...v2.permissions, ...GROWN], readerPurposes: [...v2.readerPurposes, 'shift-overrides'] },
+        { version: 2, permissions: [...later.flatMap(v => v.permissions), ...GROWN], readerPurposes: [...later.flatMap(v => v.readerPurposes), 'shift-overrides'] },
       ],
     },
   }

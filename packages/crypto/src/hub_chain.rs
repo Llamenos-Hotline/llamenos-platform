@@ -132,7 +132,6 @@ const CATALOGUE: &[CatalogueVersion] = &[
         permissions: &[],
         reader_purposes: &[
             ("admin", &["notes:read-all", "settings:manage"]),
-            ("members", &[]),
             ("call-history", &["calls:read-history"]),
             ("shift-overrides", &["shifts:manage-overrides"]),
         ],
@@ -141,6 +140,16 @@ const CATALOGUE: &[CatalogueVersion] = &[
         version: 2,
         permissions: &["shifts:manage", "shifts:read-availability"],
         reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
+    },
+    CatalogueVersion {
+        version: 3,
+        permissions: &[
+            "recovery:approve",
+            "recovery:hold-share",
+            "recovery:manage",
+            "recovery:view",
+        ],
+        reader_purposes: &[("members", &[])],
     },
 ];
 
@@ -1802,6 +1811,21 @@ fn apply_group_epoch(
                     format!("group {group} starts at epoch 1 with reason create"),
                 ));
             }
+            // One group per kind and subject, or `group_for` could answer with
+            // another than the one content is already sealed to.
+            if let Some(g) = st
+                .groups
+                .values()
+                .find(|g| g.kind == kind && g.subject == subject)
+            {
+                return Err(rej(
+                    "chain_group_exists",
+                    format!(
+                        "group {group} at seq {n} is a second {kind} group for {subject}: {} is the first",
+                        g.group
+                    ),
+                ));
+            }
         }
         Some(prev) => {
             if epoch != prev.epoch + 1 || reason == "create" {
@@ -1924,8 +1948,9 @@ impl HubChainVerified {
         self.state.groups.iter().find(|g| g.group == group)
     }
 
-    /// The current group of `kind`/`subject` (a purpose word, `perm:` subject
-    /// or user), if the chain declares one.
+    /// The group of `kind`/`subject` (a purpose word, `perm:` subject or
+    /// user), if the chain declares one. There is never a second: the chain
+    /// refuses it (`chain_group_exists`).
     pub fn group_for(&self, kind: &str, subject: &str) -> Option<&GroupState> {
         self.state
             .groups
@@ -3530,6 +3555,8 @@ pub(crate) mod tests {
         assert!(!known(1, "shift-availability"));
         assert!(known(1, "shift-overrides"));
         assert!(known(2, "shift-availability"));
+        assert!(!known(2, "members"), "a version-3 purpose");
+        assert!(known(3, "members"));
         assert!(vocab["readerPurposes"].get("shift-availability").is_some());
         for unknown in [0, catalogue_version() + 1] {
             let err =
@@ -3682,7 +3709,7 @@ pub(crate) mod tests {
         })
     }
 
-    fn current_genesis_body(founder: &str) -> Value {
+    pub(crate) fn current_genesis_body(founder: &str) -> Value {
         let mut body = genesis_body(founder);
         body["catalog"] = serde_json::json!(catalogue_version());
         body
@@ -3980,21 +4007,125 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every id the shipped catalogue adds after version 1 is one a v1 bundle
-    /// may already name, so no chain can make this crate answer
-    /// `chain_permission_after_catalog`, and `hub-chain.json` has no negative
-    /// for it. The synthetic id in the next test covers the rule until then.
-    /// When this fails, a new version has made the code reachable: add that
-    /// negative to `hub_chain_vectors.rs`, then delete this test.
+    /// Versions are append-only: what #2961 and #3292 added (`members`, the
+    /// `recovery:*` ids) is version 3. A hub at version 1 or 2 has none of it
+    /// until its admin signs the upgrade, and then has all of it.
     #[test]
-    fn no_shipped_permission_can_be_named_too_early_yet() {
-        let gated: Vec<&str> = CATALOGUE
-            .iter()
-            .flat_map(|v| v.permissions.iter().copied())
-            .filter(|p| !V1_COMPATIBILITY_PERMISSIONS.contains(p))
-            .collect();
-        assert_eq!(gated, Vec::<&str>::new());
-        assert_eq!(catalogue_version(), 2);
+    fn the_members_purpose_and_recovery_permissions_arrive_with_version_3() {
+        let a = device(1);
+        let ca = user_chain(&a);
+        let users = vec![ca.clone()];
+        const RECOVERY: [&str; 4] = [
+            "recovery:approve",
+            "recovery:hold-share",
+            "recovery:manage",
+            "recovery:view",
+        ];
+        for founded_at in [1, 2] {
+            let hub = |upgrade: bool, body: Value| {
+                let mut g = genesis_body(&pk(&a));
+                g["catalog"] = serde_json::json!(founded_at);
+                let mut c = Builder::new("hub-1");
+                c.push(&a, head_of(&ca), g).push(
+                    &a,
+                    head_of(&ca),
+                    bundle_body("role-hub-admin", PRE_GROWTH_ADMIN_PERMS),
+                );
+                if upgrade {
+                    c.push(&a, head_of(&ca), catalog_body(3));
+                }
+                c.push(&a, head_of(&ca), body);
+                verify(&c.links, &users)
+                    .map(|_| ())
+                    .map_err(|e| e.code().to_string())
+            };
+            let members = || group_body(&"01".repeat(16), "members", 3);
+            assert_eq!(
+                hub(false, members()),
+                Err("chain_purpose_after_catalog".into()),
+                "founded at {founded_at}"
+            );
+            assert_eq!(hub(true, members()), Ok(()), "founded at {founded_at}");
+            for p in RECOVERY {
+                let body = || bundle_body("role-recovery", &[p]);
+                assert_eq!(
+                    hub(false, body()),
+                    Err("chain_permission_after_catalog".into()),
+                    "{p}, founded at {founded_at}"
+                );
+                assert_eq!(hub(true, body()), Ok(()), "{p}, founded at {founded_at}");
+                // Nor may a group be made of its holders.
+                assert_eq!(
+                    hub(false, group_body(&"02".repeat(16), &format!("perm:{p}"), 4)),
+                    Err("chain_purpose_after_catalog".into()),
+                    "{p}, founded at {founded_at}"
+                );
+            }
+        }
+    }
+
+    /// The first epoch of purpose group `group` for `subject`, in a hub with no escrow key.
+    fn group_body(group: &str, subject: &str, key_seed: u8) -> Value {
+        serde_json::json!({"type": "group_epoch", "group": group, "kind": "purpose",
+            "subject": subject, "epoch": 1, "format": 2,
+            "pk": hex::encode(crate::device_keys::xwing_public_key(&[key_seed; 32])),
+            "reason": "create"})
+    }
+
+    /// One group per kind and subject: with two, `group_for` would name
+    /// whichever id sorts first, so a second `admin` group could take over what
+    /// is sealed to admins. Its own next epoch is no second group.
+    #[test]
+    fn a_second_group_with_the_same_kind_and_subject_is_refused() {
+        let a = device(1);
+        let ca = user_chain(&a);
+        let users = vec![ca.clone()];
+        let hub = |bodies: &[Value]| {
+            let mut c = Builder::new("hub-1");
+            c.push(&a, head_of(&ca), current_genesis_body(&pk(&a)))
+                .push(&a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
+                .push(
+                    &a,
+                    head_of(&ca),
+                    serde_json::json!({"type": "connector_enroll", "connector": "intake-1",
+                        "signingPk": pk(&device(6)), "format": 2,
+                        "encryptionPk": hex::encode(device(6).kem_pubkey()),
+                        "manifestHash": "ab".repeat(32)}),
+                );
+            for body in bodies {
+                c.push(&a, head_of(&ca), body.clone());
+            }
+            verify(&c.links, &users).map_err(|e| e.code().to_string())
+        };
+        let (first, second) = ("0f".repeat(16), "01".repeat(16));
+        for (kind, subject) in [
+            ("purpose", "admin".to_string()),
+            ("purpose", "perm:conversations:claim-sms".to_string()),
+            ("user", pk(&a)),
+            ("connector", "intake-1".to_string()),
+        ] {
+            let of = |group: &str, seed: u8| {
+                let mut body = group_body(group, &subject, seed);
+                body["kind"] = serde_json::json!(kind);
+                body
+            };
+            let mut next = of(&first, 5);
+            next["epoch"] = serde_json::json!(2);
+            next["reason"] = serde_json::json!("schedule");
+            let v = hub(&[of(&first, 3), next]).unwrap();
+            assert_eq!(v.group_for(kind, &subject).unwrap().group, first);
+            assert_eq!(
+                hub(&[of(&first, 3), of(&second, 4)]).err(),
+                Some("chain_group_exists".into()),
+                "{kind} {subject}"
+            );
+        }
+        // Another subject is another group.
+        hub(&[
+            group_body(&first, "admin", 3),
+            group_body(&second, "members", 4),
+        ])
+        .unwrap();
     }
 
     #[test]

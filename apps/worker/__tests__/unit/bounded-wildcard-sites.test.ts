@@ -37,13 +37,14 @@ const isNewDomain = (p: string) => p.startsWith('firehose:')
 vi.mock('../../../../packages/protocol/hub-chain-permissions.json', async importOriginal => {
   const real = (await importOriginal<{ default: { catalogVersions: { version: number; permissions: string[]; readerPurposes: string[] }[] } }>()).default
   const v1 = real.catalogVersions[0]
-  const v2 = real.catalogVersions[1]
+  // Everything later than version 1, in one version.
+  const later = real.catalogVersions.slice(1)
   return {
     default: {
       ...real,
       catalogVersions: [
         { ...v1, permissions: v1.permissions.filter(p => !GROWN.includes(p) && !isNewDomain(p)) },
-        { ...v2, permissions: [...v2.permissions, ...GROWN, ...v1.permissions.filter(isNewDomain)] },
+        { version: 2, permissions: [...later.flatMap(v => v.permissions), ...GROWN, ...v1.permissions.filter(isNewDomain)], readerPurposes: later.flatMap(v => v.readerPurposes) },
       ],
     },
   }

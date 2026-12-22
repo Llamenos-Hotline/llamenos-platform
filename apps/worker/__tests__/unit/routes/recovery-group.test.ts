@@ -13,7 +13,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import recoveryGroupRoutes from '@worker/routes/recovery-group'
-import { DEFAULT_ROLES, type Role } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, type Role } from '@shared/permissions'
 import { NOT_A_SHARE_HOLDER } from '@worker/services/recovery-group'
 
 const HUB_A = '11111111-1111-4111-8111-111111111111'
@@ -40,7 +40,8 @@ const roles: Role[] = [
 
 interface Caller {
   roles?: string[]
-  hubRoles?: { hubId: string; roleIds: string[] }[]
+  /** Each role is resolved from a bundle signed under `signedAt` (the newest catalogue unless a case says otherwise). */
+  hubRoles?: { hubId: string; roleIds: string[]; signedAt?: number }[]
   /** The context's (global) permission set — never consulted for a recovery permission. */
   permissions?: string[]
 }
@@ -71,7 +72,9 @@ function createApp(caller: Caller, service = makeService()) {
     c.set('user', {
       pubkey: CALLER,
       roles: caller.roles ?? [],
-      hubRoles: caller.hubRoles ?? [],
+      hubRoles: (caller.hubRoles ?? []).map(({ hubId, roleIds, signedAt = CATALOG_VERSION }) => ({
+        hubId, roleIds, catalogVersions: Object.fromEntries(roleIds.map(id => [id, signedAt])),
+      })),
     } as unknown as AppEnv['Variables']['user'])
     await next()
   })
@@ -136,6 +139,17 @@ describe('recovery routes check the permission in the request hub (#3292)', () =
     expect(res.status).toBe(403)
     expect(await res.json()).toMatchObject({ required: 'recovery:view' })
     expect(service.getSession).not.toHaveBeenCalled()
+  })
+
+  it.each([1, 2])('an admin whose bundle was signed at catalogue %i, before recovery permissions existed, has none until it is signed again', async (signedAt) => {
+    const { app, service } = createApp({ hubRoles: [{ hubId: HUB_A, roleIds: ['role-hub-admin'], signedAt }] })
+    expect((await app.request('/recovery-group/enroll', json(enrollBody(HUB_A)))).status).toBe(403)
+    expect((await app.request(`/recovery-group/${HUB_A}`)).status).toBe(403)
+    expect((await app.request('/recovery-group/session/s1/emergency', json({
+      approverPubkey: CALLER, justification: 'locked out', signature: 'f'.repeat(128),
+    }))).status).toBe(403)
+    expect(service.enrollHub).not.toHaveBeenCalled()
+    expect(service.applyEmergencyOverride).not.toHaveBeenCalled()
   })
 
   it('the hub-admin template enrols, views and approves in its hub', async () => {

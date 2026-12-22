@@ -129,9 +129,16 @@ fn verify(
     })
 }
 
-fn current_genesis(founder: &str) -> Value {
+/// The catalogue version the chains here were generated under. Pinned, so
+/// growing the catalogue moves none of their bytes.
+const VECTOR_CATALOG: u64 = 2;
+
+/// A version no catalogue reaches: the largest integer a link may carry.
+const UNKNOWN_CATALOG: u64 = (1 << 53) - 1;
+
+fn pinned_genesis(founder: &str) -> Value {
     let mut body = genesis_body(founder);
-    body["catalog"] = json!(hub_chain::catalogue_version());
+    body["catalog"] = json!(VECTOR_CATALOG);
     body
 }
 
@@ -190,7 +197,7 @@ pub(crate) fn generate_hub_chain() -> Value {
     holders.sort();
 
     let mut c = Builder::new(HUB);
-    c.push(&alice, ca.head(), current_genesis(&pk(&alice)))
+    c.push(&alice, ca.head(), pinned_genesis(&pk(&alice)))
         .push(&alice, ca.head(), bundle_body("role-hub-admin", ADMIN_PERMS))
         .push(&alice, ca.head(), bundle_body("role-volunteer", &["calls:answer"]))
         .push(
@@ -661,7 +668,7 @@ pub(crate) fn generate_hub_chain() -> Value {
         "chain_unauthorised_signer",
     );
 
-    // #3648: catalogue versions. The valid chain pins the current version, 2.
+    // #3648: catalogue versions. The valid chain pins version 2.
     // Only a role manager may advance the version, only upward, and never past
     // what the verifier knows.
     let catalog = |version: u64| json!({"type": "policy", "kind": "catalog", "version": version});
@@ -681,7 +688,11 @@ pub(crate) fn generate_hub_chain() -> Value {
         "catalog-upgrade-to-an-unknown-version",
         with_last(
             5,
-            sign_hub_link(&alice, &b.unsigned(&alice, ca.head(), catalog(3))).unwrap(),
+            sign_hub_link(
+                &alice,
+                &b.unsigned(&alice, ca.head(), catalog(UNKNOWN_CATALOG)),
+            )
+            .unwrap(),
         ),
         None,
         "chain_catalog_unknown",
@@ -696,7 +707,7 @@ pub(crate) fn generate_hub_chain() -> Value {
         "chain_catalog_not_advancing",
     );
     let mut g = genesis_body(&pk(&alice));
-    g["catalog"] = json!(3);
+    g["catalog"] = json!(UNKNOWN_CATALOG);
     neg(
         "genesis-catalog-unknown",
         vec![sign_hub_link(&alice, &gb.unsigned(&alice, ca.head(), g)).unwrap()],
@@ -704,9 +715,7 @@ pub(crate) fn generate_hub_chain() -> Value {
         "chain_catalog_unknown",
     );
     // #2821: `shift-availability` is a version-2 purpose, and this chain is at
-    // version 1. There is no such vector for `chain_permission_after_catalog`:
-    // the shipped catalogue cannot produce that code (see
-    // `no_shipped_permission_can_be_named_too_early_yet` in hub_chain.rs).
+    // version 1.
     let mut early = v1_with_escrow;
     early.push(
         &alice,
@@ -720,6 +729,61 @@ pub(crate) fn generate_hub_chain() -> Value {
         None,
         "chain_purpose_after_catalog",
     );
+    // #3247: `members` and `recovery:*` are version 3, and the valid chain is
+    // at version 2. The upgraded chain that has them is a positive.
+    let members_epoch = json!({"type": "group_epoch", "group": carol_group, "kind": "purpose", "subject": "members",
+        "epoch": 1, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": "create"});
+    let recovery_bundle = bundle_body("role-recovery", &["recovery:manage", "recovery:view"]);
+    for (name, body, code) in [
+        (
+            "members-group-before-its-catalog",
+            &members_epoch,
+            "chain_purpose_after_catalog",
+        ),
+        (
+            "recovery-permission-before-its-catalog",
+            &recovery_bundle,
+            "chain_permission_after_catalog",
+        ),
+    ] {
+        let mut early = Builder {
+            hub: HUB.into(),
+            links: prefix(7),
+        };
+        early.push(&alice, ca.head(), body.clone());
+        neg(name, early.links, None, code);
+    }
+    // #3247: one group per kind and subject. The valid chain has its `admin`
+    // group from seq 7.
+    let mut second = Builder {
+        hub: HUB.into(),
+        links: prefix(7),
+    };
+    let mut second_admins = members_epoch.clone();
+    second_admins["subject"] = json!("admin");
+    second.push(&alice, ca.head(), second_admins);
+    neg(
+        "second-group-for-the-same-purpose",
+        second.links,
+        None,
+        "chain_group_exists",
+    );
+    let mut upgraded = Builder {
+        hub: HUB.into(),
+        links: prefix(7),
+    };
+    upgraded
+        .push(&alice, ca.head(), catalog(3))
+        .push(&alice, ca.head(), recovery_bundle)
+        .push(&alice, ca.head(), members_epoch);
+    let v = verify(&upgraded.links, &users, None).unwrap();
+    assert_eq!(v.state.catalog_version, 3);
+    positives.push(json!({
+        "name": "catalog-3-members-and-recovery",
+        "prefix": 7,
+        "append": upgraded.links[7..],
+        "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+    }));
 
     json!({
         "description": "Hub authority chain (#2963; wire spec 2026-11-24-encryption-v2-wire-format §5, §6.2). Each case is a HubChainInput: links = the first `prefix` links of this file's valid `chain` followed by the case's `append`, its anchor if any, and this file's userChains. A positive expects the head, the derived state, stateHash = SHA-256(canonical(state)) and the advisory alerts; a negative names the closed rejection code. entryHash = SHA-256(canonical(link without entryHash and sig)) under the D10 profile; sig = Ed25519(signerDevice, utf8(L_HUB_CHAIN_SIG) || 0x00 || entryHash); permsHash = SHA-256(lp(L_HUB_BUNDLE_PERMS) || lp(p_1) || ... || lp(p_k)). Until the first bundle policy the founder holds every permission (bootstrap). Format 2 = X-Wing.",
@@ -788,7 +852,7 @@ pub(crate) fn generate_recovery() -> Value {
     holders.sort();
 
     let mut c = Builder::new(HUB);
-    c.push(&alice, ca.head(), current_genesis(&pk(&alice)))
+    c.push(&alice, ca.head(), pinned_genesis(&pk(&alice)))
         .push(
             &alice,
             ca.head(),
@@ -1001,7 +1065,7 @@ pub(crate) fn generate_hub_invite() -> Value {
     admin_perms.push("calls:answer");
     admin_perms.sort_unstable();
     let mut c = Builder::new(HUB);
-    c.push(&alice, ca.head(), current_genesis(&pk(&alice)))
+    c.push(&alice, ca.head(), pinned_genesis(&pk(&alice)))
         .push(
             &alice,
             ca.head(),
@@ -1164,7 +1228,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 19);
+    assert_eq!(positives.len(), 20);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(
@@ -1193,7 +1257,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 27);
+    assert_eq!(negatives.len(), 30);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());

@@ -182,7 +182,10 @@ struct MobileGroupMaintenanceTests {
         let atVersion1 = try chain.vocabulary(catalogVersion: 1).readerPurposes
         #expect(atVersion1["shift-availability"] == nil)
         #expect(atVersion1["shift-overrides"] != nil)
-        #expect(try chain.vocabulary(catalogVersion: 2).readerPurposes["shift-availability"] != nil)
+        let atVersion2 = try chain.vocabulary(catalogVersion: 2).readerPurposes
+        #expect(atVersion2["shift-availability"] != nil)
+        #expect(atVersion2["members"] == nil)
+        #expect(try chain.vocabulary(catalogVersion: 3).readerPurposes["members"] != nil)
         #expect(try chain.vocabulary().readerPurposes["shift-availability"] != nil)
     }
 

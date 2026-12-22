@@ -29,7 +29,6 @@
       "version": 1,
       "readerPurposes": [
         "admin",
-        "members",
         "call-history",
         "shift-overrides"
       ],
@@ -129,10 +128,6 @@
         "notes:read-own",
         "notes:reply",
         "notes:update-own",
-        "recovery:approve",
-        "recovery:hold-share",
-        "recovery:manage",
-        "recovery:view",
         "reports:assign",
         "reports:create",
         "reports:read-all",
@@ -205,6 +200,18 @@
       "permissions": [
         "shifts:manage",
         "shifts:read-availability"
+      ]
+    },
+    {
+      "version": 3,
+      "readerPurposes": [
+        "members"
+      ],
+      "permissions": [
+        "recovery:approve",
+        "recovery:hold-share",
+        "recovery:manage",
+        "recovery:view"
       ]
     }
   ]

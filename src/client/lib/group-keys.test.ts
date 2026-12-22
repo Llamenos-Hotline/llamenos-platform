@@ -133,7 +133,7 @@ describe('nextGroupEpochLink', () => {
   it('at catalogue 1, skips the purposes a later version introduced and creates the rest', async () => {
     mocks.answers.rotateGroup = { seq: 5 }
     const v1 = gk.hubPurposeGroups(1).map(g => g.subject)
-    expect(PURPOSE_GROUPS.map(g => g.subject).filter(s => !v1.includes(s))).toEqual(['shift-availability'])
+    expect(PURPOSE_GROUPS.map(g => g.subject).filter(s => !v1.includes(s))).toEqual(['members', 'shift-availability'])
     for (const catalogVersion of [undefined, 1]) {
       mocks.calls = []
       const have = state({ catalogVersion, groups: ['admin', 'call-history', 'members'].map((s, i) => purpose(s, String(i).repeat(32))) })

@@ -898,7 +898,9 @@ impl Keyring {
         ))
     }
 
-    /// Re-wrap one header to `to`'s current epoch, keeping the DEK.
+    /// Re-wrap one header to `to`'s current epoch, keeping the DEK. `to` is the
+    /// header's own group (`rewrap_new_reader`): a re-wrap moves a reader to a
+    /// newer epoch and never adds one.
     pub fn rewrap(
         &self,
         format: u32,
@@ -919,6 +921,15 @@ impl Keyring {
             .ok_or_else(|| rej("no_held_epoch", "no secret for the header being re-wrapped"))?;
         let st = to.resolve(ctx)?;
         let r = ctx.current_recipient(&st.group)?;
+        if (r.rk, &r.rid) != (header.rk, &header.rid) {
+            return Err(rej(
+                "rewrap_new_reader",
+                format!(
+                    "a header to {} is re-wrapped to that group's current epoch only, never to {}",
+                    header.rid, r.rid
+                ),
+            ));
+        }
         sealed::rewrap_header(
             format,
             doc,
@@ -1514,7 +1525,7 @@ struct OpenReq {
 /// function's [`Value`] form (the crate's own tests, the vectors and the desktop
 /// test build's mock, `mockClientCall`) a `sealTier` request carries `plaintextHex`
 /// and an `openTier` answer is `{plaintextHex}`, as the vectors record them.
-/// | `rewrap` | `{format, doc, tier, header, to}` | [`Header`] — `epoch_memberless` to a group whose current epoch is memberless |
+/// | `rewrap` | `{format, doc, tier, header, to}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); `epoch_memberless` to a group whose current epoch is memberless |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
@@ -2083,7 +2094,7 @@ pub fn server_call_json(request_json: &str) -> Result<String, CryptoError> {
 mod tests {
     use super::*;
     use crate::hub_chain::tests::{
-        bundle_body, device, genesis_body, head_of, pk, user_chain, Builder, ADMIN_PERMS,
+        bundle_body, current_genesis_body, device, head_of, pk, user_chain, Builder, ADMIN_PERMS,
     };
     use crate::sigchain::{create_sigchain_link, sign_device_pop, SigchainLink, DEVICE_KEM_FORMAT};
 
@@ -2174,7 +2185,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone(), cv.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
             .push(
                 &admin,
                 head_of(&ca),
@@ -2330,7 +2341,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone(), cv.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
             .push(
                 &admin,
                 head_of(&ca),
@@ -2507,7 +2518,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a));
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a));
         let mut kr = Keyring::new();
         kr.load_hub(&w.input()).unwrap();
         let link = kr
@@ -2581,7 +2592,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
             .push(&admin, head_of(&ca), {
                 let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
                 perms.sort_unstable();
@@ -2791,7 +2802,7 @@ mod tests {
         };
         let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
         perms.sort_unstable();
-        w.b.push(admin, head_of(&ca), genesis_body(&a))
+        w.b.push(admin, head_of(&ca), current_genesis_body(&a))
             .push(admin, head_of(&ca), bundle_body("role-hub-admin", &perms))
             .push(
                 admin,
@@ -3381,7 +3392,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone(), cv.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
             .push(
                 &admin,
                 head_of(&ca),
@@ -3450,7 +3461,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone(), cv.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
             .push(
                 &admin,
                 head_of(&ca),
@@ -3928,7 +3939,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a))
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
             .push(&admin, head_of(&ca), {
                 let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
                 perms.sort_unstable();
@@ -4125,11 +4136,12 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone()],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a)).push(
-            &admin,
-            head_of(&ca),
-            bundle_body("role-hub-admin", ADMIN_PERMS),
-        );
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            );
         let mut kr = Keyring::new();
         kr.load_hub(&w.input()).unwrap();
         let link = kr
@@ -4195,11 +4207,12 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone(), user_chain(&outsider)],
         };
-        w.b.push(&admin, head_of(&ca), genesis_body(&a)).push(
-            &admin,
-            head_of(&ca),
-            bundle_body("role-hub-admin", ADMIN_PERMS),
-        );
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            );
         let mut kr = Keyring::new();
         kr.load_hub(&w.input()).unwrap();
         let link = kr
@@ -4273,7 +4286,7 @@ mod tests {
             b: Builder::new(HUB),
             users: vec![ca.clone()],
         };
-        w.b.push(admin, head_of(&ca), genesis_body(&a))
+        w.b.push(admin, head_of(&ca), current_genesis_body(&a))
             .push(
                 admin,
                 head_of(&ca),
@@ -4751,7 +4764,7 @@ mod tests {
                 b: Builder::new(HUB),
                 users: vec![ca.clone(), cv.clone()],
             };
-            w.b.push(admin, head_of(&ca), genesis_body(&a))
+            w.b.push(admin, head_of(&ca), current_genesis_body(&a))
                 .push(
                     admin,
                     head_of(&ca),
@@ -4929,6 +4942,82 @@ mod tests {
             strings(&server_call("pendingRotationGroups", chain.clone()).unwrap()["groups"]);
         let guard = strings(&server_call("currentEpochs", chain).unwrap()["pendingRotation"]);
         (client, server, guard)
+    }
+
+    /// A re-wrap moves a header to its own group's current epoch and to no other
+    /// group, though the caller opens the header and the target is a real group
+    /// with members: that would name a new reader.
+    #[test]
+    fn a_rewrap_never_names_another_group() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            );
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        for target in ["admin", "members"] {
+            let link = kr
+                .rotate_group(
+                    &admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(target),
+                    "create",
+                    None,
+                )
+                .unwrap()
+                .link;
+            w.b.links.push(link);
+            kr.load_hub(&w.input()).unwrap();
+        }
+        let old = kr
+            .seal_tier(&doc("t"), Tier::Hub, b"notes", &[purpose("admin")], &[])
+            .unwrap();
+        let link = kr
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("admin"),
+                "schedule",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr.load_hub(&w.input()).unwrap();
+
+        let header = &old.headers[0];
+        let rewrap = |to: &GroupRef| kr.rewrap(2, &doc("t"), Tier::Hub, header, to);
+        for other in [purpose("members"), {
+            let ctx = kr.ctx(HUB).unwrap();
+            let g = ctx.group_for("purpose", "members").unwrap();
+            GroupRef {
+                group: Some(g.group.clone()),
+                kind: None,
+                subject: None,
+            }
+        }] {
+            assert_eq!(rewrap(&other).unwrap_err().code(), "rewrap_new_reader");
+        }
+        let moved = rewrap(&purpose("admin")).unwrap();
+        assert_eq!((&moved.rid, moved.epoch), (&header.rid, 2));
+        assert_eq!(
+            &*kr.open_tier(2, &doc("t"), Tier::Hub, &old.blob, &[moved])
+                .unwrap(),
+            b"notes"
+        );
     }
 
     /// #2961 ruling on empty groups, end to end: a group created while nobody
