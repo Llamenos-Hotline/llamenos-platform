@@ -978,6 +978,10 @@ Every signed client write names the hub head it validated:
 A reader whose chain has a different hash at that `seq` raises the fork alert and stops sealing in
 that hub. A reader whose chain is shorter fetches forward first.
 
+A fork stops every format-2 seal in that hub, in the host and in the crate's keyring. It does not
+stop reading: what the device already holds secrets for still opens, against the chain it last
+verified. Sealing resumes when a chain that extends the trusted head loads.
+
 **Anchors** come from a trusted device, never from the server (#2963 §3). Their wire shape is
 `{hub, seq, hash}`, carried in the provisioning payload (#1972), the invite, and the connector
 enrollment handshake. Those payloads' own formats belong to their issues.

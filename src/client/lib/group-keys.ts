@@ -11,7 +11,7 @@
  * - each grant passes all four checks in the crate; a refused one is a
  *   visible alert, never a silent skip (#2961 A2);
  * - sealing goes to the declared groups' CURRENT epochs per the chain, and a
- *   forked hub refuses (the crate's `chain_fork`);
+ *   forked hub refuses, here (`assertHubSealable`) and in the crate (`chain_fork`);
  * - a fresh epoch is never held by this keyring alone: the crate's
  *   `rotateGroup` answers the signed link WITH the epoch's grants, signed
  *   against the chain the link extends, and the link is appended with them —
@@ -42,6 +42,7 @@ import {
   type V2KeyAlert,
   type V2Rotation,
   type V2RotationPending,
+  type V2SealTierRequest,
   type V2Unreachable,
 } from '@protocol/schemas/sealed'
 import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
@@ -291,6 +292,30 @@ export async function syncKeyring(hubId: string, input: HubChainInput, state?: H
   await changeOutbox(hubId, entries => entries.filter(g => heldKeys.has(`${g.group}:${g.epoch}`)))
 }
 
+/**
+ * Tell the keyring that `hubId`'s served chain is a fork: the crate then seals
+ * nothing there until a verified chain that extends the trusted head loads
+ * ({@link syncKeyring}). What this device already holds still opens (§5.7). A
+ * locked device has no keyring to stop.
+ */
+export async function markKeyringForked(hubId: string): Promise<void> {
+  const pubkey = keyringUser()
+  if (pubkey) await v2Call(pubkey, 'markForked', { hub: hubId })
+}
+
+/**
+ * The one way to a format-2 seal on desktop: a locked keyring refuses first,
+ * before any IPC (KeyLockedError), then a hub whose chain this device has not
+ * verified — a fork, a refused, missing or unchecked chain (`assertHubSealable`).
+ */
+export async function sealFormat2(request: V2SealTierRequest, plaintext: Uint8Array): Promise<SealedTier> {
+  user()
+  const { assertHubSealable } = await import('./hub-chain')
+  await assertHubSealable(request.doc.hub)
+  user() // the check may have fetched the chain: the device can have locked since
+  return v2SealTier(request, plaintext)
+}
+
 // --- The grant outbox (#2961) ---
 
 const grantKey = (g: Pick<GroupGrant, 'group' | 'epoch' | 'rkeyId'>): string => `${g.group}:${g.epoch}:${g.rkeyId}`
@@ -316,8 +341,7 @@ export const ADMINS = ADMINS_GROUP
  * epoch. A fresh DEK every write (D5); the head is the one this device verified.
  */
 export async function sealHubValue(hubId: string, typeRef: string, docId: string, value: unknown): Promise<SealedTier> {
-  user() // a locked keyring refuses here (KeyLockedError), before any IPC
-  return v2SealTier({ doc: hubDoc(hubId, typeRef, docId), tier: 'hub', groups: [MEMBERS] }, utf8ToBytes(JSON.stringify(value)))
+  return sealFormat2({ doc: hubDoc(hubId, typeRef, docId), tier: 'hub', groups: [MEMBERS] }, utf8ToBytes(JSON.stringify(value)))
 }
 
 /** Open a hub-vocabulary value sealed by {@link sealHubValue}. */
@@ -345,8 +369,7 @@ export async function openHubValueOrNull<T>(hubId: string, typeRef: string, docI
  * awaiting a removal rotation (`rotation_pending`) until it is rotated.
  */
 export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[]): Promise<SealedTier> {
-  user() // a locked keyring refuses here (KeyLockedError), before any IPC
-  return v2SealTier({ doc, tier, groups: groups.map(g => ({ kind: g.kind as 'purpose' | 'user', subject: g.subject })) }, plaintext)
+  return sealFormat2({ doc, tier, groups: groups.map(g => ({ kind: g.kind as 'purpose' | 'user', subject: g.subject })) }, plaintext)
 }
 
 /**

@@ -551,14 +551,22 @@ impl Keyring {
                 detail: format!("hub {hub} is forked: sealing has stopped"),
             });
         }
-        h.ctx
+        self.reading_ctx(hub)
+    }
+
+    /// The last verified context, for opening what this device already holds
+    /// secrets for: a fork stops sealing, not reading (§5.7).
+    fn reading_ctx(&self, hub: &str) -> Result<&HubContext, CryptoError> {
+        self.hub(hub)?
+            .ctx
             .as_ref()
             .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))
     }
 
     /// Verify and load a hub's chain. The head only moves forward: a lower seq
     /// is refused (`head_behind`); an equal seq with another hash, or a chain
-    /// that does not contain the held head, marks the hub forked (§5.7).
+    /// that does not contain the held head, marks the hub forked (§5.7) until
+    /// a chain that extends the held head, or the caller's anchor, loads.
     pub fn load_hub(&mut self, input: &HubChainInput) -> Result<ChainHead, CryptoError> {
         let hub_id = input
             .links
@@ -590,6 +598,11 @@ impl Keyring {
                 return Err(e);
             }
         }
+        // Checked against a head this device trusts: the hub is not forked. With
+        // neither, the chain was compared with nothing and settles nothing.
+        if entry.ctx.is_some() || input.anchor.is_some() {
+            entry.forked = false;
+        }
         let head = ctx.head().clone();
         // Drop any held secret the chain does not sign (a rotation link that
         // never landed); keep every chain-signed epoch.
@@ -604,6 +617,13 @@ impl Keyring {
         entry.ctx = Some(ctx);
         entry.input = Some(input.clone());
         Ok(head)
+    }
+
+    /// Mark a hub forked on the host's verdict: some forks only the host sees (a
+    /// server that serves no chain for a hub this device verified, a head that
+    /// does not extend the stored anchor). It only ever stops sealing.
+    pub fn mark_forked(&mut self, hub: &str) {
+        self.hubs.entry(hub.to_string()).or_default().forked = true;
     }
 
     /// Whether this hub is forked (the UI's alert).
@@ -877,7 +897,7 @@ impl Keyring {
         blob: &str,
         headers: &[Header],
     ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        let ctx = self.ctx(&doc.hub)?;
+        let ctx = self.reading_ctx(&doc.hub)?;
         check_thread_headers(doc, headers)?;
         for h in headers {
             if let Some((f, sk)) = self.secret_for(&doc.hub, doc.thread.as_deref(), h) {
@@ -1295,7 +1315,7 @@ impl Keyring {
 
     /// Open an index-key wrap with a held epoch secret, verifying its commitment.
     pub fn open_index_key(&self, wrap: &IndexKeyWrap) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
-        let ctx = self.ctx(&wrap.hub)?;
+        let ctx = self.reading_ctx(&wrap.hub)?;
         let sk = self
             .hub(&wrap.hub)?
             .epochs
@@ -1516,6 +1536,7 @@ struct OpenReq {
 /// | `loadHub` | `{chain: HubChainInput}` | `{head}` |
 /// | `adoptGrants` | `{hub, grants}` | `{adopted: [{group, epoch}], alerts}` |
 /// | `heldEpochs` | `{hub}` | `{held: [{group, epoch}], forked}` |
+/// | `markForked` | `{hub}` | `{forked: true}` — the host's own fork verdict; sealing stops until a `loadHub` that extends the trusted head |
 /// | `rotationPending` | `{hub}` | `{pending}` — [`RotationPending`] |
 /// | `sealTier` | `{doc, tier, groups, threads}` + the plaintext bytes | [`SealedTier`] — `rotation_pending` for a group awaiting a rotation; no header for a group whose current epoch is memberless (`epoch_memberless` if that leaves no reader). Hosts reach it only through [`seal_tier_json`] |
 /// | `openTier` | `{format, doc, tier, blob, headers}` | the plaintext bytes; tier `thread-key` is refused (`thread_key_not_host_readable`) — the secret stays in the crate. Hosts reach it only through [`open_tier_json`] |
@@ -1575,6 +1596,11 @@ pub fn call(
                 "held": keyring.held_epochs(&r.hub).iter().map(|(g, e)| json!({"group": g, "epoch": e})).collect::<Vec<_>>(),
                 "forked": keyring.is_forked(&r.hub),
             })
+        }
+        "markForked" => {
+            let r: Hub = parse(request, op)?;
+            keyring.mark_forked(&r.hub);
+            json!({"forked": true})
         }
         "rotationPending" => {
             let r: Hub = parse(request, op)?;
@@ -4192,6 +4218,79 @@ mod tests {
                 .code(),
             "chain_fork"
         );
+    }
+
+    /// §5.7: a fork stops sealing in the hub, not reading what this device
+    /// already holds, and it lasts until a chain that extends the trusted head
+    /// loads. The host reports the forks only it can see (`markForked`).
+    #[test]
+    fn a_fork_stops_sealing_until_a_chain_that_extends_the_trusted_head_loads() {
+        let admin = device(1);
+        let ca = user_chain(&admin);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            );
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let link = kr
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr.load_hub(&w.input()).unwrap();
+        let seal =
+            |kr: &Keyring| kr.seal_tier(&doc("t"), Tier::Hub, b"x", &[purpose("members")], &[]);
+        let held = seal(&kr).unwrap();
+        let open = |kr: &Keyring| {
+            kr.open_tier(2, &doc("t"), Tier::Hub, &held.blob, &held.headers)
+                .map(|p| p.to_vec())
+        };
+
+        let marked = call(&mut kr, &admin, &a, "markForked", json!({"hub": HUB})).unwrap();
+        assert_eq!(marked, json!({"forked": true}));
+        assert_eq!(seal(&kr).unwrap_err().code(), "chain_fork");
+        assert_eq!(open(&kr).unwrap(), b"x");
+
+        // A chain that does not extend the held head clears nothing.
+        let mut short = w.input();
+        short.links.truncate(2);
+        assert_eq!(kr.load_hub(&short).unwrap_err().code(), "head_behind");
+        assert_eq!(seal(&kr).unwrap_err().code(), "chain_fork");
+        // One that does ends the fork.
+        kr.load_hub(&w.input()).unwrap();
+        assert!(seal(&kr).is_ok());
+
+        // A keyring with no head to compare stays forked until the host says
+        // which head it trusts.
+        let mut cold = Keyring::new();
+        cold.mark_forked(HUB);
+        cold.load_hub(&w.input()).unwrap();
+        assert!(cold.is_forked(HUB));
+        cold.clear();
+        cold.mark_forked(HUB);
+        let mut anchored = w.input();
+        anchored.anchor = Some(ChainHead {
+            seq: 2,
+            hash: w.b.links[1].entry_hash.clone(),
+        });
+        cold.load_hub(&anchored).unwrap();
+        assert!(!cold.is_forked(HUB));
     }
 
     /// No platform permission makes anyone a member of a hub group: a user

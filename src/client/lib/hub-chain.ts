@@ -23,7 +23,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { grantPendingEpochs, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring } from './group-keys'
+import { grantPendingEpochs, markKeyringForked, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -102,6 +102,20 @@ export function hubChainStatus(hubId: string): HubChainStatus | undefined {
 function record(hubId: string, status: HubChainStatus): HubChainStatus {
   statuses.set(hubId, status)
   for (const l of listeners) l(hubId, status)
+  return status
+}
+
+/**
+ * Record a fork and stop the hub's keyring in the crate, so a seal is refused
+ * there too, whichever caller asks. A `behind` chain never comes here: it is
+ * not a fork. This status alone already refuses every seal
+ * ({@link assertHubSealable}), so a crate that could not be told is logged.
+ */
+async function forked(hubId: string, detail: string): Promise<HubChainStatus> {
+  const status = record(hubId, { kind: 'fork', detail })
+  await markKeyringForked(hubId).catch((err: unknown) => {
+    console.error(`[group-keys] hub ${hubId}: the keyring was not told of the fork`, err)
+  })
   return status
 }
 
@@ -247,9 +261,9 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
   const links = await fetchChain(hubId, fetchPage)
   const anchor = await getHubChainAnchor(hubId)
   if (links.length === 0) {
-    return record(hubId, anchor
-      ? { kind: 'fork', detail: `the server serves no chain, but this device verified seq ${anchor.seq}` }
-      : { kind: 'none' })
+    return anchor
+      ? forked(hubId, `the server serves no chain, but this device verified seq ${anchor.seq}`)
+      : record(hubId, { kind: 'none' })
   }
   // Gathered BEFORE the crate is asked, outside the verdict below (as iOS
   // HubChainService and Android HubChainService do): a timed-out, 5xx or 429
@@ -280,7 +294,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
   try {
     await rememberVerified(hubId, links, verified.head)
   } catch (err) {
-    if (err instanceof HubAnchorForkError) return record(hubId, { kind: 'fork', detail: err.message })
+    if (err instanceof HubAnchorForkError) return forked(hubId, err.message)
     // The verdict could not be stored: nothing is recorded, and the load
     // rejects as "could not check" — sealing waits for a load that stores it.
     throw err
@@ -306,7 +320,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher): Promise<
  */
 async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainHead | null, forkDetail: string): Promise<HubChainStatus> {
   const held = anchor ? (await getHubChainHeld(hubId))?.links : undefined
-  if (!anchor || !held || held.length === 0) return record(hubId, { kind: 'fork', detail: forkDetail })
+  if (!anchor || !held || held.length === 0) return forked(hubId, forkDetail)
   const userChains = await userChainsFor(held)
   try {
     const behind = await hubChainCall('verifyBehind', { links, held, userChains, anchor })
@@ -319,7 +333,7 @@ async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainH
     if (rejectionCode(err) === undefined) throw err
     // The served chain is not a prefix of a chain this device verified: the fork stands.
     const why = err instanceof Error ? err.message : String(err)
-    return record(hubId, { kind: 'fork', detail: `${forkDetail} (not a restore: ${why})` })
+    return forked(hubId, `${forkDetail} (not a restore: ${why})`)
   }
 }
 

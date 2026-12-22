@@ -252,9 +252,9 @@ await import('@tauri-apps/api/core')
 const { appendIntents, appendKeyringLinks, assertHubSealable, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
-const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, wipeVaultFile } = await import('./platform')
+const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
 const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage')
-const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue } = await import('./group-keys')
+const { erasureRevocations, grantPendingEpochs, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue, sealNotesExport, sealTier } = await import('./group-keys')
 const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
@@ -322,6 +322,29 @@ describe('loadHubChain', () => {
     expect((await loadHubChain(hub)).kind).toBe('fork')
     expect(await getHubChainAnchor(hub)).toEqual({ seq: 2, hash: H(2) })
     await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
+  })
+
+  // Every fork verdict reaches the crate's keyring too, not only this module's
+  // status: the seal itself then refuses, whichever caller asks for it.
+  it.each([
+    ['the crate refuses the chain', 2, () => { mocks.verify.mockRejectedValue(new Error('chain_fork: a different link at the trusted seq 2')) }],
+    ['the server serves no chain', 0, () => {}],
+    ['the verified head does not extend the anchor', 1, (hub: string) => { mocks.verify.mockReturnValue(verified(hub, 1)) }],
+  ])('a fork stops the keyring and every format-2 seal: %s', async (_name, served, arrange) => {
+    const hub = newHub()
+    await setHubChainAnchor(hub, { seq: 2, hash: H(2) })
+    mocks.pages = [{ links: Array.from({ length: served }, (_, i) => link(hub, i + 1)), head: null, hasMore: false }]
+    arrange(hub)
+    mocks.unlocked = true
+    vi.mocked(v2Call).mockClear()
+    vi.mocked(v2SealTier).mockClear()
+    expect((await loadHubChain(hub)).kind).toBe('fork')
+    expect(vi.mocked(v2Call).mock.calls).toContainEqual([SIGNER, 'markForked', { hub }])
+    const plaintext = new Uint8Array([1])
+    await expect(sealHubValue(hub, 'tag', 'doc-1', { label: 'x' })).rejects.toBeInstanceOf(HubSealingStoppedError)
+    await expect(sealTier({ hub, typeRef: 'tag', doc: 'doc-1', schemaVersion: 1 }, 'hub', plaintext, [])).rejects.toBeInstanceOf(HubSealingStoppedError)
+    await expect(sealNotesExport(hub, plaintext)).rejects.toBeInstanceOf(HubSealingStoppedError)
+    expect(v2SealTier).not.toHaveBeenCalled()
   })
 
   it('records an unauthorised link as refused and stops sealing', async () => {

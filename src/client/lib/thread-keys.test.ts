@@ -42,11 +42,6 @@ vi.mock('./platform', async importOriginal => ({
     if (op === 'threadSignerCurrent') return { current: !mocks.signerLeft.has((request.record as { gen: number }).gen) }
     return { gen: 1 }
   }),
-  // The tier's plaintext crosses as bytes (#3247), recorded here as the text it carries.
-  v2SealTier: vi.fn(async (request: Record<string, unknown>, plaintext: Uint8Array) => {
-    mocks.calls.push({ op: 'sealTier', request: { ...request, plaintext: new TextDecoder().decode(plaintext) } })
-    return { tier: 6, blob: 'ab', headers: [] }
-  }),
 }))
 vi.mock('./api', () => ({
   getThreadGenerations: vi.fn(async () => ({ generations: mocks.generations })),
@@ -59,7 +54,15 @@ vi.mock('./api', () => ({
 vi.mock('./hub-chain', () => ({
   loadHubChain: vi.fn(async () => ({ kind: 'verified', verified: { state: mocks.state } })),
 }))
-vi.mock('./group-keys', () => ({ openTier: vi.fn() }))
+vi.mock('./group-keys', () => ({
+  openTier: vi.fn(),
+  // The tier's plaintext crosses as bytes (#3247), recorded here as the text it carries.
+  // Sealing goes through the one gated seal (`group-keys.ts`), never straight to the crate.
+  sealFormat2: vi.fn(async (request: Record<string, unknown>, plaintext: Uint8Array) => {
+    mocks.calls.push({ op: 'sealTier', request: { ...request, plaintext: new TextDecoder().decode(plaintext) } })
+    return { tier: 6, blob: 'ab', headers: [] }
+  }),
+}))
 
 const tk = await import('./thread-keys')
 

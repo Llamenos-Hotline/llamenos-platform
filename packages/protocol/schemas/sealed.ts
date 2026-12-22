@@ -530,6 +530,8 @@ export interface V2ClientOps {
   loadHub: { request: { chain: HubChainInput }; answer: { head: { seq: number; hash: string } } }
   adoptGrants: { request: { hub: string; grants: GroupGrant[] }; answer: { adopted: { group: string; epoch: number }[]; alerts: V2KeyAlert[] } }
   heldEpochs: { request: { hub: string }; answer: { held: { group: string; epoch: number }[]; forked: boolean } }
+  /** The host's own fork verdict on a hub: the keyring seals nothing there until a `loadHub` that extends the trusted head. */
+  markForked: { request: { hub: string }; answer: { forked: true } }
   rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
