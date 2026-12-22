@@ -77,7 +77,7 @@ describe('webauthn lib', () => {
 
       await generateRegOptions({ pubkey: 'ab12', name: 'User' }, [], 'example.com', 'App')
 
-      const { userID } = mockGenerateRegistrationOptions.mock.lastCall![0]
+      const [{ userID }] = mockGenerateRegistrationOptions.mock.lastCall ?? []
       expect(new TextDecoder().decode(userID)).toBe('ab12')
       expect(userHandleFor('ab12')).toBe('YWIxMg')
     })
