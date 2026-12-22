@@ -156,6 +156,7 @@ describe('an erased admin who signed a hub link and invited a pending member', (
       const s = await scenario()
       const chainBefore = await db.select().from(sigchainLinks).where(eq(sigchainLinks.userPubkey, s.departing.pubkey))
       expect(chainBefore.length).toBeGreaterThan(0)
+      await identity.getOrCreateWebAuthnUserHandle(s.departing.pubkey)
 
       await erasure.executeErasure(s.departing.pubkey, 'system', 'account erased', audit, mode)
 
@@ -170,6 +171,7 @@ describe('an erased admin who signed a hub link and invited a pending member', (
       expect(row?.status).toBe('erased')
       expect(row?.nameSealed).toBeNull()
       expect(row?.phoneSealed).toBeNull()
+      expect(row?.webauthnUserHandle).toBeNull()
       expect(row?.roles).toEqual([])
       expect(row?.hubRoles).toEqual([])
       expect(row?.active).toBe(false)

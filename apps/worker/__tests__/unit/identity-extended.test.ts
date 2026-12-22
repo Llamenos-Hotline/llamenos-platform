@@ -148,7 +148,6 @@ function makeChallengeRow(overrides: Record<string, unknown> = {}) {
     challengeId: 'challenge-1',
     challenge: 'random-challenge-bytes',
     pubkey: null,
-    allowedCredIds: null,
     createdAt: new Date(),
     ...overrides,
   }

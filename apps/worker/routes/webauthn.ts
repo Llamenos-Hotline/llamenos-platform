@@ -41,12 +41,9 @@ webauthn.post('/login/options',
     const limited = await checkRateLimit(services.rateLimits, `webauthn:${routeRateLimitClient(c)}`, 5)
     if (limited) return c.json({ error: 'Too many requests. Try again later.' }, 429)
     const rpID = new URL(c.req.url).hostname
-    const { credentials } = await services.identity.getAllWebAuthnCredentials()
-    const options = await generateAuthOptions(credentials, rpID)
+    const options = await generateAuthOptions(rpID)
     const challengeId = crypto.randomUUID()
-    // B-M14: Bind challenge to the credential IDs that were offered, preventing relay attacks
-    const allowedCredIds = credentials.map(cr => cr.id)
-    await services.identity.storeWebAuthnChallenge(challengeId, options.challenge, undefined, allowedCredIds)
+    await services.identity.storeWebAuthnChallenge(challengeId, options.challenge)
     return c.json({ ...options, challengeId })
   })
 
@@ -80,7 +77,7 @@ webauthn.post('/login/verify',
     const origin = webauthnOrigin(c.req.raw)
     const rpID = new URL(c.req.url).hostname
 
-    let challengeData: { challenge: string; pubkey: string | null; allowedCredIds: string[] | null }
+    let challengeData: { challenge: string; pubkey: string | null }
     try {
       challengeData = await services.identity.getWebAuthnChallenge(body.challengeId)
     } catch {
@@ -94,9 +91,10 @@ webauthn.post('/login/verify',
     const { credentials } = await services.identity.getAllWebAuthnCredentials()
     const matched = credentials.find(cr => cr.id === assertion.id)
     if (!matched) return c.json({ error: 'Authentication failed' }, 401)
-
-    // B-M14: Verify the matched credential was in the allowed set from challenge generation
-    if (challengeData.allowedCredIds && !challengeData.allowedCredIds.includes(matched.id)) {
+    // Nobody was named before this ceremony, so the assertion has to name the
+    // account that holds the credential (WebAuthn §7.2 step 6).
+    const userHandle = await services.identity.getWebAuthnUserHandle(matched.ownerPubkey)
+    if (!userHandle || assertion.response?.userHandle !== userHandle) {
       return c.json({ error: 'Authentication failed' }, 401)
     }
 
@@ -145,12 +143,12 @@ webauthn.post('/register/options',
   async (c) => {
     const services = c.get('services')
     const pubkey = c.get('pubkey')
-    const user = c.get('user')
     c.req.valid('json') // validated but not destructured — addCredentialBodySchema is a guard only
     const rpID = new URL(c.req.url).hostname
     const rpName = await services.setupState.getHotlineName(c.env.HOTLINE_NAME)
     const { credentials: existing } = await services.identity.getWebAuthnCredentials(pubkey)
-    const options = await generateRegOptions({ pubkey, name: user.name }, existing, rpID, rpName)
+    const userHandle = await services.identity.getOrCreateWebAuthnUserHandle(pubkey)
+    const options = await generateRegOptions(userHandle, existing, rpID, rpName)
     const challengeId = crypto.randomUUID()
     // RACE-08 Phase 2: Bind challenge to authenticated user
     await services.identity.storeWebAuthnChallenge(challengeId, options.challenge, pubkey)

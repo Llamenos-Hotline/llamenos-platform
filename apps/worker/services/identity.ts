@@ -8,6 +8,7 @@
 import { clearTables } from '../db/reset-tables'
 import { eq, and, or, lt, sql, inArray, asc, isNotNull, isNull, ne, type SQL } from 'drizzle-orm'
 import { timingSafeCompare } from '../lib/timing-safe'
+import { newUserHandle } from '../lib/webauthn'
 import { isHubMember } from '../lib/hub-membership'
 import { openDeviceName, openInviteContact, openPushToken, openUserName, openUserPhone, sealDeviceName, sealInviteContact, sealPushToken, sealUserName, sealUserPhone, type InviteContact } from '../lib/crypto'
 import { buildReaderPubkeys, resolveEncryptionPubkeys } from '../lib/encryption-keys'
@@ -782,6 +783,7 @@ export class IdentityService {
           roles: excluded(users.roles),
           nameSealed: excluded(users.nameSealed),
           phoneSealed: excluded(users.phoneSealed),
+          webauthnUserHandle: excluded(users.webauthnUserHandle),
           status: excluded(users.status),
           availability: excluded(users.availability),
           onBreak: excluded(users.onBreak),
@@ -1696,6 +1698,31 @@ export class IdentityService {
   // =========================================================================
 
   /**
+   * The user handle to register a passkey under, made on the member's first
+   * registration and the same ever after. One statement, so two first
+   * registrations at once cannot each be given their own.
+   */
+  async getOrCreateWebAuthnUserHandle(pubkey: string): Promise<string> {
+    const [row] = await this.db
+      .update(users)
+      .set({ webauthnUserHandle: sql`COALESCE(${users.webauthnUserHandle}, ${newUserHandle()})` })
+      .where(eq(users.pubkey, pubkey))
+      .returning({ userHandle: users.webauthnUserHandle })
+    if (!row?.userHandle) throw new ServiceError(404, 'User not found')
+    return row.userHandle
+  }
+
+  /** The stored user handle, or null for a member who never asked to register. */
+  async getWebAuthnUserHandle(pubkey: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ userHandle: users.webauthnUserHandle })
+      .from(users)
+      .where(eq(users.pubkey, pubkey))
+      .limit(1)
+    return row?.userHandle ?? null
+  }
+
+  /**
    * Get all WebAuthn credentials for a pubkey.
    */
   async getWebAuthnCredentials(pubkey: string): Promise<{ credentials: WebAuthnCredential[] }> {
@@ -1807,12 +1834,11 @@ export class IdentityService {
   /**
    * Store a WebAuthn challenge (5-minute TTL, consumed on read).
    */
-  async storeWebAuthnChallenge(id: string, challenge: string, pubkey?: string, allowedCredIds?: string[]): Promise<void> {
+  async storeWebAuthnChallenge(id: string, challenge: string, pubkey?: string): Promise<void> {
     await this.db.insert(webauthnChallenges).values({
       challengeId: id,
       challenge,
       pubkey: pubkey ?? null,
-      allowedCredIds: allowedCredIds ? allowedCredIds.join(',') : null,
     })
   }
 
@@ -1820,7 +1846,7 @@ export class IdentityService {
    * Retrieve and consume a WebAuthn challenge. Throws if not found or expired.
    * Returns the stored pubkey binding (if any) for caller-side verification (B-M14).
    */
-  async getWebAuthnChallenge(id: string): Promise<{ challenge: string; pubkey: string | null; allowedCredIds: string[] | null }> {
+  async getWebAuthnChallenge(id: string): Promise<{ challenge: string; pubkey: string | null }> {
     // RACE-08: Atomic consume — DELETE...RETURNING with TTL in WHERE clause.
     // Fixes two issues: (1) concurrent consume race, (2) delete-before-validate
     // bug where expired challenges were deleted then errored, wasting the entry.
@@ -1835,11 +1861,7 @@ export class IdentityService {
       )
       .returning()
 
-    if (row) return {
-      challenge: row.challenge,
-      pubkey: row.pubkey ?? null,
-      allowedCredIds: row.allowedCredIds ? row.allowedCredIds.split(',') : null,
-    }
+    if (row) return { challenge: row.challenge, pubkey: row.pubkey ?? null }
 
     // No row deleted — either doesn't exist or expired. Check which case
     // to return the appropriate error code (H08 error differentiation).
