@@ -4,7 +4,7 @@
 
 | Tool | Version | Install |
 |------|---------|---------|
-| Rust | 1.85+ | [rustup.rs](https://rustup.rs) |
+| Rust | pinned in `apps/desktop/rust-toolchain.toml` | [rustup.rs](https://rustup.rs) |
 | Bun | latest | [bun.sh](https://bun.sh) |
 | Tauri CLI | 2.x | `bun install` (included as devDep) |
 

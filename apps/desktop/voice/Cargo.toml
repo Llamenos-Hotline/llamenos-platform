@@ -2,7 +2,7 @@
 name = "llamenos-voice"
 version = "0.0.0"
 edition = "2021"
-rust-version = "1.88.0"
+rust-version = "1.94.0"
 license = "AGPL-3.0-or-later"
 description = "Safe wrapper over liblinphone for desktop in-app audio (#1770): the pump thread, registration policy and call control."
 publish = false

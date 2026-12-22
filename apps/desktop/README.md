@@ -9,7 +9,7 @@ Tauri v2 desktop shell for Llamenos. Native Rust backend + webview frontend (Vit
 
 ## Prerequisites
 
-- Rust 1.85+ (`rustup`)
+- Rust through `rustup`, which installs the version pinned in `rust-toolchain.toml`
 - Bun
 - Tauri CLI (included as dev dependency)
 - **Linux**: `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev`

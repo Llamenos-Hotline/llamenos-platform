@@ -44,7 +44,7 @@ App Store / Play Store delivery. After `mise install`, install the Fastlane gems
 cd apps/ios && bundle install    # installs Fastlane into apps/ios/vendor/bundle/
 ```
 
-**Rust:** mise does _not_ pin Rust — `apps/desktop/rust-toolchain.toml` (1.85.0) and
+**Rust:** mise does _not_ pin Rust — `apps/desktop/rust-toolchain.toml` and
 `packages/crypto/rust-toolchain.toml` (stable) handle per-workspace pinning via rustup.
 
 **Swift:** macOS-only; managed by Xcode. The project targets swift-tools-version 5.9 / iOS 17+.
@@ -100,7 +100,7 @@ bun run test:backend:bdd
 ### Desktop (Tauri)
 
 The desktop app is a Tauri v2 shell (`apps/desktop/`) with a React frontend (`src/client/`).
-Rust 1.85.0 is required — `rustup` will install the right version from `apps/desktop/rust-toolchain.toml`.
+`rustup` installs the Rust version pinned in `apps/desktop/rust-toolchain.toml`.
 
 ```bash
 bun run tauri:dev             # starts Vite + Tauri dev app

@@ -2,7 +2,7 @@
 name = "llamenos-desktop"
 version = "0.23.2"
 edition = "2024"
-rust-version = "1.90.0"
+rust-version = "1.94.0"
 license = "AGPL-3.0-or-later"
 
 # One lockfile and one target/ for the shell and the in-app audio crates (#1770).
@@ -18,7 +18,7 @@ name = "llamenos_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = ["isolation"] }
+tauri-build = { version = "2.8.1", features = ["isolation"] }
 # build.rs reads productName for the `voice` RUNPATH (#1770). Already in the
 # graph through tauri-build, so the lockfile gains an edge, not a package.
 serde_json = "1"
@@ -29,15 +29,15 @@ serde_json = "1"
 # and a loose range on either side lets cargo/bun resolve them independently.
 # Bump BOTH this line and package.json's @tauri-apps/api together; a rail test
 # in tests/tauri-version-alignment.spec.ts fails loudly if they diverge again.
-tauri = { version = "=2.12.4", features = ["tray-icon", "isolation"] }
+tauri = { version = "=2.13.1", features = ["tray-icon", "isolation"] }
 tauri-plugin-store = "2"
 tauri-plugin-notification = "2"
 # `deep-link`: forwards a second instance's llamenos:// argument (#1128)
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"
-tauri-plugin-window-state = "2"
+tauri-plugin-window-state = "2.5.1"
 tauri-plugin-log = "2"
-tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -70,7 +70,7 @@ base64 = "0.22"
 # Native OS confirmation dialog for api_config_request_clear (#788) — rendered
 # outside the webview's DOM/JS sandbox so a compromised renderer cannot script
 # a confirmation click.
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = "2.9"
 # TLS certificate pinning for the network proxy (#775) — a custom rustls
 # ServerCertVerifier (src/cert_pin.rs) applied to both the reqwest client and
 # the WebSocket TLS connector. `default-features = false` + explicit `ring`
