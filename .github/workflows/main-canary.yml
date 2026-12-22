@@ -7,7 +7,8 @@
 # its existing reusable workflow with tier=full. All use the same tested checkout.
 #
 # A fully green run writes `llamenos/full-regression/release-ready` and per-client
-# commit statuses on that exact SHA, with this run URL as target evidence. A red
+# commit statuses on that exact SHA, with this run URL as target evidence, then
+# dispatches knope-release-pr.yml for that SHA. A red
 # run writes failure evidence and opens or updates ONE `[main-canary]` issue.
 # Its machine-readable per-client state forces the affected clients to FULL in
 # later merge groups. Partial green results never clear an earlier red client:
@@ -1202,3 +1203,24 @@ jobs:
           ANDROID_RESULT: success
           IOS_RESULT: success
         run: bun .github/scripts/main-regression.ts record
+
+  # Green -> prepare the release PR for exactly the SHA `recover` just recorded as
+  # release-ready (#3984). A step here, not a `workflow_run` trigger: a canary the
+  # gate skipped also concludes success, with no release-ready status.
+  # GITHUB_TOKEN is enough (workflow_dispatch is one of the two events it may
+  # raise), so the release token stays in knope-release-pr.yml. Its own job so
+  # that `actions: write` reaches no checkout or third-party action.
+  release-pr:
+    needs: [recover]
+    if: ${{ needs.recover.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the release PR for the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: gh workflow run knope-release-pr.yml --repo "$REPO" --ref main -f "sha=$SHA"

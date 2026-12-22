@@ -19,6 +19,7 @@ import {
 } from '../../.github/scripts/main-regression.js'
 import { injectCanaryJob } from '../../.github/scripts/gen-android-nightly.js'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
+import { evalTemplate, truthy, type ExprValue } from './helpers/github-expr.js'
 
 afterAll(cleanupTmpDirs)
 
@@ -359,5 +360,67 @@ describe('workflow wiring for stages 1 and 2', () => {
     expect(ciText).toContain('--project=bdd-smoke')
     expect(ciText).toContain('--project=chromium-smoke')
     expect(ciText).toContain('cucumberTags')
+  })
+})
+
+describe('a release-ready canary dispatches the release PR (#3984)', () => {
+  interface Job { needs?: string[]; if: string; permissions?: Record<string, string>; steps: Array<{ env?: Record<string, string>; run?: string; uses?: string }> }
+  const read = (name: string): string => readFileSync(join(ROOT, '.github/workflows', name), 'utf8')
+  const jobs = (parseYaml(read('main-canary.yml')) as { jobs: Record<string, Job> }).jobs
+  const SUITES = ['gate', 'build', 'backend-images', 'e2e', 'desktop-e2e', 'android-e2e', 'ios-e2e']
+
+  /** Evaluates the two real `if:` conditions, in order, for one set of suite results. */
+  function dispatches(results: Record<string, string> = {}, ref = 'refs/heads/main', recoverOutcome = 'success'): boolean {
+    const needs: Record<string, ExprValue> = Object.fromEntries(SUITES.map(job => [job, { result: results[job] ?? 'success' }]))
+    const recover = truthy(evalTemplate(jobs.recover!.if, { needs })) ? recoverOutcome : 'skipped'
+    return truthy(evalTemplate(jobs['release-pr']!.if, { github: { ref }, needs: { recover: { result: recover } } }))
+  }
+
+  it('dispatches after a fully green canary on main, only once readiness is recorded', () => {
+    expect(jobs['release-pr']?.needs).toEqual(['recover'])
+    expect(jobs.recover?.needs).toEqual(SUITES)
+    expect(dispatches()).toBe(true)
+  })
+
+  it.each(SUITES.flatMap(suite => ['failure', 'cancelled', 'skipped'].map(result => [suite, result] as const)))(
+    'does not dispatch when %s ends %s',
+    (suite, result) => {
+      expect(dispatches({ [suite]: result })).toBe(false)
+    },
+  )
+
+  // Such a run CONCLUDES success without publishing release-ready, so the run conclusion is not the trigger.
+  it('does not dispatch for a run the gate skipped', () => {
+    expect(dispatches(Object.fromEntries(SUITES.slice(1).map(suite => [suite, 'skipped'])))).toBe(false)
+  })
+
+  it('does not dispatch off main, or when recording readiness failed', () => {
+    expect(dispatches({}, 'refs/heads/topic')).toBe(false)
+    expect(dispatches({}, 'refs/heads/main', 'failure')).toBe(false)
+  })
+
+  it('passes exactly the tested SHA to the input knope-release-pr.yml declares', () => {
+    const step = jobs['release-pr']!.steps[0]!
+    expect(step.env).toEqual({ GH_TOKEN: '${{ github.token }}', REPO: '${{ github.repository }}', SHA: '${{ github.sha }}' })
+    const dir = tmpDir('canary-dispatch-')
+    const calls = join(dir, 'gh-calls')
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${calls}'\n`)
+    chmodSync(join(dir, 'gh'), 0o755)
+    const r = spawnSync('bash', ['-e', '-c', step.run!], {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}`, REPO: 'example/llamenos', SHA: SHA_A },
+      encoding: 'utf8',
+    })
+    expect(r.status, r.stderr).toBe(0)
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual(
+      ['workflow', 'run', 'knope-release-pr.yml', '--repo', 'example/llamenos', '--ref', 'main', '-f', `sha=${SHA_A}`],
+    )
+    expect((parseYaml(read('knope-release-pr.yml')) as { on: { workflow_dispatch: { inputs: object } } }).on.workflow_dispatch.inputs).toHaveProperty('sha')
+  })
+
+  it('dispatches with actions:write alone, and leaves the release token out of the canary', () => {
+    expect(jobs['release-pr']?.permissions).toEqual({ actions: 'write' })
+    expect(jobs['release-pr']?.steps.map(step => step.uses)).toEqual([undefined])
+    expect(Object.entries(jobs).filter(([, job]) => job.permissions?.actions === 'write').map(([name]) => name)).toEqual(['release-pr'])
+    expect(read('main-canary.yml')).not.toContain('RELEASE_BOT_TOKEN')
   })
 })
