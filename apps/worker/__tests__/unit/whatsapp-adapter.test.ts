@@ -203,6 +203,43 @@ describe('WhatsAppAdapter', () => {
         expect(result.body).toContain('New York City')
       })
 
+      // Meta drops `messages[].from` when it cannot share the phone number, and names
+      // the sender by their business-scoped user id alone.
+      const textFrom = (sender: { from?: string; from_user_id?: string }) => new Request('https://example.com/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entry: [{
+            changes: [{
+              value: {
+                metadata: { phone_number_id: 'phone-id-123' },
+                messages: [{ id: 'wamid-006', type: 'text', timestamp: '1700000000', text: { body: 'hi' }, ...sender }],
+              },
+            }],
+          }],
+        }),
+      })
+
+      it('identifies a sender with no phone number by their user id', async () => {
+        const result = await adapter.parseIncomingMessage(textFrom({ from_user_id: 'US.13491208655302741918' }))
+
+        expect(result.senderIdentifier).toBe('US.13491208655302741918')
+        expect(result.aliases).toBeUndefined()
+      })
+
+      it('keeps the phone number as the identity, with the user id beside it, when it has both', async () => {
+        const result = await adapter.parseIncomingMessage(
+          textFrom({ from: '15559876543', from_user_id: 'US.13491208655302741918' }),
+        )
+
+        expect(result.senderIdentifier).toBe('15559876543')
+        expect(result.aliases).toEqual(['US.13491208655302741918'])
+      })
+
+      it('refuses a message that names no sender', async () => {
+        await expect(adapter.parseIncomingMessage(textFrom({}))).rejects.toThrow('no sender')
+      })
+
       it('throws when webhook has no messages', async () => {
         const payload = {
           entry: [{
@@ -259,6 +296,21 @@ describe('WhatsAppAdapter', () => {
         // Each keeps its own sender's contact and its own receiving number.
         expect(parsed[1]!.metadata?.profileName).toBe('Caller 2')
         expect(await adapter.deliveryTarget(events[3]!)).toEqual({ proof: 'receiving-address', number: '+15550002222' })
+      })
+
+      it('gives each sender with no phone number their own contact', async () => {
+        const userContact = (userId: string) => ({ user_id: userId, profile: { name: `Caller ${userId}` } })
+        const userMessage = (id: string, userId: string) => ({ id, from_user_id: userId, type: 'text', timestamp: '1700000000', text: { body: id } })
+        const events = await split(delivery([{
+          metadata,
+          contacts: [userContact('US.1'), userContact('US.2')],
+          messages: [userMessage('a', 'US.1'), userMessage('b', 'US.2')],
+        }]))
+
+        const parsed = await Promise.all(events.map((e) => adapter.parseIncomingMessage(e)))
+        expect(parsed.map((m) => [m.senderIdentifier, m.metadata?.profileName])).toEqual([
+          ['US.1', 'Caller US.1'], ['US.2', 'Caller US.2'],
+        ])
       })
 
       it('gives one delivery per status the server records, and none for the rest', async () => {
@@ -351,6 +403,31 @@ describe('WhatsAppAdapter', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1)
         const [url] = fetchMock.mock.calls[0]
         expect(url).toContain(`/${directConfig.phoneNumberId}/messages`)
+      })
+
+      // https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids
+      it.each([
+        ['a phone number', '15559876543', 'to'],
+        ['a user id', 'US.13491208655302741918', 'recipient'],
+        ['a parent user id', 'US.ENT.11815799212886844830', 'recipient'],
+      ])('addresses %s in the "%s" field, for text and media', async (_kind, identifier, field) => {
+        fetchMock.mockImplementation(async () =>
+          new Response(JSON.stringify({ messages: [{ id: 'wamid-out' }] }), { status: 200 }),
+        )
+        const params = { recipientIdentifier: identifier, body: 'Hello', conversationId: 'conv-1' }
+
+        await adapter.sendMessage(params)
+        for (const mediaType of ['image/jpeg', 'video/mp4', 'audio/ogg', 'application/pdf']) {
+          await adapter.sendMediaMessage({ ...params, mediaUrl: 'https://example.com/file', mediaType })
+        }
+
+        const sent = fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>)
+        expect(sent).toHaveLength(5)
+        for (const payload of sent) {
+          expect({ to: payload.to, recipient: payload.recipient }).toEqual({
+            to: undefined, recipient: undefined, [field]: identifier,
+          })
+        }
       })
 
       it('returns error on API failure', async () => {

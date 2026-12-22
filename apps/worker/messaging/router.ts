@@ -337,9 +337,19 @@ async function handleEvent(
   // adapter hashes, so there is no second value that could disagree with it.
   const senderHash = messagingContactHash(incoming.senderIdentifier, hubId, c.env.MESSAGING_HASH_KEY)
 
+  // Telegram numbers messages per chat, so one person's private and group messages
+  // can share an id. The stored id names the chat too, hashed as a contact is: in
+  // a private chat, the chat id is their Telegram user id.
+  const toStore = incoming.chatIdentifier
+    ? {
+        ...incoming,
+        externalId: `${messagingContactHash(incoming.chatIdentifier, hubId, c.env.MESSAGING_HASH_KEY)}:${incoming.externalId}`,
+      }
+    : incoming
+
   // Already stored, though its replay slot has expired: nothing below may run again.
   // A replayed START would otherwise lift an opt-out the person sent after it.
-  if (await services.conversations.isIncomingStored(senderHash, incoming.externalId)) return null
+  if (await services.conversations.isIncomingStored(senderHash, toStore.externalId)) return null
 
   // Who can read it, resolved before anything acts on the message (#1034): the
   // hub's own admin readers — its admins' registered devices and its escrow
@@ -394,7 +404,7 @@ async function handleEvent(
   // this call; it is refused the same way.
   let convResult: StoredInbound
   try {
-    convResult = await services.conversations.handleIncoming(incoming, senderHash, adminReaders, hubId, (tx) =>
+    convResult = await services.conversations.handleIncoming(toStore, senderHash, adminReaders, hubId, (tx) =>
       checkWebhookReplay(tx, channel, eventKey, REPLAY_WINDOW_S))
   } catch (err) {
     if (err instanceof DuplicateInboundError) return null

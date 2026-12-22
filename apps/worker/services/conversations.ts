@@ -102,7 +102,9 @@ export interface StoredInbound {
  * across the deployment and a provider's own id need not be: Telegram numbers
  * messages per chat and Signal uses a millisecond timestamp, so two people's
  * messages can carry the same one. With the sender's per-hub hash in front, a
- * collision always means the same message, never somebody else's.
+ * collision always means the same message, never somebody else's. For Telegram,
+ * one sender's messages in two chats collide too, so the router has already put
+ * the chat's hash in `externalId` (`IncomingMessage.chatIdentifier`).
  *
  * A message the provider gave no id has none here either: nothing can tell it
  * from another, so it is never taken for a duplicate.
@@ -115,8 +117,8 @@ function inboundExternalId(contactHash: string, externalId: string): string | un
  * The `external_id` a message we sent is stored under. Telegram numbers messages
  * per chat, so its id alone names a different message in every chat. The chat is
  * the contact's, named by the same per-hub hash as their inbound ids — never by
- * the chat id, which is their Telegram user id. `out:` keeps the two apart: what
- * they write in a group is numbered by the group, and could carry a reply's id.
+ * the chat id, which is their Telegram user id. `out:` keeps a reply's id apart
+ * from their inbound ones, which name a chat in that place.
  */
 function sentExternalId(
   conversation: { channelType: string; contactIdentifierHash: string },

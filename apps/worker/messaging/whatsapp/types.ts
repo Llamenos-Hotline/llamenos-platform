@@ -40,12 +40,19 @@ export interface MetaWebhookMetadata {
 }
 
 export interface MetaWebhookContact {
-  profile: { name: string }
-  wa_id: string
+  profile: { name: string; username?: string }
+  /** The phone number, absent when Meta cannot share it. */
+  wa_id?: string
+  /** The business-scoped user id (BSUID). */
+  user_id?: string
 }
 
+/** https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids */
 export interface MetaInboundMessage {
-  from: string
+  /** The sender's phone number, absent when Meta cannot share it. */
+  from?: string
+  /** The sender's business-scoped user id (BSUID), such as `US.13491208655302741918`. */
+  from_user_id?: string
   id: string
   timestamp: string
   type: MetaMessageType
@@ -152,8 +159,10 @@ export interface MetaWebhookError {
 export interface MetaOutboundMessageBase {
   messaging_product: 'whatsapp'
   recipient_type: 'individual'
-  to: string
 }
+
+/** Whom a message goes to: a phone number is named in `to`, a BSUID in `recipient`. */
+export type MetaAddressee = { to: string } | { recipient: string }
 
 export interface MetaSendTextRequest extends MetaOutboundMessageBase {
   type: 'text'
@@ -203,7 +212,8 @@ export type MetaSendMediaRequest =
 
 export interface MetaSendResponse {
   messaging_product: 'whatsapp'
-  contacts: Array<{ input: string; wa_id: string }>
+  /** Carries `user_id` and no `wa_id` when the message was addressed to a BSUID. */
+  contacts: Array<{ input: string; wa_id?: string; user_id?: string }>
   messages: Array<{ id: string }>
 }
 

@@ -111,7 +111,10 @@ export class WhatsAppAdapter implements MessagingAdapter {
         ...messages.map((message) => ({
           messaging_product,
           metadata,
-          contacts: contacts?.filter((contact) => contact.wa_id === message.from),
+          // Either identifier can be absent, and an absent one matches nobody.
+          contacts: contacts?.filter((contact) =>
+            (message.from !== undefined && contact.wa_id === message.from)
+            || (message.from_user_id !== undefined && contact.user_id === message.from_user_id)),
           messages: [message],
         })),
         ...statuses
@@ -282,6 +285,13 @@ export class WhatsAppAdapter implements MessagingAdapter {
     }
 
     const msg: MetaInboundMessage = messages[0]
+    // Meta names every sender by a business-scoped user id and leaves `from` out when
+    // it cannot share their phone number. The number stays the identity where there is
+    // one, so the thread, subscriber and opt-out filed under it are still found.
+    const sender = msg.from || msg.from_user_id
+    if (!sender) {
+      throw new Error('WhatsApp message has no sender (neither from nor from_user_id)')
+    }
     const contact = value.contacts?.[0]
 
     const { body, mediaUrls, mediaTypes } = this.extractMetaContent(msg)
@@ -289,7 +299,8 @@ export class WhatsAppAdapter implements MessagingAdapter {
     return {
       channelType: 'whatsapp',
       externalId: msg.id,
-      senderIdentifier: msg.from,
+      senderIdentifier: sender,
+      aliases: msg.from && msg.from_user_id ? [msg.from_user_id] : undefined,
       body,
       mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
       mediaTypes: mediaTypes.length > 0 ? mediaTypes : undefined,

@@ -78,7 +78,9 @@ interface Actor {
 
 /** One message of a batched WhatsApp delivery, as Meta writes it. */
 interface WhatsAppMessage {
-  from: string
+  /** Absent when Meta cannot share the sender's phone number. */
+  from?: string
+  from_user_id?: string
   id: string
   timestamp: string
   type: 'text'
@@ -262,10 +264,16 @@ function signalNotification(state: State, timestamp: number, content: object): s
   })
 }
 
+/** A supergroup of the scenario's own, numbered as Telegram numbers them. */
+const telegramGroupId = (state: State): number => -(1_000_000_000_000 + state.sender.telegramId)
+
 // ── WhatsApp batches ────────────────────────────────────────────────
 
 /** The names a step lists as one string: "First, Second". */
 const listed = (names: string) => names.split(',').map((name) => name.trim())
+
+/** The business-scoped user id of the scenario's sender, or of the `nth` person after them. */
+const whatsAppUserId = (state: State, nth = 0): string => `US.${BigInt(state.sender.phone.slice(1)) + BigInt(nth)}`
 
 /** A text message from the scenario's sender, or from the `nth` person after them. */
 function whatsAppMessage(state: State, text: string, nth = 0): WhatsAppMessage {
@@ -278,6 +286,12 @@ function whatsAppMessage(state: State, text: string, nth = 0): WhatsAppMessage {
   }
 }
 
+/** A text message as Meta writes it when it cannot share the sender's phone number. */
+function whatsAppMessageWithoutNumber(state: State, text: string, nth = 0): WhatsAppMessage {
+  const { from: _phoneNumber, ...message } = whatsAppMessage(state, text, nth)
+  return { ...message, from_user_id: whatsAppUserId(state, nth) }
+}
+
 /** One `changes[]` item: what arrived on, or happened to, one business number. */
 function whatsAppChange(
   number: string,
@@ -288,7 +302,11 @@ function whatsAppChange(
     value: {
       messaging_product: 'whatsapp',
       metadata: { display_phone_number: number.slice(1), phone_number_id: 'bdd-phone-number-id' },
-      ...(messages && { contacts: messages.map((m) => ({ profile: { name: 'Caller' }, wa_id: m.from })), messages }),
+      // An absent identifier is left out of the JSON, as Meta leaves it out.
+      ...(messages && {
+        contacts: messages.map((m) => ({ profile: { name: 'Caller' }, wa_id: m.from, user_id: m.from_user_id })),
+        messages,
+      }),
       ...(statuses && { statuses }),
     },
   }
@@ -877,6 +895,33 @@ When('the same sender delivers {string} as Telegram message {int}', async ({ req
   await send(request, state, state.delivery)
 })
 
+When('the same sender delivers {string} as message {int} of a Telegram group', async ({ request, world }, text: string, messageId: number) => {
+  const state = getWebhooks(world)
+  const update = JSON.parse(messageBody(state, `${text} ${state.ref}`)) as {
+    update_id: number
+    message: { message_id: number; chat: { id: number; type: string } }
+  }
+  update.update_id += 1
+  update.message.message_id = messageId
+  update.message.chat = { id: telegramGroupId(state), type: 'supergroup' }
+  state.delivery = signedDelivery(state, JSON.stringify(update))
+  await send(request, state, state.delivery)
+})
+
+When('Meta delivers the message {string} with a user id and no phone number', async ({ request, world }, text: string) => {
+  const state = getWebhooks(world)
+  const message = whatsAppMessageWithoutNumber(state, text)
+  state.delivery = whatsAppDelivery(state, [whatsAppChange(state.receivingNumber, { messages: [message] })])
+  await send(request, state, state.delivery)
+})
+
+When('Meta delivers one webhook batching {string} and {string} from two user ids with no phone numbers', async ({ request, world }, first: string, second: string) => {
+  const state = getWebhooks(world)
+  const messages = [first, second].map((text, nth) => whatsAppMessageWithoutNumber(state, text, nth))
+  state.delivery = whatsAppDelivery(state, [whatsAppChange(state.receivingNumber, { messages })])
+  await send(request, state, state.delivery)
+})
+
 // ── Then ────────────────────────────────────────────────────────────
 
 Then('the hub holds exactly the inbound messages {string}', async ({ request, world }, texts: string) => {
@@ -997,6 +1042,14 @@ Then('the second hub has no conversation and its admin cannot open the message',
 
 Then('no table stores the text {string}', async ({ world }, text: string) => {
   expect(await TestDB.tablesContaining(`${text} ${getWebhooks(world).ref}`)).toEqual([])
+})
+
+Then("no table stores the sender's user id", async ({ world }) => {
+  expect(await TestDB.tablesContaining(whatsAppUserId(getWebhooks(world)))).toEqual([])
+})
+
+Then("no table stores the Telegram group's id", async ({ world }) => {
+  expect(await TestDB.tablesContaining(String(telegramGroupId(getWebhooks(world))))).toEqual([])
 })
 
 Then('the verification answers with the challenge', async ({ world }) => {
