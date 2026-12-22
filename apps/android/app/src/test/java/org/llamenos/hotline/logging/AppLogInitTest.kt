@@ -13,8 +13,8 @@ import org.linphone.core.Factory
  * #3916: [AppLog.init] sets the Linphone SDK's logcat policy. It runs at process start,
  * outside LinphoneService.initialize()'s try/catch, so a missing native library must not
  * crash startup, and the SDK's logcat switch must follow the build: full detail in debug,
- * nothing in release. (What release builds remove from OkHttp and UnifiedPush is checked by
- * the `checkReleaseLibraryLogcat` Gradle task.)
+ * nothing in release. (What release builds remove from logcat is checked by the
+ * `checkReleaseLibraryLogcat` and `checkReleaseApkLogcat` Gradle tasks.)
  */
 class AppLogInitTest {
 
