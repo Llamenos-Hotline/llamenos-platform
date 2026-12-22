@@ -160,37 +160,9 @@ different legs with different trust roots:
    telephony E2E puts carrier, edge and PBX on one Docker network, where NAT and
    media-address problems cannot occur.
 6. *Optionally*, serve a **Let's Encrypt** certificate on the SIP edge
-   instead of the self-signed default. Caddy already holds an ISRG-chained one
-   for `DOMAIN`, and the SIP edge can read it:
-
-   ```sh
-   # Caddy's own storage, read-only. `<domain>.crt` is the full chain;
-   # Caddy does NOT use certbot's fullchain.pem/privkey.pem names.
-   SIP_TLS_CERT_DIR=/var/lib/docker/volumes/llamenos-caddy_caddy-data/_data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/example.org
-   KAMAILIO_TLS_CERT_FILE=/etc/llamenos/sip-tls/example.org.crt
-   KAMAILIO_TLS_KEY_FILE=/etc/llamenos/sip-tls/example.org.key
-   SIP_TLS_CA_FILE=          # publish no anchor — the chain is publicly trusted
-   ```
-
-   Clients then verify against their own CA set with nothing published:
-   **ISRG Root X1 and X2 are both in liblinphone's bundled `rootca.pem`** on
-   Android and iOS (verified by SHA-256 fingerprint against the pinned SDK
-   artifacts), so an LE chain is verifiable unaided.
-
-   **This path is only safe with the renewal reload.** Kamailio and Asterisk
-   read the certificate once at module init, and Caddy renews at ~60 days — so
-   without a reload the edge serves an expired certificate two months after
-   deploy, clients fail closed, and no volunteer receives a call. The Ansible
-   deployment installs the `llamenos-sip-tls-reload` systemd timer for this
-   automatically (`kamailio_tls_reload_enabled`, on by default). On a
-   hand-rolled compose deployment you must schedule
-   `deploy/docker/sip-tls-reload.sh` yourself — see `.env.example`. Check it
-   with `systemctl list-timers | grep sip-tls`.
-
-   Trade-off: the self-signed default needs no DNS/ACME and no reload timer and
-   lasts ten years, but every client must receive the published anchor. Let's
-   Encrypt needs neither an anchor nor client cooperation, but needs issuance
-   reachability and the reload above.
+   instead of the self-signed default. Follow
+   [Serving a Let's Encrypt certificate on the SIP edge](#serving-a-lets-encrypt-certificate-on-the-sip-edge),
+   including its renewal reload.
 
 7. *If instead* you install some other real certificate, point
    `KAMAILIO_TLS_ANCHOR_SOURCE` at its **issuing root**, not the leaf — pinning
@@ -211,6 +183,71 @@ renewal before expiry).
 The OpenTofu module `deploy/opentofu/modules/1984hosting/` is a **runbook, not
 automation** for any hand-ordered VPS. You do not need OpenTofu at all;
 this document is the supported path.
+
+### Serving a Let's Encrypt certificate on the SIP edge
+
+Kamailio and Asterisk each take a certificate and a key, set in
+`deploy/docker/.env`. They are separate settings because Let's Encrypt is always
+two files; the self-signed default is one combined PEM, and leaving all four unset
+keeps it.
+
+| Setting | Default |
+|---|---|
+| `KAMAILIO_TLS_CERT_FILE` / `KAMAILIO_TLS_KEY_FILE` | `/etc/kamailio/cert.pem` for both |
+| `ASTERISK_TLS_CERT_FILE` / `ASTERISK_TLS_KEY_FILE` | `/var/lib/asterisk/keys/asterisk.pem` for both |
+| `SIP_TLS_CERT_DIR` | a host directory mounted read-only at `/etc/llamenos/sip-tls` in both services; unset, the empty placeholder `deploy/docker/sip-tls-mount/` |
+
+Caddy already holds an ISRG-chained certificate for `DOMAIN`, and the SIP edge can
+read it:
+
+```sh
+# Caddy's own storage, read-only. `<domain>.crt` is the full chain;
+# Caddy does NOT use certbot's fullchain.pem/privkey.pem names.
+SIP_TLS_CERT_DIR=/var/lib/docker/volumes/llamenos-caddy_caddy-data/_data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/example.org
+KAMAILIO_TLS_CERT_FILE=/etc/llamenos/sip-tls/example.org.crt
+KAMAILIO_TLS_KEY_FILE=/etc/llamenos/sip-tls/example.org.key
+SIP_TLS_CA_FILE=          # publish no anchor — the chain is publicly trusted
+```
+
+The volume name is prefixed with Caddy's Compose project name.
+
+With certbot, the same shape with certbot's names. `live/` holds symlinks into
+`archive/`, so mount the parent directory or the links dangle inside the container:
+
+```sh
+SIP_TLS_CERT_DIR=/etc/letsencrypt
+KAMAILIO_TLS_CERT_FILE=/etc/llamenos/sip-tls/live/example.org/fullchain.pem
+KAMAILIO_TLS_KEY_FILE=/etc/llamenos/sip-tls/live/example.org/privkey.pem
+SIP_TLS_CA_FILE=
+```
+
+Clients then verify against their own CA set with nothing published:
+**ISRG Root X1 and X2 are both in liblinphone's bundled `rootca.pem`** on
+Android and iOS (verified by SHA-256 fingerprint against the pinned SDK
+artifacts), so an LE chain is verifiable unaided.
+
+**This path is only safe with the renewal reload.** Kamailio and Asterisk read the
+certificate once at module init, and Caddy renews at ~60 days — so without a reload
+the edge serves an expired certificate two months after deploy, clients fail closed,
+and no volunteer receives a call, while the file on disk is valid and every log looks
+healthy. The Ansible deployment installs the `llamenos-sip-tls-reload` systemd timer
+for this automatically (`kamailio_tls_reload_enabled`, on by default). On a
+hand-rolled compose deployment, run `deploy/docker/sip-tls-reload.sh` hourly, as
+root, from a cron entry or systemd timer of your own. It hashes the certificate and,
+only when that changes, reloads TLS in both services without dropping a call:
+
+```sh
+SIP_TLS_WATCH_FILE=<host path of the certificate> \
+  /path/to/deploy/docker/sip-tls-reload.sh /path/to/deploy/docker
+```
+
+Check it with `systemctl list-timers | grep sip-tls`, and after a renewal check that
+the `notAfter` reported by `openssl s_client -connect <domain>:5061` has moved.
+
+Trade-off: the self-signed default needs no DNS/ACME and no reload timer and
+lasts ten years, but every client must receive the published anchor, and rotating it
+needs every client to fetch a new token. Let's Encrypt needs neither an anchor nor
+client cooperation, but needs issuance reachability and the reload above.
 
 ---
 
@@ -431,6 +468,23 @@ for h in api.<domain> <domain> updates.<domain> releases.<domain>; do
 done
 printf 'push.llamenos-hotline.org -> '; dig +short push.llamenos-hotline.org A   # expect the RELAY IPv4
 ```
+
+### From a development `.env` to production
+
+The repository root's `.env.example` configures a development server. Do not copy
+it to a host: Ansible renders the server's `.env` from your vars file, and a
+hand-rolled Compose deployment starts from `deploy/docker/.env.example`. What
+differs from development:
+
+| Setting | Development | Production |
+|---|---|---|
+| `ENVIRONMENT` | `development`: serves the `/api/test-*` routes that reset the database | `production` (both deployment paths default to it) |
+| `DEV_ROUTES_ENABLED`, `DEV_RESET_SECRET`, `E2E_TEST_SECRET` | set by `bun run dev:server` | unset; the server refuses to start with any of them |
+| `TRUST_PROXY_HEADERS` | `true`, so tests can play the proxy | `true` only behind a reverse proxy you control that sets or overwrites `CF-Connecting-IP`, `X-Forwarded-For` or `X-Real-IP` itself. Otherwise the client writes these headers, and can pick its own rate-limit bucket |
+| Secrets and storage credentials | blank ones get public development defaults | a generated value for each |
+| `DOMAIN`, `ACME_EMAIL` | blank | your domain, and a real address at a domain you control |
+| `WEBHOOK_BASE_URL` | unset | required: the public `https://` URL webhooks are delivered to |
+| Webhook IP allowlist | off | required choice: `<PROVIDER>_WEBHOOK_IPS`, or `WEBHOOK_IP_ALLOWLIST=disabled` |
 
 ### Step 4 — Write the two config files
 
