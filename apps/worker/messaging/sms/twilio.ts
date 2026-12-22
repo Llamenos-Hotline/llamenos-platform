@@ -74,8 +74,8 @@ export class TwilioSMSAdapter implements MessagingAdapter {
 
     // Build the data string: full URL + sorted form key-value pairs concatenated
     let dataString = url.toString()
-    const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-    for (const [key, value] of sortedEntries) {
+    params.sort() // by name in code-unit order, as Twilio orders them
+    for (const [key, value] of params) {
       dataString += key + value
     }
 

@@ -17,6 +17,13 @@ export interface MessagingAdapter {
    */
   splitDelivery?(request: Request): Promise<Request[]>
 
+  /**
+   * For a provider that proves a webhook URL with a request of its own (Google
+   * RBM): the answer to it, or null when `request` is a delivery. The request
+   * carries no delivery signature, so the adapter authenticates it here.
+   */
+  answerSetupRequest?(request: Request): Promise<Response | null>
+
   // Inbound: parse provider-specific webhook into normalized message
   parseIncomingMessage(request: Request): Promise<IncomingMessage>
 

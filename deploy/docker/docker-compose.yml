@@ -851,11 +851,11 @@ services:
 
   # ── Optional: Signal Messaging + Notifications ──────────
   signal-cli:
-    image: bbernhard/signal-cli-rest-api:0.92@sha256:702db336aa1a87611595e66755c9ccf65b24c25589857301eabef1d46056b3c5
+    image: bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9
     profiles: ["signal"]
     restart: unless-stopped
     # AUTO_RECEIVE_SCHEDULE is NOT set — it is incompatible with MODE=json-rpc.
-    # signal-cli-rest-api 0.92 fatals at startup ("Env variable
+    # signal-cli-rest-api fatals at startup ("Env variable
     # AUTO_RECEIVE_SCHEDULE can't be used with mode json-rpc") the instant the
     # var is *present* in the container's environment, even set to an empty
     # string — the binary checks for the key's presence, not its value.
@@ -865,12 +865,26 @@ services:
     # net::ERR_NETWORK_CHANGED errors in unrelated Playwright E2E tests,
     # misread as a login/PIN flake. In json-rpc mode the daemon receives
     # messages continuously on its own — no receive schedule needed.
+    # RECEIVE_WEBHOOK_URL is where the bridge posts each message it receives: the
+    # app's webhook for one hub, with that hub's Signal webhook secret as the
+    # password in the URL. The bridge sends it as Basic auth, and the app refuses a
+    # delivery without it. In deploy/docker/.env:
+    #   SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@app:3000/api/messaging/signal/webhook?hub=<hub id>
+    # See the Signal provider guide. Empty: nothing is received.
     environment:
       - MODE=json-rpc
+      - "RECEIVE_WEBHOOK_URL=${SIGNAL_RECEIVE_WEBHOOK_URL:-}"
     volumes:
       - signal-data:/home/.local/share/signal-cli
+    # The image's supervisor writes under /run. With `no-new-privileges` (the
+    # production overlay) it cannot unless /run belongs to the service user.
+    tmpfs:
+      - /run:exec,uid=1000,gid=1000
+    # `internal` to talk to the app, `signal-egress` to reach Signal's servers,
+    # which `internal` (no route out) cannot.
     networks:
       - internal
+      - signal-egress
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/about"]
       interval: 30s
@@ -1078,4 +1092,7 @@ networks:
   sip-edge:
     driver: bridge
   pbx-egress:
+    driver: bridge
+  # The Signal bridge's route to Signal's servers; nothing else is attached.
+  signal-egress:
     driver: bridge

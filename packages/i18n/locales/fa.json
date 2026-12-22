@@ -1797,6 +1797,7 @@
     "accountSid": "شناسه حساب",
     "apiKey": "کلید API",
     "apiSecret": "رمز API",
+    "signatureSecret": "رمز امضا",
     "applicationId": "شناسه برنامه",
     "authId": "شناسه احراز هویت",
     "authToken": "توکن احراز هویت",

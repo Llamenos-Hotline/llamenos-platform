@@ -6,7 +6,7 @@
  * The channel config is deployment-wide, so these are @global-setting
  * scenarios; see ./global-messaging-config.ts.
  */
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { expect, type APIRequestContext } from '@playwright/test'
 import { LABEL_MESSAGE } from '@shared/crypto-labels'
 import type { MessagingChannelType } from '@shared/types'
@@ -44,7 +44,7 @@ const STATE_KEY = 'messaging_webhooks'
 
 /** The deployment's secrets for the channel under test, new in every scenario. */
 interface ChannelSecrets {
-  /** HMAC key (SMS, WhatsApp) or shared secret (Signal, Telegram, RCS). */
+  /** HMAC key (SMS, WhatsApp), shared secret (Signal, Telegram) or client token (RCS). */
   signing: string
   whatsappVerifyToken: string
   twilioAccountSid: string
@@ -95,7 +95,7 @@ interface Reply {
 interface State {
   channel: MessagingChannelType
   /** SMS is delivered by the deployment's telephony provider: Twilio signs the URL, Vonage only the body. */
-  smsProvider: 'twilio' | 'vonage'
+  smsProvider: 'twilio' | 'vonage' | 'vonage-messages'
   secrets: ChannelSecrets
   sender: Sender
   /** Appended to every message text, so a plaintext search cannot match another scenario's rows. */
@@ -144,8 +144,11 @@ After(async ({ request, world }) => {
 
 // ── Provider request formats ────────────────────────────────────────
 
+/** The SMS providers a scenario can name in place of a channel: both of Vonage's APIs. */
+const VONAGE_CHANNELS: Record<string, State['smsProvider']> = { 'vonage sms': 'vonage', 'vonage messages': 'vonage-messages' }
+
 /** The channel a scenario names: "vonage sms" is the SMS channel, delivered by Vonage. */
-const channelNamed = (name: string) => (name === 'vonage sms' ? 'sms' : name) as MessagingChannelType
+const channelNamed = (name: string) => (name in VONAGE_CHANNELS ? 'sms' : name) as MessagingChannelType
 
 /** Twilio: base64(HMAC-SHA1(authToken, url + POST params sorted case-sensitively by name)). */
 function twilioSignature(authToken: string, url: string, body: string): string {
@@ -173,6 +176,12 @@ function messageBody(state: State, text: string): string {
       if (state.smsProvider === 'vonage') {
         // Vonage writes numbers without a leading "+".
         return JSON.stringify({ msisdn: sender.phone.slice(1), to: state.receivingNumber.slice(1), text, messageId: id, type: 'text' })
+      }
+      if (state.smsProvider === 'vonage-messages') {
+        return JSON.stringify({
+          channel: 'sms', message_uuid: id, from: sender.phone.slice(1), to: state.receivingNumber.slice(1),
+          message_type: 'text', text, timestamp: new Date(now).toISOString(),
+        })
       }
       return new URLSearchParams({
         MessageSid: `SM${id}`,
@@ -204,16 +213,7 @@ function messageBody(state: State, text: string): string {
       })
     }
     case 'signal':
-      return JSON.stringify({
-        envelope: {
-          source: sender.phone,
-          sourceUuid: sender.uuid,
-          sourceDevice: 1,
-          timestamp: now,
-          dataMessage: { timestamp: now, message: text },
-        },
-        account: state.receivingNumber,
-      })
+      return signalNotification(state, now, { dataMessage: { timestamp: now, message: text } })
     case 'telegram':
       return JSON.stringify({
         update_id: now,
@@ -226,12 +226,37 @@ function messageBody(state: State, text: string): string {
         },
       })
     case 'rcs':
-      return JSON.stringify({
-        senderId: sender.phone,
+      return rbmPush(JSON.stringify({
+        senderPhoneNumber: sender.phone,
         agentId: 'bdd-agent',
-        message: { messageId: id, text, sendTime: new Date(now).toISOString() },
-      })
+        messageId: id,
+        text,
+        sendTime: new Date(now).toISOString(),
+      }))
   }
+}
+
+/** What Google RBM posts: a Pub/Sub push whose `data` is the base64 of the event. */
+function rbmPush(event: string): string {
+  return JSON.stringify({ message: { data: Buffer.from(event).toString('base64') } })
+}
+
+/** The event in an RBM push, which is all of it that Google signs. */
+function rbmEvent(push: string): string {
+  return Buffer.from((JSON.parse(push) as { message: { data: string } }).message.data, 'base64').toString('utf8')
+}
+
+/** What signal-cli-rest-api posts: the line of signal-cli's JSON-RPC stream for one received envelope. */
+function signalNotification(state: State, timestamp: number, content: object): string {
+  const { phone, uuid } = state.sender
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'receive',
+    params: {
+      account: state.receivingNumber,
+      envelope: { source: phone, sourceNumber: phone, sourceUuid: uuid, sourceDevice: 1, timestamp, ...content },
+    },
+  })
 }
 
 // ── WhatsApp batches ────────────────────────────────────────────────
@@ -274,16 +299,32 @@ function whatsAppDelivery(state: State, ...entries: object[][]): Delivery {
   }))
 }
 
-/** The headers the provider authenticates `body` with, keyed by `secret`; none when `secret` is null. */
-function providerHeaders(state: State, hubId: string, body: string, secret: string | null): Record<string, string> {
+/** Vonage's SMS API signature: the params sorted by name as `&name=value`, `&` and `=` in values replaced. */
+function vonageSmsSigned(body: string, secret: string): string {
+  const params = JSON.parse(body) as Record<string, string>
+  const canonical = Object.keys(params).sort().map((name) => `&${name}=${params[name].replace(/[&=]/g, '_')}`).join('')
+  return JSON.stringify({ ...params, sig: createHmac('sha256', secret).update(canonical).digest('hex') })
+}
+
+/** Vonage's Messages API: an HS256 token whose `payload_hash` is the SHA-256 of the body. */
+function vonageBearer(body: string, secret: string): string {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const claims = { iat: Math.floor(Date.now() / 1000), iss: 'Vonage', payload_hash: createHash('sha256').update(body).digest('hex') }
+  const signed = `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}`
+  return `Bearer ${signed}.${createHmac('sha256', secret).update(signed).digest('base64url')}`
+}
+
+/** `body` as the provider sends it, authenticated with `secret`; unauthenticated when `secret` is null. */
+function providerDelivery(state: State, hubId: string, body: string, secret: string | null): Delivery {
   const headers: Record<string, string> = {
     'Content-Type': state.channel === 'sms' && state.smsProvider === 'twilio' ? 'application/x-www-form-urlencoded' : 'application/json',
   }
-  if (secret === null) return headers
+  if (secret === null) return { hubId, body, headers }
   switch (state.channel) {
     case 'sms': {
-      if (state.smsProvider === 'vonage') {
-        headers['X-Vonage-Signature'] = createHmac('sha256', secret).update(body).digest('hex')
+      if (state.smsProvider === 'vonage') return { hubId, headers, body: vonageSmsSigned(body, secret) }
+      if (state.smsProvider === 'vonage-messages') {
+        headers['Authorization'] = vonageBearer(body, secret)
         break
       }
       // The server signs over WEBHOOK_BASE_URL when configured, else the request's own origin.
@@ -298,15 +339,18 @@ function providerHeaders(state: State, hubId: string, body: string, secret: stri
       headers['X-Telegram-Bot-Api-Secret-Token'] = secret
       break
     case 'signal':
+      // signal-cli-rest-api sends the credentials in its RECEIVE_WEBHOOK_URL as Basic auth.
+      headers['Authorization'] = `Basic ${Buffer.from(`signal:${secret}`).toString('base64')}`
+      break
     case 'rcs':
-      headers['Authorization'] = `Bearer ${secret}`
+      headers['X-Goog-Signature'] = createHmac('sha512', secret).update(rbmEvent(body)).digest('base64')
       break
   }
-  return headers
+  return { hubId, body, headers }
 }
 
 function signedDelivery(state: State, body: string): Delivery {
-  return { hubId: state.hubId, body, headers: providerHeaders(state, state.hubId, body, state.secrets.signing) }
+  return providerDelivery(state, state.hubId, body, state.secrets.signing)
 }
 
 async function post(request: APIRequestContext, state: State, delivery: Delivery): Promise<WebhookAnswer> {
@@ -438,7 +482,7 @@ function requireDelivery(state: State): Delivery {
 // ── Given ───────────────────────────────────────────────────────────
 
 Given('inbound {string} messaging is configured for the deployment', async ({ request, world, $tags }, channelName: string) => {
-  const smsProvider = channelName === 'vonage sms' ? 'vonage' : 'twilio'
+  const smsProvider = VONAGE_CHANNELS[channelName] ?? 'twilio'
   const channel = channelNamed(channelName)
   const secrets: ChannelSecrets = {
     signing: randomBytes(24).toString('hex'),
@@ -495,9 +539,9 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
   if (channel === 'sms') {
     state.wroteGlobalProvider = true
     const { status } = await apiPost(request, '/provider-setup/configure', {
-      provider: smsProvider,
-      credentials: smsProvider === 'vonage'
-        ? { apiKey: 'bdd-api-key', apiSecret: secrets.signing }
+      provider: smsProvider === 'twilio' ? 'twilio' : 'vonage',
+      credentials: smsProvider !== 'twilio'
+        ? { apiKey: 'bdd-api-key', apiSecret: randomBytes(8).toString('hex'), signatureSecret: secrets.signing }
         : { accountSid: secrets.twilioAccountSid, authToken: secrets.signing },
       phoneNumber: state.receivingNumber,
     })
@@ -564,14 +608,13 @@ When('a delivery of {string} arrives with {}', async ({ request, world }, text: 
   const body = messageBody(state, `${text} ${state.ref}`)
   state.faultedText = body
   const faulted: Record<string, () => Delivery> = {
-    'no signature': () => ({ hubId: state.hubId, body, headers: providerHeaders(state, state.hubId, body, null) }),
-    'the wrong secret': () => ({
-      hubId: state.hubId, body, headers: providerHeaders(state, state.hubId, body, randomBytes(24).toString('hex')),
-    }),
+    'no signature': () => providerDelivery(state, state.hubId, body, null),
+    'the wrong secret': () => providerDelivery(state, state.hubId, body, randomBytes(24).toString('hex')),
     // Signed correctly, then changed in transit.
     'an altered body': () => {
       const signed = signedDelivery(state, body)
-      return { ...signed, body: body.replace(state.ref, `${state.ref}-altered`) }
+      const alter = (text: string) => text.replace(state.ref, `${state.ref}-altered`)
+      return { ...signed, body: state.channel === 'rcs' ? rbmPush(alter(rbmEvent(signed.body))) : alter(signed.body) }
     },
   }
   const build = faulted[fault]
@@ -584,6 +627,13 @@ When('the provider delivers that message correctly signed', async ({ request, wo
   const state = getWebhooks(world)
   if (!state.faultedText) throw new Error('No faulted delivery to retry')
   state.delivery = signedDelivery(state, state.faultedText)
+  await send(request, state, state.delivery)
+})
+
+When('the Signal bridge delivers an envelope that carries no message', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  // A message this account sent from a linked device, synced back to the bridge.
+  state.delivery = signedDelivery(state, signalNotification(state, Date.now(), { syncMessage: {} }))
   await send(request, state, state.delivery)
 })
 
@@ -682,9 +732,27 @@ When('Meta verifies the WhatsApp webhook with a wrong token', async ({ request, 
   await verifyWhatsApp(request, getWebhooks(world), randomBytes(16).toString('hex'))
 })
 
-When('the RCS webhook address is probed', async ({ request, world }) => {
+/** The request Google makes when the webhook URL is saved in its console. */
+const verifyRcs = async (request: APIRequestContext, state: State, clientToken: string): Promise<void> => {
+  const res = await request.post(`${BASE_URL}${webhookPath('rcs', state.hubId)}`, {
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Webhook-Type': 'verification' },
+    data: JSON.stringify({ clientToken, secret: state.ref }),
+  })
+  state.answer = { status: res.status(), headers: res.headers(), body: await res.text() }
+}
+
+When('Google verifies the RCS webhook with the configured client token', async ({ request, world }) => {
   const state = getWebhooks(world)
-  const res = await request.get(`${BASE_URL}/api/messaging/rcs/webhook?hub=${state.hubId}`)
+  await verifyRcs(request, state, state.secrets.signing)
+})
+
+When('Google verifies the RCS webhook with a wrong client token', async ({ request, world }) => {
+  await verifyRcs(request, getWebhooks(world), randomBytes(16).toString('hex'))
+})
+
+When('the RCS webhook address is read with a GET', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const res = await request.get(`${BASE_URL}${webhookPath('rcs', state.hubId)}`)
   state.answer = { status: res.status(), headers: res.headers(), body: await res.text() }
 })
 
@@ -922,8 +990,7 @@ Then('the verification is refused without echoing the challenge', async ({ world
   expect(state.answer!.body).not.toContain(state.ref)
 })
 
-Then('the probe is answered', async ({ world }) => {
-  const answer = getWebhooks(world).answer!
-  expect(answer.status).toBe(200)
-  expect(answer.body).toBe('OK')
+// No public route answers it, so it meets the authentication every other API request does.
+Then('the GET is turned away as unauthenticated', async ({ world }) => {
+  expect(getWebhooks(world).answer!.status).toBe(401)
 })

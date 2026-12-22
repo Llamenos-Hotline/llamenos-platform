@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { PlivoAdapter } from '@worker/telephony/plivo'
 import { getVoicemailThanks } from '@shared/voice-prompts'
@@ -382,40 +383,21 @@ describe('PlivoAdapter', () => {
   })
 
   describe('validateWebhook', () => {
-    it('accepts valid Plivo V3 signature', async () => {
-      const body = new URLSearchParams({ CallUUID: 'CA123', From: '+15551234567' })
-      const encoder = new TextEncoder()
-      const url = new URL('https://example.com/webhook')
-      let dataString = url.origin + url.pathname
-      const sortedKeys = Array.from(body.keys()).sort()
-      for (const key of sortedKeys) {
-        dataString += key + body.get(key)
-      }
-      const nonce = 'test-nonce-123'
-      dataString += '.' + nonce
-
-      const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode('auth-token-456'),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-      )
-      const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-      const expectedSig = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-      const signedRequest = new Request('https://example.com/webhook', {
+    it('accepts a signature made by Plivo\'s SDK over URL, query and params', async () => {
+      // Python SDK 4.64.0, utils/signature_v3.py. Code-unit order puts `Zed` before `abc`.
+      const request = new Request('https://hotline.example/api/telephony/call-status?callToken=tok&Zed=1&abc=2', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Plivo-Signature-V3': expectedSig,
-          'X-Plivo-Signature-V3-Nonce': nonce,
+          'X-Plivo-Signature-V3': 'UcwiwbGQOSZEBrXt5xQsjxnz+pxf1GD9LefgpLXnuVM=',
+          'X-Plivo-Signature-V3-Nonce': 'nonce-9',
         },
-        body: body.toString(),
+        body: new URLSearchParams({ CallUUID: 'CA123', CallStatus: 'completed', From: '+15551234567', ALegUUID: 'x' }).toString(),
       })
 
-      const result = await adapter.validateWebhook(signedRequest)
-      expect(result).toBe(true)
+      expect(await adapter.validateWebhook(request.clone())).toBe(true)
+      const tampered = new Request(request.url.replace('abc=2', 'abc=3'), request)
+      expect(await adapter.validateWebhook(tampered)).toBe(false)
     })
 
     it('rejects invalid signature', async () => {
@@ -466,44 +448,20 @@ describe('PlivoAdapter', () => {
       expect(result).toBe(false)
     })
 
-    it('handles multi-value parameters correctly in signature', async () => {
-      const params = new URLSearchParams()
-      params.append('CallUUID', 'CA123')
-      params.append('Status', 'ringing')
-      params.append('Status', 'completed')
-
-      const encoder = new TextEncoder()
-      const url = new URL('https://example.com/webhook')
-      let dataString = url.origin + url.pathname
-      const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-      for (const [key, value] of sortedEntries) {
-        dataString += key + value
-      }
+    it('signs the values of a repeated parameter in sorted order, as the Node SDK does', async () => {
       const nonce = 'test-nonce-456'
-      dataString += '.' + nonce
-
-      const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode('auth-token-456'),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-      )
-      const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-      const expectedSig = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-      const signedRequest = new Request('https://example.com/webhook', {
+      const signed = `https://example.com/webhook?CallUUIDCA123StatuscompletedStatusringing.${nonce}`
+      const request = new Request('https://example.com/webhook', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Plivo-Signature-V3': expectedSig,
+          'X-Plivo-Signature-V3': createHmac('sha256', 'auth-token-456').update(signed).digest('base64'),
           'X-Plivo-Signature-V3-Nonce': nonce,
         },
-        body: params.toString(),
+        body: 'CallUUID=CA123&Status=ringing&Status=completed',
       })
 
-      const result = await adapter.validateWebhook(signedRequest)
-      expect(result).toBe(true)
+      expect(await adapter.validateWebhook(request)).toBe(true)
     })
   })
 

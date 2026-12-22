@@ -61,15 +61,6 @@ messaging.get('/whatsapp/webhook', async (c) => {
 })
 
 /**
- * RCS webhook verification (GET).
- * Google RBM sends a GET request to verify webhook ownership during setup.
- */
-messaging.get('/rcs/webhook', async (c) => {
-  // Google RBM webhook verification — just return 200
-  return c.text('OK', 200)
-})
-
-/**
  * Messaging webhook handler.
  * Each channel has its own webhook URL:
  *   /api/messaging/sms/webhook?hub={hubId}
@@ -125,6 +116,10 @@ messaging.post('/:channel/webhook',
       return new Response('Forbidden', { status: 403 })
     }
   }
+
+  // A provider's setup handshake arrives at the same URL, ahead of any delivery.
+  const setupAnswer = await adapter.answerSetupRequest?.(c.req.raw)
+  if (setupAnswer) return setupAnswer
 
   // Validate webhook signature
   const isValid = await adapter.validateWebhook(c.req.raw)

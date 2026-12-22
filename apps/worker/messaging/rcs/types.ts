@@ -3,17 +3,28 @@
  * Based on https://developers.google.com/business-communications/rcs-business-messaging/reference/rest
  */
 
-// Webhook payload from Google RBM
-export interface RBMWebhookPayload {
-  message?: RBMUserMessage
-  event?: RBMUserEvent
-  agentId: string
-  senderId: string   // User's phone number (E.164)
+// Webhook requests from Google RBM
+// https://developers.google.com/business-communications/rcs-business-messaging/guides/integrate/webhooks
+
+/** Sent once, when the webhook URL is saved in the developer console. */
+export interface RBMSetupRequest {
+  /** The token entered beside the URL, which also keys every delivery's signature. */
+  clientToken: string
+  /** To be returned as the response body. */
+  secret: string
+}
+
+/** Every delivery: a Pub/Sub push whose `data` is base64 JSON of a UserMessage or a UserEvent. */
+export interface RBMDelivery {
+  message: { data: string }
+  subscription?: string
 }
 
 export interface RBMUserMessage {
+  senderPhoneNumber: string   // E.164
   messageId: string
   sendTime: string
+  agentId: string
   text?: string
   userFile?: {
     payload: {
@@ -26,7 +37,6 @@ export interface RBMUserMessage {
   location?: {
     latitude: number
     longitude: number
-    label?: string
   }
   suggestionResponse?: {
     postbackData: string
@@ -36,9 +46,13 @@ export interface RBMUserMessage {
 }
 
 export interface RBMUserEvent {
-  eventId: string
-  sendTime: string
+  senderPhoneNumber: string
   eventType: 'DELIVERED' | 'READ' | 'IS_TYPING'
+  eventId: string
+  /** The message delivered or read. */
+  messageId?: string
+  sendTime: string
+  agentId: string
 }
 
 // Outbound message types

@@ -1797,6 +1797,7 @@
     "accountSid": "Nasnameya Hesabê (SID)",
     "apiKey": "API Key",
     "apiSecret": "Nepeniya API",
+    "signatureSecret": "Nepeniya îmzeyê",
     "applicationId": "Nasnameya Serlêdanê",
     "authId": "Nasnameya Piştrastkirin",
     "authToken": "Nîşana Piştrastkirin",

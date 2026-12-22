@@ -1,5 +1,5 @@
 import { safeFetch } from '../lib/safe-fetch'
-import { buildWebhookUrl } from '../lib/webhook-url'
+import { hasValidPlivoSignature, plivoSignedString } from '../lib/plivo-signature'
 import { createLogger } from '../lib/logger'
 import {
   assertHangupResponse,
@@ -365,56 +365,15 @@ export class PlivoAdapter implements TelephonyAdapter {
   }
 
   async validateWebhook(request: Request): Promise<boolean> {
-    // Plivo V3 signature validation:
-    // 1. Build string: URL (without query) + sorted POST params + nonce
-    // 2. HMAC-SHA256 with auth token
-    // 3. Compare with X-Plivo-Signature-V3 header
-    const signature = request.headers.get('X-Plivo-Signature-V3')
-    if (!signature || !request.headers.get('X-Plivo-Signature-V3-Nonce')) return false
-
-    const dataString = await this.signingInput(request)
-
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(this.authToken),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    )
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(dataString))
-    const expected = btoa(String.fromCharCode(...new Uint8Array(sig)))
-
-    // Constant-time comparison
-    if (signature.length !== expected.length) return false
-    const aBuf = encoder.encode(signature)
-    const bBuf = encoder.encode(expected)
-    let result = 0
-    for (let i = 0; i < aBuf.length; i++) {
-      result |= aBuf[i] ^ bBuf[i]
-    }
-    return result === 0
+    return hasValidPlivoSignature(request, this.authToken, this.webhookBaseUrl)
   }
 
   /**
-   * The canonical string Plivo V3 signs: the URL WITHOUT its query, the POST
-   * params sorted by name and decoded, then the per-request nonce. Shared by
-   * `validateWebhook` and `webhookReplayKey`: the nonce tells two identical
-   * bodies apart, and the unsigned query can never vary the key.
+   * What the signature authenticates: URL, query, POST params and the
+   * per-request nonce, which tells two otherwise identical callbacks apart.
    */
-  private async signingInput(request: Request): Promise<string> {
-    const url = buildWebhookUrl(request, this.webhookBaseUrl)
-    const params = new URLSearchParams(await request.clone().text())
-    let dataString = url.origin + url.pathname
-    const sortedEntries = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
-    for (const [key, value] of sortedEntries) {
-      dataString += key + value
-    }
-    return dataString + '.' + (request.headers.get('X-Plivo-Signature-V3-Nonce') ?? '')
-  }
-
   async webhookReplayKey(request: Request): Promise<string> {
-    return this.signingInput(request)
+    return plivoSignedString(request, this.webhookBaseUrl)
   }
 
   async getCallRecording(callSid: string): Promise<ArrayBuffer | null> {

@@ -8,6 +8,7 @@
  * - Media attachments
  */
 
+import { createHmac } from 'node:crypto'
 import type { RCSConfig } from '@shared/types'
 import type {
   MessagingAdapter,
@@ -23,11 +24,26 @@ import type { MessageDeliveryStatus } from '../../types'
 import { constantTimeEqual, hasWebhookSecret, missingWebhookSecretMessage } from '../webhook-secret'
 import { RBMClient } from './rbm-client'
 import type {
-  RBMWebhookPayload,
+  RBMDelivery,
+  RBMSetupRequest,
+  RBMUserMessage,
+  RBMUserEvent,
   GoogleServiceAccountKey,
   RBMSuggestion,
   RBMCardContent,
 } from './types'
+
+const RECEIPT_STATUSES: Partial<Record<RBMUserEvent['eventType'], MessageDeliveryStatus>> = {
+  DELIVERED: 'delivered',
+  READ: 'read',
+}
+
+/**
+ * The message id in an agent message's resource name
+ * (`phones/{msisdn}/agentMessages/{id}`), which is what a receipt names. The rest
+ * is the recipient's number.
+ */
+const agentMessageId = (name: string | undefined): string | undefined => name?.split('/').pop()
 
 export class RCSAdapter implements MessagingAdapter {
   readonly channelType = 'rcs' as const
@@ -43,77 +59,94 @@ export class RCSAdapter implements MessagingAdapter {
   }
 
   /**
-   * Parse an incoming RBM webhook into a normalized IncomingMessage.
-   *
-   * Handles text messages, media files, location sharing, and suggested replies.
+   * Answer the request Google makes when the webhook URL is saved: confirm the
+   * client token, then return `secret` as the body.
+   */
+  async answerSetupRequest(request: Request): Promise<Response | null> {
+    const body = await request.clone().json().catch(() => null) as Partial<RBMSetupRequest> | null
+    const { clientToken, secret } = body ?? {}
+    if (typeof clientToken !== 'string' || typeof secret !== 'string') return null
+    if (!hasWebhookSecret(this.config.webhookSecret) || !constantTimeEqual(clientToken, this.config.webhookSecret)) {
+      return new Response('Forbidden', { status: 403 })
+    }
+    return new Response(secret, { headers: { 'Content-Type': 'text/plain' } })
+  }
+
+  /** The signed part of a delivery, or null when `request` is not a delivery. */
+  private async signedData(request: Request): Promise<Buffer | null> {
+    const body = await request.clone().json().catch(() => null) as Partial<RBMDelivery> | null
+    const data = body?.message?.data
+    return typeof data === 'string' && data ? Buffer.from(data, 'base64') : null
+  }
+
+  /**
+   * `X-Goog-Signature` is the base64 HMAC-SHA512, keyed by the client token, of
+   * the decoded `message.data`. Fails closed: with no webhookSecret configured
+   * nothing can be authenticated, so nothing is accepted.
+   */
+  async validateWebhook(request: Request): Promise<boolean> {
+    if (!hasWebhookSecret(this.config.webhookSecret)) return false
+    const signature = request.headers.get('X-Goog-Signature')
+    const data = await this.signedData(request)
+    if (!signature || !data) return false
+    return constantTimeEqual(signature, createHmac('sha512', this.config.webhookSecret).update(data).digest('base64'))
+  }
+
+  /**
+   * Only `message.data` is signed, so it alone is read from here on. A user's
+   * message and a delivery or read receipt are dealt with; anything else (typing,
+   * agent events) is acknowledged, since Google redelivers whatever is not.
+   */
+  async splitDelivery(request: Request): Promise<Request[]> {
+    const data = await this.signedData(request)
+    if (!data) throw new Error('Not an RBM delivery')
+    const text = data.toString('utf8')
+    const { eventType, messageId, senderPhoneNumber } = JSON.parse(text) as Partial<RBMUserEvent>
+    const isReceipt = !!eventType && eventType in RECEIPT_STATUSES && !!messageId
+    const isMessage = eventType === undefined && !!messageId && !!senderPhoneNumber
+    if (!isReceipt && !isMessage) return []
+    return [new Request(request.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })]
+  }
+
+  /**
+   * Parse a UserMessage into a normalized IncomingMessage: text, media files,
+   * location sharing, and suggested replies.
    */
   async parseIncomingMessage(request: Request): Promise<IncomingMessage> {
-    const payload = await request.json() as RBMWebhookPayload
+    const message = await request.json() as RBMUserMessage
 
-    if (!payload.message) {
+    if (!message.messageId || !message.senderPhoneNumber) {
       throw new Error('RCS webhook has no message content')
     }
 
-    const senderIdentifier = payload.senderId
-
-    const mediaUrls: string[] = []
-    const mediaTypes: string[] = []
-    if (payload.message.userFile) {
-      mediaUrls.push(payload.message.userFile.payload.fileUri)
-      mediaTypes.push(payload.message.userFile.payload.mimeType)
-    }
-
+    const file = message.userFile?.payload
     const metadata: Record<string, string> = {
-      agentId: payload.agentId,
+      agentId: message.agentId,
     }
 
-    if (payload.message.suggestionResponse) {
-      metadata.postbackData = payload.message.suggestionResponse.postbackData
-      metadata.suggestionType = payload.message.suggestionResponse.type
+    if (message.suggestionResponse) {
+      metadata.postbackData = message.suggestionResponse.postbackData
+      metadata.suggestionType = message.suggestionResponse.type
     }
 
-    if (payload.message.location) {
-      metadata.locationLat = String(payload.message.location.latitude)
-      metadata.locationLng = String(payload.message.location.longitude)
-      if (payload.message.location.label) {
-        metadata.locationLabel = payload.message.location.label
-      }
+    if (message.location) {
+      metadata.locationLat = String(message.location.latitude)
+      metadata.locationLng = String(message.location.longitude)
     }
 
     return {
       channelType: 'rcs',
-      externalId: payload.message.messageId,
-      senderIdentifier,
-      body: payload.message.text || payload.message.suggestionResponse?.text,
-      mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
-      mediaTypes: mediaTypes.length > 0 ? mediaTypes : undefined,
-      timestamp: payload.message.sendTime,
-      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+      externalId: message.messageId,
+      senderIdentifier: message.senderPhoneNumber,
+      body: message.text || message.suggestionResponse?.text,
+      mediaUrls: file ? [file.fileUri] : undefined,
+      mediaTypes: file ? [file.mimeType] : undefined,
+      timestamp: message.sendTime,
+      metadata,
     }
   }
 
-  /**
-   * Validate the webhook request by checking the Authorization bearer token.
-   * Uses constant-time comparison to prevent timing attacks. Fails closed:
-   * with no webhookSecret configured nothing can be authenticated, so
-   * nothing is accepted.
-   */
-  async validateWebhook(request: Request): Promise<boolean> {
-    if (!hasWebhookSecret(this.config.webhookSecret)) {
-      return false
-    }
-
-    // Google RBM uses a bearer token for webhook validation
-    const authHeader = request.headers.get('Authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return false
-    }
-
-    const token = authHeader.slice(7)
-    return constantTimeEqual(token, this.config.webhookSecret)
-  }
-
-  /** The secret says nothing about the URL, and an RCS agent has no telephone number. */
+  /** The signature says nothing about the URL, and an RCS agent has no telephone number. */
   async deliveryTarget(): Promise<DeliveryTarget> {
     return { proof: 'receiving-address' }
   }
@@ -131,7 +164,7 @@ export class RCSAdapter implements MessagingAdapter {
         return { success: false, error: response.error.message }
       }
 
-      return { success: true, externalId: response.name }
+      return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
       return {
         success: false,
@@ -157,7 +190,7 @@ export class RCSAdapter implements MessagingAdapter {
         return { success: false, error: response.error.message }
       }
 
-      return { success: true, externalId: response.name }
+      return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
       return {
         success: false,
@@ -188,7 +221,7 @@ export class RCSAdapter implements MessagingAdapter {
         return { success: false, error: response.error.message }
       }
 
-      return { success: true, externalId: response.name }
+      return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
       return {
         success: false,
@@ -220,7 +253,7 @@ export class RCSAdapter implements MessagingAdapter {
         return { success: false, error: response.error.message }
       }
 
-      return { success: true, externalId: response.name }
+      return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
       return {
         success: false,
@@ -248,7 +281,7 @@ export class RCSAdapter implements MessagingAdapter {
         return { success: false, error: response.error.message }
       }
 
-      return { success: true, externalId: response.name }
+      return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
       return {
         success: false,
@@ -275,31 +308,10 @@ export class RCSAdapter implements MessagingAdapter {
   /**
    * Parse RBM delivery and read receipts into normalized status updates.
    */
-  async parseStatusWebhook(request: Request): Promise<MessageStatusUpdate | MessageStatusUpdate[] | null> {
-    try {
-      const payload = await request.clone().json() as RBMWebhookPayload
-
-      if (!payload.event) {
-        return null
-      }
-
-      const statusMap: Record<string, MessageDeliveryStatus> = {
-        'DELIVERED': 'delivered',
-        'READ': 'read',
-      }
-
-      const normalizedStatus = statusMap[payload.event.eventType]
-      if (!normalizedStatus) {
-        return null
-      }
-
-      return {
-        externalId: payload.event.eventId,
-        status: normalizedStatus,
-        timestamp: payload.event.sendTime,
-      }
-    } catch {
-      return null
-    }
+  async parseStatusWebhook(request: Request): Promise<MessageStatusUpdate | null> {
+    const event = await request.clone().json() as Partial<RBMUserEvent>
+    const status = event.eventType ? RECEIPT_STATUSES[event.eventType] : undefined
+    if (!status || !event.messageId || !event.sendTime) return null
+    return { externalId: event.messageId, status, timestamp: event.sendTime }
   }
 }

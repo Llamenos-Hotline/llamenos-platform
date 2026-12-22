@@ -189,7 +189,7 @@ signal:
   enabled: false
   image:
     repository: bbernhard/signal-cli-rest-api
-    tag: "0.92@sha256:702db336aa1a87611595e66755c9ccf65b24c25589857301eabef1d46056b3c5"
+    tag: "0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9"
   persistence:
     size: 1Gi
 

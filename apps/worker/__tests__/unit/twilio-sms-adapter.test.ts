@@ -116,6 +116,18 @@ describe('TwilioSMSAdapter', () => {
   // --- validateWebhook ---
 
   describe('validateWebhook', () => {
+    it('orders param names by code unit, as Twilio\'s SDK does', async () => {
+      // Node SDK 6.4.1 getExpectedTwilioSignature: `Zed` sorts before `abc`, which a locale sort reverses.
+      const signed = new Request('https://hotline.example/api/messaging/sms/webhook?hub=hub-1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': 'S6WN6/n9CoEQV7iMnCK1rv+O4Uk=' },
+        body: new URLSearchParams({
+          MessageSid: 'SM1', From: '+15559876543', To: '+15551234567', Body: 'Hello', zed: '1', Zed: '2', abc: '3',
+        }).toString(),
+      })
+      expect(await new TwilioSMSAdapter(accountSid, 'twilio-auth-token', phoneNumber).validateWebhook(signed)).toBe(true)
+    })
+
     it('rejects missing X-Twilio-Signature header', async () => {
       const request = new Request('https://example.com/webhook', {
         method: 'POST',

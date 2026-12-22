@@ -1,2 +1,6 @@
+# Never set AUTO_RECEIVE_SCHEDULE: the bridge refuses to start with it in json-rpc mode.
 MODE=json-rpc
-AUTO_RECEIVE_SCHEDULE=0 * * * *
+{% set _receive_url = llamenos_signal_receive_webhook_url | default('', true) | trim %}
+{% if _receive_url %}
+RECEIVE_WEBHOOK_URL={{ _receive_url }}
+{% endif %}

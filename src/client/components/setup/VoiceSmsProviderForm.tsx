@@ -143,6 +143,10 @@ export function VoiceSmsProviderForm({ data, onChange }: Props) {
               <Input type="password" value={provider.apiSecret || ''} onChange={e => update({ apiSecret: e.target.value })} />
             </div>
             <div className="space-y-1">
+              <Label>{t('telephonyProvider.signatureSecret')}</Label>
+              <Input type="password" value={provider.signatureSecret || ''} onChange={e => update({ signatureSecret: e.target.value })} />
+            </div>
+            <div className="space-y-1">
               <Label>{t('telephonyProvider.applicationId')}</Label>
               <Input value={provider.applicationId || ''} onChange={e => update({ applicationId: e.target.value })} />
             </div>

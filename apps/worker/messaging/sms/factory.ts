@@ -56,6 +56,7 @@ export function createSMSAdapter(
         telephonyConfig.apiKey,
         telephonyConfig.apiSecret,
         phoneNumber,
+        telephonyConfig.signatureSecret,
       )
     }
 

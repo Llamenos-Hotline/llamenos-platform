@@ -7,6 +7,7 @@
  * `conversations.handleIncoming`, a correctly signed one does, and a channel
  * saved without a secret is refused instead of accepting unauthenticated posts.
  */
+import { createHmac } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
@@ -32,11 +33,16 @@ const telegramUpdate = {
   update_id: 1,
   message: { message_id: 7, from: { id: 42, is_bot: false, first_name: 'Forged' }, chat: { id: 42, type: 'private' }, date: 1700000000, text: 'forged' },
 }
-const rcsPayload = {
+const rcsEvent = JSON.stringify({
   agentId: 'agent-1',
-  senderId: '+15551230000',
-  message: { messageId: 'rbm-1', text: 'forged', sendTime: '2026-10-03T00:00:00.000Z' },
-}
+  senderPhoneNumber: '+15551230000',
+  messageId: 'rbm-1',
+  text: 'forged',
+  sendTime: '2026-10-03T00:00:00.000Z',
+})
+const rcsPayload = { message: { data: Buffer.from(rcsEvent).toString('base64') } }
+const googSignature = (clientToken: string) =>
+  ({ 'X-Goog-Signature': createHmac('sha512', clientToken).update(rcsEvent).digest('base64') })
 
 function baseConfig(overrides: Partial<MessagingConfig>): MessagingConfig {
   return {
@@ -148,24 +154,40 @@ describe('RCS inbound webhook — #2154', () => {
     expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
   })
 
-  it('rejects a wrong bearer token', async () => {
+  it('rejects a signature made with another token', async () => {
     const services = makeServices(cfg)
-    const res = await post(await createApp(services), 'rcs', rcsPayload, { Authorization: 'Bearer nope' })
+    const res = await post(await createApp(services), 'rcs', rcsPayload, googSignature('nope'))
     expect(res.status).toBe(403)
     expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
   })
 
-  it('accepts the correct bearer token', async () => {
+  it('accepts a delivery Google signed with the client token', async () => {
     const services = makeServices(cfg)
-    const res = await post(await createApp(services), 'rcs', rcsPayload, { Authorization: 'Bearer rcs-secret' })
+    const res = await post(await createApp(services), 'rcs', rcsPayload, googSignature('rcs-secret'))
     expect(res.status).toBe(200)
     expect(services.conversations.handleIncoming).toHaveBeenCalledTimes(1)
+  })
+
+  it("answers Google's setup request for the configured client token alone", async () => {
+    const app = await createApp(makeServices(cfg))
+    const accepted = await post(app, 'rcs', { clientToken: 'rcs-secret', secret: 'echo-me' })
+    expect(accepted.status).toBe(200)
+    expect(await accepted.text()).toBe('echo-me')
+
+    const refused = await post(app, 'rcs', { clientToken: 'nope', secret: 'echo-me' })
+    expect(refused.status).toBe(403)
+    expect(await refused.text()).not.toContain('echo-me')
+  })
+
+  it('serves nothing on GET', async () => {
+    const res = await (await createApp(makeServices(cfg))).request('/api/messaging/rcs/webhook?hub=hub-test')
+    expect(res.status).toBe(404)
   })
 
   it('accepts nothing when the channel was saved without a secret', async () => {
     const services = makeServices(baseConfig({ rcs: { agentId: 'agent-1', serviceAccountKey: SERVICE_ACCOUNT, fallbackToSms: false } as never }))
     const app = await createApp(services)
-    for (const headers of [{} as Record<string, string>, { Authorization: 'Bearer ' }]) {
+    for (const headers of [{} as Record<string, string>, googSignature('')]) {
       const res = await post(app, 'rcs', rcsPayload, headers)
       expect(res.status).toBe(404)
     }
