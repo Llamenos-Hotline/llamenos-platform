@@ -147,8 +147,8 @@ function UsersPage() {
         />
       )}
 
-      {/* Pending members the admin job will not sign in on its own (#3142) */}
-      <PendingMembersReview />
+      {/* Pending members: every one waits here for an admin's approval (#3142, #3247) */}
+      <PendingMembersReview onApproved={() => void loadData()} />
 
       {/* An interrupted founding whose custom founder role needs a look (#3648) */}
       <FoundingReview />

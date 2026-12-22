@@ -24,8 +24,10 @@ const short = (pubkey: string) => `${pubkey.slice(0, 8)}…${pubkey.slice(-4)}`
  *
  * The list is decided from inviter signatures this device verified in the
  * crate, never from the server's answer alone (`reviewPendingMembers`).
+ * `onApproved` runs once a member's grants are signed: they are listed by the
+ * hub from then on.
  */
-export function PendingMembersReview() {
+export function PendingMembersReview({ onApproved }: { onApproved: () => void }) {
   const { t } = useTranslation()
   const { toast } = useToast()
   const { isKeyUnlocked, publicKey } = useAuth()
@@ -106,7 +108,10 @@ export function PendingMembersReview() {
                     size="sm"
                     data-testid="pending-member-approve"
                     disabled={busy === member.pubkey}
-                    onClick={() => void act(member.pubkey, () => approvePendingMember(hubId, publicKey, member.pubkey, decision.bundles), 'hubChain.pendingMembers.approved')}
+                    onClick={() => void act(member.pubkey, async () => {
+                      await approvePendingMember(hubId, publicKey, member.pubkey, decision.bundles)
+                      onApproved()
+                    }, 'hubChain.pendingMembers.approved')}
                   >
                     {t('hubChain.pendingMembers.approve')}
                   </Button>
