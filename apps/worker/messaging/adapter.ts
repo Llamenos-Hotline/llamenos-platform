@@ -70,7 +70,12 @@ export type DeliveryTarget =
 export interface IncomingMessage {
   channelType: MessagingChannelType
   externalId: string              // provider's message ID
-  senderIdentifier: string        // phone number, WhatsApp ID, Signal UUID
+  senderIdentifier: string        // phone number, WhatsApp user ID, Signal UUID
+  /**
+   * For a provider that numbers messages per chat (Telegram): the chat `externalId`
+   * is numbered in. The router hashes it into the stored id; it is never stored itself.
+   */
+  chatIdentifier?: string
   /** Other identifiers the provider gave for the same sender (Signal: the phone number beside the UUID). */
   aliases?: string[]
   body?: string                   // text content (plaintext from transport)

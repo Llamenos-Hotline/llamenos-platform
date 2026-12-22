@@ -102,6 +102,7 @@ export class TelegramAdapter implements MessagingAdapter {
     return {
       channelType: 'telegram',
       externalId: inboundMessageId(raw, message),
+      chatIdentifier: String(message.chat.id),
       senderIdentifier,
       body,
       mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,

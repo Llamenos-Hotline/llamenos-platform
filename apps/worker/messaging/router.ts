@@ -337,9 +337,19 @@ async function handleEvent(
   // adapter hashes, so there is no second value that could disagree with it.
   const senderHash = messagingContactHash(incoming.senderIdentifier, hubId, c.env.MESSAGING_HASH_KEY)
 
+  // Telegram numbers messages per chat, so one person's private and group messages
+  // can share an id. The stored id names the chat too, hashed as a contact is: in
+  // a private chat, the chat id is their Telegram user id.
+  const toStore = incoming.chatIdentifier
+    ? {
+        ...incoming,
+        externalId: `${messagingContactHash(incoming.chatIdentifier, hubId, c.env.MESSAGING_HASH_KEY)}:${incoming.externalId}`,
+      }
+    : incoming
+
   // Already stored, though its replay slot has expired: nothing below may run again.
   // A replayed STOP or START would otherwise override what the person sent after it.
-  if (await services.conversations.isIncomingStored(senderHash, incoming.externalId)) return null
+  if (await services.conversations.isIncomingStored(senderHash, toStore.externalId)) return null
 
   // A STOP is honoured before anything else (TCPA compliance), on a switched-off
   // channel too (above), and even when the message itself is then refused. A
@@ -365,7 +375,7 @@ async function handleEvent(
   // refused message.
   let convResult: StoredInbound
   try {
-    convResult = await services.conversations.handleIncoming(incoming, senderHash, hubId, async (tx) => {
+    convResult = await services.conversations.handleIncoming(toStore, senderHash, hubId, async (tx) => {
       if (!(await checkWebhookReplay(tx, channel, eventKey, REPLAY_WINDOW_S))) return false
       // START / UNSTOP: the one message that lifts an opt-out, for exactly the
       // identifiers it carries (never a number merely recorded for the sender).
