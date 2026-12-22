@@ -31,8 +31,11 @@
  * critical blocks every merge; tooling-only high blocks a PR that changes a manifest or
  * lockfile and is otherwise tracked with a 7-day deadline (audit-tracking.ts), after which it
  * blocks every merge. The dated entries in `.github/ci/audit-allowlist.txt` apply to both
- * scopes until their date passes; a lapsed or undated one fails the run. Output nothing can read — an empty or errored `bun audit`, an unreadable tracking
- * list the verdict needs — fails the run; it is never read as "no advisories".
+ * scopes until their date passes. Every dated exception is judged here (datedProblems): that
+ * file, each tracked deny.toml and audit.toml ignore — cargo-deny honours a lapsed one — and
+ * the Kotlin SAST version overrides. A lapsed or undated one fails the run. So does output
+ * nothing can read — an empty or errored `bun audit`, an unreadable tracking list the verdict
+ * needs; it is never read as "no advisories".
  *
  *   bun scripts/ci/audit-dependency-trees.ts --deps-changed=git --tracking-file=<f>   gate (CI)
  *   bun scripts/ci/audit-dependency-trees.ts --sync-tracking                          scheduled audit
@@ -55,8 +58,12 @@ import {
   changesDependencies,
   classify,
   decide,
+  IGNORE_MAX_DAYS,
+  ignoreEntries,
+  overrideEntries,
   parseAllowlist,
   parseAuditJson,
+  parseDated,
   parseTracking,
   renderVerdict,
   type Advisory,
@@ -67,6 +74,18 @@ import { auditLocks, lockedCrates, planLockfiles, type Notice } from './audit-ec
 import { applySync, listTrackingIssues, planSync } from './audit-tracking'
 
 export const ALLOWLIST_PATH = '.github/ci/audit-allowlist.txt'
+export const OVERRIDES_PATH = 'scripts/ci/kotlin-sast/overrides.txt'
+/** The files that can mute a crate advisory: cargo-deny reads deny.toml, cargo-audit audit.toml. */
+const IGNORE_FILE_RE = /(^|\/)(deny|audit)\.toml$/
+
+/** Every advisory ignore and version override whose date no longer holds, as `<file>: <problem>`. */
+export function datedProblems(trackedFiles: readonly string[], readText: (path: string) => string, now: Date): string[] {
+  return trackedFiles.flatMap((file) => {
+    const entries = IGNORE_FILE_RE.test(file) ? ignoreEntries : file === OVERRIDES_PATH ? overrideEntries : undefined
+    if (!entries) return []
+    return parseDated(entries(readText(file)), now, IGNORE_MAX_DAYS).problems.map((p) => `${file}: ${p}`)
+  })
+}
 
 /** Lockfiles `bun audit` reads. */
 const BUN_LOCKFILES: ReadonlySet<string> = new Set(['bun.lock'])
@@ -234,7 +253,8 @@ function main(): number {
   const { ids: allowlist, problems: lapsed } = parseAllowlist(readFileSync(ALLOWLIST_PATH, 'utf8'), now)
   console.log(`Auditing ${audited.length} dependency tree(s): ${audited.join(', ')}`)
   console.log(`Allowlisted advisories (${ALLOWLIST_PATH}, both scopes): ${allowlist.size}`)
-  for (const p of lapsed) console.error(`::error title=audit allowlist::${ALLOWLIST_PATH}: ${p}`)
+  const undated = [...lapsed.map((p) => `${ALLOWLIST_PATH}: ${p}`), ...datedProblems(files, read, now)]
+  for (const p of undated) console.error(`::error title=audit dated exception::${p}`)
 
   let findings: Finding[]
   let notices: readonly Notice[]
@@ -299,10 +319,10 @@ function main(): number {
   console.log(`dependencies changed by this change: ${changed}`)
   for (const l of renderVerdict(verdict)) console.log(l)
 
-  if (verdict.blocked || introduced > 0 || problems.length > 0 || lapsed.length > 0) {
+  if (verdict.blocked || introduced > 0 || problems.length > 0 || undated.length > 0) {
     const also = [
       ...(problems.length > 0 ? [`${problems.length} unaudited tree problem(s)`] : []),
-      ...(lapsed.length > 0 ? [`${lapsed.length} invalid allowlist entry(ies)`] : []),
+      ...(undated.length > 0 ? [`${undated.length} invalid dated exception(s)`] : []),
     ]
     console.error(`\naudit FAILED — ${[`${verdict.blocks.length + introduced} blocking finding(s)`, ...also].join(', ')}`)
     return 1

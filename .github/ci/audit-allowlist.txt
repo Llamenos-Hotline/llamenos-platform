@@ -33,8 +33,8 @@
 # Review cadence: re-audit and prune stale entries whenever a listed
 # package is intentionally upgraded, and at least quarterly otherwise.
 # EVERY entry ends with `[expires YYYY-MM-DD]`, at most 30 days out, and the gate
-# enforces it: an entry that is past that day, has no date or has no reason mutes
-# nothing and FAILS the audit, on every merge and in the daily run. Before adding
+# enforces it: an entry that is past that day, is dated further out, has no date or
+# has no reason mutes nothing and FAILS the audit, on every merge and in the daily run. Before adding
 # or renewing one, check for a fixed version; if there is one, upgrade instead.
 # Follow-up tracking issue: https://github.com/Llamenos-Hotline/llamenos-platform/issues/649
 #

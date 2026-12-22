@@ -322,8 +322,8 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # to go red, which a catch-all alternative would make vacuous.
 # The dependency lockfiles of every ecosystem are inputs too: audit-ecosystems.test.ts plans
 # the real repo's, and fails on one nothing audits (#3921); it also holds deny.toml's
-# `unsound` scope.
-CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|requirements\.(txt|yml))$"
+# `unsound` scope, and audit-dependency-trees.test.ts reads every audit.toml (#3941).
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|audit\.toml|requirements\.(txt|yml))$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
@@ -337,7 +337,7 @@ CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile
 # The third alternative is LOCKFILE_RE from scripts/ci/audit-ecosystems.ts, verbatim: a lockfile
 # of a type nothing audits fails the gate, so the PR adding it must run it, `site/` included
 # (audit-dependency-trees.test.ts holds the two together).
-AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|Gemfile(\.lock)?|Package\.(swift|resolved)|requirements\.(in|txt|yml))$|(\.lock|\.lockb|\.lockfile|\.lock\.(json|hcl)|-lock\.(json|ya?ml)|(^|/)(npm-shrinkwrap\.json|Package\.resolved|go\.sum|verification-metadata\.xml|[^/]*requirements[^/]*\.(txt|ya?ml)))$|^(deny\.toml|\.github/ci/audit-allowlist\.txt|scripts/ci/audit-(dependency-trees|ecosystems|policy|tracking)\.ts)$'
+AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|Gemfile(\.lock)?|Package\.(swift|resolved)|requirements\.(in|txt|yml))$|(\.lock|\.lockb|\.lockfile|\.lock\.(json|hcl)|-lock\.(json|ya?ml)|(^|/)(npm-shrinkwrap\.json|Package\.resolved|go\.sum|verification-metadata\.xml|[^/]*requirements[^/]*\.(txt|ya?ml)))$|(^|/)audit\.toml$|^(deny\.toml|\.github/ci/audit-allowlist\.txt|scripts/ci/kotlin-sast/overrides\.txt|scripts/ci/audit-(dependency-trees|ecosystems|policy|tracking)\.ts)$'
 # The marketing site (site/) and the one file outside it that it reads at build
 # time (CHANGELOG.md, imported raw by pages/changelog.astro and read by
 # site/src/utils/changelog.test.ts). `site-tests` builds the site and runs its

@@ -281,6 +281,13 @@ describe('parseAllowlist — an entry mutes only while its date holds', () => {
     expect(problems[0]).toContain(message)
   })
 
+  test('an entry may run at most 30 days out', () => {
+    expect(parseAllowlist(entry(ID, '# why [expires 2027-01-17]'), NOW).problems).toEqual([])
+    const { ids, problems } = parseAllowlist(entry(ID, '# why [expires 2027-01-18]'), NOW)
+    expect([...ids]).toEqual([])
+    expect(problems[0]).toContain('more than 30 days out')
+  })
+
   test('one lapsed entry does not take a live one with it', () => {
     const text = `${entry(ID, '# why [expires 2026-01-01]')}\n${entry('RUSTSEC-2026-0001', '# why [expires 2027-01-01]')}`
     expect([...parseAllowlist(text, NOW).ids]).toEqual(['RUSTSEC-2026-0001'])
@@ -354,5 +361,18 @@ describe('provenance — a reviewer can tell WHY a check blocked or only tracked
     const out = renderVerdict(run([VITE], [], { allow: [VITE.ghsa] })).join('\n')
     expect(out).toContain('allowlisted')
     expect(out).toContain('GHSA-aaaa-aaaa-aaaa')
+  })
+})
+
+describe('below the blocking level', () => {
+  test('a low or moderate advisory never blocks and is listed for the reviewer', () => {
+    const findings = classify([adv('a', 'GHSA-aaaa-aaaa-aaaa', 'low'), adv('b', 'GHSA-bbbb-bbbb-bbbb', 'moderate')], [])
+    const v = decide({ findings, allowlist: new Set(), depsChanged: true, tracking: [], now: NOW })
+    expect(v.blocked).toBe(false)
+    const lines = renderVerdict(v)
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toContain('below the blocking level')
+    expect(lines[0]).toContain('GHSA-aaaa-aaaa-aaaa')
+    expect(lines[1]).toContain('GHSA-bbbb-bbbb-bbbb')
   })
 })

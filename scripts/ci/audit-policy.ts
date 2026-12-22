@@ -23,12 +23,17 @@
  *   tooling    high, tracking unreadable blocks (fail closed)              tracking-unreadable
  *
  * The dated allowlist (.github/ci/audit-allowlist.txt) applies to both scopes, by GHSA id. An
- * entry mutes only up to its `[expires YYYY-MM-DD]` date; a lapsed, undated or unjustified
- * entry mutes nothing and fails the run (parseAllowlist).
+ * entry mutes only up to its `[expires YYYY-MM-DD]` date; a lapsed, undated, unjustified or
+ * over-long entry mutes nothing and fails the run (parseAllowlist). parseDated holds every
+ * other dated exception to the same rule: deny.toml and audit.toml ignores, and the Kotlin
+ * SAST version overrides.
  * Nothing unreadable ever passes: see AuditUnreadableError.
  */
 
 export const DEADLINE_DAYS = 7
+/** The furthest out a date may be set. */
+export const ALLOWLIST_MAX_DAYS = 30
+export const IGNORE_MAX_DAYS = 90
 export const TRACKING_LABEL = 'audit-deadline'
 const DAY_MS = 86_400_000
 
@@ -134,21 +139,61 @@ const isRealDay = (day: string): boolean => {
   return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === day
 }
 
-/** One entry per line, `<id>  # <reason> [expires YYYY-MM-DD]`, valid through that day (UTC). */
-export function parseAllowlist(text: string, now: Date): Allowlist {
+/** An exception and the comment that must date it: `# <reason> [expires YYYY-MM-DD]`, led by whitespace. */
+export type DatedEntry = readonly [id: string, comment: string]
+
+/** Judge each entry: valid through its day (UTC), with a reason, at most `maxDays` out. */
+export function parseDated(entries: readonly DatedEntry[], now: Date, maxDays: number): Allowlist {
   const today = now.toISOString().slice(0, 10)
   const ids = new Set<string>()
   const problems: string[] = []
-  for (const line of text.split('\n')) {
-    const [, id, rest] = ENTRY_RE.exec(line) ?? []
-    if (!id) continue
-    const [, reason, day] = DATED_REASON_RE.exec(rest ?? '') ?? []
+  for (const [id, comment] of entries) {
+    const [, reason, day] = DATED_REASON_RE.exec(comment) ?? []
     if (!day || !reason?.trim()) problems.push(`${id}: the entry must read \`${id}  # <reason> [expires YYYY-MM-DD]\``)
     else if (!isRealDay(day)) problems.push(`${id}: \`${day}\` is not a real date`)
     else if (day < today) problems.push(`${id}: expired on ${day} — upgrade and delete the entry, or re-verify and renew it with a new reason`)
+    else if ((Date.parse(day) - Date.parse(today)) / DAY_MS > maxDays) problems.push(`${id}: \`${day}\` is more than ${maxDays} days out`)
     else ids.add(id)
   }
   return { ids, problems }
+}
+
+/** One entry per line, `<id>  # <reason> [expires YYYY-MM-DD]`. */
+export function parseAllowlist(text: string, now: Date, maxDays: number = ALLOWLIST_MAX_DAYS): Allowlist {
+  const entries = text.split('\n').flatMap((line): DatedEntry[] => {
+    const [, id, rest = ''] = ENTRY_RE.exec(line) ?? []
+    return id ? [[id, rest]] : []
+  })
+  return parseDated(entries, now, maxDays)
+}
+
+/**
+ * The `[advisories].ignore` entries of a deny.toml or audit.toml. cargo-deny carries the comment
+ * as `reason`; cargo-audit has a plain list of ids, so there it is the comment on the id's own
+ * line, and an id without one is undated. Unparseable TOML throws.
+ */
+export function ignoreEntries(toml: string): DatedEntry[] {
+  const parsed = Bun.TOML.parse(toml) as { advisories?: { ignore?: unknown } }
+  const ignore = parsed.advisories?.ignore ?? []
+  if (!Array.isArray(ignore)) throw new AuditUnreadableError('advisory ignores', '`[advisories].ignore` is not a list')
+  const lines = toml.split('\n')
+  return (ignore as unknown[]).flatMap((e): DatedEntry[] => {
+    if (typeof e === 'string') {
+      const own = new RegExp(`^\\s*(["'])${e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1\\s*,?\\s*#(.*)$`)
+      const comments = lines.flatMap((l) => own.exec(l)?.[2] ?? [])
+      return comments.length > 0 ? comments.map((c): DatedEntry => [e, `  #${c}`]) : [[e, '']]
+    }
+    const { id, crate, reason } = (e ?? {}) as { id?: string; crate?: string; reason?: string }
+    return [[id ?? crate ?? JSON.stringify(e), reason ? `  # ${reason}` : '']]
+  })
+}
+
+/** A uv override file: one `name==version  # <reason> [expires YYYY-MM-DD]` per forced version. */
+export function overrideEntries(text: string): DatedEntry[] {
+  return text.split('\n').flatMap((line): DatedEntry[] => {
+    const [, requirement, rest = ''] = /^\s*([^\s#]+)(.*)$/.exec(line) ?? []
+    return requirement ? [[requirement, rest]] : []
+  })
 }
 
 const key = (a: Pick<Advisory, 'pkg' | 'ghsa'>): string => `${a.pkg}\0${a.ghsa}`
@@ -224,6 +269,8 @@ export interface Verdict {
   readonly blocks: readonly Outcome<BlockReason>[]
   readonly warnings: readonly Outcome<WarnReason>[]
   readonly allowlisted: readonly Finding[]
+  /** Low and moderate: never block, listed so a reviewer can read them. */
+  readonly below: readonly Finding[]
 }
 
 export interface DecideInput {
@@ -242,9 +289,13 @@ export function decide(input: DecideInput): Verdict {
   const blocks: Outcome<BlockReason>[] = []
   const warnings: Outcome<WarnReason>[] = []
   const allowlisted: Finding[] = []
+  const below: Finding[] = []
 
   for (const f of input.findings) {
-    if (f.severity !== 'high' && f.severity !== 'critical') continue
+    if (f.severity !== 'high' && f.severity !== 'critical') {
+      below.push(f)
+      continue
+    }
     if (allow.has(f.ghsa.toLowerCase())) {
       allowlisted.push(f)
       continue
@@ -298,7 +349,7 @@ export function decide(input: DecideInput): Verdict {
       }
     }
   }
-  return { blocked: blocks.length > 0, blocks, warnings, allowlisted }
+  return { blocked: blocks.length > 0, blocks, warnings, allowlisted, below }
 }
 
 const where = (f: Finding): string => `${f.pkg} (${f.ghsa}, ${f.severity}, ${f.scope}, tree ${f.tree}, range ${f.range || 'unknown'})`
@@ -309,6 +360,7 @@ export function renderVerdict(v: Verdict): string[] {
   for (const b of v.blocks) lines.push(`::error title=audit blocks (${b.reason})::${where(b.finding)} — ${b.detail}`)
   for (const w of v.warnings) lines.push(`::warning title=audit tracks (${w.reason})::${where(w.finding)} — ${w.detail}`)
   for (const f of v.allowlisted) lines.push(`allowlisted (.github/ci/audit-allowlist.txt, applies to both scopes): ${where(f)}`)
+  for (const f of v.below) lines.push(`below the blocking level (never blocks): ${where(f)} — ${f.title} ${f.url}`)
   return lines
 }
 
