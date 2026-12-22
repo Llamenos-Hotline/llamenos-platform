@@ -3,7 +3,7 @@
 // other version installs it UNPATCHED and says nothing, so every patched package must
 // be locked at exactly the patched version, in every tree that patches it (#3996).
 //
-// patches/domutils@4.1.2.patch restores the `isTag` export that domutils 4 removed.
+// The domutils patch restores the `isTag` export that domutils 4 removed.
 // cheerio-select and css-select 5 still call `DomUtils.isTag`, and neither has a
 // release that does not; without the patch every cheerio selector below throws.
 import { describe, expect, test } from 'bun:test'
@@ -45,7 +45,10 @@ describe.each(TREES)('patched dependencies in %s', (tree) => {
 })
 
 test('both trees patch domutils identically', () => {
-  const [root, sbom] = TREES.map((tree) => readText(tree, 'patches/domutils@4.1.2.patch'))
+  const [root, sbom] = TREES.map((tree) => {
+    const { patchedDependencies = {} } = JSON.parse(readText(tree, 'package.json')) as Manifest
+    return readText(tree, patchedDependencies['domutils@4.1.2'] ?? '')
+  })
   expect(sbom).toBe(root)
 })
 

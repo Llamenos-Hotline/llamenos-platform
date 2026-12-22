@@ -83,7 +83,7 @@ WORKDIR /warm
 # regardless of the active USER, so an explicit --chown is still required
 # even though everything below this point otherwise runs as `ci`.
 COPY --chown=ci:ci package.json bun.lock ./
-COPY --chown=ci:ci patches/ patches/
+COPY --chown=ci:ci scripts/ci/patches/ scripts/ci/patches/
 COPY --chown=ci:ci packages/crypto/package.json packages/crypto/package.json
 COPY --chown=ci:ci packages/i18n/package.json packages/i18n/package.json
 COPY --chown=ci:ci packages/protocol/package.json packages/protocol/package.json

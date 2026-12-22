@@ -31,7 +31,7 @@ FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a904
 WORKDIR /app
 COPY package.json bun.lock ./
 # The lockfile names these (`patchedDependencies`); the install fails without them.
-COPY patches/ patches/
+COPY scripts/ci/patches/ scripts/ci/patches/
 # Copy workspace package.json stubs so bun can resolve the workspace graph from the
 # lockfile. Without these, --frozen-lockfile fails because the lockfile references
 # workspace packages. Without the lockfile, some @aws-sdk versions freshly downloaded
@@ -245,7 +245,7 @@ FROM app-${TARGETARCH} AS app
 FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS frontend-deps
 WORKDIR /app
 COPY package.json bun.lock ./
-COPY patches/ patches/
+COPY scripts/ci/patches/ scripts/ci/patches/
 COPY packages/crypto/package.json packages/crypto/package.json
 COPY packages/i18n/package.json packages/i18n/package.json
 COPY packages/protocol/package.json packages/protocol/package.json

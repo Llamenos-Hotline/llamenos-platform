@@ -141,7 +141,7 @@
     },
   },
   "patchedDependencies": {
-    "domutils@4.1.2": "patches/domutils@4.1.2.patch",
+    "domutils@4.1.2": "scripts/ci/patches/domutils@4.1.2.patch",
   },
   "overrides": {
     "@modelcontextprotocol/sdk": ">=1.31.0 <2",
