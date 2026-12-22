@@ -13,11 +13,10 @@
  * Needs dpkg-deb, rpm, rpmbuild, 7z and cpio (Ubuntu: the `rpm`, `p7zip-full` and `cpio` packages).
  */
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { findInstallers, unpack, walk } from './check-desktop-voice-artifact'
+import { findInstallers, unpack, walk, withScratch } from './check-desktop-voice-artifact'
 import { PLUGIN_DIR, PLUGIN_PATH } from './check-linux-asset-plugin'
 
 function run(cmd: string, args: string[]): string {
@@ -152,8 +151,7 @@ export function strip(pkg: string): boolean {
   if (!describe || !rebuild) throw new Error(`not a .deb or .rpm: ${pkg}`)
   const before = describe(pkg)
   if (!before.files.has(PLUGIN_PATH)) return false
-  const work = mkdtempSync(join(tmpdir(), 'strip-plugin-'))
-  try {
+  return withScratch('strip-plugin-', (work) => {
     const rebuilt = rebuild(pkg, work)
     const after = describe(rebuilt)
     before.files.delete(PLUGIN_PATH)
@@ -170,9 +168,7 @@ export function strip(pkg: string): boolean {
     copyFileSync(rebuilt, pkg)
     rmSync(`${pkg}.sig`, { force: true })
     return true
-  } finally {
-    rmSync(work, { recursive: true, force: true })
-  }
+  })
 }
 
 function main(): void {

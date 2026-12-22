@@ -9,10 +9,9 @@
  * fails if anything named `libgsttauri*`, or anything in the app's private GStreamer plugin
  * directory, is in it, wherever a later bundler puts it.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
-import { BINARY, findInstallers, PRODUCT, unpack, walk } from './check-desktop-voice-artifact'
+import { BINARY, findInstallers, PRODUCT, unpack, walk, withScratch } from './check-desktop-voice-artifact'
 
 /** Where the bundler puts the plugin in a .deb or .rpm. */
 export const PLUGIN_DIR = `usr/lib/${PRODUCT}/gstreamer-1.0`
@@ -29,17 +28,16 @@ export function checkTree(root: string): string[] {
 }
 
 export function checkInstaller(installer: string): string[] {
-  const root = mkdtempSync(join(tmpdir(), 'asset-plugin-'))
-  try {
-    const dest = join(root, 'root')
-    mkdirSync(dest)
-    unpack(installer, dest)
-    return checkTree(dest)
-  } catch (e) {
-    return [(e as Error).message]
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
+  return withScratch('asset-plugin-', (scratch) => {
+    try {
+      const dest = join(scratch, 'root')
+      mkdirSync(dest)
+      unpack(installer, dest)
+      return checkTree(dest)
+    } catch (e) {
+      return [(e as Error).message]
+    }
+  })
 }
 
 function main(): void {

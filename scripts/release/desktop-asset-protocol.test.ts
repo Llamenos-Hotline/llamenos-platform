@@ -11,11 +11,11 @@
  * Also here: the release steps that take the plugin itself out of the .deb and .rpm, and prove
  * that no installer carries it.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { cleanupTmpDirs, tmpDir } from '../../tests/helpers/tmp'
 import { BINARY } from './check-desktop-voice-artifact'
 import { checkInstaller, checkTree, PLUGIN_DIR, PLUGIN_PATH } from './check-linux-asset-plugin'
 import { strip } from './strip-linux-asset-plugin'
@@ -33,6 +33,8 @@ interface Metadata {
 interface TauriConfig {
   app?: { security?: { assetProtocol?: { enable?: boolean } } }
 }
+
+afterAll(cleanupTmpDirs)
 
 const readConfig = (file: string) => JSON.parse(readFileSync(join(DESKTOP_DIR, file), 'utf8')) as TauriConfig
 
@@ -77,17 +79,6 @@ const has = (tool: string) => Bun.which(tool) !== null
 const skipWithout = (...tools: string[]) => !process.env['CI'] && !tools.every(has)
 
 describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', () => {
-  const scratch: string[] = []
-  afterEach(() => {
-    for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true })
-  })
-
-  function temp(): string {
-    const dir = mkdtempSync(join(tmpdir(), 'asset-plugin-test-'))
-    scratch.push(dir)
-    return dir
-  }
-
   function write(root: string, files: Record<string, string>): void {
     for (const [rel, content] of Object.entries(files)) {
       const path = join(root, rel)
@@ -105,7 +96,7 @@ describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', 
 
   /** A real package holding the app and `files`, with a signature beside it. */
   function deb(files: Record<string, string>): string {
-    const dir = temp()
+    const dir = tmpDir('asset-plugin-test-')
     const tree = join(dir, 'tree')
     write(tree, { ...APP, ...files })
     write(tree, { 'DEBIAN/control': 'Package: hotline\nVersion: 1.0\nArchitecture: amd64\nMaintainer: t\nInstalled-Size: 500\nDescription: t\n' })
@@ -117,7 +108,7 @@ describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', 
   }
 
   function rpm(files: Record<string, string>, extra: string[] = []): string {
-    const dir = temp()
+    const dir = tmpDir('asset-plugin-test-')
     const source = join(dir, 'source')
     const all = { ...APP, ...files }
     write(source, all)
@@ -189,12 +180,12 @@ describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', 
     ['another library in the plugin directory', `${PLUGIN_DIR}/libgstother.so`],
     ['the plugin where an AppImage carries it', 'squashfs-root/usr/lib/gstreamer-1.0/libgsttauriasset.so'],
   ])('the installer check rejects %s', (_, path) => {
-    const root = temp()
+    const root = tmpDir('asset-plugin-test-')
     write(root, { ...APP, [path]: 'plugin' })
     expect(checkTree(root)).toEqual([`ships ${path}`])
   })
 
   test('the installer check rejects a tree that is not an unpacked app', () => {
-    expect(checkTree(temp())).toEqual([`no usr/bin/${BINARY} in the unpacked installer`])
+    expect(checkTree(tmpDir('asset-plugin-test-'))).toEqual([`no usr/bin/${BINARY} in the unpacked installer`])
   })
 })
