@@ -41,13 +41,18 @@ const SMS_SIGNATURE_METHODS: Record<number, 'sha256' | 'sha512'> = { 64: 'sha256
  * name, each `&name=value` with `&` and `=` in the value replaced by `_`, under
  * HMAC with the method chosen in the dashboard. Only SHA-256 and SHA-512 HMAC
  * are accepted; the MD5 and SHA-1 methods are refused.
+ *
+ * Vonage escapes values and not names, so a name holding `&` or `=` is refused:
+ * it could swallow the pair after it (`messageId`, say) and leave the signature
+ * as it was. No param Vonage sends has one.
  */
 export function hasValidVonageSmsSignature(params: unknown, signatureSecret: string): boolean {
   if (!isRecord(params)) return false
   const { sig, ...signed } = params
   if (typeof sig !== 'string') return false
   const method = SMS_SIGNATURE_METHODS[sig.length]
-  if (!method || Object.values(signed).some((value) => !['string', 'number', 'boolean'].includes(typeof value))) return false
+  if (!method || Object.entries(signed).some(([name, value]) =>
+    !/^[\w.-]+$/.test(name) || !['string', 'number', 'boolean'].includes(typeof value))) return false
   const canonical = Object.keys(signed).sort()
     .map((name) => `&${name}=${String(signed[name]).replace(/[&=]/g, '_')}`)
     .join('')

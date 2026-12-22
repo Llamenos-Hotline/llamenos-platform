@@ -90,11 +90,14 @@ export class VonageSMSAdapter implements MessagingAdapter {
     if (data.status !== undefined) throw new Error('A Vonage status callback is not a message')
 
     const sender = isMessagesApi(data) ? data.from : data.msisdn
+    const externalId = isMessagesApi(data) ? data.message_uuid : data.messageId
+    // Without the provider's id a redelivery could not be told from a new message.
+    if (!sender || !externalId) throw new Error('A Vonage message names no sender or message id')
     const media = isMessagesApi(data) ? (data.image ?? data.audio ?? data.video ?? data.file) : undefined
 
     return {
       channelType: this.channelType,
-      externalId: isMessagesApi(data) ? data.message_uuid : data.messageId,
+      externalId,
       // Vonage writes numbers without a + prefix -- normalize to E.164
       senderIdentifier: sender.startsWith('+') ? sender : `+${sender}`,
       body: data.text || undefined,

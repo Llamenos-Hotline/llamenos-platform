@@ -162,6 +162,13 @@ describe('VonageSMSAdapter', () => {
       expect(await sms().validateWebhook(request)).toBe(false)
     })
 
+    it('refuses a signed message reshaped so that a name swallows the next param', async () => {
+      // `&keyword=TEA&message-timestamp=…` reads the same with the two folded into one name.
+      const { keyword, 'message-timestamp': sentAt, ...rest } = params
+      const folded = json(JSON.stringify({ ...rest, [`keyword=${keyword}&message-timestamp`]: sentAt, sig: SHA256 }))
+      expect(await sms().validateWebhook(folded)).toBe(false)
+    })
+
     it('refuses the API secret used as the signature secret', async () => {
       expect(await new VonageSMSAdapter(apiKey, apiSecret, phoneNumber, apiSecret).validateWebhook(signed())).toBe(false)
     })
@@ -236,6 +243,11 @@ describe('VonageSMSAdapter', () => {
       expect(await adapter.parseStatusWebhook(json(body))).toMatchObject({ externalId: 'uuid-1', status: expected })
       expect(await adapter.deliveryTarget(json(body))).toEqual({ proof: 'receiving-address', number: phoneNumber })
       await expect(adapter.parseIncomingMessage(json(body))).rejects.toThrow()
+    })
+
+    it('takes no message that lacks the provider\'s id', async () => {
+      const unnamed = JSON.stringify({ msisdn: '15559876543', to: '15551234567', text: 'Hi', type: 'text' })
+      await expect(adapter.parseIncomingMessage(json(unnamed))).rejects.toThrow('no sender or message id')
     })
 
     it('reads an SMS API delivery receipt, whose `to` is the sender ID we used', async () => {
