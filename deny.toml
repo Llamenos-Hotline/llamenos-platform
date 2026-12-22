@@ -19,6 +19,10 @@ version = 2
 # unmaintained transitive crates are hard errors, exactly like vulnerabilities.
 unmaintained = "all"
 
+# Unsound crates at any depth, for the same reason. The default (`workspace`)
+# reports only direct dependencies, so `lru` under `ratatui` passed.
+unsound = "all"
+
 # Always error on yanked crates — these are explicitly retracted.
 yanked = "warn"
 
@@ -41,8 +45,8 @@ yanked = "warn"
 # one entry that is conditional on a CI guard — see it below) and the four zip
 # advisories at the end, for which no patched version is reachable.
 #
-# Every other entry is an UNMAINTAINED (not vulnerable) crate in apps/desktop's
-# Tauri-side dependency graph. Removing them needs an upstream release of
+# Every other entry is an UNMAINTAINED crate (not vulnerable), or the one
+# UNSOUND one (glib), in apps/desktop's Tauri-side dependency graph. Removing them needs an upstream release of
 # Tauri / tauri-plugin-stronghold; we do not control it. Track re-triage in #646.
 ignore = [
   # tauri-plugin-stronghold -> iota-crypto 0.23.2 -> k256 0.13.4 -> elliptic-curve
@@ -76,6 +80,12 @@ ignore = [
   # and 5.0.0 copies reached from packages/crypto and desktop's direct deps; the
   # guard's build properties are what make that equally true of them.
   { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 AVX-512 (IFMA) backend wrong result, via tauri-plugin-stronghold -> iota_stronghold -> iota-crypto 0.23.2 (^4.1.3 pin, no fixed 4.x); the backend is nightly-only in 4.1.x and runtime-selected, and CI proves the stable channel and no avx512ifma (check-dalek-backend.ts), removal in #3207 [expires 2026-12-31]" },
+  # tauri (and tray-icon, muda, wry) -> gtk 0.18 -> glib 0.18.5 (Linux GTK3).
+  # Unsound `VariantStrIter` iterator impls, fixed in glib >=0.20.0. No crate in
+  # the desktop graph calls it (searched 2026-12-21: only glib itself names
+  # `VariantStrIter` / `array_iter_str`). The fix is reachable only by moving to
+  # Tauri 2.13 (gtk 0.19, Rust 1.92), a desktop upgrade from `=2.12.4` / 1.90.
+  { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5 VariantStrIter unsoundness; no crate in the desktop graph calls it, and glib >=0.20 needs the Tauri 2.13 (gtk 0.19) desktop upgrade [expires 2027-01-20]" },
   # tauri-plugin-stronghold -> iota_stronghold -> bincode 1.3.3. Serialises the
   # local Stronghold snapshot only; maintainer stepped down, no vulnerability.
   { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 unmaintained; only via tauri-plugin-stronghold/iota_stronghold snapshot (de)serialisation of local data, no known vulnerability, needs upstream migration [expires 2026-12-31]" },

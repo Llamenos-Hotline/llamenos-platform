@@ -650,7 +650,7 @@ jobs:
       # Read the tracking issues the scheduled audit (audit.yml) keeps. Never written here:
       # a pull_request job that could open issues would let a PR author spend the deadline.
       issues: read
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -667,6 +667,19 @@ jobs:
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
+
+      # Rust, RubyGems, pip and SwiftPM (#3921). cargo-deny reads each crate graph, so it needs
+      # cargo; both tools are prebuilt, checksum-verified binaries or a hard failure.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
+
+      - name: Install cargo-deny and osv-scanner (pinned)
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.20.2,osv-scanner@2.7.1
+          fallback: none
 
       - name: Read the audit tracking issues
         # Bounded-retry read (gh-read.sh, #2481). A read that never succeeds leaves NO file,
@@ -695,9 +708,13 @@ jobs:
         #                                                   by audit.yml with a 7-day deadline,
         #                                                   after which it blocks every merge
         # The dated allowlist (.github/ci/audit-allowlist.txt) applies to both scopes. The trees
-        # are derived from the tracked lockfiles, not listed here, and a lockfile or package.json
-        # nothing audits is itself an error (#3389). Unreadable audit output fails closed.
-        # Do not widen severity or add an ignore: change the allowlist, with a justification.
+        # are derived from the tracked lockfiles, not listed here, and a lockfile of any type or a
+        # package.json nothing audits is itself an error (#3389, #3921). Unreadable audit output
+        # fails closed. Crate advisories are ignored in deny.toml (dated); everything else in the
+        # allowlist. Do not widen severity or add an ignore without a justification.
+        env:
+          # Not the channel a crate's rust-toolchain.toml pins: nothing is compiled.
+          RUSTUP_TOOLCHAIN: stable
         run: bun scripts/ci/audit-dependency-trees.ts --deps-changed=git --tracking-file="$RUNNER_TEMP/audit-tracking.ndjson"
 
   # ─── Backend images: built ONCE per run, shared by every job that starts the stack ───

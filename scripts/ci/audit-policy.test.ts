@@ -16,6 +16,7 @@ import {
   classify,
   decide,
   deadlineOf,
+  parseAllowlist,
   parseAuditJson,
   parseTracking,
   renderVerdict,
@@ -252,6 +253,37 @@ describe('decide — the allowlist applies to both scopes', () => {
   test('the allowlist matches the GHSA id case-insensitively but never a package name', () => {
     expect(run([VITE], [], { allow: ['ghsa-aaaa-aaaa-aaaa'], depsChanged: true }).blocked).toBe(false)
     expect(run([VITE], [], { allow: ['vite'], depsChanged: true }).blocked).toBe(true)
+  })
+})
+
+describe('parseAllowlist — an entry mutes only while its date holds', () => {
+  const entry = (id: string, tail: string) => `${id}  ${tail}`
+  const ID = 'GHSA-aaaa-aaaa-aaaa'
+
+  test('a dated, justified entry mutes through its last day', () => {
+    const { ids, problems } = parseAllowlist(`# comment\n\n${entry(ID, '# added by x — why [expires 2026-12-18]')}\n`, NOW)
+    expect([...ids]).toEqual([ID])
+    expect(problems).toEqual([])
+  })
+
+  test.each([
+    ['expired the day before', '# why [expires 2026-12-17]', 'expired on 2026-12-17'],
+    ['no expiry', '# why', 'expires YYYY-MM-DD'],
+    ['no reason', '# [expires 2027-01-01]', 'expires YYYY-MM-DD'],
+    ['no comment at all', '', 'expires YYYY-MM-DD'],
+    ['a date that does not exist', '# why [expires 2027-02-30]', 'not a real date'],
+    ['text after the marker', '# why [expires 2027-01-01] later', 'expires YYYY-MM-DD'],
+  ])('%s: mutes nothing and is a problem', (_name, tail, message) => {
+    const { ids, problems } = parseAllowlist(entry(ID, tail), NOW)
+    expect([...ids]).toEqual([])
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain(ID)
+    expect(problems[0]).toContain(message)
+  })
+
+  test('one lapsed entry does not take a live one with it', () => {
+    const text = `${entry(ID, '# why [expires 2026-01-01]')}\n${entry('RUSTSEC-2026-0001', '# why [expires 2027-01-01]')}`
+    expect([...parseAllowlist(text, NOW).ids]).toEqual(['RUSTSEC-2026-0001'])
   })
 })
 

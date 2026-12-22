@@ -32,12 +32,13 @@
 #
 # Review cadence: re-audit and prune stale entries whenever a listed
 # package is intentionally upgraded, and at least quarterly otherwise.
-# An entry with no upstream fix carries a trailing `[expires YYYY-MM-DD]` (same
-# convention as the Rust ignores in deny.toml/audit.toml): re-verify upstream and
-# re-justify, or fix, by that date. The JS gate does not enforce it mechanically.
+# EVERY entry ends with `[expires YYYY-MM-DD]`, at most 30 days out, and the gate
+# enforces it: an entry that is past that day, has no date or has no reason mutes
+# nothing and FAILS the audit, on every merge and in the daily run. Before adding
+# or renewing one, check for a fixed version; if there is one, upgrade instead.
 # Follow-up tracking issue: https://github.com/Llamenos-Hotline/llamenos-platform/issues/649
 #
-# Format: GHSA-id  # added YYYY-MM-DD by <who> — package — reachability — reasoning
+# Format: GHSA-id  # added YYYY-MM-DD by <who> — package — reachability — reasoning [expires YYYY-MM-DD]
 
 # vite entries (GHSA-v2wj-q39q-566r, GHSA-p9ff-h696-f583, GHSA-fx2h-pf6j-xcff)
 # REMOVED 2026-10-21: the root `overrides.vite = "^8.0.16"` (byte-identical to the
@@ -61,70 +62,7 @@
 # modern-tar) and @wdio/utils to ^10 which declares deepmerge-ts ^8.0.0 —
 # both advisories are cleared by the resolved tree, not suppressed.
 
-# --- http-cache-semantics: astro (marketing site build, site/) — NO UPSTREAM FIX ---
-# GHSA-ch52-4w7c-c8xp covers `http-cache-semantics` through 4.2.0 and the
-# GitHub advisory records no patched version. 4.3.0 IS PUBLISHED AND IS NOT A
-# FIX: diffing the 4.2.0 and 4.3.0 tarballs, index.js changes only a `Vary: *`
-# matching bug, adds a status() accessor and touches JSDoc — the max-stale /
-# security-zeroed logic the advisory cites (index.js L425-441, L603-623) is
-# byte-identical. Because the advisory range is `<= 4.2.0`, bumping to 4.3.0
-# would silence `bun audit` without fixing anything. DO NOT bump this to
-# silence the audit; wait for a real fix.
-# Reachability: one consumer, one call site — astro's build-time remote-asset
-# cache (astro/dist/assets/build/remote.js). The flaw needs a shared multi-user
-# cache serving requests; this is a single-tenant cache on the build machine,
-# over URLs committed to this repo. The deployed static site on Cloudflare Pages
-# ships no copy of this package and evaluates no max-stale at request time.
-GHSA-ch52-4w7c-c8xp  # added 2026-10-06 by rhonda-rodododo, re-justified 2026-10-21 (#2066; 4.3.0 re-diffed against 4.2.0: max-stale logic at index.js L429-430 still byte-identical, npm latest is 4.3.0) — http-cache-semantics (astro, site/ build tool) — no upstream fix exists; build-time single-tenant cache, unreachable from any request — tracked in #1579 [expires 2026-11-21]
-
-# --- braces: chokidar / micromatch dev+build tooling — NO UPSTREAM FIX ---
-# GHSA-vfj7-8cjw-p6xm covers `braces` <= 3.0.3 with no patched version, and
-# npm `latest` IS 3.0.3 — the newest release is the vulnerable one, so no
-# overrides floor can be written. Routing around it is also unavailable:
-# chokidar@4 dropped braces/micromatch, but @tanstack/router-plugin (a direct
-# dependency) declares chokidar@^3 and chokidar 4 removed glob support, so the
-# major would break Vite route-file watching; and micromatch itself has no fix,
-# so the shadcn / playwright-bdd / jest-message-util paths persist regardless.
-# Reachability: every path is build-, dev- or test-time glob expansion over
-# patterns written in this repository (Vite/TanStack route watching, Mocha and
-# WebdriverIO spec discovery, shadcn CLI matching, playwright-bdd feature
-# discovery, Jest message formatting). The DoS needs an attacker-supplied
-# deeply-nested brace pattern; no consumer here is handed a pattern from a
-# request or any untrusted source, and braces is absent from the worker's
-# production closure and from every shipped client bundle.
-GHSA-vfj7-8cjw-p6xm  # added 2026-10-06 by rhonda-rodododo, re-justified 2026-10-21 (#2066; npm latest is still 3.0.3, last published 2024-05-21) — braces (chokidar via @tanstack/router-plugin/wdio/mocha; micromatch via shadcn/playwright-bdd/jest-message-util; astro) — no upstream fix exists (npm latest 3.0.3 is itself in range); build/dev/test-time glob patterns from this repo only — tracked in #1580 [expires 2026-11-21]
-
-# --- picomatch: vite / vitest / astro / wdio / shadcn build+test tooling — NO UPSTREAM FIX ---
-# GHSA-fc5q-39xc-vjpf (ReDoS via single-branch repeated extglobs, e.g. `+(*a)`)
-# covers `picomatch` <= 4.0.7 with first_patched_version = null, and npm `latest`
-# IS 4.0.7 — the newest release is the vulnerable one, so no `overrides` floor
-# can be written and no parent upgrade escapes it (every parent resolves the same
-# single picomatch@4.0.4 in bun.lock). Do NOT git-pin or fork unreleased
-# upstream code to silence the audit.
-# Assessed (#2836, 2026-11-17, llamenos-auto): the flaw is in how a glob PATTERN
-# compiles to a regex; the attacker must supply the pattern, not the matched
-# string. Evidence:
-#   - absent from the worker's production closure: replaying the Dockerfile's
-#     `bun install --frozen-lockfile --production --ignore-scripts --filter
-#     '!llamenos-site'` leaves no picomatch (nor vite/vitest/tinyglobby/micromatch)
-#     in node_modules; the same holds for signal-notifier (its picomatch is
-#     vite/vitest, devDependencies only) and sip-bridge (no picomatch at all);
-#   - absent from every shipped client bundle: `vite build` output (the desktop
-#     webview's dist/client, 281 files) and the astro marketing-site output
-#     (site/dist, 1634 files) contain no picomatch code; mobile apps have no JS
-#     toolchain;
-#   - every consumer is build-/dev-/test-time globbing over patterns committed to
-#     this repo (vite/vitest/playwright(-bdd)/wdio config, astro content `glob()`
-#     loaders, shadcn, TanStack route watching); the repo imports no glob library
-#     directly and has no `import.meta.glob`; test-selection scripts pass operator
-#     input to `grep`/`--grep`/`-t` (regex/substring), never to a picomatch pattern.
-# Exit condition: a picomatch release newer than 4.0.7 that fixes this advisory
-# (upstream: the advisory's own reference micromatch/picomatch#194, and #254
-# "flatten single-branch wildcard repetition to avoid ReDoS", which is the open PR
-# that actually names this GHSA). When `bun audit` stops reporting it, DELETE this
-# entry and upgrade — do not renew it. If any consumer ever starts passing a
-# caller-, hub-admin-, webhook- or upload-influenced string as a pattern, or
-# picomatch lands in the production closure or a bundle, this entry is invalid.
-# Expiry is two weeks, not months: the entry exists only because upstream has not
-# shipped, so it is re-checked against upstream on a short fuse.
-GHSA-fc5q-39xc-vjpf  # added 2026-11-17 by llamenos-auto (#2836) — picomatch (vitest, vite, astro, @wdio/*, shadcn, playwright-bdd, @tanstack/router-plugin, typescript-eslint, jest-util) — no upstream fix exists (npm latest 4.0.7 is itself in range); build/dev/test-time glob patterns from this repo only, absent from the production closure and all shipped bundles — exit: upstream fix released (micromatch/picomatch#194 / #254), then delete — tracked in #2836 [expires 2026-12-01]
+# http-cache-semantics (GHSA-ch52-4w7c-c8xp), braces (GHSA-vfj7-8cjw-p6xm) and
+# picomatch (GHSA-fc5q-39xc-vjpf) entries REMOVED 2026-12-21 (#3921): all three
+# dates had passed, and GitHub has WITHDRAWN all three advisories (2026-10-28,
+# 2026-10-23, 2026-11-18), so `bun audit` reports none of them — nothing to renew.
