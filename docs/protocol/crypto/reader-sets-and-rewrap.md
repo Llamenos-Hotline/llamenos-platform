@@ -240,11 +240,20 @@ Rules:
   log loudly. Do NOT add a quarantine or 'store unreadable' fallback."). A
   writer that finds an empty `admin` set refuses the write. An empty set for a
   second purpose adds no reader: the record is sealed to the `admin` set.
-- **Readers are fixed at write time.** A reader added later (a new admin, a new
-  device) does not gain earlier records. The one exception is a format-1
-  report's assignee, whom an admin client adds to the report's existing
-  messages (§2.4.1); no other format-1 record, and no format-2 record, is ever
-  re-wrapped to a new reader.
+- **A format-1 record's readers are fixed at write time.** A reader added later
+  (a new admin, a new device) does not gain earlier records. The one exception
+  is a format-1 report's assignee, whom an admin client adds to the report's
+  existing messages (§2.4.1).
+- **A format-2 record's readers are its groups, so a later member reads the
+  group's history, on purpose.** Its headers name groups and epochs, not
+  devices, and no header is ever re-wrapped to a group the record was not
+  already sealed to. A member or device added later is granted every epoch of its groups that the granting device
+  holds (`pendingGrants`, §2.7): a new volunteer needs the tags, teams and
+  waiting conversations their role reads, and a user's new device needs what
+  their other device reads. Who that is depends on two decisions a server
+  cannot make: an admin approves every new member (#3247), and a user's own
+  device adds each of their devices to their user chain. Leaving is the
+  opposite: the next epoch is not granted to whoever left.
 
 Clients obtain a hub's set from `GET /api/hubs/:hubId/readers?purpose=<purpose>`
 (§4.15), for the record's own hub — never the active hub, if they differ — and

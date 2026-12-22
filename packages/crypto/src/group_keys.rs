@@ -1120,9 +1120,12 @@ impl Keyring {
     /// epoch names the one in force, that has none in `existing`. Whatever it
     /// does not grant is listed as [`Unreachable`], never skipped silently
     /// (#1105), and one refused grant does not end the job
-    /// ([`grants::refuses_one_grant`]). Bad inputs do: an unloaded or forked
-    /// hub, a secret for an epoch the chain does not sign, a signer who may
-    /// not grant.
+    /// ([`grants::refuses_one_grant`]). "Every epoch" is deliberate: a member
+    /// or device added later reads the group's history, because its role does
+    /// (`docs/protocol/crypto/reader-sets-and-rewrap.md` §2.4.2).
+    ///
+    /// Bad inputs do end the job: an unloaded or forked hub, a secret for an
+    /// epoch the chain does not sign, a signer who may not grant.
     pub fn pending_grants(
         &self,
         device: &DeviceSecrets,
