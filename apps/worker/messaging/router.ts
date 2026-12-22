@@ -172,7 +172,8 @@ messaging.post('/:channel/webhook',
     try {
       answers.push(await handleEvent(c, { adapter, channel, hubId, services }, event))
     } catch (error) {
-      logger.error(`Failed to process a ${channel} webhook event`, error)
+      // The name only: the first is rethrown below, and a query error carries its parameters.
+      logger.error(`Failed to process a ${channel} webhook event`, { hubId, error: error instanceof Error ? error.name : typeof error })
       failure ??= { error }
     }
   }
