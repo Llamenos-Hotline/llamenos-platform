@@ -40,7 +40,7 @@ yanked = "deny"
 #     ignored in one place must carry the same dated reason in both.
 #
 # Vulnerabilities are fixed by upgrading, not by ignoring. Every entry below is
-# an UNMAINTAINED crate in apps/desktop's Tauri-side dependency graph.
+# an UNMAINTAINED crate.
 ignore = [
   # tauri-plugin-notification -> notify-rust -> zbus 5 and tauri-plugin-single-instance
   # -> zbus 5 (Linux D-Bus). zvariant/zbus_names/zvariant_derive were merged into
@@ -51,6 +51,9 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant 5.9.2 unmaintained (merged into zbus 6), no vulnerability; via zbus 5 <- tauri-plugin-notification and tauri-plugin-single-instance, whose latest releases still require it (2026-12-21), tracked in #1956 [expires 2027-02-19]" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.1 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.9.2 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
+
+  # packages/crypto's UniFFI binding generator.
+  { id = "RUSTSEC-2026-0374", reason = "basic-toml 0.1.10 unmaintained, no vulnerability; build-time only, never shipped in an app or the server library: askama_derive <- uniffi_bindgen, compiled only under packages/crypto's `uniffi-bindgen` feature. No uniffi release drops it (0.33.0 still requires askama ^0.16, and askama 0.16.1 depends on it; askama's switch to toml is unreleased, checked 2026-12-22). Review at the next uniffi or askama release [expires 2027-03-19]" },
 ]
 
 # ── Licenses ────────────────────────────────────────────────────────────────
