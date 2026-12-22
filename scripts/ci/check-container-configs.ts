@@ -465,7 +465,7 @@ function scanTemplates(root: string, work: string, templates: readonly string[])
   const unread = marked.flatMap(({ path, lines, seen }) => lines.filter((line) => !seen.has(line)).map((line) => `${path}:${line}`))
   if (unread.length > 0) {
     throw new CannotScan(
-      `no scenario renders these template lines; add the values that do to SCENARIOS (scripts/ci/compose-templates.ts): ${unread.join(', ')}`,
+      `no scenario renders these template lines; add the values that do to SCENARIOS (scripts/ci/check-container-configs.ts):${unread.join(', ')}`,
     )
   }
 
