@@ -10,14 +10,14 @@
  * place, and compared with the original: anything that differs beyond the plugin and its
  * directory fails the run. A rebuilt package's `.sig` is deleted, because it signs the old bytes.
  *
- * Needs dpkg-deb, rpm, rpm2cpio, rpmbuild and cpio (Ubuntu: the `rpm` and `cpio` packages).
+ * Needs dpkg-deb, rpm, rpmbuild, 7z and cpio (Ubuntu: the `rpm`, `p7zip-full` and `cpio` packages).
  */
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { findInstallers, walk } from './check-desktop-voice-artifact'
+import { findInstallers, unpack, walk } from './check-desktop-voice-artifact'
 import { PLUGIN_DIR, PLUGIN_PATH } from './check-linux-asset-plugin'
 
 function run(cmd: string, args: string[]): string {
@@ -100,12 +100,14 @@ function describeRpm(pkg: string): Description {
 function stripRpm(pkg: string, work: string): string {
   const payload = join(work, 'payload')
   mkdirSync(payload)
-  shell('cd "$2" && rpm2cpio "$1" | cpio -idm --quiet', resolve(pkg), payload)
+  // Not rpm2cpio: on Ubuntu 22.04 it exits 1 on the bundler's rpm, which records no archive size.
+  unpack(pkg, payload)
   rmSync(join(payload, PLUGIN_PATH))
   rmdirSync(join(payload, PLUGIN_DIR))
 
   const tag = (t: string) => rpmQuery(pkg, `%{${t}}`).replaceAll('%', '%%')
-  const url = tag('URL')
+  /** A spec line for a tag the package need not have: rpm prints `(none)` for an absent one. */
+  const optional = (label: string, value: string) => (value === '(none)' ? [] : [`${label}: ${value}`])
   const spec = [
     // Ship the bytes as they are: no stripping, no debuginfo, no build-id links.
     '%define __os_install_post %{nil}',
@@ -113,12 +115,12 @@ function stripRpm(pkg: string, work: string): string {
     '%define _build_id_links none',
     '%define _binary_payload w6.gzdio',
     `Name: ${tag('NAME')}`,
-    `Epoch: ${tag('EPOCH')}`,
+    ...optional('Epoch', tag('EPOCH')),
     `Version: ${tag('VERSION')}`,
     `Release: ${tag('RELEASE')}`,
     `Summary: ${tag('SUMMARY')}`,
     `License: ${tag('LICENSE')}`,
-    ...(url === '(none)' ? [] : [`URL: ${url}`]),
+    ...optional('URL', tag('URL')),
     'AutoReqProv: no',
     ...rpmRequires(pkg).map((r) => `Requires: ${r}`),
     '%description',

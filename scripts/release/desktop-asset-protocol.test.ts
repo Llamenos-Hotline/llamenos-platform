@@ -137,9 +137,16 @@ describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', 
     return pkg
   }
 
+  test.skipIf(skipWithout('rpmbuild', 'cpio', '7z'))('keeps the epoch of a .rpm that has one', () => {
+    const pkg = rpm({ [PLUGIN_PATH]: 'plugin' }, ['Epoch: 0'])
+    expect(strip(pkg)).toBe(true)
+    const epoch = spawnSync('rpm', ['-qp', '--qf', '%{EPOCH}', pkg], { encoding: 'utf8' })
+    expect(epoch.stdout).toBe('0')
+  })
+
   for (const [type, build, tools] of [
     ['.deb', deb, ['dpkg-deb']],
-    ['.rpm', rpm, ['rpmbuild', 'rpm2cpio', 'cpio', '7z']],
+    ['.rpm', rpm, ['rpmbuild', 'cpio', '7z']],
   ] as const) {
     test.skipIf(skipWithout(...tools))(`strips the plugin from a ${type} and drops its stale signature`, () => {
       const pkg = build({ [PLUGIN_PATH]: 'plugin' })
@@ -158,7 +165,7 @@ describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', 
     })
   }
 
-  test.skipIf(skipWithout('rpmbuild', 'rpm2cpio', 'cpio'))('refuses a .rpm it cannot rebuild faithfully', () => {
+  test.skipIf(skipWithout('rpmbuild', 'cpio', '7z'))('refuses a .rpm it cannot rebuild faithfully', () => {
     const pkg = rpm({ [PLUGIN_PATH]: 'plugin' }, ['%post', 'true'])
     const bytes = readFileSync(pkg)
     expect(() => strip(pkg)).toThrow(/changed more than the plugin/)
