@@ -274,13 +274,15 @@ Body: { "permissions"?: string[], "sealed"?: HubTier }
       // an omitted key is left alone; `sealed` replaces the whole value
 Response: Role
 Error: as POST, and
-       404 not a role this hub owns (a deployment-wide role included)
+       403 a deployment-wide role: the hub lists it but does not own it
+       404 no such role, or another hub's
        409 the change would leave a hub with no admin
 
 DELETE /api/hubs/:hubId/settings/roles/:id
 Permission: system:manage-roles
 Response: { "ok": true }
-Error: 404 not a role this hub owns
+Error: 403 a deployment-wide role: the hub lists it but does not own it
+       404 no such role, or another hub's
        409 the deletion would leave a hub with no admin
 
 Role = {
