@@ -48,8 +48,11 @@ import javax.inject.Singleton
  *
  * The exception then goes to the handler that was there before, Android's. Release builds
  * hand it the same message-free copy, so what it reports to the system holds no message.
- * Its logcat line does not fully follow: for an exception that escapes a thread, Android
- * logs the original to logcat before any app handler runs, and an app cannot prevent that.
+ *
+ * Android's logcat line does not follow the rule everywhere. An exception thrown out of a
+ * thread is logged, message included, before any app handler runs, and an app cannot prevent
+ * that. An uncaught coroutine exception reaches this handler first from Android 9 (API 28),
+ * so there the line is message-free; on Android 8 the coroutines library logs the original.
  */
 @Singleton
 class CrashReporter @Inject constructor(
