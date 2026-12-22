@@ -66,10 +66,12 @@ One policy for all of them:
 - A RustSec notice (unmaintained, unsound; at any depth) blocks only the PR that
   introduces it — for `unsound`, that version of the crate; elsewhere it is a
   warning.
-- Allowlist entries are enforced by this gate: one that is past its
-  `[expires …]` date, has no date or has no reason mutes nothing and fails the
-  audit. The same dates in `deny.toml` and `audit.toml` are enforced by
-  `security-audit.yml` (daily, unrequired), not by this gate.
+- Every dated exception is enforced by this gate: one that is past its
+  `[expires …]` date, is dated further out than allowed, has no date or has no
+  reason fails the audit. That covers the allowlist (at most 30 days out), the
+  `deny.toml` and `audit.toml` ignores and the Kotlin SAST version overrides
+  (at most 90).
+- When it passes, the log still lists the low and moderate advisories it saw.
 
 ## Coverage gaps — recorded, not hidden
 

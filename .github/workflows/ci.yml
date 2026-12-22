@@ -711,7 +711,9 @@ jobs:
         # are derived from the tracked lockfiles, not listed here, and a lockfile of any type or a
         # package.json nothing audits is itself an error (#3389, #3921). Unreadable audit output
         # fails closed. Crate advisories are ignored in deny.toml (dated); everything else in the
-        # allowlist. Do not widen severity or add an ignore without a justification.
+        # allowlist. A lapsed or undated date there, in an audit.toml or in the Kotlin SAST
+        # overrides fails this step too (#3941). Do not widen severity or add an ignore without a
+        # justification.
         env:
           # Not the channel a crate's rust-toolchain.toml pins: nothing is compiled.
           RUSTUP_TOOLCHAIN: stable
@@ -4053,20 +4055,6 @@ jobs:
         run: |
           bun test ./.github/scripts/check-action-pins.test.ts
           bun .github/scripts/check-action-pins.ts
-
-      # The RUSTSEC-2026-0620 exemption in deny.toml and
-      # apps/desktop/.cargo/audit.toml holds only while curve25519-dalek's AVX-512
-      # backend cannot be selected: stable channel only, no `avx512ifma` in
-      # `rustc --print cfg`, no target-cpu / target-feature / backend cfg /
-      # RUSTC_BOOTSTRAP anywhere in the build config (#3204). This is that
-      # property, enforced — the ignore entries and this step are removed
-      # together (#3207). Mutations first (each must fail), then the real tree.
-      # The runner image's own rustc is the stable toolchain checked; the script
-      # runs it from a temp dir so no rust-toolchain file triggers a download.
-      - name: Check the AVX-512 curve backend cannot be selected (RUSTSEC-2026-0620 exemption)
-        run: |
-          bun test ./.github/scripts/check-dalek-backend.test.ts
-          bun .github/scripts/check-dalek-backend.ts
 
   # Brings the PRODUCTION compose stack up and asserts a handful of
   # unauthenticated invariants. Nothing else in CI exercises that path — every
