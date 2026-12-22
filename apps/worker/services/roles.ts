@@ -206,10 +206,17 @@ export class RolesService {
     return (await this.rolesFromRows([row]))[0]!
   }
 
-  /** A role `hubId` owns — 404 for a deployment-wide role or another hub's. */
+  /**
+   * A role `hubId` owns, for a write. A deployment-wide role is one the hub
+   * lists but does not own, so it is refused with 403. Another hub's role is
+   * not listed to it and stays 404 (from {@link requireRole}), so the answer
+   * never says it exists.
+   */
   private async requireOwnedRole(hubId: string, id: string): Promise<Role> {
     const role = await this.requireRole(id, hubId)
-    if (role.hubId !== hubId) throw new ServiceError(404, 'Role not found')
+    if (role.hubId !== hubId) {
+      throw new ServiceError(403, 'A hub cannot modify or delete a deployment-wide role, only its own roles')
+    }
     return role
   }
 

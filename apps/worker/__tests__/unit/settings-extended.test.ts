@@ -1390,13 +1390,15 @@ describe('RolesService.updateHubRole', () => {
       .rejects.toMatchObject({ status: 404 })
   })
 
-  it('does not reach a deployment-wide role', async () => {
+  it('refuses a deployment-wide role with 403 and writes nothing', async () => {
     const { db, service } = setup()
-    stubGroupKeys()
+    const stubs = stubGroupKeys()
     db.$setSelectResult([makeRole({ hubId: null })])
 
     await expect(service.roles.updateHubRole('hub-a', 'role-1', { sealed: SEALED }))
-      .rejects.toMatchObject({ status: 404 })
+      .rejects.toMatchObject({ status: 403, message: expect.stringContaining('deployment-wide') })
+    expect(db.update).not.toHaveBeenCalled()
+    expect(stubs.putHubValue).not.toHaveBeenCalled()
   })
 
   it('writes the row, re-guards the new sealed value, and returns it read back', async () => {
@@ -1422,6 +1424,26 @@ describe('RolesService.deleteHubRole', () => {
     db.$setSelectResult([])
 
     await expect(service.roles.deleteHubRole('hub-a', 'nonexistent')).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('does not reach another hub\'s role', async () => {
+    const { db, service } = setup()
+    stubGroupKeys()
+    db.$setSelectResult([makeRole({ hubId: 'hub-b' })])
+
+    await expect(service.roles.deleteHubRole('hub-a', 'role-1')).rejects.toMatchObject({ status: 404 })
+    expect(db.delete).not.toHaveBeenCalled()
+  })
+
+  it('refuses a deployment-wide role with 403 and deletes nothing', async () => {
+    // Not a default role: the refusal is about who owns it, not its flags.
+    const { db, service } = setup()
+    stubGroupKeys()
+    db.$setSelectResult([makeRole({ isDefault: false, hubId: null })])
+
+    await expect(service.roles.deleteHubRole('hub-a', 'role-1'))
+      .rejects.toMatchObject({ status: 403, message: expect.stringContaining('deployment-wide') })
+    expect(db.delete).not.toHaveBeenCalled()
   })
 
   it('throws 403 when deleting a default role', async () => {
