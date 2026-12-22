@@ -303,6 +303,25 @@ export function readerPurposeIntroducedIn(purpose: string): number {
 }
 
 /**
+ * The ids each wildcard covers, in catalogue order: `*` every id, `domain:*`
+ * that domain's. A wildcard with no entry covers nothing. Indexed once because
+ * the catalogue is fixed at build time and {@link boundToCatalog} runs for
+ * every hub of the caller on every authenticated request. Restates what
+ * {@link permissionGranted} matches; a unit test holds the two together.
+ */
+const WILDCARD_COVERAGE: ReadonlyMap<string, readonly string[]> = (() => {
+  const ids = Object.keys(PERMISSION_CATALOG)
+  const coverage = new Map<string, string[]>([['*', ids]])
+  for (const id of ids) {
+    const wildcard = `${id.split(':')[0]}:*`
+    const covered = coverage.get(wildcard)
+    if (covered) covered.push(id)
+    else coverage.set(wildcard, [id])
+  }
+  return coverage
+})()
+
+/**
  * `granted` as it stands under catalogue `version`: an explicit id survives if
  * a bundle there could name it ({@link nameableAt}); a wildcard (`domain:*`, `*`) survives unchanged when no
  * later version added anything under it, and otherwise is replaced by the ids
@@ -325,11 +344,10 @@ export function readerPurposeIntroducedIn(purpose: string): number {
  * granted before they were catalogued.
  */
 export function boundToCatalog(granted: readonly string[], version: number): string[] {
-  const all = Object.keys(PERMISSION_CATALOG)
   const out = new Set<string>()
   for (const g of granted) {
-    if (g === '*' || g.endsWith(':*')) {
-      const covered = all.filter(p => permissionGranted([g], p))
+    if (isWildcard(g)) {
+      const covered = WILDCARD_COVERAGE.get(g) ?? []
       if (covered.every(p => nameableAt(p, version))) out.add(g)
       else for (const p of covered) if (nameableAt(p, version)) out.add(p)
     } else if (Object.hasOwn(PERMISSION_CATALOG, g) && nameableAt(g, version)) {
