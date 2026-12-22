@@ -93,7 +93,7 @@ function runStatus(results: Record<string, string>, jobs: FakeJob[] | null): { c
 
 describe('ci-status and fail-fast cancellations (#3869)', () => {
   test('the expensive suites and the cheap suites that decide them are required by ci-status', () => {
-    for (const id of ['ios-build-test', 'ios-e2e', 'android-build-test', 'android-e2e', 'desktop-e2e', 'e2e', 'backend-bdd', 'backend-unit', 'repo-tests', 'lint', 'build']) {
+    for (const id of ['ios-build-test', 'ios-e2e', 'android-build-test', 'android-release-logcat', 'android-e2e', 'desktop-e2e', 'e2e', 'backend-bdd', 'backend-unit', 'repo-tests', 'lint', 'build']) {
       expect(NEEDS).toContain(id)
     }
   })

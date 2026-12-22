@@ -1431,7 +1431,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // platform flag, so "runs for this diff" is not a path question for it and
   // the scenario rows below would all have to special-case it.
   const ALL_GATED_JOBS = [
-    'ios-build-test', 'android-build-test', 'android-e2e', 'desktop-unit',
+    'ios-build-test', 'android-build-test', 'android-release-logcat', 'android-e2e', 'desktop-unit',
     'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration',
     'sidecar-tests', 'crypto-tests', 'migration-drift', 'ansible-validate',
     'audit', 'site-tests',
@@ -1464,19 +1464,19 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     [
       'an apps/android/-only change (CryptoService.kt label-id table)',
       ['apps/android/app/src/main/java/org/llamenos/hotline/crypto/CryptoService.kt'],
-      ['android-build-test', 'crypto-tests', 'audit'],
+      ['android-build-test', 'android-release-logcat', 'crypto-tests', 'audit'],
       ['ios-build-test'],
     ],
     [
       'a src/client/-only change (hub-key-manager.ts is read by the AAD cross-platform test)',
       ['src/client/lib/hub-key-manager.ts'],
       ['crypto-tests', 'audit'],
-      ['ios-build-test', 'android-build-test', 'android-e2e'],
+      ['ios-build-test', 'android-build-test', 'android-release-logcat', 'android-e2e'],
     ],
     [
       'a packages/protocol/-only change',
       ['packages/protocol/schemas/foo.ts'],
-      ['ios-build-test', 'android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'crypto-tests', 'audit'],
+      ['ios-build-test', 'android-build-test', 'android-release-logcat', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'crypto-tests', 'audit'],
       // `audit` used to be the one job a shared-dep change skipped (it was scoped to
       // dependency manifests). It now runs on any non-docs-only change (#3796), so it is
       // in the run list and nothing is expected to skip. `migration-drift` and
@@ -1501,7 +1501,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // pending #661) and this touches no Rust. `audit` RUNS: it wakes on any
       // non-docs-only change (#3796). Android's unit/build job skips because
       // this feature is not one Android ships; its backend smoke tier runs.
-      ['ios-build-test', 'crypto-tests', 'android-build-test'],
+      ['ios-build-test', 'crypto-tests', 'android-build-test', 'android-release-logcat'],
     ],
     [
       // The mobile half of the same corpus DOES reach Android: ci.yml's
@@ -1512,7 +1512,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // row fail, so the narrowing cannot be over-applied either.
       'a packages/test-specs/ change INSIDE the mobile corpus',
       ['packages/test-specs/features/platform/mobile/hubs/hub-self-service.feature'],
-      ['android-build-test', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit'],
+      ['android-build-test', 'android-release-logcat', 'android-e2e', 'desktop-unit', 'desktop-rust', 'e2e', 'backend-bdd', 'backend-unit', 'backend-integration', 'sidecar-tests', 'migration-drift', 'ansible-validate', 'audit'],
       ['ios-build-test', 'crypto-tests'],
     ],
     [
@@ -1572,6 +1572,8 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     // #3788: the Android unit tests and lint report on the PR head too, not only
     // in the merge group. Dropping `pr_gate` puts them back in the queue alone.
     ['android-build-test', "(needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.android == 'true'"],
+    // The release APK scan runs on the same events and paths as android-build-test.
+    ['android-release-logcat', "(needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.android == 'true'"],
     ['android-e2e', "needs.changes.outputs.revalidate == 'true' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.android_forced_full == 'true')"],
     ['desktop-unit', "needs.changes.outputs.desktop == 'true'"],
     // #1641's four newly-wired tiers. Each ran in no workflow at all before
@@ -1670,7 +1672,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     const QUEUE_ONLY = ['e2e', 'desktop-e2e', 'android-e2e', 'ios-build-test', 'ios-e2e']
     /** Heavy suites that ALSO report on the PR head (#3788): hosted Linux, no
      *  secrets, and the two cheapest avoidable queue ejections measured. */
-    const PR_AND_QUEUE = ['backend-bdd', 'android-build-test']
+    const PR_AND_QUEUE = ['backend-bdd', 'android-build-test', 'android-release-logcat']
     const HEAVY = [...QUEUE_ONLY, ...PR_AND_QUEUE]
     /** Cheap, and deliberately still run on push so `ci-status` on main keeps
      *  a real signal for `docker-canary` rather than a near-vacuous one. */
@@ -1769,7 +1771,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
           const base = {
             IOS: 'false', IOS_COMPILE: 'false', ANDROID: 'false', DESKTOP: 'false', BACKEND: 'false', CRYPTO: 'false',
             DESKTOP_FORCED_FULL: 'false', ANDROID_FORCED_FULL: 'false', IOS_FORCED_FULL: 'false',
-            R_IOS_COMPILE: 'skipped', R_IOS_BUILD: 'skipped', R_ANDROID_BUILD: 'skipped',
+            R_IOS_COMPILE: 'skipped', R_IOS_BUILD: 'skipped', R_ANDROID_BUILD: 'skipped', R_ANDROID_LOGCAT: 'skipped',
             R_IOS_E2E: 'skipped', R_ANDROID_E2E: 'skipped', R_E2E: 'skipped', R_DESKTOP_E2E: 'skipped', R_BACKEND_BDD: 'skipped', R_CRYPTO: 'skipped',
           }
           const r = spawnSync('bash', ['-c', auditScript()], {
@@ -1784,16 +1786,16 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       }
 
       it('names every skipped E2E suite for the selected platforms and says NOT RUN, never passed', () => {
-        // android-build-test and backend-bdd report on the PR head too (#3788),
+        // The Android jobs and backend-bdd report on the PR head too (#3788),
         // so they are successes here, not deferrals: naming them as NOT RUN
         // would be a lie in the other direction.
         const r = audit({
           EVENT_NAME: 'pull_request', IOS: 'true', IOS_COMPILE: 'true', ANDROID: 'true', DESKTOP: 'true', BACKEND: 'true',
-          R_IOS_COMPILE: 'success', R_ANDROID_BUILD: 'success', R_BACKEND_BDD: 'success',
+          R_IOS_COMPILE: 'success', R_ANDROID_BUILD: 'success', R_ANDROID_LOGCAT: 'success', R_BACKEND_BDD: 'success',
         })
         expect(r.code).toBe(0)
         for (const suite of ['ios-e2e', 'android-e2e', 'e2e', 'desktop-e2e']) expect(r.notRun.split(' ')).toContain(suite)
-        for (const ran of ['android-build-test', 'backend-bdd']) expect(r.notRun.split(' ')).not.toContain(ran)
+        for (const ran of ['android-build-test', 'android-release-logcat', 'backend-bdd']) expect(r.notRun.split(' ')).not.toContain(ran)
         expect(r.summary).toContain('E2E: NOT RUN on this PR')
         expect(r.summary).toContain('merge queue')
         expect(r.summary).not.toMatch(/E2E: (passed|green)/i)
@@ -1818,7 +1820,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       it.each(['merge_group', 'workflow_dispatch'])('reports nothing as not run on %s, where the suites ran', (event) => {
         const r = audit({
           EVENT_NAME: event, IOS: 'true', ANDROID: 'true', DESKTOP: 'true', BACKEND: 'true',
-          R_IOS_BUILD: 'success', R_IOS_E2E: 'success', R_ANDROID_BUILD: 'success', R_ANDROID_E2E: 'success',
+          R_IOS_BUILD: 'success', R_IOS_E2E: 'success', R_ANDROID_BUILD: 'success', R_ANDROID_LOGCAT: 'success', R_ANDROID_E2E: 'success',
           R_E2E: 'success', R_DESKTOP_E2E: 'success', R_BACKEND_BDD: 'success',
         })
         expect(r.code).toBe(0)

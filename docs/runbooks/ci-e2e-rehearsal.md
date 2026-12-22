@@ -8,7 +8,7 @@ a skipped required job reads as green. So a PR whose checks are all green **has 
 time its E2E result is known is in the merge queue, where a failure ejects the PR after a full queue run.
 
 What a PR *does* prove: the compile gates for the changed paths, plus `android-build-test` (unit, lint, every
-compile task) and `backend-bdd`, which report on the PR head too (#3788). A skip of any of those with its platform
+compile task), `android-release-logcat` (the release APK scan) and `backend-bdd`, which report on the PR head too (#3788). A skip of any of those with its platform
 flag set is wiring drift and fails `platform-suite-coverage` outright — it is never reported as a deferral.
 
 Running the E2E suites only in the queue is deliberate: it bounds runner cost, and that stays. Nothing here moves

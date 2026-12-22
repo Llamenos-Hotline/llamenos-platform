@@ -27,10 +27,11 @@ import org.llamenos.hotline.api.ApiException
  * `android.util.Log` from release builds, and every `Log` call that passes a Throwable,
  * whoever makes it.
  *
- * Two checks fail the build: `ReleaseLogcatGuardTest`, when main sources write to logcat
- * other than through AppLog or pass it a dynamic tag or message; and the
- * `checkReleaseLibraryLogcat` Gradle task, when the release APK passes a Throwable to `Log`
- * or has lost AppLog's output, or a minified OkHttp or UnifiedPush can still write to logcat.
+ * Three checks fail the build: `ReleaseLogcatGuardTest`, when main sources write to logcat
+ * other than through AppLog or pass it a dynamic tag or message; the
+ * `checkReleaseLibraryLogcat` Gradle task, when a minified OkHttp or UnifiedPush can still
+ * write to logcat; and `checkReleaseApkLogcat`, when the release APK passes a Throwable to
+ * `Log` or has lost AppLog's output.
  */
 object AppLog {
 

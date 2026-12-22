@@ -610,12 +610,14 @@ configurations
     }
 
 // ─── Release logcat, against R8's output (#3916, #3940) ─────────────────────
-// Two scans of bytecode for android.util.Log calls; neither runs any of it. It runs with
-// testDebugUnitTest.
-//  1. OkHttp and UnifiedPush, minified on their own with the release rules by the same R8 (the
-//     one inside AGP): no write of any kind may survive. In the APK, R8 has merged and inlined
-//     their code into other classes, so only here can a write be pinned on them.
-//  2. The release APK, the app and every library: no Log call may take a Throwable.
+// Two scans of bytecode for android.util.Log calls; neither runs any of it.
+//  1. checkReleaseLibraryLogcat: OkHttp and UnifiedPush, minified on their own with the release
+//     rules by the same R8 (the one inside AGP): no write of any kind may survive. In the APK,
+//     R8 has merged and inlined their code into other classes, so only here can a write be
+//     pinned on them. It builds no APK and runs with testDebugUnitTest.
+//  2. checkReleaseApkLogcat: the release APK, the app and every library: no Log call may take a
+//     Throwable. It builds the minified release APK, so nothing depends on it; CI runs it in
+//     its own job (`android-release-logcat`).
 @CacheableTask
 abstract class CheckReleaseLibraryLogcat @Inject constructor(
     private val execOps: ExecOperations,
@@ -623,21 +625,6 @@ abstract class CheckReleaseLibraryLogcat @Inject constructor(
     /** The libraries and what they need, at the versions release ships. */
     @get:Classpath
     abstract val libraries: ConfigurableFileCollection
-
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val releaseApks: DirectoryProperty
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val releaseMapping: RegularFileProperty
-
-    /** The build tools' disassembler; [buildToolsVersion] stands for it in the cache key. */
-    @get:Internal
-    abstract val dexdump: RegularFileProperty
-
-    @get:Input
-    abstract val buildToolsVersion: Property<String>
 
     @get:Classpath
     abstract val androidJar: ListProperty<RegularFile>
@@ -655,7 +642,7 @@ abstract class CheckReleaseLibraryLogcat @Inject constructor(
     @TaskAction
     fun run() {
         val work = workDir.get().asFile.apply { deleteRecursively(); mkdirs() }
-        val problems = libraryWrites(work) + releaseApkProblems(work)
+        val problems = libraryWrites(work)
         if (problems.isNotEmpty()) {
             throw GradleException("release logcat (#3916):\n" + problems.joinToString("\n"))
         }
@@ -724,6 +711,38 @@ abstract class CheckReleaseLibraryLogcat @Inject constructor(
         }
         logger.lifecycle("release logcat: ${classes.size} minified library classes, writes left: ${writes.size}")
         return writes.map { "minified library class $it" }
+    }
+}
+
+@CacheableTask
+abstract class CheckReleaseApkLogcat @Inject constructor(
+    private val execOps: ExecOperations,
+) : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val releaseApks: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val releaseMapping: RegularFileProperty
+
+    /** The build tools' disassembler; [buildToolsVersion] stands for it in the cache key. */
+    @get:Internal
+    abstract val dexdump: RegularFileProperty
+
+    @get:Input
+    abstract val buildToolsVersion: Property<String>
+
+    @get:OutputDirectory
+    abstract val workDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val work = workDir.get().asFile.apply { deleteRecursively(); mkdirs() }
+        val problems = releaseApkProblems(work)
+        if (problems.isNotEmpty()) {
+            throw GradleException("release logcat (#3916):\n" + problems.joinToString("\n"))
+        }
     }
 
     /** Every Log call taking a Throwable anywhere in the release APK, and AppLog's own output. */
@@ -797,12 +816,18 @@ abstract class CheckReleaseLibraryLogcat @Inject constructor(
 
 val checkReleaseLibraryLogcat = tasks.register<CheckReleaseLibraryLogcat>("checkReleaseLibraryLogcat") {
     group = "verification"
-    description = "Fails if the release APK passes a Throwable to logcat, or minified OkHttp or UnifiedPush writes to it."
+    description = "Fails if minified OkHttp or UnifiedPush can write to logcat."
     dependsOn("extractProguardFiles")
     // R8 ships inside the Android Gradle plugin: this is the one that minifies releases.
     r8.from(File(Class.forName("com.android.tools.r8.R8").protectionDomain.codeSource.location.toURI()))
     rules.from(android.getDefaultProguardFile("proguard-android-optimize.txt"), file("proguard-rules.pro"))
     workDir = layout.buildDirectory.dir("release-library-logcat")
+}
+
+val checkReleaseApkLogcat = tasks.register<CheckReleaseApkLogcat>("checkReleaseApkLogcat") {
+    group = "verification"
+    description = "Fails if the release APK passes a Throwable to logcat or has lost AppLog's output."
+    workDir = layout.buildDirectory.dir("release-apk-logcat")
     buildToolsVersion = android.buildToolsVersion
     dexdump = androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${android.buildToolsVersion}/dexdump") }
 }
@@ -816,9 +841,12 @@ androidComponents {
             attributes { attribute(artifactType, type) }
             componentFilter { it is ModuleComponentIdentifier && it.module in checked }
         }.files
-        checkReleaseLibraryLogcat.configure {
+        // The artifact providers make the APK scan, and nothing else here, build the release APK.
+        checkReleaseApkLogcat.configure {
             releaseApks = variant.artifacts.get(SingleArtifact.APK)
             releaseMapping = variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE)
+        }
+        checkReleaseLibraryLogcat.configure {
             libraries.from(releaseFiles("android-classes-jar"))
             // The libraries' own consumer rules, which the release build merges in too.
             rules.from(releaseFiles("android-consumer-proguard-rules").asFileTree)

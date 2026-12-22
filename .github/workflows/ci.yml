@@ -2330,6 +2330,50 @@ jobs:
             apps/android/app/build/reports/tests/
           retention-days: 7
 
+  # ─── Release APK logcat scan (#3916) ─────────────────────────
+  # Builds the minified release APK and fails if any android.util.Log call in it
+  # takes a Throwable, or if AppLog's own output is gone. Its own job because the
+  # R8 release build is slow: inside android-build-test's unit-test step it more
+  # than doubled that job. Same events and paths as android-build-test. The scan of
+  # OkHttp and UnifiedPush needs no APK and stays with testDebugUnitTest.
+  android-release-logcat:
+    needs: changes
+    if: (needs.changes.outputs.revalidate == 'true' || needs.changes.outputs.pr_gate == 'true') && needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun (for codegen)
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
+
+      - name: Run codegen
+        run: bun run codegen && bun run i18n:codegen
+
+      - name: Setup Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Read-only off the default branch; android-cache-warm.yml's job of the same
+      # id writes the entry this restores (#2879).
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Scan the minified release APK
+        working-directory: apps/android
+        run: bash ../../scripts/ci/gradle-retry.sh checkReleaseApkLogcat --console=plain
+
   # ─── Android Instrumented Tests (Cucumber BDD on emulator) ──
   android-e2e:
     needs: [changes, backend-images]
@@ -4355,7 +4399,7 @@ jobs:
   # own `if:` names `event_name` without `merge_group`), and that rail is
   # load-bearing. This job's `if:` names no event, so the rail passes.
   platform-suite-coverage:
-    needs: [changes, ios-compile-check, ios-build-test, android-build-test, ios-e2e, android-e2e, e2e, desktop-e2e, backend-bdd, crypto-tests]
+    needs: [changes, ios-compile-check, ios-build-test, android-build-test, android-release-logcat, ios-e2e, android-e2e, e2e, desktop-e2e, backend-bdd, crypto-tests]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -4384,6 +4428,7 @@ jobs:
           R_IOS_COMPILE: ${{ needs.ios-compile-check.result }}
           R_IOS_BUILD: ${{ needs.ios-build-test.result }}
           R_ANDROID_BUILD: ${{ needs.android-build-test.result }}
+          R_ANDROID_LOGCAT: ${{ needs.android-release-logcat.result }}
           R_IOS_E2E: ${{ needs.ios-e2e.result }}
           R_ANDROID_E2E: ${{ needs.android-e2e.result }}
           R_E2E: ${{ needs.e2e.result }}
@@ -4407,8 +4452,10 @@ jobs:
             fi
             if [ "$ANDROID" = "true" ]; then
               # android-build-test (unit, lint and every compile task) runs on the PR head too
-              # (#3788), so a skip with the flag set is wiring drift, not a deferral.
+              # (#3788), so a skip with the flag set is wiring drift, not a deferral. So does
+              # android-release-logcat.
               if [ "$R_ANDROID_BUILD" = "skipped" ]; then gap="$gap android-build-test"; fi
+              if [ "$R_ANDROID_LOGCAT" = "skipped" ]; then gap="$gap android-release-logcat"; fi
               if [ "$R_ANDROID_E2E" = "skipped" ]; then deferred="$deferred android-e2e"; fi
             fi
             if [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; then
@@ -4426,6 +4473,7 @@ jobs:
             if [ "$IOS" = "true" ] && [ "$R_IOS_BUILD" = "skipped" ]; then gap="$gap ios-build-test"; fi
             if [ "$IOS" = "true" ] && [ "$R_IOS_E2E" = "skipped" ]; then gap="$gap ios-e2e"; fi
             if [ "$ANDROID" = "true" ] && [ "$R_ANDROID_BUILD" = "skipped" ]; then gap="$gap android-build-test"; fi
+            if [ "$ANDROID" = "true" ] && [ "$R_ANDROID_LOGCAT" = "skipped" ]; then gap="$gap android-release-logcat"; fi
             if [ "$ANDROID" = "true" ] && [ "$R_ANDROID_E2E" = "skipped" ]; then gap="$gap android-e2e"; fi
             if { [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; } && [ "$R_E2E" = "skipped" ]; then gap="$gap e2e"; fi
             if { [ "$DESKTOP" = "true" ] || [ "$BACKEND" = "true" ]; } && [ "$R_DESKTOP_E2E" = "skipped" ]; then gap="$gap desktop-e2e"; fi
@@ -4457,7 +4505,7 @@ jobs:
           echo "not_run=${deferred# }" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" = "pull_request" ]; then
             if [ -n "$deferred" ]; then
-              echo "::warning title=E2E NOT RUN on this PR (runs in the merge queue)::These suites did NOT run on this PR and have NO verdict:$deferred. They run only in the merge queue (#1426's cost decision), so a green check here does NOT mean they passed. The PR-head gates for the changed paths did run: the compile checks, android-build-test and backend-bdd (#3788). To get a verdict before queueing, run the on-demand rehearsal (docs/runbooks/ci-e2e-rehearsal.md), or for iOS E2E alone the ios-e2e-* request labels (docs/runbooks/ios-e2e-on-demand.md)."
+              echo "::warning title=E2E NOT RUN on this PR (runs in the merge queue)::These suites did NOT run on this PR and have NO verdict:$deferred. They run only in the merge queue (#1426's cost decision), so a green check here does NOT mean they passed. The PR-head gates for the changed paths did run: the compile checks, android-build-test, android-release-logcat and backend-bdd (#3788). To get a verdict before queueing, run the on-demand rehearsal (docs/runbooks/ci-e2e-rehearsal.md), or for iOS E2E alone the ios-e2e-* request labels (docs/runbooks/ios-e2e-on-demand.md)."
               {
                 echo "### E2E: NOT RUN on this PR — it runs in the merge queue"
                 echo ""
@@ -4537,7 +4585,7 @@ jobs:
         run: python3 scripts/ci/fail-fast.py watch
 
   ci-status:
-    needs: [build, backend-images, audit, lint, crypto-tests, backend-bdd, backend-unit, backend-integration, sidecar-tests, repo-tests, site-tests, desktop-unit, desktop-rust, android-build-test, android-e2e, e2e, desktop-e2e, ios-build-test, ios-compile-check, ios-e2e, crypto-guardrails, migration-drift, ansible-validate, backup-restore-roundtrip, docs-guard, authorship, production-smoke, platform-suite-coverage]
+    needs: [build, backend-images, audit, lint, crypto-tests, backend-bdd, backend-unit, backend-integration, sidecar-tests, repo-tests, site-tests, desktop-unit, desktop-rust, android-build-test, android-release-logcat, android-e2e, e2e, desktop-e2e, ios-build-test, ios-compile-check, ios-e2e, crypto-guardrails, migration-drift, ansible-validate, backup-restore-roundtrip, docs-guard, authorship, production-smoke, platform-suite-coverage]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -4605,6 +4653,7 @@ jobs:
           check_job "desktop-unit" "${{ needs.desktop-unit.result }}"
           check_job "desktop-rust" "${{ needs.desktop-rust.result }}"
           check_job "android-build-test" "${{ needs.android-build-test.result }}"
+          check_job "android-release-logcat" "${{ needs.android-release-logcat.result }}"
           check_job "android-e2e" "${{ needs.android-e2e.result }}"
           check_job "ios-build-test" "${{ needs.ios-build-test.result }}"
           check_job "ios-compile-check" "${{ needs.ios-compile-check.result }}"

@@ -123,7 +123,7 @@
 # Release logcat (#3916): remove every android.util.Log call that passes a Throwable, in the
 # app and in every library, so no release build prints an exception message or stack trace
 # through Log. getStackTraceString goes where its result is unused; R8 cannot remove a call
-# whose result is used, which `checkReleaseLibraryLogcat` then reports.
+# whose result is used, which `checkReleaseApkLogcat` then reports.
 # Debug and verbose calls (L05/L06) go in every form.
 # The app's own log calls go through org.llamenos.hotline.logging.AppLog, which passes no
 # Throwable in release — never rely on this stripping to redact what it is given.
