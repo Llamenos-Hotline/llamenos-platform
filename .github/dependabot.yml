@@ -88,3 +88,9 @@ updates:
       # every entry independently).
       android-gradle:
         patterns: ["*"]
+    ignore:
+      # Each robolectric-android-all-N pin in the version catalog is the framework jar for API
+      # level N, and all of them share this one artifact name, so Dependabot moves every pin to
+      # the newest level's jar (#3880). They move with `robolectric`, by hand:
+      # app/build.gradle.kts fails the build when a pin does not match the release's pairing.
+      - dependency-name: "org.robolectric:android-all-instrumented"
