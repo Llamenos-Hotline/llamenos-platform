@@ -27,7 +27,7 @@ import org.llamenos.hotline.ui.theme.LlamenosTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-private class CallHistoryLoadFailureTestApp : Application()
+internal class CallHistoryLoadFailureTestApp : Application()
 
 /**
  * A call history the volunteer was refused, or the server failed to produce, is an error —

@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
  */
 /** Stub application: the real LlamenosApp initializes liblinphone, which needs native
  * libraries that don't exist on the JVM. */
-private class IncomingCallScreenTestApp : Application()
+internal class IncomingCallScreenTestApp : Application()
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = IncomingCallScreenTestApp::class)
