@@ -348,4 +348,4 @@ Feature: Inbound messaging webhooks
   Scenario: The RCS webhook address serves nothing to a GET
     Given inbound "rcs" messaging is configured for the deployment
     When the RCS webhook address is read with a GET
-    Then the GET finds nothing
+    Then the GET is turned away as unauthenticated

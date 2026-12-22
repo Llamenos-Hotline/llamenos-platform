@@ -990,6 +990,7 @@ Then('the verification is refused without echoing the challenge', async ({ world
   expect(state.answer!.body).not.toContain(state.ref)
 })
 
-Then('the GET finds nothing', async ({ world }) => {
-  expect(getWebhooks(world).answer!.status).toBe(404)
+// No public route answers it, so it meets the authentication every other API request does.
+Then('the GET is turned away as unauthenticated', async ({ world }) => {
+  expect(getWebhooks(world).answer!.status).toBe(401)
 })
