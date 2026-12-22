@@ -2,7 +2,6 @@ package org.llamenos.hotline.logging
 
 import android.util.Log
 import org.llamenos.hotline.BuildConfig
-import org.llamenos.hotline.api.ApiException
 
 /**
  * The one place every app log call goes through (#3916, release logcat decision).
@@ -12,6 +11,8 @@ import org.llamenos.hotline.api.ApiException
  * exception messages or stack traces — decoder and API exceptions can quote their
  * input, so their messages count as response content. adb access and bug reports
  * can read this app's logcat even though other apps cannot.
+ *
+ * Crash reports follow the same rule: see [org.llamenos.hotline.CrashReporter].
  *
  * The contract is enforced by the API shape, not by ProGuard stripping:
  * - [message] is FIXED TEXT ONLY — a string literal, never an interpolation.
@@ -41,7 +42,7 @@ object AppLog {
     /** Test hook: null follows [BuildConfig.DEBUG]; tests force either build's behaviour. */
     internal var debugOverride: Boolean? = null
 
-    private val debug: Boolean get() = debugOverride ?: BuildConfig.DEBUG
+    internal val debug: Boolean get() = debugOverride ?: BuildConfig.DEBUG
 
     /** Debug-only detail. Release builds emit nothing at this level. */
     fun d(tag: String, message: String, detail: String? = null) {
@@ -98,8 +99,7 @@ object AppLog {
         if (cause == null) return message
         // javaClass.name, not simpleName: an anonymous class's simpleName is empty.
         val name = cause.javaClass.name.substringAfterLast('.')
-        val http = if (cause is ApiException) " HTTP ${cause.code}" else ""
-        return "$message [$name$http]"
+        return "$message [${cause.releaseDescription(name)}]"
     }
 
     private fun write(priority: Int, tag: String, message: String, cause: Throwable?) {
@@ -120,3 +120,11 @@ object AppLog {
         }
     }
 }
+
+/**
+ * What an uncaught exception's next handler (in the end Android's, which prints it and
+ * reports it to the system) is given: the exception itself in debug builds, [redacted] in
+ * release.
+ */
+internal fun uncaughtForPlatform(original: Throwable, redacted: RedactedThrowable): Throwable =
+    if (AppLog.debug) original else redacted
