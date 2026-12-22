@@ -159,6 +159,7 @@ async function webhook(
   await ensureHub(hubId)
   inboundAdapter = {
     validateWebhook: vi.fn().mockResolvedValue(true),
+    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming(body, sender, overrides)),
   } as unknown as MessagingAdapter
   const { default: messaging } = await import('../../messaging/router')

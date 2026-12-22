@@ -216,6 +216,7 @@ async function inboundSms(hubId: string, body: string, externalId = `SM-wizard-$
   }
   inboundAdapter = {
     validateWebhook: vi.fn(async () => true),
+    deliveryTarget: vi.fn(async () => ({ proof: 'signed-url' })),
     parseIncomingMessage: vi.fn(async () => incoming),
   } as unknown as MessagingAdapter
   const { default: messaging } = await import('../../messaging/router')
@@ -317,7 +318,7 @@ describe('the setup wizard provisions a hub admin who reads inbound messages (#1
 })
 
 describe('an inbound message nobody in the hub can read is refused, never dropped (#1034)', () => {
-  it('answers 503, writes nothing, and hands back the replay slot so a redelivery is processed', async () => {
+  it('answers 503, writes nothing, and leaves the replay slot unclaimed so a redelivery is processed', async () => {
     // A hub founded on a signed chain whose admin's app has created no reader group yet.
     const founder = new Person()
     await founder.enrol('Founder')

@@ -190,7 +190,12 @@ export function respondersGroup(channel: string): { kind: 'purpose'; subject: st
  */
 export const SCHEDULED_ROTATION = { subjects: ['admin', 'members'], periodDays: 7 } as const
 
-/** The channels a conversation thread runs on: each has its own responders group. */
+/**
+ * The channels with a responders group: exactly those with a
+ * `conversations:claim-<channel>` permission to derive its members from.
+ * Telegram has none, so nobody but an admin answers a Telegram thread from the
+ * waiting list ({@link threadReadersFor}).
+ */
 export const THREAD_CHANNELS = ['sms', 'whatsapp', 'signal', 'rcs', 'web'] as const
 /** The thread channels no carrier transmits: their messages exist only in the app ({@link carrierTransmits}). */
 export const CARRIERLESS_CHANNELS = ['web'] as const satisfies ReadonlyArray<(typeof THREAD_CHANNELS)[number]>
@@ -202,13 +207,14 @@ export const RESPONDER_GROUPS: ReadonlyArray<{ kind: 'purpose'; subject: string 
  * Who a conversation's thread key is sealed to (wire §2.7): the channel's
  * responders and `admins` while it waits — responders may read before claim —
  * and the assignee's own user group and `admins` once it is claimed or
- * transferred. The server refuses a generation sealed to any other set, and
+ * transferred. A channel without a responders group ({@link THREAD_CHANNELS})
+ * waits sealed to `admins` alone: naming a group no chain can carry would refuse
+ * every message on it. The server refuses a generation sealed to any other set, and
  * every client checks the set it is asked to seal to against this rule.
  */
 export function threadReadersFor(channel: string, assignedTo: string | null | undefined): Array<{ kind: 'purpose' | 'user'; subject: string }> {
-  return assignedTo
-    ? [{ kind: 'user', subject: assignedTo }, ADMINS_GROUP]
-    : [respondersGroup(channel), ADMINS_GROUP]
+  if (assignedTo) return [{ kind: 'user', subject: assignedTo }, ADMINS_GROUP]
+  return (THREAD_CHANNELS as readonly string[]).includes(channel) ? [respondersGroup(channel), ADMINS_GROUP] : [ADMINS_GROUP]
 }
 
 /**

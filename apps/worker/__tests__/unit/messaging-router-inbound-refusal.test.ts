@@ -12,12 +12,13 @@
  *   `ADMIN_PUBKEY`) reaches the seal; the platform operator is not a hub
  *   reader (D1);
  * - a message no group could open is REFUSED with 503 and `Retry-After`, the
- *   replay slot handed back so the provider's redelivery is processed —
+ *   replay slot left unclaimed so the provider's redelivery is processed —
  *   never a contentless record behind a 200;
  * - a STOP is honoured even when the message itself is refused;
- * - nothing else acts on a refused message: a subscribe keyword or a START is
- *   handled only once the hub has stored the message (#3247 review), since the
- *   provider redelivers a refused one.
+ * - nothing else acts on a refused message: a subscribe keyword is handled only
+ *   once the hub has stored the message (#3247 review), since the provider
+ *   redelivers a refused one, and a START lifts an opt-out on the storing
+ *   transaction itself, so a failed store leaves both to the retry (#3938).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
@@ -31,7 +32,7 @@ import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 vi.mock('@worker/lib/service-factories')
 vi.mock('@worker/services/webhook-replay', () => ({
   checkWebhookReplay: vi.fn().mockResolvedValue(true),
-  releaseWebhookReplay: vi.fn().mockResolvedValue(undefined),
+  isWebhookReplay: vi.fn().mockResolvedValue(false),
 }))
 vi.mock('@worker/db', () => ({
   getDb: vi.fn().mockReturnValue({}),
@@ -40,7 +41,7 @@ vi.mock('@worker/lib/ws-events', () => ({
   publishEvent: vi.fn(),
 }))
 import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
-import { checkWebhookReplay, releaseWebhookReplay } from '@worker/services/webhook-replay'
+import { checkWebhookReplay } from '@worker/services/webhook-replay'
 
 const HUB = 'hub-test'
 
@@ -70,6 +71,7 @@ function setup(handleIncoming: ReturnType<typeof vi.fn>) {
     },
     firehose: {},
     conversations: {
+      isIncomingStored: vi.fn().mockResolvedValue(false),
       handleIncoming,
       getById: vi.fn().mockResolvedValue({ id: 'conv-1', assignedTo: null, channelType: 'sms' }),
     },
@@ -106,6 +108,7 @@ function post(app: Hono<AppEnv>) {
 function adapterReturning(incoming: IncomingMessage) {
   vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
     validateWebhook: vi.fn().mockResolvedValue(true),
+    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter)
 }
@@ -125,8 +128,10 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     expect(res.status).toBe(200)
     expect(handleIncoming).toHaveBeenCalledTimes(1)
     const args = handleIncoming.mock.calls[0]!
-    expect(args).toHaveLength(3)
+    // The message, its thread hash, its hub, and the claim that commits with it.
+    expect(args).toHaveLength(4)
     expect(args[2]).toBe(HUB)
+    expect(args[3]).toBeTypeOf('function')
     expect(JSON.stringify(args)).not.toContain('de'.repeat(32))
     expect(JSON.stringify(args)).not.toContain('ad'.repeat(32))
   })
@@ -135,7 +140,7 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     // Before #1034's fix this answered 200 and stored the message with empty
     // content and no reader: the provider believed it delivered and the text
     // was gone. Now nothing is stored, the provider is told to retry, and the
-    // replay slot is handed back so that retry is processed, not deduplicated.
+    // replay slot is never claimed, so that retry is processed, not deduplicated.
     const handleIncoming = vi.fn().mockRejectedValue(new InboundUnreadableError(HUB, 'unknown_group'))
     const app = await createApp(setup(handleIncoming))
     adapterReturning(incomingWith('I need help tonight'))
@@ -145,12 +150,9 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     expect(res.status).toBe(503)
     expect(res.headers.get('Retry-After')).toBe('60')
     expect(await res.json()).toMatchObject({ code: 'inbound_unreadable' })
-    // EVERY slot this delivery claimed is handed back: one left claimed answers
-    // the redelivery as a duplicate 200. The router's own is the only one, since
-    // webhookAuth claims none before the signature is checked (#3927).
-    const claimed = vi.mocked(checkWebhookReplay).mock.calls.map(c => c[1]).sort()
-    expect(claimed).toEqual(['sms'])
-    expect(vi.mocked(releaseWebhookReplay).mock.calls.map(c => c[1]).sort()).toEqual(claimed)
+    // The router claims nothing itself: a slot claimed outside the storing
+    // transaction would answer the redelivery as a duplicate 200.
+    expect(checkWebhookReplay).not.toHaveBeenCalled()
   })
 
   it('honours a STOP even when the message itself is refused', async () => {
@@ -175,10 +177,15 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     expect(refusedServices.blasts.handleSubscriberKeyword).not.toHaveBeenCalled()
     expect(refusedServices.messagingSuppression.clear).not.toHaveBeenCalled()
 
-    const stored = setup(vi.fn().mockResolvedValue({ conversationId: 'conv-1', messageId: 'msg-1', isNew: false, status: 'active' }))
+    const tx = {}
+    const stored = setup(vi.fn(async (_message, _hash, _hub, claimDelivery: (tx: object) => Promise<boolean>) => {
+      expect(await claimDelivery(tx)).toBe(true)
+      return { conversationId: 'conv-1', messageId: 'msg-1', isNew: false, status: 'active' }
+    }))
     adapterReturning(incomingWith(body))
     expect((await post(await createApp(stored))).status).toBe(200)
+    expect(vi.mocked(checkWebhookReplay).mock.calls.map(c => c[0])).toEqual([tx])
     if (body === 'JOIN') expect(stored.blasts.handleSubscriberKeyword).toHaveBeenCalledTimes(1)
-    else expect(stored.messagingSuppression.clear).toHaveBeenCalledTimes(1)
+    else expect(vi.mocked(stored.messagingSuppression.clear).mock.calls).toEqual([['sms', ['+15551112283'], tx]])
   })
 })

@@ -116,11 +116,14 @@ export class MessagingSuppressionService {
    * Other identifiers filed under the same record — the phone number a Signal
    * STOP carried beside the UUID, or a number recorded for it — stay suppressed
    * until an opt-in carries them too; the record goes once none is left.
+   *
+   * `db` is the caller's transaction when the opt-in must commit with the message
+   * that carried it.
    */
-  async clear(channel: string, identifiers: readonly string[]): Promise<boolean> {
+  async clear(channel: string, identifiers: readonly string[], db: Pick<Database, 'transaction'> = this.db): Promise<boolean> {
     const hashes = this.hashes(channel, identifiers)
     if (hashes.length === 0) return false
-    return this.db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${SUPPRESSION_LOCK_KEY}))`)
       const removed = await tx
         .delete(messagingSuppressionIdentifiers)

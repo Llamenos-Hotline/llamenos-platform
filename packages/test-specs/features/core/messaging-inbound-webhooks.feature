@@ -8,8 +8,14 @@ Feature: Inbound messaging webhooks
   Every delivery here is authenticated the way the channel's webhook route checks
   it: SMS with Twilio's request signature, WhatsApp with Meta's
   X-Hub-Signature-256, Telegram with the secret token header, and Signal and RCS
-  with a bearer secret. Messaging config is deployment-wide, hence
-  @global-setting.
+  with a bearer secret. Messaging config is deployment-wide, hence the
+  "global-setting" tag.
+
+  Only Twilio's signature covers the URL and so the hub it names. On the other
+  channels only the instance administrator says which hub a message is for: by
+  giving a hub the receiving number (WhatsApp, Signal, SMS through Vonage) or by
+  assigning it the channel (Telegram, RCS). In every scenario "the hub" is that
+  hub.
 
   Scenario Outline: A signed <channel> message reaches its own hub and only that hub can read it
     Given inbound "<channel>" messaging is configured for the deployment
@@ -29,12 +35,13 @@ Feature: Inbound messaging webhooks
     And no table stores the text "Please call me back"
 
     Examples:
-      | channel  |
-      | sms      |
-      | whatsapp |
-      | signal   |
-      | telegram |
-      | rcs      |
+      | channel    |
+      | sms        |
+      | whatsapp   |
+      | signal     |
+      | telegram   |
+      | rcs        |
+      | vonage sms |
 
   Scenario Outline: A <channel> delivery with <fault> is refused and does not block the genuine one
     Given inbound "<channel>" messaging is configured for the deployment
@@ -48,19 +55,19 @@ Feature: Inbound messaging webhooks
     And the hub admin can decrypt the message "They followed me here"
 
     Examples:
-      | channel  | fault               |
-      | sms      | no signature        |
-      | sms      | the wrong secret    |
-      | sms      | an altered body     |
-      | whatsapp | no signature        |
-      | whatsapp | the wrong secret    |
-      | whatsapp | an altered body     |
-      | signal   | no signature        |
-      | signal   | the wrong secret    |
-      | telegram | no signature        |
-      | telegram | the wrong secret    |
-      | rcs      | no signature        |
-      | rcs      | the wrong secret    |
+      | channel  | fault            |
+      | sms      | no signature     |
+      | sms      | the wrong secret |
+      | sms      | an altered body  |
+      | whatsapp | no signature     |
+      | whatsapp | the wrong secret |
+      | whatsapp | an altered body  |
+      | signal   | no signature     |
+      | signal   | the wrong secret |
+      | telegram | no signature     |
+      | telegram | the wrong secret |
+      | rcs      | no signature     |
+      | rcs      | the wrong secret |
 
   Scenario Outline: A replayed <channel> delivery is acknowledged and stores nothing more
     Given inbound "<channel>" messaging is configured for the deployment
@@ -79,28 +86,153 @@ Feature: Inbound messaging webhooks
       | telegram |
       | rcs      |
 
-  # Twilio signs the URL, and the URL names the hub.
-  Scenario: A delivery signed for one hub's webhook is refused at another hub's
-    Given inbound "sms" messaging is configured for the deployment
+  Scenario Outline: A <channel> message that could not be stored is stored once when the provider retries
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the hub's messages cannot be stored
+    And the provider delivers a signed message "I need somewhere to sleep"
+    Then the webhook refuses it with status 500
+    And the hub has no conversation
+    And no table stores the text "I need somewhere to sleep"
+    When the hub's messages can be stored again
+    And the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the hub admin can decrypt the message "I need somewhere to sleep"
+    And the conversation holds 1 inbound messages
+    When that exact delivery is replayed
+    Then the replay is acknowledged without being processed
+    And the conversation holds 1 inbound messages
+
+    Examples:
+      | channel  |
+      | sms      |
+      | whatsapp |
+      | signal   |
+      | telegram |
+      | rcs      |
+
+  Scenario Outline: One <channel> message delivered several times at the same moment is stored once
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the provider delivers one signed message "Are you there" 4 times at the same moment
+    Then exactly one copy is processed and the others are acknowledged
+    And the hub has one "<channel>" conversation
+    And the conversation holds 1 inbound messages
+
+    Examples:
+      | channel  |
+      | sms      |
+      | whatsapp |
+      | signal   |
+      | telegram |
+      | rcs      |
+
+  Scenario: A message redelivered long after it was stored is not stored again
+    Given inbound "telegram" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the provider delivers a signed message "Still here"
+    And the server no longer remembers that delivery
+    And the provider redelivers that exact message
+    Then the replay is acknowledged without being processed
+    And the hub has one "telegram" conversation
+    And the conversation holds 1 inbound messages
+
+  # Telegram numbers messages within each chat, so two people's messages can share an id.
+  Scenario: Two people whose Telegram messages share an id both reach the hub
+    Given inbound "telegram" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    When the provider delivers a signed message "First person"
+    And another person sends "Second person" under the same message id
+    Then the webhook accepts the message
+    And the hub has 2 conversations with one message each
+
+  Scenario Outline: A <channel> delivery made for one hub is refused at another hub's webhook
+    Given inbound "<channel>" messaging is configured for the deployment
     And the hub has an admin who can read its messages
     And a second hub has its own admin
-    When the provider delivers a signed message "Wrong door"
-    And that exact delivery is sent to the second hub's webhook
+    When a signed message "Wrong door" made for the hub arrives at the second hub's webhook
+    Then the webhook refuses it with status 403
+    And the second hub has no conversation
+    And no table stores the text "Wrong door"
+    When the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the hub admin can decrypt the message "Wrong door"
+    When that exact delivery is sent to the second hub's webhook
     Then the webhook refuses it with status 403
     And the second hub has no conversation and its admin cannot open the message
 
-  # With no admin device and no escrow key there is nobody to seal to, so the
-  # message is refused recoverably: the provider is told to retry, and the retry
-  # must be processed once an admin can read.
+    Examples:
+      | channel    |
+      | sms        |
+      | whatsapp   |
+      | signal     |
+      | telegram   |
+      | rcs        |
+      | vonage sms |
+
+  Scenario Outline: A hub admin's channel switches never stop another hub's <channel> messages
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    And a second hub has its own admin
+    When the second hub's admin switches the channel on
+    And the provider delivers a signed message "Still with you"
+    Then the webhook accepts the message
+    When the second hub's admin switches the channel off
+    And the same sender delivers a signed message "And now"
+    Then the webhook accepts the message
+    And the conversation holds 2 inbound messages
+    And the second hub has no conversation and its admin cannot open the message
+
+    Examples:
+      | channel    |
+      | telegram   |
+      | rcs        |
+      | signal     |
+      | vonage sms |
+
+  # With several hubs and nothing assigned, nothing says whose a message is. It is
+  # refused recoverably rather than guessed, and only an instance admin settles it.
+  Scenario Outline: A <channel> message no hub has been given is refused until the instance admin gives it one
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    And a second hub has its own admin
+    And no hub has been given the channel
+    When the provider delivers a signed message "Which of you is this"
+    Then the webhook refuses it with status 503
+    And the refusal tells the provider when to retry
+    And the hub has no conversation
+    And the second hub has no conversation
+    And no table stores the text "Which of you is this"
+    When the second hub's admin switches the channel on
+    And the second hub's admin claims the channel for their own hub
+    And the provider redelivers that exact message
+    Then the webhook refuses it with status 503
+    And the second hub has no conversation
+    When the instance administrator gives the channel to the hub
+    And the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the hub admin can decrypt the message "Which of you is this"
+
+    Examples:
+      | channel    |
+      | telegram   |
+      | rcs        |
+      | signal     |
+      | vonage sms |
+
+  # A message is sealed to the hub's reader groups, which its admin's app creates.
+  # Until it has, there is nobody to seal to, so the message is refused
+  # recoverably: the provider is told to retry, and the retry must be processed
+  # once the groups exist.
   Scenario Outline: A <channel> message nobody could read is refused, then accepted on redelivery
     Given inbound "<channel>" messaging is configured for the deployment
-    And the message is for a hub whose admin has not registered a device
+    And the message is for a hub whose reader groups do not exist yet
     When the provider delivers a signed message "Nobody can read this yet"
     Then the webhook refuses it with status 503
     And the refusal tells the provider when to retry
     And the hub has no conversation
     And no table stores the text "Nobody can read this yet"
-    When the hub admin registers a device
+    When the hub admin's app creates the hub's reader groups
     And the provider redelivers that exact message
     Then the webhook accepts the message
     And the hub admin can decrypt the message "Nobody can read this yet"

@@ -10,7 +10,9 @@ decided by its **thread key** (§2.7, "Thread keys"). Each message is the
 generation. Each generation's secret is itself sealed to a fixed rule
 (`threadReadersFor`): the channel's responders group and `admins` while the
 conversation waits, and the assignee's own user group and `admins` once it is
-claimed or transferred. A claim or transfer does not touch earlier messages.
+claimed or transferred. A channel with no claim permission (Telegram) has no
+responders group, so its waiting conversations are sealed to `admins` alone. A
+claim or transfer does not touch earlier messages.
 The next client to touch the thread mints a new generation, sealed to the new
 rule's groups at their current epochs, and later messages are sealed to that
 generation. The server refuses any other reader set. So what a new assignee

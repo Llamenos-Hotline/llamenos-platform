@@ -69,6 +69,12 @@ struct ConversationThreadTests {
         #expect(readers.map(\.subject) == ["perm:conversations:claim-whatsapp", "admin"])
     }
 
+    @Test func aWaitingThreadOnAChannelWithNoRespondersGroupIsReadByAdminsAlone() {
+        let readers = ThreadKeysService.threadReaders(channelType: "telegram", assignedTo: nil)
+        #expect(readers.map(\.kind) == ["purpose"])
+        #expect(readers.map(\.subject) == ["admin"])
+    }
+
     @Test func aClaimedThreadIsReadByTheAssigneesUserGroupAndAdmins() {
         let readers = ThreadKeysService.threadReaders(channelType: "sms", assignedTo: Self.device)
         #expect(readers.map(\.kind) == ["user", "purpose"])

@@ -35,7 +35,7 @@ import type { MessagingAdapter, IncomingMessage } from '../../messaging/adapter'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 vi.mock('../../lib/service-factories')
-vi.mock('../../services/webhook-replay', () => ({ checkWebhookReplay: vi.fn().mockResolvedValue(true) }))
+vi.mock('../../services/webhook-replay', () => ({ checkWebhookReplay: vi.fn().mockResolvedValue(true), isWebhookReplay: vi.fn().mockResolvedValue(false) }))
 vi.mock('../../lib/ws-events', () => ({ publishEvent: vi.fn() }))
 vi.mock('../../db', () => ({ getDb: vi.fn().mockReturnValue({}) }))
 import { getMessagingAdapterFromService } from '../../lib/service-factories'
@@ -95,6 +95,7 @@ const incoming: IncomingMessage = {
 async function postSms(hubId: string): Promise<Response> {
   vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
     validateWebhook: vi.fn().mockResolvedValue(true),
+    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter)
   const { default: messaging } = await import('../../messaging/router')

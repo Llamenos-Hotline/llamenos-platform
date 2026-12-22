@@ -19,6 +19,7 @@ import {
   CHANNEL_CLAIM_PERMISSIONS,
   type Role,
 } from '@shared/permissions'
+import { ADMINS_GROUP, THREAD_CHANNELS, respondersGroup, threadReadersFor } from '@protocol/schemas/sealed'
 
 // Helper to create a full Role from a partial definition
 function makeRole(partial: Omit<Role, 'createdAt' | 'updatedAt'>): Role {
@@ -361,6 +362,23 @@ describe('getUserHubIds', () => {
   it('returns empty array when no hub assignments', () => {
     const ids = getUserHubIds(['role-volunteer'], [], allRoles)
     expect(ids).toEqual([])
+  })
+})
+
+describe('channel claim permissions and responders groups', () => {
+  // A responders group is derived from the channel's claim permission. A channel in one
+  // list and not the other is sealed to a group no chain can carry, and refuses every message.
+  it('a channel has a responders group exactly when it has a claim permission', () => {
+    expect([...THREAD_CHANNELS].sort()).toEqual(Object.keys(CHANNEL_CLAIM_PERMISSIONS).sort())
+    for (const channel of THREAD_CHANNELS) {
+      expect(respondersGroup(channel).subject).toBe(`perm:${CHANNEL_CLAIM_PERMISSIONS[channel]}`)
+      expect(threadReadersFor(channel, null)).toEqual([respondersGroup(channel), ADMINS_GROUP])
+    }
+  })
+
+  it('a channel without one waits sealed to admins alone', () => {
+    expect(threadReadersFor('telegram', null)).toEqual([ADMINS_GROUP])
+    expect(threadReadersFor('telegram', 'ab'.repeat(32))).toEqual([{ kind: 'user', subject: 'ab'.repeat(32) }, ADMINS_GROUP])
   })
 })
 

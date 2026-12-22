@@ -21,9 +21,9 @@ export const messagingSuppressions = pgTable('messaging_suppressions', {
     .$defaultFn(() => crypto.randomUUID()),
   /** Channel the most recent opt-out arrived on. Enforcement does not depend on it. */
   channel: text('channel').notNull(),
-  /** Hub whose webhook received the most recent opt-out; NULL for the hub-less webhook. */
+  /** Hub whose webhook received the most recent opt-out; NULL when no hub was established for it. */
   sourceHubId: text('source_hub_id'),
-  /** Provider message id of the inbound message that caused it (the same value `messages.external_id` holds). */
+  /** The provider's id of the inbound message that caused it. `messages.external_id` prefixes it with the sender's contact hash. */
   sourceExternalId: text('source_external_id'),
   /** When the most recent opt-out arrived. */
   receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),

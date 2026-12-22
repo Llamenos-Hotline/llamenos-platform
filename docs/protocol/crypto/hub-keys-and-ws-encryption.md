@@ -32,7 +32,7 @@ Hub vocabulary (tag and team names, the names of a hub's own roles) is one `hub`
 
 #### Thread keys
 
-A conversation's messages are sealed to its **thread key** rather than to groups directly. Each generation is a KEM keypair whose secret is itself a `thread_key` tier, sealed to a fixed rule (`threadReadersFor`): the channel's responders group and `admins` while the conversation waits, the assignee's user group and `admins` once it is claimed or transferred. The server mints generation 1 so inbound messages can be sealed before any client has seen the thread; it returns no secret, and clients seal nothing of their own to it. Every later generation is minted and signed by a client device; an unsigned later generation is refused. A claim or transfer does not touch earlier messages: the next client to touch the thread mints a new generation sealed to the new rule (see §2.4.1).
+A conversation's messages are sealed to its **thread key** rather than to groups directly. Each generation is a KEM keypair whose secret is itself a `thread_key` tier, sealed to a fixed rule (`threadReadersFor`): the channel's responders group and `admins` while the conversation waits (`admins` alone on a channel with no claim permission, which is Telegram), the assignee's user group and `admins` once it is claimed or transferred. The server mints generation 1 so inbound messages can be sealed before any client has seen the thread; it returns no secret, and clients seal nothing of their own to it. Every later generation is minted and signed by a client device; an unsigned later generation is refused. A claim or transfer does not touch earlier messages: the next client to touch the thread mints a new generation sealed to the new rule (see §2.4.1).
 
 #### Rotation
 

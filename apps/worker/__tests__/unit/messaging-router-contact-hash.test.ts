@@ -19,6 +19,7 @@ import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 vi.mock('@worker/lib/service-factories')
 vi.mock('@worker/services/webhook-replay', () => ({
   checkWebhookReplay: vi.fn().mockResolvedValue(true),
+  isWebhookReplay: vi.fn().mockResolvedValue(false),
 }))
 vi.mock('@worker/db', () => ({ getDb: vi.fn().mockReturnValue({}) }))
 vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
@@ -47,9 +48,13 @@ function incomingWith(overrides: Partial<IncomingMessage>): IncomingMessage {
 function adapterReturning(incoming: IncomingMessage): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
+    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter
 }
+
+/** The transaction the conversation service would store the message on. */
+const STORING_TX = {}
 
 function makeServices() {
   return {
@@ -67,11 +72,11 @@ function makeServices() {
     },
     firehose: {},
     conversations: {
-      handleIncoming: vi.fn().mockResolvedValue({
-        conversationId: 'conv-2182',
-        messageId: 'msg-2182',
-        isNew: false,
-        status: 'active',
+      isIncomingStored: vi.fn().mockResolvedValue(false),
+      // Stores: runs the router's claim on the storing transaction, as the service does.
+      handleIncoming: vi.fn(async (_message, _hash, _hub, claimDelivery: (tx: object) => Promise<boolean>) => {
+        expect(await claimDelivery(STORING_TX)).toBe(true)
+        return { conversationId: 'conv-2182', messageId: 'msg-2182', isNew: false, status: 'active' }
       }),
       getById: vi.fn().mockResolvedValue({ id: 'conv-2182', assignedTo: null, channelType: 'sms' }),
     },
@@ -314,7 +319,7 @@ describe('STOP is looked up by every identifier shape the sender carried', () =>
 
     await post(await createApp(services), `/api/messaging/signal/webhook?hub=${HUB}`)
 
-    expect(services.messagingSuppression.clear).toHaveBeenCalledWith('signal', [UUID])
+    expect(services.messagingSuppression.clear).toHaveBeenCalledWith('signal', [UUID], STORING_TX)
     expect(lookup).not.toHaveBeenCalled()
   })
 

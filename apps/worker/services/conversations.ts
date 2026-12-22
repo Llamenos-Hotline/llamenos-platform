@@ -93,7 +93,7 @@ export interface AssigneeEnvelopeGaps {
  * instead would mean holding the text server-readable until a reader appeared,
  * which the server must never do (it discards inbound plaintext on receipt).
  *
- * Status 503: the webhook router releases its replay slot, so the provider's
+ * Status 503: a refused message never claims a replay slot, so the provider's
  * redelivery is processed rather than answered as a duplicate, and the
  * provider's own delivery log keeps the message and shows the failure. The
  * refusal it reports is raised inside the transaction that would have written
@@ -108,6 +108,43 @@ export class InboundUnreadableError extends ServiceError {
     )
     this.name = 'InboundUnreadableError'
   }
+}
+
+/**
+ * This inbound message is already stored, or an identical delivery of it is.
+ * Thrown inside the storing transaction, so the duplicate leaves nothing behind:
+ * no conversation, no reopened thread, no count.
+ */
+export class DuplicateInboundError extends Error {
+  constructor() {
+    super('Inbound message is already stored')
+    this.name = 'DuplicateInboundError'
+  }
+}
+
+/** Claims a delivery on the transaction that stores its message; false when it was already taken. */
+type ClaimDelivery = (tx: Pick<Database, 'insert' | 'transaction'>) => Promise<boolean>
+
+/** Where an inbound message was stored. */
+export interface StoredInbound {
+  conversationId: string
+  messageId: string
+  isNew: boolean
+  status: string
+}
+
+/**
+ * The `external_id` an inbound message is stored under. That column is unique
+ * across the deployment and a provider's own id need not be: Telegram numbers
+ * messages per chat and Signal uses a millisecond timestamp, so two people's
+ * messages can carry the same one. With the sender's per-hub hash in front, a
+ * collision always means the same message, never somebody else's.
+ *
+ * A message the provider gave no id has none here either: nothing can tell it
+ * from another, so it is never taken for a duplicate.
+ */
+function inboundExternalId(contactHash: string, externalId: string): string | undefined {
+  return externalId ? `${contactHash}:${externalId}` : undefined
 }
 
 export interface ConversationFilters {
@@ -1222,6 +1259,12 @@ export class ConversationsService {
 
   // --- Inbound message processing ---
 
+  /**
+   * Store an inbound message, all or nothing: the conversation it opens or
+   * reopens, the reply address, the message and the count commit together.
+   *
+   * Throws {@link DuplicateInboundError} when the message is already stored.
+   */
   async handleIncoming(
     incoming: IncomingMessage,
     /**
@@ -1231,19 +1274,21 @@ export class ConversationsService {
      * never be filed under a hash its own hub's key did not produce.
      */
     contactHash: string,
-    /** The hub the webhook URL named; the router refuses a message that names none (#2395). */
+    /** The hub the delivery was bound to; the router refuses a message that names none (#2395). */
     hubId: string,
-  ): Promise<{
-    conversationId: string
-    messageId: string
-    isNew: boolean
-    status: string
-  }> {
+    /**
+     * Claims the delivery's replay slot; false means it was already taken. Runs in
+     * the storing transaction, so the slot is held exactly when the message is
+     * stored: a failure or a crash between the two cannot lose the message (#3938).
+     * A refusal for want of a reader rolls it back too.
+     */
+    claimDelivery?: ClaimDelivery,
+  ): Promise<StoredInbound> {
     if (!this.serverKek) {
       throw new ServiceError(500, 'Server KEK not configured')
     }
     try {
-      return await this.receiveIncoming(incoming, contactHash, hubId, this.serverKek)
+      return await this.receiveIncoming(incoming, contactHash, hubId, this.serverKek, claimDelivery)
     } catch (err) {
       // Nothing was written: the thread, its generation 1, the contact
       // identifier and the message share one transaction. See
@@ -1254,18 +1299,34 @@ export class ConversationsService {
     }
   }
 
+  /** Has this inbound message already been stored for this sender? */
+  async isIncomingStored(contactHash: string, externalId: string, db: Pick<Database, 'select'> = this.db): Promise<boolean> {
+    const stored = inboundExternalId(contactHash, externalId)
+    if (stored === undefined) return false
+    const rows = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.externalId, stored))
+      .limit(1)
+    return rows.length > 0
+  }
+
   private async receiveIncoming(
     incoming: IncomingMessage,
     contactHash: string,
     hubId: string,
     serverKek: string,
-  ): Promise<{ conversationId: string; messageId: string; isNew: boolean; status: string }> {
-
+    claimDelivery?: ClaimDelivery,
+  ): Promise<StoredInbound> {
     return this.db.transaction(async (tx) => {
       // A message's headers and envelopes are what a hub shred clears: held
       // before any row lock, so a message racing a shred lands before it or is
       // refused (`hub_shredded`).
       await holdHubForKeyWrite(tx, hubId)
+      if (claimDelivery && !(await claimDelivery(tx))) throw new DuplicateInboundError()
+      // Two first messages from one sender would otherwise each open a conversation.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`inbound:${hubId}:${incoming.channelType}:${contactHash}`}))`)
+      if (await this.isIncomingStored(contactHash, incoming.externalId, tx)) throw new DuplicateInboundError()
       // Find this sender's existing conversation on this channel, in this
       // hub, and hold its row: the readers the message is sealed to are the
       // thread's readers at the moment it is written.
@@ -1337,7 +1398,7 @@ export class ConversationsService {
           ...stored,
           hasAttachments: !!(incoming.mediaUrls && incoming.mediaUrls.length > 0),
           attachmentIds: [],
-          externalId: incoming.externalId,
+          externalId: inboundExternalId(contactHash, incoming.externalId),
           status: 'sent',
         })
         .returning()

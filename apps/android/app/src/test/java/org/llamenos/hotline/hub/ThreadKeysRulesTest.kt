@@ -60,6 +60,15 @@ class ThreadKeysRulesTest {
     }
 
     @Test
+    fun `a waiting thread on a channel with no responders group is read by admins alone`() {
+        assertEquals(listOf(ThreadKeysService.Reader("purpose", "admin")), ThreadKeysService.threadReaders("telegram", null))
+        assertEquals(
+            listOf(ThreadKeysService.Reader("user", USER), ThreadKeysService.Reader("purpose", "admin")),
+            ThreadKeysService.threadReaders("telegram", USER),
+        )
+    }
+
+    @Test
     fun `a generation sealed to exactly the rule's groups at their current epochs is fresh`() {
         val readers = ThreadKeysService.threadReaders("sms", USER)
         assertTrue(ThreadKeysService.isFresh(generation("dev", "g-user" to 1L, "g-admin" to 3L), readers, groups))

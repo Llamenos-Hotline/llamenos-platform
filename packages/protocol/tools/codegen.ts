@@ -854,16 +854,17 @@ interface SealedConstantSet {
 /**
  * The generated `threadReaders` is `threadReadersFor` read as two branches: the
  * assignee's own user group then `admins` once a thread is assigned, the channel's
- * responders then `admins` while it waits. Refuse to generate if the TypeScript rule
- * says anything else, for any channel: a host would otherwise seal to a set only the
+ * responders then `admins` while it waits (`admins` alone on a channel that has no
+ * responders group). Refuse to generate if the TypeScript rule says anything else, for
+ * any channel: a host would otherwise seal to a set only the
  * server refuses (#3247 review).
  */
 function checkThreadReaderRule(): void {
   const assignee = 'ab'.repeat(32)
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-  for (const channel of THREAD_CHANNELS) {
+  for (const channel of [...THREAD_CHANNELS, 'telegram']) {
     const assigned = [{ kind: 'user', subject: assignee }, ADMINS_GROUP]
-    const waiting = [respondersGroup(channel), ADMINS_GROUP]
+    const waiting = channel === 'telegram' ? [ADMINS_GROUP] : [respondersGroup(channel), ADMINS_GROUP]
     for (const [who, want] of [[assignee, assigned], [null, waiting], [undefined, waiting], ['', waiting]] as const) {
       if (!same(threadReadersFor(channel, who), want)) {
         throw new Error(`threadReadersFor(${channel}, ${JSON.stringify(who)}) no longer matches the generated threadReaders: update the generator`)
@@ -951,11 +952,13 @@ function generateKotlinSealedConstants(set: SealedConstantSet): string {
     '    /**',
     '     * Who a conversation\'s thread key is sealed to (`threadReadersFor`, wire §2.7), as',
     '     * `(kind, subject)` pairs: the assignee\'s own user group and `admins` once the thread',
-    '     * is assigned, the channel\'s responders and `admins` while it waits.',
+    '     * is assigned, the channel\'s responders and `admins` while it waits. A channel with no',
+    '     * responders group waits sealed to `admins` alone.',
     '     */',
     '    fun threadReaders(channel: String, assignedTo: String?): List<Pair<String, String>> =',
     '        if (!assignedTo.isNullOrEmpty()) listOf(USER_KIND to assignedTo, PURPOSE_KIND to ADMINS_SUBJECT)',
-    '        else listOf(PURPOSE_KIND to respondersSubject(channel), PURPOSE_KIND to ADMINS_SUBJECT)',
+    '        else if (channel in THREAD_CHANNELS) listOf(PURPOSE_KIND to respondersSubject(channel), PURPOSE_KIND to ADMINS_SUBJECT)',
+    '        else listOf(PURPOSE_KIND to ADMINS_SUBJECT)',
     '}',
     '',
   )
@@ -988,10 +991,12 @@ function generateSwiftSealedConstants(set: SealedConstantSet): string {
     '',
     '    /// Who a conversation\'s thread key is sealed to (`threadReadersFor`, wire §2.7): the',
     '    /// assignee\'s own user group and `admins` once the thread is assigned, the channel\'s',
-    '    /// responders and `admins` while it waits.',
+    '    /// responders and `admins` while it waits. A channel with no responders group waits',
+    '    /// sealed to `admins` alone.',
     '    static func threadReaders(_ channel: String, assignedTo: String?) -> [(kind: String, subject: String)] {',
     '        if let assignee = assignedTo, !assignee.isEmpty { return [(userKind, assignee), (purposeKind, adminsSubject)] }',
-    '        return [(purposeKind, respondersSubject(channel)), (purposeKind, adminsSubject)]',
+    '        if threadChannels.contains(channel) { return [(purposeKind, respondersSubject(channel)), (purposeKind, adminsSubject)] }',
+    '        return [(purposeKind, adminsSubject)]',
     '    }',
     '}',
     '',

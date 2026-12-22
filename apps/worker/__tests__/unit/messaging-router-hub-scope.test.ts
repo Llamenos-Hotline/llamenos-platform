@@ -3,7 +3,7 @@
  *
  * `messaging/router.ts` reads the hub from the webhook's `?hub=` query parameter
  * and uses it for the relay event and the push notification — but did not pass
- * it to `conversations.handleIncoming()`, whose fourth parameter is the hub the
+ * it to `conversations.handleIncoming()`, whose `hubId` parameter is the hub the
  * conversation belongs to. Every inbound conversation was therefore created with
  * `hub_id = NULL`, and `GET /hubs/:hubId/conversations` filters on
  * `eq(conversations.hubId, hubId)` — so no hub's list could ever show it. The
@@ -29,6 +29,7 @@ import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 vi.mock('@worker/lib/service-factories')
 vi.mock('@worker/services/webhook-replay', () => ({
   checkWebhookReplay: vi.fn().mockResolvedValue(true),
+  isWebhookReplay: vi.fn().mockResolvedValue(false),
 }))
 vi.mock('@worker/db', () => ({ getDb: vi.fn().mockReturnValue({}) }))
 vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
@@ -48,6 +49,7 @@ const incoming: IncomingMessage = {
 function makeAdapter(): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
+    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter
 }
@@ -68,6 +70,7 @@ function makeServices() {
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
     },
     conversations: {
+      isIncomingStored: vi.fn().mockResolvedValue(false),
       handleIncoming: vi.fn().mockResolvedValue({
         conversationId: 'conv-1140',
         messageId: 'msg-1140',

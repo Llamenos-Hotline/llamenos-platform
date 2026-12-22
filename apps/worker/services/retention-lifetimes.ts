@@ -143,6 +143,7 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   hub_chain_links: owned('hub'),
   hub_incidents: owned('hub'),
   hub_numbers: owned('hub'),
+  channel_assignments: owned('hub'),
   hub_onboarding_state: owned('hub'),
   hub_pending_members: owned('hub'),
   // The inviter-signed records behind a pending member (#3142): FK-cascaded from

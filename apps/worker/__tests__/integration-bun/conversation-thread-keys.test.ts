@@ -295,9 +295,9 @@ async function hub(groups: boolean, people?: Client[]) {
 
 const sender = () => `+1555${Math.floor(1000000 + Math.random() * 8999999)}`
 
-async function receive(hubId: string, from: string, body: string) {
+async function receive(hubId: string, from: string, body: string, channelType: 'sms' | 'telegram' = 'sms') {
   return service.handleIncoming(
-    { channelType: 'sms', externalId: `ext-${crypto.randomUUID()}`, senderIdentifier: from, body, timestamp: new Date().toISOString() },
+    { channelType, externalId: `ext-${crypto.randomUUID()}`, senderIdentifier: from, body, timestamp: new Date().toISOString() },
     messagingContactHash(from, hubId, 'f'.repeat(64)),
     hubId,
   )
@@ -361,6 +361,16 @@ describe('an inbound message (#1034, wire §2.7 rule 1)', () => {
     expect(await vol2.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
     // A member who is no responder opens nothing.
     expect(await observer.read(hubId, r.conversationId, r.messageId)).toBe('refused:no_held_epoch')
+  }, SCENARIO_MS)
+
+  it('on a channel with no claim permission (telegram) is stored for the admins alone, never refused for want of responders', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const r = await receive(hubId, sender(), 'I need help tonight', 'telegram')
+
+    const [g1] = await keys.generations(r.conversationId)
+    expect(g1!.sealed.headers.map(h => h.rid)).toEqual([(await groupId(hubId, ADMINS)).group])
+    expect(await admin.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
+    expect(await vol1.read(hubId, r.conversationId, r.messageId)).toBe('refused:no_held_epoch')
   }, SCENARIO_MS)
 })
 
