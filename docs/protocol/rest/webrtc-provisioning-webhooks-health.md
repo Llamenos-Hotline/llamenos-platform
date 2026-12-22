@@ -139,10 +139,21 @@ These endpoints are called by messaging providers. Each adapter validates its ow
 GET  /api/messaging/whatsapp/webhook    (Meta webhook verification)
 GET  /api/messaging/rcs/webhook         (Google RBM webhook verification)
 POST /api/messaging/:channel/webhook?hub=<hubId>
-// channel: sms | whatsapp | signal | rcs
+// channel: sms | whatsapp | signal | telegram | rcs
 ```
 
-`?hub=` is required on the inbound messaging webhook. The messaging senders are deployment-wide, so the receiving address cannot name a hub the way a dialled voice number does. After the signature check, a message whose URL names no hub gets `400`, and one that names a hub that does not exist gets `404`. Neither is stored (#2395).
+`?hub=` is required on the inbound messaging webhook. After the signature check, a message whose URL names no hub gets `400`, and one that names a hub that does not exist gets `404`. Neither is stored (#2395).
+
+The messaging settings are deployment-wide, and most providers do not sign the URL, so the hub it names is confirmed before anything is stored (#3938). Only instance authority (`system:manage-hubs`) settles it; a hub's channel switches turn its channel off and are not read for this. The first rule that applies decides:
+
+1. **The signature covers the URL** (Twilio, SignalWire, and WhatsApp through Twilio): the URL's hub stands.
+2. **The receiving number is a hub's** (Vonage and Plivo `To`, WhatsApp `display_phone_number`, Signal `account`): that hub. Only a number an instance administrator declared counts, not one a hub's own administrator declared or provisioned.
+3. **The channel is assigned to a hub** (`PUT /api/provider-setup/numbers` with `channels`): that hub.
+4. **The deployment has one active hub:** that hub.
+
+A message for another hub gets `403`. If no rule names an active hub, it gets `503` with `Retry-After`; a STOP is still recorded, because opt-outs apply to the deployment-wide sender.
+
+The delivery's replay slot is claimed in the transaction that stores the message. Any answer other than `200` therefore leaves the provider's retry to be processed in full, and simultaneous copies of one delivery store one message.
 
 ### 4.22 Development / Test (Development Environment Only)
 

@@ -97,9 +97,9 @@ describe('Ed25519 identity keys are not HPKE recipients', () => {
       metadata: null, messageCount: 1,
       lastMessageAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
     }
-    // handleIncoming's conversation lookup, the assignee's device lookup, then
+    // handleIncoming's duplicate check and conversation lookup, the assignee's device lookup, then
     // addMessage's getById.
-    db.$setSelectResults([[conv], [{ x25519Pubkey: VOL.encryptionPubkey }], [conv]])
+    db.$setSelectResults([[], [conv], [{ x25519Pubkey: VOL.encryptionPubkey }], [conv]])
     db.$setInsertResult([{ id: 'msg-1', conversationId: 'conv-1' }])
 
     await service.handleIncoming({
@@ -153,7 +153,7 @@ describe('Ed25519 identity keys are not HPKE recipients', () => {
       lastMessageAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
     }
     // No device row for the assignee: the lookup returns nothing.
-    db.$setSelectResults([[conv], [], [conv]])
+    db.$setSelectResults([[], [conv], [], [conv]])
     db.$setInsertResult([{ id: 'msg-2', conversationId: 'conv-2' }])
 
     await service.handleIncoming({
@@ -202,7 +202,7 @@ describe('Ed25519 identity keys are not HPKE recipients', () => {
     // The previous contract was "loud but stored": an empty content, no
     // envelope, and a 200 — the text was gone while the provider believed it
     // delivered. The hub's admin reader set being empty is now a refusal the
-    // webhook answers with a 503 and a released replay slot, so the message
+    // webhook answers with a 503 and an unclaimed replay slot, so the message
     // survives at the provider and a redelivery is processed.
     await expect(service.handleIncoming({
       channelType: 'sms',

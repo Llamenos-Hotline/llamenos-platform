@@ -2,12 +2,14 @@ import { safeFetch } from '../../lib/safe-fetch'
 import { buildWebhookUrl } from '../../lib/webhook-url'
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
   SendResult,
   ChannelStatus,
 } from '../adapter'
+import { receivingNumber } from '../hub-binding'
 import type { MessagingChannelType } from '@shared/types'
 
 /**
@@ -101,6 +103,12 @@ export class PlivoSMSAdapter implements MessagingAdapter {
       result |= aBuf[i] ^ bBuf[i]
     }
     return result === 0
+  }
+
+  /** The string checked above leaves out the URL's query, so `?hub=` is unsigned; `To` is signed. */
+  async deliveryTarget(request: Request): Promise<DeliveryTarget> {
+    const form = await request.clone().formData()
+    return { proof: 'receiving-address', number: receivingNumber(form.get('To')) }
   }
 
   async sendMessage(params: SendMessageParams): Promise<SendResult> {

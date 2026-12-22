@@ -3,6 +3,8 @@
  */
 
 export interface SignalWebhookPayload {
+  /** The registered number the bridge received this on. */
+  account?: string
   envelope: {
     source: string          // phone number
     sourceUuid?: string     // Signal UUID

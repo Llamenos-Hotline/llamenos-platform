@@ -1602,7 +1602,18 @@ GET  /api/messaging/rcs/webhook         (Google RBM webhook verification)
 POST /api/messaging/:channel/webhook?hub=<hubId>
 ```
 
-Supported channels: `sms`, `whatsapp`, `signal`, `rcs`.
+Supported channels: `sms`, `whatsapp`, `signal`, `telegram`, `rcs`.
+
+The hub in `?hub=` is checked against the message, see [which hub a message belongs to](/docs/deploy/#which-hub-a-message-belongs-to).
+
+| Status | Meaning |
+|--------|---------|
+| `200` | Stored, or already stored by an earlier delivery |
+| `400` | No `hub` in the URL, or an unreadable body |
+| `403` | Not signed correctly, meant for another hub, or the hub has switched the channel off |
+| `404` | Unknown hub, or the channel is not configured |
+| `500` | Could not be stored. Nothing was kept, so a retry is processed in full |
+| `503` | Not possible yet: no administrator of the hub can read messages, or no instance administrator has said which hub the message is for. `Retry-After` says when to try again |
 
 ---
 

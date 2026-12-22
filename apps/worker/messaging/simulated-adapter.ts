@@ -30,6 +30,7 @@
 import { devSurfacesRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -85,6 +86,10 @@ export class SimulatedMessagingAdapter implements MessagingAdapter {
 
   validateWebhook(_request: Request): Promise<boolean> {
     return Promise.resolve(false)
+  }
+
+  deliveryTarget(): Promise<DeliveryTarget> {
+    return Promise.reject(new Error('SimulatedMessagingAdapter has no inbound webhook'))
   }
 
   /**

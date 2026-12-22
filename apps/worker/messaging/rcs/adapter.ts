@@ -11,6 +11,7 @@
 import type { RCSConfig } from '@shared/types'
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -110,6 +111,11 @@ export class RCSAdapter implements MessagingAdapter {
 
     const token = authHeader.slice(7)
     return constantTimeEqual(token, this.config.webhookSecret)
+  }
+
+  /** The secret says nothing about the URL, and an RCS agent has no telephone number. */
+  async deliveryTarget(): Promise<DeliveryTarget> {
+    return { proof: 'receiving-address' }
   }
 
   /**

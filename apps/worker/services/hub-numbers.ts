@@ -1,6 +1,7 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
+import type { MessagingChannelType } from '@shared/types'
 import type { Database } from '../db'
-import { hubNumbers, type HubNumberScope, type HubNumberSource } from '../db/schema'
+import { channelAssignments, hubNumbers, type HubNumberScope, type HubNumberSource } from '../db/schema'
 import { isDuplicateKeyError } from '../lib/db-errors'
 import { normalizeE164 } from '../lib/phone-number'
 import { ServiceError } from './service-error'
@@ -233,4 +234,42 @@ export async function findRoutableNumber(
   if (!row) return null
   if (row.scope === 'hub' && row.hubId !== deliveredByHub) return null
   return fromRow(row)
+}
+
+/** The hub instance authority assigned `channel` to, if any. */
+export async function findAssignedHub(db: Executor, channel: MessagingChannelType): Promise<string | null> {
+  const [row] = await db.select().from(channelAssignments).where(eq(channelAssignments.channel, channel)).limit(1)
+  return row?.hubId ?? null
+}
+
+/** The channels assigned to a hub. */
+export async function loadAssignedChannels(db: Executor, hubId: string): Promise<MessagingChannelType[]> {
+  const rows = await db
+    .select()
+    .from(channelAssignments)
+    .where(eq(channelAssignments.hubId, hubId))
+    .orderBy(asc(channelAssignments.channel))
+  return rows.map((r) => r.channel)
+}
+
+/**
+ * Make `channels` the whole set assigned to a hub. A channel another hub holds is
+ * a 409, as for a number: run this in a transaction so a refusal changes nothing.
+ * Instance authority only; the caller checks it.
+ */
+export async function replaceAssignedChannels(
+  db: Executor,
+  hubId: string,
+  channels: readonly MessagingChannelType[],
+): Promise<MessagingChannelType[]> {
+  const own = eq(channelAssignments.hubId, hubId)
+  await db.delete(channelAssignments)
+    .where(channels.length > 0 ? and(own, notInArray(channelAssignments.channel, [...channels])) : own)
+  for (const channel of channels) {
+    await db.insert(channelAssignments).values({ channel, hubId }).onConflictDoNothing()
+    if (await findAssignedHub(db, channel) !== hubId) {
+      throw new ServiceError(409, `The ${channel} channel is already assigned to another hub`)
+    }
+  }
+  return loadAssignedChannels(db, hubId)
 }

@@ -20,6 +20,8 @@ function makeApp(permissions: string[]) {
   const providerSetup = {
     declareNumbers: vi.fn().mockResolvedValue([]),
     hubNumbers: vi.fn().mockResolvedValue([]),
+    assignChannels: vi.fn().mockResolvedValue([]),
+    hubChannels: vi.fn().mockResolvedValue([]),
     configure: vi.fn().mockResolvedValue({ ok: true }),
   }
   const app = new Hono<AppEnv>()
@@ -60,6 +62,30 @@ describe('PUT /numbers', () => {
     const res = await app.request('/numbers', put({ numbers: ['+15551234567'] }))
     expect(res.status).toBe(200)
     expect(providerSetup.declareNumbers).toHaveBeenCalledWith(HUB, ['+15551234567'], 'hub')
+  })
+
+  it('assigns channels for a caller holding system:manage-hubs', async () => {
+    const { app, providerSetup } = makeApp(['telephony:manage-providers', 'system:manage-hubs'])
+    const res = await app.request('/numbers', put({ channels: ['telegram'] }))
+    expect(res.status).toBe(200)
+    expect(providerSetup.assignChannels).toHaveBeenCalledWith(HUB, ['telegram'])
+    expect(providerSetup.declareNumbers).not.toHaveBeenCalled()
+  })
+
+  // Whose a channel is decides which hub reads its messages (#3938).
+  it('refuses a hub provider administrator who assigns a channel', async () => {
+    const { app, providerSetup } = makeApp(['telephony:manage-providers', 'hubs:configure'])
+    const res = await app.request('/numbers', put({ channels: ['telegram'] }))
+    expect(res.status).toBe(403)
+    expect(providerSetup.assignChannels).not.toHaveBeenCalled()
+  })
+
+  it.each([{}, { numbers: [], channels: [] }])('takes numbers or channels, not %j', async (body) => {
+    const { app, providerSetup } = makeApp(['telephony:manage-providers', 'system:manage-hubs'])
+    const res = await app.request('/numbers', put(body))
+    expect(res.status).toBe(400)
+    expect(providerSetup.declareNumbers).not.toHaveBeenCalled()
+    expect(providerSetup.assignChannels).not.toHaveBeenCalled()
   })
 
   it('is refused without telephony:manage-providers', async () => {
