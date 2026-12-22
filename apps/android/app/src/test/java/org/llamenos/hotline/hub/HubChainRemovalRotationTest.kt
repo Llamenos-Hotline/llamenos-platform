@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,6 +94,15 @@ class HubChainRemovalRotationTest {
     private var staleHeaders = listOf<String>()
     private val rewrapped = mutableListOf<String>()
 
+    /** What the chain's policies grant each role; a role not listed grants nothing. */
+    private var bundlePermissions = mapOf<String, List<String>>()
+
+    /** The members the server says redeemed an invite, each with the bundles its inviter signed for. */
+    private var pending = mapOf<String, List<String>>()
+
+    /** Runs as the server answers the pending list: what changes between the review and the signature. */
+    private var onPendingListed: () -> Unit = {}
+
     /** The members the server reports erased. */
     private var erased = listOf<String>()
 
@@ -135,7 +145,7 @@ class HubChainRemovalRotationTest {
 
     private fun verifiedJson(): String {
         val seq = 4 + appended.size
-        val bundles = array(listOf("role-volunteer", "role-reviewer").map { """{"bundle":"$it","permissions":[],"permsHash":"${hash(1)}"}""" })
+        val bundles = array(listOf("role-volunteer", "role-reviewer").map { """{"bundle":"$it","permissions":${strings(bundlePermissions[it].orEmpty())},"permsHash":"${hash(1)}"}""" })
         val held = when {
             appended.isNotEmpty() && completedByOtherDevice != null -> completedByOtherDevice.orEmpty()
             appended.any { it == "roleRevoke" } -> emptyList()
@@ -183,6 +193,11 @@ class HubChainRemovalRotationTest {
             when (val op = parse(firstArg()).string("op")) {
                 "usersNamed" -> """{"users":[]}"""
                 "verify" -> verifiedJson()
+                // The crate's verdict: the record as its inviter signed it.
+                "verifyInvite" -> {
+                    val invite = parse(firstArg()).getValue("invite").jsonObject
+                    """{"hub":"$hub","inviter":"${invite.string("inviter")}","inviteCodeHash":"${invite.string("inviteCodeHash")}","bundles":${invite.getValue("bundles")}}"""
+                }
                 "verifySigchain" -> """{"activeDevicePubkeys":["$signer"],"headSeq":1,"headHash":"${hash(1)}"}"""
                 "vocabulary" -> {
                     val at = parse(firstArg())["catalogVersion"]?.jsonPrimitive?.int ?: 2
@@ -241,6 +256,13 @@ class HubChainRemovalRotationTest {
         }
     }
 
+    private fun pendingJson(user: String, bundles: List<String>, codeHash: String): String {
+        val head = """{"seq":1,"hash":"${hash(1)}"}"""
+        val invite = """{"hub":"$hub","inviteCodeHash":"$codeHash","bundles":${strings(bundles)},"anchor":$head,"inviter":"$signer",""" +
+            """"inviterUserHead":$head,"inviterDevice":"$signer","sig":"00"}"""
+        return """{"pubkey":"$user","bundles":${strings(bundles)},"invitedBy":"$signer","createdAt":"2026-01-01T00:00:00Z","invites":[$invite]}"""
+    }
+
     private val server = MountedServer(
         MountedRoutes(
             Route("GET", "/api/hubs/:hubId/chain") { json("""{"links":[{"seq":1}],"hasMore":false}""") },
@@ -282,6 +304,11 @@ class HubChainRemovalRotationTest {
                     granted += grants.map { it.jsonObject.string("group") }
                     json("""{"stored":${grants.size}}""")
                 }
+            },
+            Route("GET", "/api/hubs/:hubId/pending-members") {
+                val listed = array(pending.entries.mapIndexed { i, (user, bundles) -> pendingJson(user, bundles, hash(100 + i)) })
+                onPendingListed()
+                json("""{"members":$listed}""")
             },
             Route("GET", "/api/hubs/:hubId/erased-members") { json("""{"members":${strings(erased)}}""") },
             Route("GET", "/api/hubs/:hubId/keys/stale-headers") {
@@ -726,12 +753,52 @@ class HubChainRemovalRotationTest {
         assertEquals(emptyList<GroupKeysService.RotationPending>(), service.groupKeys.pendingWork.value.getValue(hub).rotationPending)
     }
 
+    // ── Pending members (#3247) ──
+
+    private fun approve(bundles: List<String>) =
+        runBlocking { AdminJobRunner.approve(service, server.apiService, hub, signer, member, bundles) }
+
+    @Test
+    fun `no job signs a pending member in, however plain the role - only an admin's approval does`() {
+        ownUserGroup = true
+        // This device holds every permission of the role, and the role reads nothing special.
+        signerPermissions = listOf("hubs:manage-members", "calls:answer")
+        bundlePermissions = mapOf("role-volunteer" to listOf("calls:answer"))
+        pending = mapOf(member to listOf("role-volunteer"))
+        runBlocking { AdminJobRunner(service, server.apiService).run(listOf(hub), signer) }
+        assertEquals(emptyList<String>(), grantedUsers)
+
+        val review = runBlocking { AdminJobRunner.review(service, server.apiService, hub) }.single()
+        assertEquals(AdminJobRunner.Companion.Decision.Approval(listOf("role-volunteer")), review.decision)
+        assertEquals(listOf(signer), review.inviters)
+
+        approve(listOf("role-volunteer"))
+        assertEquals(listOf(member), grantedUsers)
+        assertEquals(listOf("role-volunteer"), grantedBundles)
+    }
+
+    @Test
+    fun `an approval signs nothing when the role was redefined before the grant is signed`() {
+        bundlePermissions = mapOf("role-volunteer" to listOf("calls:answer"))
+        pending = mapOf(member to listOf("role-volunteer"))
+        onPendingListed = { bundlePermissions = mapOf("role-volunteer" to listOf("calls:answer", "notes:read-all")) }
+        assertThrows(AdminJobRunner.Companion.ApprovalChangedException::class.java) { approve(listOf("role-volunteer")) }
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `an approval signs nothing once this device no longer manages roles`() {
+        pending = mapOf(member to listOf("role-volunteer"))
+        onPendingListed = { signerPermissions = listOf("calls:answer") }
+        approve(listOf("role-volunteer"))
+        assertEquals(emptyList<String>(), appended)
+    }
+
     @Test
     fun `mobile runs every job desktop runs, in the same order`() {
         assertEquals(
             listOf(
                 "revoke-erased-members",
-                "sign-pending-members",
                 "maintain-groups",
                 "maintain-own-user-group",
                 "grant-pending-epochs",

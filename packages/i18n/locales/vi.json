@@ -4905,8 +4905,8 @@
     },
     "pendingMembers": {
       "title": "Thành viên đang chờ",
-      "description": "Những người này đã dùng một lời mời. Thiết bị của bạn tự động xác nhận những gì người mời họ đã ký; mọi thứ vượt quá phạm vi đó sẽ chờ bạn ở đây.",
-      "needsApproval": "Cần bạn phê duyệt: các vai trò vượt quá phạm vi được xác nhận tự động",
+      "description": "Những người này đã dùng một lời mời. Khi bạn phê duyệt một người, thiết bị của họ có thể đọc dữ liệu của hub này, vì vậy hãy hỏi từng người trước để chắc chắn họ vừa tham gia.",
+      "needsApproval": "Cần bạn phê duyệt để tham gia hub này",
       "unverified": "Không có chữ ký hợp lệ của người mời, nên không thể xác nhận họ",
       "roles": "Vai trò: {{roles}}",
       "invitedBy": "Được mời bởi {{inviter}}",

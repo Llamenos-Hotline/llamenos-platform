@@ -4903,8 +4903,8 @@
     },
     "pendingMembers": {
       "title": "Endamên li bendê",
-      "description": "Van kesan vexwendinek bi kar anîn. Amûra te bi xweber tiştê ku vexwendvanê wan îmze kiriye dipejirîne; her tiştê ji wê zêdetir li vir li benda te ye.",
-      "needsApproval": "Pejirandina te pêwîst e: rol ji tiştê ku bi xweber tê pejirandin derbas dibin",
+      "description": "Van kesan vexwendinek bi kar anîn. Pejirandina kesekî dihêle ku amûra wî daneyên vê navendê bixwîne; ji ber vê yekê pêşî ji her kesî bipirse ka wî nû beşdar bûye.",
+      "needsApproval": "Ji bo beşdarbûna vê navendê pejirandina te pêwîst e",
       "unverified": "Îmzeyeke derbasdar a vexwendvan tune ye, ji ber vê nayên pejirandin",
       "roles": "Rol: {{roles}}",
       "invitedBy": "Ji aliyê {{inviter}} ve hatiye vexwendin",

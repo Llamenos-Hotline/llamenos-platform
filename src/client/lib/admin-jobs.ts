@@ -15,11 +15,12 @@
  * the state that callback is handed — the head the links are signed on, which
  * a lost head race re-reads — never only against the state the job started
  * from: a policy link landing in between can widen a bundle.
- * The pending list is the server's answer, so a job also decides only from
- * inviter-signed invite records it verified in the crate (#3142): a server
- * cannot fabricate a pending member or widen one's bundles. It can still
- * redeem a real invite code it saw — the code is a bearer token — which lands a
- * member of the bundles the inviter chose, and no others.
+ *
+ * No job signs a pending member in. Every member of a hub reads the content
+ * sealed to its `members` group, whatever their role, and who redeemed an
+ * invite is the server's answer: an inviter's signature proves which roles an
+ * invite carries, not whose key redeemed it. So an admin decides each one
+ * ({@link approvePendingMember}, #3247).
  */
 import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember } from '@protocol/schemas/invites'
@@ -40,12 +41,12 @@ export interface AdminJob {
 const READER_PURPOSE_PERMISSIONS = new Set<string>(Object.values(vocabulary.readerPurposes).flat())
 
 /**
- * Whether a bundle may be granted WITHOUT an admin looking at it: it must be
- * defined in the verified chain, grant nothing this signer does not hold, and
- * grant neither role management nor any reader-purpose permission (admin,
- * call history, shift overrides — each makes its holder a reader of sealed
- * content). Anything stronger waits for an explicit admin decision
- * ({@link approvePendingMember}, #3142).
+ * Whether a shipped bundle may be re-signed WITHOUT an admin looking at it
+ * ({@link unattendedCatalogIntents}): it must be defined in the verified chain,
+ * grant nothing this signer does not hold, and grant neither role management
+ * nor any reader-purpose permission (admin, call history, shift overrides —
+ * each makes its holder a reader of sealed content). It says nothing about
+ * adding a member: that always takes an admin ({@link approvePendingMember}).
  */
 function autoGrantable(state: HubChainState, signer: string, bundle: string): boolean {
   const def = state.bundles.find(b => b.bundle === bundle)
@@ -57,20 +58,17 @@ function autoGrantable(state: HubChainState, signer: string, bundle: string): bo
 }
 
 /**
- * What an admin device may do with one pending member, decided from inviter
- * signatures it verified in the crate — never from the server's say-so:
+ * What an admin may do with one pending member, decided from inviter
+ * signatures this device verified in the crate — never from the server's say-so:
  *
- *  - `unattended`: every bundle a verified record names is {@link autoGrantable}.
- *  - `approval`: verified, but a bundle is stronger (or undefined here, or
- *    beyond this device's own permissions); signed only on an explicit
- *    {@link approvePendingMember}.
+ *  - `approval`: every record verified. Signed only on an explicit
+ *    {@link approvePendingMember}, whatever the bundles grant.
  *  - `unverified`: the member has no inviter signature, or one the crate
  *    refused (forged, widened, an inviter without `invites:create` or without
  *    the bundles' permissions, a removed device). Never signed in; the admin
  *    may reject them.
  */
 export type PendingDecision =
-  | { kind: 'unattended'; bundles: string[] }
   | { kind: 'approval'; bundles: string[] }
   | { kind: 'unverified' }
 
@@ -81,17 +79,15 @@ export interface PendingReview {
   inviters: string[]
 }
 
-/** Decide every pending member of `hubId` against the verified `state`. */
-export async function reviewPendingMembers(hubId: string, state: HubChainState, signer: string): Promise<PendingReview[]> {
+/** Sort every pending member of `hubId` by what their verified invite records name. */
+export async function reviewPendingMembers(hubId: string): Promise<PendingReview[]> {
   const { members } = await getPendingMembers(hubId)
   const records = members.flatMap(m => m.invites)
   const verdicts = await verifyInviteRecords(hubId, records)
   const verdictOf = new Map(records.map((r, i) => [r, verdicts[i]]))
   // An invite code is single-use, so its record belongs to exactly one redeemer.
   // One record listed under two members is a server replaying it: neither is
-  // signed in. (A record the server replays AFTER its member was signed in is
-  // the bearer-token residual: the record is not bound to the redeemer, whom
-  // the inviter did not know when signing.)
+  // signed in.
   const holders = new Map<string, number>()
   for (const m of members) for (const h of new Set(m.invites.map(r => r.inviteCodeHash))) holders.set(h, (holders.get(h) ?? 0) + 1)
   return members.map(member => {
@@ -102,10 +98,7 @@ export async function reviewPendingMembers(hubId: string, state: HubChainState, 
     if (verified.length === 0 || verified.some(v => v === null) || replayed) return { member, decision: { kind: 'unverified' as const }, inviters: [] }
     const ok = verified.filter((v): v is HubInviteVerified => v !== null)
     const bundles = [...new Set(ok.flatMap(v => v.bundles))].sort()
-    const decision = bundles.every(b => autoGrantable(state, signer, b))
-      ? { kind: 'unattended' as const, bundles }
-      : { kind: 'approval' as const, bundles }
-    return { member, decision, inviters: [...new Set(ok.map(v => v.inviter))].sort() }
+    return { member, decision: { kind: 'approval' as const, bundles }, inviters: [...new Set(ok.map(v => v.inviter))].sort() }
   })
 }
 
@@ -118,45 +111,6 @@ function grantsFor(state: HubChainState, signer: string, pubkey: string, bundles
     .map(bundle => ({ type: 'roleGrant' as const, user: pubkey, bundle }))
 }
 
-/**
- * The grants that sign `pubkey` into `bundles` WITHOUT an admin looking: none
- * unless every bundle is {@link autoGrantable} in `state`. Called inside the
- * decide callback, so `state` is the head the grants are signed on.
- */
-function unattendedGrantsFor(state: HubChainState, signer: string, pubkey: string, bundles: readonly string[]): LinkIntent[] {
-  if (!bundles.every(b => autoGrantable(state, signer, b))) return []
-  return grantsFor(state, signer, pubkey, bundles)
-}
-
-/**
- * Sign pending members in: for each member whose inviter-signed records this
- * device verified, a `role_grant` per invited bundle, signed on its own
- * authority — only when every bundle is one this device may grant unattended
- * ({@link autoGrantable}). Anything else stays pending for an explicit
- * decision ({@link approvePendingMember}) or a rejection.
- *
- * The review sorts members from the state the job started with; that only
- * picks the candidates. Whether a bundle is auto-grantable is decided again
- * inside the decide callback ({@link unattendedGrantsFor}), against the head
- * the grants are signed on — including each head a lost race re-reads — so a
- * bundle a policy link widened to role management or a reader purpose after
- * the review is not signed unattended.
- *
- * A grant that gives a group its first member makes it rotation pending; this
- * device signed the grant, so it rotates the group in the same hold
- * ({@link signMemberIn}) rather than leaving it to `maintain-groups`.
- */
-export const signPendingMembers: AdminJob = {
-  id: 'sign-pending-members',
-  applies: (state, signer) => managesRoles(state, signer),
-  async run(hubId, signer, state) {
-    for (const { member, decision } of await reviewPendingMembers(hubId, state, signer)) {
-      if (decision.kind !== 'unattended') continue
-      await signMemberIn(hubId, signer, member.pubkey, ({ state }) => unattendedGrantsFor(state, signer, member.pubkey, decision.bundles))
-    }
-  },
-}
-
 /** The pending member's verified bundles are no longer the ones the admin approved. */
 export class PendingApprovalChangedError extends Error {
   constructor() {
@@ -166,27 +120,37 @@ export class PendingApprovalChangedError extends Error {
 }
 
 /**
- * An admin's explicit approval of a pending member the job will not sign
- * unattended (#3142): sign the bundles their verified invite records name,
- * stronger ones included — but only exactly `approved`, the set the admin saw.
- * Re-reviews first, so what is signed is what is verified NOW, and a record
- * that changed between the admin's look and their click (another invite
- * redeemed, a different bundle) is refused rather than signed unseen. A member
- * with no valid inviter signature is refused. A group the grants give its
- * first member is rotated in the same hold ({@link signMemberIn}).
+ * An admin's explicit approval of a pending member, the only way one is signed
+ * in (#3142, #3247): sign the bundles their verified invite records name — but
+ * only exactly `approved`, the set the admin saw. Re-reviews first, so what is
+ * signed is what is verified NOW, and a record that changed between the
+ * admin's look and their click (another invite redeemed, a different bundle) is
+ * refused rather than signed unseen. Decided again on every head the grants
+ * are signed on: this device must still manage roles, and a bundle a policy
+ * link redefined meanwhile is refused too. A member with no valid inviter
+ * signature is refused. A group the grants give its first member is rotated in
+ * the same hold ({@link signMemberIn}).
  */
 export async function approvePendingMember(hubId: string, signer: string, pubkey: string, approved: readonly string[]): Promise<void> {
   const status = await loadHubChain(hubId)
   if (status.kind !== 'verified') throw new Error(`Hub ${hubId}'s chain is not verified`)
-  const review = (await reviewPendingMembers(hubId, status.verified.state, signer)).find(r => r.member.pubkey === pubkey)
+  const reviewed = status.verified.state
+  const review = (await reviewPendingMembers(hubId)).find(r => r.member.pubkey === pubkey)
   if (!review) throw new Error('Not a pending member of this hub')
   if (review.decision.kind === 'unverified') throw new Error('This pending member has no valid inviter signature')
   const { bundles } = review.decision
   const seen = [...new Set(approved)].sort()
   if (bundles.length !== seen.length || bundles.some((b, i) => b !== seen[i])) throw new PendingApprovalChangedError()
-  await signMemberIn(hubId, signer, pubkey, ({ state }) => grantsFor(state, signer, pubkey, bundles))
+  await signMemberIn(hubId, signer, pubkey, ({ state }) => {
+    if (bundles.some(b => definitionOf(state, b) !== definitionOf(reviewed, b))) throw new PendingApprovalChangedError()
+    return grantsFor(state, signer, pubkey, bundles)
+  })
 }
 
+/** What `bundle` grants in `state`, as the chain signs it; `undefined` when it is not defined. */
+function definitionOf(state: HubChainState, bundle: string): string | undefined {
+  return state.bundles.find(b => b.bundle === bundle)?.permsHash
+}
 
 /** Whether `signer` holds a role grant in the verified state: a member of the hub. */
 function isMember(state: HubChainState, signer: string): boolean {
@@ -301,9 +265,8 @@ export const rewrapStaleHeadersJob: AdminJob = {
 }
 
 /**
- * In order: removals and members first (a group rotates only once its departed
- * member is off the chain, and a member must exist before a grant can reach it),
- * then groups (an epoch must exist before it is granted), then grants, then
+ * In order: removals first (a group rotates only once its departed member is
+ * off the chain), then groups (an epoch must exist before it is granted), then grants, then
  * the re-wrap (which needs the new epoch held).
  */
 /**
@@ -404,7 +367,7 @@ export const adoptCatalog: AdminJob = {
   },
 }
 
-export const ADMIN_JOBS: readonly AdminJob[] = [completeFounding, adoptCatalog, revokeErasedMembers, signPendingMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
+export const ADMIN_JOBS: readonly AdminJob[] = [completeFounding, adoptCatalog, revokeErasedMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
 
 /**
  * Log a failure the next run retries. A request the server never answered

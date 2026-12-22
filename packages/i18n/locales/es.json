@@ -4905,8 +4905,8 @@
     },
     "pendingMembers": {
       "title": "Miembros pendientes",
-      "description": "Estas personas usaron una invitación. Tu dispositivo confirma automáticamente lo que firmó quien las invitó; cualquier cosa más amplia te espera aquí.",
-      "needsApproval": "Necesita tu aprobación: los roles van más allá de lo que se confirma automáticamente",
+      "description": "Estas personas usaron una invitación. Aprobar a alguien permite que su dispositivo lea los datos de este hub, así que antes confirma con cada persona que acaba de unirse.",
+      "needsApproval": "Necesita tu aprobación para unirse a este hub",
       "unverified": "No hay una firma válida de quien invitó, así que no se pueden confirmar",
       "roles": "Roles: {{roles}}",
       "invitedBy": "Invitado por {{inviter}}",

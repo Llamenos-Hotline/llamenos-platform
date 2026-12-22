@@ -4905,8 +4905,8 @@
     },
     "pendingMembers": {
       "title": "Mga nakabinbing miyembro",
-      "description": "Gumamit ang mga taong ito ng imbitasyon. Awtomatikong kinukumpirma ng iyong device ang pinirmahan ng nag-imbita sa kanila; anumang lampas doon ay naghihintay sa iyo rito.",
-      "needsApproval": "Kailangan ng iyong pag-apruba: lampas ang mga tungkulin sa awtomatikong kinukumpirma",
+      "description": "Gumamit ang mga taong ito ng imbitasyon. Kapag inaprubahan mo ang isang tao, mababasa ng device niya ang data ng hub na ito, kaya kumpirmahin muna sa bawat isa na kakasali lang nila.",
+      "needsApproval": "Kailangan ng iyong pag-apruba para makasali sa hub na ito",
       "unverified": "Walang wastong pirma ng nag-imbita, kaya hindi sila makukumpirma",
       "roles": "Mga tungkulin: {{roles}}",
       "invitedBy": "Inimbitahan ni {{inviter}}",

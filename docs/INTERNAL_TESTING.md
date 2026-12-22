@@ -118,9 +118,9 @@ sign yourself up.
    manager. Tick the box to confirm. **If you lose your PIN and this key, nobody can
    recover your account**, not even the admins. (This is a test account, so the
    cost of losing it is only re-inviting you.)
-4. **An admin must be online for the last step.** Until an admin signs you in, the
-   app shows that it is waiting for an admin. Tell the admin you have joined and
-   wait a few minutes; this is normal, not a fault.
+4. **An admin must approve you for the last step.** Until one does, the app shows
+   that it is waiting for an admin. Tell the admin you have joined: they check that
+   it is you and approve you in their app. This is normal, not a fault.
 
 The invite link works once. If it says "already used" or "expired", ask for a new
 one.
@@ -182,7 +182,7 @@ issue. Use the project's private security advisory form instead:
 |---|---|
 | Android never rings | Check ntfy's **Default server** is the staging relay (step 2) and that you registered ntfy inside Llámenos. Phone battery settings may also put apps to sleep; set both apps to "unrestricted". Then report it. |
 | "Windows protected your PC" | Expected: click **More info**, then **Run anyway** (step 1). |
-| Waiting for an admin | Expected until an admin signs you in. Ask one to check. |
+| Waiting for an admin | Expected until an admin approves you. Ask one to check. |
 | Invite says used or expired | Ask the admin for a fresh invite. |
 | "Hub URL must use HTTPS" | Add `https://` to the start of the address. |
 | App cannot reach the server | Check the staging address for typos, and that you are not using the production address. Then ask whether staging is up. |

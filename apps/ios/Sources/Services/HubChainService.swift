@@ -736,9 +736,8 @@ final class HubChainService: @unchecked Sendable {
     /// Sign `member` into the hub: append the `role_grant`s `intents` decides
     /// (``appendIntents(hubId:intents:)``), then, in the same hold of the hub's queue,
     /// rotate every group those grants gave its first member
-    /// (``rotateForFirstMemberNow(hubId:signer:member:)``). The pending-member paths
-    /// (``AdminJobRunner``'s `sign-pending-members` and an admin's approval) sign through
-    /// here, as ``setMemberBundles(hubId:user:bundleIds:)`` does for a role change.
+    /// (``rotateForFirstMemberNow(hubId:signer:member:)``). An admin's approval of a
+    /// pending member (``AdminJobRunner``'s `approve`) signs through here, as ``setMemberBundles(hubId:user:bundleIds:)`` does for a role change.
     /// Throws only if the grants do not land; the rotation stays pending for
     /// `maintain-groups` if it cannot.
     @discardableResult

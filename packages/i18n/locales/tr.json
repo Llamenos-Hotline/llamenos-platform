@@ -4903,8 +4903,8 @@
     },
     "pendingMembers": {
       "title": "Bekleyen üyeler",
-      "description": "Bu kişiler bir davet kullandı. Cihazınız, onları davet eden kişinin imzaladığını otomatik olarak onaylar; bunun ötesindeki her şey burada sizi bekler.",
-      "needsApproval": "Onayınız gerekiyor: roller otomatik olarak onaylananın ötesinde",
+      "description": "Bu kişiler bir davet kullandı. Birini onaylamak, cihazının bu merkezin verilerini okumasını sağlar; bu yüzden önce her kişiye az önce katılıp katılmadığını sorun.",
+      "needsApproval": "Bu merkeze katılmak için onayınız gerekiyor",
       "unverified": "Davet edenin geçerli bir imzası yok, bu yüzden onaylanamazlar",
       "roles": "Roller: {{roles}}",
       "invitedBy": "Davet eden: {{inviter}}",

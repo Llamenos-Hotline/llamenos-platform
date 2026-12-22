@@ -4905,8 +4905,8 @@
     },
     "pendingMembers": {
       "title": "Manm k ap tann",
-      "description": "Moun sa yo te itilize yon envitasyon. Aparèy ou konfime otomatikman sa moun ki te envite yo a te siyen; nenpòt bagay ki pi laj ap tann ou isit la.",
-      "needsApproval": "Bezwen apwobasyon ou: wòl yo depase sa ki konfime otomatikman",
+      "description": "Moun sa yo te itilize yon envitasyon. Lè ou apwouve yon moun, aparèy li ka li done hub sa a, kidonk verifye ak chak moun anvan pou konfime li fèk rantre.",
+      "needsApproval": "Bezwen apwobasyon ou pou rantre nan hub sa a",
       "unverified": "Pa gen yon siyati valab moun ki te envite a, kidonk yo pa ka konfime",
       "roles": "Wòl: {{roles}}",
       "invitedBy": "Envite pa {{inviter}}",

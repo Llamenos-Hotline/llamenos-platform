@@ -596,9 +596,8 @@ final class AdminViewModel {
 
     // MARK: - Pending members (#3142)
 
-    /// The pending members the admin job will not sign in on its own: ones whose
-    /// inviter signed for bundles stronger than it grants unattended, and ones with
-    /// no valid inviter signature. Decided from records this device verified in the crate.
+    /// The people who redeemed an invite and wait for an admin: no device signs one in on
+    /// its own (#3247). Decided from records this device verified in the crate.
     var pendingReviews: [AdminJobRunner.Review] = []
 
     /// The pubkey being approved or rejected, so its buttons disable.
@@ -619,9 +618,9 @@ final class AdminViewModel {
         }
         // Could not ask or check: keep what was shown.
         guard let reviews = try? await AdminJobRunner.review(
-            hubChain: hubChain, apiService: apiService, hubId: hubId, signer: signer, state: verified.state
+            hubChain: hubChain, apiService: apiService, hubId: hubId
         ) else { return }
-        pendingReviews = reviews.filter { if case .unattended = $0.decision { return false } else { return true } }
+        pendingReviews = reviews
     }
 
     /// Approve a pending member: sign exactly the bundles the admin looked at.

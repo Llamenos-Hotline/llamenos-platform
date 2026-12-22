@@ -1,6 +1,6 @@
 /**
- * The pending-members review list (#3142): only members the admin job will not
- * sign in on its own appear; "approve" signs the grants (through
+ * The pending-members review list (#3142, #3247): every pending member appears,
+ * because no device signs one in on its own; "approve" signs the grants (through
  * `approvePendingMember`), "reject" turns the member away; a member with no
  * valid inviter signature can only be rejected. The deciding logic is
  * lib/admin-jobs.test.ts's — what is under test here is what each row offers.
@@ -58,7 +58,7 @@ describe('PendingMembersReview', () => {
     expect(screen.queryByTestId('pending-members-review')).toBeNull()
   })
 
-  it('offers approve and reject for a verified member whose bundles need an admin, naming the roles', async () => {
+  it('offers approve and reject for a verified member, naming the roles', async () => {
     await show([review('b'.repeat(64), { kind: 'approval', bundles: ['role-hub-admin'] })])
     const row = screen.getByTestId('pending-member-row')
     expect(row.getAttribute('data-decision')).toBe('approval')

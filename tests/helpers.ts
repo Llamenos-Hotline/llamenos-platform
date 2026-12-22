@@ -547,9 +547,8 @@ export async function inviteVolunteerAndJoin(
   const { seedHex } = generateTestKeypair()
   const { status, data } = await redeemInviteViaApi(page.request, code, seedHex)
   expect(status, `redeeming the invite for ${name}: ${JSON.stringify(data)}`).toBe(200)
-  // A pending member now (#3133). The admin's open app signs them in through
-  // its job runner on its own schedule; the harness does it at once, as the
-  // admin's device, so the list below does not wait on that interval.
+  // A pending member now (#3133), until an admin approves them (#3247): the
+  // harness signs that approval as the admin's device.
   const anchorHub = new URL(link).searchParams.get('anchor')?.split('.')[0]
   if (!anchorHub) throw new Error(`invite link carries no anchor: ${link}`)
   await admitPendingMemberViaChain(page.request, anchorHub, ADMIN_SEED, seedHexToPubkey(seedHex))

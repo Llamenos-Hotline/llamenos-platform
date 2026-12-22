@@ -4905,8 +4905,8 @@
     },
     "pendingMembers": {
       "title": "Membros pendentes",
-      "description": "Estas pessoas usaram um convite. Seu dispositivo confirma automaticamente o que quem as convidou assinou; qualquer coisa além disso aguarda você aqui.",
-      "needsApproval": "Precisa da sua aprovação: as funções vão além do que é confirmado automaticamente",
+      "description": "Estas pessoas usaram um convite. Aprovar alguém permite que o dispositivo dessa pessoa leia os dados deste hub; por isso, confirme antes com cada uma que ela acabou de entrar.",
+      "needsApproval": "Precisa da sua aprovação para entrar neste hub",
       "unverified": "Não há uma assinatura válida de quem convidou, então não é possível confirmá-las",
       "roles": "Funções: {{roles}}",
       "invitedBy": "Convidado por {{inviter}}",

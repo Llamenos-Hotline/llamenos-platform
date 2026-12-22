@@ -4905,8 +4905,8 @@
     },
     "pendingMembers": {
       "title": "待处理成员",
-      "description": "这些人已使用邀请。您的设备会自动确认其邀请人已签署的权限；超出此范围的内容会在这里等待您处理。",
-      "needsApproval": "需要您批准：这些角色超出了自动确认的范围",
+      "description": "这些人已使用邀请。批准某人后，其设备即可读取此中心的数据，因此请先向每个人确认他们刚刚加入。",
+      "needsApproval": "需要您批准才能加入此中心",
       "unverified": "没有有效的邀请人签名，因此无法确认",
       "roles": "角色：{{roles}}",
       "invitedBy": "邀请人：{{inviter}}",

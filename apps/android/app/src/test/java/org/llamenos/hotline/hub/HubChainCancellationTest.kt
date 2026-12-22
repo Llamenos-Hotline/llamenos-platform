@@ -161,7 +161,6 @@ class HubChainCancellationTest {
                 val segments = path.split('/')
                 val body = when {
                     path.endsWith("/chain") -> """{"links":[{"hub":"${segments[3]}"}],"hasMore":false}"""
-                    path.endsWith("/pending-members") -> PENDING_MEMBERS(inviter)
                     path.endsWith("/sigchain") -> """{"links":[]}"""
                     path.endsWith("/erased-members") -> """{"members":${erased.joinToString(",", "[", "]") { "\"$it\"" }}}"""
                     path.endsWith("/keys/grants") -> """{"grants":[]}"""
@@ -255,7 +254,8 @@ class HubChainCancellationTest {
         val runner = AdminJobRunner(service, apiService)
         // The runner's job re-reads hub-a's chain, then reads the anchor.
         val midJobRead = hold(chainPath("hub-a"), nth = 2)
-        val inviterRead = hold("/api/users/$inviter/sigchain")
+        // ...and then stops inside that verification, holding what it locked.
+        val grantsRead = hold("/api/hubs/hub-a/keys/grants", nth = 2)
         val run = CoroutineScope(ui).launch { runner.run(listOf("hub-a"), signer) }
         midJobRead.awaitArrival()
 
@@ -271,7 +271,7 @@ class HubChainCancellationTest {
         anchorRead.open()
         assertTrue(hubBVerifying.await(HANG_SECONDS, TimeUnit.SECONDS))
         run.cancel()
-        inviterRead.open()
+        grantsRead.open()
 
         // What a note save does first (SessionState.adminReaders).
         completes("the next save's seal check") { service.assertSealable("hub-c") }
@@ -338,8 +338,6 @@ class HubChainCancellationTest {
                 HubChainService.Status.Verified(1, "1".repeat(64), 0)
             }
             coEvery { managesRoles(any(), any()) } returns true
-            coEvery { vocabulary() } returns HubChainService.Vocabulary("roles:manage", emptyMap())
-            coEvery { verifyInviteRecords(any(), any()) } returns emptyList()
         }
     }
 
@@ -372,7 +370,7 @@ class HubChainCancellationTest {
     @Test
     fun `a run cancelled inside a job loads no further chain`() {
         val chain = runnerChain()
-        coEvery { chain.vocabulary() } coAnswers { stall() }
+        coEvery { chain.appendKeyringLinks(any(), any()) } coAnswers { stall() }
         assertCancelledRunStops(chain)
     }
 
@@ -418,11 +416,6 @@ class HubChainCancellationTest {
             val head = """{"seq":1,"hash":"${"1".repeat(64)}"}"""
             """{"anchor":$head,"bundles":[],"hub":"hub-a","inviteCodeHash":"h","inviter":"$inviter",""" +
                 """"inviterDevice":"$inviter","inviterUserHead":$head,"sig":"00"}"""
-        }
-
-        val PENDING_MEMBERS = { inviter: String ->
-            """{"members":[{"bundles":[],"createdAt":"2026-01-01T00:00:00Z","pubkey":"${"e".repeat(64)}",""" +
-                """"invites":[${INVITE(inviter)}]}]}"""
         }
     }
 }

@@ -4903,8 +4903,8 @@
     },
     "pendingMembers": {
       "title": "Taq winaq tajin keyeb'en",
-      "description": "We winaq ri' xkikojo jun etal rech okem. Ri ach'akb'al kujikib'aj ri xujuch' ri xsipan ri etal chi ke; ronojel ri nim na chuwach are' kuyeb'ej awe waral.",
-      "needsApproval": "Rajawaxik ri ajikib'axik: ri taq ruk'amal kek'o chuwach ri kajikib'ax rib' ruk' rib'",
+      "description": "We winaq ri' xkikojo jun etal rech okem. Are taq kajikib'aj jun winaq, ri uch'akb'al kakwinik kusik'ij ri taq etamab'al rech we k'olib'al; rumal ri' chata' na chi ke chi kijujunal we k'ate' xe'ok loq.",
+      "needsApproval": "Rajawaxik ri ajikib'axik rech kok pa we k'olib'al",
       "unverified": "Maj jun utz ujuch' ri xsipan ri etal, rumal ri' man kajikib'ax ta",
       "roles": "Taq ruk'amal: {{roles}}",
       "invitedBy": "Xsipan ri etal: {{inviter}}",

@@ -1050,9 +1050,9 @@ and the anchor `{hub, seq, hash}` from the inviter's own verified chain. The anc
 the invite link itself, which the inviter hands over out of band; that copy, not the server's, is
 the one the invitee trusts. Redeeming the invite makes the invitee a **pending member**: no
 chain-derived permissions, allowed to read the hub chain and verify it against the invite anchor.
-The next admin device holding role management signs a `role_grant` per invited bundle, on its own
-authority, after checking each bundle is still defined (the first admin-client job; stage 2 adds its
-other jobs to the same runner). Until a client holds an anchor from a trusted device (provisioning
+An admin holding role management approves them, and their device signs a `role_grant` per invited
+bundle, on its own authority, after checking each bundle is still defined (originally the first
+admin-client job, unattended; #3247 made it an explicit approval, below). Until a client holds an anchor from a trusted device (provisioning
 anchors are K-E's), trust on first use from the client's own genesis or verification stands.
 *Accepted on the condition that no `hub_roles` row is written except from `state_after`.*
 
@@ -1103,13 +1103,20 @@ admin device before it signs a member in). Refusal is a closed code:
 *What an admin device does with it.* It signs a `role_grant` only for the union of the bundles of
 verified records. A member with no record, any refused record, or a record also listed under another
 pending member (a code has one redeemer) is **unverified** and is never signed in; the admin may reject
-them. Bundles the job grants unattended are unchanged from #3133 (defined, within the signer's own
-permissions, never role management or a reader-purpose permission); stronger ones wait for an explicit
-approval, which signs exactly the set the admin looked at and is refused if it changed.
+them. A verified member waits for an explicit approval, whatever the bundles grant. It signs exactly the
+set the admin looked at, and is refused if that set, or what any of its bundles grants, changed before
+the grant is signed.
 
-*Residual.* The code is a bearer token: a server that has seen a real code can redeem it, and the
-record is not bound to a redeemer (the inviter did not know one when signing). The most it gets is the
-bundles the inviter chose, never wider and never for an invite nobody made. A server that withholds a
+*Amended by #3247.* **No unattended sign-in.** #3133 let an admin client sign a member in on its own
+for a bundle conferring neither role management nor a reader purpose. Since the `members` group
+exists, every role grant makes its holder a reader, so no bundle qualifies, and the job is gone on
+every client. The alternative, binding the record to its redeemer, was not taken: the inviter does
+not know the redeemer when signing, and the server handles the code at creation and at redemption,
+so nothing the redeemer proves with the code is something the server could not also prove.
+
+*Residual.* The code is a bearer token and the record is not bound to a redeemer, so who a pending
+member is rests on the approving admin checking with the person. An approval never signs wider than
+the bundles the inviter chose, nor for an invite nobody made. A server that withholds a
 later link of the inviter's user chain can hide a device removal from step 4; no verifier can tell a
 withheld link from one that never existed. *Accepted on the condition that no `hub_roles` row is
 written for a pending member before the chain lists them.*

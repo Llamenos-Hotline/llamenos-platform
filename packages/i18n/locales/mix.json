@@ -4903,8 +4903,8 @@
     },
     "pendingMembers": {
       "title": "Ñayiví ña kúu ndátu̱",
-      "description": "Ñayiví yóꞌo ni̱ kuniñúꞌú iin invitación. Aparato miíún nakachí mií ña ni̱ firma ña ni̱ taxi invitación nu̱ú ñayiví; ndiꞌi ña ka̱ ndátu̱ miíún yóꞌo.",
-      "needsApproval": "Xíniñúꞌú ña nakachí miíún: rol ka̱ nu̱ú ña nakachí mií",
+      "description": "Ñayiví yóꞌo ni̱ kuniñúꞌú iin invitación. Tá nakachí miíún iin ñayivi, kúu kaꞌvi aparato ña datos hub yóꞌo; ña kán ndakatuꞌún miíún nu̱ú iin iin ñayivi tá ni̱ kivi ña vitin.",
+      "needsApproval": "Xíniñúꞌú ña nakachí miíún tá kivi ña nu̱ú hub yóꞌo",
       "unverified": "Ñá yóꞌo firma va̱ꞌa ña ni̱ taxi invitación, sa̱ ma kúu nakachí ña",
       "roles": "Rol: {{roles}}",
       "invitedBy": "Ni̱ taxi invitación: {{inviter}}",

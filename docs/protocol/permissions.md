@@ -376,18 +376,25 @@ used to break when the catalogue grew:
     declares them (§2.4.2).
 
   Everywhere else they are version-2 ids.
+- **Nobody joins a hub without an admin's approval.** Redeeming an invite makes a user a pending
+  member, and no admin client signs a pending member in on its own, whatever the invited role
+  (#3247). Every member of a hub reads what is sealed to its `members` group, and the server is the
+  only source for which key redeemed an invite: the inviter's signature covers the roles, not the
+  redeemer. An admin approves each person on the users page (desktop) or the invites screen (iOS,
+  Android), after checking with them that they just joined. The approving device signs exactly the
+  roles the verified invites name. It checks again on the head it signs on that it still manages
+  roles and that none of those roles was redefined since it verified them.
 - **What a device signs with nobody looking, and what waits for an admin.** No signature may cover
   permissions nobody saw, so the desktop admin job `adopt-catalog`, which runs unattended every
-  minute, signs an upgrade only when **all** of it is content the client computed itself and would
-  grant unattended anyway:
+  minute, signs an upgrade only when **all** of it is content the client computed itself and may
+  sign unattended:
   - every re-signed bundle is a **shipped default role**, and its new set is the client's **own**
     definition of that role at the shipped version (`shippedCatalogPlan`). The server is not asked
     for it;
   - every re-sign is **growth and nothing else**: nothing removed, and only ids introduced after the
     version that bundle was signed under added. A shipped role whose own definition changed is still
     part of the upgrade, never dropped from it, and makes it an admin's to confirm;
-  - every re-signed bundle passes the same `autoGrantable` rule that signs pending members in. That
-    rule is called directly, not re-implemented. It refuses a bundle that confers role management
+  - every re-signed bundle passes the `autoGrantable` rule. It refuses a bundle that confers role management
     or any reader-purpose permission, or that grants anything the signing device does not already
     hold.
 

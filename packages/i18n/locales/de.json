@@ -4905,8 +4905,8 @@
     },
     "pendingMembers": {
       "title": "Ausstehende Mitglieder",
-      "description": "Diese Personen haben eine Einladung eingelöst. Ihr Gerät bestätigt automatisch, was ihre einladende Person unterschrieben hat; alles darüber hinaus wartet hier auf Sie.",
-      "needsApproval": "Braucht Ihre Freigabe: Die Rollen gehen über das hinaus, was automatisch bestätigt wird",
+      "description": "Diese Personen haben eine Einladung eingelöst. Mit Ihrer Freigabe kann das Gerät der Person die Daten dieses Hubs lesen. Fragen Sie deshalb vorher bei jeder Person nach, ob sie gerade beigetreten ist.",
+      "needsApproval": "Braucht Ihre Freigabe, um diesem Hub beizutreten",
       "unverified": "Keine gültige Unterschrift der einladenden Person, daher können sie nicht bestätigt werden",
       "roles": "Rollen: {{roles}}",
       "invitedBy": "Eingeladen von {{inviter}}",

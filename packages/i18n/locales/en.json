@@ -4949,8 +4949,8 @@
     },
     "pendingMembers": {
       "title": "Pending members",
-      "description": "These people redeemed an invite. Your device signs in what their inviter signed for; anything stronger waits here for you.",
-      "needsApproval": "Needs your approval: the roles go beyond what is signed in automatically",
+      "description": "These people redeemed an invite. Approving someone lets their device read this hub's data, so check with each person first that they've just joined.",
+      "needsApproval": "Needs your approval to join this hub",
       "unverified": "No valid inviter signature, so they cannot be signed in",
       "roles": "Roles: {{roles}}",
       "invitedBy": "Invited by {{inviter}}",

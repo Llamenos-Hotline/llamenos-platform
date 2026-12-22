@@ -1316,8 +1316,7 @@ export function setMemberBundles(hubId: string, signer: string, user: string, bu
  * Sign `member` into the hub: append the `role_grant`s `intents` decides
  * ({@link appendIntents}), then, in the same hold of the hub's queue, rotate
  * every group those grants gave its first member ({@link rotateForFirstMember}).
- * The pending-member paths (the admin job `sign-pending-members` and an
- * admin's explicit approval) sign through here, as `setMemberBundles` does for
+ * An admin's approval of a pending member signs through here, as `setMemberBundles` does for
  * a role change. Rejects only if the grants do not land; the rotation reports
  * its own failure and stays pending for `maintain-groups`.
  */

@@ -367,7 +367,7 @@ object SimulationClient {
     }
 
     /**
-     * Sign a pending member in, as the admin-client job does (`AdminJobRunner`,
+     * Sign a pending member in, as an admin's approval does (`AdminJobRunner.approve`,
      * src/client/lib/admin-jobs.ts): redeeming an invite makes [pubkey] a PENDING
      * member of [hubId], holding nothing until an admin device signs a
      * `role_grant` for each bundle the invite chose (#3133). Throws if they are

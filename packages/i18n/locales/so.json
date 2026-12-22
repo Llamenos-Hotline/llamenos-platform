@@ -4903,8 +4903,8 @@
     },
     "pendingMembers": {
       "title": "Xubnaha sugaya",
-      "description": "Dadkani waxay isticmaaleen casuumad. Qalabkaagu si toos ah ayuu u xaqiijiyaa waxa uu saxeexay qofkii casuumay; wax kasta oo ka badan waxay halkan ku sugayaan adiga.",
-      "needsApproval": "Waxay u baahan tahay oggolaanshahaaga: doorarku way ka badan yihiin waxa si toos ah loo xaqiijiyo",
+      "description": "Dadkani waxay isticmaaleen casuumad. Oggolaanshaha qof wuxuu u oggolaanayaa qalabkiisa inuu akhriyo xogta xaruntan, markaa marka hore qof kasta ka hubi inuu hadda ku biiray.",
+      "needsApproval": "Waxay u baahan tahay oggolaanshahaaga si uu ugu biiro xaruntan",
       "unverified": "Ma jiro saxiix sax ah oo ka yimid qofkii casuumay, sidaa darteed lama xaqiijin karo",
       "roles": "Doorar: {{roles}}",
       "invitedBy": "Waxaa casuumay {{inviter}}",

@@ -674,9 +674,8 @@ class HubChainService @Inject constructor(
     /**
      * Sign [member] into the hub: append the `role_grant`s [intents] decides
      * ([appendIntents]), then, in the same hold of the hub's queue, rotate every group
-     * those grants gave its first member ([rotateForFirstMemberNow]). The pending-member
-     * paths ([AdminJobRunner]'s `sign-pending-members` and an admin's approval) sign
-     * through here, as [setMemberBundles] does for a role change. Throws only if the
+     * those grants gave its first member ([rotateForFirstMemberNow]). An admin's approval
+     * of a pending member ([AdminJobRunner.approve]) signs through here, as [setMemberBundles] does for a role change. Throws only if the
      * grants do not land; the rotation stays pending for `maintain-groups` if it cannot.
      */
     suspend fun signMemberIn(hubId: String, member: String, intents: suspend (HubChainVerified) -> List<JsonObject>): HubChainVerified {

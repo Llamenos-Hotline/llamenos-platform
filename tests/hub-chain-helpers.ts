@@ -240,7 +240,8 @@ async function currentAnchor(request: APIRequestContext, hubId: string, signerSe
 }
 
 /**
- * Sign a pending member in, as the admin-client job does (src/client/lib/admin-jobs.ts):
+ * Sign a pending member in, as an admin's approval does
+ * (`approvePendingMember`, src/client/lib/admin-jobs.ts):
  * a role_grant for each bundle their invite chose.
  */
 export async function admitPendingMemberViaChain(

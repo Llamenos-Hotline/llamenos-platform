@@ -36,12 +36,11 @@ import org.llamenos.hotline.hub.HubChainService
 import javax.inject.Inject
 
 /**
- * The pending members the admin job will not sign in on its own (#3142): ones
- * whose inviter signed for bundles stronger than it grants unattended (role
- * management, a reader of sealed content, or beyond this device's own
- * permissions), and ones with no valid inviter signature. The first can be
- * approved — this device then signs the grants — and both can be rejected.
- * Decided from inviter signatures this device verified in the crate.
+ * The people who redeemed an invite and wait for an admin (#3142, #3247). No device signs
+ * one in on its own: a hub member reads the content sealed to its members, and which key
+ * redeemed an invite is the server's answer. One whose invite an inviter signed can be
+ * approved — this device then signs the grants — and one with no valid inviter signature
+ * can only be rejected. Decided from inviter signatures this device verified in the crate.
  */
 @HiltViewModel
 class PendingMembersViewModel @Inject constructor(
@@ -68,8 +67,8 @@ class PendingMembersViewModel @Inject constructor(
             return
         }
         // Could not ask or check: keep what was shown.
-        val all = runCatching { AdminJobRunner.review(hubChain, apiService, hubId, signer, verified.state) }.getOrNull() ?: return
-        _state.value = _state.value.copy(reviews = all.filter { it.decision !is AdminJobRunner.Companion.Decision.Unattended })
+        val all = runCatching { AdminJobRunner.review(hubChain, apiService, hubId) }.getOrNull() ?: return
+        _state.value = _state.value.copy(reviews = all)
     }
 
     /** Approve a pending member: sign exactly the bundles the admin looked at. */

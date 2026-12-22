@@ -114,9 +114,8 @@ struct InviteView: View {
 
     // MARK: - Pending members (#3142)
 
-    /// Members the admin job will not sign in on its own. A verified member whose
-    /// roles are stronger than are signed in automatically can be approved; one
-    /// with no valid inviter signature can only be rejected.
+    /// People who redeemed an invite and wait for an admin. One whose invite an inviter
+    /// signed can be approved; one with no valid inviter signature can only be rejected.
     @ViewBuilder
     private var pendingMembersSection: some View {
         if !viewModel.pendingReviews.isEmpty {
