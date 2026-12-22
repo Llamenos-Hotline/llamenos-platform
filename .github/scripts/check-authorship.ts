@@ -200,8 +200,8 @@ export function evaluate(pr: PrFacts): Verdict {
     return { kind: "unknown", reason: "no-commit-count" };
   }
   if (pr.commits.length === 0) return { kind: "unknown", reason: "no-commits" };
-  // The list endpoint silently stops at 250. A list shorter than what the PR says
-  // it has is a partial view, and a partial view cannot be a pass.
+  // A list of a different length than the PR says it has is not the PR's commits,
+  // and a partial view cannot be a pass.
   if (pr.commits.length !== pr.commitCount) return { kind: "unknown", reason: "commit-list-incomplete" };
 
   const facts = pr.commits.map((c) => ({
@@ -214,6 +214,8 @@ export function evaluate(pr: PrFacts): Verdict {
     if (f.author === null) return { kind: "unknown", reason: "commit-author-unreadable" };
     if (f.committer === null) return { kind: "unknown", reason: "commit-committer-unreadable" };
   }
+  // The count only proves completeness if no commit is listed twice.
+  if (new Set(facts.map((f) => f.sha)).size !== facts.length) return { kind: "unknown", reason: "commit-list-incomplete" };
 
   const findings: Finding[] = [];
   if (!rule.prAuthors.includes(author)) findings.push({ field: "pr-author" });
@@ -235,7 +237,7 @@ const UNKNOWN_TEXT: Record<UnknownReason, string> = {
   "no-commit-count": "the PR's commit count could not be read",
   "no-commits": "the PR reports no commits to check",
   "commit-list-incomplete":
-    "the commit list is not provably complete (the API returned a different number of commits than the PR has — it stops at 250)",
+    "the commit list is not provably complete (the API did not return exactly as many distinct commits as the PR has)",
   "commit-sha-unreadable": "a commit's SHA could not be read",
   "commit-author-unreadable": "a commit's author could not be read",
   "commit-committer-unreadable": "a commit's committer could not be read",
@@ -296,6 +298,7 @@ interface ApiPull {
   number?: unknown;
   user?: { login?: unknown } | null;
   head?: { ref?: unknown; sha?: unknown } | null;
+  base?: { sha?: unknown } | null;
   commits?: unknown;
 }
 interface ApiCommit {
@@ -344,20 +347,26 @@ export function readEvent(raw: string): { number: number; headSha: string } {
   return { number, headSha };
 }
 
-async function readPr(repo: string, apiUrl: string, token: string, event: { number: number; headSha: string }): Promise<PrFacts> {
-  const base = `${apiUrl}/repos/${repo}/pulls/${event.number}`;
-  const pull = await api<ApiPull>(base, token);
+export async function readPr(repo: string, apiUrl: string, token: string, event: { number: number; headSha: string }): Promise<PrFacts> {
+  const repoUrl = `${apiUrl}/repos/${repo}`;
+  const pull = await api<ApiPull>(`${repoUrl}/pulls/${event.number}`, token);
   // The PR is read fresh, not from the event snapshot, so a re-run cannot judge a
   // stale body. If the head has moved since this run started, THIS run's head is
   // no longer what is being judged and a newer run owns it: no verdict here.
   if (pull.head?.sha !== event.headSha) {
     throw new LookupError("the PR head moved after this run started; the newer run judges it");
   }
+  const baseSha = pull.base?.sha;
+  if (typeof baseSha !== "string" || !SHA.test(baseSha)) throw new LookupError("the PR names no base commit");
+  // NOT `/pulls/{n}/commits`: GitHub caps that list at 250 however it is paged
+  // (#3970). The compare endpoint is `git log base..head` and pages through all of
+  // them; `evaluate` holds its length to `pull.commits`.
   const commits: CommitFacts[] = [];
-  for (let page = 1; page <= 3; page++) {
-    const batch = await api<ApiCommit[]>(`${base}/commits?per_page=100&page=${page}`, token);
+  for (let page = 1; ; page++) {
+    const batch = (await api<{ commits?: unknown }>(`${repoUrl}/compare/${baseSha}...${event.headSha}?per_page=100&page=${page}`, token))
+      .commits;
     if (!Array.isArray(batch)) throw new LookupError("the commit list was not a list");
-    for (const c of batch) {
+    for (const c of batch as ApiCommit[]) {
       commits.push({ sha: c.sha, authorEmail: c.commit?.author?.email, committerEmail: c.commit?.committer?.email });
     }
     if (batch.length < 100) break;

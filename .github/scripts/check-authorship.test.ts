@@ -1,6 +1,6 @@
 // Offline tests for the authorship gate's verdict logic (#2916). The API half is
 // exercised by running the gate itself in CI; here the facts are handed in.
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   DEPENDABOT,
@@ -9,6 +9,7 @@ import {
   OPERATOR,
   evaluate,
   readEvent,
+  readPr,
   render,
   ruleFor,
   type CommitFacts,
@@ -129,6 +130,7 @@ describe("evaluate — could not establish (never green, and not 'not allowed')"
     ["fractional commit count", pr({ commitCount: 1.5 })],
     ["no commits at all", pr({ commits: [], commitCount: 0 })],
     ["list shorter than the PR (API truncation)", pr({ commits: [commit(1, FLEET.email)], commitCount: 300 })],
+    ["a repeated commit standing in for a missing one", pr({ commits: [commit(1, FLEET.email), commit(1, FLEET.email)] })],
     ["list longer than the PR", pr({ commits: [commit(1, FLEET.email), commit(2, FLEET.email)], commitCount: 1 })],
     ["unreadable sha", pr({ commits: [{ sha: "abc", authorEmail: FLEET.email, committerEmail: FLEET.email }] })],
     ["null author email", pr({ commits: [{ sha: sha(1), authorEmail: null, committerEmail: FLEET.email }] })],
@@ -178,6 +180,66 @@ describe("render — exit codes and injection safety", () => {
   test("a not-allowed verdict locates the commit by position and sha", () => {
     const text = render(evaluate(pr({ commits: [commit(1, FLEET.email), commit(2, "s@e.x")] }))).lines.join("\n");
     expect(text).toContain(`commit 2 of 2 (${sha(2)})`);
+  });
+});
+
+describe("readPr — every commit of the PR, past the 250th (#3970)", () => {
+  const base = "b".repeat(40);
+  const apiCommit = (c: CommitFacts) => ({
+    sha: c.sha,
+    commit: { author: { email: c.authorEmail }, committer: { email: c.committerEmail } },
+  });
+  const series = (n: number) => Array.from({ length: n }, (_, i) => commit(i + 1, FLEET.email));
+  let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">> | undefined;
+  afterEach(() => fetchSpy?.mockRestore());
+
+  // GitHub as observed on a 261-commit PR: `/pulls/{n}/commits` stops at 250
+  // however it is paged, while the compare endpoint pages through all of them.
+  const github = (listed: CommitFacts[], over: { commitCount?: number; baseSha?: unknown } = {}) => {
+    const head = listed[listed.length - 1]!.sha;
+    fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: string) => {
+      const url = new URL(input);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const slice = (all: CommitFacts[]) => all.slice((page - 1) * 100, page * 100).map(apiCommit);
+      if (url.pathname === "/repos/o/r/pulls/5") {
+        return Response.json({
+          user: { login: OPERATOR.login },
+          head: { ref: "fleet/infra/3970", sha: head },
+          base: { sha: "baseSha" in over ? over.baseSha : base },
+          commits: over.commitCount ?? listed.length,
+        });
+      }
+      if (url.pathname === "/repos/o/r/pulls/5/commits") return Response.json(slice(listed.slice(0, 250)));
+      if (url.pathname === `/repos/o/r/compare/${base}...${head}`) {
+        return Response.json({ total_commits: listed.length, commits: slice(listed) });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch);
+    return readPr("o/r", "https://api.test", "t", { number: 5, headSha: head as string });
+  };
+
+  for (const n of [1, 100, 250, 251, 261, 300]) {
+    test(`a clean ${n}-commit PR is allowed, with every commit judged`, async () => {
+      expect(evaluate(await github(series(n)))).toMatchObject({ kind: "allowed", commits: n });
+    });
+  }
+  test("a stray identity past the 250th commit is found", async () => {
+    const commits = series(261);
+    commits[259] = commit(260, "stray@example.com", FLEET.email);
+    const v = evaluate(await github(commits));
+    if (v.kind !== "not-allowed") throw new Error("expected not-allowed");
+    expect(v.findings).toEqual([{ field: "commit-author", position: 260, of: 261, sha: sha(260) }]);
+  });
+  test("a list shorter than pull.commits fails closed", async () => {
+    const v = evaluate(await github(series(260), { commitCount: 261 }));
+    expect(v).toEqual({ kind: "unknown", reason: "commit-list-incomplete" });
+  });
+  test("a list longer than pull.commits fails closed", async () => {
+    const v = evaluate(await github(series(262), { commitCount: 261 }));
+    expect(v).toEqual({ kind: "unknown", reason: "commit-list-incomplete" });
+  });
+  test("an unreadable base SHA is a failed lookup, not a verdict", async () => {
+    await expect(github(series(2), { baseSha: "main" })).rejects.toThrow("base commit");
   });
 });
 
