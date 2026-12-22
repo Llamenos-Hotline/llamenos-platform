@@ -28,6 +28,7 @@ import '../mocks/llamenos-crypto-ffi'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
+import { parsePhoneNumberFromString } from 'libphonenumber-js/min'
 import { createServices, type Services } from '../../services'
 import { BanKeyReplacedError } from '../../services/records'
 import { banHash, banKeyFingerprint, callBanLookup } from '../../lib/crypto'
@@ -51,7 +52,8 @@ const REPLACEMENT_KEY = 'f'.repeat(64)
 const ADMIN = 'ad'.repeat(32)
 const HUB = 'hub-continuity'
 const OTHER_HUB = 'hub-other'
-const NUMBER = '+15550100707'
+const NUMBER = '+12125550187'
+const OTHER_NUMBER = '+12125550143'
 
 /** A sealed ban reason in wire shape, addressed to the transitional admin recipient (#2191). */
 const sealed = (tag: string) => ({
@@ -89,6 +91,40 @@ const hubList = async (app: Hono<AppEnv>, hubId = HUB) =>
   (await (await app.request(`/hubs/${hubId}/bans`)).json()) as { bans: { phoneHash: string }[]; reentries: ListedReentry[] }
 const platformList = async (app: Hono<AppEnv>) =>
   (await (await app.request('/admin/bans')).json()) as { bans: { phoneHash: string }[]; reentries: ListedReentry[] }
+
+/**
+ * Whether one stored value gives away `phone`. Every form a number is accepted in (E.164, `00`
+ * prefix, digits only, national, punctuated) contains the national number once the separators
+ * are gone. The last four digits count only as a whole value or JSON string: as a substring
+ * they turn up in unrelated digits (#3953).
+ */
+function holdsNumber(value: string, phone: string): boolean {
+  const lastFour = phone.slice(-4)
+  return (
+    value.replace(/[\s().+-]/g, '').includes(parsePhoneNumberFromString(phone)!.nationalNumber) ||
+    value === lastFour ||
+    value.includes(`"${lastFour}"`)
+  )
+}
+
+/**
+ * Every column in the database holding `phone` in plaintext, as `schema.table.column`. Date and
+ * time columns are not read: their digits are the clock's, not a caller's.
+ */
+async function columnsHolding(phone: string): Promise<string[]> {
+  const columns = await fresh.raw<{ schema: string; table: string; column: string }[]>`
+    SELECT table_schema AS "schema", table_name AS "table", column_name AS "column"
+    FROM information_schema.columns
+    WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND udt_name !~ '^_?(date|time)'`
+  const holding: string[] = []
+  for (const { schema, table, column } of columns) {
+    const rows = await fresh.raw<{ value: string }[]>`
+      SELECT ${fresh.raw(column)}::text AS value FROM ${fresh.raw(schema)}.${fresh.raw(table)}
+      WHERE ${fresh.raw(column)} IS NOT NULL`
+    if (rows.some((row) => holdsNumber(row.value, phone))) holding.push(`${schema}.${table}.${column}`)
+  }
+  return holding
+}
 
 async function banViaRoute(app: Hono<AppEnv>, hubId: string, phone: string, reason: string) {
   // The reason is sealed on the client; the route only ever sees ciphertext (#2191).
@@ -160,7 +196,7 @@ describe('a replaced key is detected, never silently run with', () => {
     const original = boot(KEY)
     await original.services.records.reconcileBanKey(banKeyFingerprint(KEY))
     await banViaRoute(original.app, HUB, NUMBER, 'harassment')
-    await banViaRoute(original.app, OTHER_HUB, '+15550100808', 'spam')
+    await banViaRoute(original.app, OTHER_HUB, OTHER_NUMBER, 'spam')
     const oldDigest = banHash(NUMBER, hubScope(HUB), KEY)
 
     const replaced = boot(REPLACEMENT_KEY)
@@ -187,13 +223,49 @@ describe('a replaced key is detected, never silently run with', () => {
     // Nothing that re-identifies the number survives: not the digest, not the number.
     const stored = JSON.stringify(await fresh.raw`SELECT * FROM ban_reentries`) + JSON.stringify(await fresh.raw`SELECT * FROM ban_key_check`)
     expect(stored).not.toContain(oldDigest)
-    expect(stored).not.toContain(NUMBER)
-    expect(stored).not.toContain(NUMBER.slice(-4))
 
     // The next boot with the new key is quiet, and a ban entered again enforces.
     expect(await replaced.services.records.reconcileBanKey(fingerprint)).toEqual({ outcome: 'unchanged' })
     await banViaRoute(replaced.app, HUB, NUMBER, 'harassment')
     expect(await replaced.services.records.checkBan(callBanLookup(NUMBER, HUB, REPLACEMENT_KEY))).toBe(true)
+
+    // Banned, retired and banned again: no column anywhere holds either number.
+    expect(await columnsHolding(NUMBER)).toEqual([])
+    expect(await columnsHolding(OTHER_NUMBER)).toEqual([])
+  })
+})
+
+describe('the plaintext-number check itself', () => {
+  it.each([
+    ['E.164', '+12125550187'],
+    ['digits only', '12125550187'],
+    ['00-prefixed', '0012125550187'],
+    ['national', '2125550187'],
+    ['punctuated national', '(212) 555-0187'],
+    ['punctuated international', '+1 212.555.0187'],
+    ['its last four digits alone', '0187'],
+  ])('reports a column holding the number as %s', async (_form, planted) => {
+    await fresh.raw`
+      INSERT INTO ban_reentries (id, banned_by, banned_at, cause) VALUES ('planted', ${planted}, now(), 'key-replaced')`
+    expect(await columnsHolding(NUMBER)).toEqual(['public.ban_reentries.banned_by'])
+  })
+
+  it.each([
+    ['the number', { note: 'called from +1 (212) 555-0187' }],
+    ['its last four digits', { last4: '0187' }],
+  ])('reports a JSON column holding %s', async (_what, planted) => {
+    await fresh.raw`
+      INSERT INTO ban_reentries (id, hub_id, encrypted_reason, reason_envelopes, banned_at, cause)
+      VALUES ('planted', ${HUB}, ${sealed('x').encryptedContent}, ${fresh.raw.json([planted])}, now(), 'key-replaced')`
+    expect(await columnsHolding(NUMBER)).toEqual(['public.ban_reentries.reason_envelopes'])
+  })
+
+  it('passes a row whose timestamps happen to contain the digits', async () => {
+    await fresh.raw`
+      INSERT INTO ban_reentries (id, banned_at, retired_at, cause)
+      VALUES ('clock', '2026-10-01T23:57:32.190187Z', '2026-10-01T23:57:32.190187Z', 'key-replaced')`
+    expect(JSON.stringify(await fresh.raw`SELECT * FROM ban_reentries`)).toContain('190187')
+    expect(await columnsHolding(NUMBER)).toEqual([])
   })
 })
 

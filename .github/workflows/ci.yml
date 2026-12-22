@@ -3513,62 +3513,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD^1 for the 'as any' step: on pull_request, HEAD is the merge
+          # commit and its first parent is the base.
+          fetch-depth: 2
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # All crypto context strings must use constants from crypto-labels, never
+      # raw "llamenos:" literals. The script takes the files from git and exits 2
+      # when a product tree it expects is gone or a file cannot be read (#3920).
       - name: Check for raw crypto label string literals
-        run: |
-          # All crypto context strings must use constants from crypto-labels,
-          # never raw "llamenos:" string literals in non-test source files.
-          VIOLATIONS=$(grep -rn '"llamenos:' \
-            --include='*.ts' --include='*.rs' --include='*.swift' --include='*.kt' \
-            --exclude-dir='node_modules' \
-            --exclude-dir='dist' \
-            --exclude-dir='target' \
-            --exclude-dir='generated' \
-            packages/protocol/ \
-            packages/crypto/src/ \
-            apps/worker/ \
-            apps/desktop/src/ \
-            apps/ios/Sources/ \
-            apps/android/app/src/main/ \
-            src/client/ \
-            2>/dev/null || true)
-
-          # Filter out allowed locations:
-          # - crypto-labels.json (source of truth)
-          # - test files
-          # - labels.rs (Rust constant definitions)
-          # - Rust doc/line comments (//! or /// or // containing "llamenos:")
-          # - Rust const definitions (pub const ... = "llamenos:...")
-          # - Rust assert_eq! in test blocks
-          # - WebSocket event tag literals ("llamenos:event" and "llamenos:provision-") used at protocol boundary
-          # - Stronghold salt in desktop lib.rs
-          FILTERED=$(echo "$VIOLATIONS" \
-            | grep -v 'crypto-labels.json' \
-            | grep -v '\.test\.' \
-            | grep -v '\.spec\.' \
-            | grep -v '/tests/' \
-            | grep -v 'labels\.rs' \
-            | grep -v '//[!/].*"llamenos:' \
-            | grep -v '//.*llamenos:' \
-            | grep -v 'pub const.*=.*"llamenos:' \
-            | grep -v 'assert_eq!' \
-            | grep -v '"llamenos:event"' \
-            | grep -v '"llamenos:provision-' \
-            | grep -v '"llamenos:stronghold' \
-            | grep -v '"llamenos://' \
-            | grep -v 'hub-event-crypto\.ts' \
-            | grep -v '#\[test\]' \
-            | grep -v 'let aad = b"llamenos:' \
-            | grep -v 'private let LABEL_' \
-            | grep -v 'private const val LABEL_' \
-            | grep -v '\*.*"llamenos:' \
-            || true)
-          if [ -n "$FILTERED" ]; then
-            echo "::error::Raw crypto label string literals found — use constants from crypto-labels instead:"
-            echo "$FILTERED"
-            exit 1
-          fi
-          echo "No raw crypto label violations found."
+        run: bun scripts/ci/check-raw-crypto-labels.ts
 
       # Pinned-index snapshots are append-only AGAINST THE MERGE BASE (#3641).
       # `label_registry_indices_are_append_only` (crypto-tests) compares the
@@ -3581,11 +3540,6 @@ jobs:
       # together. Exit 1 is a violation; exit 2 is "did not run" (no base, an
       # unreadable revision); both fail this step, which fails crypto-guardrails
       # and therefore ci-status.
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
       - name: Check pinned-index snapshots are append-only against the merge base
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -3597,22 +3551,23 @@ jobs:
       - name: Check for 'as any' in new code
         if: github.event_name == 'pull_request'
         run: |
-          # Only check files changed in this PR
-          CHANGED_TS=$(git diff --name-only origin/main...HEAD -- '*.ts' '*.tsx' | grep -v '\.test\.' | grep -v '\.spec\.' | grep -v 'node_modules' || true)
-          if [ -z "$CHANGED_TS" ]; then
-            echo "No changed TypeScript files to check."
-            exit 0
-          fi
+          # Only check files changed in this PR. A diff that cannot be computed
+          # fails the step; it is never "no files changed".
+          set -euo pipefail
+          CHANGED=$(git diff --name-only HEAD^1 HEAD -- '*.ts' '*.tsx')
           VIOLATIONS=""
-          for f in $CHANGED_TS; do
+          while IFS= read -r f; do
+            case "$f" in ''|*.test.*|*.spec.*) continue ;; esac
             [ -f "$f" ] || continue
-            HITS=$(grep -n 'as any' "$f" || true)
+            rc=0
+            HITS=$(grep -n 'as any' "$f") || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
             if [ -n "$HITS" ]; then
               VIOLATIONS="$VIOLATIONS
           $f:
           $HITS"
             fi
-          done
+          done <<< "$CHANGED"
           if [ -n "$VIOLATIONS" ]; then
             echo "::warning::Found 'as any' in changed files (prefer proper typing):$VIOLATIONS"
           fi
