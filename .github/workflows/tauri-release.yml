@@ -453,7 +453,7 @@ jobs:
               fi
             done < <(find apps/desktop/target -path '*/release/bundle/*' -type f -name "*.${ext}" | sort)
             if [ "$found" -eq 0 ]; then
-              echo "::error::No .${ext} installer was produced on ${MATRIX_OS} — bundle targets are 'all', so this is a build failure."
+              echo "::error::No .${ext} installer was produced on ${MATRIX_OS} — it is listed in bundle.targets, so this is a build failure."
               exit 1
             fi
           done

@@ -5,7 +5,7 @@
 | Tool | Install |
 |------|---------|
 | [Bun](https://bun.sh/) (v1.3.5+) | `curl -fsSL https://bun.sh/install \| bash` |
-| [Rust](https://rustup.rs/) (1.85+) | Required for desktop and crypto crate |
+| [Rust](https://rustup.rs/) (rustup installs the pinned toolchains) | Required for desktop and crypto crate |
 | [Docker + Docker Compose](https://docs.docker.com/engine/install/) | Required for backend development |
 | [mise](https://mise.jdx.dev/) | Polyglot version manager — run `mise install` once after cloning |
 
