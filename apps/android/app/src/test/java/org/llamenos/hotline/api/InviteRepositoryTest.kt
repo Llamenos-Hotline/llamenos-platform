@@ -16,6 +16,7 @@ import kotlinx.serialization.json.long
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -239,13 +240,23 @@ class InviteRepositoryTest {
     }
 
     @Test
-    fun `a redemption whose outcome is unknown still pins the anchor, and a refused one does not`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(410).setBody("""{"error":"Invite expired"}"""))
-        assertTrue(repository.redeemInvite(link).isFailure)
-        coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
-        // It may have landed: this user may already be a pending member of the hub.
-        server.enqueue(MockResponse().setResponseCode(502))
-        assertTrue(repository.redeemInvite(link).isFailure)
-        coVerify(exactly = 1) { hubChain.trustInviteAnchor(anchor) }
+    fun `the anchor is pinned before the redemption is sent, whatever the answer`() = runTest {
+        // The user can enter the app after any of these, so none may leave the hub to first use.
+        val answers = listOf(
+            MockResponse().setResponseCode(410).setBody("""{"error":"Invite expired"}"""),
+            MockResponse().setResponseCode(502),
+            MockResponse().setResponseCode(200).setBody("<html>"),
+            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+        )
+        val sentWhenPinned = mutableListOf<Int>()
+        coEvery { hubChain.trustInviteAnchor(anchor) } answers { sentWhenPinned += server.requestCount }
+        for (answer in answers) {
+            val alreadySent = server.requestCount
+            server.enqueue(answer)
+            assertTrue(repository.redeemInvite(link).isFailure)
+            assertEquals(alreadySent, sentWhenPinned.last())
+            assertTrue(server.requestCount > alreadySent)
+        }
+        assertEquals(answers.size, sentWhenPinned.size)
     }
 }

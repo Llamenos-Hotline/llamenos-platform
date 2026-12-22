@@ -2,7 +2,7 @@
  * Whatever the server answers to a redemption, the hub an invite link names is
  * never left to trust on first use (wire spec §5.7, #3133). The device key is
  * stored before the redemption is sent and the error screen offers "Go to
- * login", so an anchor pinned only on a clean success would leave the next
+ * login", so an anchor pinned only after a clean success would leave the next
  * login unpinned.
  *
  * The real onboarding page, API client and hub-chain module run here; the
@@ -77,16 +77,21 @@ describe('the invite link\'s anchor at onboarding', () => {
     ['a 5xx', async () => new Response('bad gateway', { status: 502 })],
     ['no answer', async () => { throw new TypeError('connection lost') }],
     ['an unreadable success', async () => new Response('<html>', { status: 200 })],
-  ])('is pinned when the outcome is unknown: %s', async (_name, redeem) => {
+    ['a refusal', async () => Response.json({ error: 'Invalid, expired, or already-used invite code' }, { status: 400 })],
+  ])('is pinned when the redemption fails: %s', async (_name, redeem) => {
     page.redeem = redeem
     await redeemThroughThePage('onboarding-error')
     expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
   })
 
-  it('is not pinned when the server refused the invite', async () => {
-    page.redeem = async () => Response.json({ error: 'Invalid, expired, or already-used invite code' }, { status: 400 })
-    await redeemThroughThePage('onboarding-error')
-    expect(await getHubChainAnchor('hub-1')).toBeNull()
+  it('is pinned before the redemption is sent, so closing the app while it is unanswered leaves it pinned', async () => {
+    let whenSent: unknown
+    page.redeem = async () => {
+      whenSent = await getHubChainAnchor('hub-1')
+      return admittedTo('hub-1')()
+    }
+    await redeemThroughThePage('onboarding-download-backup')
+    expect(whenSent).toEqual(PINNED)
   })
 
   it('is pinned for both hubs when the server admits the device to another one, and the admission is refused', async () => {

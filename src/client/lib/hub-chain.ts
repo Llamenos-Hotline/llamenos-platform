@@ -1458,35 +1458,26 @@ export class InviteHubMismatchError extends Error {
 }
 
 /**
- * Redeem an invite and take the link's `anchor` as this device's trusted
- * anchor. The device's key is already stored by now, so whatever the server
- * answers, a login can follow: the hub the link names is never left to first use.
+ * Redeem an invite, taking the link's `anchor` as this device's trusted anchor
+ * BEFORE the redemption is sent. The device's key is already stored by now, so
+ * a login can follow whatever the server answers, a refusal or nothing at all
+ * included: its answer never decides whether the hub the link names is left to
+ * first use. A bare code has no anchor and verifies on first use.
  *
- * - Refused (4xx): nothing was admitted, and nothing is pinned.
- * - No answer, a 5xx or an unreadable one: the redemption may have landed, so
- *   the anchor is pinned, and the failure is rethrown.
- * - Admitted to another hub than the link names: refused. The inviter vouched
- *   for one chain only, so its anchor is pinned for BOTH hubs. The other hub's
- *   chain cannot contain that link, so it stays a fork after this screen is
- *   gone, instead of being taken on first use at the next login.
+ * A server that admits this device to another hub than the link names is
+ * refused, and the anchor is pinned for that hub too: the inviter vouched for
+ * one chain only, and the other hub's chain cannot contain that link, so it
+ * stays a fork after the refusal is off the screen, never taken on first use.
  */
 export async function redeemAnchoredInvite(
   code: string,
   auth: { pubkey: string; timestamp: number; token: string },
   anchor: InviteAnchor | null,
 ): Promise<void> {
-  let admittedTo: string
-  try {
-    admittedTo = (await redeemInvite(code, auth.pubkey, auth.timestamp, auth.token)).hubId
-  } catch (err) {
-    const refused = err instanceof ApiError && err.status >= 400 && err.status < 500
-    if (anchor && !refused) await trustInviteAnchor(anchor)
-    throw err
-  }
-  if (!anchor) return
-  await trustInviteAnchor(anchor)
-  if (admittedTo !== anchor.hub) {
-    await trustInviteAnchor({ ...anchor, hub: admittedTo })
+  if (anchor) await trustInviteAnchor(anchor)
+  const { hubId } = await redeemInvite(code, auth.pubkey, auth.timestamp, auth.token)
+  if (anchor && hubId !== anchor.hub) {
+    await trustInviteAnchor({ ...anchor, hub: hubId })
     throw new InviteHubMismatchError()
   }
 }

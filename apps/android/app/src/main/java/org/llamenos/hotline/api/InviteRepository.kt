@@ -50,13 +50,15 @@ class InviteRepository @Inject constructor(
      *
      * The redeemer is a pending member now (#3133), and [anchor] — the inviter's verified
      * chain head, carried by the link and never by the server — becomes this device's
-     * trusted anchor for the hub before anything loads its chain (wire spec §5.7). A bare
-     * code has none and verifies on first use. An anchor naming another hub than the one the
-     * server admitted this device to is refused, and pinned for both: the inviter vouched for
-     * one chain only, and the other hub's chain cannot contain that link, so it stays a fork
-     * after the refusal is off the screen instead of being taken on first use. When the
-     * outcome is unknown (anything but a 4xx) the redemption may have landed, so the anchor
-     * is taken then too.
+     * trusted anchor for the hub before the redemption is sent (wire spec §5.7). The device's
+     * keys exist by now and the user can enter the app after any answer, a refusal or none
+     * included, so the answer never decides whether that hub is left to first use. A bare
+     * code has no anchor and verifies on first use.
+     *
+     * An anchor naming another hub than the one the server admitted this device to is
+     * refused, and pinned for that hub too: the inviter vouched for one chain only, and the
+     * other hub's chain cannot contain that link, so it stays a fork after the refusal is
+     * off the screen, never taken on first use.
      *
      * @return [Result.success] once the server has registered the identity as
      *   a pending member; [Result.failure] with [ApiException] (HTTP status in
@@ -72,28 +74,20 @@ class InviteRepository @Inject constructor(
 
             val token = cryptoService.createAuthTokenWithoutNonce("POST", REDEEM_PATH)
 
-            val redeemed = try {
-                apiService.request<RedeemInviteResponse>(
-                    "POST",
-                    REDEEM_PATH,
-                    RedeemInviteRequest(
-                        code = normalized,
-                        pubkey = token.pubkey,
-                        timestamp = token.timestamp,
-                        token = token.token,
-                    ),
-                )
-            } catch (e: Exception) {
-                val refused = e is ApiException && e.code in 400..499
-                if (!refused && anchor != null) hubChain.trustInviteAnchor(anchor)
-                throw e
-            }
-            if (anchor != null) {
-                hubChain.trustInviteAnchor(anchor)
-                if (anchor.hub != redeemed.hubID) {
-                    hubChain.trustInviteAnchor(InviteAnchor(hash = anchor.hash, hub = redeemed.hubID, seq = anchor.seq))
-                    throw HubChainService.AnchorForkException("the invite's anchor names another hub")
-                }
+            if (anchor != null) hubChain.trustInviteAnchor(anchor)
+            val redeemed = apiService.request<RedeemInviteResponse>(
+                "POST",
+                REDEEM_PATH,
+                RedeemInviteRequest(
+                    code = normalized,
+                    pubkey = token.pubkey,
+                    timestamp = token.timestamp,
+                    token = token.token,
+                ),
+            )
+            if (anchor != null && anchor.hub != redeemed.hubID) {
+                hubChain.trustInviteAnchor(InviteAnchor(hash = anchor.hash, hub = redeemed.hubID, seq = anchor.seq))
+                throw HubChainService.AnchorForkException("the invite's anchor names another hub")
             }
         }
     }

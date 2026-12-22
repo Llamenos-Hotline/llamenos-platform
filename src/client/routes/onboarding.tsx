@@ -296,9 +296,8 @@ function OnboardingPage() {
       // a hard 401 (#1389).
       const tokenJson = await createNoncelessAuthToken(Date.now(), 'POST', '/api/invites/redeem')
       const parsed = JSON.parse(tokenJson) as { timestamp: number; token: string }
-      // A pending member after this (#3133). The link's anchor becomes this
-      // device's trusted anchor, whatever the server answers short of a refusal;
-      // a bare code verifies on first use.
+      // A pending member after this (#3133), with the link's anchor pinned
+      // whatever the server answers.
       await redeemAnchoredInvite(inviteCode, { pubkey: result.publicKey, ...parsed }, inviteAnchor)
 
       // Generate recovery key (shown to user instead of device key)

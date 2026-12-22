@@ -393,15 +393,15 @@ final class InviteEnrollmentTests: XCTestCase {
         XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor)
     }
 
-    func testAnUnknownOutcomePinsTheAnchorAtOnce() async throws {
-        let replies: [InviteStubURLProtocol.Reply] = [.status(502, "bad gateway"), .transportError, .status(200, "<html>")]
+    func testAFailedRedemptionLeavesTheAnchorPinned() async throws {
+        let replies: [InviteStubURLProtocol.Reply] = [.status(502, "bad gateway"), .transportError, .status(200, "<html>"), .status(400, "{}")]
         for reply in replies {
             let chain = try await pendingLink(hub: "hub-1")
             InviteStubURLProtocol.reset { _ in reply }
 
             let redeemed = await enrollment.redeem()
 
-            // The user can carry on without retrying, so it cannot wait for the retry.
+            // The user can carry on from the error screen without retrying.
             XCTAssertFalse(redeemed, "\(reply)")
             XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor, "\(reply)")
         }
@@ -423,14 +423,17 @@ final class InviteEnrollmentTests: XCTestCase {
         XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor)
     }
 
-    func testARefusedInvitePinsNothing() async throws {
+    func testTheAnchorIsPinnedBeforeTheRedemptionIsSent() async throws {
         let chain = try await pendingLink(hub: "hub-1")
-        InviteStubURLProtocol.reset { _ in .status(400, "{}") }
+        var whenSent: HubChainService.Head?
+        InviteStubURLProtocol.reset { _ in
+            whenSent = try? chain.anchor(hubId: "hub-1")
+            return .status(200, #"{"ok":true,"hubId":"hub-1","pending":true}"#)
+        }
 
-        let redeemed = await enrollment.redeem()
+        _ = await enrollment.redeem()
 
-        XCTAssertFalse(redeemed)
-        XCTAssertNil(try chain.anchor(hubId: "hub-1"))
+        XCTAssertEqual(whenSent, linkAnchor, "an app closed while the request is unanswered must hold the anchor")
     }
 
     func testAnAdmissionToAnotherHubIsRefusedAndPinnedForBoth() async throws {
