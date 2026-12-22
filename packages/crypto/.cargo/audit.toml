@@ -1,13 +1,8 @@
 [advisories]
-# No advisory is ignored for this crate.
+# Every ignore here is also in the repo's deny.toml, with the same dated reason.
 #
 # `cargo audit` scans Cargo.lock, which is feature-agnostic: it lists every
 # optional dependency in the resolved graph whether or not a feature enables it.
-# That is why this file used to carry three ignores (RUSTSEC-2026-0387,
-# -0331, -0330), all of them reached only through the default-off `mls` feature
-# (openmls -> hpke-rs / elliptic-curve 0.13). The `mls` feature is gone (#3201),
-# and with it those lockfile entries and the old `curve25519-dalek` 4.1.x
-# (RUSTSEC-2026-0620), so the allowlist is empty.
 #
 # HOW TO CHECK AN IGNORE IS STILL NEEDED: empty the list and run `cargo audit`.
 # Anything that no longer fires is dead config and must be deleted. A new ignore
@@ -17,7 +12,8 @@
 #
 # Informational warnings (unmaintained crates with no patched release) do not
 # fail `cargo audit`, which CI runs without `-D warnings`. They stay visible
-# rather than ignored — for example RUSTSEC-2026-0374 (basic-toml), reached only
-# as a build-time dependency of uniffi_bindgen's askama and absent from every
-# shipped binary.
-ignore = []
+# rather than ignored, unless deny.toml has to ignore one: cargo-deny does fail
+# on them.
+ignore = [
+  "RUSTSEC-2026-0374", # basic-toml 0.1.10 unmaintained, no vulnerability; build-time only, never shipped in an app or the server library: askama_derive <- uniffi_bindgen, compiled only under packages/crypto's `uniffi-bindgen` feature. No uniffi release drops it (0.33.0 still requires askama ^0.16, and askama 0.16.1 depends on it; askama's switch to toml is unreleased, checked 2026-12-22). Review at the next uniffi or askama release [expires 2027-03-19]
+]
