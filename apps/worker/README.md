@@ -17,9 +17,17 @@ Bun HTTP server — the Llamenos backend. Built with [Hono](https://hono.dev/) r
 
 ## Running Locally
 
+The server loads the shared crypto crate as a native library, so it needs a [Rust](https://rustup.rs/) toolchain to build it first.
+
 ```bash
-# Start backing services first (PostgreSQL, RustFS)
-docker compose -f deploy/docker/docker-compose.dev.yml up -d
+# Build the crypto library (again after a change to packages/crypto/)
+bun run crypto:build:server
+
+# Start backing services (PostgreSQL, RustFS)
+docker compose -f deploy/docker/docker-compose.dev.yml up -d --wait
+
+# Create the database schema (first run, and after a pull that adds migrations)
+bun run db:migrate
 
 # Start the server with file watching
 bun run dev:server

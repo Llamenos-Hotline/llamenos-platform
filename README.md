@@ -115,9 +115,10 @@ The app auto-updates when new versions are available.
 
 ### Prerequisites
 
+- [mise](https://mise.jdx.dev/) — runs `mise run setup` and installs the pinned tool versions
 - [Bun](https://bun.sh/) 1.5.0 — runtime and package manager (the exact version `.mise.toml` and CI pin)
 - [Docker](https://docs.docker.com/get-docker/) — local backing services (PostgreSQL, object storage)
-- [Rust](https://rustup.rs/) — only needed for Tauri desktop or crypto builds
+- [Rust](https://rustup.rs/) and a C toolchain (`build-essential` on Debian/Ubuntu, the Xcode command line tools on macOS) — needed for the backend, which loads the shared crypto crate as a native library, and for Tauri desktop builds
 - A telephony provider account for voice/SMS (see [Telephony Providers](#telephony-providers))
 
 ### 1. Clone and install
@@ -127,6 +128,8 @@ git clone https://github.com/your-org/llamenos.git
 cd llamenos
 mise run setup    # One command: installs tools, deps, builds crypto, runs codegen
 ```
+
+Setup builds the crypto library the backend loads. After a change to `packages/crypto/`, rebuild it with `bun run crypto:build:server`; `bun run dev:server` stops and names that command if the library is missing.
 
 ### 2. Generate an admin keypair
 
@@ -163,7 +166,10 @@ TWILIO_PHONE_NUMBER=+1234567890
 
 ```bash
 # Start backing services (PostgreSQL, object storage)
-docker compose -f deploy/docker/docker-compose.dev.yml up -d
+docker compose -f deploy/docker/docker-compose.dev.yml up -d --wait
+
+# Create the database schema (first run, and after a pull that adds migrations)
+bun run db:migrate
 
 # Start the backend (auto-reloads on code changes)
 bun run dev:server      # runs at http://localhost:3000
@@ -317,9 +323,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, development workf
 coding standards, and how to add new features across the monorepo.
 
 ```bash
-# Quick contributor path
+# Quick contributor path (backend)
 bun install
-bash scripts/dev-setup.sh    # prerequisite check
+bun run crypto:build:server   # the library the backend loads (needs Rust)
+docker compose -f deploy/docker/docker-compose.dev.yml up -d --wait
+bun run db:migrate            # create the database schema
 bun run dev:server            # start backend
 ```
 
