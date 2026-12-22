@@ -5,33 +5,27 @@
  *   bun scripts/release/check-linux-asset-plugin.ts <installer>...
  *   bun scripts/release/check-linux-asset-plugin.ts --find <dir>
  *
- * The bundler copies a prebuilt `libgsttauriasset.so` into every .deb and .rpm and has no option
- * to leave it out, so tauri.conf.json's `bundle.linux.{deb,rpm}.files` puts a text file of ours at
- * that path. This unpacks each installer and fails if anything named `libgsttauri*`, or anything
- * in the app's private GStreamer plugin directory, is not byte for byte that text file.
+ * strip-linux-asset-plugin.ts takes it out of the .deb and .rpm. This unpacks each installer and
+ * fails if anything named `libgsttauri*`, or anything in the app's private GStreamer plugin
+ * directory, is in it, wherever a later bundler puts it.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { BINARY, findInstallers, PRODUCT, unpack, walk } from './check-desktop-voice-artifact'
 
-export const DESKTOP_DIR = join(import.meta.dir, '..', '..', 'apps', 'desktop')
-/** The file shipped instead of the plugin, relative to apps/desktop. */
-export const REPLACEMENT = 'no-asset-gst-plugin.txt'
 /** Where the bundler puts the plugin in a .deb or .rpm. */
 export const PLUGIN_DIR = `usr/lib/${PRODUCT}/gstreamer-1.0`
 export const PLUGIN_PATH = `${PLUGIN_DIR}/libgsttauriasset.so`
 
 /** What is wrong with an unpacked installer; empty when nothing is. */
 export function checkTree(root: string): string[] {
-  const replacement = readFileSync(join(DESKTOP_DIR, REPLACEMENT))
-  const files = walk(root).map((path) => ({ path, rel: relative(root, path).split('\\').join('/') }))
+  const files = walk(root).map((path) => relative(root, path).split('\\').join('/'))
   // An unpack that produced nothing would otherwise hold no plugin and pass.
-  if (!files.some(({ rel }) => rel.endsWith(`usr/bin/${BINARY}`))) return [`no usr/bin/${BINARY} in the unpacked installer`]
+  if (!files.some((rel) => rel.endsWith(`usr/bin/${BINARY}`))) return [`no usr/bin/${BINARY} in the unpacked installer`]
   return files
-    .filter(({ path, rel }) => /^libgsttauri/i.test(basename(path)) || rel.includes(`${PLUGIN_DIR}/`))
-    .filter(({ path }) => !readFileSync(path).equals(replacement))
-    .map(({ rel }) => `${rel} is not apps/desktop/${REPLACEMENT}`)
+    .filter((rel) => /^libgsttauri/i.test(basename(rel)) || rel.includes(`${PLUGIN_DIR}/`))
+    .map((rel) => `ships ${rel}`)
 }
 
 export function checkInstaller(installer: string): string[] {
@@ -50,7 +44,8 @@ export function checkInstaller(installer: string): string[] {
 
 function main(): void {
   const args = process.argv.slice(2)
-  const installers = args[0] === '--find' && args.length === 2 ? findInstallers(args[1]!) : args
+  const [flag, dir] = args
+  const installers = flag === '--find' && dir ? findInstallers(dir) : args
   if (installers.length === 0 || installers.some((i) => !existsSync(i))) {
     console.error('usage: check-linux-asset-plugin.ts <installer>... | --find <dir>')
     process.exit(2)

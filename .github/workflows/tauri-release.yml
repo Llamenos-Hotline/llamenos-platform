@@ -173,7 +173,8 @@ jobs:
       # libasound2, libpulse0 and libudev1 are the system libraries the bundled
       # liblinphone runtime needs (the deb/rpm declare them as dependencies): the
       # link and the in-app audio check below both load it. p7zip-full and cpio
-      # unpack the rpm for that check.
+      # unpack the rpm for that check; rpm (with cpio) rebuilds it without the
+      # bundler's GStreamer plugin.
       - name: Install Linux deps
         if: matrix.platform == 'ubuntu-22.04'
         timeout-minutes: 10
@@ -190,7 +191,8 @@ jobs:
             libpulse0 \
             libudev1 \
             p7zip-full \
-            cpio
+            cpio \
+            rpm
 
       - name: Install Bun
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
@@ -414,6 +416,14 @@ jobs:
           VOICE_TARGET: ${{ matrix.voice_target }}
         run: bun run tauri:build -- --features voice --config "apps/desktop/tauri.voice.${VOICE_TARGET}.conf.json"
 
+      # Tauri's bundler copies a prebuilt GStreamer plugin, which this repo cannot
+      # rebuild, into every .deb and .rpm and has no option to leave it out (#3976).
+      # Rebuild both without it. This deletes their now-stale .sig, so it must run
+      # before the signing step below.
+      - name: Remove the prebuilt asset GStreamer plugin from the .deb and .rpm
+        if: matrix.platform == 'ubuntu-22.04'
+        run: bun scripts/release/strip-linux-asset-plugin.ts --find apps/desktop/target
+
       # `createUpdaterArtifacts: true` (Tauri v2 layout) makes the bundler sign
       # its updater artifacts itself: on Linux the .AppImage, .deb and .rpm; on
       # Windows the -setup.exe and .msi; on macOS only the .app.tar.gz. The macOS
@@ -470,10 +480,8 @@ jobs:
         shell: bash
         run: bun scripts/release/check-desktop-voice-artifact.ts --find apps/desktop/target
 
-      # Tauri's bundler copies a prebuilt GStreamer plugin, which this repo cannot rebuild,
-      # into every .deb and .rpm. tauri.conf.json puts a text file of ours at that path
-      # instead (#3976). Read it back from the installers, so a bundler that starts
-      # putting the plugin elsewhere fails the leg rather than shipping it.
+      # Read the same thing back from every installer, so a bundler that starts putting
+      # the plugin elsewhere fails the leg rather than shipping it.
       - name: Prove no installer ships the prebuilt asset GStreamer plugin
         if: matrix.platform == 'ubuntu-22.04'
         run: bun scripts/release/check-linux-asset-plugin.ts --find apps/desktop/target

@@ -8,18 +8,20 @@
  * crate that enables it counts), a Tauri config (the CLI adds the feature to the build from
  * `assetProtocol.enable`), and a build command.
  *
- * Also here: the packaging override that keeps the plugin itself out of the .deb and .rpm, and the
- * installer check that proves it at release time.
+ * Also here: the release steps that take the plugin itself out of the .deb and .rpm, and prove
+ * that no installer carries it.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { BINARY } from './check-desktop-voice-artifact'
-import { checkTree, DESKTOP_DIR, PLUGIN_DIR, PLUGIN_PATH, REPLACEMENT } from './check-linux-asset-plugin'
+import { checkInstaller, checkTree, PLUGIN_DIR, PLUGIN_PATH } from './check-linux-asset-plugin'
+import { strip } from './strip-linux-asset-plugin'
 
 const ROOT = join(import.meta.dir, '..', '..')
+const DESKTOP_DIR = join(ROOT, 'apps', 'desktop')
 /** A cold cargo registry downloads the whole graph first. */
 const CARGO_TIMEOUT_MS = 300_000
 
@@ -30,7 +32,6 @@ interface Metadata {
 
 interface TauriConfig {
   app?: { security?: { assetProtocol?: { enable?: boolean } } }
-  bundle?: { linux?: Partial<Record<'deb' | 'rpm', { files?: Record<string, string> }>> }
 }
 
 const readConfig = (file: string) => JSON.parse(readFileSync(join(DESKTOP_DIR, file), 'utf8')) as TauriConfig
@@ -71,34 +72,109 @@ describe('the desktop is never built with the Tauri asset protocol', () => {
   })
 })
 
+const has = (tool: string) => Bun.which(tool) !== null
+/** CI must run the packaging tests; a developer machine without rpm may skip them. */
+const skipWithout = (...tools: string[]) => !process.env['CI'] && !tools.every(has)
+
 describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', () => {
-  const trees: string[] = []
+  const scratch: string[] = []
   afterEach(() => {
-    for (const t of trees.splice(0)) rmSync(t, { recursive: true, force: true })
+    for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true })
   })
 
-  /** An unpacked installer holding the app binary and `files`; `null` content means our replacement. */
-  function tree(files: Record<string, string | null>): string {
-    const root = mkdtempSync(join(tmpdir(), 'asset-plugin-test-'))
-    trees.push(root)
-    for (const [rel, content] of Object.entries({ [`usr/bin/${BINARY}`]: 'app', ...files })) {
-      const path = join(root, rel)
-      mkdirSync(dirname(path), { recursive: true })
-      if (content === null) copyFileSync(join(DESKTOP_DIR, REPLACEMENT), path)
-      else writeFileSync(path, content)
-    }
-    return root
+  function temp(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'asset-plugin-test-'))
+    scratch.push(dir)
+    return dir
   }
 
-  test('the .deb and .rpm put our text file where the bundler puts the plugin', () => {
-    const linux = readConfig('tauri.conf.json').bundle?.linux
-    for (const type of ['deb', 'rpm'] as const) {
-      expect(linux?.[type]?.files?.[`/${PLUGIN_PATH}`], type).toBe(REPLACEMENT)
+  function write(root: string, files: Record<string, string>): void {
+    for (const [rel, content] of Object.entries(files)) {
+      const path = join(root, rel)
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, content)
     }
+  }
+
+  const APP = { [`usr/bin/${BINARY}`]: 'app', 'usr/lib/Hotline/kept.txt': 'kept' }
+
+  function must(cmd: string, ...args: string[]): void {
+    const r = spawnSync(cmd, args, { encoding: 'utf8' })
+    expect(r.status, `${cmd}: ${r.error?.message ?? r.stderr}`).toBe(0)
+  }
+
+  /** A real package holding the app and `files`, with a signature beside it. */
+  function deb(files: Record<string, string>): string {
+    const dir = temp()
+    const tree = join(dir, 'tree')
+    write(tree, { ...APP, ...files })
+    write(tree, { 'DEBIAN/control': 'Package: hotline\nVersion: 1.0\nArchitecture: amd64\nMaintainer: t\nInstalled-Size: 500\nDescription: t\n' })
+    write(tree, { 'DEBIAN/md5sums': Object.keys({ ...APP, ...files }).map((f) => `${'0'.repeat(32)}  ${f}\n`).join('') })
+    const pkg = join(dir, 'app.deb')
+    must('dpkg-deb', '--root-owner-group', '-b', tree, pkg)
+    writeFileSync(`${pkg}.sig`, 'stale')
+    return pkg
+  }
+
+  function rpm(files: Record<string, string>, extra: string[] = []): string {
+    const dir = temp()
+    const source = join(dir, 'source')
+    const all = { ...APP, ...files }
+    write(source, all)
+    chmodSync(join(source, 'usr', 'bin', BINARY), 0o755)
+    const dirs = PLUGIN_PATH in all ? ['/usr/lib/Hotline', `/${PLUGIN_DIR}`] : ['/usr/lib/Hotline']
+    writeFileSync(join(dir, 'p.spec'), [
+      '%define __os_install_post %{nil}', '%define debug_package %{nil}', '%define _build_id_links none',
+      'Name: hotline', 'Version: 1.0', 'Release: 1', 'Summary: 100%% test', 'License: AGPL-3.0-or-later',
+      'AutoReqProv: no', 'Requires: alsa-lib', ...extra, '%description', 'test', '%install', 'mkdir -p %{buildroot}',
+      `cp -a "${source}/." %{buildroot}/`, '%files',
+      ...dirs.map((d) => `%dir "${d}"`), ...Object.keys(all).map((f) => `"/${f}"`), '',
+    ].join('\n'))
+    must('rpmbuild', '-bb', '--define', `_topdir ${join(dir, 'top')}`, '--define', `_rpmdir ${dir}`, join(dir, 'p.spec'))
+    const arch = readdirSync(dir).find((d) => existsSync(join(dir, d, 'hotline-1.0-1.' + d + '.rpm')))!
+    const pkg = join(dir, arch, `hotline-1.0-1.${arch}.rpm`)
+    writeFileSync(`${pkg}.sig`, 'stale')
+    return pkg
+  }
+
+  for (const [type, build, tools] of [
+    ['.deb', deb, ['dpkg-deb']],
+    ['.rpm', rpm, ['rpmbuild', 'rpm2cpio', 'cpio', '7z']],
+  ] as const) {
+    test.skipIf(skipWithout(...tools))(`strips the plugin from a ${type} and drops its stale signature`, () => {
+      const pkg = build({ [PLUGIN_PATH]: 'plugin' })
+      expect(checkInstaller(pkg)).toEqual([`ships ${PLUGIN_PATH}`])
+      expect(strip(pkg)).toBe(true)
+      expect(checkInstaller(pkg)).toEqual([])
+      expect(existsSync(`${pkg}.sig`)).toBe(false)
+    })
+
+    test.skipIf(skipWithout(...tools))(`leaves a ${type} without the plugin untouched`, () => {
+      const pkg = build({})
+      const bytes = readFileSync(pkg)
+      expect(strip(pkg)).toBe(false)
+      expect(readFileSync(pkg).equals(bytes)).toBe(true)
+      expect(existsSync(`${pkg}.sig`)).toBe(true)
+    })
+  }
+
+  test.skipIf(skipWithout('rpmbuild', 'rpm2cpio', 'cpio'))('refuses a .rpm it cannot rebuild faithfully', () => {
+    const pkg = rpm({ [PLUGIN_PATH]: 'plugin' }, ['%post', 'true'])
+    const bytes = readFileSync(pkg)
+    expect(() => strip(pkg)).toThrow(/changed more than the plugin/)
+    expect(readFileSync(pkg).equals(bytes)).toBe(true)
   })
 
-  test('the installer check accepts the replacement', () => {
-    expect(checkTree(tree({ [PLUGIN_PATH]: null }))).toEqual([])
+  test('the Linux release leg strips before it signs, then checks every installer', () => {
+    const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'tauri-release.yml'), 'utf8')
+    const order = [
+      'run: bun run tauri:build -- --features voice --config "apps/desktop/tauri.voice.${VOICE_TARGET}.conf.json"',
+      'run: bun scripts/release/strip-linux-asset-plugin.ts --find apps/desktop/target',
+      'bunx tauri signer sign "$f"',
+      'run: bun scripts/release/check-linux-asset-plugin.ts --find apps/desktop/target',
+    ].map((step) => workflow.lastIndexOf(step))
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
   })
 
   test.each([
@@ -106,12 +182,12 @@ describe('the Linux packages do not carry the prebuilt asset GStreamer plugin', 
     ['another library in the plugin directory', `${PLUGIN_DIR}/libgstother.so`],
     ['the plugin where an AppImage carries it', 'squashfs-root/usr/lib/gstreamer-1.0/libgsttauriasset.so'],
   ])('the installer check rejects %s', (_, path) => {
-    expect(checkTree(tree({ [path]: '\x7fELF' }))).toEqual([`${path} is not apps/desktop/${REPLACEMENT}`])
+    const root = temp()
+    write(root, { ...APP, [path]: 'plugin' })
+    expect(checkTree(root)).toEqual([`ships ${path}`])
   })
 
   test('the installer check rejects a tree that is not an unpacked app', () => {
-    const root = tree({})
-    rmSync(join(root, 'usr'), { recursive: true })
-    expect(checkTree(root)).toEqual([`no usr/bin/${BINARY} in the unpacked installer`])
+    expect(checkTree(temp())).toEqual([`no usr/bin/${BINARY} in the unpacked installer`])
   })
 })

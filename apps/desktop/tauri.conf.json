@@ -64,19 +64,7 @@
     "category": "Utility",
     "shortDescription": "Secure crisis response hotline",
     "longDescription": "Secure, privacy-preserving crisis response hotline with end-to-end encryption",
-    "createUpdaterArtifacts": true,
-    "linux": {
-      "deb": {
-        "files": {
-          "/usr/lib/Hotline/gstreamer-1.0/libgsttauriasset.so": "no-asset-gst-plugin.txt"
-        }
-      },
-      "rpm": {
-        "files": {
-          "/usr/lib/Hotline/gstreamer-1.0/libgsttauriasset.so": "no-asset-gst-plugin.txt"
-        }
-      }
-    }
+    "createUpdaterArtifacts": true
   },
   "plugins": {
     "updater": {
