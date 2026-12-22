@@ -1,4 +1,6 @@
-# Edit this file, then regenerate the lock (from the repo root):
+# Edit this file or overrides.txt, then regenerate the lock (from the repo root).
+# --exclude-newer is a cooldown date: move it forward only past releases at least two weeks old.
 #   uv pip compile --universal --python-version 3.12 --generate-hashes \
+#     --exclude-newer 2026-12-07T00:00:00Z --override scripts/ci/kotlin-sast/overrides.txt \
 #     -o scripts/ci/kotlin-sast/requirements.txt scripts/ci/kotlin-sast/requirements.in
 mobsfscan==1.2.0
