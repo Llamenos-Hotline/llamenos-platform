@@ -5227,6 +5227,171 @@ mod tests {
         assert_eq!(pending_everywhere(&j), (both.clone(), both.clone(), both));
     }
 
+    /// Whoever signs an epoch made its secret, in the group or not. While they
+    /// manage roles that is their job; once they no longer do, the epoch is
+    /// rotation pending like any departed holder's, on every client and the
+    /// server, and nothing sealed after the rotation opens with what they kept.
+    #[test]
+    fn a_signer_outside_the_group_is_counted_as_a_holder_of_its_epoch() {
+        let (admin, manager, resp) = (device(1), device(4), device(3));
+        let (ca, cm, cr) = (user_chain(&admin), user_chain(&manager), user_chain(&resp));
+        let (a, m) = (pk(&admin), pk(&manager));
+        let mut perms = [ADMIN_PERMS, &["conversations:claim-sms"]].concat();
+        perms.sort_unstable();
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cm.clone(), cr.clone()],
+        };
+        let role = |w: &mut World, ty: &str, user: &str, bundle: &str| {
+            let body = json!({"type": ty, "user": user, "bundle": bundle});
+            w.b.push(&admin, head_of(&ca), body);
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(&admin, head_of(&ca), bundle_body("role-hub-admin", &perms))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-manager", &["hubs:manage-members"]),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-plain", &["calls:answer"]),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-responder", &["conversations:claim-sms"]),
+            );
+        role(&mut w, "role_grant", &m, "role-manager");
+        role(&mut w, "role_grant", &pk(&resp), "role-responder");
+
+        // The manager, who may not claim, creates the channel's responders.
+        let sms = purpose("perm:conversations:claim-sms");
+        let mut kr_m = Keyring::new();
+        kr_m.load_hub(&w.input()).unwrap();
+        let link = kr_m
+            .rotate_group(&manager, &m, &head_of(&cm), HUB, &sms, "create", None)
+            .unwrap()
+            .link;
+        let group = link.body["group"].as_str().unwrap().to_string();
+        w.b.links.push(link);
+        kr_m.load_hub(&w.input()).unwrap();
+        assert_eq!(kr_m.held_epochs(HUB), [(group.clone(), 1)]);
+
+        let pending = |w: &World| {
+            let mut kr = Keyring::new();
+            kr.load_hub(&w.input()).unwrap();
+            let client: Vec<Vec<String>> = kr
+                .rotation_pending(HUB)
+                .unwrap()
+                .into_iter()
+                .filter(|p| p.group == group)
+                .map(|p| p.departed)
+                .collect();
+            let chain = json!({"chain": w.input()});
+            let server = server_call("currentEpochs", chain).unwrap()["pendingRotation"].clone();
+            let server = server.as_array().unwrap().contains(&json!(group));
+            assert_eq!(!client.is_empty(), server, "client and server agree");
+            client
+        };
+        assert!(pending(&w).is_empty(), "a manager may hold what they made");
+
+        // Demoted to a role that neither manages nor claims, still in the hub.
+        role(&mut w, "role_grant", &m, "role-plain");
+        role(&mut w, "role_revoke", &m, "role-manager");
+        assert_eq!(pending(&w), [[m.clone()]]);
+        // A claimer who does not manage is entitled as a member.
+        role(&mut w, "role_grant", &m, "role-responder");
+        assert!(pending(&w).is_empty());
+        // Out of the hub altogether.
+        role(&mut w, "role_revoke", &m, "role-responder");
+        role(&mut w, "role_revoke", &m, "role-plain");
+        assert_eq!(pending(&w), [[m.clone()]]);
+
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        let seal = |kr: &Keyring| {
+            kr.seal_tier(
+                &doc("t"),
+                Tier::Hub,
+                b"after",
+                std::slice::from_ref(&sms),
+                &[],
+            )
+        };
+        assert_eq!(seal(&kr_a).unwrap_err().code(), "rotation_pending");
+        let link = kr_a
+            .rotate_group(&admin, &a, &head_of(&ca), HUB, &sms, "removal", None)
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_a.load_hub(&w.input()).unwrap();
+        assert!(pending(&w).is_empty());
+        let after = seal(&kr_a).unwrap();
+        kr_m.load_hub(&w.input()).unwrap();
+        assert_eq!(
+            kr_m.open_tier(2, &doc("t"), Tier::Hub, &after.blob, &after.headers)
+                .unwrap_err()
+                .code(),
+            "no_held_epoch"
+        );
+    }
+
+    /// The device half: a signer outside the group who stays a manager but
+    /// removes the device that may have made the epoch leaves it pending once
+    /// a link of theirs acknowledges the removal.
+    #[test]
+    fn a_removed_device_of_a_signer_outside_the_group_makes_its_epoch_pending() {
+        let (admin, admin2) = (device(1), device(2));
+        let ca = with_second_device(&admin, &admin2);
+        let a = pk(&admin);
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-responder", &["conversations:claim-sms"]),
+            );
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let link = kr
+            .rotate_group(
+                &admin2,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("perm:conversations:claim-sms"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr.load_hub(&w.input()).unwrap();
+        assert!(kr.rotation_pending(HUB).unwrap().is_empty());
+
+        let ca3 = without_device(&ca, &admin, &admin2);
+        w.users[0] = ca3.clone();
+        w.b.push(
+            &admin,
+            head_of(&ca3),
+            bundle_body("role-dispatcher", &["calls:answer"]),
+        );
+        kr.load_hub(&w.input()).unwrap();
+        let pending = kr.rotation_pending(HUB).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!((&pending[0].departed, pending[0].device), (&vec![a], true));
+    }
+
     /// Escrow is a member of every group (#2961 Model 7), so replacing or
     /// removing the key is a removal from each, user groups included.
     #[test]

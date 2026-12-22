@@ -685,6 +685,9 @@ pub struct EpochRecord {
 /// Model 3). History, not state: no `checkpoint` commits it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EpochWindow {
+    /// Who signed the epoch's own link. Their device made its secret, so they
+    /// hold it whether or not the chain ever placed them in the group.
+    signer: String,
     /// Every user the chain placed in the group after any of those links.
     seen: BTreeSet<String>,
     /// A user group only: after one of them, its subject held no role. Leaving
@@ -849,8 +852,9 @@ impl Replay {
         }
     }
 
-    /// Add what the state now says to every group's [`EpochWindow`].
-    fn observe_membership(&mut self) {
+    /// Add what the state now says, after a link of `signer`'s, to every
+    /// group's [`EpochWindow`].
+    fn observe_membership(&mut self, signer: &str) {
         let now: Vec<(String, Vec<String>, bool)> = self
             .groups
             .values()
@@ -864,8 +868,10 @@ impl Replay {
             .collect();
         for (group, members, lapsed) in now {
             // A window opens at its epoch's own link (`apply_group_epoch`
-            // removes the last one), and this is its first observation.
+            // removes the last one), and this is its first observation, so
+            // `signer` is who signed that link.
             let window = self.windows.entry(group).or_insert_with(|| EpochWindow {
+                signer: signer.to_string(),
                 memberless: members.is_empty(),
                 ..EpochWindow::default()
             });
@@ -1593,7 +1599,7 @@ fn apply_link(
         body.ty,
         "connector_enroll" | "connector_revoke" | "escrow_set" | "recovery_group" | "checkpoint"
     ) {
-        st.observe_membership();
+        st.observe_membership(user);
     }
     st.user_heads
         .insert(user.to_string(), link.signer_user_head.clone());
@@ -1969,11 +1975,13 @@ impl HubChainVerified {
     /// not be written to.
     ///
     /// - Could hold: everyone in the group at any link from the epoch's own to
-    ///   the head ([`EpochWindow`]), and the escrow key the epoch names (§2.8
-    ///   check 1 refuses a grant of it to any other).
+    ///   the head ([`EpochWindow`]), whoever signed the epoch, in the group or
+    ///   not (their device made its secret), and the escrow key the epoch names
+    ///   (§2.8 check 1 refuses a grant of it to any other).
     /// - Entitled now: the group's members, and the escrow key in force. The
     ///   subject of a user group who has left the hub since the epoch is not,
-    ///   back or not.
+    ///   back or not. A signer the chain never placed in the group is entitled
+    ///   while they manage groups, which is what they made the epoch as.
     pub fn departed(&self, g: &GroupState) -> Vec<String> {
         // A recipient of an epoch: a user, or ("") an escrow key by its hash.
         type Holder = (String, String);
@@ -1987,7 +1995,10 @@ impl HubChainVerified {
         let lapsed = window.is_some_and(|w| w.lapsed);
         let could_hold: BTreeSet<Holder> = window
             .into_iter()
-            .flat_map(|w| w.seen.iter().map(|u| user(u)))
+            .flat_map(|w| {
+                let signer = Some(&w.signer).filter(|s| !self.may_manage_groups(s));
+                w.seen.iter().chain(signer).map(|u| user(u))
+            })
             .chain(g.escrow.as_deref().map(escrow))
             .collect();
         let entitled: BTreeSet<Holder> = g
@@ -2003,7 +2014,7 @@ impl HubChainVerified {
             .collect()
     }
 
-    /// Current-epoch holders whose device removal was later pinned by one of
+    /// Current-epoch holders, its signer included, whose device removal was later pinned by one of
     /// their hub links. An epoch after that acknowledgement is already fresh;
     /// its own `reason: device` user-group epoch is the acknowledgement itself.
     pub fn device_departed(&self, g: &GroupState) -> Vec<String> {
@@ -2013,7 +2024,7 @@ impl HubChainVerified {
         self.windows
             .get(&g.group)
             .into_iter()
-            .flat_map(|w| w.seen.iter())
+            .flat_map(|w| w.seen.iter().chain(Some(&w.signer)))
             .filter(|user| {
                 self.device_removals.get(*user).is_some_and(|(ack, _)| {
                     epoch.seq < *ack || (epoch.seq == *ack && g.reason != "device")
