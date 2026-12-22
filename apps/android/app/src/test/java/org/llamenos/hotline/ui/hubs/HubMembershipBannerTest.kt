@@ -16,7 +16,7 @@ import org.llamenos.hotline.ui.theme.LlamenosTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-private class HubMembershipBannerTestApp : Application()
+internal class HubMembershipBannerTestApp : Application()
 
 /** The notice above every tab for a hub list that could not be read (#2565). */
 @RunWith(RobolectricTestRunner::class)

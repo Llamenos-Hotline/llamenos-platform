@@ -23,7 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-private class SensitiveClipboardTestApp : Application()
+internal class SensitiveClipboardTestApp : Application()
 
 /**
  * The clipboard policy (#3169), against Robolectric's real `ClipboardManager`: every

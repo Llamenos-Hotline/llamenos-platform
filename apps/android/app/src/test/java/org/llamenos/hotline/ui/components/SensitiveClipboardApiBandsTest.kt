@@ -21,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-private class SensitiveClipboardApiBandsTestApp : Application()
+internal class SensitiveClipboardApiBandsTestApp : Application()
 
 /**
  * The API-level bands of the clipboard policy (#3169), with the level the helper believes
