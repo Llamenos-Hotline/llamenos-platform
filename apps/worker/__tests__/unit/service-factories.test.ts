@@ -288,7 +288,7 @@ describe('service-factories', () => {
     it('returns SMS adapter', async () => {
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(baseMessagingConfig),
-        getTelephonyProvider: vi.fn().mockResolvedValue({ type: 'twilio', accountSid: 'AC', authToken: 't', phoneNumber: '+1' } as TelephonyProviderConfig),
+        getPlatformTelephonyCredentials: vi.fn().mockResolvedValue({ type: 'twilio', accountSid: 'AC', authToken: 't', phoneNumber: '+1' } as TelephonyProviderConfig),
       }
       const adapter = await getMessagingAdapterFromService('sms', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)
       expect(adapter).toEqual({ channel: 'sms' })
@@ -297,7 +297,7 @@ describe('service-factories', () => {
     it('returns WhatsApp adapter', async () => {
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(baseMessagingConfig),
-        getTelephonyProvider: vi.fn(),
+        getPlatformTelephonyCredentials: vi.fn(),
       }
       const adapter = await getMessagingAdapterFromService('whatsapp', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)
       expect(adapter).toEqual({ channel: 'whatsapp' })
@@ -306,7 +306,7 @@ describe('service-factories', () => {
     it('returns Signal adapter', async () => {
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(baseMessagingConfig),
-        getTelephonyProvider: vi.fn(),
+        getPlatformTelephonyCredentials: vi.fn(),
       }
       const adapter = await getMessagingAdapterFromService('signal', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)
       expect(adapter).toEqual({ channel: 'signal' })
@@ -315,7 +315,7 @@ describe('service-factories', () => {
     it('returns RCS adapter', async () => {
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(baseMessagingConfig),
-        getTelephonyProvider: vi.fn(),
+        getPlatformTelephonyCredentials: vi.fn(),
       }
       const adapter = await getMessagingAdapterFromService('rcs', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)
       expect(adapter).toEqual({ channel: 'rcs' })
@@ -324,7 +324,7 @@ describe('service-factories', () => {
     it('returns Telegram adapter', async () => {
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(baseMessagingConfig),
-        getTelephonyProvider: vi.fn(),
+        getPlatformTelephonyCredentials: vi.fn(),
       }
       const adapter = await getMessagingAdapterFromService('telegram', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)
       expect(adapter).toEqual({ channel: 'telegram' })
@@ -337,7 +337,7 @@ describe('service-factories', () => {
       const blocksOutbound = vi.fn().mockResolvedValue(true)
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(baseMessagingConfig),
-        getTelephonyProvider: vi.fn().mockResolvedValue({ type: 'twilio', accountSid: 'AC', authToken: 't', phoneNumber: '+1' } as TelephonyProviderConfig),
+        getPlatformTelephonyCredentials: vi.fn().mockResolvedValue({ type: 'twilio', accountSid: 'AC', authToken: 't', phoneNumber: '+1' } as TelephonyProviderConfig),
       }
 
       const adapter = await getMessagingAdapterFromService('sms', { messagingConfig: configMock, providerConfig: configMock }, { blocksOutbound })
@@ -355,7 +355,7 @@ describe('service-factories', () => {
       }
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(config),
-        getTelephonyProvider: vi.fn(),
+        getPlatformTelephonyCredentials: vi.fn(),
       }
       await expect(getMessagingAdapterFromService('whatsapp', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)).rejects.toThrow(
         'whatsapp channel is not enabled'
@@ -370,7 +370,7 @@ describe('service-factories', () => {
       } as unknown as MessagingConfig
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(config),
-        getTelephonyProvider: vi.fn(),
+        getPlatformTelephonyCredentials: vi.fn(),
       }
       await expect(getMessagingAdapterFromService('sms', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)).rejects.toThrow(
         'SMS is not enabled'
@@ -384,7 +384,7 @@ describe('service-factories', () => {
       }
       const configMock = {
         getMessagingConfig: vi.fn().mockResolvedValue(config),
-        getTelephonyProvider: vi.fn().mockResolvedValue(null),
+        getPlatformTelephonyCredentials: vi.fn().mockResolvedValue(null),
       }
       await expect(getMessagingAdapterFromService('sms', { messagingConfig: configMock, providerConfig: configMock }, noSuppression)).rejects.toThrow(
         'SMS requires a configured telephony provider'

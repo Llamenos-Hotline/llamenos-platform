@@ -97,11 +97,20 @@ Response: { ...spamResult }
 Error: 403 "Not your call", 404 "Call not found"
 
 GET /api/calls/:callId/recording
-Permission: calls:read-recording or answering volunteer
+Permission: calls:read-active, and either calls:read-recording or being the answering volunteer
 Response: audio/wav binary
 Headers: Content-Type: audio/wav, Cache-Control: private, no-store
-Error: 404 "No recording available for this call" (hasRecording is false),
+Error: 403 "Forbidden" (may not play this call: the same whether it has a recording, has none
+       or does not exist),
+       404 "No recording available for this call" (permitted, but hasRecording is false),
        404 "Recording not available" (marked, but the server holds no copy)
+// Once the call has ended (the usual case: the recording webhook ends it), the answering
+// volunteer also needs a call-history permission, under the same bound as /history:
+// calls:read-history, or calls:read-own-history (#1342) while the answer time is inside the
+// hub's volunteerAccessDays window.
+// Every playback is written to the hub's audit log as `callRecordingPlayed` before any audio is
+// sent: the actor is the player and `callIdRef` is the call's provider ref (below). If the
+// entry cannot be written, no audio is served. A refusal or a 404 writes no entry.
 
 GET /api/calls/debug
 Permission: calls:debug

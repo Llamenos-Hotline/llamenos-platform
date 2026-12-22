@@ -1,5 +1,6 @@
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
@@ -30,6 +31,10 @@ export class AsteriskSMSAdapter implements MessagingAdapter {
 
   async validateWebhook(request: Request): Promise<boolean> {
     return this.delegate.validateWebhook(request)
+  }
+
+  async deliveryTarget(request: Request): Promise<DeliveryTarget> {
+    return this.delegate.deliveryTarget(request)
   }
 
   async sendMessage(params: SendMessageParams): Promise<SendResult> {

@@ -51,7 +51,7 @@ import { insertHubFounder } from '../helpers/hub-founder'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 vi.mock('@worker/lib/service-factories')
-vi.mock('@worker/services/webhook-replay', () => ({ checkWebhookReplay: vi.fn().mockResolvedValue(true) }))
+vi.mock('@worker/services/webhook-replay', () => ({ checkWebhookReplay: vi.fn().mockResolvedValue(true), isWebhookReplay: vi.fn().mockResolvedValue(false) }))
 vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
 // The router reaches for the process-wide Bun SQL handle only to record webhook replays,
 // which the mocked replay guard above never does; this runs under Node, where Bun SQL is absent.
@@ -115,6 +115,7 @@ async function webhook(
   await ensureHub(hubId)
   vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
     validateWebhook: vi.fn().mockResolvedValue(true),
+    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming(body, sender, overrides)),
   } as unknown as MessagingAdapter)
   const { default: messaging } = await import('../../messaging/router')

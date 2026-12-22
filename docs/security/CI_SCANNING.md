@@ -1,8 +1,11 @@
 # CI Security Scanning — What Actually Runs
 
-**Last updated:** 2026-12-21 (#3920 made the config scan read every Dockerfile
-and Compose file, and the raw-label scan fail when it cannot read its input).
-Ruleset `main` (15885614) requires exactly `ci-status`, `gitleaks`, `CodeQL`,
+**Last updated:** 2026-12-22 (#3920 made the config scan read every Dockerfile
+and Compose file, and the raw-label scan fail when it cannot read its input;
+#3921 extended the required dependency audit to Rust, Ruby, Python and Swift;
+#3918 removed the Semgrep workflow, which never loaded a rule — its history and
+the analysis counts live in PR #3919). Ruleset `main` (15885614) requires
+exactly `ci-status`, `gitleaks`, `CodeQL`,
 `fleet/verify` — no scanner outside that list blocks a merge.
 
 ## The scanners
@@ -14,8 +17,8 @@ Ruleset `main` (15885614) requires exactly `ci-status`, `gitleaks`, `CodeQL`,
 | CodeQL, staged swift | `codeql.yml` `analyze-swift` | `apps/ios/` | weekly, dispatch | no |
 | Kotlin SAST stopgap (mobsfscan) | `kotlin-sast.yml` | tracked Kotlin, Java and XML under `apps/android/`, less the scopes in `scripts/ci/kotlin-sast/exclusions.json` | push to main; PR touching `apps/android/` or the scanner | no |
 | gitleaks | `secret-scan.yml` `gitleaks` | commit range (or full history) | push to main, PR opened/synchronize, `merge_group` | yes (`gitleaks`) |
-| Dependency audit, per change | `ci.yml` `audit` | every tracked `bun.lock` tree, by scope (shipped vs tooling) | every code change; docs-only skips | via `ci-status` |
-| Dependency audit, scheduled | `audit.yml` | the same `bun.lock` trees, plus the `audit-deadline` tracking issues | daily, dispatch | no |
+| Dependency audit, per change | `ci.yml` `audit` | every tracked lockfile (table below), by scope (shipped vs tooling) | every code change; docs-only skips | via `ci-status` |
+| Dependency audit, scheduled | `audit.yml` | the same lockfiles, plus the `audit-deadline` tracking issues | daily, dispatch | no |
 | `bun audit`, `cargo audit`, `cargo deny` | `security-audit.yml` | JS and Rust dependency trees | daily; push/PR on manifests, lockfiles, Dockerfiles, Compose files, `deploy/docker/**`; dispatch; skips release PRs | no |
 | Trivy config scan | `security-audit.yml` `dockerfile-scan` | every tracked Dockerfile (`scripts/ci/check-container-configs.ts`) | same as above | no |
 | KICS Compose scan | the same job and script | every tracked Compose file: any YAML with a top-level `services:`, or named `docker-compose*` | same as above | no |
@@ -30,6 +33,50 @@ on fixable CRITICAL (any package) and fixable OS-package HIGH/CRITICAL; the
 release gate fails on fixable CRITICAL/HIGH. CodeQL suites and exclusions:
 `.github/codeql/codeql-config.yml`. Audit policy and the dated allowlist:
 `scripts/ci/audit-policy.ts`, `.github/ci/audit-allowlist.txt`.
+
+## What the dependency audit reads
+
+| Lockfile | Scanner | "Shipped" scope |
+|---|---|---|
+| `bun.lock` (root, `signal-notifier/`, `sip-bridge/`, `scripts/release/sbom/`) | `bun audit` | what `bun audit --prod` reaches |
+| `packages/crypto/Cargo.lock`, `apps/desktop/Cargo.lock` | `cargo-deny`, `deny.toml`, all features, `--locked` | everything but dev-dependencies (build dependencies count) |
+| `apps/ios/Gemfile.lock`, `apps/android/Gemfile.lock` | `osv-scanner` | none: Fastlane tooling |
+| `deploy/ansible/requirements.txt` | `osv-scanner` | none: the operator's Ansible controller |
+| `apps/ios/Package.resolved` | `osv-scanner`, pins with a version only | all |
+| `scripts/ci/kotlin-sast/requirements.txt` | `osv-scanner` | none: the Kotlin SAST scanner, run in CI |
+
+Recorded as unauditable (`scripts/ci/audit-ecosystems.ts`):
+
+- `deploy/ansible/requirements.yml` — no advisory database covers Ansible Galaxy.
+  The same versions ship in the `ansible` package `requirements.txt` pins.
+- The one Swift pin, `linphone-sdk-swift-ios` — pinned to a commit with no
+  version, which no advisory can match. So **no advisory is checked for the iOS
+  app's SwiftPM dependency**; linphone releases are reviewed when the pin moves.
+
+Any other lockfile, or a new Swift pin without a version, fails the audit.
+
+One policy for all of them:
+
+- Shipped high or critical blocks **every** merge, including a PR that did not
+  introduce it. Accept one with a dated ignore (`deny.toml` for crates, the
+  allowlist otherwise).
+- A scanner whose exit code its report does not explain fails the run, as does
+  unreadable output.
+- Tooling-only critical blocks every merge. Tooling-only high blocks a PR that
+  changes a manifest or lockfile; other PRs pass, and `audit.yml` opens a
+  tracking issue with a 7-day deadline.
+- RustSec publishes no severity rating, so every crate vulnerability counts as
+  high (a critical dev-only one therefore gets the 7 days). An unrated advisory
+  elsewhere also counts as high.
+- A RustSec notice (unmaintained, unsound; at any depth) blocks only the PR that
+  introduces it — for `unsound`, that version of the crate; elsewhere it is a
+  warning.
+- Every dated exception is enforced by this gate: one that is past its
+  `[expires …]` date, is dated further out than allowed, has no date or has no
+  reason fails the audit. That covers the allowlist (at most 30 days out), the
+  `deny.toml` and `audit.toml` ignores and the Kotlin SAST version overrides
+  (at most 90).
+- When it passes, the log still lists the low and moderate advisories it saw.
 
 ## Proof of what was read
 
@@ -74,17 +121,18 @@ repo's `.trivyignore` (secret rules) is not applied to this scan.
   `apps/android/` (#3915): pattern rules, not dataflow analysis. Its job fails
   when the scan cannot be trusted; findings are judged in code scanning and block
   no merge. `scripts/ci/kotlin-sast/scan.test.ts` fails once the gap is closed, so
-  the stopgap is removed or kept with a stated reason.
+  the stopgap is removed or kept with a stated reason. Its hash-locked Python
+  tools move mobsfscan's and Semgrep's exact pins to reach advisory fixes
+  (`scripts/ci/kotlin-sast/overrides.txt`).
 - **Swift (`apps/ios/`) is analysed weekly at most**, on macOS, `upload: never` —
   a staged configuration present on main but absent on PRs would neutralise the
   required `CodeQL` alert gate for every PR (see `codeql.yml`'s header).
 - **Shell and SQL have no SAST** (120 shell files, 123 SQL); shellcheck runs only
   on the six ISO scripts (`iso-builder.yml`). Ansible and Helm get lint only:
   `ansible-lint --profile min` (`ci.yml`), `helm lint`/`template` (`helm-validate.yml`).
-- **Dependency advisories gate no merge outside the Bun trees (#3921).** `ci.yml`
-  `audit` reads only `bun.lock` files; Rust advisories are audited only by the
-  unrequired `security-audit.yml`; nothing reads the two `Gemfile.lock` files or
-  iOS `Package.resolved`.
+- **Gradle dependencies are not audited.** No Gradle lockfile or verification
+  metadata is tracked, so the dependency audit has nothing to read for
+  `apps/android/`.
 - **Ansible Compose templates are not scanned (#3924).** The `*.j2` templates
   under `deploy/ansible/` are not YAML until rendered.
 - **Compose files are judged one at a time, unrendered.** An overlay is not

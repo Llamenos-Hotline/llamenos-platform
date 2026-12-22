@@ -1,3 +1,4 @@
+import type { Context } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import type { AppEnv } from '../types'
 import { authenticateRequest, isAuthUnavailable, parseAuthHeader, parseSessionHeader, validateToken } from '../lib/auth'
@@ -11,6 +12,14 @@ const log = createLogger('auth')
 
 /** Seconds a client should wait before retrying after an auth-backend outage. */
 const AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS = 5
+
+/** The retryable answer when the caller's credentials could not be checked at all. */
+export function authUnavailable(c: Context<AppEnv>): Response {
+  incError('storage')
+  c.header('Retry-After', String(AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS))
+  const body: AuthUnavailableResponse = { error: 'Service temporarily unavailable', code: AUTH_UNAVAILABLE_CODE }
+  return c.json(body, 503)
+}
 
 export const auth = createMiddleware<AppEnv>(async (c, next) => {
   const services = c.get('services')
@@ -51,10 +60,7 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
       method: c.req.method,
       path: new URL(c.req.url).pathname,
     })
-    incError('storage')
-    c.header('Retry-After', String(AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS))
-    const body: AuthUnavailableResponse = { error: 'Service temporarily unavailable', code: AUTH_UNAVAILABLE_CODE }
-    return c.json(body, 503)
+    return authUnavailable(c)
   }
 
   // Dev-mode signature bypass: explicit opt-in via DEV_AUTH_BYPASS=true env var.

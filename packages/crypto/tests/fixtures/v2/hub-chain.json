@@ -2,6 +2,7 @@
   "chain": [
     {
       "body": {
+        "catalog": 2,
         "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
         "members": [
           {
@@ -14,11 +15,11 @@
         "migration": 0,
         "type": "genesis"
       },
-      "entryHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+      "entryHash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
       "prevHash": null,
       "seq": 1,
-      "sig": "08572b0aee52e2cf4370e52d87dcf0afab5c0cd0881ca47d2821b810b3efa6b4fafc920ef5244d828a1c5068c0888fcc6ac1345bbb0901189601559fdf247f05",
+      "sig": "93f4add27b65ef8752c8277c51f3795f4758b1186a4a53e5ce2e60744f0c47e1c6bd0f15e102e752d2a639cc7c6688e992876789c306f0280cd93bfc2fbe3601",
       "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUserHead": {
@@ -35,16 +36,17 @@
           "hubs:manage-members",
           "notes:read-all",
           "settings:manage",
-          "shifts:manage-overrides"
+          "shifts:manage-overrides",
+          "shifts:read-availability"
         ],
-        "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e",
+        "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc",
         "type": "policy"
       },
-      "entryHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+      "entryHash": "0bf55a5c752126b788a10554dad688fa824a450fabfe3a0f62260f4c01280cf1",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+      "prevHash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
       "seq": 2,
-      "sig": "f07d67e3f094dda4d54489a631bcbca94f9d51fe25eaaa48b33e5279723507dcee7c381f5ed9515975313347029e33f72f949ad1952268bc1efbb6919b58f202",
+      "sig": "108fe06301927bf2a2d57cb394dd0ff7d963a5fdd65adb2125113be1bcd950100b7b4c54b9ee90e2a66009ddabf95bab7224d2c2dd4c984ef1a4fcf99e1e520b",
       "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUserHead": {
@@ -62,11 +64,11 @@
         "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750",
         "type": "policy"
       },
-      "entryHash": "48aee5ea8efee1edf8ac972229c90b68eed0439a5eab8a19ba99e1012df6b2d0",
+      "entryHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+      "prevHash": "0bf55a5c752126b788a10554dad688fa824a450fabfe3a0f62260f4c01280cf1",
       "seq": 3,
-      "sig": "04f94c1c8135970dd0c792e42419fb7a92d383601575ab4079ec6d658d2baa7c00c2ee28c506adf80a38c73c8c103168da4fac4540e6020256c7f6c47abbab00",
+      "sig": "4b6bcca542c490e0b56593b29d64c679c61050a04cb97da5c709b0bcf31efd9c8143edca76591318475bfca4d392a949dafec13ac84be6f3f6c978ba65e8a40b",
       "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUserHead": {
@@ -80,11 +82,11 @@
         "type": "role_grant",
         "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
       },
-      "entryHash": "52f4a6a633799a930c2c42a5d517443d7b9221fb746a41204544223e28dca423",
+      "entryHash": "24c99e73cbb239b8f00931bf4ee41d5221f17777793673b5801b4612db6a8a28",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "48aee5ea8efee1edf8ac972229c90b68eed0439a5eab8a19ba99e1012df6b2d0",
+      "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
       "seq": 4,
-      "sig": "6d0a028e85e33093fc81145ddf564e4a61be953ccd4dbaa4d49233f508bb19b79069b4f3a59077564372e42769f11cff3f029ebe71be55fa5fdc975fdc658c0f",
+      "sig": "7917adf726b3df0a012029cacbd5296cda3677b6ac2f3b2064d7c461c7d767ad43cd904676e4ca9fe63e59ba04b5da816da0c664aefc02abaad818638e1e080e",
       "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUserHead": {
@@ -98,11 +100,11 @@
         "type": "role_grant",
         "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
       },
-      "entryHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+      "entryHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "52f4a6a633799a930c2c42a5d517443d7b9221fb746a41204544223e28dca423",
+      "prevHash": "24c99e73cbb239b8f00931bf4ee41d5221f17777793673b5801b4612db6a8a28",
       "seq": 5,
-      "sig": "f8ce9670c3cdd14eaff7596139f526c36254eb82708e1d37975196fc140059d70e58de484870b7cb2540af63335c605f115b4a3fb992a0c2f865419d2c9e4103",
+      "sig": "201e7958710677b8bc87135926588430638431e9ff211108548c69fbb792b3a48d8c4483392f77db452bdfca2e990776b26c463460c558333354ff60d5b3b700",
       "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUserHead": {
@@ -116,11 +118,11 @@
         "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445",
         "type": "escrow_set"
       },
-      "entryHash": "bd10f2aa1f7c3b828b1d9e11f95d6f50e731b8360528a5a8606724b14e179997",
+      "entryHash": "86e0c6ef0d8734065fe0ab35b0de2a028161c5c9a6b5286548fea964e664709b",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+      "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
       "seq": 6,
-      "sig": "e1707f13bcdc821791dda798529e65679bb3aef24e9c6b26bf6bcaf8f8f53058d28cdec07b836afc88dd504e91c4df63886ab0e0b2fd1fcbaed5d4c69bef430a",
+      "sig": "ba3c6a119474f753ca58ba326bcc7f7b24e8db88d765f85ee04bffe5db56091f33b991ca96ae06c96c99385f31218fd247c757652499a559702fd338eb515f09",
       "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUserHead": {
@@ -140,11 +142,11 @@
         "subject": "admin",
         "type": "group_epoch"
       },
-      "entryHash": "2beb460a8b8780ee4b329ea0891ff34ef51b8da318cdbacef262089c50f3eb0c",
+      "entryHash": "b7aff9ac49bc81f89ae323aa0dc7a4f2cbe9b84df1d857e02fb52c3b2948ac29",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "bd10f2aa1f7c3b828b1d9e11f95d6f50e731b8360528a5a8606724b14e179997",
+      "prevHash": "86e0c6ef0d8734065fe0ab35b0de2a028161c5c9a6b5286548fea964e664709b",
       "seq": 7,
-      "sig": "accc1423c3b26fc28c0d48444fadbddfc1f8f9298ddf4a88c2e514e5fcd21b2c1eca2517842bd320835814423707edba93237999f9a218daba4c29acdc27210e",
+      "sig": "c44fd7a136c38060acfbd60a27799278186001230ca077453083b7e31267da3a20f7d66274497d90615d8618bbaa303c3467f3dc57df6acbe56f9f1cdb2d5801",
       "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUserHead": {
@@ -164,11 +166,11 @@
         "subject": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
         "type": "group_epoch"
       },
-      "entryHash": "3c951a96f0800828aadf1558eaecffd580bf2243ad447a15f1808740b387bb40",
+      "entryHash": "4036d2d7cb933d19d4d453d222f4dfa69cc3421db3125bdf92f11a9441a12ecf",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "2beb460a8b8780ee4b329ea0891ff34ef51b8da318cdbacef262089c50f3eb0c",
+      "prevHash": "b7aff9ac49bc81f89ae323aa0dc7a4f2cbe9b84df1d857e02fb52c3b2948ac29",
       "seq": 8,
-      "sig": "5e2bca6eded51181716496360560ff43c98fcd04a4856bf70d349dd979fff05a09e3cc1891d3efe6b8732f8bed21b0797820cfd1387691cfada66b818ffdf405",
+      "sig": "7f27e3d4185659fca6782f41f23fdb4842e307a923c8e569ac212420519467698425e2f8c4499e6f913d20d354f3a3ebd3d56eca051c8d7c3092e5d544bda00a",
       "signerDevice": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
       "signerUser": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
       "signerUserHead": {
@@ -185,11 +187,11 @@
         "signingPk": "1e249e8452f36fc4e3538806f084e0aceeca9fc933cea92adebc408c6a9a5d52",
         "type": "connector_enroll"
       },
-      "entryHash": "b8bc9af849d98abf1d32b569586cd10a1dd88da8cc94d43a07d7b1720a258c54",
+      "entryHash": "80bb8a651366790cfe1f2fd3f635d122783932b400e18af9fbb9013b36bfe898",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "3c951a96f0800828aadf1558eaecffd580bf2243ad447a15f1808740b387bb40",
+      "prevHash": "4036d2d7cb933d19d4d453d222f4dfa69cc3421db3125bdf92f11a9441a12ecf",
       "seq": 9,
-      "sig": "fb44b3714ef1da90d15ee367c79a2f60503e0ee53ed8860847c6ac9eb1b7ea3ccf3f7582bd2fe5c52468e5ccb6a81e7a7dd82c18b6a16c14a1609f7933a8930f",
+      "sig": "824eecc4c8f4591dddb36a9c257c6a327db5ec6a34ddbc72a46838820efb2d16e1cc3bcdfaa5d3b45accf64bcca8323c97048f21dc719cc691a7d85de3d40507",
       "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUserHead": {
@@ -211,11 +213,11 @@
         "threshold": 2,
         "type": "recovery_group"
       },
-      "entryHash": "e09e2a9aa557a05a38f92dccaa2ba6b5ff49d2e780f1e98c464ab3c050a50ce0",
+      "entryHash": "707f27a7a4a66afd5103628256eecd8d843568bbecdde03ddde77f013be621ae",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "b8bc9af849d98abf1d32b569586cd10a1dd88da8cc94d43a07d7b1720a258c54",
+      "prevHash": "80bb8a651366790cfe1f2fd3f635d122783932b400e18af9fbb9013b36bfe898",
       "seq": 10,
-      "sig": "17542ad8942aed5d0d2bdd021a5b191594cfc356660d437286d61a5c1698bd4662e4d83365b23d8f98e0b4e95546b337d9644059e4c3ad38d389c930f332ae07",
+      "sig": "e67d148f5516f1e8639edadcfc1bf3d147aee804515c4bdc106495c0a9aba89dbe6893a61ea2d5195826e204457d0f9669a6a64459e13b909a496f20e84c2002",
       "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
       "signerUserHead": {
@@ -230,11 +232,11 @@
         "periodDays": 90,
         "type": "policy"
       },
-      "entryHash": "6ed426e184a95b20985fa848474892693c95300d13f0fa47eb9ecedb46186521",
+      "entryHash": "4a3510af0b4326bb8b2fa692f1933f7584ef44dd52ce440eb8a5c6f1ef508ce8",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "e09e2a9aa557a05a38f92dccaa2ba6b5ff49d2e780f1e98c464ab3c050a50ce0",
+      "prevHash": "707f27a7a4a66afd5103628256eecd8d843568bbecdde03ddde77f013be621ae",
       "seq": 11,
-      "sig": "311dd727b7c9f941d6ecd446e4ec9dd8c14436b38d2cb84c0953b74bc9f844ddd464f643f1ba0e41d5fe8acf22c801ed3c4e58a009b8fd7e268c01b95275ce04",
+      "sig": "47598d7e6dd5ab48b0c835122637b21c09b18e29b80282fd6ecf34f7494d1d5f3c8e6c97bdc1763d661b2dc40d1f085ad11bfe27020e5d2781f94222225a850e",
       "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUserHead": {
@@ -244,14 +246,14 @@
     },
     {
       "body": {
-        "state": "7ba0fa197b0634e0d782d7fe2b17d6c417678dbfb0fc8c283314ace3e43c2ddf",
+        "state": "cbd83610eb3c6df8010bf57b7bf4fa33c79c4dbb134f00cf12d8b8f050e6d39d",
         "type": "checkpoint"
       },
-      "entryHash": "8e7995f7768d402b74c7362a371cc65dd13874fc82f0f5354db9435eaa8661e7",
+      "entryHash": "4d71449440db45aa214cde4cb51171257e76e623f75def51253e1ac5bd2e72a1",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "6ed426e184a95b20985fa848474892693c95300d13f0fa47eb9ecedb46186521",
+      "prevHash": "4a3510af0b4326bb8b2fa692f1933f7584ef44dd52ce440eb8a5c6f1ef508ce8",
       "seq": 12,
-      "sig": "66159b7cdc836d2eb35b74671fcbc3f18b183804f2c9e8903b62c7e19d57caec1b67a34bdf2688bfae312033cc1d7346772c2c78b2cb228ed983ea5a5b61560f",
+      "sig": "433209ade4c8f291f7203710b8d8c762b320517115d467f0d649edebba557b881a0f19c444b35a43b9a4b23d4792b54a470e35c7eae7068fb5c9f9595f46970b",
       "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUserHead": {
@@ -271,11 +273,11 @@
         "subject": "admin",
         "type": "group_epoch"
       },
-      "entryHash": "bd0b26882807788d253cad2751ef4f61614b595b910b33692b408135ce9e0882",
+      "entryHash": "cc5abdbc94c63351ae6215e13019750e7b968a72c59c9789e50230f7862c4bf2",
       "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-      "prevHash": "8e7995f7768d402b74c7362a371cc65dd13874fc82f0f5354db9435eaa8661e7",
+      "prevHash": "4d71449440db45aa214cde4cb51171257e76e623f75def51253e1ac5bd2e72a1",
       "seq": 13,
-      "sig": "e9c2f5f6f085493e25f1136b3663d57226a873da8de0935aa271ec638f0923dbdc825ad3b45096d82f5b1c73e2bc248b058246282b62523d7ebdcac656a7e107",
+      "sig": "8bbff4e53547b5b52f5e24e5eb0335c69ce708996463e7a37aedefe5179ab5f9c62de72a955d8a1f50adb54eb01d66d7242d2492e5ee94843d2668032cec970b",
       "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
       "signerUserHead": {
@@ -297,9 +299,9 @@
             "type": "role_grant",
             "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
           },
-          "entryHash": "52f4a6a633799a930c2c42a5d517443d7b9221fb746a41204544223e28dca423",
+          "entryHash": "24c99e73cbb239b8f00931bf4ee41d5221f17777793673b5801b4612db6a8a28",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "48aee5ea8efee1edf8ac972229c90b68eed0439a5eab8a19ba99e1012df6b2d0",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
           "seq": 4,
           "sig": "",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
@@ -322,11 +324,11 @@
             "type": "role_grant",
             "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
           },
-          "entryHash": "52f4a6a633799a930c2c42a5d517443d7b9221fb746a41204544223e28dca423",
+          "entryHash": "24c99e73cbb239b8f00931bf4ee41d5221f17777793673b5801b4612db6a8a28",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "48aee5ea8efee1edf8ac972229c90b68eed0439a5eab8a19ba99e1012df6b2d0",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
           "seq": 4,
-          "sig": "6c0a028e85e33093fc81145ddf564e4a61be953ccd4dbaa4d49233f508bb19b79069b4f3a59077564372e42769f11cff3f029ebe71be55fa5fdc975fdc658c0f",
+          "sig": "7817adf726b3df0a012029cacbd5296cda3677b6ac2f3b2064d7c461c7d767ad43cd904676e4ca9fe63e59ba04b5da816da0c664aefc02abaad818638e1e080e",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -347,11 +349,11 @@
             "type": "role_grant",
             "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
           },
-          "entryHash": "a6efc14ab733013d313cfacb6a9590c1f5536cc0de8f060ce74d807a65b7a029",
+          "entryHash": "4147399487e457c656f75e8a2412031fe905e0117eaea15eeb15fe894ded1ab8",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "eeb01d3bbf71e353c80589df55e9f8a9721c354a58b9016ded0047a1ea9444007e9ddbfc195886c1f95b3205d8eb757e3ce42c6f7892426cf1172ecf2348d303",
+          "sig": "29644c2d0018e66fbda19fe4385fc7a46844b0b1ac8c31c14119167b02226b305595d7d01fb9b2682267cd1b9377bec22066b535288a8eadc6d9d51c1fcbe607",
           "signerDevice": "a5c02c09a41268d09478ddd86fa22a9bc346e2df17e05013ea388e375c5f2868",
           "signerUser": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
           "signerUserHead": {
@@ -372,11 +374,11 @@
             "type": "role_grant",
             "user": "e32dc8cdb361e6fe964d43475b96b63514458392ac95b64cf826b8ec44a1788d"
           },
-          "entryHash": "3a0b051162702b763024293d3375c0796f00fd39fcc8e7379d02547412be3173",
+          "entryHash": "62de4f295cb53de1f9bbbd232112e70c9a362d2701c9a08f73f0ff690b6417f8",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "a48d9afd21c3686d3bed9f973b04ebfd73096ce12d77428db976fb4d97986b10452df4dd356259ce502b773140fe739d99ea3cc3fc2a74b5d6e526cab4641a0a",
+          "sig": "3f72e476a936560022ab6185abce3448f3cb9ef08e9510e34fae067ae7fef932ff2cc4431d8824d5ac7a609563ca9217615bf859dcd747284966a3ed56277e06",
           "signerDevice": "e32dc8cdb361e6fe964d43475b96b63514458392ac95b64cf826b8ec44a1788d",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -403,11 +405,11 @@
             "subject": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
             "type": "group_epoch"
           },
-          "entryHash": "b1b8a42ec1cce59d2e3e35f26464fe86af138867c36a5e75cdade63326f0df54",
+          "entryHash": "07b48db06f948a058866fb0ccb155385e23b7ae56cbad94cadceba549dc63f9a",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "2beb460a8b8780ee4b329ea0891ff34ef51b8da318cdbacef262089c50f3eb0c",
+          "prevHash": "b7aff9ac49bc81f89ae323aa0dc7a4f2cbe9b84df1d857e02fb52c3b2948ac29",
           "seq": 8,
-          "sig": "d2d13bb49c05fb6d2018097844e02209cc510972f435d23cbcd7aa0fc231409ec323be86869cc7cdd64f24c43f2867e7da4d55c7d93ea3708eb407f0226d6a0e",
+          "sig": "1fd68c4333f71d1095be43b23771dc74992460de0d2ae70877566d0f6ec93c61958cc9f605f64a7af8ed56186aa251fc4a54634cd639045153f4e246cf3a6d0c",
           "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUserHead": {
@@ -428,11 +430,11 @@
             "type": "role_grant",
             "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
           },
-          "entryHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "entryHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
           "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
           "seq": 5,
-          "sig": "f8ce9670c3cdd14eaff7596139f526c36254eb82708e1d37975196fc140059d70e58de484870b7cb2540af63335c605f115b4a3fb992a0c2f865419d2c9e4103",
+          "sig": "201e7958710677b8bc87135926588430638431e9ff211108548c69fbb792b3a48d8c4483392f77db452bdfca2e990776b26c463460c558333354ff60d5b3b700",
           "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUserHead": {
@@ -453,11 +455,11 @@
             "type": "role_grant",
             "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
           },
-          "entryHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "entryHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "52f4a6a633799a930c2c42a5d517443d7b9221fb746a41204544223e28dca423",
+          "prevHash": "24c99e73cbb239b8f00931bf4ee41d5221f17777793673b5801b4612db6a8a28",
           "seq": 5,
-          "sig": "f8ce9670c3cdd14eaff7596139f526c36254eb82708e1d37975196fc140059d70e58de484870b7cb2540af63335c605f115b4a3fb992a0c2f865419d2c9e4103",
+          "sig": "201e7958710677b8bc87135926588430638431e9ff211108548c69fbb792b3a48d8c4483392f77db452bdfca2e990776b26c463460c558333354ff60d5b3b700",
           "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUserHead": {
@@ -478,11 +480,11 @@
             "type": "role_revoke",
             "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
           },
-          "entryHash": "561de6f62f51e9a82e2650fd025cf6ba29de0a802336b658b91f9a08876ec665",
+          "entryHash": "31310917452536a26ad4907dbe35b7d6fa936216a5cf147866127a3ae6a25574",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "2bb34943e4e761ff9d9db1d268a0aa54ec87839f4119a7f6d45466571c551bc6acb61df534474dbb196c9dd3174618ac9be851b351cfda3602e900b6c850080c",
+          "sig": "9ffc50520074e32bc64b33ec2a64b3bd5bf19ba7d5fca72525ba09ea29e90a6a6db10ef1fe8bdb5d3fdcd35f4c04d90507db8f78ee11419926383d8e66973c0c",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -496,11 +498,11 @@
             "type": "role_grant",
             "user": "e32dc8cdb361e6fe964d43475b96b63514458392ac95b64cf826b8ec44a1788d"
           },
-          "entryHash": "312d94e81b02db97726f9e386be46fd85a2edb2405391168ff7d4cd8c93c5819",
+          "entryHash": "5b1cf3d54aac420c0d71be8b2e8caeb1e6d50d91686bb84acd7f177e4bbb80b5",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "561de6f62f51e9a82e2650fd025cf6ba29de0a802336b658b91f9a08876ec665",
+          "prevHash": "31310917452536a26ad4907dbe35b7d6fa936216a5cf147866127a3ae6a25574",
           "seq": 7,
-          "sig": "24d525db2f9f0faf71daa46bc958fcd3a1767b3ea20d0c51369109748b603408c27a7c19b68142daecb3b7446294932e2eab04c2dd9415926a5876f3ddcc820b",
+          "sig": "f602f51796aa8322ff9dc261aba2ab7113d344d00f2fe756d4905ed10a9aa3a99ecfe1e63bc689aeb2fe9778a7e02810a0af943bb3934c1d75fb29e14e6f4c06",
           "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUserHead": {
@@ -582,7 +584,7 @@
     },
     {
       "anchor": {
-        "hash": "a6e9b2a08111402f0c5b09cce6b7b40d97c0a75eff6a22b5bc1ac44a2a644549",
+        "hash": "995b84d4636dc772a4d08861101445e217a24cf2366664f49113386659b7a489",
         "seq": 6
       },
       "append": [
@@ -592,11 +594,11 @@
             "type": "role_grant",
             "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
           },
-          "entryHash": "701e05bba5bdc35afec18de1d50e10a84f54b4b2124694d7cc0b3497ca3ba035",
+          "entryHash": "d348b37378df01bb5928997e70f62c9aa7f039fea29e3de52301a26e11526872",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "904c7b974819ef5042e014828ee754f7492bb4b85897d340ce55e8625f88b7a5cb3bca7b59e3fb77d739c26d42bbd83f4f16d0a8acbe9ea2c3922a2d4655c807",
+          "sig": "0a2e93e2d2a8bd2bd186b84aab2717ee370098701b648f04c2d1fc88fac1cc700b14997a94707db20f745f17f778e65f580f60bb8dadd0c8c0ab9ccad1e3c308",
           "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUserHead": {
@@ -611,7 +613,7 @@
     },
     {
       "anchor": {
-        "hash": "701e05bba5bdc35afec18de1d50e10a84f54b4b2124694d7cc0b3497ca3ba035",
+        "hash": "d348b37378df01bb5928997e70f62c9aa7f039fea29e3de52301a26e11526872",
         "seq": 6
       },
       "append": [
@@ -621,11 +623,11 @@
             "type": "role_revoke",
             "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
           },
-          "entryHash": "a6e9b2a08111402f0c5b09cce6b7b40d97c0a75eff6a22b5bc1ac44a2a644549",
+          "entryHash": "995b84d4636dc772a4d08861101445e217a24cf2366664f49113386659b7a489",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "ce7c835cabb7967339a2cd04bb8d4273959d15accad0d8d58bbc9be5609d138b444dc15eb38f25fcfbb96e5be1f386e63bd479cbdf484d6b91f4f93262c0aa06",
+          "sig": "d918a434e164c67f3f571f30f95f989e4ddee719f235cd6da7cf4b2442aac9d991bc0c1a8c210416f2e976252922b10e92fb9f14971b9fc44110f9bcde84eb0a",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -640,7 +642,7 @@
     },
     {
       "anchor": {
-        "hash": "a6e9b2a08111402f0c5b09cce6b7b40d97c0a75eff6a22b5bc1ac44a2a644549",
+        "hash": "995b84d4636dc772a4d08861101445e217a24cf2366664f49113386659b7a489",
         "seq": 6
       },
       "append": [],
@@ -662,11 +664,11 @@
             "subject": "admin",
             "type": "group_epoch"
           },
-          "entryHash": "2beb460a8b8780ee4b329ea0891ff34ef51b8da318cdbacef262089c50f3eb0c",
+          "entryHash": "b7aff9ac49bc81f89ae323aa0dc7a4f2cbe9b84df1d857e02fb52c3b2948ac29",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "bd10f2aa1f7c3b828b1d9e11f95d6f50e731b8360528a5a8606724b14e179997",
+          "prevHash": "86e0c6ef0d8734065fe0ab35b0de2a028161c5c9a6b5286548fea964e664709b",
           "seq": 7,
-          "sig": "accc1423c3b26fc28c0d48444fadbddfc1f8f9298ddf4a88c2e514e5fcd21b2c1eca2517842bd320835814423707edba93237999f9a218daba4c29acdc27210e",
+          "sig": "c44fd7a136c38060acfbd60a27799278186001230ca077453083b7e31267da3a20f7d66274497d90615d8618bbaa303c3467f3dc57df6acbe56f9f1cdb2d5801",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -726,11 +728,11 @@
             "subject": "admin",
             "type": "group_epoch"
           },
-          "entryHash": "9bb267bb96db7e1b9ea9ce8da46604869e3d8bbb5193d1253702e34dc45b30f6",
+          "entryHash": "d85c99b4f9c2c03a6e9024a9a7ac9bd808b3299b630f0fccf7b5952c1a3bf52e",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "8e7995f7768d402b74c7362a371cc65dd13874fc82f0f5354db9435eaa8661e7",
+          "prevHash": "4d71449440db45aa214cde4cb51171257e76e623f75def51253e1ac5bd2e72a1",
           "seq": 13,
-          "sig": "f1acd9089eb0d4d55cf3023fdd24aa5eb1775b90561fca034be9d86a73d5049a1f9930659f71087f9a7982525aec4741941dab66bdc80663b3a7c9e5e1176c0b",
+          "sig": "dfc1ca646615c5242c2b8bce304f45aaa61c19a43ae98b7606c7336eb4f032b6d8d243343049f996f4e7a51fa06f6fa4a150ae2c0eb5afd1fcf5df09fe02d200",
           "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUserHead": {
@@ -756,11 +758,11 @@
             "subject": "admin",
             "type": "group_epoch"
           },
-          "entryHash": "2d72cb9e75f57d14fab89d76e39f6004b97836d963a253708e398bc8ded90ed9",
+          "entryHash": "a7147198b4702855c3d90bdbc1fd88b0f105e77bcb7154a68d12fb180632860e",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "bd10f2aa1f7c3b828b1d9e11f95d6f50e731b8360528a5a8606724b14e179997",
+          "prevHash": "86e0c6ef0d8734065fe0ab35b0de2a028161c5c9a6b5286548fea964e664709b",
           "seq": 7,
-          "sig": "311571984606ac91b180b3863e81515f6afa820462cd12daf97b25cb9762ed1f2545a8d8962190f81def2547052a314bab9fe5f1f32875cea3bcef860997800a",
+          "sig": "f1a1fd33ca481b010ee90b9c9b3fcb4406960ccef6892e9b3e9cb5d45dbca9d9a4c2e3fe9bd8bbb9fc8e8133e46f6331dd5a632c3c9ae11bf336cb80d64d9f08",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -780,11 +782,11 @@
             "state": "0000000000000000000000000000000000000000000000000000000000000000",
             "type": "checkpoint"
           },
-          "entryHash": "0dc5f2a3507da48b4fdb04ce7450a0b687126604eb2718d7cc6e68ee13c6c0fe",
+          "entryHash": "295d553e31c9882d5d45105b210688ecff66049de6ec3dc8d1531c78f532473e",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "6ed426e184a95b20985fa848474892693c95300d13f0fa47eb9ecedb46186521",
+          "prevHash": "4a3510af0b4326bb8b2fa692f1933f7584ef44dd52ce440eb8a5c6f1ef508ce8",
           "seq": 12,
-          "sig": "295bc6533452842f246e54acf420f44dd26182f44388c2d6080b447b4deb63abe67301013107b82f1875fe17c19350cb4d6ebd4652f5fa07685242e64271a50b",
+          "sig": "cd8c57687d28d359631564e46a87a304512196203f9420c949896175fb7c56f391fd74192b6d953acb63e7f6373c0d3471a2e20d56b3d3d7d7ed99e08d81c200",
           "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
           "signerUserHead": {
@@ -811,11 +813,11 @@
             "subject": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
             "type": "group_epoch"
           },
-          "entryHash": "46e940cb222f6afc3102f4baf2983342fc8b9a009f80e86c631014115d6da528",
+          "entryHash": "ecc8c2226f46f2c1338c6785085c2c8362ff44183cdf375d3b9d6afa8a585d60",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "3c951a96f0800828aadf1558eaecffd580bf2243ad447a15f1808740b387bb40",
+          "prevHash": "4036d2d7cb933d19d4d453d222f4dfa69cc3421db3125bdf92f11a9441a12ecf",
           "seq": 9,
-          "sig": "8f36dc989b20224807415e24111149b9c6fd3cd68a1b48c12a03cc195da9e9bbf7a2d85db8e33661470ab9eec29d53909f5b6bb8ad9316cbbd35b44233acc20c",
+          "sig": "550823c0860be5895d39783b60ed764dccb3121f7aaeda8aa01695dc5171578ff026f8898c5a430793b2edef9b7e05fd40bad57bb17ce39f2f674ab2b99eb802",
           "signerDevice": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
           "signerUser": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
           "signerUserHead": {
@@ -834,13 +836,13 @@
           "body": {
             "kind": "catalog",
             "type": "policy",
-            "version": 2
+            "version": 3
           },
-          "entryHash": "b815d7b1fb9b672e59a4d07d73345ce720d9cb26452240719b6102e6025bd4e5",
+          "entryHash": "e926c0a66a24f23670b980903e090a07458a82feee0973d7b9e3739c61950398",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "b833e9ab08e00919176a280f21b990db92be307b9a67aa2c59fe66b0e4710ddc311b700560843a7a97a0788dbaa90df86a06943d4a32cba9faeee6b9564b8103",
+          "sig": "8216d6125c1ff3203c018b5c732580f35f5f46c979775b4d29ca6d108983deb4cd0429568bd687e1d40a0dfcc5bee1c0ca910c1e0e3659bc7fab2ff40af84b0e",
           "signerDevice": "a5c02c09a41268d09478ddd86fa22a9bc346e2df17e05013ea388e375c5f2868",
           "signerUser": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
           "signerUserHead": {
@@ -859,13 +861,13 @@
           "body": {
             "kind": "catalog",
             "type": "policy",
-            "version": 2
+            "version": 3
           },
-          "entryHash": "92b02def1e6884ac96c60f422edab0a7acdeef9b939576eb63c52ed44b3dbbfc",
+          "entryHash": "e6c53adc57cd6a6232f232022d7615fc64c9d225f80cdb149347ae690ef3b4a0",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "08267b92681496b48ff8b487fee777827d56c88e2e0708d9cf329cd4f32100d3262675d01276da53bdc6bcb61d4f08b3d54a2804dee5fba82da4f49b6369cc0b",
+          "sig": "a0e57f52b2d18c01cacebc8b72f5c9c41f0a2350329f6d99789e914f6d3f5369f6b74d598dc22b2632859b5a57ba8ee2503240f843f190d3fcdcf335f0f7e403",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -884,13 +886,13 @@
           "body": {
             "kind": "catalog",
             "type": "policy",
-            "version": 1
+            "version": 2
           },
-          "entryHash": "4bc2fcc53b206db0b9bf54b1827c2c0e19fbd84ec08d4d39bc4826b0456fa9b8",
+          "entryHash": "357aee9adcf88973b3107d13935273b3f2dcbbee651844bdb148b2a1953bcc61",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
-          "prevHash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "prevHash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 6,
-          "sig": "38cabe55a2fee75eb74bce965b0d7426fef7041f05f0cb3cd859534d5cef31df757453a9ecd54b1939b869642ab7c32d4609dcdfb1dcaa901c213f5d01ef8b06",
+          "sig": "ec421ee82580bf24ac340f0921f1692f95f724371fecd7ac830477b8bbe8a03e5e08eef4cac5cd97a41204fda2bc2a2a0aa4ec8fec3c3d0194ab0f7b779abc08",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -907,7 +909,7 @@
       "append": [
         {
           "body": {
-            "catalog": 2,
+            "catalog": 3,
             "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
             "members": [
               {
@@ -920,11 +922,11 @@
             "migration": 0,
             "type": "genesis"
           },
-          "entryHash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
+          "entryHash": "7a4816e066159926e0cd98afdb89b91dbdae4af585cb949ead44f5f0fbccca8f",
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
           "prevHash": null,
           "seq": 1,
-          "sig": "93f4add27b65ef8752c8277c51f3795f4758b1186a4a53e5ce2e60744f0c47e1c6bd0f15e102e752d2a639cc7c6688e992876789c306f0280cd93bfc2fbe3601",
+          "sig": "b91f9d0080fb4f10b5a1bf3144d769ba393036ccfc0fe74aab575fcc140ff6f867d5b81230db7bae398db0f2fc930ff15bb5f46a18e696644289e5bd259d8305",
           "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "signerUserHead": {
@@ -936,6 +938,107 @@
       "expect": "chain_catalog_unknown",
       "name": "genesis-catalog-unknown",
       "prefix": 0
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "08572b0aee52e2cf4370e52d87dcf0afab5c0cd0881ca47d2821b810b3efa6b4fafc920ef5244d828a1c5068c0888fcc6ac1345bbb0901189601559fdf247f05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage-overrides"
+            ],
+            "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e",
+            "type": "policy"
+          },
+          "entryHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "seq": 2,
+          "sig": "f07d67e3f094dda4d54489a631bcbca94f9d51fe25eaaa48b33e5279723507dcee7c381f5ed9515975313347029e33f72f949ad1952268bc1efbb6919b58f202",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "format": 2,
+            "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445",
+            "type": "escrow_set"
+          },
+          "entryHash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "seq": 3,
+          "sig": "1ab7717d53477fadce2eab7f9aee1eafe31abafecf55d512a286c1541f6ac275550f2e750df2897c4411c09dcf932ad2e5b40d44351327042b413ad05dfc7807",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "escrow": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+            "format": 2,
+            "group": "cb5907d8088e18095ff0adf058bc5ef3",
+            "kind": "purpose",
+            "pk": "1eb58d77e69ae009b31845a25c04902d4cb0a70b0d615bb331864014ea5564cb338f661ffbabba7551b3372ccc304580b5067cd36c2cbf96bd3af8216f62c03a107a11ecb08ea7763fcbaaa0ca9d155253743117c6416b6b8ba7966a07e48a61367a1672a88282446c00291d9561158d66269d2caaa618847aa36562b39a819c6f9a2604fa431cc3d309c4a347ca062a21703040809740ba6a3552873e23c7dd2cc7d9c7ae1fd43964d48121b75bddd6b952aca41286006504512ab10a50b1389ea5cd4a8a92479673c8f94a86856fb3478d21a7054666cb72066cfaa21e03773676f1c448636ae66b8bae1104e4d40216711347dc0585ec968f532d898b970715c2b4448efb2a2ffd50bce04a0429811a96e67c1dc5c29692cda13b7eee753560572182693381847aa2c054644755b572ad495045c106384e0633bbb2bd8e248244100ed2e61b64681221345c80b58b85252541ec1836fa68b5920565e1ca5c0428a4d5af6e340fe597b70219391ef91203720955f8c1a2605f48fa171f410c46fcc0a9d61197b04356249051ec8da10149ce113073dcc9612794f517967f51bc6c88123f2815d8499a3015b91cd1a294c6bcb86b859e604bd489365bc73044ba86f43cbd45db10ad7198793b712f6c2efb04cf0006099477bd6406cf27e7bcb4accd6eb39bebdb56ce9266f2ac88667902cb0acf0399a77e097f015b567e3077fdd1961b8c9a212c6cebdbc992d9a72b7a8027756f6fb408b9a5b10de8a9df9029efa3598edc1a5c109b697c06ef353e9b470128b284a5a541b427463ab41b9a798d6ae290f8e42a19bc8f5fe03dc5f3ad64b572a0029f3361049f8377958346a371094f89397b612d11f2b62dc9842bc0766e6a268a12c6c284a54315362d024cb73cb0dadba6c6296290f619ff993e6a0132569c1ac5a0c32ac27c658381938cc3597bbd5660883ad7be06dca81817944b493859d9bc6cac46f22458fc98391881464b0252218b98f70938e30481d72039ed878b94a02d9feb25f2da21d373274ec726d3e52516f7b7dbf2a0df34ab76768dfe88c0d4d062c4e28ddb0613af456e29364844658bd322c282fc70cd814006926f592a5b7fe0aa2e524b0d91001ca3030fa718e45024eda124442c084b8563569a57774ba78e01715405a3c8c0a57bc73a2954287d0a9b3ce02d1283582b98168f1680278bc6621c9fde0c015a447ba6d2b28b494cf4847745d213389594c6430997cc09bde060c2c355d9babf5a8b1b64c3ad802a849ae64a78da0808cb8fa9115f7e3982f05b0c74e794dd014093e98ff87224ee91a78651a302a581f26b19c61a174595841c52bb99373c1f19c3f852229da44fdbb51a8496519f94c451e4720fe445da26b50af943b435324c41110f64c2fdd11c60c580e348b2cf3958192c753b485a32702a1176bafef828207c1bd4844c008a9e708acaba154d8ab6c68faa69e69a1e3d6399f9c98318b84028627c997863b769b60e235af3a4baf6596d9ec784a2bac417e0518d260185b57cced86e48ab047836b8127c20df626b7a472f39a4b66b70c02de14e25ba257d65ca765996fea599b030c9d90c4cf6133740da89e9db2976484bb1404ea5be92a8b91d90bae473ee09ffaf16931af912acc8050a12a645410a9cd859b820fb130896448fdc289e2ae929dd39cfc9b4032df894e509103e9ac5d0446764",
+            "reason": "create",
+            "subject": "shift-availability",
+            "type": "group_epoch"
+          },
+          "entryHash": "8ddc4611c0854a00eca7564e0a8a76d56fe3c2aa57e007863660157fff4a41f3",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "seq": 4,
+          "sig": "ecf6b600f3a614cca73359e628144ed6cdd1b50a49c94720ca3be58cdd95e1137c3ee63de37746e4d9ef6db4dc2df810f75247e390d9d380698eef97d768d907",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_purpose_after_catalog",
+      "name": "purpose-group-before-its-catalog",
+      "prefix": 0
     }
   ],
   "positives": [
@@ -944,17 +1047,18 @@
       "expect": {
         "alerts": [],
         "head": {
-          "hash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "hash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
           "seq": 1
         },
         "state": {
           "bootstrap": 1,
           "bundles": [],
+          "catalogVersion": 2,
           "connectors": [],
           "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "groups": [],
           "head": {
-            "hash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+            "hash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
             "seq": 1
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -976,7 +1080,7 @@
             }
           ]
         },
-        "stateHash": "fff762dad0ae1cd2535b4dae88ce58c15d2722a60b5e2310750346a726e33404"
+        "stateHash": "6400769faa9f18dc0ff83649ededb99e280cfd30bd439ca96deb9faff2c3d0d0"
       },
       "name": "prefix-1-genesis",
       "prefix": 1
@@ -986,7 +1090,7 @@
       "expect": {
         "alerts": [],
         "head": {
-          "hash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "hash": "0bf55a5c752126b788a10554dad688fa824a450fabfe3a0f62260f4c01280cf1",
           "seq": 2
         },
         "state": {
@@ -994,21 +1098,24 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [],
           "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "groups": [],
           "head": {
-            "hash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+            "hash": "0bf55a5c752126b788a10554dad688fa824a450fabfe3a0f62260f4c01280cf1",
             "seq": 2
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1022,7 +1129,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1036,7 +1144,7 @@
             }
           ]
         },
-        "stateHash": "daeb6fbc7d255e931e6951c091f871af16d2a59add83bbb0172ceabdc059ab3d"
+        "stateHash": "83346c41ac607efb38b199543413d6b6aa6a34499ed97c75bb8210939f2cef3c"
       },
       "name": "prefix-2-policy",
       "prefix": 2
@@ -1046,7 +1154,7 @@
       "expect": {
         "alerts": [],
         "head": {
-          "hash": "48aee5ea8efee1edf8ac972229c90b68eed0439a5eab8a19ba99e1012df6b2d0",
+          "hash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
           "seq": 3
         },
         "state": {
@@ -1054,28 +1162,32 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [],
           "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "groups": [],
           "head": {
-            "hash": "48aee5ea8efee1edf8ac972229c90b68eed0439a5eab8a19ba99e1012df6b2d0",
+            "hash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
             "seq": 3
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1089,7 +1201,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1103,7 +1216,7 @@
             }
           ]
         },
-        "stateHash": "3b14d4983b8c380b4a3bf9b791eaba2390fd2c5fd8fde51245384fa021bd22fb"
+        "stateHash": "a73d6769cac5501c0ad363c8af02bd290409726f0a0d6716749a18f577c44077"
       },
       "name": "prefix-3-policy",
       "prefix": 3
@@ -1113,7 +1226,7 @@
       "expect": {
         "alerts": [],
         "head": {
-          "hash": "52f4a6a633799a930c2c42a5d517443d7b9221fb746a41204544223e28dca423",
+          "hash": "24c99e73cbb239b8f00931bf4ee41d5221f17777793673b5801b4612db6a8a28",
           "seq": 4
         },
         "state": {
@@ -1121,28 +1234,32 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [],
           "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "groups": [],
           "head": {
-            "hash": "52f4a6a633799a930c2c42a5d517443d7b9221fb746a41204544223e28dca423",
+            "hash": "24c99e73cbb239b8f00931bf4ee41d5221f17777793673b5801b4612db6a8a28",
             "seq": 4
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1156,7 +1273,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -1169,7 +1287,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1183,7 +1302,7 @@
             }
           ]
         },
-        "stateHash": "5d5141f82962ae92abd1ee04ecc1ff0ebc8369c0503aaa2f4b83ff8a438bb650"
+        "stateHash": "0d443ef3b43d997ec646cb85a90fbbc17d70502375c3e131696949fd5efa84d5"
       },
       "name": "prefix-4-role_grant",
       "prefix": 4
@@ -1193,7 +1312,7 @@
       "expect": {
         "alerts": [],
         "head": {
-          "hash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+          "hash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
           "seq": 5
         },
         "state": {
@@ -1201,28 +1320,32 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [],
           "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "groups": [],
           "head": {
-            "hash": "f12461885513d5d60d77d441fba0da2b8cae204d8f513e45b283529be2943c66",
+            "hash": "417a4cdb7fe97ca3601ea26fd691204bcf2ffcf1a45cdbda4eecf80017308f9a",
             "seq": 5
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1236,7 +1359,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -1258,7 +1382,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1277,7 +1402,7 @@
             }
           ]
         },
-        "stateHash": "8e015d26b4533e8620322c3821cf727e242bd82586c2d292c1c855ece4d7939a"
+        "stateHash": "459528ab97b131a649e09c0f67957c3c75d00dfe56d78a703ec963ffaaf3bf8b"
       },
       "name": "prefix-5-role_grant",
       "prefix": 5
@@ -1287,7 +1412,7 @@
       "expect": {
         "alerts": [],
         "head": {
-          "hash": "bd10f2aa1f7c3b828b1d9e11f95d6f50e731b8360528a5a8606724b14e179997",
+          "hash": "86e0c6ef0d8734065fe0ab35b0de2a028161c5c9a6b5286548fea964e664709b",
           "seq": 6
         },
         "state": {
@@ -1295,23 +1420,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [],
           "escrow": {
             "format": 2,
@@ -1321,7 +1450,7 @@
           "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
           "groups": [],
           "head": {
-            "hash": "bd10f2aa1f7c3b828b1d9e11f95d6f50e731b8360528a5a8606724b14e179997",
+            "hash": "86e0c6ef0d8734065fe0ab35b0de2a028161c5c9a6b5286548fea964e664709b",
             "seq": 6
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1335,7 +1464,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -1357,7 +1487,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1376,7 +1507,7 @@
             }
           ]
         },
-        "stateHash": "d37a64c95eb5a2735e79541bb31520e1dc6c4e5d45fc781211e0910de74dce49"
+        "stateHash": "e27f29a07e98f5e3f752ffdd0d9bd9d906c8cbd8f6a1660646865b79c33cb5ec"
       },
       "name": "prefix-6-escrow_set",
       "prefix": 6
@@ -1386,7 +1517,7 @@
       "expect": {
         "alerts": [],
         "head": {
-          "hash": "2beb460a8b8780ee4b329ea0891ff34ef51b8da318cdbacef262089c50f3eb0c",
+          "hash": "b7aff9ac49bc81f89ae323aa0dc7a4f2cbe9b84df1d857e02fb52c3b2948ac29",
           "seq": 7
         },
         "state": {
@@ -1394,23 +1525,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [],
           "escrow": {
             "format": 2,
@@ -1435,7 +1570,7 @@
             }
           ],
           "head": {
-            "hash": "2beb460a8b8780ee4b329ea0891ff34ef51b8da318cdbacef262089c50f3eb0c",
+            "hash": "b7aff9ac49bc81f89ae323aa0dc7a4f2cbe9b84df1d857e02fb52c3b2948ac29",
             "seq": 7
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1449,7 +1584,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -1471,7 +1607,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1490,7 +1627,7 @@
             }
           ]
         },
-        "stateHash": "9ab78971d6c5c89ad26464f900cdd9d46186a6146e5273bbca3a48f7def0af50"
+        "stateHash": "d8c7784008abb243279f1febec2d8655ec47d8c32985ee2d9b651b433dcb4c99"
       },
       "name": "prefix-7-group_epoch",
       "prefix": 7
@@ -1507,7 +1644,7 @@
           }
         ],
         "head": {
-          "hash": "3c951a96f0800828aadf1558eaecffd580bf2243ad447a15f1808740b387bb40",
+          "hash": "4036d2d7cb933d19d4d453d222f4dfa69cc3421db3125bdf92f11a9441a12ecf",
           "seq": 8
         },
         "state": {
@@ -1515,23 +1652,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [],
           "escrow": {
             "format": 2,
@@ -1569,7 +1710,7 @@
             }
           ],
           "head": {
-            "hash": "3c951a96f0800828aadf1558eaecffd580bf2243ad447a15f1808740b387bb40",
+            "hash": "4036d2d7cb933d19d4d453d222f4dfa69cc3421db3125bdf92f11a9441a12ecf",
             "seq": 8
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1583,7 +1724,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -1605,7 +1747,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1629,7 +1772,7 @@
             }
           ]
         },
-        "stateHash": "e4ef7f049474c4221991fb3af7f99e4cb1091dcecd6c84783d4e2e5c8ceb1e59"
+        "stateHash": "cfe5d75d86c42b7a12902c7d9f2ca5769d9ab13bce0c12f138ff4088a00680d5"
       },
       "name": "prefix-8-group_epoch",
       "prefix": 8
@@ -1646,7 +1789,7 @@
           }
         ],
         "head": {
-          "hash": "b8bc9af849d98abf1d32b569586cd10a1dd88da8cc94d43a07d7b1720a258c54",
+          "hash": "80bb8a651366790cfe1f2fd3f635d122783932b400e18af9fbb9013b36bfe898",
           "seq": 9
         },
         "state": {
@@ -1654,23 +1797,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [
             {
               "connector": "intake-1",
@@ -1716,7 +1863,7 @@
             }
           ],
           "head": {
-            "hash": "b8bc9af849d98abf1d32b569586cd10a1dd88da8cc94d43a07d7b1720a258c54",
+            "hash": "80bb8a651366790cfe1f2fd3f635d122783932b400e18af9fbb9013b36bfe898",
             "seq": 9
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1730,7 +1877,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -1752,7 +1900,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1776,7 +1925,7 @@
             }
           ]
         },
-        "stateHash": "c109813ebf00e7f1efa80469b175a4703cb6f595921d674b8c7228c2b3b586d0"
+        "stateHash": "c2902ab352b22bcd2f83310981afab1e63bd3412cc44ed642ad9e4e626012411"
       },
       "name": "prefix-9-connector_enroll",
       "prefix": 9
@@ -1793,7 +1942,7 @@
           }
         ],
         "head": {
-          "hash": "e09e2a9aa557a05a38f92dccaa2ba6b5ff49d2e780f1e98c464ab3c050a50ce0",
+          "hash": "707f27a7a4a66afd5103628256eecd8d843568bbecdde03ddde77f013be621ae",
           "seq": 10
         },
         "state": {
@@ -1801,23 +1950,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [
             {
               "connector": "intake-1",
@@ -1863,7 +2016,7 @@
             }
           ],
           "head": {
-            "hash": "e09e2a9aa557a05a38f92dccaa2ba6b5ff49d2e780f1e98c464ab3c050a50ce0",
+            "hash": "707f27a7a4a66afd5103628256eecd8d843568bbecdde03ddde77f013be621ae",
             "seq": 10
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -1877,7 +2030,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -1899,7 +2053,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -1935,7 +2090,7 @@
             }
           ]
         },
-        "stateHash": "70072f895cec18aea23fe08d05b5fd726504c90d3128b4d97d6a0c8ead5b4f37"
+        "stateHash": "3056db8c74d44618dbe1f0280d3a0565b22aec408b45d4172fe9f159158d83e9"
       },
       "name": "prefix-10-recovery_group",
       "prefix": 10
@@ -1952,7 +2107,7 @@
           }
         ],
         "head": {
-          "hash": "6ed426e184a95b20985fa848474892693c95300d13f0fa47eb9ecedb46186521",
+          "hash": "4a3510af0b4326bb8b2fa692f1933f7584ef44dd52ce440eb8a5c6f1ef508ce8",
           "seq": 11
         },
         "state": {
@@ -1960,23 +2115,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [
             {
               "connector": "intake-1",
@@ -2022,7 +2181,7 @@
             }
           ],
           "head": {
-            "hash": "6ed426e184a95b20985fa848474892693c95300d13f0fa47eb9ecedb46186521",
+            "hash": "4a3510af0b4326bb8b2fa692f1933f7584ef44dd52ce440eb8a5c6f1ef508ce8",
             "seq": 11
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -2036,7 +2195,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -2058,7 +2218,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -2099,7 +2260,7 @@
             }
           ]
         },
-        "stateHash": "7ba0fa197b0634e0d782d7fe2b17d6c417678dbfb0fc8c283314ace3e43c2ddf"
+        "stateHash": "cbd83610eb3c6df8010bf57b7bf4fa33c79c4dbb134f00cf12d8b8f050e6d39d"
       },
       "name": "prefix-11-policy",
       "prefix": 11
@@ -2116,7 +2277,7 @@
           }
         ],
         "head": {
-          "hash": "8e7995f7768d402b74c7362a371cc65dd13874fc82f0f5354db9435eaa8661e7",
+          "hash": "4d71449440db45aa214cde4cb51171257e76e623f75def51253e1ac5bd2e72a1",
           "seq": 12
         },
         "state": {
@@ -2124,23 +2285,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [
             {
               "connector": "intake-1",
@@ -2186,7 +2351,7 @@
             }
           ],
           "head": {
-            "hash": "8e7995f7768d402b74c7362a371cc65dd13874fc82f0f5354db9435eaa8661e7",
+            "hash": "4d71449440db45aa214cde4cb51171257e76e623f75def51253e1ac5bd2e72a1",
             "seq": 12
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -2200,7 +2365,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -2222,7 +2388,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -2263,7 +2430,7 @@
             }
           ]
         },
-        "stateHash": "411810c737f7e7368548b687ae35340dbc36089319969fdad3da5b1cab3f29fb"
+        "stateHash": "08d857f47e1d01350b75e0b2d022a4566f153d279c5f48f8f8e1cb1a470fb4a4"
       },
       "name": "prefix-12-checkpoint",
       "prefix": 12
@@ -2280,7 +2447,7 @@
           }
         ],
         "head": {
-          "hash": "bd0b26882807788d253cad2751ef4f61614b595b910b33692b408135ce9e0882",
+          "hash": "cc5abdbc94c63351ae6215e13019750e7b968a72c59c9789e50230f7862c4bf2",
           "seq": 13
         },
         "state": {
@@ -2288,23 +2455,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [
             {
               "connector": "intake-1",
@@ -2350,7 +2521,7 @@
             }
           ],
           "head": {
-            "hash": "bd0b26882807788d253cad2751ef4f61614b595b910b33692b408135ce9e0882",
+            "hash": "cc5abdbc94c63351ae6215e13019750e7b968a72c59c9789e50230f7862c4bf2",
             "seq": 13
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -2364,7 +2535,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -2386,7 +2558,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -2427,14 +2600,14 @@
             }
           ]
         },
-        "stateHash": "9ccc8edbf4659206b8603d8277ac4dd31d04da59e28c617126e80f2f36b28864"
+        "stateHash": "c28b8a8e054b68e8314757110d2e3b5820c72ac42f4b53c4a53d501f57234a8d"
       },
       "name": "prefix-13-group_epoch",
       "prefix": 13
     },
     {
       "anchor": {
-        "hash": "bd0b26882807788d253cad2751ef4f61614b595b910b33692b408135ce9e0882",
+        "hash": "cc5abdbc94c63351ae6215e13019750e7b968a72c59c9789e50230f7862c4bf2",
         "seq": 13
       },
       "append": [],
@@ -2448,7 +2621,7 @@
           }
         ],
         "head": {
-          "hash": "bd0b26882807788d253cad2751ef4f61614b595b910b33692b408135ce9e0882",
+          "hash": "cc5abdbc94c63351ae6215e13019750e7b968a72c59c9789e50230f7862c4bf2",
           "seq": 13
         },
         "state": {
@@ -2456,23 +2629,27 @@
           "bundles": [
             {
               "bundle": "role-hub-admin",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:read-history",
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
-              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
             },
             {
               "bundle": "role-volunteer",
+              "catalogVersion": 2,
               "permissions": [
                 "calls:answer"
               ],
               "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
             }
           ],
+          "catalogVersion": 2,
           "connectors": [
             {
               "connector": "intake-1",
@@ -2518,7 +2695,7 @@
             }
           ],
           "head": {
-            "hash": "bd0b26882807788d253cad2751ef4f61614b595b910b33692b408135ce9e0882",
+            "hash": "cc5abdbc94c63351ae6215e13019750e7b968a72c59c9789e50230f7862c4bf2",
             "seq": 13
           },
           "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
@@ -2532,7 +2709,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
             },
@@ -2554,7 +2732,8 @@
                 "hubs:manage-members",
                 "notes:read-all",
                 "settings:manage",
-                "shifts:manage-overrides"
+                "shifts:manage-overrides",
+                "shifts:read-availability"
               ],
               "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
             }
@@ -2595,7 +2774,7 @@
             }
           ]
         },
-        "stateHash": "9ccc8edbf4659206b8603d8277ac4dd31d04da59e28c617126e80f2f36b28864"
+        "stateHash": "c28b8a8e054b68e8314757110d2e3b5820c72ac42f4b53c4a53d501f57234a8d"
       },
       "name": "anchored-at-own-head",
       "prefix": 13
@@ -2712,6 +2891,626 @@
         "stateHash": "90f4355ea3d3ccaeb483fe87fc7234730c873ec28e6a43a72491ded74a2a8857"
       },
       "name": "genesis-pins-catalog-1",
+      "prefix": 0
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "08572b0aee52e2cf4370e52d87dcf0afab5c0cd0881ca47d2821b810b3efa6b4fafc920ef5244d828a1c5068c0888fcc6ac1345bbb0901189601559fdf247f05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage",
+              "shifts:manage-overrides",
+              "shifts:read-availability"
+            ],
+            "permsHash": "1455e0fde56a4d298bfa4e722456eeb255b55e8994e9a41bd82606bccf940acd",
+            "type": "policy"
+          },
+          "entryHash": "b38191e53e065f6c87ee9bcbb417f3820e1a1975e51a5c64b60c5502b5122415",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "seq": 2,
+          "sig": "2e8c921d01f04fe41ed4b001c802425f24301f0005ad99f300f13fb5e81b5e4b01db3f8cdc24aac403f679d4598d2c31e33e77655e480e6808394dc1652a2409",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": {
+        "alerts": [],
+        "head": {
+          "hash": "b38191e53e065f6c87ee9bcbb417f3820e1a1975e51a5c64b60c5502b5122415",
+          "seq": 2
+        },
+        "state": {
+          "bootstrap": 0,
+          "bundles": [
+            {
+              "bundle": "role-hub-admin",
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage",
+                "shifts:manage-overrides",
+                "shifts:read-availability"
+              ],
+              "permsHash": "1455e0fde56a4d298bfa4e722456eeb255b55e8994e9a41bd82606bccf940acd"
+            }
+          ],
+          "connectors": [],
+          "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "groups": [],
+          "head": {
+            "hash": "b38191e53e065f6c87ee9bcbb417f3820e1a1975e51a5c64b60c5502b5122415",
+            "seq": 2
+          },
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "members": [
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage",
+                "shifts:manage-overrides",
+                "shifts:read-availability"
+              ],
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ],
+          "rotations": [],
+          "userHeads": [
+            {
+              "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+              "seq": 1,
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ]
+        },
+        "stateHash": "bc14d8c26a0929d31ce80d682fa72104c1ed2c7b7c4a56f6a12059cc670a0140"
+      },
+      "name": "pre-versioning-formerly-opaque-shift-permissions",
+      "prefix": 0
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "08572b0aee52e2cf4370e52d87dcf0afab5c0cd0881ca47d2821b810b3efa6b4fafc920ef5244d828a1c5068c0888fcc6ac1345bbb0901189601559fdf247f05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage-overrides"
+            ],
+            "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e",
+            "type": "policy"
+          },
+          "entryHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "seq": 2,
+          "sig": "f07d67e3f094dda4d54489a631bcbca94f9d51fe25eaaa48b33e5279723507dcee7c381f5ed9515975313347029e33f72f949ad1952268bc1efbb6919b58f202",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "format": 2,
+            "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445",
+            "type": "escrow_set"
+          },
+          "entryHash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "seq": 3,
+          "sig": "1ab7717d53477fadce2eab7f9aee1eafe31abafecf55d512a286c1541f6ac275550f2e750df2897c4411c09dcf932ad2e5b40d44351327042b413ad05dfc7807",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": {
+        "alerts": [],
+        "head": {
+          "hash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "seq": 3
+        },
+        "state": {
+          "bootstrap": 0,
+          "bundles": [
+            {
+              "bundle": "role-hub-admin",
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+            }
+          ],
+          "connectors": [],
+          "escrow": {
+            "format": 2,
+            "hash": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+            "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445"
+          },
+          "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "groups": [],
+          "head": {
+            "hash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+            "seq": 3
+          },
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "members": [
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ],
+          "rotations": [],
+          "userHeads": [
+            {
+              "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+              "seq": 1,
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ]
+        },
+        "stateHash": "c2c19cc6b071bf587578433bcdf7a809db1dc6e3d2e7f4aedd20dbfd25aa3966"
+      },
+      "name": "catalog-1-escrow_set",
+      "prefix": 0
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "08572b0aee52e2cf4370e52d87dcf0afab5c0cd0881ca47d2821b810b3efa6b4fafc920ef5244d828a1c5068c0888fcc6ac1345bbb0901189601559fdf247f05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage-overrides"
+            ],
+            "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e",
+            "type": "policy"
+          },
+          "entryHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "seq": 2,
+          "sig": "f07d67e3f094dda4d54489a631bcbca94f9d51fe25eaaa48b33e5279723507dcee7c381f5ed9515975313347029e33f72f949ad1952268bc1efbb6919b58f202",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "format": 2,
+            "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445",
+            "type": "escrow_set"
+          },
+          "entryHash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "seq": 3,
+          "sig": "1ab7717d53477fadce2eab7f9aee1eafe31abafecf55d512a286c1541f6ac275550f2e750df2897c4411c09dcf932ad2e5b40d44351327042b413ad05dfc7807",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "escrow": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+            "format": 2,
+            "group": "cb5907d8088e18095ff0adf058bc5ef3",
+            "kind": "purpose",
+            "pk": "1eb58d77e69ae009b31845a25c04902d4cb0a70b0d615bb331864014ea5564cb338f661ffbabba7551b3372ccc304580b5067cd36c2cbf96bd3af8216f62c03a107a11ecb08ea7763fcbaaa0ca9d155253743117c6416b6b8ba7966a07e48a61367a1672a88282446c00291d9561158d66269d2caaa618847aa36562b39a819c6f9a2604fa431cc3d309c4a347ca062a21703040809740ba6a3552873e23c7dd2cc7d9c7ae1fd43964d48121b75bddd6b952aca41286006504512ab10a50b1389ea5cd4a8a92479673c8f94a86856fb3478d21a7054666cb72066cfaa21e03773676f1c448636ae66b8bae1104e4d40216711347dc0585ec968f532d898b970715c2b4448efb2a2ffd50bce04a0429811a96e67c1dc5c29692cda13b7eee753560572182693381847aa2c054644755b572ad495045c106384e0633bbb2bd8e248244100ed2e61b64681221345c80b58b85252541ec1836fa68b5920565e1ca5c0428a4d5af6e340fe597b70219391ef91203720955f8c1a2605f48fa171f410c46fcc0a9d61197b04356249051ec8da10149ce113073dcc9612794f517967f51bc6c88123f2815d8499a3015b91cd1a294c6bcb86b859e604bd489365bc73044ba86f43cbd45db10ad7198793b712f6c2efb04cf0006099477bd6406cf27e7bcb4accd6eb39bebdb56ce9266f2ac88667902cb0acf0399a77e097f015b567e3077fdd1961b8c9a212c6cebdbc992d9a72b7a8027756f6fb408b9a5b10de8a9df9029efa3598edc1a5c109b697c06ef353e9b470128b284a5a541b427463ab41b9a798d6ae290f8e42a19bc8f5fe03dc5f3ad64b572a0029f3361049f8377958346a371094f89397b612d11f2b62dc9842bc0766e6a268a12c6c284a54315362d024cb73cb0dadba6c6296290f619ff993e6a0132569c1ac5a0c32ac27c658381938cc3597bbd5660883ad7be06dca81817944b493859d9bc6cac46f22458fc98391881464b0252218b98f70938e30481d72039ed878b94a02d9feb25f2da21d373274ec726d3e52516f7b7dbf2a0df34ab76768dfe88c0d4d062c4e28ddb0613af456e29364844658bd322c282fc70cd814006926f592a5b7fe0aa2e524b0d91001ca3030fa718e45024eda124442c084b8563569a57774ba78e01715405a3c8c0a57bc73a2954287d0a9b3ce02d1283582b98168f1680278bc6621c9fde0c015a447ba6d2b28b494cf4847745d213389594c6430997cc09bde060c2c355d9babf5a8b1b64c3ad802a849ae64a78da0808cb8fa9115f7e3982f05b0c74e794dd014093e98ff87224ee91a78651a302a581f26b19c61a174595841c52bb99373c1f19c3f852229da44fdbb51a8496519f94c451e4720fe445da26b50af943b435324c41110f64c2fdd11c60c580e348b2cf3958192c753b485a32702a1176bafef828207c1bd4844c008a9e708acaba154d8ab6c68faa69e69a1e3d6399f9c98318b84028627c997863b769b60e235af3a4baf6596d9ec784a2bac417e0518d260185b57cced86e48ab047836b8127c20df626b7a472f39a4b66b70c02de14e25ba257d65ca765996fea599b030c9d90c4cf6133740da89e9db2976484bb1404ea5be92a8b91d90bae473ee09ffaf16931af912acc8050a12a645410a9cd859b820fb130896448fdc289e2ae929dd39cfc9b4032df894e509103e9ac5d0446764",
+            "reason": "create",
+            "subject": "admin",
+            "type": "group_epoch"
+          },
+          "entryHash": "4d905aee46bdd7e65c81609d5d8197b464f8a6326075e9ca3665badb6e269792",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "seq": 4,
+          "sig": "fb7b86052e7cdd992e459f9e3beaafd193db0a4162ae26d6b5572d87bb47f7173e2d87daf47dc9a09756f94b57fc4f95b014bcc9eeae77cd008221978132cd05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": {
+        "alerts": [],
+        "head": {
+          "hash": "4d905aee46bdd7e65c81609d5d8197b464f8a6326075e9ca3665badb6e269792",
+          "seq": 4
+        },
+        "state": {
+          "bootstrap": 0,
+          "bundles": [
+            {
+              "bundle": "role-hub-admin",
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+            }
+          ],
+          "connectors": [],
+          "escrow": {
+            "format": 2,
+            "hash": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+            "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445"
+          },
+          "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "groups": [
+            {
+              "epoch": 1,
+              "escrow": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+              "format": 2,
+              "group": "cb5907d8088e18095ff0adf058bc5ef3",
+              "kind": "purpose",
+              "members": [
+                "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              ],
+              "pk": "1eb58d77e69ae009b31845a25c04902d4cb0a70b0d615bb331864014ea5564cb338f661ffbabba7551b3372ccc304580b5067cd36c2cbf96bd3af8216f62c03a107a11ecb08ea7763fcbaaa0ca9d155253743117c6416b6b8ba7966a07e48a61367a1672a88282446c00291d9561158d66269d2caaa618847aa36562b39a819c6f9a2604fa431cc3d309c4a347ca062a21703040809740ba6a3552873e23c7dd2cc7d9c7ae1fd43964d48121b75bddd6b952aca41286006504512ab10a50b1389ea5cd4a8a92479673c8f94a86856fb3478d21a7054666cb72066cfaa21e03773676f1c448636ae66b8bae1104e4d40216711347dc0585ec968f532d898b970715c2b4448efb2a2ffd50bce04a0429811a96e67c1dc5c29692cda13b7eee753560572182693381847aa2c054644755b572ad495045c106384e0633bbb2bd8e248244100ed2e61b64681221345c80b58b85252541ec1836fa68b5920565e1ca5c0428a4d5af6e340fe597b70219391ef91203720955f8c1a2605f48fa171f410c46fcc0a9d61197b04356249051ec8da10149ce113073dcc9612794f517967f51bc6c88123f2815d8499a3015b91cd1a294c6bcb86b859e604bd489365bc73044ba86f43cbd45db10ad7198793b712f6c2efb04cf0006099477bd6406cf27e7bcb4accd6eb39bebdb56ce9266f2ac88667902cb0acf0399a77e097f015b567e3077fdd1961b8c9a212c6cebdbc992d9a72b7a8027756f6fb408b9a5b10de8a9df9029efa3598edc1a5c109b697c06ef353e9b470128b284a5a541b427463ab41b9a798d6ae290f8e42a19bc8f5fe03dc5f3ad64b572a0029f3361049f8377958346a371094f89397b612d11f2b62dc9842bc0766e6a268a12c6c284a54315362d024cb73cb0dadba6c6296290f619ff993e6a0132569c1ac5a0c32ac27c658381938cc3597bbd5660883ad7be06dca81817944b493859d9bc6cac46f22458fc98391881464b0252218b98f70938e30481d72039ed878b94a02d9feb25f2da21d373274ec726d3e52516f7b7dbf2a0df34ab76768dfe88c0d4d062c4e28ddb0613af456e29364844658bd322c282fc70cd814006926f592a5b7fe0aa2e524b0d91001ca3030fa718e45024eda124442c084b8563569a57774ba78e01715405a3c8c0a57bc73a2954287d0a9b3ce02d1283582b98168f1680278bc6621c9fde0c015a447ba6d2b28b494cf4847745d213389594c6430997cc09bde060c2c355d9babf5a8b1b64c3ad802a849ae64a78da0808cb8fa9115f7e3982f05b0c74e794dd014093e98ff87224ee91a78651a302a581f26b19c61a174595841c52bb99373c1f19c3f852229da44fdbb51a8496519f94c451e4720fe445da26b50af943b435324c41110f64c2fdd11c60c580e348b2cf3958192c753b485a32702a1176bafef828207c1bd4844c008a9e708acaba154d8ab6c68faa69e69a1e3d6399f9c98318b84028627c997863b769b60e235af3a4baf6596d9ec784a2bac417e0518d260185b57cced86e48ab047836b8127c20df626b7a472f39a4b66b70c02de14e25ba257d65ca765996fea599b030c9d90c4cf6133740da89e9db2976484bb1404ea5be92a8b91d90bae473ee09ffaf16931af912acc8050a12a645410a9cd859b820fb130896448fdc289e2ae929dd39cfc9b4032df894e509103e9ac5d0446764",
+              "reason": "create",
+              "subject": "admin"
+            }
+          ],
+          "head": {
+            "hash": "4d905aee46bdd7e65c81609d5d8197b464f8a6326075e9ca3665badb6e269792",
+            "seq": 4
+          },
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "members": [
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ],
+          "rotations": [],
+          "userHeads": [
+            {
+              "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+              "seq": 1,
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ]
+        },
+        "stateHash": "1193dda86f2fd1aedde180255929b581a697492c4ea82a3281bc94f41807156b"
+      },
+      "name": "catalog-1-group_epoch",
+      "prefix": 0
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "08572b0aee52e2cf4370e52d87dcf0afab5c0cd0881ca47d2821b810b3efa6b4fafc920ef5244d828a1c5068c0888fcc6ac1345bbb0901189601559fdf247f05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage-overrides"
+            ],
+            "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e",
+            "type": "policy"
+          },
+          "entryHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "85c9c59229ce49350deb6b8201e551ac7d22eb09a1854b6d649276aee2d2fa44",
+          "seq": 2,
+          "sig": "f07d67e3f094dda4d54489a631bcbca94f9d51fe25eaaa48b33e5279723507dcee7c381f5ed9515975313347029e33f72f949ad1952268bc1efbb6919b58f202",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "format": 2,
+            "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445",
+            "type": "escrow_set"
+          },
+          "entryHash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "32942eea73f4f9d0082e226f1d00685129fdff926be597848b66f481d32494fd",
+          "seq": 3,
+          "sig": "1ab7717d53477fadce2eab7f9aee1eafe31abafecf55d512a286c1541f6ac275550f2e750df2897c4411c09dcf932ad2e5b40d44351327042b413ad05dfc7807",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "escrow": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+            "format": 2,
+            "group": "cb5907d8088e18095ff0adf058bc5ef3",
+            "kind": "purpose",
+            "pk": "1eb58d77e69ae009b31845a25c04902d4cb0a70b0d615bb331864014ea5564cb338f661ffbabba7551b3372ccc304580b5067cd36c2cbf96bd3af8216f62c03a107a11ecb08ea7763fcbaaa0ca9d155253743117c6416b6b8ba7966a07e48a61367a1672a88282446c00291d9561158d66269d2caaa618847aa36562b39a819c6f9a2604fa431cc3d309c4a347ca062a21703040809740ba6a3552873e23c7dd2cc7d9c7ae1fd43964d48121b75bddd6b952aca41286006504512ab10a50b1389ea5cd4a8a92479673c8f94a86856fb3478d21a7054666cb72066cfaa21e03773676f1c448636ae66b8bae1104e4d40216711347dc0585ec968f532d898b970715c2b4448efb2a2ffd50bce04a0429811a96e67c1dc5c29692cda13b7eee753560572182693381847aa2c054644755b572ad495045c106384e0633bbb2bd8e248244100ed2e61b64681221345c80b58b85252541ec1836fa68b5920565e1ca5c0428a4d5af6e340fe597b70219391ef91203720955f8c1a2605f48fa171f410c46fcc0a9d61197b04356249051ec8da10149ce113073dcc9612794f517967f51bc6c88123f2815d8499a3015b91cd1a294c6bcb86b859e604bd489365bc73044ba86f43cbd45db10ad7198793b712f6c2efb04cf0006099477bd6406cf27e7bcb4accd6eb39bebdb56ce9266f2ac88667902cb0acf0399a77e097f015b567e3077fdd1961b8c9a212c6cebdbc992d9a72b7a8027756f6fb408b9a5b10de8a9df9029efa3598edc1a5c109b697c06ef353e9b470128b284a5a541b427463ab41b9a798d6ae290f8e42a19bc8f5fe03dc5f3ad64b572a0029f3361049f8377958346a371094f89397b612d11f2b62dc9842bc0766e6a268a12c6c284a54315362d024cb73cb0dadba6c6296290f619ff993e6a0132569c1ac5a0c32ac27c658381938cc3597bbd5660883ad7be06dca81817944b493859d9bc6cac46f22458fc98391881464b0252218b98f70938e30481d72039ed878b94a02d9feb25f2da21d373274ec726d3e52516f7b7dbf2a0df34ab76768dfe88c0d4d062c4e28ddb0613af456e29364844658bd322c282fc70cd814006926f592a5b7fe0aa2e524b0d91001ca3030fa718e45024eda124442c084b8563569a57774ba78e01715405a3c8c0a57bc73a2954287d0a9b3ce02d1283582b98168f1680278bc6621c9fde0c015a447ba6d2b28b494cf4847745d213389594c6430997cc09bde060c2c355d9babf5a8b1b64c3ad802a849ae64a78da0808cb8fa9115f7e3982f05b0c74e794dd014093e98ff87224ee91a78651a302a581f26b19c61a174595841c52bb99373c1f19c3f852229da44fdbb51a8496519f94c451e4720fe445da26b50af943b435324c41110f64c2fdd11c60c580e348b2cf3958192c753b485a32702a1176bafef828207c1bd4844c008a9e708acaba154d8ab6c68faa69e69a1e3d6399f9c98318b84028627c997863b769b60e235af3a4baf6596d9ec784a2bac417e0518d260185b57cced86e48ab047836b8127c20df626b7a472f39a4b66b70c02de14e25ba257d65ca765996fea599b030c9d90c4cf6133740da89e9db2976484bb1404ea5be92a8b91d90bae473ee09ffaf16931af912acc8050a12a645410a9cd859b820fb130896448fdc289e2ae929dd39cfc9b4032df894e509103e9ac5d0446764",
+            "reason": "create",
+            "subject": "admin",
+            "type": "group_epoch"
+          },
+          "entryHash": "4d905aee46bdd7e65c81609d5d8197b464f8a6326075e9ca3665badb6e269792",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "faf8c9cbcd7d3183fd742f1c2a357b8e4dd9d96715e116f6abc3cd55ad4663af",
+          "seq": 4,
+          "sig": "fb7b86052e7cdd992e459f9e3beaafd193db0a4162ae26d6b5572d87bb47f7173e2d87daf47dc9a09756f94b57fc4f95b014bcc9eeae77cd008221978132cd05",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "state": "1193dda86f2fd1aedde180255929b581a697492c4ea82a3281bc94f41807156b",
+            "type": "checkpoint"
+          },
+          "entryHash": "9624796bb623b8afe5c784fd7ff38035ab1c841f5f9f84e21457c6abbceefeb0",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "4d905aee46bdd7e65c81609d5d8197b464f8a6326075e9ca3665badb6e269792",
+          "seq": 5,
+          "sig": "63614317b41ec7f7fe379387a6c852caff18efb30f0a98c5930320b092e775db61126dfde6030fc2ef4349ee307bdf883349ac9e3511d5f4bd3142fe18f60808",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": {
+        "alerts": [],
+        "head": {
+          "hash": "9624796bb623b8afe5c784fd7ff38035ab1c841f5f9f84e21457c6abbceefeb0",
+          "seq": 5
+        },
+        "state": {
+          "bootstrap": 0,
+          "bundles": [
+            {
+              "bundle": "role-hub-admin",
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "permsHash": "5f638870b212be54e02d9006c75501848980c52e8dfd742b381200465536782e"
+            }
+          ],
+          "connectors": [],
+          "escrow": {
+            "format": 2,
+            "hash": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+            "pk": "2458af0586ab3f20aa81ecb38248842f4b41763633d691b416dacf79dcb97c419f14cc1f8837b3853c78c9186b8490bbb12535b0e11dd41aa5266607eb3c09a298b43fabaead876bb13b5713b8912b281824ea564ca68751a62075ca53a8b2b9e48c59bc887d4f2899c2f74202aac11afbcb481bc1235a08a83b75e7f012c83168f6c0b6a4a0598fbba11b398a1b267f9b428cc6d653ff81522c1b86d49b4edd54878e7c6fb6da24071c0ca8686298a460f6163866225be253c6b0c6c1aa7b23ad76c526f45f19772dc6195caa78839bab00d883257d445f32e0c1ba1780eb33b5e6870208c288bfb9ced1672421d9c4b29798dc43c6a7d8a60ad890548198b5463b04499c1160bfede42a3523551ef0ae95ac1c6fca40a4f987102405a85aae3e510c9c3b01e5db785a8919c815b210919a23abb2970b28873ac6c0d09a2fd459cb3079d582b29c893c2aac04965509ab473bf4e10f4457050fba6f4d59888b17a044f71b3cfcae3eaa676ba54a88f4c239116b95a73db5c620c8c491e4887cb8a099b68a21133b9a0fb478e2a8049494376d8063fe4799f15711660b86aae7873f6429b067ba025aa4f3cb253e6017d3cbcd8da9c876f2c8852bb63a956f1e9b9ea6b240212b3496060e2739714b5b42af27bc6ce14178caabd6f0436da52978a63573cbc1fe10038d041eef6a3849ec9f18c187cf7ba4cf0c099ad83205935565b9a8ba636d1ed1a74801bc6b036c6af3aea2bc110f4c35e9b843e5536fedf0080e79305e3b58c50104b4e611d67301423bb1672a96fed46ab0742961325dbd961f5621b6f1195384fc55c1bbbe2e3962c9a059d410b733b47bdc7a2b87927d3ebc5e03460a876854c64643f1ca69c7989854eb417545bd2d157a7ae962f8a48191c8897130a58eab7fdf094e04170c9d59058f42556309bc5fdc44a9329eda277d02aa718519a1dcec6a33ccbe9ee41c86044ac113883077c129d28891e9a0850a357ca45386b0a95338b36641bd69b497dea864d6206b29d8286720b1b7f1c4cbd152b54653e611ac3bcc3464c41afe66bd3bcb4fff99b5ceca73c035a110e59c24bb847ec9b313b5974896aaa77840723c3799b857b81b5fb2552b65b7013bf1cfc9d1b868e3bfebb6099c703033335deab1bdcc50cda8c2823c4c215bf87f8a817359b58e40c620e95249e8ab7ecf623a0d417c46f6417ee7b4e2a62463b81459f73b10bc5513767ca5d093eefcb3101a5937401ffc513199d33ac4e811c6a68b349b38b3d5af4e0c94cfbc6e2fc06742e735f455a84db00d1b030db4523ae3c49332926a2bd58e21f872f222b70f44c4a5567407614a89fa79797341fca59b160cc9121c03155c6ca82c2421655aecb5068ab7baa5e6701eac62403275482584e74c6c9a054e0094386bbc55ade0ce39615533a59c8f364c8081959fe700413421e5730f09936ec87b3c307890b0f8a263973bbac79686b776335274d1424c2be09ba1787079a68cca9bc6e3a3130bc04eab980772dab0f8e3c76eda902012bc648a430533a1404333ca80c6a1b97655c02e1ac59a64ca1a6f18408701a9cb9073f096818f6b956930c8787133c8a8bafaa1850e05596e11b03a5738ab25f5eb16392136117936fb500fa4b6ccfc68d3881c92d720876b5e9312edf871d42b786c8f44b9b6891a8d5a271fba1fc8c0a3f7d2f9b6dd7de5c806be7445"
+          },
+          "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "groups": [
+            {
+              "epoch": 1,
+              "escrow": "04df54d41fa39bcc5c3c29c8eddb8918cd9d94c5c63296b2f8ce4d1a3c73ccd8",
+              "format": 2,
+              "group": "cb5907d8088e18095ff0adf058bc5ef3",
+              "kind": "purpose",
+              "members": [
+                "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              ],
+              "pk": "1eb58d77e69ae009b31845a25c04902d4cb0a70b0d615bb331864014ea5564cb338f661ffbabba7551b3372ccc304580b5067cd36c2cbf96bd3af8216f62c03a107a11ecb08ea7763fcbaaa0ca9d155253743117c6416b6b8ba7966a07e48a61367a1672a88282446c00291d9561158d66269d2caaa618847aa36562b39a819c6f9a2604fa431cc3d309c4a347ca062a21703040809740ba6a3552873e23c7dd2cc7d9c7ae1fd43964d48121b75bddd6b952aca41286006504512ab10a50b1389ea5cd4a8a92479673c8f94a86856fb3478d21a7054666cb72066cfaa21e03773676f1c448636ae66b8bae1104e4d40216711347dc0585ec968f532d898b970715c2b4448efb2a2ffd50bce04a0429811a96e67c1dc5c29692cda13b7eee753560572182693381847aa2c054644755b572ad495045c106384e0633bbb2bd8e248244100ed2e61b64681221345c80b58b85252541ec1836fa68b5920565e1ca5c0428a4d5af6e340fe597b70219391ef91203720955f8c1a2605f48fa171f410c46fcc0a9d61197b04356249051ec8da10149ce113073dcc9612794f517967f51bc6c88123f2815d8499a3015b91cd1a294c6bcb86b859e604bd489365bc73044ba86f43cbd45db10ad7198793b712f6c2efb04cf0006099477bd6406cf27e7bcb4accd6eb39bebdb56ce9266f2ac88667902cb0acf0399a77e097f015b567e3077fdd1961b8c9a212c6cebdbc992d9a72b7a8027756f6fb408b9a5b10de8a9df9029efa3598edc1a5c109b697c06ef353e9b470128b284a5a541b427463ab41b9a798d6ae290f8e42a19bc8f5fe03dc5f3ad64b572a0029f3361049f8377958346a371094f89397b612d11f2b62dc9842bc0766e6a268a12c6c284a54315362d024cb73cb0dadba6c6296290f619ff993e6a0132569c1ac5a0c32ac27c658381938cc3597bbd5660883ad7be06dca81817944b493859d9bc6cac46f22458fc98391881464b0252218b98f70938e30481d72039ed878b94a02d9feb25f2da21d373274ec726d3e52516f7b7dbf2a0df34ab76768dfe88c0d4d062c4e28ddb0613af456e29364844658bd322c282fc70cd814006926f592a5b7fe0aa2e524b0d91001ca3030fa718e45024eda124442c084b8563569a57774ba78e01715405a3c8c0a57bc73a2954287d0a9b3ce02d1283582b98168f1680278bc6621c9fde0c015a447ba6d2b28b494cf4847745d213389594c6430997cc09bde060c2c355d9babf5a8b1b64c3ad802a849ae64a78da0808cb8fa9115f7e3982f05b0c74e794dd014093e98ff87224ee91a78651a302a581f26b19c61a174595841c52bb99373c1f19c3f852229da44fdbb51a8496519f94c451e4720fe445da26b50af943b435324c41110f64c2fdd11c60c580e348b2cf3958192c753b485a32702a1176bafef828207c1bd4844c008a9e708acaba154d8ab6c68faa69e69a1e3d6399f9c98318b84028627c997863b769b60e235af3a4baf6596d9ec784a2bac417e0518d260185b57cced86e48ab047836b8127c20df626b7a472f39a4b66b70c02de14e25ba257d65ca765996fea599b030c9d90c4cf6133740da89e9db2976484bb1404ea5be92a8b91d90bae473ee09ffaf16931af912acc8050a12a645410a9cd859b820fb130896448fdc289e2ae929dd39cfc9b4032df894e509103e9ac5d0446764",
+              "reason": "create",
+              "subject": "admin"
+            }
+          ],
+          "head": {
+            "hash": "9624796bb623b8afe5c784fd7ff38035ab1c841f5f9f84e21457c6abbceefeb0",
+            "seq": 5
+          },
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "members": [
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides"
+              ],
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ],
+          "rotations": [],
+          "userHeads": [
+            {
+              "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+              "seq": 1,
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ]
+        },
+        "stateHash": "e46909992947812a1063eeeb02528c26f0c57af3e5ec8e63523994d65e624c6b"
+      },
+      "name": "catalog-1-checkpoint",
       "prefix": 0
     }
   ],

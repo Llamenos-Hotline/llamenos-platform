@@ -34,6 +34,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.HubActivityService
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.LlamenosEvent
 import org.llamenos.hotline.service.AttributedHubEvent
 import org.llamenos.protocol.CryptoLabels
@@ -242,14 +243,14 @@ class WebSocketService @Inject constructor(
         val config = try {
             apiService.request<AppConfigResponse>("GET", "/api/config")
         } catch (e: Exception) {
-            android.util.Log.w("WebSocketService", "Relay config fetch failed: ${e.message}")
+            AppLog.w("WebSocketService", "Relay config fetch failed", cause = e)
             null
         }
         serverPubkey = config?.serverPubkey
         val advertised = config?.wsRelayUrl
         val url = relayWebSocketUrl(hubUrl, advertised, org.llamenos.hotline.BuildConfig.DEBUG)
         if (url == null && advertised != null) {
-            android.util.Log.e("WebSocketService", "Refusing relay connection: endpoint is not TLS-protected")
+            AppLog.e("WebSocketService", "Refusing relay connection: endpoint is not TLS-protected")
         }
         return url
     }
@@ -371,7 +372,11 @@ class WebSocketService @Inject constructor(
                 val code = obj["code"]?.jsonPrimitive?.content
                 if (code == "auth_failed") {
                     authenticated = false
-                    android.util.Log.e("WebSocketService", "Relay auth failed: ${obj["message"]?.jsonPrimitive?.content}")
+                    AppLog.e(
+                        "WebSocketService",
+                        "Relay auth failed",
+                        detail = obj["message"]?.jsonPrimitive?.content,
+                    )
                 }
             }
         }
@@ -414,7 +419,7 @@ class WebSocketService @Inject constructor(
             verifySignature = cryptoService::ed25519Verify,
         )
         if (command == null) {
-            android.util.Log.e("WebSocketService", "Rejected unverifiable device:wipe frame")
+            AppLog.e("WebSocketService", "Rejected unverifiable device:wipe frame")
             return
         }
         scope.launch { _deviceWipes.emit(command) }
@@ -457,7 +462,11 @@ class WebSocketService @Inject constructor(
         val missing = memberHubIds.filter { it != GLOBAL_PSEUDO_HUB_ID && it !in subscribedHubs }.toSet()
         if (missing.isEmpty() || (missing - membershipReauthAttempted).isEmpty()) return false
         membershipReauthAttempted = membershipReauthAttempted + missing
-        android.util.Log.i("WebSocketService", "Re-authenticating to subscribe to ${missing.size} newly joined hub(s)")
+        AppLog.i(
+            "WebSocketService",
+            "Re-authenticating to subscribe to newly joined hubs",
+            detail = "${missing.size} newly joined hub(s)",
+        )
         val stale = webSocket
         webSocket = null
         socketGeneration++
@@ -505,7 +514,7 @@ class WebSocketService @Inject constructor(
                     return@launch
                 }
             }
-            android.util.Log.w("WebSocketService", "Dropped an undecryptable relay event: hub=$hubId epoch=$epoch")
+            AppLog.w("WebSocketService", "Dropped an undecryptable relay event", detail = "hub=$hubId epoch=$epoch")
         }
     }
 
@@ -536,7 +545,7 @@ class WebSocketService @Inject constructor(
             cryptoService.setServerEventKeys(me.toFfiKeys())
             true
         } catch (e: Exception) {
-            android.util.Log.w("WebSocketService", "Event key refresh failed: ${e.message}")
+            AppLog.w("WebSocketService", "Event key refresh failed", cause = e)
             false
         }
     }
@@ -554,7 +563,7 @@ class WebSocketService @Inject constructor(
                 val doorbell = strictJson.decodeFromString<HubIncidentRelayEvent>(content)
                 LlamenosEvent.HubIncidentChanged(doorbell.incidentID, doorbell.state.value)
             } catch (_: Exception) {
-                android.util.Log.w("WebSocketService", "Dropped a hub incident event that does not match its schema")
+                AppLog.w("WebSocketService", "Dropped a hub incident event that does not match its schema")
                 null
             }
         }

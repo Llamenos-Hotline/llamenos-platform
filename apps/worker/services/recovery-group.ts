@@ -1,4 +1,5 @@
-import { eq, and, sql } from 'drizzle-orm'
+import { createHmac } from 'node:crypto'
+import { eq, and, gt, lt, sql } from 'drizzle-orm'
 import { ed25519Verify, recoveryLivenessVerify } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { resolveHubPermissions, type Role } from '@shared/permissions'
@@ -11,15 +12,24 @@ import {
   recoverySessionContributions,
   recoveryLivenessChallenges,
   users,
+  userSignalContacts,
 } from '../db/schema'
 import { createLogger } from '../lib/logger'
 import type { AuditService } from './audit'
+import { derivePerUserHmacKey, hashSignalIdentifier, normalizeSignalIdentifier } from './signal-contacts'
 import { appendValidatedSigchainLink, sigchainLockKey, CryptoKeyError, type SigchainLinkRecord } from './crypto-keys'
 
 const logger = createLogger('service.recovery-group')
 
 const MAX_VERIFICATION_ATTEMPTS = 5
 const VERIFICATION_CODE_LENGTH = 6
+
+/**
+ * One refusal for a wrong, used, expired or exhausted code and for a session that
+ * does not exist: `/initiate` hands an invented session id to a caller who named
+ * nobody, and a different answer here would tell them so.
+ */
+const CODE_REFUSED = 'Invalid or expired verification code'
 
 /**
  * One refusal for every reason a pubkey may not act as a share holder in a hub:
@@ -39,6 +49,12 @@ type ShareEnvelopeInput = {
   livenessPublicKey: string
 }
 
+/** The member a recovery was started for, and where to reach them on Signal. */
+export type RecoveryContact = { userPubkey: string; identifierHash: string }
+
+/** Deliver a recovery code to `contact`; false when it could not be sent. */
+export type SignalNotifierFn = (contact: RecoveryContact, code: string) => Promise<boolean>
+
 export class RecoveryGroupError extends Error {
   constructor(
     message: string,
@@ -56,6 +72,12 @@ export class RecoveryGroupError extends Error {
  */
 export interface RoleDefinitionSource {
   getRoles(): Promise<{ roles: Role[] }>
+}
+
+/** The admission rule every hub-scoped path applies; see `assertStillHubMember`. */
+function isHubMember(user: { roles: string[]; hubRoles: unknown }, hubId: string, allRoles: Role[]): boolean {
+  const hubRoles = (user.hubRoles as { hubId: string; roleIds: string[] }[] | null) ?? []
+  return resolveHubPermissions(user.roles, hubRoles, allRoles, hubId).length > 0
 }
 
 export class RecoveryGroupService {
@@ -116,15 +138,7 @@ export class RecoveryGroupService {
           .limit(1),
         this.roleSource.getRoles(),
       ])
-      const user = rows[0]
-      member =
-        user !== undefined &&
-        resolveHubPermissions(
-          user.roles,
-          (user.hubRoles as { hubId: string; roleIds: string[] }[] | null) ?? [],
-          allRoles,
-          hubId,
-        ).length > 0
+      member = rows[0] !== undefined && isHubMember(rows[0], hubId, allRoles)
     } catch (err) {
       logger.error('Hub membership could not be resolved — refusing contribution', {
         err,
@@ -433,77 +447,105 @@ export class RecoveryGroupService {
     }
   }
 
+  /**
+   * Start a recovery and send its code, answering the same way whether or not
+   * `userIdentifier` belongs to anyone: `verificationSent` means "if that is a
+   * member's contact, a code is on its way".
+   *
+   * Only the search is awaited, and it does the same work for everyone. What
+   * follows a match is neither awaited nor reported: its duration or its failure
+   * would tell the caller there was a member to find.
+   */
   async initiateRecovery(params: {
     hubId: string
     userIdentifier: string
     newDevicePubkey: string
-    signalNotifierFn: (identifierHash: string, code: string) => Promise<boolean>
+    signalNotifierFn: SignalNotifierFn
     hmacSecret: string
   }): Promise<{ sessionId: string; verificationSent: boolean }> {
     const { hubId, userIdentifier, newDevicePubkey, signalNotifierFn, hmacSecret } = params
-
-    const { createHmac } = await import('node:crypto')
-    const identifierHash = createHmac('sha256', hmacSecret)
-      .update(userIdentifier.toLowerCase().trim())
-      .digest('hex')
-
     const sessionId = crypto.randomUUID()
 
-    const group = await this.db
-      .select({ hubId: hubRecoveryGroups.hubId, delayHours: hubRecoveryGroups.delayHours })
-      .from(hubRecoveryGroups)
-      .where(eq(hubRecoveryGroups.hubId, hubId))
-      .limit(1)
+    const [[group], contact] = await Promise.all([
+      this.db
+        .select({ delayHours: hubRecoveryGroups.delayHours })
+        .from(hubRecoveryGroups)
+        .where(eq(hubRecoveryGroups.hubId, hubId))
+        .limit(1),
+      this.findMemberByContact(hubId, userIdentifier, hmacSecret),
+    ])
 
-    if (group.length === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      return { sessionId, verificationSent: true }
-    }
-
-    const { userSignalContacts } = await import('../db/schema')
-    const contact = await this.db
-      .select({
-        userPubkey: userSignalContacts.userPubkey,
-        identifierHash: userSignalContacts.identifierHash,
+    if (group && contact) {
+      const session = { sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours: group.delayHours }
+      // On a later turn of the event loop, so none of it runs before the answer leaves.
+      setImmediate(() => {
+        this.startSession(session).catch((err) => logger.error('Recovery could not be started', { err, sessionId }))
       })
-      .from(userSignalContacts)
-      .where(eq(userSignalContacts.identifierHash, identifierHash))
-      .limit(1)
-
-    if (contact.length === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      return { sessionId, verificationSent: true }
     }
+    return { sessionId, verificationSent: true }
+  }
 
-    const userPubkey = contact[0].userPubkey
+  private async startSession(params: {
+    sessionId: string
+    hubId: string
+    newDevicePubkey: string
+    hmacSecret: string
+    signalNotifierFn: SignalNotifierFn
+    contact: RecoveryContact
+    delayHours: number
+  }): Promise<void> {
+    const { sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours } = params
 
     const code = generateVerificationCode()
-    const codeHash = createHmac('sha256', hmacSecret)
-      .update(code)
-      .digest('hex')
-
-    const delayMs = group[0].delayHours * 60 * 60 * 1000
-    const expiresAt = new Date(Date.now() + delayMs)
-
     await this.db.insert(recoverySessions).values({
       sessionId,
       hubId,
-      userPubkey,
+      userPubkey: contact.userPubkey,
       newDevicePubkey,
       status: 'pending',
-      verificationCodeHash: codeHash,
-      expiresAt,
+      verificationCodeHash: hashVerificationCode(code, hmacSecret),
+      expiresAt: new Date(Date.now() + delayHours * 60 * 60 * 1000),
     })
-
-    let verificationSent = false
-    try {
-      verificationSent = await signalNotifierFn(contact[0].identifierHash, code)
-    } catch (err) {
-      logger.error('Failed to send Signal verification', { err, sessionId })
-    }
-
     logger.info('Recovery session initiated', { sessionId, hubId })
-    return { sessionId, verificationSent }
+
+    if (!(await signalNotifierFn(contact, code))) {
+      logger.error('Recovery code was not sent', { sessionId })
+    }
+  }
+
+  /**
+   * The active hub member who registered this Signal contact.
+   *
+   * Contacts are stored hashed under a key derived per user (signal-contacts.ts),
+   * so there is no one hash to look up: each member's contact is compared under
+   * that member's own key. Every candidate is hashed, matched or not.
+   */
+  private async findMemberByContact(
+    hubId: string,
+    userIdentifier: string,
+    hmacSecret: string,
+  ): Promise<RecoveryContact | undefined> {
+    const [contacts, { roles: allRoles }] = await Promise.all([
+      this.db
+        .select({
+          userPubkey: userSignalContacts.userPubkey,
+          identifierHash: userSignalContacts.identifierHash,
+          identifierType: userSignalContacts.identifierType,
+          roles: users.roles,
+          hubRoles: users.hubRoles,
+        })
+        .from(userSignalContacts)
+        .innerJoin(users, eq(users.pubkey, userSignalContacts.userPubkey))
+        .where(eq(users.active, true)),
+      this.roleSource.getRoles(),
+    ])
+    return contacts
+      .filter((c) => isHubMember(c, hubId, allRoles))
+      .filter((c) => {
+        const normalized = normalizeSignalIdentifier(userIdentifier.trim(), c.identifierType)
+        return hashSignalIdentifier(normalized, derivePerUserHmacKey(hmacSecret, c.userPubkey)) === c.identifierHash
+      })
+      .at(0)
   }
 
   async verifyInitiation(params: {
@@ -512,52 +554,28 @@ export class RecoveryGroupService {
     hmacSecret: string
   }): Promise<{ ok: boolean; expiresAt: string }> {
     const { sessionId, verificationCode, hmacSecret } = params
+    const pending = and(eq(recoverySessions.sessionId, sessionId), eq(recoverySessions.status, 'pending'))
 
-    const sessions = await this.db
-      .select()
-      .from(recoverySessions)
-      .where(eq(recoverySessions.sessionId, sessionId))
-      .limit(1)
+    // Spend an attempt before looking at the code, in one statement: guesses sent
+    // at the same moment each cost one, so the cap holds however they arrive.
+    const [session] = await this.db
+      .update(recoverySessions)
+      .set({ verificationAttempts: sql`${recoverySessions.verificationAttempts} + 1` })
+      .where(and(
+        pending,
+        lt(recoverySessions.verificationAttempts, MAX_VERIFICATION_ATTEMPTS),
+        gt(recoverySessions.expiresAt, new Date()),
+      ))
+      .returning()
 
-    if (sessions.length === 0) {
-      throw new RecoveryGroupError('Session not found', 404)
+    if (!session) {
+      // Out of attempts or out of time (or not a pending session: no row matches).
+      await this.db.update(recoverySessions).set({ status: 'expired' }).where(pending)
+      throw new RecoveryGroupError(CODE_REFUSED, 400)
     }
 
-    const session = sessions[0]
-
-    if (session.status !== 'pending') {
-      throw new RecoveryGroupError('Session is not in pending state', 400)
-    }
-
-    if (new Date() > session.expiresAt) {
-      await this.db
-        .update(recoverySessions)
-        .set({ status: 'expired' })
-        .where(eq(recoverySessions.sessionId, sessionId))
-      throw new RecoveryGroupError('Session has expired', 400)
-    }
-
-    if (session.verificationAttempts >= MAX_VERIFICATION_ATTEMPTS) {
-      await this.db
-        .update(recoverySessions)
-        .set({ status: 'expired' })
-        .where(eq(recoverySessions.sessionId, sessionId))
-      throw new RecoveryGroupError('Too many verification attempts — session expired', 400)
-    }
-
-    const { createHmac } = await import('node:crypto')
-    const codeHash = createHmac('sha256', hmacSecret)
-      .update(verificationCode)
-      .digest('hex')
-
-    if (codeHash !== session.verificationCodeHash) {
-      await this.db
-        .update(recoverySessions)
-        .set({
-          verificationAttempts: session.verificationAttempts + 1,
-        })
-        .where(eq(recoverySessions.sessionId, sessionId))
-      throw new RecoveryGroupError('Invalid verification code', 400)
+    if (hashVerificationCode(verificationCode, hmacSecret) !== session.verificationCodeHash) {
+      throw new RecoveryGroupError(CODE_REFUSED, 400)
     }
 
     const group = await this.db
@@ -569,19 +587,34 @@ export class RecoveryGroupService {
     const delayMs = (group[0]?.delayHours ?? 24) * 60 * 60 * 1000
     const expiresAt = new Date(Date.now() + delayMs)
 
-    await this.db
+    const verified = await this.db
       .update(recoverySessions)
       .set({
         status: 'verified',
         signalVerified: true,
         expiresAt,
       })
-      .where(eq(recoverySessions.sessionId, sessionId))
+      .where(pending)
+      .returning({ sessionId: recoverySessions.sessionId })
+    // The same code entered twice at once: only one of them verifies the session.
+    if (verified.length === 0) throw new RecoveryGroupError(CODE_REFUSED, 400)
 
     logger.info('Recovery session verified', { sessionId })
     return { ok: true, expiresAt: expiresAt.toISOString() }
   }
 
+  /**
+   * Store one holder's share and, once the threshold is met, move a `verified`
+   * session to `active`.
+   *
+   * Contributions to one session take turns on its row lock, so each reads the
+   * status and counts only after the one before it committed: shares sent at the
+   * same moment cannot each count without the others and leave it short (#3947).
+   *
+   * Sending a share that is already counted changes nothing and answers with the
+   * session as it stands, so a holder whose answer got lost can retry. The first
+   * share a holder sent is the one kept.
+   */
   async contributeShare(params: {
     sessionId: string
     contributorPubkey: string
@@ -589,59 +622,58 @@ export class RecoveryGroupService {
     contributorSignature: string
   }): Promise<{ ok: boolean; status: string; contributionCount: number }> {
     const { sessionId, contributorPubkey, encryptedShare, contributorSignature } = params
+    const thisSession = eq(recoverySessions.sessionId, sessionId)
 
-    const sessions = await this.db
-      .select()
+    // Only for the hub, which never changes. Everything that can is read under the lock.
+    const [found] = await this.db
+      .select({ hubId: recoverySessions.hubId })
       .from(recoverySessions)
-      .where(eq(recoverySessions.sessionId, sessionId))
+      .where(thisSession)
       .limit(1)
 
-    if (sessions.length === 0) {
+    if (!found) {
       throw new RecoveryGroupError('Session not found', 404)
-    }
-
-    const session = sessions[0]
-
-    if (session.status !== 'verified' && session.status !== 'active') {
-      throw new RecoveryGroupError(
-        `Session is in '${session.status}' state — contributions only accepted in 'verified' or 'active' state`,
-        400,
-      )
     }
 
     // Current hub membership first, enrollment second (#1620). Enrollment is
     // evidence that this pubkey was GIVEN a share; it is not evidence that the
     // pubkey may still use it. Ordered this way so a pubkey with no authority
     // in the hub is refused without the enrolled-holder set ever being read.
-    await this.assertStillHubMember(contributorPubkey, session.hubId)
+    await this.assertStillHubMember(contributorPubkey, found.hubId)
 
     const holders = await this.db
       .select({ holderPubkey: hubRecoveryGroupShares.holderPubkey })
       .from(hubRecoveryGroupShares)
-      .where(eq(hubRecoveryGroupShares.hubId, session.hubId))
+      .where(eq(hubRecoveryGroupShares.hubId, found.hubId))
 
-    const isHolder = holders.some((h) => h.holderPubkey === contributorPubkey)
-    if (!isHolder) {
+    if (!holders.some((h) => h.holderPubkey === contributorPubkey)) {
       throw new RecoveryGroupError(NOT_A_SHARE_HOLDER, 403)
     }
 
-    let contributionCount = 0
-    let newStatus = session.status
+    const result = await this.db.transaction(async (tx) => {
+      const [session] = await tx
+        .select({ status: recoverySessions.status })
+        .from(recoverySessions)
+        .where(thisSession)
+        .for('update')
+      if (!session) {
+        throw new RecoveryGroupError('Session not found', 404)
+      }
 
-    await this.db.transaction(async (tx) => {
-      const existing = await tx
+      const counted = await tx
         .select({ contributorPubkey: recoverySessionContributions.contributorPubkey })
         .from(recoverySessionContributions)
-        .where(
-          and(
-            eq(recoverySessionContributions.sessionId, sessionId),
-            eq(recoverySessionContributions.contributorPubkey, contributorPubkey),
-          ),
-        )
-        .limit(1)
+        .where(eq(recoverySessionContributions.sessionId, sessionId))
 
-      if (existing.length > 0) {
-        throw new RecoveryGroupError('Duplicate contribution — already submitted', 409)
+      if (counted.some((c) => c.contributorPubkey === contributorPubkey)) {
+        return { status: session.status, contributionCount: counted.length }
+      }
+
+      if (session.status !== 'verified' && session.status !== 'active') {
+        throw new RecoveryGroupError(
+          `Session is in '${session.status}' state — contributions only accepted in 'verified' or 'active' state`,
+          400,
+        )
       }
 
       await tx.insert(recoverySessionContributions).values({
@@ -650,39 +682,24 @@ export class RecoveryGroupService {
         encryptedShare,
         contributorSignature,
       })
+      const contributionCount = counted.length + 1
 
-      const countResult = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(recoverySessionContributions)
-        .where(eq(recoverySessionContributions.sessionId, sessionId))
-
-      contributionCount = countResult[0]?.count ?? 0
-
-      const group = await tx
+      const [group] = await tx
         .select({ threshold: hubRecoveryGroups.threshold })
         .from(hubRecoveryGroups)
-        .where(eq(hubRecoveryGroups.hubId, session.hubId))
+        .where(eq(hubRecoveryGroups.hubId, found.hubId))
         .limit(1)
 
-      const threshold = group[0]?.threshold ?? 2
-
-      if (contributionCount >= threshold && session.status === 'verified') {
-        newStatus = 'active'
-        await tx
-          .update(recoverySessions)
-          .set({ status: 'active' })
-          .where(eq(recoverySessions.sessionId, sessionId))
+      if (session.status === 'verified' && contributionCount >= (group?.threshold ?? 2)) {
+        await tx.update(recoverySessions).set({ status: 'active' }).where(thisSession)
+        return { status: 'active', contributionCount }
       }
+      return { status: session.status, contributionCount }
     })
 
-    logger.info('Share contribution received', {
-      sessionId,
-      contributorPubkey,
-      contributionCount,
-      newStatus,
-    })
+    logger.info('Share contribution received', { sessionId, contributorPubkey, ...result })
 
-    return { ok: true, status: newStatus, contributionCount }
+    return { ok: true, ...result }
   }
 
   async getSession(sessionId: string) {
@@ -853,11 +870,12 @@ export class RecoveryGroupService {
       .where(eq(recoverySessions.sessionId, sessionId))
       .limit(1)
 
-    if (sessions.length === 0) {
+    // Unauthenticated: until its code is verified, a session is answered for like
+    // one that does not exist, or the caller learns that `/initiate` found somebody.
+    const session = sessions[0]
+    if (!session?.signalVerified) {
       throw new RecoveryGroupError('Session not found', 404)
     }
-
-    const session = sessions[0]
 
     if (session.status !== 'active') {
       throw new RecoveryGroupError(
@@ -891,7 +909,7 @@ export class RecoveryGroupService {
     const contributorPubkeys = new Set(contributions.map((c) => c.contributorPubkey))
 
     // Bind the self-signed payload to verifiable evidence — the session it
-    // claims to complete, and a set of ≥ threshold pubkeys that actually
+    // claims to complete, and a set of ≥ threshold distinct pubkeys that actually
     // contributed. A client cannot fabricate evidence the server doesn't
     // already have a record of.
     if (sigchainPayload.sessionId !== sessionId) {
@@ -900,7 +918,7 @@ export class RecoveryGroupService {
     const evidence = sigchainPayload.contributingHolderPubkeys
     if (
       !Array.isArray(evidence) ||
-      evidence.length < threshold ||
+      new Set(evidence).size < threshold ||
       !evidence.every((pk) => typeof pk === 'string' && contributorPubkeys.has(pk))
     ) {
       throw new RecoveryGroupError(
@@ -1011,11 +1029,11 @@ export class RecoveryGroupService {
       .where(eq(recoverySessions.sessionId, sessionId))
       .limit(1)
 
-    if (sessions.length === 0) {
+    // As in completeRecovery: an unverified session does not exist to this caller.
+    const session = sessions[0]
+    if (!session?.signalVerified) {
       throw new RecoveryGroupError('Session not found', 404)
     }
-
-    const session = sessions[0]
 
     // The caller-supplied `hubId` (a public route param — this endpoint is
     // unauthenticated and session-scoped, not hubRoles-scoped) must match
@@ -1347,8 +1365,10 @@ export class RecoveryGroupService {
     newDevicePubkey: string
     status: 'pending' | 'verified' | 'active' | 'completed' | 'expired' | 'cancelled'
     expiresInMs: number
+    /** The code a `pending` session was sent, so a test can answer it for real. */
+    verification?: { code: string; hmacSecret: string }
   }): Promise<{ sessionId: string }> {
-    const { hubId, userPubkey, newDevicePubkey, status, expiresInMs } = params
+    const { hubId, userPubkey, newDevicePubkey, status, expiresInMs, verification } = params
     const [inserted] = await this.db
       .insert(recoverySessions)
       .values({
@@ -1357,12 +1377,18 @@ export class RecoveryGroupService {
         newDevicePubkey,
         status,
         signalVerified: status !== 'pending',
+        verificationCodeHash: verification ? hashVerificationCode(verification.code, verification.hmacSecret) : null,
         expiresAt: new Date(Date.now() + expiresInMs),
       })
       .returning({ sessionId: recoverySessions.sessionId })
 
     return { sessionId: inserted.sessionId }
   }
+}
+
+/** The only form a verification code is stored in. */
+function hashVerificationCode(code: string, hmacSecret: string): string {
+  return createHmac('sha256', hmacSecret).update(code).digest('hex')
 }
 
 function generateVerificationCode(): string {

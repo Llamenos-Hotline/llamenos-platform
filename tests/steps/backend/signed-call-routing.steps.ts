@@ -116,7 +116,7 @@ function fictionalNumber(): string {
 }
 
 /** POST a webhook the way the provider does: JSON body, signed over the URL and body. */
-async function deliver(
+export async function deliver(
   request: APIRequestContext,
   secret: string,
   pathAndQuery: string,

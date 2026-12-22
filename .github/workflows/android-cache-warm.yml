@@ -14,7 +14,8 @@
 # the defect is the number of requests, not their spacing.
 #
 # WHAT THIS DOES. Runs the SAME Gradle invocations as ci.yml's
-# `android-build-test` on every push to `main`, so the cache a merge group restores
+# `android-build-test` and `android-release-logcat` (one job each, under the same
+# job ids) on every push to `main`, so the cache a merge group restores
 # already holds the whole graph and the group makes (almost) no requests to Central. That is also what makes
 # `max_entries_to_build: 2` safe: the traffic scales with cache misses, not with
 # group concurrency.
@@ -131,7 +132,7 @@ jobs:
       # point. cache-cleanup drops entries the build did not use, so the saved
       # entry is exactly the graph below — nothing stale accumulates.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # Keep the first three steps identical to ci.yml's android-build-test. If that
       # job gains a Gradle invocation, add it here too, or the cache will not
@@ -177,3 +178,41 @@ jobs:
           else
             echo "::notice title=Cache quota unreadable::the cache usage API call failed; nothing is concluded from that."
           fi
+
+  # ci.yml's android-release-logcat, under the same job id for the same reason: it
+  # restores this entry, which holds what the minified release build resolves. A
+  # separate job, so the release build does not add to the job above.
+  android-release-logcat:
+    name: Warm Gradle cache (android release)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun (for codegen)
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
+
+      - name: Run codegen
+        run: bun run codegen && bun run i18n:codegen
+
+      - name: Setup Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Scan the minified release APK
+        working-directory: apps/android
+        run: bash ../../scripts/ci/gradle-retry.sh checkReleaseApkLogcat --console=plain

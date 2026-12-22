@@ -147,4 +147,12 @@ describe('the Gradle steps that resolve the jar are retried and cached', () => {
   test('the default-branch cache warm runs the identical step, so the jar is in the cache a merge group restores', () => {
     expect(unitTestStep(CACHE_WARM)).toBe(unitTestStep(CI))
   })
+
+  // setup-gradle restores by job id, so the release build needs a warm job under ci.yml's id.
+  test('the release APK scan has a warm job of the same id running the identical step', () => {
+    const scan = (workflow: string): string | undefined =>
+      workflow.match(/\n  android-release-logcat:\n[\s\S]*?- name: Scan the minified release APK\n[^\n]*\n\s*run: ([^\n]+)/)?.[1]
+    expect(scan(CI)).toContain('gradle-retry.sh checkReleaseApkLogcat')
+    expect(scan(CACHE_WARM)).toBe(scan(CI))
+  })
 })

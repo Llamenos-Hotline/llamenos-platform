@@ -2,7 +2,6 @@ package org.llamenos.hotline.service
 
 
 import android.os.Build
-import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -22,6 +21,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.di.ApplicationScope
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.RegisterDeviceRequest
 import org.llamenos.protocol.AppendSigchainLinkBody
 import org.llamenos.protocol.DistributePukEnvelopesBody
@@ -104,7 +104,7 @@ class DeviceRegistrationManager @Inject constructor(
             registeredKeys = ed25519 to x25519
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.w(TAG, "Device identity registration failed: ${e.message}")
+            AppLog.w(TAG, "Device identity registration failed", cause = e)
             Result.failure(e)
         }
     }
@@ -152,7 +152,7 @@ class DeviceRegistrationManager @Inject constructor(
             verifiedKemKey = kem
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "Device identity verification failed: ${e.message}", e)
+            AppLog.e(TAG, "Device identity verification failed", cause = e)
             Result.failure(e)
         }
     }

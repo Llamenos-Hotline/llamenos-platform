@@ -11,9 +11,9 @@
 #
 # HOW TO CHECK AN IGNORE IS STILL NEEDED: empty the list and run `cargo audit`.
 # Anything that no longer fires is dead config and must be deleted. A new ignore
-# needs a per-ID entry whose reason ends `[expires YYYY-MM-DD]` — the
-# "Enforce advisory ignore expiry" step in security-audit.yml fails the build
-# once that date passes.
+# needs a per-ID entry, on its own line, whose comment ends `[expires YYYY-MM-DD]`,
+# at most 90 days out — the required `audit` job
+# (scripts/ci/audit-dependency-trees.ts) fails every merge once that date passes.
 #
 # Informational warnings (unmaintained crates with no patched release) do not
 # fail `cargo audit`, which CI runs without `-D warnings`. They stay visible

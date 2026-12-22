@@ -1283,7 +1283,7 @@ describe('rail: QUEUE_ONLY_JOB_FLAGS names exactly the revalidate-gated jobs of 
 
   it('the parser found the gated jobs — a silent-empty table would pass vacuously', () => {
     expect(Object.keys(gated).sort()).toEqual([
-      'android-build-test', 'android-e2e', 'backend-bdd', 'backend-images',
+      'android-build-test', 'android-e2e', 'android-release-logcat', 'backend-bdd', 'backend-images',
       'desktop-e2e', 'e2e', 'ios-build-test', 'ios-e2e',
     ])
   })

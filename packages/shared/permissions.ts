@@ -95,6 +95,11 @@ export const PERMISSION_CATALOG = {
   'shifts:approve-requests': 'Approve/deny shift join/leave requests',
   'shifts:request-join': 'Submit shift join/leave requests',
   'shifts:set-availability': 'Set own availability blocks',
+  // #2821: both were enforced by routes and services long before they were
+  // catalogued (or, for the read, were spelled `shifts:manage`), so no role
+  // could be granted them by name.
+  'shifts:read-availability': 'View everyone\'s availability blocks and the reasons given for them',
+  'shifts:manage': 'See who is clocked in, change shifts others created, and remove others\' availability blocks',
 
   // Bans
   'bans:report': 'Report/flag a number',
@@ -260,6 +265,8 @@ const INTRODUCED_IN: ReadonlyMap<string, number> = new Map(
   hubChainVocabulary.catalogVersions.flatMap(v => v.permissions.map(p => [p, v.version] as const)),
 )
 
+const V1_COMPATIBILITY: ReadonlySet<string> = new Set(hubChainVocabulary.v1CompatibilityPermissions)
+
 /**
  * The catalogue version that introduced `permission`. An id the catalogue does
  * not list (an uncatalogued guard reached only by a wildcard) is treated as a
@@ -268,6 +275,16 @@ const INTRODUCED_IN: ReadonlyMap<string, number> = new Map(
  */
 export function permissionIntroducedIn(permission: string): number {
   return INTRODUCED_IN.get(permission) ?? 1
+}
+
+/**
+ * Whether a bundle signed under catalogue `version` may name `permission`: that
+ * version had it, or it is one of the two ids a version-1 bundle could already
+ * commit before version 2 catalogued them. Mirrors the crate's
+ * `bundle_permission_allowed` (packages/crypto/src/hub_chain.rs).
+ */
+function nameableAt(permission: string, version: number): boolean {
+  return permissionIntroducedIn(permission) <= version || (version === 1 && V1_COMPATIBILITY.has(permission))
 }
 
 const PURPOSE_INTRODUCED_IN: ReadonlyMap<string, number> = new Map(
@@ -287,7 +304,7 @@ export function readerPurposeIntroducedIn(purpose: string): number {
 
 /**
  * `granted` as it stands under catalogue `version`: an explicit id survives if
- * that version had it; a wildcard (`domain:*`, `*`) survives unchanged when no
+ * a bundle there could name it ({@link nameableAt}); a wildcard (`domain:*`, `*`) survives unchanged when no
  * later version added anything under it, and otherwise is replaced by the ids
  * under it that `version` had. Under the newest version this is `granted`
  * itself, so a hub whose bundles are current behaves exactly as before.
@@ -299,6 +316,13 @@ export function readerPurposeIntroducedIn(purpose: string): number {
  * A wildcard survives only where nothing later was added under it because
  * some guards name ids the catalogue does not list (they are reachable only by
  * a wildcard), and replacing the wildcard by catalogued ids would strip them.
+ *
+ * An id the role NAMES survives here exactly when {@link expandPermissions}
+ * offers it for signing, so the server never resolves a named id the signed
+ * bundle did not have to declare. An id no catalogue version lists is in
+ * neither. The one thing resolved without being declared is a wildcard's: a
+ * version-1 `shifts:*` keeps the two {@link V1_COMPATIBILITY} ids it already
+ * granted before they were catalogued.
  */
 export function boundToCatalog(granted: readonly string[], version: number): string[] {
   const all = Object.keys(PERMISSION_CATALOG)
@@ -306,9 +330,9 @@ export function boundToCatalog(granted: readonly string[], version: number): str
   for (const g of granted) {
     if (g === '*' || g.endsWith(':*')) {
       const covered = all.filter(p => permissionGranted([g], p))
-      if (covered.every(p => permissionIntroducedIn(p) <= version)) out.add(g)
-      else for (const p of covered) if (permissionIntroducedIn(p) <= version) out.add(p)
-    } else if (permissionIntroducedIn(g) <= version) {
+      if (covered.every(p => nameableAt(p, version))) out.add(g)
+      else for (const p of covered) if (nameableAt(p, version)) out.add(p)
+    } else if (Object.hasOwn(PERMISSION_CATALOG, g) && nameableAt(g, version)) {
       out.add(g)
     }
   }
@@ -344,11 +368,11 @@ function isWildcard(permission: string): boolean {
   return permission === '*' || permission.endsWith(':*')
 }
 
-/** Whether catalogue `version` predates all of `permission`: the id, or everything a wildcard covers. */
+/** Whether `permission` can confer nothing at catalogue `version`: no bundle there could name the id, or any id a wildcard covers. */
 function introducedAfter(permission: string, version: number): boolean {
   return isWildcard(permission)
     ? boundToCatalog([permission], version).length === 0
-    : permissionIntroducedIn(permission) > version
+    : !nameableAt(permission, version)
 }
 
 /**
@@ -594,14 +618,19 @@ export function permissionGranted(grantedPermissions: string[], required: string
  * The concrete catalog permissions `granted` confers under catalogue version
  * `catalogVersion` (#3648): `*` is every permission, `domain:*` every permission
  * of that domain, anything else itself (when it is a catalog permission) —
- * each only if that version had it. Sorted and unique. This is the form a
+ * each only if that version had it. An id `granted` NAMES is also included when
+ * a version-1 bundle may name it ({@link nameableAt}): the admin must see it to
+ * sign it, and a role naming it is dropped by a bundle that omits it. A
+ * wildcard never adds one of those at version 1. Sorted and unique. This is the form a
  * hub-chain bundle commits (#2963): chain links name concrete ids only, never a
  * wildcard. The version is required: a bundle for an existing hub is expanded
  * at the version its chain is at, never silently at the newest.
  */
 export function expandPermissions(granted: readonly string[], catalogVersion: number): string[] {
   const all = Object.keys(PERMISSION_CATALOG) as Permission[]
-  return all.filter(p => permissionIntroducedIn(p) <= catalogVersion && permissionGranted([...granted], p)).sort()
+  return all.filter(p => granted.includes(p)
+    ? nameableAt(p, catalogVersion)
+    : permissionIntroducedIn(p) <= catalogVersion && permissionGranted([...granted], p)).sort()
 }
 
 /**
@@ -736,6 +765,7 @@ export const READER_PURPOSE_PERMISSIONS = {
   admin: HUB_ADMIN_PERMISSIONS,
   'call-history': ['calls:read-history'],
   'shift-overrides': ['shifts:manage-overrides'],
+  'shift-availability': ['shifts:read-availability'],
 } as const satisfies Record<ReaderPurpose, readonly Permission[]>
 
 /**

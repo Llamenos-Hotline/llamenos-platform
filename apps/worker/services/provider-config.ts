@@ -48,7 +48,20 @@ async function mockCredentials(
  * hub's mock telephony provider.
  */
 export class ProviderConfigService {
-  constructor(protected db: Database) {}
+  constructor(
+    protected db: Database,
+    /** SERVER_KEK: opens the stored provider credentials. */
+    private readonly serverKek?: string,
+  ) {}
+
+  /**
+   * The platform telephony provider with its credentials in the clear, for a
+   * sender that acts with them (SMS rides on the telephony account). Never
+   * return this from an API.
+   */
+  async getPlatformTelephonyCredentials(): Promise<TelephonyProviderConfig | null> {
+    return this.getTelephonyProvider(this.serverKek)
+  }
 
   async getProviderConfig(
     providerType: string,

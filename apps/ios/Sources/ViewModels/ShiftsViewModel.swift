@@ -318,8 +318,9 @@ final class ShiftsViewModel {
     /// reason. The routing pipeline excludes blocked volunteers from that day's
     /// ring set, so a created block takes effect on the next call.
     ///
-    /// The reason is sealed in Rust to this device and the hub's admins before
-    /// it leaves the phone (#2777); the server only ever sees ciphertext.
+    /// The reason is sealed in Rust to this device and the readers
+    /// ``ShiftFieldReaders`` names before it leaves the phone (#2777); the
+    /// server only ever sees ciphertext.
     func createAvailabilityBlock(startDate: Date, endDate: Date, reason: String) async -> Bool {
         guard endDate >= startDate else {
             errorMessage = NSLocalizedString("shifts_availability_invalid_range", comment: "End date must be on or after the start date")

@@ -14,7 +14,7 @@
  * `planSync` is pure and tested; the `gh api` calls that carry the plan out are below it.
  */
 import { spawnSync } from 'node:child_process'
-import { DEADLINE_DAYS, TRACKING_LABEL, deadlineOf, type Finding } from './audit-policy'
+import { DEADLINE_DAYS, TRACKING_LABEL, canonicalAdvisoryId, deadlineOf, type Finding } from './audit-policy'
 
 const DAY_MS = 86_400_000
 
@@ -41,7 +41,7 @@ export function renderIssueBody(ghsa: string, findings: readonly Finding[], dead
   return [
     `Opened by the scheduled dependency audit (\`.github/workflows/audit.yml\`). Do not edit; it is rewritten on every run.`,
     '',
-    `**Advisory:** https://github.com/advisories/${ghsa}`,
+    `**Advisory:** ${findings[0]?.url ?? ghsa}`,
     `**Scope:** tooling only — reachable from no production dependency, so it ships in no server image and no client bundle.`,
     `**Fix deadline:** ${isoDay(deadline)} (${DEADLINE_DAYS} days after this issue was opened).`,
     '',
@@ -114,11 +114,11 @@ export function listTrackingIssues(repo: string): { raw: string; issues: SyncIss
     if (line.trim() === '') continue
     const i = JSON.parse(line) as Record<string, unknown>
     if (i.pull_request) continue
-    const ghsa = /GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}/i.exec(String(i.title))?.[0]
+    const ghsa = canonicalAdvisoryId(String(i.title))
     if (!ghsa) throw new Error(`#${String(i.number)} carries the ${TRACKING_LABEL} label but its title names no advisory`)
     issues.push({
       number: Number(i.number),
-      ghsa: `GHSA-${ghsa.slice(5).toLowerCase()}`,
+      ghsa,
       state: i.state === 'closed' ? 'closed' : 'open',
       createdAt: String(i.created_at),
       body: typeof i.body === 'string' ? i.body : '',

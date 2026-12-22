@@ -177,6 +177,11 @@ describe('MockTelephonyAdapter', () => {
     await expect(adapter.deleteRecording('mock-undeletable-3')).rejects.toThrow(/refuses to delete/)
   })
 
+  it('hands over audio only for an audible handle', async () => {
+    expect(new TextDecoder().decode((await adapter.getRecordingAudio('mock-audio-1'))!)).toBe('mock audio of mock-audio-1')
+    expect(await adapter.getRecordingAudio('mock-rec-1')).toBeNull()
+  })
+
   it('reports its recording posture with evidence, never a bare off', async () => {
     const posture = await adapter.probeRecordingPosture({ trackedRecordings: async () => new Set() })
     expect(posture.recording).toMatchObject({ state: 'off', evidence: expect.any(String) })

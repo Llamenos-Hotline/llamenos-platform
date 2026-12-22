@@ -307,6 +307,8 @@ dev.post('/test-recovery-seed-session', async (c) => {
     newDevicePubkey?: string
     status?: 'pending' | 'verified' | 'active' | 'completed' | 'expired' | 'cancelled'
     expiresInMs?: number
+    /** The code to answer at POST /recovery-group/initiate/verify; hashed here, never stored. */
+    verificationCode?: string
   }
   if (!body.hubId || !body.userPubkey || !body.newDevicePubkey) {
     return c.json({ error: 'hubId, userPubkey, and newDevicePubkey are required' }, 400)
@@ -319,6 +321,7 @@ dev.post('/test-recovery-seed-session', async (c) => {
     status: body.status ?? 'verified',
     // Default: already-elapsed delay, so tests don't need to wait out a real timer.
     expiresInMs: body.expiresInMs ?? -1000,
+    ...(body.verificationCode ? { verification: { code: body.verificationCode, hmacSecret: c.env.HMAC_SECRET } } : {}),
   })
   return c.json(result)
 })

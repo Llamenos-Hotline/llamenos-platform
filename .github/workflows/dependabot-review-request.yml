@@ -17,9 +17,14 @@
 # the review is requested from; GitHub accepts it because Dependabot, not
 # `llamenos-auto`, authored the PR.
 #
-# ONE REQUEST PER HEAD. A head that already carries a review from anyone, or
-# already has the request pending, is left alone; a new Dependabot push (a new
-# head) is asked for again once its CI is green.
+# WHEN IT ASKS (#3931). On every green head, unless a code owner named in the
+# base branch's CODEOWNERS has already approved that head, or the request this
+# workflow makes is still pending. Anyone else's approval does not satisfy the
+# code-owner rule, so it stops nothing. A code owner's own pending request
+# stops nothing either: GitHub makes one from CODEOWNERS when the PR opens, and
+# for a Dependabot PR it starts no fleet review (`reviewTriggerLogins`,
+# orchestrator/src/ci.ts). GitHub moves a review's `commit_id` to the new head
+# when a rebase leaves the diff unchanged, so such an approval still counts.
 
 name: Dependabot review request
 
@@ -62,7 +67,7 @@ jobs:
             echo "no open PR for $HEAD_SHA — nothing to request"
             exit 0
           fi
-          read -r author head < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.user.login) \(.head.sha)"')
+          read -r author head base < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.user.login) \(.head.sha) \(.base.ref)"')
           if [ "$author" != "dependabot[bot]" ]; then
             echo "PR #$pr is authored by $author, not Dependabot — out of scope"
             exit 0
@@ -71,10 +76,21 @@ jobs:
             echo "PR #$pr has moved on to $head — the run for that head decides"
             exit 0
           fi
-          reviewed="$(gh api --paginate "repos/$REPO/pulls/$pr/reviews?per_page=100" \
-            --jq "[.[] | select(.commit_id == \"$HEAD_SHA\")] | length" | awk '{s+=$1} END {print s+0}')"
-          if [ "$reviewed" != "0" ]; then
-            echo "PR #$pr already has a review on $HEAD_SHA — not requesting another"
+          codeowners="$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$REPO/contents/CODEOWNERS?ref=$base")"
+          owners="$(awk '{ sub(/#.*/, ""); for (i = 2; i <= NF; i++) if ($i ~ /^@/) print tolower(substr($i, 2)) }' <<<"$codeowners" | sort -u | tr '\n' ' ')"
+          if [ -z "$owners" ]; then
+            echo "::error::CODEOWNERS on $base names no owner"
+            exit 1
+          fi
+          # Reviews are listed oldest first: an owner's last verdict is the one
+          # that stands, and a COMMENT changes no verdict.
+          approver="$(gh api --paginate "repos/$REPO/pulls/$pr/reviews?per_page=100" \
+            --jq '.[] | select(.state != "COMMENTED" and .state != "PENDING") | "\(.user.login // "" | ascii_downcase) \(.state) \(.commit_id)"' \
+            | awk -v owners=" $owners" -v head="$HEAD_SHA" '
+                index(owners, " " $1 " ") { verdict[$1] = $2 " " $3 }
+                END { for (o in verdict) if (verdict[o] == "APPROVED " head) { print o; exit } }')"
+          if [ -n "$approver" ]; then
+            echo "code owner $approver already approved $HEAD_SHA on PR #$pr — not requesting a review"
             exit 0
           fi
           pending="$(gh api "repos/$REPO/pulls/$pr/requested_reviewers" --jq "[.users[].login] | index(\"$REVIEWER\") != null")"

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.HubMembershipPendingException
@@ -1130,7 +1132,10 @@ class AdminViewModel @Inject constructor(
         val hubId = runCatching { apiService.activeHubIdOrThrow() }
         val previousSave = fallbackSaveJob
         fallbackSaveJob = viewModelScope.launch {
-            previousSave?.join()
+            // Waited for even if this save is cancelled (a hub switch cancels the newest one): a
+            // cancelled join returns at once, and then this job would end before the save ahead of
+            // it — and a read, which waits only on the newest save, would overtake that save.
+            withContext(NonCancellable) { previousSave?.join() }
             if (epoch != browsingEpoch) return@launch
             _uiState.update { it.copy(showFallbackDialog = false, isSavingFallback = true, fallbackError = null) }
             try {

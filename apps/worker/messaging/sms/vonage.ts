@@ -1,12 +1,14 @@
 import { safeFetch } from '../../lib/safe-fetch'
 import type {
   MessagingAdapter,
+  DeliveryTarget,
   IncomingMessage,
   SendMessageParams,
   SendMediaParams,
   SendResult,
   ChannelStatus,
 } from '../adapter'
+import { receivingNumber } from '../hub-binding'
 import type { MessagingChannelType } from '@shared/types'
 
 /**
@@ -91,6 +93,12 @@ export class VonageSMSAdapter implements MessagingAdapter {
       result |= aBuf[i] ^ bBuf[i]
     }
     return result === 0
+  }
+
+  /** The signature covers the body, which names the receiving number, but not the URL. */
+  async deliveryTarget(request: Request): Promise<DeliveryTarget> {
+    const { to } = await request.clone().json() as VonageInboundSMS
+    return { proof: 'receiving-address', number: receivingNumber(to) }
   }
 
   async sendMessage(params: SendMessageParams): Promise<SendResult> {

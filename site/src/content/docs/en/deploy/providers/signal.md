@@ -65,6 +65,8 @@ curl -X PUT http://localhost:8080/v1/about \
   }'
 ```
 
+If you have more than one hub, also [give the Signal number to its hub](/docs/deploy/#which-hub-a-message-belongs-to). Until you do, messages are refused.
+
 ## 4. Enable Signal in admin settings
 
 Navigate to **Admin Settings > Messaging Channels** (or use the setup wizard) and toggle **Signal** on.
@@ -103,4 +105,5 @@ Signal voice messages can be transcribed directly in the volunteer's browser usi
 
 - **Bridge not receiving messages**: Check that the phone number is correctly registered with `GET /v1/about`
 - **Webhook delivery failures**: Verify the webhook URL is reachable from the bridge server and the authorization header matches
+- **Webhook answered with `403` or `503` when you have several hubs**: See [which hub a message belongs to](/docs/deploy/#which-hub-a-message-belongs-to)
 - **Registration issues**: Some phone numbers may need to be unlinked from an existing Signal account first

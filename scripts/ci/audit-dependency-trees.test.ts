@@ -12,12 +12,14 @@
 //   3. the CI wiring is real: the audit job runs this script, and the path filter that
 //      gates the job fires on a sidecar's manifest and lockfile (a root-only anchor
 //      let a PR touching only signal-notifier/package.json skip the audit entirely).
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { allowlistIds, auditTrees, planTrees, workspaceGlobs } from './audit-dependency-trees'
-import { AuditUnreadableError } from './audit-policy'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { cleanupTmpDirs, tmpDir } from '../../tests/helpers/tmp'
+import { auditTrees, datedProblems, planTrees, workspaceGlobs } from './audit-dependency-trees'
+import { LOCKFILE_RE } from './audit-ecosystems'
+import { AuditUnreadableError, parseAllowlist } from './audit-policy'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const read = (p: string): string => readFileSync(join(ROOT, p), 'utf8')
@@ -32,6 +34,8 @@ const MANIFESTS: Record<string, string> = {
   'package.json': JSON.stringify({ workspaces: ['packages/*', 'apps/worker', 'site'] }),
 }
 const readFake = (p: string): string => MANIFESTS[p] ?? '{}'
+
+afterAll(cleanupTmpDirs)
 
 describe('the real repo', () => {
   test('every tracked lockfile directory is audited and nothing is left over', () => {
@@ -55,11 +59,95 @@ describe('the real repo', () => {
     expect(plan.trees).toContain('sip-bridge')
   })
 
-  test('the allowlist yields one advisory id per GHSA line and nothing else', () => {
+  test('every entry in the allowlist has a reason and a date (the gate itself fails once it passes)', () => {
     const text = read('.github/ci/audit-allowlist.txt')
-    const ids = text.split('\n').filter((l) => /^GHSA-/.test(l)).length
-    expect(ids).toBeGreaterThan(0)
-    expect(allowlistIds(text)).toHaveLength(ids)
+    // Read as of the epoch with no upper bound: this checks the form, never today's date.
+    const { ids, problems } = parseAllowlist(text, new Date(0), Infinity)
+    expect(problems).toEqual([])
+    expect(ids.size).toBe(text.split('\n').filter((l) => /^(GHSA|RUSTSEC|PYSEC|CVE)-/.test(l)).length)
+  })
+})
+
+// The required `audit` job IS this script. cargo-deny honours a lapsed ignore, so the script has
+// to refuse it itself: run it whole, in a throwaway repo, with only `bun audit` stubbed.
+describe('the gate refuses a lapsed or undated advisory ignore', () => {
+  const day = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+  const denyToml = (expires: string): string =>
+    `[advisories]\nignore = [\n  { id = "RUSTSEC-2026-0001", reason = "why [expires ${expires}]" },\n]\n`
+  const auditToml = (expires: string): string => `[advisories]\nignore = [\n  "RUSTSEC-2026-0002", # why [expires ${expires}]\n]\n`
+
+  function gate(files: Record<string, string>): { status: number | null; out: string } {
+    const dir = tmpDir('audit-gate-')
+    const all = { 'package.json': '{}', 'bun.lock': '', '.github/ci/audit-allowlist.txt': '', ...files }
+    for (const [path, text] of Object.entries(all)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), text)
+    }
+    const bin = tmpDir('audit-gate-bin-')
+    writeFileSync(join(bin, 'bun'), "#!/bin/sh\necho '{}'\n")
+    chmodSync(join(bin, 'bun'), 0o755)
+    // A hook's GIT_DIR would point `git ls-files` back at this repo.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
+    for (const args of [['init', '-q'], ['add', '-A']]) {
+      expect(spawnSync('git', args, { cwd: dir, env }).status).toBe(0)
+    }
+    const r = spawnSync(process.execPath, [join(ROOT, 'scripts/ci/audit-dependency-trees.ts'), '--deps-changed=false'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+    })
+    return { status: r.status, out: `${r.stdout}${r.stderr}` }
+  }
+
+  test.each([
+    ['deny.toml', denyToml, 'RUSTSEC-2026-0001'],
+    ['apps/x/.cargo/audit.toml', auditToml, 'RUSTSEC-2026-0002'],
+  ])('%s: a lapsed ignore fails the gate and a future one passes it', (path, toml, id) => {
+    const lapsed = gate({ [path]: toml(day(-1)) })
+    expect(lapsed.status).toBe(1)
+    expect(lapsed.out).toContain(`${path}: ${id}: expired on ${day(-1)}`)
+
+    const live = gate({ [path]: toml(day(30)) })
+    expect(live.out).toContain('audit passed')
+    expect(live.status).toBe(0)
+  })
+
+  test('a lapsed override review date fails it too', () => {
+    const path = 'scripts/ci/kotlin-sast/overrides.txt'
+    const lapsed = gate({ [path]: `# c\nmcp==1.30.0  # why [expires ${day(-1)}]\n` })
+    expect(lapsed.status).toBe(1)
+    expect(lapsed.out).toContain(`${path}: mcp==1.30.0: expired on ${day(-1)}`)
+    expect(gate({ [path]: `mcp==1.30.0  # why [expires ${day(30)}]\n` }).status).toBe(0)
+  })
+
+  const NOW = new Date('2026-12-18T12:00:00Z')
+  const problems = (path: string, text: string): string[] => datedProblems([path], () => text, NOW)
+
+  test.each([
+    ['deny.toml', 'no expiry', '[advisories]\nignore = [{ id = "RUSTSEC-2026-0001", reason = "why" }]\n', 'expires YYYY-MM-DD'],
+    ['deny.toml', 'no reason at all', '[advisories]\nignore = [{ id = "RUSTSEC-2026-0001" }]\n', 'expires YYYY-MM-DD'],
+    ['deny.toml', 'a bare id', '[advisories]\nignore = ["RUSTSEC-2026-0001"]\n', 'expires YYYY-MM-DD'],
+    ['deny.toml', 'a lapsed crate ignore', '[advisories]\nignore = [{ crate = "x@1.0.0", reason = "why [expires 2026-12-17]" }]\n', 'x@1.0.0: expired'],
+    ['deny.toml', 'more than 90 days out', denyToml('2027-03-19'), 'more than 90 days out'],
+    ['.cargo/audit.toml', 'an inline array', '[advisories]\nignore = ["RUSTSEC-2026-0001"] # why [expires 2027-01-01]\n', 'expires YYYY-MM-DD'],
+    ['.cargo/audit.toml', 'listed twice, one lapsed', auditToml('2027-01-01').replace('\n]\n', '\n  "RUSTSEC-2026-0002", # why [expires 2026-01-01]\n]\n'), 'expired on 2026-01-01'],
+  ])('%s with %s is refused', (path, _name, text, message) => {
+    expect(problems(path, text).join('\n')).toContain(message)
+  })
+
+  test('an ignore is valid through its last day, and 90 days out is the furthest', () => {
+    for (const d of ['2026-12-18', '2027-03-18']) expect(problems('deny.toml', denyToml(d))).toEqual([])
+  })
+
+  test('a file that is not TOML is an error, never "no ignores"', () => {
+    expect(() => problems('deny.toml', '[advisories\n')).toThrow()
+  })
+
+  test('every ignore and override the repo carries has a reason and a date (read as of the epoch: form only)', () => {
+    const files = tracked()
+    expect(files).toContain('deny.toml')
+    const invalid = datedProblems(files, read, new Date(0)).filter((p) => !p.includes('days out'))
+    expect(invalid).toEqual([])
   })
 })
 
@@ -197,8 +285,39 @@ describe('CI wiring', () => {
     'scripts/ci/audit-dependency-trees.ts',
     'scripts/ci/audit-policy.ts',
     'scripts/ci/audit-tracking.ts',
+    'scripts/ci/audit-ecosystems.ts',
+    'deny.toml',
+    'packages/crypto/.cargo/audit.toml',
+    'scripts/ci/kotlin-sast/overrides.txt',
+    'newcar/Cargo.lock',
+    'newcar/Cargo.toml',
+    'newcar/Gemfile.lock',
+    'newcar/Package.resolved',
+    'newcar/requirements.txt',
+    // Lockfile types nothing audits: the gate refuses them, so their own PR has to run it (under
+    // site/ such a file is otherwise "docs only").
+    'site/go.sum',
+    'site/uv.lock',
+    'site/Podfile.lock',
+    'site/poetry.lock',
+    'site/gradle.lockfile',
+    'site/requirements-dev.txt',
+    'site/deno.lock',
+    'site/.terraform.lock.hcl',
+    'site/packages.lock.json',
+    'site/gradle/verification-metadata.xml',
   ])('a change to %s triggers the audit', (file) => {
     expect(auditRe.test(file)).toBe(true)
+  })
+
+  test('the path filter carries the whole lockfile pattern the gate uses', () => {
+    expect(auditRe.source.replaceAll('\\/', '/')).toContain(LOCKFILE_RE.source.replaceAll('\\/', '/').replace(/\$$/, ''))
+  })
+
+  test('the path filter script reports audit=true for a new lockfile under site/ alone', () => {
+    const r = spawnSync('bash', ['.github/scripts/detect-changed-platforms.sh'], { cwd: ROOT, input: 'site/go.sum\n', encoding: 'utf8' })
+    expect(r.status).toBe(0)
+    expect(r.stdout).toMatch(/^audit=true$/m)
   })
 
   test.each(['README.md', 'signal-notifier/src/index.ts', 'docs/package.json.md', 'apps/worker/app.ts', 'site/src/package.jsonx'])(

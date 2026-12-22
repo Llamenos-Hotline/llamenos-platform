@@ -16,6 +16,7 @@ import {
   classify,
   decide,
   deadlineOf,
+  parseAllowlist,
   parseAuditJson,
   parseTracking,
   renderVerdict,
@@ -255,6 +256,44 @@ describe('decide — the allowlist applies to both scopes', () => {
   })
 })
 
+describe('parseAllowlist — an entry mutes only while its date holds', () => {
+  const entry = (id: string, tail: string) => `${id}  ${tail}`
+  const ID = 'GHSA-aaaa-aaaa-aaaa'
+
+  test('a dated, justified entry mutes through its last day', () => {
+    const { ids, problems } = parseAllowlist(`# comment\n\n${entry(ID, '# added by x — why [expires 2026-12-18]')}\n`, NOW)
+    expect([...ids]).toEqual([ID])
+    expect(problems).toEqual([])
+  })
+
+  test.each([
+    ['expired the day before', '# why [expires 2026-12-17]', 'expired on 2026-12-17'],
+    ['no expiry', '# why', 'expires YYYY-MM-DD'],
+    ['no reason', '# [expires 2027-01-01]', 'expires YYYY-MM-DD'],
+    ['no comment at all', '', 'expires YYYY-MM-DD'],
+    ['a date that does not exist', '# why [expires 2027-02-30]', 'not a real date'],
+    ['text after the marker', '# why [expires 2027-01-01] later', 'expires YYYY-MM-DD'],
+  ])('%s: mutes nothing and is a problem', (_name, tail, message) => {
+    const { ids, problems } = parseAllowlist(entry(ID, tail), NOW)
+    expect([...ids]).toEqual([])
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain(ID)
+    expect(problems[0]).toContain(message)
+  })
+
+  test('an entry may run at most 30 days out', () => {
+    expect(parseAllowlist(entry(ID, '# why [expires 2027-01-17]'), NOW).problems).toEqual([])
+    const { ids, problems } = parseAllowlist(entry(ID, '# why [expires 2027-01-18]'), NOW)
+    expect([...ids]).toEqual([])
+    expect(problems[0]).toContain('more than 30 days out')
+  })
+
+  test('one lapsed entry does not take a live one with it', () => {
+    const text = `${entry(ID, '# why [expires 2026-01-01]')}\n${entry('RUSTSEC-2026-0001', '# why [expires 2027-01-01]')}`
+    expect([...parseAllowlist(text, NOW).ids]).toEqual(['RUSTSEC-2026-0001'])
+  })
+})
+
 describe('parseTracking', () => {
   const issue = (title: string, extra: Record<string, unknown> = {}) =>
     JSON.stringify({ number: 5, title, state: 'open', created_at: '2026-12-10T00:00:00Z', ...extra })
@@ -322,5 +361,18 @@ describe('provenance — a reviewer can tell WHY a check blocked or only tracked
     const out = renderVerdict(run([VITE], [], { allow: [VITE.ghsa] })).join('\n')
     expect(out).toContain('allowlisted')
     expect(out).toContain('GHSA-aaaa-aaaa-aaaa')
+  })
+})
+
+describe('below the blocking level', () => {
+  test('a low or moderate advisory never blocks and is listed for the reviewer', () => {
+    const findings = classify([adv('a', 'GHSA-aaaa-aaaa-aaaa', 'low'), adv('b', 'GHSA-bbbb-bbbb-bbbb', 'moderate')], [])
+    const v = decide({ findings, allowlist: new Set(), depsChanged: true, tracking: [], now: NOW })
+    expect(v.blocked).toBe(false)
+    const lines = renderVerdict(v)
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toContain('below the blocking level')
+    expect(lines[0]).toContain('GHSA-aaaa-aaaa-aaaa')
+    expect(lines[1]).toContain('GHSA-bbbb-bbbb-bbbb')
   })
 })

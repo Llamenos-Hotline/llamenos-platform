@@ -562,7 +562,7 @@ GET /api/hubs/:hubId/calls/presence
 GET /api/hubs/:hubId/calls/history?page=1&limit=50&search=&dateFrom=&dateTo=
 ```
 
-**Permission:** `calls:read-history`
+**Permission:** `calls:read-history` (every call of the hub) or `calls:read-own-history` (only the calls you answered, within the hub's access window).
 
 ```
 POST /api/hubs/:hubId/calls/:callId/answer
@@ -574,19 +574,21 @@ POST /api/hubs/:hubId/calls/:callId/answer
 POST /api/hubs/:hubId/calls/:callId/hangup
 ```
 
-**Permission:** `calls:answer`. Returns `403` if not your call.
+**Permission:** `calls:hangup`. Returns `403` if not your call.
 
 ```
 POST /api/hubs/:hubId/calls/:callId/spam
 ```
 
-**Permission:** `calls:answer`. Flags the call as spam.
+**Permission:** `calls:report-spam`. Flags the call as spam.
 
 ```
 GET /api/hubs/:hubId/calls/:callId/recording
 ```
 
-**Permission:** `calls:read-recording` or answering volunteer.
+**Permission:** `calls:read-active`, plus either `calls:read-recording` or being the volunteer who answered the call. Once the call has ended, the answering volunteer also needs a call-history permission: `calls:read-history`, or `calls:read-own-history` while the call is inside the hub's access window.
+
+Anyone else gets `403`, whether or not there is a recording. A permitted user gets `404` if there is none. Every playback is written to the hub's audit log (`callRecordingPlayed`).
 
 **Response:** `audio/wav` binary with `Cache-Control: private, no-store`.
 

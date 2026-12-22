@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import org.llamenos.hotline.R
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.HubChainService
+import org.llamenos.hotline.logging.AppLog
 import javax.inject.Inject
 
 /** The active hub and every hub's chain verdict, for [HubChainBanner] (#2963). */
@@ -55,7 +56,7 @@ class HubChainViewModel @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.e("HubChainBanner", "re-submitting the held links failed", e)
+            AppLog.e("HubChainBanner", "re-submitting the held links failed", cause = e)
             false
         }
 }
