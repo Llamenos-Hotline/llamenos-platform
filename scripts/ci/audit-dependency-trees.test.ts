@@ -35,6 +35,8 @@ const MANIFESTS: Record<string, string> = {
 }
 const readFake = (p: string): string => MANIFESTS[p] ?? '{}'
 
+afterAll(cleanupTmpDirs)
+
 describe('the real repo', () => {
   test('every tracked lockfile directory is audited and nothing is left over', () => {
     const files = tracked()
@@ -69,8 +71,6 @@ describe('the real repo', () => {
 // The required `audit` job IS this script. cargo-deny honours a lapsed ignore, so the script has
 // to refuse it itself: run it whole, in a throwaway repo, with only `bun audit` stubbed.
 describe('the gate refuses a lapsed or undated advisory ignore', () => {
-  afterAll(cleanupTmpDirs)
-
   const day = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
   const denyToml = (expires: string): string =>
     `[advisories]\nignore = [\n  { id = "RUSTSEC-2026-0001", reason = "why [expires ${expires}]" },\n]\n`
