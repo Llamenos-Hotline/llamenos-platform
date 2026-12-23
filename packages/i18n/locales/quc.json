@@ -5010,6 +5010,6 @@
       "rekeyFailedBody": "Rel {{member}}: {{error}}. Majun k'ak' kataq chke ri grupo ri kusik'ij k'a kkejax ri llave; we aparato ri' kutij chi jumul pa ukowinem."
     },
     "rekeyingRefusal": "We hub ri' kukej ri llave are xel jun miembro. Majun xtaq: chatija chi jumul pa jun ch'uti ramaj.",
-    "adminMemberlessRefusal": "We hub ri' majun ajchak'anel, rumal ri' majun k'ak' jasach kyak. Jun miembro ri kakwin kuchajij ri roles rajawaxik kuya jun rol ajchak'anel che jun miembro ri k'o chi."
+    "adminMemberlessRefusal": "We hub ri' majun ajchak'anel, rumal ri' majun jasach ri katz'ibaj kyak (ri tzijonik ke ri e oyowinaq pa ri tzijonem ri k'o chi, kyak na). Jun miembro ri kakwin kuchajij ri roles rajawaxik kuya jun rol ajchak'anel che jun miembro ri k'o chi."
   }
 }

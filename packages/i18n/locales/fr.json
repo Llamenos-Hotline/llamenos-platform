@@ -5006,6 +5006,6 @@
       "rekeyFailedBody": "Retrait de {{member}} : {{error}}. Rien de nouveau n'est envoyé aux groupes qu'il pouvait lire tant que les clés ne sont pas renouvelées ; cet appareil réessaie automatiquement."
     },
     "rekeyingRefusal": "Ce hub change ses clés après le retrait d'un membre. Rien n'a été envoyé : réessayez dans un instant.",
-    "adminMemberlessRefusal": "Ce hub n'a pas d'administrateur : rien de nouveau ne peut être enregistré. Un membre qui peut gérer les rôles doit donner un rôle d'administrateur à un membre existant."
+    "adminMemberlessRefusal": "Ce hub n'a pas d'administrateur : rien de ce que vous écrivez ne peut être enregistré (les messages des appelants dans les conversations existantes le sont toujours). Un membre qui peut gérer les rôles doit donner un rôle d'administrateur à un membre existant."
   }
 }

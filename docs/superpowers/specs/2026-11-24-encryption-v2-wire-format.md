@@ -1035,6 +1035,12 @@ thread's fresh generation or to the named groups that have members, and refused 
 A first message from a new sender is still refused (`inbound_unreadable`, 503, so the carrier
 redelivers it): its thread's generation 1 would carry a reader set without `admin` for the thread's
 whole life, so `mintThreadGen1` stays refused.
+*A gap this exemption leaves, until #3716 lands.* A message sealed under the exemption carries no
+`admin` header, and nothing adds one later: once a member is granted admin and the `admin` group's
+`first_member` rotation lands, the new admin still cannot read the caller's messages that arrived
+while the group was memberless. #3716 (the mirror of its ruling item 4) closes this: after that
+rotation, a device that can read those tiers (a current responder) adds the `admin` group's header,
+as an admin adds a responders header there.
 
 *The way out.* A member who holds `hubs:manage-members` grants an existing member of the hub a
 bundle carrying the admin permissions (`role_grant`, or a `bundle` policy that adds them to a bundle
@@ -1053,7 +1059,8 @@ key (`IdentityService.sealInvite`), not by a group seal, and neither `routes/inv
 `IdentityService` calls the group-key write guard (`GroupKeysService`'s `checkHeaders*`).
 
 *What a client shows.* A write refused with `epoch_memberless` tells the user that the hub has no
-admin, so nothing new can be saved, and that a member who can manage roles must give an existing
+admin, so nothing the user writes can be saved (a caller's messages on existing threads still
+are), and that a member who can manage roles must give an existing
 member an admin role (desktop: `groupKeys.adminMemberlessRefusal`); it is never shown as a generic
 failure. The server's refusal of an inbound message names the same remedy in its error-level log. The server's append guards keep a hub with an effective admin reader out of that state — a
 cached admin role is never broader than the chain's bundle, so a cached admin is a member of the
@@ -1061,7 +1068,9 @@ chain's `admin` group, and a link that takes the last effective one away is refu
 (`chain_last_admin`) — but they do not cover a hub whose every admin stopped being able to act
 outside the chain (deactivated, erased, a revoked key): a later link may then empty the `admin`
 group, and its next epoch is memberless. Hence the rule in the crate and the guard, so a tier is
-never written that no admin can read.
+never written that no admin can read, with one exception: a caller's inbound message sealed under
+the exemption above, which no admin can read until #3716 adds the `admin` header after the
+`first_member` rotation.
 
 *Amended by #2961.* **A `kind` and `subject` name one group.** A `group_epoch` that would create a
 second group with the `kind` and `subject` of an existing one is invalid (`chain_group_exists`).

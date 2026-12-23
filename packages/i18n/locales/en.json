@@ -5001,6 +5001,6 @@
       "rekeyFailedBody": "Removing {{member}}: {{error}}. Nothing new is sent to the groups they could read until the keys are rotated; this device retries automatically."
     },
     "rekeyingRefusal": "This hub is re-keying after a member was removed. Nothing was sent: try again in a moment.",
-    "adminMemberlessRefusal": "This hub has no admin, so nothing new can be saved. A member who can manage roles must give an existing member an admin role."
+    "adminMemberlessRefusal": "This hub has no admin, so nothing you write can be saved (a caller's messages on existing threads still are). A member who can manage roles must give an existing member an admin role."
   }
 }

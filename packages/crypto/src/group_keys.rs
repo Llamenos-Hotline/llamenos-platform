@@ -138,7 +138,9 @@ enum AdminMemberless {
     Refuse,
     /// Seal to the named readers that have members, like any memberless
     /// group's tier: a caller's inbound message on an existing thread, which
-    /// its carrier has already seen in clear (#3247 ruling).
+    /// its carrier has already seen in clear (#3247 ruling). Such a tier has
+    /// no `admin` header, and none is added after a later `first_member`
+    /// rotation until #3716 lands, so an admin granted later cannot read it.
     SealToMembers,
 }
 
@@ -2117,6 +2119,10 @@ pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, C
     // generation or the named groups that have members. A first message from a
     // new sender is still refused then — its thread's generation 1
     // (`mintThreadGen1`) is never minted without `admin` among its readers.
+    // Known gap until #3716 lands: a message sealed this way carries no `admin`
+    // header, and nothing adds one after a later `first_member` rotation, so
+    // an admin granted afterwards cannot read it. #3716 has a device that can
+    // read the tier (a current responder) add the `admin` header then.
     let admin_memberless = if r.inbound {
         AdminMemberless::SealToMembers
     } else {

@@ -5004,6 +5004,6 @@
       "rekeyFailedBody": "Rakirina {{member}}: {{error}}. Heta ku kilît neyên zivirandin, tiştekî nû ji komên ku wî/wê dikarî bixwîne re nayê şandin; ev amûr bixweber dîsa hewl dide."
     },
     "rekeyingRefusal": "Ev hub piştî rakirina endamekî kilîtên xwe diguherîne. Tiştek nehat şandin: piştî demekê dîsa biceribîne.",
-    "adminMemberlessRefusal": "Ev hub ti rêvebir tune ye, ji ber vê yekê tiştekî nû nayê tomarkirin. Endamekî ku dikare rolan birêve bibe divê roleke rêvebir bide endamekî heyî."
+    "adminMemberlessRefusal": "Ev hub ti rêvebir tune ye, ji ber vê yekê tiştê ku tu dinivîsî nayê tomarkirin (peyamên bangkeran di axaftinên heyî de hê jî tên tomarkirin). Endamekî ku dikare rolan birêve bibe divê roleke rêvebir bide endamekî heyî."
   }
 }

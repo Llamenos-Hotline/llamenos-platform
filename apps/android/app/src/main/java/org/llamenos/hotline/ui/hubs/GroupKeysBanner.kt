@@ -70,9 +70,9 @@ sealed interface GroupKeysNotice {
 
     /**
      * A write was refused with `epoch_memberless` and the chain has not moved since (#3725,
-     * wire spec §5.6): the hub has no admin, so nothing new is sealed until a member who can
-     * manage roles gives an existing member an admin role. Shown beside, never instead of,
-     * the notice from [of].
+     * wire spec §5.6): the hub has no admin, so no write of a user is sealed (a caller's
+     * messages on existing threads still are) until a member who can manage roles gives an
+     * existing member an admin role. Shown beside, never instead of, the notice from [of].
      */
     data object AdminMemberless : GroupKeysNotice
 

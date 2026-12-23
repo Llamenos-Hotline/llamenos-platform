@@ -5006,6 +5006,6 @@
       "rekeyFailedBody": "Removendo {{member}}: {{error}}. Nada novo é enviado aos grupos que a pessoa podia ler até as chaves serem rotacionadas; este dispositivo tenta de novo automaticamente."
     },
     "rekeyingRefusal": "Este hub está trocando as chaves após a remoção de um membro. Nada foi enviado: tente novamente em instantes.",
-    "adminMemberlessRefusal": "Este hub não tem administrador, então nada novo pode ser salvo. Um membro que possa gerenciar funções deve dar a um membro existente uma função de administrador."
+    "adminMemberlessRefusal": "Este hub não tem administrador, então nada do que você escrever pode ser salvo (as mensagens de quem liga em conversas existentes continuam sendo salvas). Um membro que possa gerenciar funções deve dar a um membro existente uma função de administrador."
   }
 }

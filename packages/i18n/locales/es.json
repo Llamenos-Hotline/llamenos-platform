@@ -5007,6 +5007,6 @@
       "rekeyFailedBody": "Al quitar a {{member}}: {{error}}. No se envía nada nuevo a los grupos que podía leer hasta que se roten las claves; este dispositivo lo reintenta automáticamente."
     },
     "rekeyingRefusal": "Este hub está cambiando sus claves tras quitar a un miembro. No se envió nada: inténtalo de nuevo en un momento.",
-    "adminMemberlessRefusal": "Este hub no tiene administrador, así que no se puede guardar nada nuevo. Un miembro que pueda gestionar roles debe dar a un miembro existente un rol de administrador."
+    "adminMemberlessRefusal": "Este hub no tiene administrador, así que no se puede guardar nada de lo que escribas (los mensajes de quienes llaman en conversaciones existentes sí se siguen guardando). Un miembro que pueda gestionar roles debe dar a un miembro existente un rol de administrador."
   }
 }

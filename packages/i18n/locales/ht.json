@@ -5006,6 +5006,6 @@
       "rekeyFailedBody": "Retire {{member}}: {{error}}. Pa gen anyen nouvo ki voye bay gwoup li te ka li yo jiskaske kle yo chanje; aparèy sa a ap eseye ankò otomatikman."
     },
     "rekeyingRefusal": "Hub sa a ap chanje kle li apre yo retire yon manm. Anyen pa t voye: eseye ankò nan yon ti moman.",
-    "adminMemberlessRefusal": "Hub sa a pa gen administratè, kidonk anyen nouvo pa ka anrejistre. Yon manm ki ka jere wòl yo dwe bay yon manm ki la deja yon wòl administratè."
+    "adminMemberlessRefusal": "Hub sa a pa gen administratè, kidonk anyen ou ekri pa ka anrejistre (mesaj moun k ap rele yo nan konvèsasyon ki la deja toujou anrejistre). Yon manm ki ka jere wòl yo dwe bay yon manm ki la deja yon wòl administratè."
   }
 }

@@ -5005,6 +5005,6 @@
       "rekeyFailedBody": "{{member}} çıkarılıyor: {{error}}. Anahtarlar yenilenene kadar okuyabildiği gruplara yeni bir şey gönderilmez; bu cihaz otomatik olarak yeniden dener."
     },
     "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin.",
-    "adminMemberlessRefusal": "Bu hub'ın yöneticisi yok, bu yüzden yeni hiçbir şey kaydedilemez. Rolleri yönetebilen bir üye, mevcut bir üyeye yönetici rolü vermelidir."
+    "adminMemberlessRefusal": "Bu hub'ın yöneticisi yok, bu yüzden yazdığınız hiçbir şey kaydedilemez (arayanların mevcut konuşmalardaki mesajları ise kaydedilmeye devam eder). Rolleri yönetebilen bir üye, mevcut bir üyeye yönetici rolü vermelidir."
   }
 }
