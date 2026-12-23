@@ -102,21 +102,25 @@ struct TestAdminHubChain {
     /// Have the test admin's keyring on the test server make `hubId`'s founding groups
     /// (`POST /api/test-simulate/hub-founding-groups`). Idempotent.
     func createFoundingGroups(hubId: String) throws {
+        try simulate(method: "POST", path: "/api/test-simulate/hub-founding-groups", body: ["hubId": hubId, "founderSeed": seedHex])
+    }
+
+    /// A request to the test server's simulation surface, which takes its secret
+    /// (`X-Test-Secret`) instead of a signed token; throws on anything but 2xx.
+    private func simulate(method: String, path: String, body: [String: Any]) throws {
         guard let testSecret else {
-            throw Failure(description: "founding \(hubId) with its reader groups needs the test server's secret")
+            throw Failure(description: "\(method) \(path) needs the test server's secret")
         }
-        guard let url = URL(string: baseURL + "/api/test-simulate/hub-founding-groups") else {
-            throw Failure(description: "Invalid URL \(baseURL)")
-        }
+        guard let url = URL(string: baseURL + path) else { throw Failure(description: "Invalid URL \(baseURL)\(path)") }
         var request = URLRequest(url: url)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(testSecret, forHTTPHeaderField: "X-Test-Secret")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["hubId": hubId, "founderSeed": seedHex])
-        let (status, data) = try perform(request, label: "POST /api/test-simulate/hub-founding-groups")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (status, data) = try perform(request, label: "\(method) \(path)")
         guard (200...299).contains(status) else {
-            throw Failure(description: "POST /api/test-simulate/hub-founding-groups → HTTP \(status) \(String(decoding: data, as: UTF8.self).prefix(400))")
+            throw Failure(description: "\(method) \(path) → HTTP \(status) \(String(decoding: data, as: UTF8.self).prefix(400))")
         }
     }
 
