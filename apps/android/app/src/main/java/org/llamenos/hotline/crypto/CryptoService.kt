@@ -1209,6 +1209,20 @@ class CryptoService @Inject constructor() {
         }
     }
 
+    /**
+     * The fingerprint of a member's Ed25519 signing key (#3971): six five-digit groups an
+     * admin and the member read to each other before the admin signs the member's role
+     * grants. Derived in the crate (`member_fingerprint.rs`), the same on desktop and iOS.
+     */
+    fun memberKeyFingerprint(signingPubkeyHex: String): String {
+        NativeCryptoLibrary.require()
+        return try {
+            org.llamenos.core.memberKeyFingerprint(signingPubkeyHex)
+        } catch (e: org.llamenos.core.CryptoException) {
+            throw CryptoException("Not a device signing key: ${e.message}", e)
+        }
+    }
+
     // ---- Key material cleared on wipe ----
 
     /** Zeroize the relay-event keys held in Rust (a wipe or sign-out). */

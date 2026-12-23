@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.hubs
 
+import org.llamenos.hotline.ui.components.MemberFingerprint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,13 @@ class PendingAccessViewModel @Inject constructor(
     private val _pending = MutableStateFlow<List<PendingHub>>(emptyList())
     val pending: StateFlow<List<PendingHub>> = _pending.asStateFlow()
 
+    /**
+     * This device's own key fingerprint (#3971), for the member to read to the admin approving
+     * them. From the key the device holds, never the server's answer about who this user is.
+     */
+    private val _ownFingerprint = MutableStateFlow<String?>(null)
+    val ownFingerprint: StateFlow<String?> = _ownFingerprint.asStateFlow()
+
     /** Conflated: a screen shown during a pass asks for one more, never a queue of them. */
     private val shown = Channel<Unit>(Channel.CONFLATED)
 
@@ -75,6 +83,9 @@ class PendingAccessViewModel @Inject constructor(
         runCatching { apiService.request<MyPendingHubsResponse>("GET", "/api/hubs/pending") }
             .onSuccess { _pending.value = it.pending }
         val signer = cryptoService.signingPubkeyHex ?: return
+        if (_ownFingerprint.value == null) {
+            _ownFingerprint.value = runCatching { cryptoService.memberKeyFingerprint(signer) }.getOrNull()
+        }
         val hubIds = runCatching { apiService.getHubs().hubs.map { it.id } }.getOrNull() ?: return
         adminJobs.run(hubIds, signer)
     }
@@ -88,6 +99,7 @@ class PendingAccessViewModel @Inject constructor(
 @Composable
 fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
     val pending by viewModel.pending.collectAsState()
+    val ownFingerprint by viewModel.ownFingerprint.collectAsState()
     LaunchedEffect(viewModel) { viewModel.onMainScreenShown() }
     for (hub in pending) {
         Column(
@@ -108,6 +120,7 @@ fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
+            ownFingerprint?.let { MemberFingerprint(it, hint = stringResource(R.string.hub_chain_fingerprint_own)) }
         }
     }
 }

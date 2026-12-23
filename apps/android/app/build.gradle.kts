@@ -243,6 +243,8 @@ val copyCryptoVectors = tasks.register<CopyCryptoVectors>("copyCryptoVectors") {
         file("$fixtures/v2/thread-key.json"),
         // A v5 backup, which holds no X-Wing seed: refused by DeviceBackupTest (#3053).
         file("$fixtures/backup-v5-without-xwing-seed.json"),
+        // Member key fingerprints (#3971), read by MemberFingerprintVectorTest.
+        file("$fixtures/member-fingerprint.json"),
     )
 }
 
