@@ -11,10 +11,14 @@ services:
     environment:
       - WHISPER__MODEL={{ whisper_model | default('Systran/faster-whisper-base') }}
       - WHISPER__DEVICE={{ whisper_device | default('cpu') }}
+      # The image bakes UVICORN_PORT=8000. The app's WHISPER_URL and the probe
+      # below both name 8080, so the server is told to listen there.
+      - UVICORN_PORT=8080
     networks:
       - llamenos-internal
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      # The image ships python3 and neither curl nor wget.
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/health', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3

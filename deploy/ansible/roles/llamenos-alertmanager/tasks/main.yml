@@ -43,8 +43,8 @@
   ansible.builtin.template:
     src: alertmanager.yml.j2
     dest: "{{ app_dir }}/observability/alertmanager/alertmanager.yml"
-    owner: "{{ deploy_user }}"
-    group: "{{ deploy_group }}"
+    owner: "{{ alertmanager_host_uid }}"
+    group: "{{ alertmanager_host_uid }}"
     mode: "0600"
   notify: Restart alertmanager
 

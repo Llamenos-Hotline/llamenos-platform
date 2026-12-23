@@ -418,10 +418,14 @@ services:
     environment:
       - WHISPER__MODEL=${WHISPER_MODEL:-Systran/faster-whisper-base}
       - WHISPER__DEVICE=${WHISPER_DEVICE:-cpu}
+      # The image bakes UVICORN_PORT=8000. The app's WHISPER_URL and the probe
+      # below both name 8080, so the server is told to listen there.
+      - UVICORN_PORT=8080
     networks:
       - internal
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      # The image ships python3 and neither curl nor wget.
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/health', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -852,6 +856,9 @@ services:
       - DATABASE_URL=postgresql://llamenos:${PG_PASSWORD:?PG_PASSWORD is required}@postgres:5432/glitchtip
       - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-}
       - PORT=8000
+      # GlitchTip's own default is redis://redis:6379/0, and no service here is
+      # called `redis`: the broker is glitchtip-redis.
+      - REDIS_URL=redis://glitchtip-redis:6379/0
       - EMAIL_URL=${GLITCHTIP_EMAIL_URL:-consolemail://}
       - GLITCHTIP_DOMAIN=${GLITCHTIP_DOMAIN:-http://localhost:8000}
       - DEFAULT_FROM_EMAIL=${GLITCHTIP_FROM_EMAIL:-noreply@localhost}
@@ -868,7 +875,8 @@ services:
       glitchtip-redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/_health/"]
+      # The image ships python and no curl or wget.
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/_health/', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -883,6 +891,7 @@ services:
     environment:
       - DATABASE_URL=postgresql://llamenos:${PG_PASSWORD:?PG_PASSWORD is required}@postgres:5432/glitchtip
       - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-}
+      - REDIS_URL=redis://glitchtip-redis:6379/0
       - EMAIL_URL=${GLITCHTIP_EMAIL_URL:-consolemail://}
       - GLITCHTIP_DOMAIN=${GLITCHTIP_DOMAIN:-http://localhost:8000}
       - DEFAULT_FROM_EMAIL=${GLITCHTIP_FROM_EMAIL:-noreply@localhost}
@@ -946,8 +955,11 @@ services:
       - "RECEIVE_WEBHOOK_URL=${SIGNAL_RECEIVE_WEBHOOK_URL:-}"
     volumes:
       - signal-data:/home/.local/share/signal-cli
-    # The image's supervisor writes under /run. With `no-new-privileges` (the
-    # production overlay) it cannot unless /run belongs to the service user.
+    # The image starts as its service user (uid 1000) and never as root, so it
+    # needs no capability, and its supervisor writes under /run: with every
+    # capability dropped and `no-new-privileges` it cannot unless /run belongs to
+    # that user. (Measured on the pinned digest: healthy with `cap_drop: ALL` and
+    # nothing added.)
     tmpfs:
       - /run:exec,uid=1000,gid=1000
     # `internal` to talk to the app, `signal-egress` to reach Signal's servers,

@@ -131,11 +131,9 @@ services:
     depends_on:
       asterisk:
         condition: service_healthy
-    # The one guard the deleted templates/compose/asterisk.j2 carried that is
-    # worth keeping: a plain Bun HTTP process needs no setuid, and
-    # deploy/docker/docker-compose.production.yml sets the same on this
-    # service. NOT set on `asterisk` above — that image's command does its own
-    # privilege drop to asterisk:asterisk.
+    # A plain Bun HTTP process needs no setuid. `asterisk` above sets the same:
+    # its privilege drop is a setuid(2) call by the daemon itself, which
+    # `no-new-privileges` does not stop (only a setuid-BINARY exec is refused).
     security_opt:
       - no-new-privileges:true
     healthcheck:

@@ -301,10 +301,20 @@ services:
   watchtower:
     image: containrrr/watchtower:1.7.1@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038  # pinned 2026-05-18
     restart: unless-stopped
+    # Nothing here needs a capability: it is a static Go binary that talks to the
+    # socket proxy over TCP and runs as root only because the image says so.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # No docker.sock volume — connects via docker-socket-proxy instead
     environment:
       # Point Watchtower at the restricted socket proxy
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
+      # 1.7.1 speaks API 1.25 unless told otherwise, and Docker 29 refuses
+      # anything below 1.40 ("client version 1.25 is too old"): without this it
+      # restarts forever. 1.44 is Docker 25, the oldest engine this supports.
+      - DOCKER_API_VERSION=1.44
       # Only watch containers with the watchtower.enable=true label
       - WATCHTOWER_LABEL_ENABLE=true
       # Cron schedule for update checks (default: 04:00 UTC daily)
