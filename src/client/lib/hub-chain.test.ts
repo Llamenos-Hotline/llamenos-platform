@@ -187,7 +187,15 @@ vi.mock('./platform', async importOriginal => ({
       if (mocks.refusedInvites.has(invite.sig)) throw new Error('invite_bad_signature: signature by inviterDevice does not verify')
       return { hub: 'x', inviter: invite.inviter, inviteCodeHash: H(7), bundles: invite.bundles, anchor: { seq: 1, hash: H(1) } }
     }
-    if (op === 'verifySigchain') return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
+    if (op === 'verifySigchain') {
+      // A test's user chain (`userChain` in the #3729 tests) verifies as a whole unless a link is forged.
+      const chain = (req as { links?: { signerPubkey: string; entryHash?: string }[] }).links ?? []
+      if (chain.length > 0 && chain.every(l => l.entryHash !== undefined)) {
+        if (chain.some(l => l.entryHash === 'forged')) throw new Error('sigchain_bad_signature: a link signature does not verify')
+        return { userPubkey: chain[0].signerPubkey, activeDevicePubkeys: [SIGNER], headSeq: chain.length, headHash: chain[chain.length - 1].entryHash }
+      }
+      return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
+    }
     if (op === 'verifyBehind') return mocks.verifyBehind(req)
     return mocks.verify(req)
   }),
@@ -1961,8 +1969,9 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       const hub = newHub()
       crateAnswers(hub)
       mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
-      // MEMBER's seq 2 link pins MEMBER's head with the device add or removal.
-      mocks.pins.set(H(2), { user: MEMBER, seq: 3 })
+      // MEMBER's seq 2 link pins MEMBER's head BEFORE the device add or removal:
+      // that link is held because MEMBER's chain verifies as a whole.
+      mocks.pins.set(H(2), { user: MEMBER, seq: 1 })
       await deviceVerified(hub, 2)
       // The server serves MEMBER's chain without its third link.
       mocks.userChains.set(MEMBER, userChain(MEMBER, 2))

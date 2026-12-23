@@ -52,7 +52,11 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/platform')>()),
   hubChainCall: vi.fn(async (op: string, req: unknown) => (
-    op === 'usersNamed' ? { users: [SIGNER] } : op === 'verifyBehind' ? mocks.verifyBehind(req) : mocks.verify(req)
+    op === 'usersNamed' ? { users: [SIGNER] }
+      : op === 'verifyBehind' ? mocks.verifyBehind(req)
+      // A user chain is held to the pinned head, as one that does not verify alone is.
+      : op === 'verifySigchain' ? { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 0, headHash: '' }
+      : mocks.verify(req)
   )),
 }))
 vi.mock('@/lib/user-identity', () => ({

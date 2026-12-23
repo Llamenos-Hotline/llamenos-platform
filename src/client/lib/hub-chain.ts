@@ -179,22 +179,38 @@ export function mergeUserChains(held: CrateSigchainLink[][], served: CrateSigcha
 }
 
 /**
- * Each of `userChains` cut to the part a verification of `links` checked: up
- * to the highest user-chain head any of `links` pins for that user, which the
- * crate matched by hash (#3729). A link past it was never checked — a server
- * can append anything there — so it is never held as evidence; a user no link
- * pins (a recovery holder) is not held at all.
+ * Each of `userChains` cut to the part that is verified (#3729): the whole
+ * chain when the crate verifies it as one (`verifySigchain`), so a device
+ * removal past every pinned head is kept as evidence; otherwise up to the
+ * highest user-chain head any of `links` pins for that user, which the
+ * verification of `links` matched by hash. A tail neither check covers — a
+ * server can append anything there — is never held; a user no link pins and
+ * whose chain does not verify alone is not held at all.
  */
-function pinnedPrefixes(links: HubChainLink[], userChains: CrateSigchainLink[][]): CrateSigchainLink[][] {
+async function verifiedPrefixes(links: HubChainLink[], userChains: CrateSigchainLink[][]): Promise<CrateSigchainLink[][]> {
   const pinned = new Map<string, number>()
   for (const l of links) {
     const user = l.signerUser.toLowerCase()
     pinned.set(user, Math.max(pinned.get(user) ?? 0, l.signerUserHead.seq))
   }
-  return userChains.flatMap(chain => {
-    const upTo = chain.length > 0 ? pinned.get(chain[0].signerPubkey.toLowerCase()) : undefined
-    return upTo && chain.length >= upTo ? [chain.slice(0, upTo)] : []
-  })
+  const out: CrateSigchainLink[][] = []
+  for (const chain of userChains) {
+    if (chain.length === 0) continue
+    const user = chain[0].signerPubkey.toLowerCase()
+    const whole = await hubChainCall('verifySigchain', { links: chain }).catch((err: unknown) => {
+      // A crate refusal (a bad tail, a recovery link that needs a hub to judge
+      // it) falls back to the pinned prefix; anything else is "could not check".
+      if (rejectionCode(err) === undefined) throw err
+      return null
+    })
+    if (whole && whole.userPubkey.toLowerCase() === user && whole.headSeq === chain.length && whole.headHash === chain[chain.length - 1].entryHash) {
+      out.push(chain)
+      continue
+    }
+    const upTo = pinned.get(user)
+    if (upTo && chain.length >= upTo) out.push(chain.slice(0, upTo))
+  }
+  return out
 }
 
 /**
@@ -270,10 +286,10 @@ async function rememberVerified(hubId: string, links: HubChainLink[], head: Chai
   const before = await getHubChainHeld(hubId)
   // The user chains are kept as far as this device has seen them: a later
   // verification against a server behind on one keeps the longer one.
-  // Each user chain is kept as far as the crate verified it ({@link pinnedPrefixes}).
+  // Each user chain is kept as far as the crate verified it ({@link verifiedPrefixes}).
   // A diverging one never reaches here ({@link knownUserChains}); were one to,
   // the HELD one is kept, never replaced by what a server serves.
-  const merged = mergeUserChains(pinnedPrefixes(links, userChains), before?.userChains ?? [])
+  const merged = mergeUserChains(await verifiedPrefixes(links, userChains), before?.userChains ?? [])
   await setHubChainHeld(hubId, { head, links, userChains: mergeUserChains(merged.chains, await heldOwnUserChain()).chains })
   if (advances) await setHubChainAnchor(hubId, head)
 }
