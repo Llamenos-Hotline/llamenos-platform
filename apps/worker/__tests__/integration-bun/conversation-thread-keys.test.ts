@@ -227,7 +227,7 @@ async function appendSigned(hubId: string, signer: Client, body: HubChainLink['b
 }
 
 /** `rotateGroup` in `signer`'s keyring, appended with its grants as the app appends it (#3247); the keyring keeps the fresh secret. */
-async function rotate(hubId: string, signer: Client, target: GroupRef, reason: 'create' | 'removal'): Promise<void> {
+async function rotate(hubId: string, signer: Client, target: GroupRef, reason: string): Promise<void> {
   signer.call('loadHub', { chain: await keys.chainInput(db, hubId) })
   const { link, grants } = signer.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason })
   await chain.append(hubId, link, { grants })
@@ -736,6 +736,47 @@ describe('a generation whose signer left takes nothing new, and inbound still la
 
   it('the signer\'s ROLE is revoked', async () => {
     await signedThenLeft('role')
+  }, SCENARIO_MS)
+})
+
+describe('while the admin group is memberless, a caller\'s message on an existing thread is still sealed (#3725, #3247 ruling)', () => {
+  // The state the append guards cannot keep a hub out of: every admin stopped
+  // being able to act outside the chain (here, deactivated), so a role manager
+  // may revoke the last admin role, and their removal rotation makes the
+  // `admin` group's next epoch with no member.
+  it('stores it, sealed to the responders, who read it; a new sender is still refused', async () => {
+    const { hubId, admin, vol1, observer: manager } = await hub(true)
+    await appendSigned(hubId, admin, bundle('role-manager', ['hubs:manage-members']))
+    await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: 'role-manager' })
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'before')
+
+    await db.update(users).set({ active: false }).where(eq(users.pubkey, admin.pubkey))
+    await appendSigned(hubId, manager, { type: 'role_revoke', user: admin.pubkey, bundle: 'role-hub-admin' })
+    manager.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    const { pending } = manager.call<{ pending: { group: string; kind: string; reason: string }[] }>('rotationPending', { hub: hubId })
+    const admins = await groupId(hubId, ADMINS)
+    expect(pending.map(p => p.group)).toContain(admins.group)
+    for (const p of pending.filter(p => p.kind !== 'user')) await rotate(hubId, manager, { group: p.group }, p.reason)
+    const view = await keys.chainView(hubId)
+    expect(view.memberless.has(admins.group)).toBe(true)
+    await vol1.sync(hubId)
+
+    // The control the crate keeps: no other seal is made in such a hub.
+    expect(((await keys.sealFor(hubId, messageDocRef(hubId, conv, crypto.randomUUID()), 'message', new TextEncoder().encode('x'), { groups: [SMS] }).catch(e => e)) as V2RejectedError).reason)
+      .toBe('epoch_memberless')
+
+    const inbound = await receive(hubId, contact, 'while admin is memberless')
+    expect(inbound.conversationId).toBe(conv)
+    const sms = await groupId(hubId, SMS)
+    expect((await headersOf(conv, inbound.messageId)).map(h => [h.hk, h.rid])).toEqual([[1, sms.group]])
+    expect(await vol1.read(hubId, conv, inbound.messageId)).toBe('while admin is memberless')
+
+    // A first message from a new sender needs a thread born with `admin` among
+    // its readers, so it is still refused, and nothing is written.
+    const refused = await receive(hubId, sender(), 'new sender').catch(e => e)
+    expect(refused).toBeInstanceOf(InboundUnreadableError)
+    expect((refused as InboundUnreadableError).reason).toBe('epoch_memberless')
   }, SCENARIO_MS)
 })
 
