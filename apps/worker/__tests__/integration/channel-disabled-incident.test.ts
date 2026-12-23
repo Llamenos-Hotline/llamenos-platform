@@ -95,7 +95,7 @@ const incoming: IncomingMessage = {
 async function postSms(hubId: string): Promise<Response> {
   vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter)
   const { default: messaging } = await import('../../messaging/router')

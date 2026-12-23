@@ -18,9 +18,8 @@ import { observeFirehoseMessage } from './firehose-observer'
 import { refuseIfChannelDisabled } from './channel-guard'
 import { checkWebhookReplay, isWebhookReplay } from '../services/webhook-replay'
 import { DuplicateInboundError, InboundUnreadableError, type StoredInbound } from '../services/conversations'
-import { bindDeliveryToHub } from './hub-binding'
+import { bindDeliveryToHub, type HubBinding } from './hub-binding'
 import { getDb } from '../db'
-import { ServiceError } from '../services/service-error'
 import { isIpInCidrs } from '../middleware/webhook-ip-allowlist'
 import { getClientIp } from '../lib/client-ip'
 import { webhookAuth } from '../middleware/webhook-auth'
@@ -71,6 +70,11 @@ messaging.get('/whatsapp/webhook', async (c) => {
  *   /api/messaging/whatsapp/webhook?hub={hubId}
  *   /api/messaging/signal/webhook?hub={hubId}
  *
+ * The `?hub=` in the URLs handed out is not read: whose a delivery is comes from
+ * the instance administrator's assignments alone (`hub-binding.ts`), so a URL left
+ * at the provider after a channel or number moved, or its hub was archived, can
+ * neither send it to the old hub nor stop it.
+ *
  * webhookAuth provides content-type enforcement and IP allowlisting. Each adapter
  * validates its own provider-specific webhook signature.
  *
@@ -97,9 +101,6 @@ messaging.post('/:channel/webhook',
     return c.json({ error: 'Unknown channel' }, 404)
   }
 
-  // The hub is named by the webhook URL (`?hub=`); see the check after the signature.
-  const url = new URL(c.req.url)
-  const hubId = url.searchParams.get('hub') || undefined
   const services = c.get('services')
 
   let adapter: MessagingAdapter
@@ -132,28 +133,6 @@ messaging.post('/:channel/webhook',
     return new Response('Forbidden', { status: 403 })
   }
 
-  // An inbound message belongs to a hub, and the URL has to name it (#2395).
-  // The messaging senders are deployment-wide (`messagingConfig`), so the receiving
-  // address does not always identify one. A message that named no hub used to be stored as a hubless
-  // conversation: never pushed, sealed for admins only, and since #2381 readable
-  // through no route at all. It is refused instead — loudly, here and in the
-  // provider's delivery log — and the URLs we hand out always carry `?hub=`.
-  // Checked after the signature, so an unauthenticated caller cannot use it to
-  // probe which hub ids exist.
-  if (!hubId) {
-    logger.error(`Messaging webhook for ${channel} names no hub — refused; configure the provider with the hub's webhook URL (?hub=)`)
-    return c.json({ error: 'Webhook URL names no hub (?hub=)' }, 400)
-  }
-  try {
-    await services.hubs.getHub(hubId)
-  } catch (err) {
-    if (err instanceof ServiceError && err.status === 404) {
-      logger.error(`Messaging webhook for ${channel} names an unknown hub — refused`, { hubId })
-      return c.json({ error: 'Unknown hub' }, 404)
-    }
-    throw err
-  }
-
   // One delivery can carry several messages and statuses (Meta batches them). Each
   // is bound, claimed and stored on its own: one that fails leaves the others
   // stored, and the provider's retry of the whole delivery adds only what is missing.
@@ -169,10 +148,10 @@ messaging.post('/:channel/webhook',
   let failure: { error: unknown } | undefined
   for (const event of events) {
     try {
-      answers.push(await handleEvent(c, { adapter, channel, hubId, services }, event))
+      answers.push(await handleEvent(c, { adapter, channel, services }, event))
     } catch (error) {
       // The name only: the first is rethrown below, and a query error carries its parameters.
-      logger.error(`Failed to process a ${channel} webhook event`, { hubId, error: error instanceof Error ? error.name : typeof error })
+      logger.error(`Failed to process a ${channel} webhook event`, { error: error instanceof Error ? error.name : typeof error })
       failure ??= { error }
     }
   }
@@ -195,16 +174,16 @@ messaging.post('/:channel/webhook',
  */
 async function handleEvent(
   c: Context<AppEnv>,
-  { adapter, channel, hubId, services }: {
+  { adapter, channel, services }: {
     adapter: MessagingAdapter
     channel: MessagingChannelType
-    hubId: string
     services: Services
   },
   request: Request,
 ): Promise<Response | null> {
-  // The URL's word is not enough where the provider does not sign it: the same
-  // delivery would pass at every hub's URL. Confirm the hub before anything acts on it.
+  // Whose the event is, before anything acts on it: the instance administrator's
+  // assignments say, and nothing in the request can (#2395, #3938, #3954). An inbound
+  // message is never stored without a hub, nor under one it was not given to.
   let target: DeliveryTarget
   try {
     target = await adapter.deliveryTarget(request)
@@ -212,12 +191,9 @@ async function handleEvent(
     logger.error(`Failed to parse ${channel} webhook`, err)
     return c.json({ error: 'Failed to parse message' }, 400)
   }
-  const binding = await bindDeliveryToHub(services, hubId, channel, target)
-  if (binding === 'other-hub') {
-    logger.error(`Messaging webhook for ${channel} was delivered to a hub it does not belong to — refused; check the webhook URL set at the provider`, { hubId })
-    return c.json({ error: 'This delivery does not belong to the hub its URL names' }, 403)
-  }
-  if (binding === 'unassigned') return refuseUnassigned(c, services, adapter, request, channel, hubId)
+  const binding = await bindDeliveryToHub(services, channel, target)
+  if (binding.status !== 'bound') return refuseUnbound(c, services, adapter, request, channel, binding)
+  const { hubId } = binding
 
   // W05-H02: Replay protection — an event already dealt with is acknowledged.
   // Only read here. The slot is claimed once the event has been dealt with.
@@ -363,7 +339,7 @@ async function handleEvent(
 
   // Forward to ConversationsService for processing.
   //
-  // #1140: `hubId` must be forwarded. It is read from `?hub=` above and used for
+  // #1140: `hubId` must be forwarded. It is the hub the event was bound to above, used for
   // the relay event and the push below, but was omitted here — so every inbound
   // conversation was created with `hub_id = NULL`, and
   // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
@@ -525,26 +501,31 @@ function refuseUnreadableInbound(c: Context<AppEnv>, channel: string, hubId: str
 }
 
 /**
- * Refuse a delivery no instance administrator has given a hub, on a deployment
- * with several (`hub-binding.ts`): stored under the wrong hub, it would be read by
- * people it was not sent to. 503, so the provider retries until it is assigned.
+ * Refuse a delivery no active hub can take (`hub-binding.ts`): nobody has given its
+ * channel or number a hub while several are active, or the hub it was given to is
+ * archived. Stored anywhere else it would be read by people it was not sent to.
+ * 503, so the provider retries until an instance administrator assigns it; the
+ * channel-assignments screen shows the same status.
  *
  * A STOP is still recorded. It was sent to the deployment's one sender on this
  * channel, and the opt-out record is deployment-wide, so it needs no hub.
  */
-async function refuseUnassigned(
+async function refuseUnbound(
   c: Context<AppEnv>,
   services: Services,
   adapter: MessagingAdapter,
   request: Request,
   channel: MessagingChannelType,
-  hubId: string,
+  binding: Exclude<HubBinding, { status: 'bound' }>,
 ): Promise<Response> {
+  const why = binding.status === 'archived-hub'
+    ? 'the hub this channel or number was given to is archived, and what it held is not handed to another hub'
+    : 'there are several hubs and nothing says which this channel\'s messages are for'
   logger.error(
-    `Inbound ${channel} delivery REFUSED: there are several hubs and nothing says which this channel's messages are for. ` +
-    "An instance administrator adds the channel's receiving number to its hub's phone numbers, " +
-    'or assigns the channel: PUT /api/provider-setup/numbers {"hubId": "...", "channels": ["..."]}.',
-    { hubId, channel },
+    `Inbound ${channel} delivery REFUSED: ${why}. An instance administrator gives the channel or its receiving number ` +
+    'to an active hub under Channels and numbers: PUT /api/provider-setup/channel-assignments {"channel": "...", "hubId": "..."} ' +
+    'or PUT /api/provider-setup/number-assignments {"number": "...", "hubId": "..."}.',
+    { channel, status: binding.status, ...(binding.status === 'archived-hub' ? { hubId: binding.hubId } : {}) },
   )
   let refused: IncomingMessage | null = null
   try {
@@ -560,7 +541,9 @@ async function refuseUnassigned(
     })
   }
   c.header('Retry-After', '300')
-  return c.json({ error: 'No hub has been assigned this channel, and the delivery does not say which it is for' }, 503)
+  return binding.status === 'archived-hub'
+    ? c.json({ error: 'The hub this channel was given to is archived; an instance administrator must give it to an active hub', code: 'hub_archived' }, 503)
+    : c.json({ error: 'No hub has been assigned this channel, and the delivery does not say which it is for', code: 'channel_unassigned' }, 503)
 }
 
 /** The Signal envelope and what it carries besides a message, or null when the body is not one. */

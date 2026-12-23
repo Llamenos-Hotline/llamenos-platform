@@ -34,7 +34,8 @@ import org.llamenos.hotline.model.MessagingChannel
 import org.llamenos.protocol.ChannelAssignmentsResponseNumber
 
 /** The label of each channel, shared with every other place a channel is named. */
-private fun MessagingChannel.labelRes(): Int = when (this) {
+/** The name of each channel, as every other screen writes it. */
+internal fun MessagingChannel.labelRes(): Int = when (this) {
     MessagingChannel.SMS -> R.string.user_profile_channel_sms
     MessagingChannel.Whatsapp -> R.string.user_profile_channel_whatsapp
     MessagingChannel.Signal -> R.string.user_profile_channel_signal
@@ -178,31 +179,44 @@ private fun ChannelRow(
                 testTag = "channel-assignment-select-$key",
             )
         }
-        // An assigned channel's hub is the picker's own label; only the other two states need a word.
-        when (channel.status) {
-            ChannelAssignmentStatus.Assigned -> Unit
-            ChannelAssignmentStatus.OnlyHub -> StatusLabel(R.string.channel_assignments_only_hub, key, MaterialTheme.colorScheme.onSurfaceVariant)
-            ChannelAssignmentStatus.Unassigned -> StatusLabel(R.string.channel_assignments_unassigned, key, MaterialTheme.colorScheme.error)
-        }
-        if (channel.status == ChannelAssignmentStatus.Unassigned) {
-            Text(
-                text = stringResource(R.string.channel_assignments_unassigned_warning),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("channel-assignment-warning-$key"),
-            )
-        }
+        StatusLines(channel.status, "channel-assignment", key)
     }
 }
 
+/**
+ * What a status means for deliveries. An assigned item's hub is the picker's own label, so
+ * only the other states need a word; a refused one also says why, because the screen must
+ * never look like it works while deliveries are refused (#3954).
+ */
 @Composable
-private fun StatusLabel(textRes: Int, key: String, color: androidx.compose.ui.graphics.Color) {
-    Text(
-        text = stringResource(textRes),
-        style = MaterialTheme.typography.labelMedium,
-        color = color,
-        modifier = Modifier.testTag("channel-assignment-status-$key"),
-    )
+private fun StatusLines(status: ChannelAssignmentStatus, prefix: String, key: String) {
+    val label = when (status) {
+        ChannelAssignmentStatus.Assigned -> null
+        ChannelAssignmentStatus.OnlyHub -> R.string.channel_assignments_only_hub
+        ChannelAssignmentStatus.ArchivedHub -> R.string.channel_assignments_archived_hub
+        ChannelAssignmentStatus.Unassigned -> R.string.channel_assignments_unassigned
+    }
+    label?.let {
+        Text(
+            text = stringResource(it),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (status.refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("$prefix-status-$key"),
+        )
+    }
+    val warning = when (status) {
+        ChannelAssignmentStatus.ArchivedHub -> R.string.channel_assignments_archived_hub_warning
+        ChannelAssignmentStatus.Unassigned -> R.string.channel_assignments_unassigned_warning
+        else -> null
+    }
+    warning?.let {
+        Text(
+            text = stringResource(it),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("$prefix-warning-$key"),
+        )
+    }
 }
 
 @Composable
@@ -213,22 +227,28 @@ private fun NumberRow(
     enabled: Boolean,
     onAssign: (String?) -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("number-assignment-row-${number.number}"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(number.number, modifier = Modifier.weight(1f))
-        HubPicker(
-            selected = hubName(number.hubID),
-            hubs = hubs,
-            allowRelease = true,
-            enabled = enabled,
-            onPick = onAssign,
-            testTag = "number-assignment-select-${number.number}",
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(number.number, modifier = Modifier.weight(1f))
+            HubPicker(
+                selected = hubName(number.hubID),
+                hubs = hubs,
+                allowRelease = true,
+                enabled = enabled,
+                onPick = onAssign,
+                testTag = "number-assignment-select-${number.number}",
+            )
+        }
+        StatusLines(number.status, "number-assignment", number.number)
     }
 }
 

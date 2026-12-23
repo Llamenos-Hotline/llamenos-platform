@@ -168,9 +168,9 @@ export class RCSAdapter implements MessagingAdapter {
     }
   }
 
-  /** The signature says nothing about the URL, and an RCS agent has no telephone number. */
+  /** An RCS agent has no telephone number: the channel's assignment decides. */
   async deliveryTarget(): Promise<DeliveryTarget> {
-    return { proof: 'receiving-address' }
+    return {}
   }
 
   /**

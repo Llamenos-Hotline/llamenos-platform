@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.llamenos.protocol.HubKeptChannels
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoException
@@ -857,8 +858,10 @@ class HubChainService @Inject constructor(
      * founder bundles the server's catalog names), the server stores it as the
      * chain's first link, then each bundle's permissions are committed in a
      * `policy {kind: bundle}` link — every link built in the crate from its intent.
+     * Returns the channels the hub that was alone kept on this creation, when the
+     * server tells this caller (#3954).
      */
-    suspend fun foundHub(fields: JsonObject) {
+    suspend fun foundHub(fields: JsonObject): HubKeptChannels? {
         val founder = cryptoService.signingPubkeyHex ?: error("Device is locked")
         val founding = apiService.request<HubFoundingResponse>("GET", "/api/hubs/founding")
         val head = ownHead(founder)
@@ -868,7 +871,11 @@ class HubChainService @Inject constructor(
             put("bundles", JsonArray(founding.bundles.map { JsonPrimitive(it.bundle) }))
         })
         val body = JsonObject(fields + mapOf("id" to JsonPrimitive(hubId), "genesis" to genesis.link))
-        apiService.request<JsonObject>("POST", "/api/hubs", body)
+        val created = apiService.request<JsonObject>("POST", "/api/hubs", body)
+        // The channels the hub that was alone kept, so a second hub does not stop them (#3954);
+        // the server says so only to an instance administrator.
+        val kept = (created["assignments"] as? JsonObject)?.get("kept")
+            ?.let { json.decodeFromJsonElement(HubKeptChannels.serializer(), it) }
         serialised(hubId) {
             // This device's own genesis is the first link it holds.
             rememberVerified(hubId, listOf(genesis.link), genesis.head)
@@ -885,6 +892,7 @@ class HubChainService @Inject constructor(
             }
             createFoundingGroups(hubId, founder)
         }
+        return kept
     }
 
     /**

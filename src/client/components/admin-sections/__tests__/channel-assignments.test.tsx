@@ -49,7 +49,7 @@ function server(input: RequestInfo | URL, init: RequestInit = {}): Response {
       }
     } else if (path === '/provider-setup/number-assignments') {
       const others = state.numbers.filter((n) => n.number !== body.number)
-      state = { ...state, numbers: body.hubId ? [...others, { number: body.number!, hubId: body.hubId, source: 'declared' }] : others }
+      state = { ...state, numbers: body.hubId ? [...others, { number: body.number!, hubId: body.hubId, source: 'declared', status: 'assigned' }] : others }
     }
     return json(state)
   }
@@ -64,7 +64,7 @@ beforeEach(() => {
       { channel: 'telegram', identity: 'hotline_bot', hubId: null, status: 'unassigned' },
       { channel: 'rcs', identity: 'agent-7', hubId: 'hub-a', status: 'assigned' },
     ],
-    numbers: [{ number: '+15550100001', hubId: 'hub-a', source: 'declared' }],
+    numbers: [{ number: '+15550100001', hubId: 'hub-a', source: 'declared', status: 'assigned' }],
     activeHubIds: ['hub-a', 'hub-b'],
   }
   sessionStorage.setItem('llamenos-session-token', 'test-session')
@@ -91,6 +91,30 @@ describe('channel assignments', () => {
     expect(rcs.getAttribute('data-status')).toBe('assigned')
     expect(screen.queryByTestId('channel-assignment-warning-rcs')).toBeNull()
     expect((screen.getByTestId('channel-assignment-select-rcs') as HTMLSelectElement).value).toBe('hub-a')
+  })
+
+  // #3954: an archived hub keeps what it held, and its deliveries are refused until
+  // the channel or number is given to an active hub. The screen must say so.
+  it('shows a channel and a number held by an archived hub as refused, naming the hub, and moves them to an active one', async () => {
+    state = {
+      ...state,
+      channels: [{ channel: 'telegram', identity: 'hotline_bot', hubId: 'hub-gone', status: 'archived-hub' }],
+      numbers: [{ number: '+15550100009', hubId: 'hub-gone', source: 'provisioned', status: 'archived-hub' }],
+    }
+    renderSection()
+    const telegram = await screen.findByTestId('channel-assignment-row-telegram')
+    expect(telegram.getAttribute('data-status')).toBe('archived-hub')
+    expect(screen.getByTestId('channel-assignment-warning-telegram')).toBeTruthy()
+    const select = screen.getByTestId('channel-assignment-select-telegram') as HTMLSelectElement
+    expect(select.value).toBe('hub-gone')
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'hub-gone', 'hub-a', 'hub-b'])
+    expect(screen.getByTestId('number-assignment-row-+15550100009').getAttribute('data-status')).toBe('archived-hub')
+    expect(screen.getByTestId('number-assignment-warning-+15550100009')).toBeTruthy()
+
+    fireEvent.change(select, { target: { value: 'hub-a' } })
+    await waitFor(() => expect(screen.getByTestId('channel-assignment-row-telegram').getAttribute('data-status')).toBe('assigned'))
+    expect(writes).toEqual([{ path: '/provider-setup/channel-assignments', body: { channel: 'telegram', hubId: 'hub-a' } }])
+    expect(screen.queryByTestId('channel-assignment-warning-telegram')).toBeNull()
   })
 
   it('offers only active hubs and gives the channel to the one chosen', async () => {

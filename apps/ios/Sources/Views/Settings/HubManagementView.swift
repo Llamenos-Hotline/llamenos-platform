@@ -58,6 +58,19 @@ struct HubManagementView: View {
             await vm.loadHubs()
         }
         .alert(
+            NSLocalizedString("hubs_created_success", comment: "Hub created successfully"),
+            isPresented: .constant(vm.keptNotice != nil)
+        ) {
+            Button(NSLocalizedString("common_ok", comment: "OK")) {
+                vm.keptNotice = nil
+            }
+            .accessibilityIdentifier("hub-kept-notice-ok")
+        } message: {
+            if let notice = vm.keptNotice {
+                Text(notice).accessibilityIdentifier("hub-kept-notice")
+            }
+        }
+        .alert(
             NSLocalizedString("common_error", comment: "Error"),
             isPresented: .constant(vm.error != nil)
         ) {

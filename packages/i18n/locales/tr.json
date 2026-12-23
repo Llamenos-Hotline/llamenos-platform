@@ -420,14 +420,15 @@
     "unassigned": "Atanmamış",
     "onlyHub": "Tek hub",
     "unassignedWarning": "Bir hub atanana kadar mesajları reddedilir.",
+    "archivedHub": "Arşivlenmiş hub",
+    "archivedHubWarning": "Hub'ı arşivlendi. Etkin bir hub'a verilene kadar mesajları reddedilir.",
     "noChannels": "Hiçbir mesaj kanalı kurulmamış.",
     "noNumbers": "Hiçbir hub'ın alıcı numarası yok.",
     "numberPlaceholder": "Alıcı numara (+15551234567)",
     "giveNumber": "Hub'a ver",
     "saved": "Atama kaydedildi",
     "failed": "Atama reddedildi: {{reason}}",
-    "keptNotice": "İlk hub bu kanalları korur, bu yüzden mesajları gelmeye devam eder: {{channels}}.",
-    "releasedNotice": "Arşivlenen hub'dan serbest bırakıldı: {{items}}. Bunları Kanallar ve numaralar bölümünden atayın, yoksa mesajları reddedilir."
+    "keptNotice": "İlk hub bu kanalları korur, bu yüzden mesajları gelmeye devam eder: {{channels}}."
   },
   "common": {
     "actions": "İşlemler",

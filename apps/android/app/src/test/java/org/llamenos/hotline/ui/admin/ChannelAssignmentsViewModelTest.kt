@@ -45,13 +45,16 @@ class ChannelAssignmentsViewModelTest {
         """{"id":"$id","name":"Hub $id","slug":"$id","status":"active","timezone":"UTC","createdBy":"p","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}"""
 
     private fun listing(): String {
-        val telegram = if (telegramHub != null) {
+        val telegram = if (telegramHub == "hub-c") {
+            """{"channel":"telegram","identity":"@desk_bot","hubId":"hub-c","status":"archived-hub"}"""
+        } else if (telegramHub != null) {
             """{"channel":"telegram","identity":"@desk_bot","hubId":"$telegramHub","status":"assigned"}"""
         } else {
             """{"channel":"telegram","identity":"@desk_bot","hubId":null,"status":"unassigned"}"""
         }
         val numbers = if (number != null && numberHub != null) {
-            """[{"number":"$number","hubId":"$numberHub","source":"declared"}]"""
+            val status = if (numberHub == "hub-c") "archived-hub" else "assigned"
+            """[{"number":"$number","hubId":"$numberHub","source":"declared","status":"$status"}]"""
         } else {
             "[]"
         }
@@ -100,12 +103,28 @@ class ChannelAssignmentsViewModelTest {
 
         assertEquals(listOf(MessagingChannel.Telegram, MessagingChannel.Signal), state.channels.map { it.channel })
         assertEquals(listOf(ChannelAssignmentStatus.Unassigned, ChannelAssignmentStatus.OnlyHub), state.channels.map { it.status })
-        assertEquals("a channel no hub holds is called out", listOf(MessagingChannel.Telegram), state.unassignedChannels.map { it.channel })
+        assertEquals("a channel no hub holds is called out", listOf(MessagingChannel.Telegram), state.refusedChannels.map { it.channel })
         assertEquals(listOf("hub-a", "hub-b"), state.hubs.map { it.id })
         assertEquals(listOf("+15551234567"), state.numbers.map { it.number })
         assertNull(state.error)
         // The paths are the instance's, not the active hub's.
         assertTrue(server.routes.seen().all { it.endsWith("/api/provider-setup/channel-assignments") || it == "GET /api/hubs" })
+    }
+
+    // #3954: an archived hub keeps what it held, and its deliveries are refused until an
+    // active hub is given it. The screen has to name the hub and call it refused.
+    @Test
+    fun `a channel and a number an archived hub holds are refused and name that hub`() = runTest(UnconfinedTestDispatcher()) {
+        telegramHub = "hub-c"
+        numberHub = "hub-c"
+        val state = viewModel().uiState.value
+
+        assertEquals(ChannelAssignmentStatus.ArchivedHub, state.channels.first { it.channel == MessagingChannel.Telegram }.status)
+        assertEquals(listOf(MessagingChannel.Telegram), state.refusedChannels.map { it.channel })
+        assertEquals(ChannelAssignmentStatus.ArchivedHub, state.numbers.single().status)
+        assertTrue(state.numbers.single().status.refused)
+        assertEquals("the archived hub is named, though it cannot be chosen", "Hub hub-c", state.hubName("hub-c"))
+        assertEquals(listOf("hub-a", "hub-b"), state.hubs.map { it.id })
     }
 
     @Test
@@ -119,7 +138,7 @@ class ChannelAssignmentsViewModelTest {
         assertEquals("hub-b", body["hubId"]?.jsonPrimitive?.content)
         assertEquals(ChannelAssignmentStatus.Assigned, state.channels.first { it.channel == MessagingChannel.Telegram }.status)
         assertEquals("Hub hub-b", state.hubName("hub-b"))
-        assertTrue(state.unassignedChannels.isEmpty())
+        assertTrue(state.refusedChannels.isEmpty())
         assertFalse(state.isSaving)
     }
 
@@ -132,7 +151,7 @@ class ChannelAssignmentsViewModelTest {
 
         val body = Json.parseToJsonElement(server.routes.bodiesSentTo("PUT /api/provider-setup/channel-assignments").single()).jsonObject
         assertTrue("a release omits the hub; the server reads omitted and null alike", body["hubId"] == null || body["hubId"] is JsonNull)
-        assertEquals(listOf(MessagingChannel.Telegram), vm.uiState.value.unassignedChannels.map { it.channel })
+        assertEquals(listOf(MessagingChannel.Telegram), vm.uiState.value.refusedChannels.map { it.channel })
     }
 
     @Test

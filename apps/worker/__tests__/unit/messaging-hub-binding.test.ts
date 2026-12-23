@@ -13,29 +13,23 @@ function services(assignedHubId: string | null, activeHubIds: string[]) {
   }
 }
 
-const noNumber = { proof: 'receiving-address' } as const
-
 describe('bindDeliveryToHub', () => {
-  it('takes a signature that covers the URL as settling the hub', async () => {
-    expect(await bindDeliveryToHub(services('b', ['a', 'b']), 'a', 'sms', { proof: 'signed-url' })).toBe('bound')
-  })
-
   it('asks about the channel and the number the message was sent to', async () => {
     const asked = services(null, ['a'])
-    await bindDeliveryToHub(asked, 'a', 'signal', { proof: 'receiving-address', number: NUMBER })
+    await bindDeliveryToHub(asked, 'signal', { number: NUMBER })
     expect(asked.getMessagingAssignment).toHaveBeenCalledWith('signal', NUMBER)
   })
 
+  // Nothing about the URL is an input: a delivery reaches the hub it was given to, or is refused.
   it.each([
-    ['the assigned hub', 'a', ['a', 'b'], 'a', 'bound'],
-    ['a hub another one is assigned instead of', 'a', ['a', 'b'], 'b', 'other-hub'],
-    ['the only hub, with nothing assigned', null, ['a'], 'a', 'bound'],
-    ['one of several hubs, with nothing assigned', null, ['a', 'b'], 'a', 'unassigned'],
-    ['a hub while the assigned one is no longer active', 'gone', ['a', 'b'], 'a', 'unassigned'],
-    ['the only hub while the assigned one is no longer active', 'gone', ['a'], 'a', 'unassigned'],
-    ['a hub that is not active', 'archived', ['b'], 'archived', 'other-hub'],
-  ] as const)('%s', async (_who, assigned, active, url, expected) => {
-    expect(await bindDeliveryToHub(services(assigned, [...active]), url, 'rcs', noNumber)).toBe(expected)
+    ['the assigned hub, among several', 'a', ['a', 'b'], { status: 'bound', hubId: 'a' }],
+    ['the only hub, with nothing assigned', null, ['a'], { status: 'bound', hubId: 'a' }],
+    ['nobody, with several hubs and nothing assigned', null, ['a', 'b'], { status: 'unassigned' }],
+    ['nobody, with no hub active', null, [], { status: 'unassigned' }],
+    ['an archived hub, never the others', 'gone', ['a', 'b'], { status: 'archived-hub', hubId: 'gone' }],
+    ['an archived hub, never the only one left', 'gone', ['a'], { status: 'archived-hub', hubId: 'gone' }],
+  ] as const)('a delivery given to %s', async (_who, assigned, active, expected) => {
+    expect(await bindDeliveryToHub(services(assigned, [...active]), 'rcs', {})).toEqual(expected)
   })
 })
 

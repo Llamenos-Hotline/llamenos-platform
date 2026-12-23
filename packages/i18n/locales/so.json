@@ -420,14 +420,15 @@
     "unassigned": "Aan la qoondeyn",
     "onlyHub": "Hubka kaliya",
     "unassignedWarning": "Farriimaheeda waa la diidaa ilaa hub la qoondeeyo.",
+    "archivedHub": "Hub la kaydiyey",
+    "archivedHubWarning": "Hubkeeda waa la kaydiyey. Farriimaheeda waa la diidaa ilaa hub firfircoon la siiyo.",
     "noChannels": "Wax kanaal farriimo ah lama dejin.",
     "noNumbers": "Hubna ma haysto lambar qaadasho.",
     "numberPlaceholder": "Lambarka qaadashada (+15551234567)",
     "giveNumber": "Sii hubka",
     "saved": "Qoondaynta waa la keydiyay",
     "failed": "Qoondaynta waa la diiday: {{reason}}",
-    "keptNotice": "Hubka koowaad wuxuu haystaa kanaalladan, sidaas darteed farriimahoodu way sii imaanayaan: {{channels}}.",
-    "releasedNotice": "Waa laga sii daayay hubka kaydsan: {{items}}. Ku qoondee Kanaallada iyo lambarrada, haddii kale farriimahooda waa la diidi."
+    "keptNotice": "Hubka koowaad wuxuu haystaa kanaalladan, sidaas darteed farriimahoodu way sii imaanayaan: {{channels}}."
   },
   "common": {
     "actions": "Tallaabooyin",

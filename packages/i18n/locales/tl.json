@@ -1457,14 +1457,15 @@
     "unassigned": "Hindi pa nakatalaga",
     "onlyHub": "Nag-iisang hub",
     "unassignedWarning": "Tinatanggihan ang mga mensahe nito hangga't walang hub na nakatalaga.",
+    "archivedHub": "Naka-archive na hub",
+    "archivedHubWarning": "Naka-archive ang hub nito. Tinatanggihan ang mga mensahe nito hangga't hindi ito naibibigay sa isang aktibong hub.",
     "noChannels": "Walang naka-set up na messaging channel.",
     "noNumbers": "Walang hub na may tumatanggap na numero.",
     "numberPlaceholder": "Tumatanggap na numero (+15551234567)",
     "giveNumber": "Ibigay sa hub",
     "saved": "Nai-save ang pagtatalaga",
     "failed": "Tinanggihan ang pagtatalaga: {{reason}}",
-    "keptNotice": "Pinapanatili ng unang hub ang mga channel na ito, kaya patuloy na dumarating ang kanilang mga mensahe: {{channels}}.",
-    "releasedNotice": "Pinakawalan mula sa naka-archive na hub: {{items}}. Italaga ang mga ito sa Mga channel at numero, o tatanggihan ang kanilang mga mensahe."
+    "keptNotice": "Pinapanatili ng unang hub ang mga channel na ito, kaya patuloy na dumarating ang kanilang mga mensahe: {{channels}}."
   },
   "common": {
     "accessDenied": "Access denied",

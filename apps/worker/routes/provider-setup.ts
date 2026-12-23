@@ -693,7 +693,7 @@ providerSetup.put('/numbers',
         description: 'The hub\'s numbers and channels after the change',
         content: { 'application/json': { schema: resolver(hubNumberListSchema) } },
       },
-      409: { description: 'A number or channel already belongs to another hub' },
+      409: { description: 'A number or channel already belongs to another hub, or a channel was given to an archived hub' },
       ...authErrors,
     },
   }),
@@ -745,8 +745,9 @@ providerSetup.get('/channel-assignments',
     tags: ['Provider Setup'],
     summary: 'Every configured messaging channel and held number, with the hub each belongs to',
     description:
-      'Instance administrators only (system:manage-hubs). A channel with status "unassigned" has its deliveries refused ' +
-      '(503) until it is assigned; "only-hub" is bound to the one active hub because nothing else could take it.',
+      'Instance administrators only (system:manage-hubs). The status is how deliveries are decided: "assigned" and ' +
+      '"only-hub" (nothing assigned, one active hub) reach that hub; "archived-hub" (held by an archived hub) and ' +
+      '"unassigned" (nothing assigned, several active hubs) are refused with a 503 until an active hub is given them.',
     responses: {
       200: {
         description: 'Channels, numbers and the active hubs',
@@ -766,7 +767,7 @@ providerSetup.put('/channel-assignments',
   describeRoute({
     tags: ['Provider Setup'],
     summary: 'Give a messaging channel to a hub, or release it',
-    description: 'Instance administrators only (system:manage-hubs). The hub that held the channel loses it. Returns the assignments after the change.',
+    description: 'Instance administrators only (system:manage-hubs). The hub that held the channel, active or archived, loses it. Returns the assignments after the change.',
     responses: {
       200: {
         description: 'Channels, numbers and the active hubs after the change',

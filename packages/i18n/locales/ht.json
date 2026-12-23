@@ -1457,14 +1457,15 @@
     "unassigned": "Pa asiyen",
     "onlyHub": "Sèl hub la",
     "unassignedWarning": "Yo refize mesaj li yo jiskaske yo asiyen yon hub.",
+    "archivedHub": "Hub achive",
+    "archivedHubWarning": "Hub li achive. Yo refize mesaj li yo jiskaske yo ba li yon hub ki aktif.",
     "noChannels": "Pa gen okenn chanèl mesaj ki konfigire.",
     "noNumbers": "Pa gen okenn hub ki gen yon nimewo resepsyon.",
     "numberPlaceholder": "Nimewo resepsyon (+15551234567)",
     "giveNumber": "Bay hub la",
     "saved": "Asiyasyon an anrejistre",
     "failed": "Yo refize asiyasyon an: {{reason}}",
-    "keptNotice": "Premye hub la kenbe chanèl sa yo, kidonk mesaj yo kontinye rive: {{channels}}.",
-    "releasedNotice": "Lage nan hub ki achive a: {{items}}. Asiyen yo nan Chanèl ak nimewo, sinon yo pral refize mesaj yo."
+    "keptNotice": "Premye hub la kenbe chanèl sa yo, kidonk mesaj yo kontinye rive: {{channels}}."
   },
   "common": {
     "accessDenied": "Access denied",

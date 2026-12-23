@@ -1,7 +1,7 @@
 /**
  * Regression test for #1140: inbound messages are persisted with `hub_id` NULL.
  *
- * `messaging/router.ts` reads the hub from the webhook's `?hub=` query parameter
+ * `messaging/router.ts` read the hub from the webhook's `?hub=` query parameter
  * and uses it for the relay event and the push notification — but did not pass
  * it to `conversations.handleIncoming()`, whose `hubId` parameter is the hub the
  * conversation belongs to. Every inbound conversation was therefore created with
@@ -34,7 +34,6 @@ vi.mock('@worker/services/webhook-replay', () => ({
 vi.mock('@worker/db', () => ({ getDb: vi.fn().mockReturnValue({}) }))
 vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
 import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
-import { HubNotFoundError } from '@worker/services/service-error'
 
 const HUB = '9f2c1b64-0000-4000-8000-0000000000aa'
 
@@ -49,7 +48,7 @@ const incoming: IncomingMessage = {
 function makeAdapter(): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter
 }
@@ -58,7 +57,7 @@ function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
     hubs: {
-      getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }),
+      getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: HUB, activeHubIds: [HUB] }),
     },
     messagingConfig: {
       getMessagingConfig: vi.fn().mockResolvedValue(null),
@@ -105,7 +104,7 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
     vi.mocked(getMessagingAdapterFromService).mockResolvedValue(makeAdapter())
   })
 
-  it('passes the webhook `?hub=` to handleIncoming so the conversation is created in that hub', async () => {
+  it('passes the hub the delivery was bound to to handleIncoming so the conversation is created in that hub', async () => {
     const services = makeServices()
     const app = await createApp(services)
 
@@ -124,40 +123,57 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
   })
 
   // #2395: a hubless conversation is readable through no route (#2381 removed
-  // the unscoped one), is never pushed, and is sealed for admins only. The
-  // sender is deployment-wide, so nothing but the URL can name the hub.
-  it('refuses a webhook that names no hub, and stores nothing', async () => {
+  // the unscoped one), is never pushed, and is sealed for admins only. #3954: the
+  // hub is the one the instance administrator gave the channel, never the URL's.
+  it('stores the message under the hub the channel was given to, whatever hub the URL names', async () => {
     const services = makeServices()
     const app = await createApp(services)
 
-    const res = await app.request('/api/messaging/sms/webhook', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'SM-1140-global' }),
-    })
-
-    expect(res.status).toBe(400)
-    expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
-    expect(services.audit.log).not.toHaveBeenCalled()
+    for (const url of ['/api/messaging/sms/webhook', '/api/messaging/sms/webhook?hub=no-such-hub']) {
+      const res = await app.request(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'SM-3954' }),
+      })
+      expect(res.status).toBe(200)
+    }
+    expect(vi.mocked(services.conversations.handleIncoming).mock.calls.map(([, , hub]) => hub)).toEqual([HUB, HUB])
   })
 
-  it('refuses a webhook that names a hub that does not exist, and stores nothing', async () => {
+  it('refuses a delivery nobody gave a hub with a 503, and stores nothing', async () => {
     const services = makeServices()
-    vi.mocked(services.hubs.getHub).mockRejectedValueOnce(new HubNotFoundError())
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: null, activeHubIds: [HUB, 'hub-b'] })
     const app = await createApp(services)
 
-    const res = await app.request('/api/messaging/sms/webhook?hub=no-such-hub', {
+    const res = await app.request(`/api/messaging/sms/webhook?hub=${HUB}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'SM-2395-unknown' }),
+      body: JSON.stringify({ id: 'SM-3954-unassigned' }),
     })
 
-    expect(res.status).toBe(404)
-    expect(services.hubs.getHub).toHaveBeenCalledWith('no-such-hub')
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({ code: 'channel_unassigned' })
     expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
   })
 
-  it('checks the hub only after the signature, so the route cannot be used to probe hub ids', async () => {
+  it('refuses a delivery whose hub is archived with a 503, and hands it to no other hub', async () => {
+    const services = makeServices()
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: 'archived-hub', activeHubIds: [HUB] })
+    const app = await createApp(services)
+
+    const res = await app.request(`/api/messaging/sms/webhook?hub=${HUB}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'SM-3954-archived' }),
+    })
+
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('300')
+    expect(await res.json()).toMatchObject({ code: 'hub_archived' })
+    expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
+  })
+
+  it('reads no assignment before the signature, so the route cannot be used to probe them', async () => {
     const services = makeServices()
     const adapter = makeAdapter()
     vi.mocked(adapter.validateWebhook).mockResolvedValueOnce(false)
@@ -171,6 +187,6 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
     })
 
     expect(res.status).toBe(403)
-    expect(services.hubs.getHub).not.toHaveBeenCalled()
+    expect(services.hubs.getMessagingAssignment).not.toHaveBeenCalled()
   })
 })

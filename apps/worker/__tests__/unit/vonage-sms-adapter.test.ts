@@ -336,7 +336,7 @@ describe('VonageSMSAdapter', () => {
         externalId: 'uuid-1', senderIdentifier: '+15559876543', body: 'Hi',
       })
       expect(await adapter.parseStatusWebhook(json(inbound))).toBeNull()
-      expect(await adapter.deliveryTarget(json(inbound))).toEqual({ proof: 'receiving-address', number: phoneNumber })
+      expect(await adapter.deliveryTarget(json(inbound))).toEqual({ number: phoneNumber })
     })
 
     it.each([
@@ -344,7 +344,7 @@ describe('VonageSMSAdapter', () => {
     ])('reads a Messages status of %s, sent from our number', async (status, expected) => {
       const body = JSON.stringify({ ...messages, status, to: '15559876543', from: '15551234567' })
       expect(await adapter.parseStatusWebhook(json(body))).toMatchObject({ externalId: 'uuid-1', status: expected })
-      expect(await adapter.deliveryTarget(json(body))).toEqual({ proof: 'receiving-address', number: phoneNumber })
+      expect(await adapter.deliveryTarget(json(body))).toEqual({ number: phoneNumber })
       await expect(adapter.parseIncomingMessage(json(body))).rejects.toThrow()
     })
 
@@ -361,7 +361,7 @@ describe('VonageSMSAdapter', () => {
       expect(await adapter.parseStatusWebhook(json(receipt))).toMatchObject({
         externalId: 'VON-OUT-001', status: 'failed', failureReason: 'Vonage error 5',
       })
-      expect(await adapter.deliveryTarget(json(receipt))).toEqual({ proof: 'receiving-address', number: phoneNumber })
+      expect(await adapter.deliveryTarget(json(receipt))).toEqual({ number: phoneNumber })
     })
   })
 

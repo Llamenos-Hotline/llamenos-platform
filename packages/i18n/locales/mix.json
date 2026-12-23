@@ -420,14 +420,15 @@
     "unassigned": "Ña̱ kúu asignar",
     "onlyHub": "Hub ña̱ ni̱ saa",
     "unassignedWarning": "Mensaje ña̱ ndiʼi̱ ña̱ ni̱ kúu asignar hub.",
+    "archivedHub": "Hub ña̱ ni̱ arshivar",
+    "archivedHubWarning": "Hub ña̱ kúu ña̱ ni̱ arshivar. Mensaje ña̱ ndiʼi̱ ña̱ ni̱ kúu asignar ña̱ hub ña̱ ndíta.",
     "noChannels": "Ndáa canal mensaje ña̱ ni̱ kúu.",
     "noNumbers": "Ndáa hub ña̱ kúu número recibir.",
     "numberPlaceholder": "Número recibir (+15551234567)",
     "giveNumber": "Ka̱ʼa̱n hub",
     "saved": "Asignación ni̱ kúu",
     "failed": "Asignación ni̱ ndiʼi̱: {{reason}}",
-    "keptNotice": "Hub ña̱ ni̱ saa kúu canal yóʼo, mensaje ña̱ ka̱ʼa̱n: {{channels}}.",
-    "releasedNotice": "Ni̱ kúu hub archivado: {{items}}. Asignar Canal ta número, mensaje ña̱ ndiʼi̱."
+    "keptNotice": "Hub ña̱ ni̱ saa kúu canal yóʼo, mensaje ña̱ ka̱ʼa̱n: {{channels}}."
   },
   "common": {
     "actions": "Chiꞌña",

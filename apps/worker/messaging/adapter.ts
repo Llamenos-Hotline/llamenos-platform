@@ -55,17 +55,14 @@ export interface MessagingAdapter {
 }
 
 /**
- * What a delivery that passed {@link MessagingAdapter.validateWebhook} proves
- * about the hub it was made for.
- *
- * - `signed-url`: the signature covers the whole webhook URL, `?hub=` included.
- * - `receiving-address`: it does not, so the hub has to come from the address the
- *   message was sent to. `number` is that address in E.164 form when it is a
- *   telephone number the delivery names; a bot or an agent has none.
+ * The address an authenticated delivery was sent to, which with the instance
+ * administrator's assignments decides whose it is (`hub-binding.ts`). `number` is
+ * our receiving number in E.164 form when the delivery names one; a bot or an
+ * agent has none. The webhook URL is never part of it, signed or not.
  */
-export type DeliveryTarget =
-  | { proof: 'signed-url' }
-  | { proof: 'receiving-address'; number?: string }
+export interface DeliveryTarget {
+  number?: string
+}
 
 export interface IncomingMessage {
   channelType: MessagingChannelType

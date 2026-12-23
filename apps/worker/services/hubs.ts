@@ -8,7 +8,7 @@ import {
 import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
-import type { HubKeptChannels, HubReleasedAssignments } from '@protocol/schemas/provider-setup'
+import type { HubKeptChannels } from '@protocol/schemas/provider-setup'
 import { GroupKeysService } from './group-keys'
 import { HubChainService, lockHubRolesCache } from './hub-chain'
 import { removeUserRow } from './erasure-user-references'
@@ -69,17 +69,17 @@ import {
   findAssignedHub,
   findRoutableNumber,
   keepChannelsForSoleHub,
+  loadActiveHubIds,
   loadHubNumbers,
-  releaseHubAssignments,
   replaceDeclaredNumbers,
   setPrimaryDeclaredNumber,
   type HubNumber,
 } from './hub-numbers'
 
-/** What a hub write returns: the hub, and any assignments it moved (see `hubDetailResponseSchema`). */
+/** What a hub write returns: the hub, and the channels the hub that was alone kept (see `hubWriteResponseSchema`). */
 export interface HubWrite {
   hub: Hub
-  assignments?: { kept?: HubKeptChannels; released?: HubReleasedAssignments }
+  assignments?: { kept?: HubKeptChannels }
 }
 
 function hubFromRow(row: typeof hubsTable.$inferSelect, numbers: readonly HubNumber[]): Hub {
@@ -354,19 +354,22 @@ export class HubService {
 
     // Numbers and the hub row change together: a number another hub holds
     // refuses the whole update, never half of it.
-    let released: HubReleasedAssignments | undefined
+    //
+    // Archiving moves nothing: the hub keeps its channels and numbers, whose
+    // deliveries are refused (and shown as held by an archived hub) until an
+    // instance administrator gives them to another hub, or the hub is reactivated.
+    // Releasing them would hand them to whichever hub is left alone, and delete the
+    // numbers its provider account bought (#3954).
+    let kept: HubKeptChannels | undefined
     await this.db.transaction(async (tx) => {
+      // Reactivating a hub while exactly one other is active: that one keeps the
+      // channels nobody assigned, as when a second hub is created, before this hub
+      // is active, so delivery has no gap. The caller reports and audits it.
+      if (data.status === 'active' && existing.status !== 'active') kept = (await keepChannelsForSoleHub(tx)) ?? undefined
       await tx
         .update(hubsTable)
         .set(updates)
         .where(eq(hubsTable.id, id))
-      // An archived hub takes nothing, so what it held is released with it: its
-      // numbers would block their next hub, and its channels would bind to a hub
-      // that is gone. The caller reports what was released (#3954).
-      if (data.status === 'archived' && existing.status !== 'archived') {
-        const change = await releaseHubAssignments(tx, id)
-        if (change.channels.length > 0 || change.numbers.length > 0) released = change
-      }
       const requested = data.phoneNumbers ?? (data.phoneNumber ? [data.phoneNumber] : [])
       if ((data.status ?? existing.status) !== 'active' && requested.some((n) => n.trim() !== '')) {
         throw new ServiceError(409, 'A hub that is not active cannot be given a number')
@@ -379,7 +382,7 @@ export class HubService {
       }
     })
 
-    return { ...(await this.getHub(id)), ...(released ? { assignments: { released } } : {}) }
+    return { ...(await this.getHub(id)), ...(kept ? { assignments: { kept } } : {}) }
   }
 
   async archiveHub(id: string): Promise<{ ok: true }> {
@@ -593,10 +596,9 @@ export class HubService {
     number?: string,
   ): Promise<{ assignedHubId: string | null; activeHubIds: string[] }> {
     const held = number ? await findRoutableNumber(this.db, number, undefined) : null
-    const active = await this.db.select({ id: hubsTable.id }).from(hubsTable).where(eq(hubsTable.status, 'active'))
     return {
       assignedHubId: held?.hubId ?? await findAssignedHub(this.db, channel),
-      activeHubIds: active.map((h) => h.id),
+      activeHubIds: await loadActiveHubIds(this.db),
     }
   }
 

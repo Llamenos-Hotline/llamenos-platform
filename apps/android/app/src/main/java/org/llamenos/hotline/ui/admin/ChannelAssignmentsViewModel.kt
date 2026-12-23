@@ -28,6 +28,8 @@ data class ChannelAssignmentsUiState(
     val numbers: List<ChannelAssignmentsResponseNumber> = emptyList(),
     /** The hubs a channel or number can be given to: active ones only. */
     val hubs: List<Hub> = emptyList(),
+    /** Every hub's name, archived ones too: an archived hub still holds what it held. */
+    val hubNames: Map<String, String> = emptyMap(),
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
     /** A load or save that failed, as the server or the network said it. */
@@ -36,15 +38,19 @@ data class ChannelAssignmentsUiState(
     val newNumber: String = "",
     val newNumberHubId: String? = null,
 ) {
-    /** Channels whose messages are refused until a hub is assigned. */
-    val unassignedChannels: List<ChannelAssignment>
-        get() = channels.filter { it.status == ChannelAssignmentStatus.Unassigned }
+    /** Channels whose messages are refused until an active hub is given them: nobody holds them, or an archived hub does. */
+    val refusedChannels: List<ChannelAssignment>
+        get() = channels.filter { it.status.refused }
 
     val canGiveNewNumber: Boolean
         get() = !isSaving && newNumber.isNotBlank() && newNumberHubId != null
 
-    fun hubName(hubId: String): String = hubs.firstOrNull { it.id == hubId }?.name ?: hubId
+    fun hubName(hubId: String): String = hubNames[hubId] ?: hubId
 }
+
+/** Whether deliveries under this status are refused (#3954): the screen must say so wherever it is shown. */
+val ChannelAssignmentStatus.refused: Boolean
+    get() = this == ChannelAssignmentStatus.Unassigned || this == ChannelAssignmentStatus.ArchivedHub
 
 /**
  * What the instance administrator does here: gives each messaging channel and each receiving
@@ -77,7 +83,10 @@ class ChannelAssignmentsViewModel @Inject constructor(
                 )
                 val all = apiService.getHubs()
                 val active = all.hubs.filter { hub -> hub.id in assignments.activeHubIDS }
-                _uiState.update { it.copy(hubs = active, isLoading = false).applying(assignments) }
+                _uiState.update {
+                    it.copy(hubs = active, hubNames = all.hubs.associate { hub -> hub.id to hub.name }, isLoading = false)
+                        .applying(assignments)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

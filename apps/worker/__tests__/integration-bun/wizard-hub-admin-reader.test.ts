@@ -216,7 +216,7 @@ async function inboundSms(hubId: string, body: string, externalId = `SM-wizard-$
   }
   inboundAdapter = {
     validateWebhook: vi.fn(async () => true),
-    deliveryTarget: vi.fn(async () => ({ proof: 'signed-url' })),
+    deliveryTarget: vi.fn(async () => ({})),
     parseIncomingMessage: vi.fn(async () => incoming),
   } as unknown as MessagingAdapter
   const { default: messaging } = await import('../../messaging/router')

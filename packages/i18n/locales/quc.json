@@ -420,14 +420,15 @@
     "unassigned": "Majun chajin",
     "onlyHub": "Ri nik'aj hub",
     "unassignedWarning": "Ri taqoj kab'an ruk'ayix toq majun hub chajin.",
+    "archivedHub": "Hub yakom",
+    "archivedHubWarning": "Ri rhub yakom chik. Ri taqoj kab'an ruk'ayix toq majun hub ri kachakun chajin.",
     "noChannels": "Majun b'ey rech taqoj tzeb'al.",
     "noNumbers": "Majun hub k'o jun wokaj rech k'amoj.",
     "numberPlaceholder": "Wokaj rech k'amoj (+15551234567)",
     "giveNumber": "Tuya' chi ri hub",
     "saved": "Xchajin ri chajinem",
     "failed": "Xk'ayix ri chajinem: {{reason}}",
-    "keptNotice": "Ri nab'e hub kuk'ol ri taq b'ey, rumal ri taqoj kek'oje' kewulik: {{channels}}.",
-    "releasedNotice": "Xelesax chi ri hub rech archivo: {{items}}. Chajinaq pa Taq b'ey chuqa' taq wokaj, we maj kek'ayix ri taqoj."
+    "keptNotice": "Ri nab'e hub kuk'ol ri taq b'ey, rumal ri taqoj kek'oje' kewulik: {{channels}}."
   },
   "common": {
     "actions": "B'anoj",

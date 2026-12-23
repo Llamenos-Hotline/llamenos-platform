@@ -1457,14 +1457,15 @@
     "unassigned": "Nicht zugewiesen",
     "onlyHub": "Einziger Hub",
     "unassignedWarning": "Seine Nachrichten werden abgewiesen, bis ein Hub zugewiesen ist.",
+    "archivedHub": "Archivierter Hub",
+    "archivedHubWarning": "Sein Hub ist archiviert. Seine Nachrichten werden abgewiesen, bis er einem aktiven Hub gegeben wird.",
     "noChannels": "Es ist kein Nachrichtenkanal eingerichtet.",
     "noNumbers": "Kein Hub besitzt eine Empfangsnummer.",
     "numberPlaceholder": "Empfangsnummer (+15551234567)",
     "giveNumber": "Dem Hub geben",
     "saved": "Zuweisung gespeichert",
     "failed": "Die Zuweisung wurde abgelehnt: {{reason}}",
-    "keptNotice": "Der erste Hub behält diese Kanäle, ihre Nachrichten kommen also weiter an: {{channels}}.",
-    "releasedNotice": "Vom archivierten Hub freigegeben: {{items}}. Weisen Sie sie unter Kanäle und Nummern zu, sonst werden ihre Nachrichten abgewiesen."
+    "keptNotice": "Der erste Hub behält diese Kanäle, ihre Nachrichten kommen also weiter an: {{channels}}."
   },
   "common": {
     "accessDenied": "Access denied",

@@ -34,7 +34,7 @@ private struct ChannelAssignmentsContent: View {
 
             if let message = viewModel.errorMessage {
                 Section {
-                    Text(String(format: NSLocalizedString("channel_assignments_failed", comment: "Assignment refused"), message))
+                    Text(L10n.format("channel_assignments_failed", comment: "Assignment refused", message))
                         .font(.brand(.footnote))
                         .foregroundStyle(Color.brandDestructive)
                         .accessibilityIdentifier("channel-assignments-error")
@@ -70,7 +70,7 @@ private struct ChannelAssignmentsContent: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.channel.displayName).font(.brand(.body))
+                            Text(channelName(entry.channel)).font(.brand(.body))
                             if let identity = entry.identity {
                                 Text(identity)
                                     .font(.brandMono(.caption))
@@ -78,23 +78,16 @@ private struct ChannelAssignmentsContent: View {
                             }
                         }
                         Spacer()
-                        statusBadge(entry)
+                        statusBadge(entry.status, hubID: entry.hubID, identifier: "channel-assignment-status-\(entry.channel.rawValue)")
                     }
                     hubPicker(
                         selection: entry.hubID,
+                        archivedHubID: entry.status == .archivedHub ? entry.hubID : nil,
                         identifier: "channel-assignment-picker-\(entry.channel.rawValue)"
                     ) { hubID in
                         Task { await viewModel.assign(channel: entry.channel, to: hubID) }
                     }
-                    if entry.status == .unassigned {
-                        Label(
-                            NSLocalizedString("channel_assignments_unassigned_warning", comment: "Messages are refused until assigned"),
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .font(.brand(.caption))
-                        .foregroundStyle(Color.brandDestructive)
-                        .accessibilityIdentifier("channel-assignment-warning-\(entry.channel.rawValue)")
-                    }
+                    refusedWarning(entry.status, identifier: "channel-assignment-warning-\(entry.channel.rawValue)")
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("channel-assignment-row-\(entry.channel.rawValue)")
@@ -102,9 +95,10 @@ private struct ChannelAssignmentsContent: View {
         }
     }
 
+    /// What a status means for deliveries; a refused one is marked as such.
     @ViewBuilder
-    private func statusBadge(_ entry: ChannelAssignment) -> some View {
-        switch entry.status {
+    private func statusBadge(_ status: ChannelAssignmentStatus, hubID: String?, identifier: String) -> some View {
+        switch status {
         case .unassigned:
             BadgeView(
                 text: NSLocalizedString("channel_assignments_unassigned", comment: "Unassigned"),
@@ -112,7 +106,15 @@ private struct ChannelAssignmentsContent: View {
                 color: .red,
                 style: .subtle
             )
-            .accessibilityIdentifier("channel-assignment-status-\(entry.channel.rawValue)")
+            .accessibilityIdentifier(identifier)
+        case .archivedHub:
+            BadgeView(
+                text: NSLocalizedString("channel_assignments_archived_hub", comment: "Archived hub"),
+                icon: "archivebox",
+                color: .red,
+                style: .subtle
+            )
+            .accessibilityIdentifier(identifier)
         case .onlyHub:
             BadgeView(
                 text: NSLocalizedString("channel_assignments_only_hub", comment: "Only hub"),
@@ -120,15 +122,37 @@ private struct ChannelAssignmentsContent: View {
                 color: .blue,
                 style: .subtle
             )
-            .accessibilityIdentifier("channel-assignment-status-\(entry.channel.rawValue)")
+            .accessibilityIdentifier(identifier)
         case .assigned:
             BadgeView(
-                text: entry.hubID.map(viewModel.hubName) ?? NSLocalizedString("channel_assignments_hub", comment: "Hub"),
+                text: hubID.map(viewModel.hubName) ?? NSLocalizedString("channel_assignments_hub", comment: "Hub"),
                 icon: "building.2",
                 color: .green,
                 style: .subtle
             )
-            .accessibilityIdentifier("channel-assignment-status-\(entry.channel.rawValue)")
+            .accessibilityIdentifier(identifier)
+        }
+    }
+
+    /// Why deliveries are refused, when they are: the screen never looks like it works while they are (#3954).
+    @ViewBuilder
+    private func refusedWarning(_ status: ChannelAssignmentStatus, identifier: String) -> some View {
+        if let warning = refusedWarningText(status) {
+            Label(warning, systemImage: "exclamationmark.triangle.fill")
+                .font(.brand(.caption))
+                .foregroundStyle(Color.brandDestructive)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+
+    private func refusedWarningText(_ status: ChannelAssignmentStatus) -> String? {
+        switch status {
+        case .unassigned:
+            return NSLocalizedString("channel_assignments_unassigned_warning", comment: "Messages are refused until assigned")
+        case .archivedHub:
+            return NSLocalizedString("channel_assignments_archived_hub_warning", comment: "Messages are refused while the hub is archived")
+        case .assigned, .onlyHub:
+            return nil
         }
     }
 
@@ -142,13 +166,21 @@ private struct ChannelAssignmentsContent: View {
             }
             ForEach(viewModel.numbers, id: \.number) { entry in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.number).font(.brandMono(.body))
+                    HStack {
+                        Text(entry.number).font(.brandMono(.body))
+                        Spacer()
+                        if entry.status == .archivedHub {
+                            statusBadge(entry.status, hubID: entry.hubID, identifier: "number-assignment-status-\(entry.number)")
+                        }
+                    }
                     hubPicker(
                         selection: entry.hubID,
+                        archivedHubID: entry.status == .archivedHub ? entry.hubID : nil,
                         identifier: "number-assignment-picker-\(entry.number)"
                     ) { hubID in
                         Task { await viewModel.assign(number: entry.number, to: hubID) }
                     }
+                    refusedWarning(entry.status, identifier: "number-assignment-warning-\(entry.number)")
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("number-assignment-row-\(entry.number)")
@@ -186,9 +218,11 @@ private struct ChannelAssignmentsContent: View {
 
     // MARK: - Hub picker
 
-    /// A menu of the active hubs and "Unassigned", showing the hub the item is given to now.
+    /// A menu of the active hubs and "Unassigned", showing the hub the item is given to now:
+    /// an archived one (`archivedHubID`) is listed too, so it can be shown, never chosen anew.
     private func hubPicker(
         selection: String?,
+        archivedHubID: String? = nil,
         identifier: String,
         onChange: @escaping (String?) -> Void
     ) -> some View {
@@ -197,6 +231,9 @@ private struct ChannelAssignmentsContent: View {
             selection: Binding<String?>(get: { selection }, set: onChange)
         ) {
             Text(NSLocalizedString("channel_assignments_unassigned", comment: "Unassigned")).tag(String?.none)
+            if let archivedHubID {
+                Text(viewModel.hubName(archivedHubID)).tag(Optional(archivedHubID))
+            }
             ForEach(viewModel.hubs) { hub in
                 Text(hub.name).tag(Optional(hub.id))
             }
@@ -209,15 +246,8 @@ private struct ChannelAssignmentsContent: View {
 
 // MARK: - Channel names
 
-extension SharedAssignChannelRequestChannel {
-    /// The channel's name as every other screen of the app writes it.
-    var displayName: String {
-        switch self {
-        case .sms: return NSLocalizedString("user_profile_channel_sms", comment: "SMS")
-        case .whatsapp: return NSLocalizedString("user_profile_channel_whatsapp", comment: "WhatsApp")
-        case .signal: return NSLocalizedString("user_profile_channel_signal", comment: "Signal")
-        case .rcs: return NSLocalizedString("user_profile_channel_rcs", comment: "RCS")
-        case .telegram: return NSLocalizedString("user_profile_channel_telegram", comment: "Telegram")
-        }
-    }
+/// A channel's name as the channel settings write it (`MessagingChannelType`): the generated
+/// type and the settings' own carry the same raw values.
+func channelName(_ channel: SharedAssignChannelRequestChannel) -> String {
+    MessagingChannelType(rawValue: channel.rawValue)?.displayName ?? channel.rawValue
 }

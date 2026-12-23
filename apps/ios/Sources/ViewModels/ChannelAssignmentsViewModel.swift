@@ -5,6 +5,16 @@ import Foundation
 /// (`ChannelIdentity` is generated too, but no response carries it).
 typealias ChannelAssignment = ChannelClass
 
+/// One status for channels and numbers (`channelAssignmentStatusSchema`); the codegen names it
+/// after the first property it meets that carries it.
+typealias ChannelAssignmentStatus = SharedAssignedNumberStatus
+
+extension ChannelAssignmentStatus {
+    /// Whether deliveries under this status are refused (#3954): nobody holds the item, or an
+    /// archived hub does. The screen must say so wherever it shows one.
+    var refused: Bool { self == .unassigned || self == .archivedHub }
+}
+
 // MARK: - ChannelAssignmentsViewModel
 
 /// What the instance administrator does here: gives each messaging channel and each
@@ -29,6 +39,8 @@ final class ChannelAssignmentsViewModel {
     var numbers: [ChannelAssignmentsResponseNumber] = []
     /// The hubs a channel or number can be given to: active ones only.
     private(set) var hubs: [SharedHub] = []
+    /// Every hub's name, archived ones too: an archived hub still holds what it held.
+    private(set) var hubNames: [String: String] = [:]
     var isLoading = false
     var isSaving = false
     var error: Error?
@@ -43,9 +55,9 @@ final class ChannelAssignmentsViewModel {
 
     // MARK: - Derived
 
-    /// Channels whose messages are refused until a hub is assigned.
-    var unassignedChannels: [ChannelAssignment] {
-        channels.filter { $0.status == .unassigned }
+    /// Channels whose messages are refused until an active hub is given them.
+    var refusedChannels: [ChannelAssignment] {
+        channels.filter { $0.status.refused }
     }
 
     var canGiveNewNumber: Bool {
@@ -53,7 +65,7 @@ final class ChannelAssignmentsViewModel {
     }
 
     func hubName(_ hubID: String) -> String {
-        hubs.first { $0.id == hubID }?.name ?? hubID
+        hubNames[hubID] ?? hubID
     }
 
     // MARK: - Loading
@@ -68,6 +80,7 @@ final class ChannelAssignmentsViewModel {
             )
             let all: HubsListResponse = try await apiService.request(method: "GET", path: "/api/hubs")
             hubs = all.hubs.filter { assignments.activeHubIDS.contains($0.id) }
+            hubNames = Dictionary(all.hubs.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             apply(assignments)
         } catch {
             self.error = error

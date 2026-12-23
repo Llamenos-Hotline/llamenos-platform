@@ -1457,14 +1457,15 @@
     "unassigned": "지정되지 않음",
     "onlyHub": "유일한 허브",
     "unassignedWarning": "허브를 지정할 때까지 이 메시지는 거부됩니다.",
+    "archivedHub": "보관된 허브",
+    "archivedHubWarning": "이 허브는 보관되었습니다. 활성 허브에 지정할 때까지 이 메시지는 거부됩니다.",
     "noChannels": "설정된 메시지 채널이 없습니다.",
     "noNumbers": "수신 번호를 가진 허브가 없습니다.",
     "numberPlaceholder": "수신 번호 (+15551234567)",
     "giveNumber": "허브에 지정",
     "saved": "지정이 저장되었습니다",
     "failed": "지정이 거부되었습니다: {{reason}}",
-    "keptNotice": "첫 번째 허브가 이 채널들을 유지하므로 메시지가 계속 도착합니다: {{channels}}.",
-    "releasedNotice": "보관된 허브에서 해제됨: {{items}}. 채널 및 번호에서 다시 지정하지 않으면 해당 메시지는 거부됩니다."
+    "keptNotice": "첫 번째 허브가 이 채널들을 유지하므로 메시지가 계속 도착합니다: {{channels}}."
   },
   "common": {
     "accessDenied": "Access denied",

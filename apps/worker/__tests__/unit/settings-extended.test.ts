@@ -1560,8 +1560,8 @@ describe('HubService.archiveHub', () => {
 
   it('updates hub status to archived', async () => {
     const { db, service } = setup()
-    // The hub, what it held (channels, numbers), then the hub and its numbers read back.
-    db.$setSelectResults([[makeHub()], [], [], [makeHub({ status: 'archived' })], []])
+    // The hub, then the hub and its numbers read back. Archiving moves none of what it holds (#3954).
+    db.$setSelectResults([[makeHub()], [makeHub({ status: 'archived' })], []])
 
     const result = await service.hubs.archiveHub('hub-1')
     expect(result).toEqual({ ok: true })

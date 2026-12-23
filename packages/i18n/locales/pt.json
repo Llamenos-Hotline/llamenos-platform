@@ -1457,14 +1457,15 @@
     "unassigned": "Não atribuído",
     "onlyHub": "Único hub",
     "unassignedWarning": "As suas mensagens são recusadas até que um hub seja atribuído.",
+    "archivedHub": "Hub arquivado",
+    "archivedHubWarning": "O seu hub está arquivado. As suas mensagens são recusadas até que seja atribuído a um hub ativo.",
     "noChannels": "Nenhum canal de mensagens está configurado.",
     "noNumbers": "Nenhum hub tem um número receptor.",
     "numberPlaceholder": "Número receptor (+15551234567)",
     "giveNumber": "Dar ao hub",
     "saved": "Atribuição guardada",
     "failed": "A atribuição foi recusada: {{reason}}",
-    "keptNotice": "O primeiro hub mantém estes canais, por isso as suas mensagens continuam a chegar: {{channels}}.",
-    "releasedNotice": "Libertado do hub arquivado: {{items}}. Atribua-os em Canais e números, ou as suas mensagens serão recusadas."
+    "keptNotice": "O primeiro hub mantém estes canais, por isso as suas mensagens continuam a chegar: {{channels}}."
   },
   "common": {
     "accessDenied": "Access denied",

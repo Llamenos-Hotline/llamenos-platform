@@ -34,6 +34,10 @@ final class HubManagementViewModel {
     var hubKeysUnavailable: Set<String> = []
     var errorMessage: String? { error?.localizedDescription }
     var successMessage: String?
+    /// What the hub that was alone kept when a hub was created, so their messages keep
+    /// arriving (#3954). Shown once, then cleared. The server says it only to an instance
+    /// administrator.
+    var keptNotice: String?
 
     // MARK: - Init
 
@@ -199,6 +203,14 @@ final class HubManagementViewModel {
             let response = try JSONDecoder().decode(AppHubResponse.self, from: Data(created.utf8))
             hubs.append(response.hub)
             successMessage = NSLocalizedString("hubs_created_success", comment: "Hub created successfully")
+            keptNotice = (try? JSONDecoder().decode(HubWriteAssignments.self, from: Data(created.utf8)))?
+                .assignments?.kept.map { kept in
+                    L10n.format(
+                        "channel_assignments_kept_notice",
+                        comment: "The first hub keeps these channels",
+                        kept.channels.map(channelName).joined(separator: ", ")
+                    )
+                }
             feedbackGenerator.notificationOccurred(.success)
             return true
         } catch {
@@ -207,4 +219,13 @@ final class HubManagementViewModel {
             return false
         }
     }
+}
+
+/// The part of a hub write that says what another hub kept (`hubWriteResponseSchema`). The
+/// hub itself is decoded as `AppHubResponse`.
+private struct HubWriteAssignments: Decodable {
+    struct Moved: Decodable {
+        let kept: HubKeptChannels?
+    }
+    let assignments: Moved?
 }

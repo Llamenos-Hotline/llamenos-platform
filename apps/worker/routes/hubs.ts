@@ -7,7 +7,7 @@ import { validator } from '../openapi/validator'
 import type { AppEnv, Env } from '../types'
 import type { Services } from '../services'
 import { requirePermission, requireAnyPermission } from '../middleware/permission-guard'
-import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, resolveHubPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, permissionGranted, resolveHubPermissions } from '@shared/permissions'
 import { hubFounderRoleIds, hubGrantableRoleIds } from '../lib/hub-admin'
 import { hubBundlesQuerySchema, hubChainQuerySchema, hubChainResponseSchema, hubErasedMembersResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
 import { hubPendingMembersResponseSchema, myPendingHubsResponseSchema } from '@protocol/schemas/invites'
@@ -260,11 +260,14 @@ routes.post('/',
     }
 
     // The first hub keeping its channels is an instance-authority act nobody asked
-    // for by name, so it is logged and handed back to the creator (#3954).
+    // for by name, so it is always logged (#3954). Who holds which channel is the
+    // instance administrator's to know: a creator with only system:create-hub is
+    // not told.
     if (kept) {
       await audit(services.audit, 'channelsKeptForFirstHub', pubkey, { channels: kept.channels, newHubId: hub.id }, undefined, kept.hubId)
     }
-    return c.json({ hub, ...(kept ? { assignments: { kept } } : {}) }, 201)
+    const told = kept && permissionGranted(c.get('permissions'), 'system:manage-hubs')
+    return c.json({ hub, ...(told ? { assignments: { kept } } : {}) }, 201)
   },
 )
 
@@ -354,9 +357,11 @@ routes.patch('/:hubId',
 
     try {
       const result = await services.hubs.updateHub(hubId, body)
-      const { released } = result.assignments ?? {}
-      if (released) {
-        await audit(services.audit, 'hubAssignmentsReleased', c.get('pubkey'), { channels: released.channels, numbers: released.numbers }, undefined, hubId)
+      // Reactivating a hub while one other was active: that one kept the channels
+      // nobody assigned, as when a second hub is created (#3954).
+      const kept = result.assignments?.kept
+      if (kept) {
+        await audit(services.audit, 'channelsKeptForFirstHub', c.get('pubkey'), { channels: kept.channels, reactivatedHubId: hubId }, undefined, kept.hubId)
       }
       return c.json(result)
     } catch (err) {

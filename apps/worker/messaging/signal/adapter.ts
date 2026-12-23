@@ -137,10 +137,10 @@ export class SignalAdapter implements MessagingAdapter {
     return separator >= 0 && constantTimeEqual(credentials.slice(separator + 1), this.webhookSecret)
   }
 
-  /** The bridge signs nothing. Its payload names the account that received the message. */
+  /** The payload names the account that received the message. */
   async deliveryTarget(request: Request): Promise<DeliveryTarget> {
     const { account } = await request.clone().json() as SignalWebhookPayload
-    return { proof: 'receiving-address', number: receivingNumber(account ?? this.registeredNumber) }
+    return { number: receivingNumber(account ?? this.registeredNumber) }
   }
 
   /**

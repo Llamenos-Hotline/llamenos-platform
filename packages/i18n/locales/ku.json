@@ -420,14 +420,15 @@
     "unassigned": "Nehatiye diyarkirin",
     "onlyHub": "Hubê yekane",
     "unassignedWarning": "Heta hub neyê diyarkirin peyamên wê tên red kirin.",
+    "archivedHub": "Hubê arşîvkirî",
+    "archivedHubWarning": "Hubê wê arşîv kirî ye. Heta ku ji hubekî çalak re neyê dayîn peyamên wê tên red kirin.",
     "noChannels": "Tu kanalek peyamê nehatiye sazkirin.",
     "noNumbers": "Tu hub jimareyek wergirtinê nagire.",
     "numberPlaceholder": "Jimareya wergirtinê (+15551234567)",
     "giveNumber": "Bide hubê",
     "saved": "Diyarkirin hat tomarkirin",
     "failed": "Diyarkirin hat red kirin: {{reason}}",
-    "keptNotice": "Hubê yekem van kanalan digire, loma peyamên wan her tên: {{channels}}.",
-    "releasedNotice": "Ji hubê arşîvkirî hat berdan: {{items}}. Wan di Kanal û jimare de diyar bikin, wekî din peyamên wan tên red kirin."
+    "keptNotice": "Hubê yekem van kanalan digire, loma peyamên wan her tên: {{channels}}."
   },
   "common": {
     "actions": "Çalakî",

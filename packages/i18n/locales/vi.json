@@ -1457,14 +1457,15 @@
     "unassigned": "Chưa gán",
     "onlyHub": "Hub duy nhất",
     "unassignedWarning": "Tin nhắn của nó bị từ chối cho đến khi được gán hub.",
+    "archivedHub": "Hub đã lưu trữ",
+    "archivedHubWarning": "Hub của nó đã được lưu trữ. Tin nhắn của nó bị từ chối cho đến khi được giao cho một hub đang hoạt động.",
     "noChannels": "Chưa thiết lập kênh nhắn tin nào.",
     "noNumbers": "Không hub nào giữ số nhận.",
     "numberPlaceholder": "Số nhận (+15551234567)",
     "giveNumber": "Giao cho hub",
     "saved": "Đã lưu việc gán",
     "failed": "Việc gán bị từ chối: {{reason}}",
-    "keptNotice": "Hub đầu tiên giữ các kênh này nên tin nhắn của chúng vẫn tiếp tục đến: {{channels}}.",
-    "releasedNotice": "Đã giải phóng khỏi hub đã lưu trữ: {{items}}. Hãy gán lại trong Kênh và số, nếu không tin nhắn của chúng sẽ bị từ chối."
+    "keptNotice": "Hub đầu tiên giữ các kênh này nên tin nhắn của chúng vẫn tiếp tục đến: {{channels}}."
   },
   "common": {
     "accessDenied": "Access denied",

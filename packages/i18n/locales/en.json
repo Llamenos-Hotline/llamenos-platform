@@ -1445,14 +1445,15 @@
     "unassigned": "Unassigned",
     "onlyHub": "Only hub",
     "unassignedWarning": "Its messages are refused until a hub is assigned.",
+    "archivedHub": "Archived hub",
+    "archivedHubWarning": "Its hub is archived. Its messages are refused until it is given to an active hub.",
     "noChannels": "No messaging channel is set up.",
     "noNumbers": "No hub holds a receiving number.",
     "numberPlaceholder": "Receiving number (+15551234567)",
     "giveNumber": "Give to hub",
     "saved": "Assignment saved",
     "failed": "The assignment was refused: {{reason}}",
-    "keptNotice": "The first hub keeps these channels, so their messages keep arriving: {{channels}}.",
-    "releasedNotice": "Released from the archived hub: {{items}}. Assign them under Channels and numbers, or their messages are refused."
+    "keptNotice": "The first hub keeps these channels, so their messages keep arriving: {{channels}}."
   },
   "common": {
     "accessDenied": "Access Denied",

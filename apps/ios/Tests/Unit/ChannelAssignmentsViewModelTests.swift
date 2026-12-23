@@ -3,8 +3,8 @@ import Testing
 @testable import Llamenos
 
 // The instance administrator's channel and number assignment (#3954): what the screen
-// loads, what it shows as unassigned, what a change puts on the wire, and that a refusal
-// leaves what was shown as it was.
+// loads, what it shows as refused (unassigned, or held by an archived hub), what a change
+// puts on the wire, and that a refusal leaves what was shown as it was.
 
 private func makeHub(_ id: String, name: String) -> SharedHub {
     SharedHub(
@@ -14,7 +14,7 @@ private func makeHub(_ id: String, name: String) -> SharedHub {
 }
 
 private func channel(
-    _ kind: SharedAssignChannelRequestChannel, hub: String?, status: SharedChannelAssignmentsResponseStatus, identity: String? = nil
+    _ kind: SharedAssignChannelRequestChannel, hub: String?, status: ChannelAssignmentStatus, identity: String? = nil
 ) -> ChannelAssignment {
     ChannelAssignment(channel: kind, hubID: hub, identity: identity, status: status)
 }
@@ -57,12 +57,31 @@ struct ChannelAssignmentsViewModelTests {
         await vm.load()
 
         #expect(vm.channels.map(\.channel) == [.telegram, .rcs])
-        #expect(vm.unassignedChannels.map(\.channel) == [.telegram])
+        #expect(vm.refusedChannels.map(\.channel) == [.telegram])
         #expect(vm.hubs.map(\.id) == ["hub-a", "hub-b"], "an archived hub cannot be given anything")
         #expect(vm.hubName("hub-b") == "Southside")
         #expect(vm.errorMessage == nil)
         // The decision is instance-wide: no request goes through a hub path.
         #expect(api.requestedPaths.allSatisfy { !$0.contains("/hubs/") })
+    }
+
+    // An archived hub keeps what it held, and its deliveries are refused until an active hub
+    // is given it (#3954): the screen names that hub and calls the item refused.
+    @Test func whatAnArchivedHubHoldsIsRefusedAndNamesThatHub() async {
+        let api = MockHubAPIService()
+        let held = ChannelAssignmentsResponseNumber(hubID: "hub-old", number: "+15550100009", source: .provisioned, status: .archivedHub)
+        serve(api, state: response(channels: [
+            channel(.telegram, hub: "hub-old", status: .archivedHub),
+            channel(.rcs, hub: "hub-a", status: .assigned),
+        ], numbers: [held]), hubs: hubs) { _, _ in throw URLError(.badServerResponse) }
+        let vm = ChannelAssignmentsViewModel(apiService: api)
+
+        await vm.load()
+
+        #expect(vm.refusedChannels.map(\.channel) == [.telegram])
+        #expect(vm.numbers.first?.status.refused == true)
+        #expect(vm.hubName("hub-old") == "Closed", "the archived hub is named, though it cannot be chosen")
+        #expect(vm.hubs.map(\.id) == ["hub-a", "hub-b"])
     }
 
     @Test func assigningAChannelSendsItsHubAndShowsTheListTheServerAnswers() async {
@@ -81,7 +100,7 @@ struct ChannelAssignmentsViewModelTests {
         #expect(put?.path == "/api/provider-setup/channel-assignments")
         #expect(put?.body?.contains("\"channel\":\"telegram\"") == true)
         #expect(put?.body?.contains("\"hubId\":\"hub-b\"") == true)
-        #expect(vm.unassignedChannels.isEmpty)
+        #expect(vm.refusedChannels.isEmpty)
         #expect(vm.channels.first?.hubID == "hub-b")
     }
 
@@ -96,7 +115,7 @@ struct ChannelAssignmentsViewModelTests {
         await vm.assign(channel: .rcs, to: nil)
 
         #expect(api.requests.last?.body?.contains("hubId") == false, "an omitted hubId is how a release is sent")
-        #expect(vm.unassignedChannels.map(\.channel) == [.rcs])
+        #expect(vm.refusedChannels.map(\.channel) == [.rcs])
     }
 
     @Test func aRefusalKeepsWhatWasShownAndIsReported() async {
@@ -110,13 +129,13 @@ struct ChannelAssignmentsViewModelTests {
         await vm.assign(channel: .telegram, to: "hub-old")
 
         #expect(vm.errorMessage != nil)
-        #expect(vm.unassignedChannels.map(\.channel) == [.telegram])
+        #expect(vm.refusedChannels.map(\.channel) == [.telegram])
         #expect(!vm.isSaving)
     }
 
     @Test func aTypedNumberIsGivenToTheChosenHubAndTheFormEmpties() async {
         let api = MockHubAPIService()
-        let held = ChannelAssignmentsResponseNumber(hubID: "hub-b", number: "+15550100002", source: .declared)
+        let held = ChannelAssignmentsResponseNumber(hubID: "hub-b", number: "+15550100002", source: .declared, status: .assigned)
         serve(api, state: response(channels: []), hubs: hubs) { _, _ in response(channels: [], numbers: [held]) }
         let vm = ChannelAssignmentsViewModel(apiService: api)
         await vm.load()

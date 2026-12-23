@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.llamenos.hotline.hub.HubChainService
 import org.llamenos.hotline.model.Hub
+import org.llamenos.hotline.model.MessagingChannel
 import javax.inject.Inject
 
 /**
@@ -30,6 +31,11 @@ data class HubListState(
     val isCreating: Boolean = false,
     val createError: String? = null,
     val createSuccess: Boolean = false,
+    /**
+     * The channels the hub that was alone kept when this one was created, so their messages
+     * keep arriving (#3954). Shown once, then cleared.
+     */
+    val keptChannels: List<MessagingChannel>? = null,
 
     // Switching state (active hub ID is a separate StateFlow — see HubManagementViewModel.activeHubId)
     val isSwitching: Boolean = false,
@@ -105,7 +111,7 @@ class HubManagementViewModel @Inject constructor(
             try {
                 // This device signs the hub's genesis — its founding link (#2963) —
                 // and then commits the founder bundles' permissions.
-                hubChain.foundHub(
+                val kept = hubChain.foundHub(
                     buildJsonObject {
                         put("name", name)
                         description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
@@ -113,7 +119,7 @@ class HubManagementViewModel @Inject constructor(
                         put("timezone", deviceTimezone())
                     },
                 )
-                _uiState.update { it.copy(isCreating = false, createSuccess = true) }
+                _uiState.update { it.copy(isCreating = false, createSuccess = true, keptChannels = kept?.channels) }
                 loadHubs()
             } catch (e: Exception) {
                 _uiState.update {
@@ -165,6 +171,10 @@ class HubManagementViewModel @Inject constructor(
 
     fun clearCreateSuccess() {
         _uiState.update { it.copy(createSuccess = false) }
+    }
+
+    fun clearKeptChannels() {
+        _uiState.update { it.copy(keptChannels = null) }
     }
 
     private companion object {
