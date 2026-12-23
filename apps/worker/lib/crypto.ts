@@ -12,7 +12,7 @@ import {
   banDigestBlindEvaluate,
 } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL, LABEL_USER_NAME_SEAL, LABEL_INVITE_CONTACT_SEAL, LABEL_DEVICE_NAME_SEAL } from '@shared/crypto-labels'
+import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL, LABEL_USER_NAME_SEAL, LABEL_INVITE_CONTACT_SEAL, LABEL_DEVICE_NAME_SEAL, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
 
@@ -95,7 +95,7 @@ export function banBlindEvaluate(blindedElementHex: string, scope: OwnerScope, b
  * says nothing about the key or about any ban, and it is not a digest of any number.
  */
 export function banKeyFingerprint(banHashKey: string): string {
-  return bytesToHex(banDigestEvaluate(hexToBytes(banHashKey), 'ban-key-fingerprint', 'llamenos:ban-key-fingerprint:v1'))
+  return bytesToHex(banDigestEvaluate(hexToBytes(banHashKey), 'ban-key-fingerprint', LABEL_BAN_KEY_FINGERPRINT))
 }
 
 /** One ban-list lookup: a number hashed under one scope's key, matched only against that scope's rows. */
