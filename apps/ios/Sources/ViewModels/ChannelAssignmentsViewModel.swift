@@ -1,0 +1,118 @@
+import Foundation
+
+/// One configured channel in the server's list. The codegen names the type of a
+/// `channels` element after the response it sits in, and not after its schema
+/// (`ChannelIdentity` is generated too, but no response carries it).
+typealias ChannelAssignment = ChannelClass
+
+// MARK: - ChannelAssignmentsViewModel
+
+/// What the instance administrator does here: gives each messaging channel and each
+/// receiving number to the hub whose messages it carries (#3954).
+///
+/// Which hub a channel belongs to is decided by instance authority alone (#3943), once
+/// for the whole instance, so every path here is the global `/api/provider-setup/...`
+/// one and none goes through `hp()`. A channel no hub has been given is not an error
+/// state: it is a state the server reports (`unassigned`), and the screen says its
+/// messages are refused until someone assigns it.
+///
+/// `@MainActor` for the reason `HubManagementViewModel` gives: SwiftUI reads this state
+/// on the main thread.
+@MainActor
+@Observable
+final class ChannelAssignmentsViewModel {
+    private let apiService: any HubAPIServiceProtocol
+
+    // MARK: - State
+
+    var channels: [ChannelAssignment] = []
+    var numbers: [ChannelAssignmentsResponseNumber] = []
+    /// The hubs a channel or number can be given to: active ones only.
+    private(set) var hubs: [SharedHub] = []
+    var isLoading = false
+    var isSaving = false
+    var error: Error?
+    var errorMessage: String? { error?.localizedDescription }
+    /// The number typed in the "give a number to a hub" form, and the hub chosen for it.
+    var newNumber = ""
+    var newNumberHubID: String?
+
+    init(apiService: any HubAPIServiceProtocol) {
+        self.apiService = apiService
+    }
+
+    // MARK: - Derived
+
+    /// Channels whose messages are refused until a hub is assigned.
+    var unassignedChannels: [ChannelAssignment] {
+        channels.filter { $0.status == .unassigned }
+    }
+
+    var canGiveNewNumber: Bool {
+        !isSaving && !newNumber.trimmingCharacters(in: .whitespaces).isEmpty && newNumberHubID != nil
+    }
+
+    func hubName(_ hubID: String) -> String {
+        hubs.first { $0.id == hubID }?.name ?? hubID
+    }
+
+    // MARK: - Loading
+
+    func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        error = nil
+        do {
+            let assignments: ChannelAssignmentsResponse = try await apiService.request(
+                method: "GET", path: "/api/provider-setup/channel-assignments"
+            )
+            let all: HubsListResponse = try await apiService.request(method: "GET", path: "/api/hubs")
+            hubs = all.hubs.filter { assignments.activeHubIDS.contains($0.id) }
+            apply(assignments)
+        } catch {
+            self.error = error
+        }
+    }
+
+    // MARK: - Changes
+
+    /// Give `channel` to `hubID`, or release it (nil). The server answers with the list
+    /// after the change, which is what the screen shows; a refusal leaves the list as it was.
+    func assign(channel: SharedAssignChannelRequestChannel, to hubID: String?) async {
+        await save(path: "/api/provider-setup/channel-assignments", body: AssignChannelRequest(channel: channel, hubID: hubID))
+    }
+
+    /// Give `number` to `hubID`, or release it (nil).
+    func assign(number: String, to hubID: String?) async {
+        await save(path: "/api/provider-setup/number-assignments", body: AssignNumberRequest(hubID: hubID, number: number))
+    }
+
+    /// Give the number typed in the form to the hub chosen for it; the form empties once it is accepted.
+    func giveNewNumber() async {
+        guard canGiveNewNumber, let hubID = newNumberHubID else { return }
+        let number = newNumber.trimmingCharacters(in: .whitespaces)
+        if await save(path: "/api/provider-setup/number-assignments", body: AssignNumberRequest(hubID: hubID, number: number)) {
+            newNumber = ""
+        }
+    }
+
+    @discardableResult
+    private func save(path: String, body: any Encodable) async -> Bool {
+        isSaving = true
+        defer { isSaving = false }
+        error = nil
+        do {
+            let assignments: ChannelAssignmentsResponse = try await apiService.request(method: "PUT", path: path, body: body)
+            apply(assignments)
+            return true
+        } catch {
+            self.error = error
+            return false
+        }
+    }
+
+    private func apply(_ assignments: ChannelAssignmentsResponse) {
+        channels = assignments.channels
+        numbers = assignments.numbers
+    }
+}

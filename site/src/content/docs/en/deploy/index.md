@@ -94,7 +94,7 @@ Replace `<hubId>` with the hub that should receive the channel's messages. The m
 | SMS through Vonage or Plivo, WhatsApp through Meta, Signal | The number the message was sent to is one of the hub's phone numbers. |
 | Telegram, RCS | The channel is assigned to the hub. |
 
-With a single hub there is nothing to do. With several hubs, an **instance administrator** (a hub's own administrator cannot) assigns each channel you use. Do it in the app under **Settings → Messaging → Channels and numbers** on desktop, iOS or Android. It lists every configured channel with its hub and marks one that no hub has been given as **Unassigned**, because its messages are refused. Or use the API:
+With a single hub there is nothing to do. With several hubs, an **instance administrator** (a hub's own administrator cannot) assigns each channel you use. Do it in the app under **Platform → Channels and numbers** on desktop, iOS or Android. It lists every configured channel with its hub and marks one that no hub has been given as **Unassigned**, because its messages are refused. Or use the API:
 
 1. Find the hub's ID: `GET /api/hubs`.
 2. **Telegram and RCS:** assign the channel to its hub.

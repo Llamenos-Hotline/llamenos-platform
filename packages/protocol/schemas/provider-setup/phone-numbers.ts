@@ -138,21 +138,24 @@ export const channelAssignmentsResponseSchema = z.object({
 })
 export type ChannelAssignmentsResponse = z.infer<typeof channelAssignmentsResponseSchema>
 
-/** Give a channel to a hub, or release it (`hubId` null). Any hub that held it loses it. */
+/**
+ * Give a channel to a hub, or release it (`hubId` null or left out: the generated
+ * mobile types leave a null out of the body). Any hub that held it loses it.
+ */
 export const assignChannelRequestSchema = z.object({
   channel: messagingChannelTypeSchema,
-  hubId: z.string().nullable(),
+  hubId: z.string().nullish(),
 })
 export type AssignChannelRequest = z.infer<typeof assignChannelRequestSchema>
 
 /**
- * Give a receiving number to a hub, or release it (`hubId` null). A number is
+ * Give a receiving number to a hub, or release it (`hubId` null or left out). A number is
  * E.164, or national when the server has a default country. One that was bought
  * through a provider cannot be taken from the hub that bought it (409).
  */
 export const assignNumberRequestSchema = z.object({
   number: z.string().min(1).max(32),
-  hubId: z.string().nullable(),
+  hubId: z.string().nullish(),
 })
 export type AssignNumberRequest = z.infer<typeof assignNumberRequestSchema>
 

@@ -781,7 +781,7 @@ providerSetup.put('/channel-assignments',
   async (c) => {
     const refused = refuseUnlessInstanceAdmin(c)
     if (refused) return refused
-    const { channel, hubId } = c.req.valid('json')
+    const { channel, hubId = null } = c.req.valid('json')
     const { providerSetup, audit: auditService } = c.get('services')
     await providerSetup.setChannelHub(channel, hubId)
     await audit(auditService, 'channelAssigned', c.get('pubkey'), { channel, hubId }, undefined, null)
@@ -810,7 +810,7 @@ providerSetup.put('/number-assignments',
   async (c) => {
     const refused = refuseUnlessInstanceAdmin(c)
     if (refused) return refused
-    const { number, hubId } = c.req.valid('json')
+    const { number, hubId = null } = c.req.valid('json')
     const { providerSetup, audit: auditService } = c.get('services')
     await providerSetup.setNumberHub(number, hubId)
     await audit(auditService, 'numberAssigned', c.get('pubkey'), { number, hubId }, undefined, null)

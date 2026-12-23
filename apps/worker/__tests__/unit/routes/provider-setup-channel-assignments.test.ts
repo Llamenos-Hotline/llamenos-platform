@@ -80,6 +80,14 @@ describe('PUT /channel-assignments', () => {
     expect(providerSetup.setChannelHub).toHaveBeenCalledWith('rcs', null)
   })
 
+  it('releases a channel whose hub is left out, as the generated mobile types send it', async () => {
+    const { app, providerSetup } = makeApp(['system:manage-hubs'])
+    expect((await app.request('/channel-assignments', put({ channel: 'telegram' }))).status).toBe(200)
+    expect(providerSetup.setChannelHub).toHaveBeenCalledWith('telegram', null)
+    expect((await app.request('/number-assignments', put({ number: '+15551234567' }))).status).toBe(200)
+    expect(providerSetup.setNumberHub).toHaveBeenCalledWith('+15551234567', null)
+  })
+
   it.each([
     ['a hub administrator', ['telephony:manage-providers', 'hubs:configure'], undefined, 403],
     ['an instance administrator inside a hub', ['system:manage-hubs'], 'hub-1', 400],

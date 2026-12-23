@@ -27,6 +27,20 @@ final class MockHubAPIService: HubAPIServiceProtocol {
 
     func resetRequestedPaths() { pathLock.withLock { _requestedPaths.removeAll() } }
 
+    /// What each request sent: method, path and the JSON of its body. For asserting what reached the wire.
+    struct RecordedRequest: Equatable {
+        let method: String
+        let path: String
+        let body: String?
+    }
+    private var _requests: [RecordedRequest] = []
+    var requests: [RecordedRequest] { pathLock.withLock { _requests } }
+
+    private struct AnyEncodable: Encodable {
+        let value: any Encodable
+        func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+    }
+
     /// Active hub ID used by hp() to prefix paths.
     var activeHubId: String?
 
@@ -42,7 +56,11 @@ final class MockHubAPIService: HubAPIServiceProtocol {
     }
 
     func request<T: Decodable>(method: String, path: String, body: (any Encodable)?) async throws -> T {
-        pathLock.withLock { _requestedPaths.append(path) }
+        let sent = body.flatMap { try? JSONEncoder().encode(AnyEncodable(value: $0)) }.flatMap { String(data: $0, encoding: .utf8) }
+        pathLock.withLock {
+            _requestedPaths.append(path)
+            _requests.append(RecordedRequest(method: method, path: path, body: sent))
+        }
         if let stub = requestStub, let result = try stub(method, path) as? T {
             return result
         }
