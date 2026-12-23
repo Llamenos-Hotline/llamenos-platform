@@ -53,6 +53,7 @@ import type { MessagingAdapter, IncomingMessage } from '../../messaging/adapter'
 import { guardOutbound, SUPPRESSED_SEND_ERROR } from '../../messaging/suppression-guard'
 import { processBlastBatch } from '../../lib/blast-delivery-worker'
 import { foundThreadHub } from '../helpers/hub-founder'
+import { assignChannel } from '../../services/hub-numbers'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { closeDatabase, createDatabase, databaseOptionsFromEnv, openDatabase, type Database } from '../../db'
 import * as serviceFactories from '../../lib/service-factories'
@@ -153,13 +154,15 @@ async function webhook(
   sender: string = SENDER,
   overrides: Partial<IncomingMessage> = {},
 ): Promise<{ status: number }> {
-  // The hub the URL names exists (the webhook refuses one that names no hub,
-  // #2395), founded as every hub is, with the groups its admin's app creates for
-  // threads. A hub with no reader group refuses inbound messages (#1034).
+  // The message is for `hubId`: a hub founded as every hub is, with the groups its
+  // admin's app creates for threads (a hub with no reader group refuses inbound
+  // messages, #1034), and given the channel by the instance administrator, which
+  // alone says whose a delivery is (#3954).
   await ensureHub(hubId)
+  await assignChannel(fresh.db, overrides.channelType ?? 'sms', hubId)
   inboundAdapter = {
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming(body, sender, overrides)),
   } as unknown as MessagingAdapter
   const { default: messaging } = await import('../../messaging/router')
