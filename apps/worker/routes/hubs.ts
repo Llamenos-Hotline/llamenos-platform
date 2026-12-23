@@ -15,6 +15,7 @@ import { createHubBodySchema, updateHubBodySchema, hubListResponseSchema, hubDet
 import { okResponseSchema } from '@protocol/schemas/common'
 import { authErrors, notFoundError } from '../openapi/helpers'
 import type { Hub } from '@shared/types'
+import { hubWriteResponseSchema, type HubKeptChannels } from '@protocol/schemas/provider-setup'
 import { ServiceError, serviceErrorBody } from '../services/service-error'
 import { SealedRecordingDeleteError } from '../services/call-recordings'
 import { audit } from '../services/audit'
@@ -188,7 +189,7 @@ routes.post('/',
         description: 'Hub created',
         content: {
           'application/json': {
-            schema: resolver(hubDetailResponseSchema),
+            schema: resolver(hubWriteResponseSchema),
           },
         },
       },
@@ -228,8 +229,9 @@ routes.post('/',
     // cannot be made the hub is not created. The founder's roles are the bundles
     // their signed genesis names, and the genesis is the chain's first link —
     // validated by the crate and stored in the same transaction (#2963).
+    let kept: HubKeptChannels | undefined
     try {
-      await services.hubs.createHub(hub, { pubkey, genesis: body.genesis })
+      kept = (await services.hubs.createHub(hub, { pubkey, genesis: body.genesis })).assignments?.kept
     } catch (err) {
       if (err instanceof ServiceError) {
         return c.json(serviceErrorBody(err), err.status as 400 | 404 | 409 | 500)
@@ -257,7 +259,12 @@ routes.post('/',
       }
     }
 
-    return c.json({ hub }, 201)
+    // The first hub keeping its channels is an instance-authority act nobody asked
+    // for by name, so it is logged and handed back to the creator (#3954).
+    if (kept) {
+      await audit(services.audit, 'channelsKeptForFirstHub', pubkey, { channels: kept.channels, newHubId: hub.id }, undefined, kept.hubId)
+    }
+    return c.json({ hub, ...(kept ? { assignments: { kept } } : {}) }, 201)
   },
 )
 
@@ -330,7 +337,7 @@ routes.patch('/:hubId',
         description: 'Hub updated',
         content: {
           'application/json': {
-            schema: resolver(hubDetailResponseSchema),
+            schema: resolver(hubWriteResponseSchema),
           },
         },
       },
@@ -347,6 +354,10 @@ routes.patch('/:hubId',
 
     try {
       const result = await services.hubs.updateHub(hubId, body)
+      const { released } = result.assignments ?? {}
+      if (released) {
+        await audit(services.audit, 'hubAssignmentsReleased', c.get('pubkey'), { channels: released.channels, numbers: released.numbers }, undefined, hubId)
+      }
       return c.json(result)
     } catch (err) {
       // A ServiceError carries its HTTP answer (e.g. 404 for an unknown hub) —

@@ -1,7 +1,8 @@
 import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
+import type { ChannelIdentity } from '@protocol/schemas/provider-setup'
 import type { MessagingChannelType } from '@shared/types'
 import type { Database } from '../db'
-import { channelAssignments, hubNumbers, type HubNumberScope, type HubNumberSource } from '../db/schema'
+import { channelAssignments, hubNumbers, hubs, systemSettings, type HubNumberScope, type HubNumberSource } from '../db/schema'
 import { isDuplicateKeyError } from '../lib/db-errors'
 import { normalizeE164 } from '../lib/phone-number'
 import { ServiceError } from './service-error'
@@ -272,4 +273,142 @@ export async function replaceAssignedChannels(
     }
   }
   return loadAssignedChannels(db, hubId)
+}
+
+/** The channels the messaging settings can configure, in the order a client lists them. */
+const MESSAGING_CHANNELS: readonly MessagingChannelType[] = ['sms', 'whatsapp', 'signal', 'telegram', 'rcs']
+
+function channelRecord(stored: unknown, channel: MessagingChannelType): Record<string, unknown> | null {
+  if (typeof stored !== 'object' || stored === null) return null
+  const entry = (stored as Record<string, unknown>)[channel]
+  return typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null
+}
+
+/** What tells one configured channel from another: never a credential. */
+function identityOf(channel: MessagingChannelType, entry: Record<string, unknown>): string | null {
+  const field = { sms: null, whatsapp: 'phoneNumberId', signal: 'registeredNumber', telegram: 'botUsername', rcs: 'agentId' }[channel]
+  const value = field ? entry[field] : null
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+/** The channels the stored messaging settings configure, with what identifies each. */
+export function configuredChannels(stored: unknown): Array<Pick<ChannelIdentity, 'channel' | 'identity'>> {
+  return MESSAGING_CHANNELS.flatMap((channel) => {
+    const entry = channelRecord(stored, channel)
+    return entry ? [{ channel, identity: identityOf(channel, entry) }] : []
+  })
+}
+
+/** The hubs that can take a delivery. */
+export async function loadActiveHubIds(db: Executor): Promise<string[]> {
+  const rows = await db.select({ id: hubs.id }).from(hubs).where(eq(hubs.status, 'active')).orderBy(asc(hubs.createdAt), asc(hubs.id))
+  return rows.map((r) => r.id)
+}
+
+/**
+ * Every configured channel and how its deliveries are bound, and every number a
+ * hub holds, for the instance administrator. The status is what
+ * `messaging/hub-binding.ts` decides, stated once for the app to show.
+ */
+export async function loadChannelAssignments(db: Executor): Promise<{
+  channels: ChannelIdentity[]
+  numbers: Array<{ number: string; hubId: string; source: HubNumberSource }>
+  activeHubIds: string[]
+}> {
+  const [settings] = await db.select({ messagingConfig: systemSettings.messagingConfig }).from(systemSettings).limit(1)
+  const activeHubIds = await loadActiveHubIds(db)
+  const assigned = new Map((await db.select().from(channelAssignments)).map((r) => [r.channel, r.hubId]))
+  const channels = configuredChannels(settings?.messagingConfig).map(({ channel, identity }): ChannelIdentity => {
+    const owner = assigned.get(channel)
+    const hubId = owner !== undefined && activeHubIds.includes(owner) ? owner : null
+    const status = hubId !== null ? 'assigned' : activeHubIds.length === 1 ? 'only-hub' : 'unassigned'
+    return { channel, identity, hubId, status }
+  })
+  const numberRows = await db.select().from(hubNumbers).orderBy(asc(hubNumbers.createdAt), asc(hubNumbers.number))
+  return {
+    channels,
+    numbers: numberRows.map((r) => ({ number: r.number, hubId: r.hubId, source: r.source as HubNumberSource })),
+    activeHubIds,
+  }
+}
+
+async function requireActiveHub(db: Executor, hubId: string): Promise<void> {
+  const [row] = await db.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId)).limit(1)
+  if (!row) throw new ServiceError(404, 'No such hub')
+  if (row.status !== 'active') throw new ServiceError(409, 'An archived hub cannot be given a channel or a number')
+}
+
+/**
+ * Give `channel` to `hubId`, taking it from whichever hub held it, or release it
+ * (`hubId` null). Instance authority only; the caller checks it.
+ */
+export async function assignChannel(db: Executor, channel: MessagingChannelType, hubId: string | null): Promise<void> {
+  if (hubId === null) {
+    await db.delete(channelAssignments).where(eq(channelAssignments.channel, channel))
+    return
+  }
+  await requireActiveHub(db, hubId)
+  await db.insert(channelAssignments).values({ channel, hubId }).onConflictDoUpdate({
+    target: channelAssignments.channel,
+    set: { hubId },
+  })
+}
+
+/**
+ * Give a receiving number to `hubId` with instance authority, taking it from a
+ * hub that only declared it, or release it (`hubId` null). A number bought
+ * through a provider stays with the hub that bought it: 409.
+ */
+export async function assignNumber(db: Executor, rawNumber: string, hubId: string | null): Promise<void> {
+  const number = requireE164(rawNumber)
+  const [held] = await db.select().from(hubNumbers).where(eq(hubNumbers.number, number)).limit(1)
+  if (held && held.hubId === hubId) {
+    await claim(db, held.hubId, number, 'platform')
+    return
+  }
+  if (held) {
+    if (held.source !== 'declared') throw new ServiceError(409, 'That number was bought through a provider for another hub')
+    await db.delete(hubNumbers).where(eq(hubNumbers.id, held.id))
+  }
+  if (hubId === null) return
+  await requireActiveHub(db, hubId)
+  await insertOne(db, hubId, number, 'declared', 'platform', null)
+}
+
+/**
+ * What `hubId` held that deliveries were bound by: its channels and every number
+ * it answers on. Archiving a hub releases them, because a number it kept would
+ * block the number's next hub and a channel it kept would be bound to a hub that
+ * can take nothing. Returns what was released.
+ */
+export async function releaseHubAssignments(
+  db: Executor,
+  hubId: string,
+): Promise<{ hubId: string; channels: MessagingChannelType[]; numbers: string[] }> {
+  const channels = await loadAssignedChannels(db, hubId)
+  const numbers = ((await loadHubNumbers(db, [hubId])).get(hubId) ?? []).map((n) => n.number)
+  await db.delete(channelAssignments).where(eq(channelAssignments.hubId, hubId))
+  await db.delete(hubNumbers).where(eq(hubNumbers.hubId, hubId))
+  return { hubId, channels, numbers }
+}
+
+/**
+ * When a second hub is about to exist, make the first hub's implicit channels its
+ * own. With one active hub and nothing assigned, every configured channel binds to
+ * that hub; the second hub would end that and the channels would be refused until
+ * assigned. Returns what was assigned, or null when nothing was (more than one hub
+ * is already active, or every configured channel already has a hub).
+ */
+export async function keepChannelsForSoleHub(
+  db: Executor,
+): Promise<{ hubId: string; channels: MessagingChannelType[] } | null> {
+  const active = await loadActiveHubIds(db)
+  if (active.length !== 1) return null
+  const [hubId] = active
+  const [settings] = await db.select({ messagingConfig: systemSettings.messagingConfig }).from(systemSettings).limit(1)
+  const held = new Set((await db.select().from(channelAssignments)).map((r) => r.channel))
+  const channels = configuredChannels(settings?.messagingConfig).map((c) => c.channel).filter((c) => !held.has(c))
+  if (channels.length === 0) return null
+  await db.insert(channelAssignments).values(channels.map((channel) => ({ channel, hubId }))).onConflictDoNothing()
+  return { hubId, channels }
 }

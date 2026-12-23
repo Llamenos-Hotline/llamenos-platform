@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { messagingChannelTypeSchema, telephonyProviderTypeSchema } from '@protocol/schemas/settings'
+import { hubDetailResponseSchema } from '@protocol/schemas/hubs'
 
 export const ownedNumberSchema = z.object({
   id: z.string(),
@@ -86,3 +87,100 @@ export const declareHubNumbersRequestSchema = z.object({
   error: 'Give either numbers or channels',
 })
 export type DeclareHubNumbersRequest = z.infer<typeof declareHubNumbersRequestSchema>
+
+// --- Instance-wide channel and number assignment (#3954) ---
+
+/**
+ * Whose a messaging channel's inbound messages are, as delivery will decide it.
+ * - `assigned`: an instance administrator gave the channel to an active hub.
+ * - `only-hub`: nothing is assigned and exactly one hub is active, so deliveries
+ *   bind to it. Creating a second hub does not leave the channel here: the first
+ *   hub keeps it (`createHub`), and the creation says so.
+ * - `unassigned`: nothing is assigned and no single hub can take it, so its
+ *   deliveries are refused with a 503 until an instance administrator assigns it.
+ */
+export const channelAssignmentStatusSchema = z.enum(['assigned', 'only-hub', 'unassigned'])
+export type ChannelAssignmentStatus = z.infer<typeof channelAssignmentStatusSchema>
+
+/** One configured messaging channel as the instance administrator sees it. */
+export const channelIdentitySchema = z.object({
+  channel: messagingChannelTypeSchema,
+  /**
+   * What the channel is, to tell two of them apart: the Telegram bot's username,
+   * the RCS agent id, the Signal number, the WhatsApp phone number id. Null
+   * when the channel has none of its own (SMS is the telephony provider's number).
+   * Never a credential.
+   */
+  identity: z.string().nullable(),
+  /** The hub the channel is assigned to, or null. */
+  hubId: z.string().nullable(),
+  status: channelAssignmentStatusSchema,
+})
+export type ChannelIdentity = z.infer<typeof channelIdentitySchema>
+
+/** A number a hub answers on, with the hub, for the instance-wide view. */
+export const assignedNumberSchema = z.object({
+  number: z.string(),
+  hubId: z.string(),
+  source: z.enum(['declared', 'provisioned']),
+})
+export type AssignedNumber = z.infer<typeof assignedNumberSchema>
+
+/**
+ * Every configured channel and every number held by a hub, for the instance
+ * administrator (`system:manage-hubs`). `activeHubIds` are the hubs a channel or
+ * number can be given to.
+ */
+export const channelAssignmentsResponseSchema = z.object({
+  channels: z.array(channelIdentitySchema),
+  numbers: z.array(assignedNumberSchema),
+  activeHubIds: z.array(z.string()),
+})
+export type ChannelAssignmentsResponse = z.infer<typeof channelAssignmentsResponseSchema>
+
+/** Give a channel to a hub, or release it (`hubId` null). Any hub that held it loses it. */
+export const assignChannelRequestSchema = z.object({
+  channel: messagingChannelTypeSchema,
+  hubId: z.string().nullable(),
+})
+export type AssignChannelRequest = z.infer<typeof assignChannelRequestSchema>
+
+/**
+ * Give a receiving number to a hub, or release it (`hubId` null). A number is
+ * E.164, or national when the server has a default country. One that was bought
+ * through a provider cannot be taken from the hub that bought it (409).
+ */
+export const assignNumberRequestSchema = z.object({
+  number: z.string().min(1).max(32),
+  hubId: z.string().nullable(),
+})
+export type AssignNumberRequest = z.infer<typeof assignNumberRequestSchema>
+
+/** The channels a hub kept when another hub was created (see `hubWriteResponseSchema`). */
+export const hubKeptChannelsSchema = z.object({
+  hubId: z.string(),
+  channels: z.array(messagingChannelTypeSchema),
+})
+export type HubKeptChannels = z.infer<typeof hubKeptChannelsSchema>
+
+/** What archiving a hub released, so the change is never silent. */
+export const hubReleasedAssignmentsSchema = hubKeptChannelsSchema.extend({
+  numbers: z.array(z.string()),
+})
+export type HubReleasedAssignments = z.infer<typeof hubReleasedAssignmentsSchema>
+
+/**
+ * A hub created or updated, and any channel or number assignments the call moved,
+ * present only when it moved some.
+ * - Creating a hub while one was active: the first hub keeps the channels nobody had
+ *   assigned, which would otherwise be refused once a second hub exists (`kept`).
+ * - Archiving a hub: what it held is released (`released`). With several hubs left,
+ *   those deliveries are refused until an instance administrator assigns them.
+ */
+export const hubWriteResponseSchema = hubDetailResponseSchema.extend({
+  assignments: z.object({
+    kept: hubKeptChannelsSchema.optional(),
+    released: hubReleasedAssignmentsSchema.optional(),
+  }).optional(),
+})
+export type HubWriteResponse = z.infer<typeof hubWriteResponseSchema>

@@ -8,6 +8,7 @@ import {
 import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
+import type { HubKeptChannels, HubReleasedAssignments } from '@protocol/schemas/provider-setup'
 import { GroupKeysService } from './group-keys'
 import { HubChainService, lockHubRolesCache } from './hub-chain'
 import { removeUserRow } from './erasure-user-references'
@@ -67,11 +68,19 @@ import { insertDefaultRetentionRows } from './retention-limits'
 import {
   findAssignedHub,
   findRoutableNumber,
+  keepChannelsForSoleHub,
   loadHubNumbers,
+  releaseHubAssignments,
   replaceDeclaredNumbers,
   setPrimaryDeclaredNumber,
   type HubNumber,
 } from './hub-numbers'
+
+/** What a hub write returns: the hub, and any assignments it moved (see `hubDetailResponseSchema`). */
+export interface HubWrite {
+  hub: Hub
+  assignments?: { kept?: HubKeptChannels; released?: HubReleasedAssignments }
+}
 
 function hubFromRow(row: typeof hubsTable.$inferSelect, numbers: readonly HubNumber[]): Hub {
   return {
@@ -164,7 +173,7 @@ export class HubService {
   async createHub(
     hub: Hub,
     founder: { pubkey: string; genesis: HubChainLink },
-  ): Promise<{ hub: Hub }> {
+  ): Promise<HubWrite> {
     return this.insertHubWithFounder(hub, founder)
   }
 
@@ -187,7 +196,7 @@ export class HubService {
   async createHubWithoutChain(
     hub: Hub,
     founder: { pubkey: string; roleIds?: readonly string[] },
-  ): Promise<{ hub: Hub }> {
+  ): Promise<HubWrite> {
     return this.insertHubWithFounder(hub, founder)
   }
 
@@ -200,7 +209,7 @@ export class HubService {
   private async insertHubWithFounder(
     hub: Hub,
     founder: { pubkey: string; roleIds?: readonly string[]; genesis?: HubChainLink },
-  ): Promise<{ hub: Hub }> {
+  ): Promise<HubWrite> {
     // The identifier profile (wire spec §2.1, `hub-id-profile`): a hub id
     // enters AADs and hub-chain links, and the crate refuses one outside it.
     // This is the one place a hub row is inserted, so it is where the profile
@@ -209,6 +218,7 @@ export class HubService {
       throw new ServiceError(400, 'A hub id must be inside the identifier profile (wire spec §2.1)', 'invalid_hub_id')
     }
     const genesisBundles = founder.genesis ? genesisFounderBundles(founder.genesis, hub.id, founder.pubkey) : undefined
+    let kept: HubKeptChannels | undefined
     await this.db.transaction(async (tx) => {
       const [existing] = await tx
         .select({ id: hubsTable.id })
@@ -217,6 +227,11 @@ export class HubService {
       if (existing) {
         throw new ServiceError(409, 'Hub slug already exists')
       }
+
+      // With one hub, the channels nobody assigned bind to it; with two they would
+      // be refused. The first hub keeps them, in the same transaction that makes
+      // the second one, so delivery has no gap (#3954).
+      if ((hub.status ?? 'active') === 'active') kept = (await keepChannelsForSoleHub(tx)) ?? undefined
 
       // Lock order, as on every append: the hub's admin lock, then the founder's
       // cache lock (a chain append's `cacheChainRoles` takes it before the row
@@ -302,7 +317,7 @@ export class HubService {
     })
 
     // What was stored, not what was typed: numbers come back in E.164.
-    return this.getHub(hub.id)
+    return { ...(await this.getHub(hub.id)), ...(kept ? { assignments: { kept } } : {}) }
   }
 
   async getHub(id: string): Promise<{ hub: Hub }> {
@@ -320,7 +335,7 @@ export class HubService {
   async updateHub(
     id: string,
     data: Partial<Hub>,
-  ): Promise<{ hub: Hub }> {
+  ): Promise<HubWrite> {
     const [existing] = await this.db
       .select()
       .from(hubsTable)
@@ -339,11 +354,24 @@ export class HubService {
 
     // Numbers and the hub row change together: a number another hub holds
     // refuses the whole update, never half of it.
+    let released: HubReleasedAssignments | undefined
     await this.db.transaction(async (tx) => {
       await tx
         .update(hubsTable)
         .set(updates)
         .where(eq(hubsTable.id, id))
+      // An archived hub takes nothing, so what it held is released with it: its
+      // numbers would block their next hub, and its channels would bind to a hub
+      // that is gone. The caller reports what was released (#3954).
+      if (data.status === 'archived' && existing.status !== 'archived') {
+        const change = await releaseHubAssignments(tx, id)
+        if (change.channels.length > 0 || change.numbers.length > 0) released = change
+      }
+      const requested = data.phoneNumbers ?? (data.phoneNumber ? [data.phoneNumber] : [])
+      if ((data.status ?? existing.status) !== 'active' && requested.some((n) => n.trim() !== '')) {
+        throw new ServiceError(409, 'A hub that is not active cannot be given a number')
+      }
+      if ((data.status ?? existing.status) !== 'active') return
       if (data.phoneNumbers !== undefined) {
         await replaceDeclaredNumbers(tx, id, data.phoneNumbers, 'platform')
       } else if (data.phoneNumber !== undefined) {
@@ -351,25 +379,11 @@ export class HubService {
       }
     })
 
-    return this.getHub(id)
+    return { ...(await this.getHub(id)), ...(released ? { assignments: { released } } : {}) }
   }
 
   async archiveHub(id: string): Promise<{ ok: true }> {
-    const [existing] = await this.db
-      .select()
-      .from(hubsTable)
-      .where(eq(hubsTable.id, id))
-    if (!existing) {
-      throw new HubNotFoundError()
-    }
-
-    await this.db
-      .update(hubsTable)
-      .set({
-        status: 'archived',
-        updatedAt: new Date(),
-      })
-      .where(eq(hubsTable.id, id))
+    await this.updateHub(id, { status: 'archived' })
     return { ok: true }
   }
 

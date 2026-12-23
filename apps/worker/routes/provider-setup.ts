@@ -28,6 +28,9 @@ import {
   webhookUrlsResponseSchema,
   hubNumberListSchema,
   declareHubNumbersRequestSchema,
+  channelAssignmentsResponseSchema,
+  assignChannelRequestSchema,
+  assignNumberRequestSchema,
   createSipTrunkRequestSchema,
   sipTrunkConfigResponseSchema,
   sipTrunkStatusQuerySchema,
@@ -718,6 +721,100 @@ providerSetup.put('/numbers',
       }
       throw err
     }
+  },
+)
+
+// ── Instance-wide channel and number assignment (#3954) ─────────────────────
+// Which hub a messaging channel or a receiving number belongs to is the instance
+// administrator's decision alone (#3943), and it is one decision across hubs, so
+// these routes name no hub in their path and refuse a hub's own mount.
+
+/** The one gate on the instance-wide assignments: instance authority, outside any hub. */
+function refuseUnlessInstanceAdmin(c: Context<AppEnv>): Response | null {
+  if (!permissionGranted(c.get('permissions'), 'system:manage-hubs')) {
+    return c.json({ error: 'Forbidden', required: 'system:manage-hubs' }, 403)
+  }
+  if (c.get('hubId')) {
+    return c.json({ error: 'Channels and numbers are assigned to hubs for the whole instance, not from inside a hub' }, 400)
+  }
+  return null
+}
+
+providerSetup.get('/channel-assignments',
+  describeRoute({
+    tags: ['Provider Setup'],
+    summary: 'Every configured messaging channel and held number, with the hub each belongs to',
+    description:
+      'Instance administrators only (system:manage-hubs). A channel with status "unassigned" has its deliveries refused ' +
+      '(503) until it is assigned; "only-hub" is bound to the one active hub because nothing else could take it.',
+    responses: {
+      200: {
+        description: 'Channels, numbers and the active hubs',
+        content: { 'application/json': { schema: resolver(channelAssignmentsResponseSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  async (c) => {
+    const refused = refuseUnlessInstanceAdmin(c)
+    if (refused) return refused
+    return c.json(await c.get('services').providerSetup.channelAssignments())
+  },
+)
+
+providerSetup.put('/channel-assignments',
+  describeRoute({
+    tags: ['Provider Setup'],
+    summary: 'Give a messaging channel to a hub, or release it',
+    description: 'Instance administrators only (system:manage-hubs). The hub that held the channel loses it. Returns the assignments after the change.',
+    responses: {
+      200: {
+        description: 'Channels, numbers and the active hubs after the change',
+        content: { 'application/json': { schema: resolver(channelAssignmentsResponseSchema) } },
+      },
+      404: { description: 'No such hub' },
+      409: { description: 'The hub is archived' },
+      ...authErrors,
+    },
+  }),
+  validator('json', assignChannelRequestSchema),
+  async (c) => {
+    const refused = refuseUnlessInstanceAdmin(c)
+    if (refused) return refused
+    const { channel, hubId } = c.req.valid('json')
+    const { providerSetup, audit: auditService } = c.get('services')
+    await providerSetup.setChannelHub(channel, hubId)
+    await audit(auditService, 'channelAssigned', c.get('pubkey'), { channel, hubId }, undefined, null)
+    return c.json(await providerSetup.channelAssignments())
+  },
+)
+
+providerSetup.put('/number-assignments',
+  describeRoute({
+    tags: ['Provider Setup'],
+    summary: 'Give a receiving number to a hub, or release it',
+    description:
+      'Instance administrators only (system:manage-hubs). A hub that only declared the number loses it; a number bought through ' +
+      'a provider stays with the hub that bought it (409). Returns the assignments after the change.',
+    responses: {
+      200: {
+        description: 'Channels, numbers and the active hubs after the change',
+        content: { 'application/json': { schema: resolver(channelAssignmentsResponseSchema) } },
+      },
+      404: { description: 'No such hub' },
+      409: { description: 'The number was bought for another hub, or the hub is archived' },
+      ...authErrors,
+    },
+  }),
+  validator('json', assignNumberRequestSchema),
+  async (c) => {
+    const refused = refuseUnlessInstanceAdmin(c)
+    if (refused) return refused
+    const { number, hubId } = c.req.valid('json')
+    const { providerSetup, audit: auditService } = c.get('services')
+    await providerSetup.setNumberHub(number, hubId)
+    await audit(auditService, 'numberAssigned', c.get('pubkey'), { number, hubId }, undefined, null)
+    return c.json(await providerSetup.channelAssignments())
   },
 )
 
