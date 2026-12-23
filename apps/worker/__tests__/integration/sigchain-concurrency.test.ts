@@ -166,12 +166,13 @@ beforeAll(async () => {
   adminSql = postgres(DATABASE_URL, { max: 1 })
   // Every table the exercised paths touch: appendSigchainLink writes the chain and
   // its device-key claims, IdentityService.revokeDevice touches devices, sessions,
-  // PUK envelopes and security events in the same transaction.
+  // passkeys (#3945), PUK envelopes and security events in the same transaction.
   await createSchemaTables(adminSql, TEST_SCHEMA, [
     schema.sigchainLinks,
     schema.deviceKeyClaims,
     schema.devices,
     schema.sessions,
+    schema.webauthnCredentials,
     schema.pukEnvelopes,
     schema.securityEvents,
   ])
