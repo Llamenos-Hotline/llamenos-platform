@@ -157,9 +157,10 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
      * succeeds lands whenever something next asks for it — the hub-keys doorbell a seed's chain
      * links ring, an admin-job pass — and its answer changes the screen. This identity holds no
      * reader-group epoch in the scenario hub (the harness founds it with no purpose groups, and
-     * the identity is not a member of its chain), so the "waiting for an admin" banner appears
-     * above the dashboard and shrinks it. Arriving mid-step, it pushed a card that had just been
-     * scrolled to the bottom edge out of view, and the click that followed landed on nothing.
+     * the identity is not a member of its chain), so the "waiting for an admin" banner appears.
+     * It is drawn in the dashboard's scrolling content, below the connection card (#4025).
+     * Arriving mid-step, it moves every card below it, so a card that had just been scrolled to
+     * the bottom edge left the view and the click that followed landed on nothing.
      *
      * The banner is the right state for this identity; what was wrong is that it arrived at a
      * moment no step chose. Verifying here puts it before the scenario acts; a later
