@@ -1,16 +1,18 @@
 // @suite: repo
 /**
- * Rails for scripts/ci/check-raw-crypto-labels.ts (#3920).
+ * Rails for scripts/ci/check-raw-crypto-labels.ts (#3920, #3965).
  *
  * The scan used to be a `grep ... 2>/dev/null || true` in ci.yml: a renamed or
  * missing source directory produced an empty result and a green step. These
- * cases hold that "read nothing" is never "found nothing".
+ * cases hold that "read nothing" is never "found nothing". It then matched only
+ * `"llamenos:`, so a single-quoted label sat on main unseen (#3965); the
+ * quoting cases below hold that every literal form a language has is read.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawnGit } from './lib/git-ancestry'
-import { findViolations, isTestPath, REQUIRED_ROOTS, run, scan } from './ci/check-raw-crypto-labels'
+import { findViolations, isTestPath, REQUIRED_ROOTS, run, scan, stringLiterals } from './ci/check-raw-crypto-labels'
 import { tmpDir, cleanupTmpDirs } from '../tests/helpers/tmp'
 
 afterAll(cleanupTmpDirs)
@@ -77,6 +79,17 @@ describe('a planted raw label fails', () => {
     expect(r.text).toContain(`${path}:1:`)
   })
 
+  test.each([
+    ['single-quoted', "seal(x, 'llamenos:planted:v1')"],
+    ['template', 'seal(x, `llamenos:planted:v1`)'],
+    ['template with a substitution', 'hkdf(k, `llamenos:planted:${hubId}`)'],
+  ])('a %s label in the worker fails the real entry point', (_kind, line) => {
+    const path = 'apps/worker/lib/planted.ts'
+    const r = output(fixture({ [path]: `import x from 'y'\n${line}\n` }))
+    expect(r.code).toBe(1)
+    expect(r.text).toContain(`${path}:2:${line}`)
+  })
+
   test('a clean fixture passes and says how much it read', () => {
     const r = output(fixture())
     expect(r.code).toBe(0)
@@ -108,18 +121,58 @@ describe('reading nothing is a failure, not a pass', () => {
   })
 })
 
-describe('line and path filters', () => {
+describe('what counts as a label literal', () => {
   test.each([
-    'const e = "llamenos:event"',
-    'const u = "llamenos://hub-invite"',
-    'pub const LABEL_X: &str = "llamenos:x:v1";',
-    '// the label "llamenos:x:v1" is defined in the registry',
-    ' * the label "llamenos:x:v1"',
-    'private let LABEL_X = "llamenos:x:v1"',
-  ])('allows %s', (line) => {
-    expect(findViolations('apps/worker/a.ts', line)).toEqual([])
+    ['apps/worker/a.ts', 'const e = "llamenos:event"'],
+    ['apps/worker/a.ts', "const e = 'llamenos:event'"],
+    ['apps/worker/a.ts', 'const e = `llamenos:x:v1`'],
+    ['apps/worker/a.ts', 'const e = `${a}` + `llamenos:x:${b}`'],
+    ['apps/worker/a.ts', 'f(`a ${g("llamenos:x:v1")} b`)'],
+    ['apps/worker/a.ts', 'const u = "http://x"; seal(k, "llamenos:x:v1")'],
+    ['apps/worker/a.ts', 'const r = a / b; seal(k, "llamenos:x:v1")'],
+    ['src/client/a.tsx', '<p>{x}</p>{seal("llamenos:x:v1")}'],
+    ['packages/crypto/src/a.rs', 'let a = b"llamenos:x:v1";'],
+    ['packages/crypto/src/a.rs', 'let a = r#"llamenos:x:v1"#;'],
+    ['packages/crypto/src/a.rs', "fn f<'a>(x: &'a str) { let q = '\"'; seal(\"llamenos:x:v1\") }"],
+    ['apps/ios/Sources/A.swift', 'let a = #"llamenos:x:v1"#'],
+    ['apps/ios/Sources/A.swift', 'let a = """\n    llamenos:x:v1\n    """'],
+    ['apps/android/app/src/main/A.kt', 'val a = """llamenos:x:v1"""'],
+    ['apps/android/app/src/main/A.kt', "val q = '\"'; val a = \"llamenos:x:v1\""],
+  ])('%s flags %s', (path, line) => {
+    expect(findViolations(path, line)).toHaveLength(1)
   })
 
+  test.each([
+    ['apps/worker/a.ts', 'const u = "llamenos://hub-invite"'],
+    ['apps/worker/a.ts', "if (url.protocol === 'llamenos:') return true"],
+    ['apps/worker/a.ts', 'const u = `llamenos://hub-invite?code=${code}`'],
+    ['apps/worker/a.ts', "const m = 'not a label: llamenos:x:v1'"],
+    ['apps/worker/a.ts', "// the label 'llamenos:x:v1' is defined in the registry"],
+    ['apps/worker/a.ts', '/**\n * the label `llamenos:x:v1`\n */'],
+    ['apps/worker/a.ts', "const re = /'/; const s = 'ok' // 'llamenos:x:v1'"],
+    ['apps/worker/a.ts', 'const re = /[/"]llamenos:x/'],
+    ['packages/crypto/src/a.rs', '/* outer /* nested */ "llamenos:x:v1" */'],
+    ['packages/crypto/src/a.rs', '#[cfg(test)]\nmod tests {\n    fn t() { assert_eq!(x, b"llamenos:x:v1"); }\n}'],
+    ['apps/ios/Sources/A.swift', '/// `SHA-256("llamenos:x:v1")`'],
+    ['packages/crypto/src/labels.rs', 'pub const LABEL_X: &str = "llamenos:x:v1";'],
+    ['packages/shared/crypto-labels.ts', "export const LABEL_X = 'llamenos:x:v1'"],
+  ])('%s allows %s', (path, line) => {
+    expect(findViolations(path, line)).toEqual([])
+  })
+
+  test('code after a Rust test module is read again', () => {
+    const src = '#[cfg(test)]\nmod tests {\n    fn t() { let s = "{"; }\n}\nfn f() { seal("llamenos:x:v1") }'
+    expect(findViolations('packages/crypto/src/a.rs', src)).toEqual([
+      'packages/crypto/src/a.rs:5:fn f() { seal("llamenos:x:v1") }',
+    ])
+  })
+
+  test('a template literal yields its head text and the strings inside its substitutions', () => {
+    expect(stringLiterals('const a = `x${f(\'y\', `z`)}w`', 'ts').map((l) => l.text)).toEqual(['x', 'y', 'z'])
+  })
+})
+
+describe('path filters', () => {
   test('reports path, line number and text', () => {
     expect(findViolations('apps/worker/a.ts', 'ok\nseal(x, "llamenos:x:v1")')).toEqual([
       'apps/worker/a.ts:2:seal(x, "llamenos:x:v1")',

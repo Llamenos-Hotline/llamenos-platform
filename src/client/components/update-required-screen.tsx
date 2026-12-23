@@ -6,7 +6,7 @@ import { LogoMark } from '@/components/logo-mark'
 
 /**
  * Full-screen blocking overlay shown when the server requires a newer client version.
- * Listens for the `llamenos:update-required` CustomEvent dispatched by the API layer.
+ * Listens for the `llamenos-update-required` CustomEvent dispatched by the API layer.
  * The overlay cannot be dismissed — the user must update.
  */
 export function UpdateRequiredScreen() {
