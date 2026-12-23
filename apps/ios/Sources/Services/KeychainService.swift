@@ -209,6 +209,8 @@ final class KeychainService: @unchecked Sendable {
     func deleteHubChainRecords() {
         delete(key: KeychainKey.hubChainAnchors)
         delete(accountPrefix: KeychainKey.hubChainHeldPrefix)
+        // The user chains held beside them name devices too (#3729).
+        delete(key: KeychainKey.ownUserChain)
     }
 
     /// Destroy all Keychain items for this app. Called during device wipe sequence.
@@ -223,7 +225,6 @@ final class KeychainService: @unchecked Sendable {
             KeychainKey.pinLockoutAttempts,
             KeychainKey.pinLockoutUntil,
             KeychainKey.sigchainHead,
-            KeychainKey.ownUserChain,
         ]
         for key in keys {
             delete(key: key)

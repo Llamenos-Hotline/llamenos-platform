@@ -227,11 +227,13 @@ final class HubChainRestoreTests: XCTestCase {
         let service = try makeService()
         try await deviceVerified(service, 6)
         XCTAssertNotNil(try service.anchor(hubId: hubId))
+        try KeychainService().store(key: KeychainKey.ownUserChain, data: Data(#"{"user":"u","links":[]}"#.utf8))
 
         AuthService(cryptoService: CryptoService(), keychainService: KeychainService()).logout()
 
         XCTAssertNil(try service.held(hubId: hubId), "logout must delete the held chain")
         XCTAssertNil(try service.anchor(hubId: hubId), "logout must delete the anchor")
+        XCTAssertNil(try KeychainService().retrieve(key: KeychainKey.ownUserChain), "logout must delete the held own user chain")
     }
 
     /// The tenth wrong PIN tells the user "all keys have been wiped": that wipe takes the
@@ -250,6 +252,7 @@ final class HubChainRestoreTests: XCTestCase {
         let service = try makeService()
         try await deviceVerified(service, 6)
 
+        try keychain.store(key: KeychainKey.ownUserChain, data: Data(#"{"user":"u","links":[]}"#.utf8))
         let viewModel = PINViewModel(mode: .unlock, authService: auth, keychainService: keychain, onSuccess: {})
         for _ in 0..<PINLockout.maxAttempts {
             keychain.setLockoutUntil(.distantPast)
@@ -259,6 +262,7 @@ final class HubChainRestoreTests: XCTestCase {
         XCTAssertNil(try keychain.retrieve(key: KeychainKey.encryptedKeys), "the lockout wipe ran")
         XCTAssertNil(try service.held(hubId: hubId), "the lockout wipe must delete the held chain")
         XCTAssertNil(try service.anchor(hubId: hubId), "the lockout wipe must delete the anchor")
+        XCTAssertNil(try keychain.retrieve(key: KeychainKey.ownUserChain), "the lockout wipe must delete the held own user chain")
     }
 
     func testADeviceWithNoNewerLinksFollowsTheRestoredChain() async throws {

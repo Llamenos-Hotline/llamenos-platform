@@ -622,6 +622,8 @@ final class HubChainService: @unchecked Sendable {
     private func ownHead(user: String) async throws -> Head {
         var served = try await userChain(of: user)
         if try await ownChain.resubmitLost(user: user, served: served) { served = try await userChain(of: user) }
+        // Never sign on a chain that does not extend the one this device verified.
+        try ownChain.assertExtends(user: user, served: served)
         let state = try JSONDecoder().decode(VerifiedHead.self, from: try crate(["op": "verifySigchain", "links": served]))
         guard let device = cryptoService.signingPubkeyHex, state.activeDevicePubkeys.contains(device) else {
             throw CryptoServiceError.noKeyLoaded

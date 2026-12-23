@@ -12,10 +12,13 @@ struct OwnUserChain {
     let keychainService: KeychainService
     let apiService: APIService
 
-    /// A user-chain link's entry hash, in the server's shape (`hash`) or the crate's (`entryHash`).
+    /// A user-chain link's entry hash, read by its shape as the crate reads it: a server
+    /// record (it carries `seqNo`) by `hash`, a crate link by `entryHash`. A link carrying
+    /// both hash fields has no single reading, and so none.
     static func linkHash(_ link: Any) -> String? {
         guard let object = link as? [String: Any] else { return nil }
-        return (object["entryHash"] as? String) ?? (object["hash"] as? String)
+        if object["hash"] != nil && object["entryHash"] != nil { return nil }
+        return object["seqNo"] != nil ? object["hash"] as? String : object["entryHash"] as? String
     }
 
     /// Whether `short` is a prefix of `long`: the same links by entry hash, as far as `short` reaches.
@@ -36,10 +39,23 @@ struct OwnUserChain {
 
     struct Unreadable: Error {}
 
-    /// Hold `links` — `user`'s chain, just verified to its last link — unless a longer
-    /// chain of the same user is held already: the record never moves backwards.
+    /// The server's chain does not extend the one this device verified, even after the
+    /// links it lost were re-submitted: a rollback or a rewrite, never signed over.
+    struct NotExtended: Error, CustomStringConvertible {
+        var description: String { "The server's sigchain does not extend the chain this device verified" }
+    }
+
+    /// Throw unless `served` extends the chain held for `user` (or none is held).
+    func assertExtends(user: String, served: [Any]) throws {
+        if let current = try held(), current.user.lowercased() == user.lowercased(), !Self.isPrefix(current.links, of: served) {
+            throw NotExtended()
+        }
+    }
+
+    /// Hold `links` — `user`'s chain, just verified to its last link — when it extends the
+    /// chain held for that user: the record never moves backwards or sideways.
     func store(user: String, links: [Any]) throws {
-        if let current = try held(), current.user.lowercased() == user.lowercased(), current.links.count > links.count { return }
+        if let current = try held(), current.user.lowercased() == user.lowercased(), !Self.isPrefix(current.links, of: links) { return }
         let object: [String: Any] = ["user": user, "links": links]
         try keychainService.store(key: KeychainKey.ownUserChain, data: try JSONSerialization.data(withJSONObject: object))
     }
