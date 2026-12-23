@@ -32,6 +32,9 @@ final class HubManagementViewModel {
     /// until an admin's device grants this device's epochs. The list surfaces
     /// that inline per row.
     var hubKeysUnavailable: Set<String> = []
+    /// Per hub this device is founding, how far its reader groups have got (#4000): the
+    /// list shows it on the hub's row until the step ends.
+    var foundingGroups: [String: GroupKeysService.FoundingGroupsProgress] = [:]
     var errorMessage: String? { error?.localizedDescription }
     var successMessage: String?
 
@@ -161,6 +164,12 @@ final class HubManagementViewModel {
         return TimeZone.knownTimeZoneIdentifiers.contains(identifier) ? identifier : "UTC"
     }
 
+    /// Re-read how far this device's founding of `hubId` has got with its reader groups.
+    /// The hub list calls it on every chain-status notification for the hub.
+    func refreshFoundingGroups(hubId: String) {
+        foundingGroups[hubId] = hubChain?.groupKeys.pendingWork(hubId: hubId)?.foundingGroups
+    }
+
     /// Create a new hub.
     ///
     /// `timezone` is the zone the hub's shift schedule is written in. The create form
@@ -195,11 +204,20 @@ final class HubManagementViewModel {
             // and then commits the founder bundles' permissions.
             // No chain service, no hub: a hub is never created without its genesis.
             guard let hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "new") }
-            let created = try await hubChain.foundHub(fields: fields)
-            let response = try JSONDecoder().decode(AppHubResponse.self, from: Data(created.utf8))
+            let founded = try await hubChain.foundHub(fields: fields)
+            let response = try JSONDecoder().decode(AppHubResponse.self, from: Data(founded.created.utf8))
             hubs.append(response.hub)
             successMessage = NSLocalizedString("hubs_created_success", comment: "Hub created successfully")
             feedbackGenerator.notificationOccurred(.success)
+            // The sheet closes on this answer: the hub and its policies exist. Its reader
+            // groups are created after, in a task of their own that outlives the sheet, and
+            // their progress is shown on the hub's row (#4000). If the step stops,
+            // `maintain-groups` finishes it.
+            let hubId = founded.hubId
+            Task { [weak self] in
+                await hubChain.createFoundingGroups(hubId: hubId)
+                self?.refreshFoundingGroups(hubId: hubId)
+            }
             return true
         } catch {
             self.error = error

@@ -254,6 +254,9 @@ targets:
       # codegen like everywhere else (never a raw "llamenos:" literal).
       - path: ../../packages/protocol/generated/swift/CryptoLabels.swift
         name: Generated
+      # The group subjects and channels a scenario expects a hub's reader groups to name
+      # (#4000), generated like the labels: never restated here.
+      - path: ../../packages/protocol/generated/swift/SealedConstants.swift
       # The app's own English copy, so a test waits on what a screen renders
       # (`appString` in CallSimulation.swift) instead of pasting a second literal.
       #

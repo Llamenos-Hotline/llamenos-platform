@@ -32,7 +32,6 @@ import {
   HUB_VALUE_SCHEMA_VERSION,
   MEMBERS_GROUP,
   NOTES_EXPORT_TYPE,
-  RESPONDER_GROUPS,
   SCHEDULED_ROTATION,
   SEALED_TIER_NUMBER,
   type NotesExportFile,
@@ -49,11 +48,10 @@ import {
 } from '@protocol/schemas/sealed'
 import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
-import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { getErasureNotices, getGrantOutbox, updateErasureNotices, updateGrantOutbox, v2Call, v2OpenTier, v2SealTier, type ErasureNotices } from './platform'
 import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock, onUnlock } from './key-manager'
 import { utf8ToBytes, bytesToUtf8 } from '@shared/encoding'
-import { catalogVersionOf, readerPurposeIntroducedIn } from '@shared/permissions'
+import { catalogVersionOf, hubPurposeGroups } from '@shared/permissions'
 
 /**
  * The unlocked user, whose devices' grants the keyring adopts — the key
@@ -101,6 +99,20 @@ export interface GroupKeysPendingWork {
    * the member could read as rotation pending (derived, never a stale flag).
    */
   rekeyFailures: RekeyFailure[]
+  /**
+   * While this device creates the reader groups of a hub it has just founded
+   * (#4000): how many of the purpose groups the founding creates the verified
+   * chain carries, of how many. Read from the chain before each group's link,
+   * and cleared when the step ends — landed, or stopped and left to
+   * `maintain-groups` — so it is never a stale flag.
+   */
+  foundingGroups: FoundingGroupsProgress | null
+}
+
+/** {@link GroupKeysPendingWork.foundingGroups}: `created` of the `total` purpose groups a founding creates. */
+export interface FoundingGroupsProgress {
+  created: number
+  total: number
 }
 
 /** A removal re-key that did not finish: whose removal, and the error that stopped it. */
@@ -241,7 +253,7 @@ export async function dismissErasureRevocations(hubId: string): Promise<void> {
 }
 
 function notePending(hubId: string, patch: Partial<GroupKeysPendingWork>): void {
-  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [] }
+  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [], foundingGroups: null }
   pendingWork.set(hubId, { ...prev, ...patch })
   changed(hubId)
 }
@@ -260,6 +272,23 @@ export function noteRekey(hubId: string, removed: string, outcome: 'running' | '
   if (outcome === 'running') rekeying.push(removed)
   else if (outcome !== 'landed') rekeyFailures.push({ user: removed, error: describeError(outcome.failed) })
   notePending(hubId, { rekeying, rekeyFailures })
+}
+
+/**
+ * Record how far this device's founding of `hubId` has got with its reader
+ * groups, as the verified `state` shows it, or `null` when the step has ended
+ * (#4000). Not recorded while locked: locking dropped this state, and the
+ * founding's group step stops with the keyring.
+ */
+export function noteFoundingGroups(hubId: string, state: HubChainState | null): void {
+  if (state === null) {
+    if (pendingWork.get(hubId)?.foundingGroups) notePending(hubId, { foundingGroups: null })
+    return
+  }
+  if (keyringUser() === null) return
+  const wanted = hubPurposeGroups(catalogVersionOf(state))
+  const created = wanted.filter(target => state.groups.some(g => g.kind === target.kind && g.subject === target.subject)).length
+  notePending(hubId, { foundingGroups: { created, total: wanted.length } })
 }
 
 function describeError(err: unknown): string {
@@ -434,22 +463,6 @@ function hubDoc(hubId: string, typeRef: string, docId: string): DocRef {
 }
 
 // --- The admin-client jobs' steps (#2961 Models 3 and 5, A3, A4; run by lib/admin-jobs.ts) ---
-
-/**
- * Every purpose group an admin's app keeps in a hub whose chain is at
- * `catalogVersion`: the reader purposes that version knows
- * (`hub-chain-permissions.json`), then each channel's responders
- * (`perm:conversations:claim-<channel>`), which a waiting conversation's thread
- * key is sealed to (#2961 decision 1, §2.7).
- *
- * A purpose the chain has not adopted has no group there (#3949): the crate
- * refuses its epoch (`chain_purpose_after_catalog`), so asking for one would
- * stop the job before every group after it.
- */
-export function hubPurposeGroups(catalogVersion: number): ReadonlyArray<{ kind: 'purpose'; subject: string }> {
-  const purposes = Object.keys(vocabulary.readerPurposes).filter(p => readerPurposeIntroducedIn(p) <= catalogVersion).sort()
-  return [...purposes.map(subject => ({ kind: 'purpose' as const, subject })), ...RESPONDER_GROUPS]
-}
 
 /**
  * The `create` epoch of the first purpose group the hub's chain lacks, or

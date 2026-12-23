@@ -709,6 +709,7 @@
     "urlLabel": "URL ya Navendê",
     "urlPlaceholder": "https://navend.nimune.com",
     "createdSuccess": "Navend bi serkeftî hat afirandin",
+    "creatingGroups": "Komên xwendevanan têne afirandin: {{created}} ji {{total}}",
     "phoneSection": "Jimareya Têlefonê",
     "phonePlaceholder": "Phone number",
     "descriptionSection": "Danasîn",
