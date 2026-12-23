@@ -212,7 +212,7 @@ final class HubManagementViewModel {
             let response = try JSONDecoder().decode(AppHubResponse.self, from: Data(founded.created.utf8))
             hubs.append(response.hub)
             successMessage = NSLocalizedString("hubs_created_success", comment: "Hub created successfully")
-            keptNotice = (try? JSONDecoder().decode(HubWriteAssignments.self, from: Data(created.utf8)))?
+            keptNotice = (try? JSONDecoder().decode(HubWriteAssignments.self, from: Data(founded.created.utf8)))?
                 .assignments?.kept.map { kept in
                     L10n.format(
                         "channel_assignments_kept_notice",
