@@ -506,7 +506,7 @@ pub(crate) fn generate_sealed_document() -> Value {
                 kind: None,
                 subject: None,
             },
-            "schedule",
+            "restore",
             None,
             &mut r,
         )
@@ -1006,7 +1006,7 @@ pub(crate) fn generate_index_key() -> Value {
                 kind: None,
                 subject: None,
             },
-            "schedule",
+            "restore",
             Some(crate::hub_chain::IndexCommit {
                 version: 1,
                 commit: commit.clone(),

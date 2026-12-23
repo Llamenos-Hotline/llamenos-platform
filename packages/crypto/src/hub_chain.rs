@@ -826,19 +826,16 @@ impl Replay {
     /// ([`rotation_reason`]), from the same rules the clients read their
     /// rotation-pending list from at this head.
     fn rotation_reason(&self, g: &GroupState) -> Option<&'static str> {
-        let window = self.windows.get(&g.group);
-        let members = self.members_of(g);
-        let departed = departed_from(
-            window,
-            &members,
+        RotationCauses::of(
+            self.windows.get(&g.group),
+            &self.members_of(g),
             g.escrow.as_deref(),
             self.escrow.as_ref().map(|e| e.hash.as_str()),
             |u| self.may_manage_groups(u),
-        );
-        let epoch_seq = self.epochs.get(&(g.group.clone(), g.epoch)).map(|e| e.seq);
-        let device = device_departed_from(window, epoch_seq, &g.reason, &self.device_removals);
-        let first = window.is_some_and(|w| w.memberless) && !members.is_empty();
-        rotation_reason(!device.is_empty(), !departed.is_empty(), first)
+            self.epochs.get(&(g.group.clone(), g.epoch)).map(|e| e.seq),
+            &self.device_removals,
+        )
+        .reason()
     }
 
     fn is_member(&self, user: &str) -> bool {
@@ -1899,16 +1896,36 @@ fn apply_group_epoch(
             // The reason names the cause the chain derives for this rotation
             // (#3725): an audit trail whose reasons nobody checks says nothing.
             let derived = st.rotation_reason(prev);
+            // `schedule` needs a rotation policy naming the group (§5.4), so
+            // the chain can check it; `restore` is the one reason it cannot:
+            // only the server's report that the epoch is unheld names it
+            // (#3729), and a wrong one costs one extra rotation.
+            let scheduled = st.rotations.contains_key(group);
             let matches_cause = match derived {
                 Some(r) => reason == r,
-                None => matches!(reason, "schedule" | "restore"),
+                None => reason == "restore" || (reason == "schedule" && scheduled),
             };
-            if !matches_cause && !(reason == "device" && acks_device_removal) {
+            // A link that is the first to pin its signer's own device removal
+            // makes `device` a cause at that link — but only when the signer
+            // could hold the epoch it replaces (its window: placed in the
+            // group since the epoch, or its signer), as `device_departed`
+            // counts holders. A signer who never held it may not name it.
+            let signer_held = st
+                .windows
+                .get(group)
+                .is_some_and(|w| w.signer == signer || w.seen.contains(signer));
+            let acknowledges = acks_device_removal && signer_held;
+            if !matches_cause && !(reason == "device" && acknowledges) {
+                let expected = match derived {
+                    Some(r) => r.to_string(),
+                    None if scheduled => "no cause (schedule or restore)".to_string(),
+                    None => "no cause (restore; schedule needs a rotation policy naming the group)"
+                        .to_string(),
+                };
                 return Err(rej(
                     "chain_invalid_body",
                     format!(
-                        "epoch {epoch} of group {group} at seq {n} says {reason}; the chain derives {}",
-                        derived.unwrap_or("no cause (schedule or restore)")
+                        "epoch {epoch} of group {group} at seq {n} says {reason}; the chain derives {expected}"
                     ),
                 ));
             }
@@ -1959,15 +1976,18 @@ fn apply_group_epoch(
 ///
 /// - `device`: a holder of the current epoch had a device removed, pinned by
 ///   one of their hub links ([`HubChainVerified::device_departed`]), or this
-///   very link pins its signer's own unacknowledged removal;
+///   very link pins its signer's own unacknowledged removal and its signer
+///   could hold the epoch it replaces;
 /// - `removal`: someone who could hold the epoch is no longer entitled to it,
 ///   a departed member or a replaced escrow key ([`HubChainVerified::departed`]);
 /// - `first_member`: a memberless epoch gained its first members
 ///   ([`HubChainVerified::first_members`]);
-/// - `schedule` and `restore`: nothing on the chain makes it due — a rotation
-///   policy's period passed, or the server reported the epoch unheld after a
-///   restore (#3729). The chain cannot tell these two apart, and a wrong
-///   `restore` costs one extra rotation.
+/// - `schedule`: nothing on the chain makes it due, and a rotation policy
+///   names the group (its period, measured on the rotating device's clock,
+///   is the one part the chain cannot see);
+/// - `restore`: nothing on the chain makes it due, and the server reported
+///   the epoch unheld after a restore (#3729). The one reason the chain cannot
+///   check: a wrong `restore` costs one extra rotation.
 pub const EPOCH_REASONS: [&str; 6] = [
     "create",
     "device",
@@ -1977,22 +1997,66 @@ pub const EPOCH_REASONS: [&str; 6] = [
     "restore",
 ];
 
-/// The reason a rotation must give, from the causes the chain derives at its
-/// link, or `None` when none applies (`schedule` or `restore`). One rotation
-/// answers every cause at once, so the first that applies names it:
-/// `device` before `removal`, because an epoch a removed device's user signs
-/// under any other reason is itself still pending ([`HubChainVerified::device_departed`]);
-/// `removal` before `first_member`, because a departure is what the audit
-/// trail must not hide.
-pub(crate) fn rotation_reason(device: bool, departed: bool, first: bool) -> Option<&'static str> {
-    if device {
-        Some("device")
-    } else if departed {
-        Some("removal")
-    } else if first {
-        Some("first_member")
-    } else {
-        None
+/// The causes the chain derives for rotating one group's current epoch, and
+/// the reason a rotation must give for them ([`Self::reason`]). The replay
+/// (at each link), [`HubChainVerified::rotation_reason`] (at the head) and the
+/// crate's rotation-pending list all derive it here, so the reason a client
+/// is told to sign is the reason the verifier accepts.
+pub(crate) struct RotationCauses {
+    /// [`HubChainVerified::device_departed`].
+    pub(crate) device: Vec<String>,
+    /// [`HubChainVerified::departed`].
+    pub(crate) departed: Vec<String>,
+    /// [`HubChainVerified::first_members`].
+    pub(crate) first_members: Vec<String>,
+}
+
+impl RotationCauses {
+    fn of(
+        window: Option<&EpochWindow>,
+        members: &[String],
+        epoch_escrow: Option<&str>,
+        escrow_in_force: Option<&str>,
+        may_manage_groups: impl Fn(&str) -> bool,
+        epoch_seq: Option<u64>,
+        device_removals: &BTreeMap<String, (u64, u64)>,
+    ) -> Self {
+        let first_members = if window.is_some_and(|w| w.memberless) {
+            members.to_vec()
+        } else {
+            Vec::new()
+        };
+        RotationCauses {
+            device: device_departed_from(window, epoch_seq, device_removals),
+            departed: departed_from(
+                window,
+                members,
+                epoch_escrow,
+                escrow_in_force,
+                may_manage_groups,
+            ),
+            first_members,
+        }
+    }
+
+    /// The reason a rotation must give, or `None` when no cause applies
+    /// (`schedule` or `restore`). One rotation answers every cause at once,
+    /// so the first that applies names it: `device`, then `removal`, then
+    /// `first_member`. A device removal and a departure are both someone
+    /// holding what they should not; the device removal is ranked first
+    /// because only the hub chain's pin of it records it at all, and a
+    /// departure before a first member because a departure is what the audit
+    /// trail must not hide.
+    pub(crate) fn reason(&self) -> Option<&'static str> {
+        if !self.device.is_empty() {
+            Some("device")
+        } else if !self.departed.is_empty() {
+            Some("removal")
+        } else if !self.first_members.is_empty() {
+            Some("first_member")
+        } else {
+            None
+        }
     }
 }
 
@@ -2034,23 +2098,31 @@ fn departed_from(
         .collect()
 }
 
-/// [`HubChainVerified::device_departed`] from its inputs.
+/// [`HubChainVerified::device_departed`] from its inputs. A holder is counted
+/// when the link that pinned their removal comes after the epoch's own
+/// (`seq < ack`). An epoch made at that very link (`seq == ack`) is fresh
+/// against it, whatever its reason: its signer's device made the secret under
+/// a user head that already carries the removal. Whether that link may say
+/// `device` is [`apply_group_epoch`]'s question — yes exactly when its signer
+/// could hold the epoch it replaced, the same holders this counts.
 fn device_departed_from(
     window: Option<&EpochWindow>,
     epoch_seq: Option<u64>,
-    reason: &str,
     device_removals: &BTreeMap<String, (u64, u64)>,
 ) -> Vec<String> {
     let Some(seq) = epoch_seq else {
         return Vec::new();
     };
-    window
+    let holders: BTreeSet<&String> = window
         .into_iter()
         .flat_map(|w| w.seen.iter().chain(Some(&w.signer)))
+        .collect();
+    holders
+        .into_iter()
         .filter(|user| {
             device_removals
                 .get(*user)
-                .is_some_and(|(ack, _)| seq < *ack || (seq == *ack && reason != "device"))
+                .is_some_and(|(ack, _)| seq < *ack)
         })
         .cloned()
         .collect()
@@ -2185,22 +2257,32 @@ impl HubChainVerified {
         device_departed_from(
             self.windows.get(&g.group),
             self.epoch(&g.group, g.epoch).map(|e| e.seq),
-            &g.reason,
+            &self.device_removals,
+        )
+    }
+
+    /// Every cause the chain derives for rotating `g`'s current epoch now,
+    /// by the rule [`apply_group_epoch`] applies at the next link.
+    pub(crate) fn rotation_causes(&self, g: &GroupState) -> RotationCauses {
+        RotationCauses::of(
+            self.windows.get(&g.group),
+            &g.members,
+            g.escrow.as_deref(),
+            self.state.escrow.as_ref().map(|e| e.hash.as_str()),
+            |u| self.may_manage_groups(u),
+            self.epoch(&g.group, g.epoch).map(|e| e.seq),
             &self.device_removals,
         )
     }
 
     /// The reason the next `group_epoch` of `g` must give, as
-    /// [`apply_group_epoch`] derives it ([`rotation_reason`]): `None` when
-    /// nothing makes it due, so only `schedule` or `restore` fits. A signer
-    /// whose own link pins a device removal no earlier link did may also give
-    /// `device`.
+    /// [`apply_group_epoch`] derives it ([`RotationCauses::reason`]): `None`
+    /// when nothing makes it due, so only `restore` fits, or `schedule` when
+    /// a rotation policy names the group. A signer whose own link pins a
+    /// device removal no earlier link did, and who could hold the epoch, may
+    /// also give `device`.
     pub fn rotation_reason(&self, g: &GroupState) -> Option<&'static str> {
-        rotation_reason(
-            !self.device_departed(g).is_empty(),
-            !self.departed(g).is_empty(),
-            !self.first_members(g).is_empty(),
-        )
+        self.rotation_causes(g).reason()
     }
 
     /// Whether `g`'s current epoch is memberless: the chain placed nobody in
@@ -4267,7 +4349,7 @@ pub(crate) mod tests {
             };
             let mut next = of(&first, 5);
             next["epoch"] = serde_json::json!(2);
-            next["reason"] = serde_json::json!("schedule");
+            next["reason"] = serde_json::json!("restore");
             let v = hub(&[of(&first, 3), next]).unwrap();
             assert_eq!(v.group_for(kind, &subject).unwrap().group, first);
             assert_eq!(

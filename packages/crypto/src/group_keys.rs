@@ -109,25 +109,22 @@ pub struct RotationPending {
 /// `currentEpochs`) and every client agree on the set.
 fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, RotationPending)> {
     ctx.state().groups.iter().filter_map(|g| {
-        let device_holders = ctx.verified.device_departed(g);
-        let mut departed = ctx.verified.departed(g);
-        departed.extend(device_holders.iter().cloned());
+        // The verifier's own derivation: the reason listed here is the one
+        // `apply_group_epoch` accepts for the next epoch (#3725).
+        let causes = ctx.verified.rotation_causes(g);
+        let reason = causes.reason()?;
+        let mut departed = causes.departed;
+        departed.extend(causes.device.iter().cloned());
         departed.sort();
         departed.dedup();
-        let first_members = ctx.verified.first_members(g);
-        let reason = crate::hub_chain::rotation_reason(
-            !device_holders.is_empty(),
-            !departed.is_empty(),
-            !first_members.is_empty(),
-        )?;
         let pending = RotationPending {
             group: g.group.clone(),
             kind: g.kind.clone(),
             subject: g.subject.clone(),
             epoch: g.epoch,
             departed,
-            device: !device_holders.is_empty(),
-            first_members,
+            device: !causes.device.is_empty(),
+            first_members: causes.first_members,
             reason: reason.to_string(),
         };
         Some((g, pending))
@@ -3121,7 +3118,7 @@ mod tests {
                     kind: Some("user".into()),
                     subject: Some(r.clone()),
                 },
-                "schedule",
+                "restore",
                 None,
             )
             .unwrap();
@@ -4601,16 +4598,8 @@ mod tests {
         let mut e = escrowed(&admin, &device(8));
         let head = head_of(&e.w.users[0]);
         let r =
-            e.kr.rotate_group(
-                &admin,
-                &a,
-                &head,
-                HUB,
-                &purpose("members"),
-                "schedule",
-                None,
-            )
-            .unwrap();
+            e.kr.rotate_group(&admin, &a, &head, HUB, &purpose("members"), "restore", None)
+                .unwrap();
         e.w.b.links.push(r.link.clone());
         let chain = e.w.input();
         let call = |group: &str, epoch: u64, grants: &[Grant]| {
@@ -4842,7 +4831,7 @@ mod tests {
                 kind: None,
                 subject: None,
             },
-            "schedule",
+            "restore",
             None,
         )
         .unwrap();
@@ -5118,7 +5107,7 @@ mod tests {
                 &head_of(&ca),
                 HUB,
                 &purpose("admin"),
-                "schedule",
+                "restore",
                 None,
             )
             .unwrap()
@@ -5428,7 +5417,7 @@ mod tests {
         let mut kr_a = Keyring::new();
         kr_a.load_hub(&w.input()).unwrap();
         let rotation = kr_a
-            .rotate_group(&admin, &a, &head_of(&ca), HUB, &members, "schedule", None)
+            .rotate_group(&admin, &a, &head_of(&ca), HUB, &members, "restore", None)
             .unwrap();
         w.b.links.push(rotation.link.clone());
         let ctx = HubContext::verify(&w.input()).unwrap();

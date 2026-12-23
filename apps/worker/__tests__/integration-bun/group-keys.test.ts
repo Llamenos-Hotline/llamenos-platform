@@ -298,7 +298,7 @@ describe('a group_epoch link from a signer who cannot manage roles is refused (#
     const { hubId } = await hubWithMembers(admin, vol)
     const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
 
-    const rotation = await epochBuiltBy(admin, hubId, { group: members }, 'schedule')
+    const rotation = await epochBuiltBy(admin, hubId, { group: members }, 'restore')
     await expectRefused(hubId, await signedBy(hubId, vol, rotation.link.body))
     const created = await epochBuiltBy(admin, hubId, { kind: 'purpose', subject: 'call-history' }, 'create')
     await expectRefused(hubId, await signedBy(hubId, vol, created.link.body))
@@ -318,13 +318,13 @@ describe('a group_epoch link from a signer who cannot manage roles is refused (#
     await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: 'role-volunteer' })
     const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
     // While they manage roles, an epoch their own keyring signs lands…
-    const whileManaging = await epochBuiltBy(manager, hubId, { group: members }, 'schedule')
+    const whileManaging = await epochBuiltBy(manager, hubId, { group: members }, 'restore')
     await chain.append(hubId, whileManaging.link, { caller: manager.pubkey, grants: whileManaging.grants.filter(g => g.ownerUser === manager.pubkey) })
     expect((await keys.currentEpochs(hubId)).groups.find(g => g.group === members)!.epoch).toBe(2)
 
     // …and once role management is revoked, it is not.
     await appendSigned(hubId, admin, { type: 'role_revoke', user: manager.pubkey, bundle: 'role-manager' })
-    const after = await epochBuiltBy(admin, hubId, { group: members }, 'schedule')
+    const after = await epochBuiltBy(admin, hubId, { group: members }, 'restore')
     await expectRefused(hubId, await signedBy(hubId, manager, after.link.body))
   }, 60_000)
 
@@ -344,7 +344,7 @@ describe('a rotation is appended with its grants (#3247)', () => {
   async function rotateMembers(hubId: string, admin: Client): Promise<V2Rotation> {
     await admin.load(hubId)
     const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
-    return admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: members }, reason: 'schedule' })
+    return admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: members }, reason: 'restore' })
   }
   const withGrants = (caller: string, r: V2Rotation) => ({ caller, grants: r.grants })
 
