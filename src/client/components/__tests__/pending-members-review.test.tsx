@@ -31,6 +31,12 @@ vi.mock('@/lib/admin-jobs', () => ({
   reviewPendingMembers: vi.fn(async () => mocks.reviews),
   approvePendingMember: mocks.approve,
 }))
+// The IPC command the packaged app calls, stood in for by the mock that
+// lib/member-fingerprint.test.ts pins to the crate's vector (#3971).
+vi.mock('@/lib/platform', async () => {
+  const { memberKeyFingerprintMock } = await import('../../../../tests/mocks/member-fingerprint-mock')
+  return { memberKeyFingerprint: async (pubkey: string) => memberKeyFingerprintMock(pubkey) }
+})
 vi.mock('@/lib/role-vocabulary', () => ({
   loadReadableRoles: vi.fn(async () => [{ id: 'role-hub-admin', displayName: 'Hub admin' }]),
 }))
@@ -54,7 +60,25 @@ async function show(reviews: PendingReview[]) {
   await act(async () => {})
 }
 
+// `packages/crypto/tests/fixtures/member-fingerprint.json`'s "alice".
+const ALICE = '69c145f315d29c172a18a318f530b389c0ce45eecd95eaa02ad69ca263e26df4'
+const ALICE_FINGERPRINT = '52845 21697 42724 04151 80552 18124'
+
 describe('PendingMembersReview', () => {
+  it('shows the key fingerprint to compare before approving (#3971)', async () => {
+    await show([review(ALICE, { kind: 'approval', bundles: ['role-hub-admin'] })])
+    const fp = await screen.findByTestId('member-fingerprint')
+    expect(fp.getAttribute('data-fingerprint')).toBe(ALICE_FINGERPRINT)
+    expect(fp.textContent).toContain(ALICE_FINGERPRINT)
+  })
+
+  it('says a listed key is not a device key rather than showing no number (#3971)', async () => {
+    // The fixture's "not-on-curve" negative: 32 bytes, no Ed25519 point.
+    await show([review('02' + '0'.repeat(62), { kind: 'approval', bundles: ['role-hub-admin'] })])
+    expect(await screen.findByTestId('member-fingerprint-invalid')).toBeTruthy()
+    expect(screen.queryByTestId('member-fingerprint')).toBeNull()
+  })
+
   it('shows nothing when no member waits for a decision', async () => {
     await show([])
     expect(screen.queryByTestId('pending-members-review')).toBeNull()

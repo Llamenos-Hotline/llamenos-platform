@@ -9,6 +9,7 @@ import { loadReadableRoles, type ReadableRole } from '@/lib/role-vocabulary'
 import { useToast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { MemberFingerprint } from '@/components/member-fingerprint'
 
 /** How often the list looks again: the same cadence as the waiting view's own check. */
 const RECHECK_MS = 30_000
@@ -91,6 +92,10 @@ export function PendingMembersReview({ onApproved }: { onApproved: () => void })
             <div key={member.pubkey} data-testid="pending-member-row" data-pubkey={member.pubkey} data-decision={decision.kind} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0 space-y-0.5 text-sm">
                 <p className="font-mono">{short(member.pubkey)}</p>
+                <MemberFingerprint
+                  pubkey={member.pubkey}
+                  hint={decision.kind === 'approval' ? t('hubChain.fingerprint.compare') : undefined}
+                />
                 {decision.kind === 'approval' && (
                   <>
                     <p>{t('hubChain.pendingMembers.roles', { roles: decision.bundles.map(roleName).join(', ') })}</p>

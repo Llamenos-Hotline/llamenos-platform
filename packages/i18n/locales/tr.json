@@ -4930,6 +4930,12 @@
       "title": "Bu hub'ı oluşturmayı tamamlayın",
       "description": "Bu hub'ın oluşturulması yarıda kesildi ve kurucu rolünüz özel bir rol. Sahip olacağı izinleri kontrol edin; siz onaylayana kadar hiçbir şey imzalanmaz.",
       "permissions": "İzinler: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Anahtar parmak izi",
+      "compare": "Kişiden cihazında görünen anahtar parmak izini size okumasını isteyin. Yalnızca tüm rakamlar eşleşirse onaylayın.",
+      "own": "Anahtar parmak iziniz. Sizi onaylayacak yönetici bunu kendisine okumanızı isteyecek.",
+      "invalid": "Bu geçerli bir cihaz anahtarı değil. Onaylamayın."
     }
   },
   "_same_as_en": [

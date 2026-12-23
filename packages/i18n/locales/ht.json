@@ -4932,6 +4932,12 @@
       "title": "Fini kreye hub sa a",
       "description": "Kreyasyon hub sa a te entèwonp, epi wòl fondatè ou a se yon wòl pèsonalize. Verifye pèmisyon l ap genyen; anyen pa siyen toutotan ou pa apwouve.",
       "permissions": "Pèmisyon: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Anprent kle a",
+      "compare": "Mande moun nan li pou ou anprent kle aparèy li montre a. Apwouve sèlman si chak chif koresponn.",
+      "own": "Anprent kle ou. Administratè k ap apwouve ou a ap mande w li l pou li.",
+      "invalid": "Sa a se pa yon kle aparèy ki valab. Pa apwouve l."
     }
   },
   "_same_as_en": [

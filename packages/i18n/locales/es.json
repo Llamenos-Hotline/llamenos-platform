@@ -4932,6 +4932,12 @@
       "title": "Terminar de crear este hub",
       "description": "La creación de este hub se interrumpió y tu rol de fundador es personalizado. Comprueba los permisos que tendrá; no se firma nada hasta que lo apruebes.",
       "permissions": "Permisos: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Huella de la clave",
+      "compare": "Pídele que te lea la huella de la clave que muestra su dispositivo. Aprueba solo si coinciden todos los dígitos.",
+      "own": "La huella de tu clave. La persona administradora que te apruebe te pedirá que se la leas.",
+      "invalid": "Esta no es una clave de dispositivo válida. No la apruebes."
     }
   },
   "_same_as_en": [

@@ -4930,6 +4930,12 @@
       "title": "Çêkirina vê hubê temam bike",
       "description": "Çêkirina vê hubê hat birîn, û rola te ya damezrîner roleke taybet e. Destûrên ku dê hebin kontrol bike; heta ku tu erê nekî tiştek nayê îmzekirin.",
       "permissions": "Destûr: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Şopa kilîtê",
+      "compare": "Ji wan bixwaze ku şopa kilîtê ya ku amûra wan nîşan dide ji te re bixwînin. Tenê bipejirîne heke her reqem li hev bên.",
+      "own": "Şopa kilîta te. Rêvebirê ku te dipejirîne dê ji te bixwaze ku tu wê jê re bixwînî.",
+      "invalid": "Ev ne kilîteke amûrê ya derbasdar e. Wê nepejirîne."
     }
   },
   "_same_as_en": [

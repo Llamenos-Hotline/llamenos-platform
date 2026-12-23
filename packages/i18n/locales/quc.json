@@ -4930,6 +4930,12 @@
       "title": "Chakʼisa ubʼanik we hub riʼ",
       "description": "Xqʼat ri ubʼanik we hub riʼ, xuqujeʼ ri apatan rech tikil jun patan bʼanom chawe. Chawilaʼ ri taqanik ri kukʼamo; majun kajuchʼix kʼa ta kaya bʼe chke.",
       "permissions": "Taqanik: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Retal ri lawe'",
+      "compare": "Ta chke chi kesik'ij chawe ri retal ri lawe' ri kuk'utu ri kich'ich'. Chajikib'a' xa we junam konojel ri ajilab'al.",
+      "own": "Ri retal ri alawe'. Ri b'anel kujikib'aj awe kuta chawe chi kask'ij che.",
+      "invalid": "Wa' man are ta jun utz lawe' rech ch'ich'. Mach'ajikib'a'."
     }
   },
   "_same_as_en": [
