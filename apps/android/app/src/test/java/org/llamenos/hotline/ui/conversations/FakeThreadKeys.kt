@@ -45,6 +45,9 @@ class FakeThreadKeys(
      */
     var serverSeals = false
 
+    /** When set, sealing a reply throws it: the keyring's refusal (`epoch_memberless`, …). */
+    var sealRefusal: Throwable? = null
+
     /** When set, a message of conversation `id` opens as `openedTextFor(id)` instead of [openedText]. */
     var openedTextFor: ((conversationId: String) -> String)? = null
 
@@ -61,6 +64,7 @@ class FakeThreadKeys(
 
     override suspend fun seal(hubId: String, conversation: SharedConversation, text: String): SealedReply {
         sealedFor += conversation
+        sealRefusal?.let { throw it }
         return SealedReply(id = REPLY_ID, sealed = if (serverSeals) null else SEALED)
     }
 

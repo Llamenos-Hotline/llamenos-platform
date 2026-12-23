@@ -293,6 +293,9 @@ class ThreadKeysService @Inject constructor(
                 ),
             )
         } catch (e: CryptoException) {
+            // A hub with no admin seals nothing (#3725): the banner says so, and the reply's
+            // failure names it (GroupKeysService.isAdminMemberlessRefusal).
+            if (GroupKeysService.isAdminMemberlessRefusal(e)) hubChain.groupKeys.noteAdminMemberless(hubId)
             if (!serverSeals(conversation.channelType, e)) throw e
             null
         }

@@ -4,6 +4,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
@@ -26,6 +29,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
@@ -163,6 +167,30 @@ class GroupKeysService @Inject constructor(
     private val erasureNoticeLock = Any()
     private val outboxLock = Mutex()
 
+    /** Per hub, the seq of the chain head the keyring last loaded. */
+    private val heads = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val memberlessAt = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /**
+     * The hubs a write was refused in with `epoch_memberless` (wire spec §5.6, #3725) and
+     * whose chain has not moved since: still without an admin as far as this device knows.
+     * A link (the `first_member` rotation) moves the head, so this is never a flag that
+     * outlives the fault.
+     */
+    val adminMemberless: StateFlow<Set<String>> = combine(memberlessAt, heads) { at, head ->
+        at.filter { (hub, seq) -> (head[hub] ?: NO_HEAD) == seq }.keys
+    }.stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), SharingStarted.Eagerly, emptySet())
+
+    /** The keyring has loaded [hubId]'s chain up to [seq]. */
+    internal fun noteChainHead(hubId: String, seq: Long) {
+        heads.update { it + (hubId to seq) }
+    }
+
+    /** A write in [hubId] was refused with `epoch_memberless`: record it at the chain head held now. */
+    fun noteAdminMemberless(hubId: String) {
+        memberlessAt.update { it + (hubId to (heads.value[hubId] ?: NO_HEAD)) }
+    }
+
     /** The refused grants of each hub's last adoption. */
     val keyAlerts: StateFlow<Map<String, List<KeyAlert>>> = _alerts.asStateFlow()
 
@@ -288,6 +316,8 @@ class GroupKeysService @Inject constructor(
         _alerts.value = emptyMap()
         _held.value = emptyMap()
         _required.value = emptyMap()
+        heads.value = emptyMap()
+        memberlessAt.value = emptyMap()
         _pendingWork.value = emptyMap()
         synchronized(erasureNoticeLock) { _erasureRevoked.value = storedErasureNotices() }
     }
@@ -313,6 +343,7 @@ class GroupKeysService @Inject constructor(
     suspend fun sync(hubId: String, chain: JsonObject, state: HubChainState? = null, served: ServedGrants? = null): ServedGrants? {
         if (!cryptoService.isUnlocked) return null
         val me = cryptoService.signingPubkeyHex
+        state?.let { noteChainHead(hubId, it.head.seq.toLong()) }
         _required.value = _required.value + (hubId to state?.groups.orEmpty().filter { me in it.members }.map { HeldEpoch(it.group, it.epoch) })
         cryptoService.v2Call(buildJsonObject { put("op", "loadHub"); put("chain", chain) }.toString())
         // Another user's list says nothing about this one's grants: theirs are read afresh.
@@ -654,12 +685,29 @@ class GroupKeysService @Inject constructor(
         return count
     }
 
-    private companion object {
-        const val TAG = "GroupKeysService"
-        const val GRANT_BATCH = 500
-        const val KEY_OUTBOX = "group-key-grant-outbox"
-        const val KEY_ERASURE_REVOKED = "group-key-erasure-revoked"
-        const val KEY_EPOCH_FIRST_SEEN = "group-key-epoch-first-seen"
-        const val DAY_MS = 24L * 60 * 60 * 1000
+    companion object {
+        private const val TAG = "GroupKeysService"
+        private const val GRANT_BATCH = 500
+        private const val KEY_OUTBOX = "group-key-grant-outbox"
+        private const val KEY_ERASURE_REVOKED = "group-key-erasure-revoked"
+        private const val KEY_EPOCH_FIRST_SEEN = "group-key-epoch-first-seen"
+        private const val DAY_MS = 24L * 60 * 60 * 1000
+
+        /** The head recorded for a hub whose chain the keyring has not loaded. */
+        private const val NO_HEAD = -1L
+
+        /**
+         * The closed code of a write refused while the hub's `admin` group has a
+         * memberless current epoch (wire spec §5.6, #3725).
+         */
+        const val EPOCH_MEMBERLESS = "epoch_memberless"
+
+        /**
+         * Whether [e] is a write refused with [EPOCH_MEMBERLESS]: the crate's refusal on
+         * this device (`v2 rejected (epoch_memberless)`), or the server's answer (its
+         * `code`). Every tier names `admin`, so in a client's write the code means that group.
+         */
+        fun isAdminMemberlessRefusal(e: Throwable): Boolean =
+            ThreadKeysService.rejectionCode(e) == EPOCH_MEMBERLESS || (e as? ApiException)?.errorCode == EPOCH_MEMBERLESS
     }
 }
