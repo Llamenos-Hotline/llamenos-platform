@@ -1989,8 +1989,39 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       mocks.server.set(hub, chain.slice(0, 3))
       // MEMBER's chain is as long as before the restore was claimed, but rewritten at seq 2.
       mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
-      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
+      // The served hub chain is short (`chain_fork`): with a rewritten user chain, the fork stands.
+      const status = await loadHubChain(hub)
+      expect(status.kind).toBe('fork')
+      expect(status.kind === 'fork' && status.detail).toContain('differs from the one this device verified')
       expect(mocks.verifyBehind).not.toHaveBeenCalled()
+    })
+
+    it('a user-chain refusal with a rewritten user chain is refused as diverged, not proved behind', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      mocks.pins.set(H(3), { user: MEMBER, seq: 3 })
+      await deviceVerified(hub, 3)
+      mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
+    })
+
+    it('a later verification never replaces a held user chain with a diverging one', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      mocks.pins.set(H(2), { user: MEMBER, seq: 1 })
+      await deviceVerified(hub, 2)
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
+        expect((await loadHubChain(hub)).kind).toBe('verified')
+        expect(warned).toHaveBeenCalledWith(expect.stringContaining('the held one is kept'))
+      } finally {
+        warned.mockRestore()
+      }
+      const held = (await getHubChainHeld(hub))!.userChains.find(c => c[0].signerPubkey === MEMBER)
+      expect(held?.map(l => l.entryHash)).toEqual(userChain(MEMBER, 2).map(l => l.entryHash))
     })
 
     it('a chain_user_unknown with no held chain to prove from is refused, not forked', async () => {

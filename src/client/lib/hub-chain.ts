@@ -235,10 +235,17 @@ async function rememberVerified(hubId: string, links: HubChainLink[], head: Chai
   const before = await getHubChainHeld(hubId)
   // The user chains are kept as far as this device has seen them: a later
   // verification against a server behind on one keeps the longer one.
-  // A held chain the verified one diverges from is replaced by it: the crate
-  // just verified the hub chain with `userChains`.
-  const merged = mergeUserChains(before?.userChains ?? [], userChains).chains
-  await setHubChainHeld(hubId, { head, links, userChains: mergeUserChains(await heldOwnUserChain(), merged).chains })
+  // Where a served chain diverges from a held one, the HELD one is kept: it is
+  // the evidence a later restore is proved from, and a server must not be
+  // able to replace it by serving another chain. This device's own chain, as
+  // it last verified it, is kept over both.
+  const merged = mergeUserChains(userChains, before?.userChains ?? [])
+  const withOwn = mergeUserChains(merged.chains, await heldOwnUserChain())
+  const diverged = [...merged.diverged, ...withOwn.diverged]
+  if (diverged.length > 0) {
+    console.warn(`[hub-chain] hub ${hubId}: the server's user chain for ${diverged.join(', ')} differs from the one this device holds; the held one is kept`)
+  }
+  await setHubChainHeld(hubId, { head, links, userChains: withOwn.chains })
   if (advances) await setHubChainAnchor(hubId, head)
 }
 
@@ -398,7 +405,9 @@ async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainH
   // A served user chain that is not a prefix or an extension of the one this
   // device holds is a rewritten user chain: not a restore, whatever the hub chain says.
   if (withOwn.diverged.length > 0 || diverged.length > 0) {
-    return refused(hubId, 'chain_user_diverged', `${detail} (not a restore: the server's user chain for ${[...withOwn.diverged, ...diverged].join(', ')} differs from the one this device verified)`)
+    const why = `${detail} (not a restore: the server's user chain for ${[...withOwn.diverged, ...diverged].join(', ')} differs from the one this device verified)`
+    // A fork the crate found stays a fork; a user-chain refusal is refused under its own code.
+    return userChainRefusal ? refused(hubId, 'chain_user_diverged', why) : forked(hubId, why)
   }
   try {
     if (userChainRefusal) {
