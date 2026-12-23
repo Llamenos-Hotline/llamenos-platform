@@ -413,6 +413,22 @@ describe('auth routes', () => {
 
       expect(res.status).toBe(401)
     })
+
+    it('refuses a revoked device key with the uniform authentication failure (#3945)', async () => {
+      mockVerifyAuthToken.mockResolvedValue(true)
+      const { app, services } = createApp()
+      services.identity.isDeviceKeyRevoked.mockResolvedValue(true)
+
+      const res = await app.request('/auth/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkey: 'revoked-key', timestamp: Date.now(), token: 'valid' }),
+      }, defaultEnv)
+
+      expect(res.status).toBe(401)
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
+      expect(services.identity.bootstrapAdmin).not.toHaveBeenCalled()
+    })
   })
 
   describe('GET /me', () => {
