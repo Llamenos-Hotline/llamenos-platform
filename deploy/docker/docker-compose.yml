@@ -51,6 +51,8 @@ x-secrets-preflight: &secrets-preflight
   restart: "no"
   network_mode: none
   read_only: true
+  cap_drop:
+    - ALL
   security_opt:
     - no-new-privileges:true
   entrypoint: ["/bin/sh", "/usr/local/share/llamenos/secrets-preflight.sh"]
@@ -71,15 +73,27 @@ x-tls-preflight: &tls-preflight
   restart: "no"
   network_mode: none
   read_only: true
+  cap_drop:
+    - ALL
   security_opt:
     - no-new-privileges:true
   entrypoint: ["/bin/sh", "/usr/local/share/llamenos/tls-identity-check.sh", "compose"]
   volumes:
     - ./tls-identity-check.sh:/usr/local/share/llamenos/tls-identity-check.sh:ro
 
+# Every long-running service drops all Linux capabilities and cannot gain
+# privileges through setuid binaries. A service that needs one back adds it with
+# `cap_add:` next to the reason. (#3925)
+x-hardened: &hardened
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
 services:
   # ── Core ──────────────────────────────────────────────────
   app:
+    <<: *hardened
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
@@ -276,6 +290,15 @@ services:
       start_period: 30s
 
   postgres:
+    <<: *hardened
+    # The entrypoint starts as root, takes ownership of the data directory and
+    # drops to the postgres user: the capabilities it needs for that, and no more.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
     restart: unless-stopped
     volumes:
@@ -294,6 +317,11 @@ services:
       start_period: 10s
 
   caddy:
+    <<: *hardened
+    # The caddy binary carries the cap_net_bind_service file capability, and the
+    # kernel refuses to exec it once that is outside the bounding set.
+    cap_add:
+      - NET_BIND_SERVICE
     # Digest bump (issue #650, 2026-09-20): refreshes the Alpine package layer
     # (curl/c-ares/libcrypto3/libssl3 CVEs) under the same 2.11.4 tag.
     image: caddy:2.11.4-alpine@sha256:de23def33b17fb5d1290b0f6c2add1d70780e52341896c00a4c8a2a2fe9d355e
@@ -315,6 +343,14 @@ services:
       - ACME_EMAIL=${ACME_EMAIL:-admin@localhost}
     networks:
       - web
+    # Caddy's admin API listens on the loopback only, and answers once the config
+    # is loaded.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     depends_on:
       app:
         condition: service_healthy
@@ -322,6 +358,7 @@ services:
         condition: service_completed_successfully
 
   rustfs:
+    <<: *hardened
     image: rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
     command: server /data --console-address ":9001"
     restart: unless-stopped
@@ -342,6 +379,7 @@ services:
 
   # ── Optional: ntfy push relay (UnifiedPush for Android) ───
   ntfy:
+    <<: *hardened
     image: binwiederhier/ntfy:v2.11.0@sha256:4a7d0f0adc6d5d9fc36e64ab55ef676e76e124a2bdd50ce115b6d9c1c7430294
     profiles: ["push"]
     restart: unless-stopped
@@ -367,6 +405,7 @@ services:
 
   # ── Optional: Whisper Transcription ───────────────────────
   whisper:
+    <<: *hardened
     # NOTE: "0.4.1" was never a published tag (see #722) — no bare/untagged
     # release exists for this image, only -cpu/-cuda variants. Pinned to
     # 0.4.0-cpu (the earliest published 0.4.x patch, matching the cpu default
@@ -409,6 +448,16 @@ services:
   # bump it, add the new digest there with its Asterisk version, and bump
   # ASTERISK_VERSION / ASTERISK_SHA256 in that Dockerfile to match.
   asterisk:
+    <<: *hardened
+    # Starts as root to hand its state directories to the asterisk user (CHOWN,
+    # and FOWNER/DAC_OVERRIDE for the chmod and the writes into them), then drops
+    # to that user itself (SETUID, SETGID).
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     # Built from the vetted upstream image plus the DNS resolver module it ships
     # without (#1690): see Dockerfile.asterisk. The digest pin and its #1687
     # floor now live there.
@@ -516,6 +565,7 @@ services:
       start_period: 15s
 
   sip-bridge:
+    <<: *hardened
     profiles: ["asterisk"]
     build:
       context: ../../sip-bridge
@@ -548,6 +598,11 @@ services:
 
   # ── Optional: Kamailio SIP Proxy (telephony profile) ──────
   kamailio:
+    <<: *hardened
+    # Runs as root and writes into directories the image gives to the kamailio
+    # user (its control socket under /run/kamailio among them).
+    cap_add:
+      - DAC_OVERRIDE
     # NOTE: "kamailio/kamailio" does not exist on Docker Hub (only
     # kamailio-ci/kamailio-store, neither suitable for production) and ":5.7"
     # was never a published tag anywhere (see #722). The project's official
@@ -641,6 +696,11 @@ services:
 
   # ── Optional: CoTURN STUN/TURN relay (telephony profile) ──
   coturn:
+    <<: *hardened
+    # The turnserver binary carries the cap_net_bind_service file capability, and
+    # the kernel refuses to exec it once that is outside the bounding set.
+    cap_add:
+      - NET_BIND_SERVICE
     image: coturn/coturn:4@sha256:867607152c6ed9504a0b59a2546a9bd2872dcf74313b3bc6cf9b69cc81be6fb3  # pinned 2026-05-18
     profiles: ["telephony"]
     restart: unless-stopped
@@ -784,6 +844,7 @@ services:
   # Sentry-compatible error tracking. Clients send crash reports here.
   # Enable with: docker compose --profile monitoring up -d
   glitchtip:
+    <<: *hardened
     image: glitchtip/glitchtip:v4.1@sha256:0803e1820215905c305cd0e7c497e5bbdbb2c2c65fcbe6bdc131f4538b8ed048
     profiles: ["monitoring"]
     restart: unless-stopped
@@ -814,6 +875,7 @@ services:
       start_period: 30s
 
   glitchtip-worker:
+    <<: *hardened
     image: glitchtip/glitchtip:v4.1@sha256:0803e1820215905c305cd0e7c497e5bbdbb2c2c65fcbe6bdc131f4538b8ed048
     profiles: ["monitoring"]
     restart: unless-stopped
@@ -837,6 +899,13 @@ services:
         condition: service_healthy
 
   glitchtip-redis:
+    <<: *hardened
+    # The entrypoint starts as root, takes ownership of /data and drops to the
+    # redis user.
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
     image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     profiles: ["monitoring"]
     restart: unless-stopped
@@ -851,6 +920,7 @@ services:
 
   # ── Optional: Signal Messaging + Notifications ──────────
   signal-cli:
+    <<: *hardened
     image: bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9
     profiles: ["signal"]
     restart: unless-stopped
@@ -893,6 +963,7 @@ services:
       start_period: 20s
 
   signal-notifier:
+    <<: *hardened
     profiles: ["signal"]
     build:
       context: ../../signal-notifier
@@ -1022,6 +1093,8 @@ services:
     profiles: ["signal"]
     restart: "no"
     read_only: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     entrypoint: ["/bin/sh", "/usr/local/share/llamenos/notifier-db-init.sh"]
