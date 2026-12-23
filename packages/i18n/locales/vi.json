@@ -4935,8 +4935,8 @@
     },
     "fingerprint": {
       "label": "Dấu vân tay khóa",
-      "compare": "Hãy nhờ họ đọc cho bạn dấu vân tay khóa hiển thị trên thiết bị của họ. Chỉ phê duyệt nếu mọi chữ số đều khớp.",
-      "own": "Dấu vân tay khóa của bạn. Quản trị viên phê duyệt bạn sẽ nhờ bạn đọc cho họ.",
+      "compare": "Hãy nhờ họ đọc cho bạn dấu vân tay khóa hiển thị trên thiết bị của họ. Chỉ phê duyệt hoặc thay đổi vai trò của họ nếu mọi chữ số đều khớp.",
+      "own": "Dấu vân tay khóa của bạn. Quản trị viên phê duyệt bạn hoặc thay đổi vai trò của bạn có thể nhờ bạn đọc cho họ, để kiểm tra rằng họ có đúng khóa của bạn.",
       "invalid": "Đây không phải là khóa thiết bị hợp lệ. Đừng phê duyệt."
     }
   },

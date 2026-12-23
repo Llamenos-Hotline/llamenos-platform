@@ -4933,8 +4933,8 @@
     },
     "fingerprint": {
       "label": "Anahtar parmak izi",
-      "compare": "Kişiden cihazında görünen anahtar parmak izini size okumasını isteyin. Yalnızca tüm rakamlar eşleşirse onaylayın.",
-      "own": "Anahtar parmak iziniz. Sizi onaylayacak yönetici bunu kendisine okumanızı isteyecek.",
+      "compare": "Kişiden cihazında görünen anahtar parmak izini size okumasını isteyin. Kişiyi yalnızca tüm rakamlar eşleşirse onaylayın veya rollerini değiştirin.",
+      "own": "Anahtar parmak iziniz. Sizi onaylayan veya rollerinizi değiştiren bir yönetici, anahtarınızın kendisinde olduğunu doğrulamak için bunu kendisine okumanızı isteyebilir.",
       "invalid": "Bu geçerli bir cihaz anahtarı değil. Onaylamayın."
     }
   },

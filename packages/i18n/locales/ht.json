@@ -4935,8 +4935,8 @@
     },
     "fingerprint": {
       "label": "Anprent kle a",
-      "compare": "Mande moun nan li pou ou anprent kle aparèy li montre a. Apwouve sèlman si chak chif koresponn.",
-      "own": "Anprent kle ou. Administratè k ap apwouve ou a ap mande w li l pou li.",
+      "compare": "Mande moun nan li pou ou anprent kle aparèy li montre a. Apwouve l oswa chanje wòl li sèlman si chak chif koresponn.",
+      "own": "Anprent kle ou. Yon administratè k ap apwouve ou oswa k ap chanje wòl ou ka mande w li l pou li, pou l verifye se kle ou li genyen.",
       "invalid": "Sa a se pa yon kle aparèy ki valab. Pa apwouve l."
     }
   },

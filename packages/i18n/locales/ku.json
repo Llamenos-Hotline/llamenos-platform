@@ -4933,8 +4933,8 @@
     },
     "fingerprint": {
       "label": "Şopa kilîtê",
-      "compare": "Ji wan bixwaze ku şopa kilîtê ya ku amûra wan nîşan dide ji te re bixwînin. Tenê bipejirîne heke her reqem li hev bên.",
-      "own": "Şopa kilîta te. Rêvebirê ku te dipejirîne dê ji te bixwaze ku tu wê jê re bixwînî.",
+      "compare": "Ji wan bixwaze ku şopa kilîtê ya ku amûra wan nîşan dide ji te re bixwînin. Tenê heke her reqem li hev bên wan bipejirîne an rolên wan biguherîne.",
+      "own": "Şopa kilîta te. Rêvebirê ku te dipejirîne an rolên te diguherîne dikare ji te bixwaze ku tu wê jê re bixwînî, da ku kontrol bike ku kilîta te li cem wî ye.",
       "invalid": "Ev ne kilîteke amûrê ya derbasdar e. Wê nepejirîne."
     }
   },

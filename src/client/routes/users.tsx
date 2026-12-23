@@ -411,7 +411,7 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
         <div className="min-w-0 flex-1">
           <Link to="/users/$pubkey" params={{ pubkey: user.pubkey }} data-testid="volunteer-row-name-link" className="text-sm font-medium hover:underline">{user.name} <span className="font-mono text-xs text-muted-foreground">({user.pubkey.slice(0, 8)})</span></Link>
           {/* Changing a role signs a grant for this key (#3971): the number to compare first. */}
-          <MemberFingerprint pubkey={user.pubkey} />
+          <MemberFingerprint pubkey={user.pubkey} hint={t('hubChain.fingerprint.compare')} />
           {user.phone && (
             <p className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
               {showPhone ? user.phone : maskedPhone(user.phone)}

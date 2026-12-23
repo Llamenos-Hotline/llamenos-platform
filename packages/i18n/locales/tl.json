@@ -4935,8 +4935,8 @@
     },
     "fingerprint": {
       "label": "Fingerprint ng key",
-      "compare": "Hilingin sa kanila na basahin sa iyo ang fingerprint ng key na ipinapakita ng kanilang device. Aprubahan lang kung tugma ang bawat digit.",
-      "own": "Ang fingerprint ng iyong key. Hihilingin ng admin na mag-aapruba sa iyo na basahin mo ito sa kanila.",
+      "compare": "Hilingin sa kanila na basahin sa iyo ang fingerprint ng key na ipinapakita ng kanilang device. Aprubahan sila o baguhin ang kanilang mga role lang kung tugma ang bawat digit.",
+      "own": "Ang fingerprint ng iyong key. Maaaring hilingin ng admin na nag-aapruba sa iyo o nagbabago ng iyong mga role na basahin mo ito sa kanila, para matiyak na nasa kanila ang iyong key.",
       "invalid": "Hindi ito wastong device key. Huwag itong aprubahan."
     }
   },

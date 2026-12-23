@@ -4935,8 +4935,8 @@
     },
     "fingerprint": {
       "label": "Empreinte de la clé",
-      "compare": "Demandez-lui de vous lire l'empreinte de clé affichée sur son appareil. N'approuvez que si tous les chiffres correspondent.",
-      "own": "L'empreinte de votre clé. L'admin qui vous approuve vous demandera de la lui lire.",
+      "compare": "Demandez-lui de vous lire l'empreinte de clé affichée sur son appareil. N'approuvez cette personne ou ne modifiez ses rôles que si tous les chiffres correspondent.",
+      "own": "L'empreinte de votre clé. Un admin qui vous approuve ou modifie vos rôles peut vous demander de la lui lire, pour vérifier qu'il a bien votre clé.",
       "invalid": "Ce n'est pas une clé d'appareil valide. Ne l'approuvez pas."
     }
   },

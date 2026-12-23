@@ -4935,8 +4935,8 @@
     },
     "fingerprint": {
       "label": "Schlüssel-Fingerabdruck",
-      "compare": "Bitte die Person, dir den Schlüssel-Fingerabdruck vorzulesen, den ihr Gerät anzeigt. Bestätige nur, wenn jede Ziffer übereinstimmt.",
-      "own": "Dein Schlüssel-Fingerabdruck. Die Admin-Person, die dich bestätigt, bittet dich, ihn vorzulesen.",
+      "compare": "Bitte die Person, dir den Schlüssel-Fingerabdruck vorzulesen, den ihr Gerät anzeigt. Bestätige sie oder ändere ihre Rollen nur, wenn jede Ziffer übereinstimmt.",
+      "own": "Dein Schlüssel-Fingerabdruck. Eine Admin-Person, die dich bestätigt oder deine Rollen ändert, kann dich bitten, ihn vorzulesen, um zu prüfen, dass sie deinen Schlüssel hat.",
       "invalid": "Das ist kein gültiger Geräteschlüssel. Nicht bestätigen."
     }
   },
