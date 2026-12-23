@@ -427,6 +427,33 @@ final class InviteEnrollmentTests: XCTestCase {
         XCTAssertTrue(InviteStubURLProtocol.requests().isEmpty, "nothing was sent")
     }
 
+    /// #3975: the deep link the browser invite page's "Open in app" redirects to carries
+    /// the anchor, and it goes through the same hub check and pin as a pasted link.
+    func testADeepLinksAnchorIsCheckedAgainstTheHubAndPinned() async throws {
+        let chain = HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService())
+        api.hubChain = chain
+        KeychainService().delete(key: KeychainKey.hubChainAnchors)
+        addTeardownBlock { KeychainService().delete(key: KeychainKey.hubChainAnchors) }
+        let link = try XCTUnwrap(URL(string: "llamenos://hub-invite?code=\(code)&anchor=hub-1.7.\(linkAnchor.hash)"))
+
+        validation(#"{"valid":true,"hubId":"hub-2"}"#)
+        enrollment.receive(deepLink: link)
+        let mismatch = await enrollment.validate()
+        XCTAssertEqual(mismatch, localized("onboarding_invite_hub_mismatch"))
+        XCTAssertFalse(enrollment.hasPendingInvite)
+
+        validation(#"{"valid":true,"hubId":"hub-1"}"#)
+        enrollment.receive(deepLink: link)
+        let error = await enrollment.validate()
+        XCTAssertNil(error)
+        try unlock()
+        InviteStubURLProtocol.reset { _ in .status(200, #"{"ok":true,"hubId":"hub-1","pending":true}"#) }
+        let redeemed = await enrollment.redeem()
+        XCTAssertTrue(redeemed)
+        XCTAssertEqual(try chain.anchor(hubId: "hub-1"), linkAnchor)
+        XCTAssertNil(try chain.anchor(hubId: "hub-2"))
+    }
+
     /// #3975: with no chain service to pin with, an anchored link is not redeemed — the
     /// pin is never skipped silently.
     func testAnAnchoredLinkIsNotRedeemedWithoutAChainServiceToPinIt() async throws {

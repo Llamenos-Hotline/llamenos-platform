@@ -118,6 +118,17 @@ final class InviteEnrollmentService {
     /// What the login screen's invite field holds. A deep link fills it too.
     var input: String = ""
 
+    /// A `llamenos://hub-invite` deep link arrived — tapped in a message, or the
+    /// redirect the browser invite page's "Open in app" sends (#2385). The whole link
+    /// fills the field, its `anchor` included, so validating it runs the same
+    /// parse-then-check-the-hub path as a pasted link (#3975, wire spec §5.7): dropping
+    /// the anchor here would leave an anchored invite to trust on first use. A link
+    /// that does not parse — a damaged or repeated anchor included — fills the field
+    /// too, so validating it tells the user it was refused rather than dropping it.
+    func receive(deepLink url: URL) {
+        input = url.absoluteString
+    }
+
     /// The validated invite waiting to be redeemed, nil when there is none.
     private(set) var code: String?
     /// The anchor the validated invite's link carried, if it was a link (#3133).
@@ -202,6 +213,10 @@ final class InviteEnrollmentService {
     func redeem() async -> Bool {
         guard let code else { return true }
         guard !isRedeeming else { return false }
+        // Read once, before any await: a new link validated while this redemption is
+        // suspended must never mix its anchor or hub into this one (#3975).
+        let linkAnchor = anchor
+        let linkHubID = validatedHubID
         isRedeeming = true
         redeemError = nil
         defer { isRedeeming = false }
@@ -224,10 +239,10 @@ final class InviteEnrollmentService {
             // Pinned only for the hub the validation named, and never skipped: without a
             // chain service to pin with, the redemption is not sent (#3975).
             var hubChain: HubChainService?
-            if let anchor {
-                guard anchor.hub == validatedHubID else { throw InviteHubMismatch() }
+            if let linkAnchor {
+                guard linkAnchor.hub == linkHubID else { throw InviteHubMismatch() }
                 guard let chain = apiService.hubChain else { throw InviteAnchorUnpinnable() }
-                try await chain.trustInviteAnchor(anchor)
+                try await chain.trustInviteAnchor(linkAnchor)
                 hubChain = chain
             }
             let redeemed: RedeemInviteResponse = try await apiService.publicRequest(
@@ -237,8 +252,8 @@ final class InviteEnrollmentService {
             // pinned for that hub too. The inviter vouched for one chain only, and the
             // other hub's chain cannot contain that link, so it stays a fork after the
             // error screen is gone, never taken on first use.
-            if let anchor, let hubChain, anchor.hub != redeemed.hubID {
-                try await hubChain.trustInviteAnchor(InviteAnchor(hash: anchor.hash, hub: redeemed.hubID, seq: anchor.seq))
+            if let linkAnchor, let hubChain, linkAnchor.hub != redeemed.hubID {
+                try await hubChain.trustInviteAnchor(InviteAnchor(hash: linkAnchor.hash, hub: redeemed.hubID, seq: linkAnchor.seq))
                 throw HubChainService.AnchorFork(description: "invite anchor names another hub")
             }
             finish()
