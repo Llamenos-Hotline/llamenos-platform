@@ -179,16 +179,29 @@ function OnboardingPage() {
   // only before this device has minted a key and redeemed an invite. From
   // 'keypair' on, the account exists and the recovery key on screen is the only
   // copy, so a link arriving then is ignored rather than allowed to discard it.
+  //
+  // Keyed on the anchor as well as the code (#3975): the same code arriving
+  // again with a different anchor — or with one where it first had none — is a
+  // different link, and redeeming it with the first link's anchor would pin the
+  // wrong one or none at all. What the first link validated is cleared, and a
+  // validation still in flight for it is discarded when it answers.
   const stepRef = useRef(step)
   stepRef.current = step
+  const validationSeq = useRef(0)
   useEffect(() => {
     if (!urlCode) return
     if (stepRef.current === 'keypair' || stepRef.current === 'backup' || stepRef.current === 'done') return
+    validationSeq.current++
     validatingRef.current = false
+    setInviteCode('')
+    setInviteAnchor(null)
+    setInviteHubId(undefined)
+    setInviteData(null)
     setStep('loading')
-  }, [urlCode])
+  }, [urlCode, urlAnchor])
 
   const runValidation = useCallback(() => {
+    const seq = ++validationSeq.current
     const code = urlCode ? normalizeInviteCode(urlCode) : null
     if (!code) {
       setErrorRetryable(false)
@@ -208,6 +221,8 @@ function OnboardingPage() {
       return
     }
     void checkInvite(code).then(result => {
+      // A newer link superseded this one while it was being checked.
+      if (seq !== validationSeq.current) return
       if (result.ok && !inviteAnchorMatchesHub(anchor, result.hubId)) {
         // The link pairs this code with another hub's anchor: refused before
         // anything is pinned (#3975, wire spec §5.7).

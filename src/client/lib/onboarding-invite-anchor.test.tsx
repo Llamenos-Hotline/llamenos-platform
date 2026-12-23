@@ -143,6 +143,32 @@ describe('the invite link\'s anchor at onboarding', () => {
     expect(await getHubChainAnchor('hub-0')).toBeNull()
   })
 
+  it('is the second link\'s when the same code arrives again, now with an anchor', async () => {
+    page.search = { code: CODE }
+    const { rerender } = render(<Onboarding />)
+    await screen.findByTestId('onboarding-get-started')
+    expect(page.validated).toBe(1)
+    page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+    page.redeem = admittedTo('hub-1')
+    rerender(<Onboarding />)
+    await createPinAndRedeem('onboarding-download-backup')
+    // Re-validated, so the anchor was checked against the hub before pinning.
+    expect(page.validated).toBe(2)
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+  })
+
+  it('is re-checked when the same code arrives again with another hub\'s anchor', async () => {
+    const { rerender } = render(<Onboarding />)
+    await screen.findByTestId('onboarding-get-started')
+    page.search = { code: CODE, anchor: `hub-2.7.${HASH}` }
+    rerender(<Onboarding />)
+    await screen.findByTestId('onboarding-error')
+    expect(screen.getByTestId('onboarding-error-message').textContent).toBe('onboarding.inviteHubMismatch')
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
+  })
+
   // #3975: a link pairing a valid code with another hub's anchor would pin a
   // wrong anchor for that other hub on a fresh device, which would then see
   // that hub as forked until it is wiped.
