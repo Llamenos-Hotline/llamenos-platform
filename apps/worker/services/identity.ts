@@ -49,7 +49,7 @@ import type {
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
 import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
-import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceKeyRevokedError, DeviceNotInChainError, DEVICE_ADDING_LINKS, namesDevice, revokeDeviceKeys, revokedDeviceKeysAmong, type DeviceKeyClaim } from '../lib/device-key-claims'
+import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError, DEVICE_ADDING_LINKS, namesDevice, revokeDeviceKeys, revokedDeviceKeysAmong, type DeviceKeyClaim } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
 import { isRevokedSigningKey } from '../lib/revoked-signing-keys'
@@ -81,6 +81,13 @@ import {
 import { decideDeviceRegistration } from '../lib/device-eviction'
 import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
 import { getUserHpkeRecipients } from '../lib/device-recipients'
+/**
+ * Refusal for revoking the account's own signing key or the requesting device
+ * (#3945). Until #3051 gives devices their own keys, linked devices share the
+ * identity key, so one linked device cannot be revoked separately.
+ */
+export const UNREVOCABLE_DEVICE_MESSAGE = 'This device signs with the account identity key or made this request, and cannot be revoked'
+
 const INVITE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 const CHALLENGE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 const PROVISION_ROOM_TTL_MS = 5 * 60 * 1000 // 5 minutes
@@ -2028,11 +2035,9 @@ export class IdentityService {
         ...(data.ed25519Pubkey ? [{ key: data.ed25519Pubkey, kind: 'signing' as const }] : []),
         ...(data.x25519Pubkey ? [{ key: data.x25519Pubkey, kind: 'encryption' as const }] : []),
       ]
-      // #3945: a revoked device stays revoked. Registering its keys again would
-      // make it an HPKE recipient once more, so it is refused, not overwritten.
-      if ((await revokedDeviceKeysAmong(tx, presented.map(k => k.key))).length > 0) {
-        throw new ServiceError(409, new DeviceKeyRevokedError().message)
-      }
+      // A key another user holds, or a revoked device's (#3945) — registering
+      // it again would make that device an HPKE recipient once more — is
+      // refused by the claim, with one message for both.
       try {
         await claimDeviceKeys(tx, pubkey, presented)
       } catch (e) {
@@ -2231,6 +2236,8 @@ export class IdentityService {
       sigchainSeqNo?: number
       sigchainPrevHash?: string
     },
+    /** The signing key the revoke request authenticated with. */
+    requestingDevicePubkey?: string,
   ): Promise<{ hubIds: string[]; pukRotationNeeded: boolean; devicePubkey: string | null } | null> {
     return await this.db.transaction(async (tx) => {
       // Verify device belongs to caller. FOR UPDATE locks the device row so
@@ -2247,7 +2254,7 @@ export class IdentityService {
 
       // Get user's hub memberships for key rotation
       const [user] = await tx
-        .select({ hubRoles: users.hubRoles })
+        .select({ hubRoles: users.hubRoles, pubkey: users.pubkey })
         .from(users)
         .where(eq(users.pubkey, pubkey))
         .limit(1)
@@ -2255,6 +2262,17 @@ export class IdentityService {
       const hubIds = user?.hubRoles
         ? (user.hubRoles as Array<{ hubId: string }>).map(hr => hr.hubId)
         : []
+
+      // Revocation is permanent. Revoking the account's own signing key would
+      // lock out every device that signs with it — until #3051 gives each
+      // device its own key, that is every linked device — with no way to enrol
+      // again, and for the ADMIN_PUBKEY account the instance would lose its
+      // super-admin. Revoking the device making the request locks the caller
+      // out mid-request. Both are refused here, not left to the client.
+      const target = device.ed25519Pubkey?.toLowerCase()
+      if (target && (target === user?.pubkey.toLowerCase() || target === requestingDevicePubkey?.toLowerCase())) {
+        throw new ServiceError(409, UNREVOCABLE_DEVICE_MESSAGE)
+      }
 
       // 1. Append device_remove sigchain link (if client provided signed data).
       //

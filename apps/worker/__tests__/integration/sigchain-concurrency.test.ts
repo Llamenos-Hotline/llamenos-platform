@@ -365,7 +365,7 @@ describe('IdentityService.revokeDevice racing a concurrent sigchain append (#114
       const [deviceRow] = await testSql`SELECT id FROM devices WHERE id = ${deviceId}`
       if (revokeResult.status === 'fulfilled') {
         expect(deviceRow).toBeUndefined()
-        expect(revokeResult.value).toEqual({ hubIds: [], pukRotationNeeded: true })
+        expect(revokeResult.value).toEqual({ hubIds: [], pukRotationNeeded: true, devicePubkey })
         expect(persisted[persisted.length - 1].linkType).toBe('device_remove')
         expect(persisted[persisted.length - 1].payload).toEqual({
           deviceId,

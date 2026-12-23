@@ -135,6 +135,8 @@ auth.post('/bootstrap',
     const bootstrapUrl = new URL(c.req.url)
     const isValid = await verifyAuthToken({ pubkey: body.pubkey, timestamp: body.timestamp, token: body.token, nonce: body.nonce }, c.req.method, bootstrapUrl.pathname)
     if (!isValid) return c.json({ error: 'Authentication failed' }, 401)
+    // Every route that acts on an Ed25519 signature refuses a revoked device key (#3945).
+    if (await services.identity.isDeviceKeyRevoked(body.pubkey)) return c.json({ error: 'Authentication failed' }, 401)
 
     // Check if admin already exists
     const { hasAdmin } = await services.identity.hasAdmin()

@@ -20,13 +20,17 @@ export interface DeviceKeyClaim {
   kind: 'signing' | 'encryption'
 }
 
-/** A write named a device key another user already holds. */
+/**
+ * A write named a device key it may not claim: one another user already holds
+ * (#2496), or one whose device was revoked (#3945). Both get this one message,
+ * which names neither the other user nor the key: a refusal must not tell the
+ * caller whose key it tried to register (user identity protection), nor
+ * whether a key it holds was revoked.
+ */
 export class DeviceKeyReusedError extends Error {
   readonly status = 409 as const
   constructor() {
-    // Names neither the other user nor the key: a refusal must not tell the
-    // caller whose key it tried to register (user identity protection).
-    super('device key is already registered to another user (#2496)')
+    super('device key is held by another user or by a revoked device (#2496, #3945)')
     this.name = 'DeviceKeyReusedError'
   }
 }
@@ -64,6 +68,13 @@ export function deviceKeysNamedBy(link: { signerPubkey?: string; payload: unknow
  * creation on, so a member who has seen it could otherwise claim it first and
  * lock its owner out of their own genesis.
  *
+ * A revoked device's key (#3945) is refused too, for any user: revocation is
+ * permanent, so a registration or a sigchain `device_add` /
+ * `recovery-device-add` cannot put that device back, and a revoked device
+ * cannot sign a link. The one exception is `removing`: the keys of the device a
+ * `device_remove` link takes off the chain, which may be revoked already (the
+ * server revokes a device with or without a signed link).
+ *
  * A user's claims are written under a lock on their `users` row, taken first.
  * The two claimants order their locks the same way through it: a device
  * registration holds the row FOR UPDATE before claiming, and a sigchain append
@@ -76,10 +87,14 @@ export async function claimDeviceKeys(
   tx: Tx,
   userPubkey: string,
   keys: readonly DeviceKeyClaim[],
+  removing: readonly string[] = [],
 ): Promise<void> {
   if (keys.length === 0) return
   await tx.select({ pubkey: users.pubkey }).from(users).where(eq(users.pubkey, userPubkey)).for('key share')
   const unique = [...new Map(keys.map(k => [k.key.toLowerCase(), { key: k.key.toLowerCase(), kind: k.kind }])).values()]
+  const removed = new Set(removing.map(k => k.toLowerCase()))
+  const revoked = await revokedDeviceKeysAmong(tx, unique.map(k => k.key).filter(k => !removed.has(k)))
+  if (revoked.length > 0) throw new DeviceKeyReusedError()
   const identities = await tx
     .select({ pubkey: users.pubkey })
     .from(users)
@@ -128,15 +143,6 @@ export async function revokedDeviceKeysAmong(db: Database | Tx, keys: readonly s
     .from(deviceKeyClaims)
     .where(and(inArray(deviceKeyClaims.key, keys.map(k => k.toLowerCase())), isNotNull(deviceKeyClaims.revokedAt)))
   return rows.map(r => r.key)
-}
-
-/** A registration named a key whose device was revoked (#3945). */
-export class DeviceKeyRevokedError extends Error {
-  readonly status = 409 as const
-  constructor() {
-    super('device key belongs to a revoked device and cannot be registered again (#3945)')
-    this.name = 'DeviceKeyRevokedError'
-  }
 }
 
 /** The sigchain link types that put a device on a user's chain. */

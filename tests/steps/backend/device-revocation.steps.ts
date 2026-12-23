@@ -1,36 +1,41 @@
 /**
  * Revoking a device ends every session and key it holds (#3945).
  *
- * The phone is the member's signing key: it signs requests and registers the
- * passkey whose real ceremony (tests/helpers/software-authenticator.ts) signs
- * it in. The laptop is a second registered device with keys of its own; it
- * has no way to sign requests as the member yet (fresh per-device signing keys
- * are #1972), so its session is minted bound to its key by the dev surface,
- * the one seeded step here.
+ * The phone is the member's identity signing key: it signs requests and
+ * registers the passkey whose real ceremony (tests/helpers/software-authenticator.ts)
+ * signs it in. The laptop is a second registered device with keys of its own;
+ * it has no way to sign requests as the member yet (fresh per-device signing
+ * keys are #1972), so its session is minted bound to its key by the dev
+ * surface, the one seeded step here. The laptop registers a passkey of its own
+ * through that session.
+ *
+ * The phone is the device that cannot be revoked: its key is the account's
+ * identity key, which until #3051 every linked device signs with.
  */
 import { expect, type APIRequestContext } from '@playwright/test'
-import { ed25519 } from '@noble/curves/ed25519.js'
-import { buildAuthMessage, randomAuthNonce } from '@shared/auth-message'
-import { bytesToHex, hexToBytes } from '@shared/encoding'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import { Given, When, Then, Before, getState, setState } from './fixtures'
 import { setLastResponse } from './shared-state'
 import {
+  ADMIN_SEED,
+  apiPost,
   authHeaders,
   createUserViaApi,
   devPost,
   generateTestKeypair,
   readJsonResponse,
+  redeemInviteViaApi,
   registerDeviceKeyViaApi,
   simulatedClientIp,
 } from '../../api-helpers'
+import { inviteFieldsViaChain } from '../../hub-chain-helpers'
 import { devSurfaceHeaders, harnessClientHeaders } from '../../dev-surface-secret'
 import { assertPasskey, createPasskey, type SoftwareCredential } from '../../helpers/software-authenticator'
 
 const BASE_URL = process.env.TEST_HUB_URL ?? 'http://localhost:3000'
 
 interface Member { seedHex: string; pubkey: string }
-interface Laptop { ed25519Pubkey: string; x25519Pubkey: string }
+interface Laptop { seedHex: string; ed25519Pubkey: string; x25519Pubkey: string }
 interface Device { id: string; ed25519Pubkey: string | null }
 type Response = { status: number; data: unknown }
 
@@ -41,10 +46,13 @@ interface RevocationState {
   phoneDeviceId?: string
   laptopDeviceId?: string
   passkey?: SoftwareCredential
+  laptopPasskey?: SoftwareCredential
   phoneSession?: string
   laptopSession?: string
-  signIns: Response[]
+  laptopPasskeySession?: string
   passkeySignIn?: Response
+  inviteCode?: string
+  redemption?: Response
 }
 
 const STATE_KEY = 'device_revocation'
@@ -56,7 +64,7 @@ function required<T>(value: T | undefined, what: string): T {
 }
 
 Before(async ({ world }) => {
-  setState<RevocationState>(world, STATE_KEY, { clientIp: simulatedClientIp(), signIns: [] })
+  setState<RevocationState>(world, STATE_KEY, { clientIp: simulatedClientIp() })
 })
 
 // ── Requests ────────────────────────────────────────────────────────
@@ -128,12 +136,37 @@ async function listDevices(request: APIRequestContext, world: Record<string, unk
 
 // ── Passkeys ────────────────────────────────────────────────────────
 
-async function passkeySignIn(request: APIRequestContext, world: Record<string, unknown>): Promise<Response> {
+async function passkeySignIn(request: APIRequestContext, world: Record<string, unknown>, passkey: SoftwareCredential): Promise<Response> {
   const options = await send(request, world, 'POST', '/api/webauthn/login/options', null, {})
   expect(options.status).toBe(200)
   const { challenge, challengeId } = options.data as { challenge: string; challengeId: string }
-  const assertion: AuthenticationResponseJSON = assertPasskey(required(getS(world).passkey, 'passkey'), challenge, new URL(BASE_URL).origin)
+  const assertion: AuthenticationResponseJSON = assertPasskey(passkey, challenge, new URL(BASE_URL).origin)
   return send(request, world, 'POST', '/api/webauthn/login/verify', null, { assertion, challengeId })
+}
+
+/** Register a passkey through `as`, then sign in with it; the credential and the passkey session. */
+async function registerPasskeyAndSignIn(
+  request: APIRequestContext,
+  world: Record<string, unknown>,
+  as: Credential,
+  label: string,
+): Promise<{ credential: SoftwareCredential; session: string }> {
+  const options = await send(request, world, 'POST', '/api/webauthn/register/options', as, {})
+  expect(options.status).toBe(200)
+  const registration = options.data as Parameters<typeof createPasskey>[0] & { challengeId: string }
+  const { credential, response } = createPasskey(registration, new URL(BASE_URL).origin)
+  const attestation: RegistrationResponseJSON = response
+  const verified = await send(request, world, 'POST', '/api/webauthn/register/verify', as, {
+    attestation, challengeId: registration.challengeId, label,
+  })
+  expect(verified).toEqual({ status: 200, data: { ok: true } })
+  const signIn = await passkeySignIn(request, world, credential)
+  expect(signIn.status).toBe(200)
+  return { credential, session: (signIn.data as { token: string }).token }
+}
+
+async function revoke(request: APIRequestContext, world: Record<string, unknown>, deviceId: string, as: Credential): Promise<Response> {
+  return send(request, world, 'POST', `/api/devices/${deviceId}/revoke`, as, { confirm: true })
 }
 
 // ── Given ───────────────────────────────────────────────────────────
@@ -144,10 +177,11 @@ Given('a member whose phone and laptop are both registered devices', async ({ re
   s.member = { seedHex: member.seedHex, pubkey: member.pubkey }
   await registerDeviceKeyViaApi(request, member.seedHex)
 
-  const laptop: Laptop = { ed25519Pubkey: generateTestKeypair().pubkey, x25519Pubkey: generateTestKeypair().pubkey }
+  const signing = generateTestKeypair()
+  const laptop: Laptop = { seedHex: signing.seedHex, ed25519Pubkey: signing.pubkey, x25519Pubkey: generateTestKeypair().pubkey }
   s.laptop = laptop
   const registered = await send(request, world, 'POST', '/api/devices/register', { key: member.seedHex }, {
-    platform: 'desktop', deviceName: 'Laptop', ...laptop,
+    platform: 'desktop', deviceName: 'Laptop', ed25519Pubkey: laptop.ed25519Pubkey, x25519Pubkey: laptop.x25519Pubkey,
   })
   expect(registered.status).toBe(204)
 
@@ -158,21 +192,9 @@ Given('a member whose phone and laptop are both registered devices', async ({ re
 
 Given('the member has signed in on the phone with a passkey the phone registered', async ({ request, world }) => {
   const s = getS(world)
-  const member = required(s.member, 'member')
-  const options = await send(request, world, 'POST', '/api/webauthn/register/options', { key: member.seedHex }, {})
-  expect(options.status).toBe(200)
-  const registration = options.data as Parameters<typeof createPasskey>[0] & { challengeId: string }
-  const { credential, response } = createPasskey(registration, new URL(BASE_URL).origin)
-  const attestation: RegistrationResponseJSON = response
-  const verified = await send(request, world, 'POST', '/api/webauthn/register/verify', { key: member.seedHex }, {
-    attestation, challengeId: registration.challengeId, label: 'Phone',
-  })
-  expect(verified).toEqual({ status: 200, data: { ok: true } })
+  const { credential, session } = await registerPasskeyAndSignIn(request, world, { key: required(s.member, 'member').seedHex }, 'Phone')
   s.passkey = credential
-
-  const signIn = await passkeySignIn(request, world)
-  expect(signIn.status).toBe(200)
-  s.phoneSession = (signIn.data as { token: string }).token
+  s.phoneSession = session
 })
 
 Given('the laptop holds a session of its own', async ({ request, world }) => {
@@ -185,52 +207,60 @@ Given('the laptop holds a session of its own', async ({ request, world }) => {
   s.laptopSession = data.token
 })
 
-// ── When ────────────────────────────────────────────────────────────
-
-When('the member revokes the phone from the laptop', async ({ request, world }) => {
+Given('the laptop has signed in with a passkey the laptop registered', async ({ request, world }) => {
   const s = getS(world)
-  const res = await send(request, world, 'POST', `/api/devices/${required(s.phoneDeviceId, 'phone device')}/revoke`,
-    { session: required(s.laptopSession, 'laptop session') }, { confirm: true })
-  expect(res.status).toBe(200)
+  const { credential, session } = await registerPasskeyAndSignIn(request, world, { session: required(s.laptopSession, 'laptop session') }, 'Laptop')
+  s.laptopPasskey = credential
+  s.laptopPasskeySession = session
 })
+
+Given("an invite to the member's hub exists", async ({ request, world, workerHub }) => {
+  const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
+    hubId: workerHub,
+    name: 'Revoked Redeemer', phone: '+15550103945', roleIds: ['role-volunteer'],
+    ...(await inviteFieldsViaChain(request, workerHub, ADMIN_SEED, ['role-volunteer'])),
+  }, ADMIN_SEED)
+  expect(res.status).toBe(201)
+  getS(world).inviteCode = res.data.invite.code
+})
+
+// ── When ────────────────────────────────────────────────────────────
 
 When('the member revokes the laptop from the phone', async ({ request, world }) => {
   const s = getS(world)
-  const res = await send(request, world, 'POST', `/api/devices/${required(s.laptopDeviceId, 'laptop device')}/revoke`,
-    { key: required(s.member, 'member').seedHex }, { confirm: true })
+  const res = await revoke(request, world, required(s.laptopDeviceId, 'laptop device'), { key: required(s.member, 'member').seedHex })
   expect(res.status).toBe(200)
 })
 
-/** A sign-in signed by `seedHex`, sent from this scenario's own client (login is rate limited per client). */
-async function signInWith(request: APIRequestContext, world: Record<string, unknown>, seedHex: string): Promise<Response> {
-  const pubkey = bytesToHex(ed25519.getPublicKey(hexToBytes(seedHex)))
-  const timestamp = Date.now()
-  const nonce = randomAuthNonce()
-  const token = bytesToHex(ed25519.sign(buildAuthMessage(pubkey, timestamp, 'POST', '/api/auth/login', nonce), hexToBytes(seedHex)))
-  return send(request, world, 'POST', '/api/auth/login', null, { pubkey, timestamp, nonce, token })
-}
-
-When('the phone signs in with its key', async ({ request, world }) => {
+When('the member tries to revoke the phone from the laptop', async ({ request, world }) => {
   const s = getS(world)
-  s.signIns.push(await signInWith(request, world, required(s.member, 'member').seedHex))
+  setLastResponse(world, await revoke(request, world, required(s.phoneDeviceId, 'phone device'), { session: required(s.laptopSession, 'laptop session') }))
 })
 
-When('the phone signs in with its passkey again', async ({ request, world }) => {
-  getS(world).passkeySignIn = await passkeySignIn(request, world)
+When('the laptop tries to revoke itself', async ({ request, world }) => {
+  const s = getS(world)
+  setLastResponse(world, await revoke(request, world, required(s.laptopDeviceId, 'laptop device'), { session: required(s.laptopSession, 'laptop session') }))
+})
+
+When('the laptop signs in with its passkey again', async ({ request, world }) => {
+  const s = getS(world)
+  s.passkeySignIn = await passkeySignIn(request, world, required(s.laptopPasskey, 'laptop passkey'))
 })
 
 When("the phone registers the laptop's keys as a device", async ({ request, world }) => {
   const s = getS(world)
+  const laptop = required(s.laptop, 'laptop')
   setLastResponse(world, await send(request, world, 'POST', '/api/devices/register', { key: required(s.member, 'member').seedHex }, {
-    platform: 'desktop', deviceName: 'Laptop', ...required(s.laptop, 'laptop'),
+    platform: 'desktop', deviceName: 'Laptop', ed25519Pubkey: laptop.ed25519Pubkey, x25519Pubkey: laptop.x25519Pubkey,
   }))
 })
 
-// ── Then ────────────────────────────────────────────────────────────
-
-Then("the phone's passkey session is refused on every authenticated route", async ({ request, world }) => {
-  await expectRefusedEverywhere(request, world, { session: required(getS(world).phoneSession, 'phone session') })
+When("the laptop's key redeems the invite", async ({ request, world }) => {
+  const s = getS(world)
+  s.redemption = await redeemInviteViaApi(request, required(s.inviteCode, 'invite'), required(s.laptop, 'laptop').seedHex, s.clientIp)
 })
+
+// ── Then ────────────────────────────────────────────────────────────
 
 Then("the phone's passkey session still works on every authenticated route", async ({ request, world }) => {
   await expectWorksEverywhere(request, world, { session: required(getS(world).phoneSession, 'phone session') })
@@ -240,35 +270,31 @@ Then("the laptop's session is refused on every authenticated route", async ({ re
   await expectRefusedEverywhere(request, world, { session: required(getS(world).laptopSession, 'laptop session') })
 })
 
-Then("the laptop's session still works on every authenticated route", async ({ request, world }) => {
-  await expectWorksEverywhere(request, world, { session: required(getS(world).laptopSession, 'laptop session') })
+Then("the laptop's passkey session is refused on every authenticated route", async ({ request, world }) => {
+  await expectRefusedEverywhere(request, world, { session: required(getS(world).laptopPasskeySession, 'laptop passkey session') })
 })
 
-Then("requests signed by the phone's key are refused on every authenticated route", async ({ request, world }) => {
-  await expectRefusedEverywhere(request, world, { key: required(getS(world).member, 'member').seedHex })
+Then("the laptop's session still works on every authenticated route", async ({ request, world }) => {
+  await expectWorksEverywhere(request, world, { session: required(getS(world).laptopSession, 'laptop session') })
 })
 
 Then("requests signed by the phone's key still work on every authenticated route", async ({ request, world }) => {
   await expectWorksEverywhere(request, world, { key: required(getS(world).member, 'member').seedHex })
 })
 
-Then('the sign-in is refused exactly as a sign-in by a key nobody holds is', async ({ request, world }) => {
-  const s = getS(world)
-  const revoked = required(s.signIns[0], 'sign-in by the revoked key')
-  const stranger = await signInWith(request, world, generateTestKeypair().seedHex)
-  expect(stranger).toEqual({ status: 401, data: { error: 'Authentication failed' } })
-  expect(revoked).toEqual(stranger)
-})
-
 Then('that passkey sign-in is refused', async ({ world }) => {
   expect(getS(world).passkeySignIn).toEqual({ status: 401, data: { error: 'Authentication failed' } })
 })
 
-Then('the member has no passkeys left', async ({ request, world }) => {
+Then("the member's only passkey is the phone's", async ({ request, world }) => {
   const s = getS(world)
-  const { status, data } = await send(request, world, 'GET', '/api/webauthn/credentials', { session: required(s.laptopSession, 'laptop session') })
+  const { status, data } = await send(request, world, 'GET', '/api/webauthn/credentials', { key: required(s.member, 'member').seedHex })
   expect(status).toBe(200)
-  expect((data as { credentials: unknown[] }).credentials).toEqual([])
+  expect((data as { credentials: Array<{ label: string }> }).credentials.map(c => c.label)).toEqual(['Phone'])
+})
+
+Then('the redemption is refused with the uniform authentication failure', async ({ world }) => {
+  expect(getS(world).redemption).toEqual({ status: 401, data: { error: 'Authentication failed' } })
 })
 
 Then("the member's devices are the phone alone", async ({ request, world }) => {
@@ -277,15 +303,24 @@ Then("the member's devices are the phone alone", async ({ request, world }) => {
   expect(devices.map(d => d.id)).toEqual([required(s.phoneDeviceId, 'phone device')])
 })
 
-Then("the member's session list names the phone for the passkey session and the laptop for the laptop's session", async ({ request, world }) => {
+Then("the member's devices are the phone and the laptop", async ({ request, world }) => {
+  const s = getS(world)
+  const devices = await listDevices(request, world, { key: required(s.member, 'member').seedHex })
+  expect(devices.map(d => d.id).sort()).toEqual([required(s.phoneDeviceId, 'phone device'), required(s.laptopDeviceId, 'laptop device')].sort())
+})
+
+Then("the member's session list names the phone for the phone's passkey session and the laptop for both of the laptop's sessions", async ({ request, world }) => {
   const s = getS(world)
   const { status, data } = await send(request, world, 'GET', '/api/sessions', { session: required(s.laptopSession, 'laptop session') })
   expect(status).toBe(200)
   const sessions = (data as { sessions: Array<{ deviceId: string | null; isCurrent: boolean }> }).sessions
-  expect(sessions.map(x => ({ deviceId: x.deviceId, isCurrent: x.isCurrent })).sort((a, b) => Number(a.isCurrent) - Number(b.isCurrent))).toEqual([
+  const key = (x: { deviceId: string | null; isCurrent: boolean }) => `${Number(x.isCurrent)}:${x.deviceId}`
+  const byKey = (a: { deviceId: string | null; isCurrent: boolean }, b: { deviceId: string | null; isCurrent: boolean }) => key(a).localeCompare(key(b))
+  expect(sessions.map(x => ({ deviceId: x.deviceId, isCurrent: x.isCurrent })).sort(byKey)).toEqual([
     { deviceId: required(s.phoneDeviceId, 'phone device'), isCurrent: false },
+    { deviceId: required(s.laptopDeviceId, 'laptop device'), isCurrent: false },
     { deviceId: required(s.laptopDeviceId, 'laptop device'), isCurrent: true },
-  ])
+  ].sort(byKey))
   const devices = await listDevices(request, world, { session: required(s.laptopSession, 'laptop session') })
   expect(devices.filter(d => (d as Device & { isCurrent: boolean }).isCurrent).map(d => d.id)).toEqual([s.laptopDeviceId])
 })

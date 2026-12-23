@@ -282,6 +282,7 @@ devicesRoutes.post('/:id/revoke',
       },
       400: { description: 'Confirmation required' },
       404: { description: 'Device not found or not owned by caller' },
+      409: { description: 'The device signs with the account identity key or made this request' },
       429: { description: 'Rate limit exceeded (3/hour)' },
     },
   }),
@@ -302,7 +303,7 @@ devicesRoutes.post('/:id/revoke',
       sigchainHash: body.sigchainHash,
       sigchainSeqNo: body.sigchainSeqNo,
       sigchainPrevHash: body.sigchainPrevHash,
-    })
+    }, c.get('devicePubkey'))
 
     if (!result) return c.json({ error: 'Device not found' }, 404)
 
