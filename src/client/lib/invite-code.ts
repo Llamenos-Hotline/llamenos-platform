@@ -54,18 +54,21 @@ const ANCHOR_PARAM = 'anchor'
 const ANCHOR = /^([0-9a-z][0-9a-z-]{0,63})\.([1-9][0-9]{0,15})\.([0-9a-f]{64})$/
 
 /**
- * The anchor a link's `anchor` parameter names: `null` when the link carries
- * none, `undefined` when it carries one that does not parse. A damaged anchor
- * refuses the whole link (#3975): falling back to the bare code would quietly
- * turn a link the inviter anchored into trust on first use.
+ * The anchor a link's `anchor` parameters name: `null` when the link carries
+ * none, `undefined` when it carries one that does not parse or carries more
+ * than one (§5.7 step 1 — iOS and Android refuse a repeated anchor too). A
+ * damaged anchor refuses the whole link (#3975): falling back to the bare code
+ * would quietly turn a link the inviter anchored into trust on first use, and
+ * taking the first of two would let whoever appended one choose which counts.
  */
-function parseAnchor(raw: string | null): InviteAnchor | null | undefined {
-  if (raw === null) return null
-  const m = ANCHOR.exec(raw)
+function parseAnchor(raw: readonly string[]): InviteAnchor | null | undefined {
+  if (raw.length === 0) return null
+  if (raw.length > 1) return undefined
+  const m = ANCHOR.exec(raw[0])
   return m ? { hub: m[1], seq: Number(m[2]), hash: m[3] } : undefined
 }
 
-function linkInvite(code: string | null, hubOrigin: string | null, rawAnchor: string | null): ParsedInvite | null {
+function linkInvite(code: string | null, hubOrigin: string | null, rawAnchor: readonly string[]): ParsedInvite | null {
   const anchor = parseAnchor(rawAnchor)
   return code && anchor !== undefined ? { code, hubOrigin, anchor } : null
 }
@@ -91,10 +94,10 @@ export function parseInvite(raw: string): ParsedInvite | null {
     return null
   }
   if (url.protocol === 'https:' || url.protocol === 'http:') {
-    return linkInvite(normalizeInviteCode(url.searchParams.get('code') ?? ''), url.origin, url.searchParams.get(ANCHOR_PARAM))
+    return linkInvite(normalizeInviteCode(url.searchParams.get('code') ?? ''), url.origin, url.searchParams.getAll(ANCHOR_PARAM))
   }
   if (url.protocol === `${DEEP_LINK_SCHEME}:` && url.host === DEEP_LINK_INVITE_HOST && (url.pathname === '' || url.pathname === '/')) {
-    return linkInvite(normalizeInviteCode(url.searchParams.get('code') ?? url.searchParams.get('token') ?? ''), null, url.searchParams.get(ANCHOR_PARAM))
+    return linkInvite(normalizeInviteCode(url.searchParams.get('code') ?? url.searchParams.get('token') ?? ''), null, url.searchParams.getAll(ANCHOR_PARAM))
   }
   return null
 }

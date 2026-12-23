@@ -91,6 +91,15 @@ describe('buildInviteLink', () => {
     }
   })
 
+  it('refuses a link that repeats its anchor, even when both copies are well formed (§5.7 step 1)', () => {
+    const a = `hub-1.7.${'c'.repeat(64)}`
+    const b = `hub-2.9.${'d'.repeat(64)}`
+    for (const [first, second] of [[a, b], [a, a], [a, 'junk']]) {
+      expect(parseInvite(`https://hub.example.org/onboarding?code=${CODE}&anchor=${first}&anchor=${second}`)).toBeNull()
+      expect(parseInvite(`llamenos://hub-invite?code=${CODE}&anchor=${first}&anchor=${second}`)).toBeNull()
+    }
+  })
+
   it('round-trips through parseInvite', () => {
     expect(parseInvite(buildInviteLink(CODE, 'https://hub.example.org:8443')))
       .toEqual({ code: CODE, hubOrigin: 'https://hub.example.org:8443', anchor: null })
