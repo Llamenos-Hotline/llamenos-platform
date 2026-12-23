@@ -338,6 +338,12 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         }
         XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "web", refusal: pending))
         XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "sms", refusal: Refusal(description: "v2 rejected (stale_epoch): no")))
+        // A server behind this device after a restore (#3729): the same, carrier channels only.
+        let behind = HubChainService.ChainError.serverBehind(hubId: "hub-1")
+        XCTAssertTrue(ThreadKeysService.serverSeals(channelType: "sms", refusal: behind))
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "web", refusal: behind))
+        // A fork or a refused chain is never handed to the server.
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "sms", refusal: HubChainService.ChainError.sealingStopped(hubId: "hub-1")))
         // A web thread's reply never carries its plaintext to the server.
         XCTAssertNil(SendMessageRequest.reply(id: "m", sealed: RecordingThreadKeys.tier, text: "hi", channelType: "web").plaintextForSending)
         XCTAssertEqual(SendMessageRequest.reply(id: "m", sealed: nil, text: "hi", channelType: "sms").plaintextForSending, "hi")

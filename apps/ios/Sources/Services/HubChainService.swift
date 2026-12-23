@@ -41,9 +41,13 @@ final class HubChainService: @unchecked Sendable {
 
     enum ChainError: LocalizedError, Equatable {
         case sealingStopped(hubId: String)
+        /// Sealing waits because the hub's server is BEHIND this device — restored from a
+        /// backup, missing links this device verified (#3729). A reply a carrier transmits
+        /// falls back to the server's seal then (`ThreadKeysService.serverSeals`).
+        case serverBehind(hubId: String)
         var errorDescription: String? {
             switch self {
-            case .sealingStopped:
+            case .sealingStopped, .serverBehind:
                 return NSLocalizedString("hub_chain_alert_sealing_stopped", comment: "Sealing stopped in a hub whose chain is not verified")
             }
         }
@@ -143,7 +147,14 @@ final class HubChainService: @unchecked Sendable {
     /// genesis, and the head they end at — as the crate named it (a
     /// verification's head, or the head of a link this device signed), so
     /// whether a link extends them is decided without reading a link field.
-    struct HeldChain { let head: Head; let links: [Any] }
+    struct HeldChain {
+        let head: Head
+        let links: [Any]
+        /// The user chains `links` were verified with, each only as far as it was
+        /// verified (#3729): a `behind` verdict is proved from these, never from a fresh
+        /// fetch — a restored server serves only the users its own shorter chain names.
+        let userChains: [Any]
+    }
 
     /// `hubId`'s held chain — this device's own record, kept beside the anchor,
     /// so a server restored from a backup can be proved merely behind. Fails
@@ -152,17 +163,17 @@ final class HubChainService: @unchecked Sendable {
         guard let data = try keychainService.retrieve(key: KeychainKey.hubChainHeldPrefix + hubId) else { return nil }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let head = object["head"] as? [String: Any], let seq = head["seq"] as? Int, let hash = head["hash"] as? String,
-              let links = object["links"] as? [Any] else {
+              let links = object["links"] as? [Any], let userChains = object["userChains"] as? [Any] else {
             throw HeldChainUnreadable()
         }
-        return HeldChain(head: Head(seq: seq, hash: hash), links: links)
+        return HeldChain(head: Head(seq: seq, hash: hash), links: links, userChains: userChains)
     }
 
     /// The held chain this device stored cannot be read: "could not check", never "no links".
     struct HeldChainUnreadable: Error {}
 
-    private func storeHeld(hubId: String, head: Head, links: [Any]) throws {
-        let object: [String: Any] = ["head": ["seq": head.seq, "hash": head.hash], "links": links]
+    private func storeHeld(hubId: String, head: Head, links: [Any], userChains: [Any]) throws {
+        let object: [String: Any] = ["head": ["seq": head.seq, "hash": head.hash], "links": links, "userChains": userChains]
         try keychainService.store(key: KeychainKey.hubChainHeldPrefix + hubId, data: try JSONSerialization.data(withJSONObject: object))
     }
 
@@ -171,11 +182,17 @@ final class HubChainService: @unchecked Sendable {
     /// checked BEFORE the links are written (a refused head never replaces
     /// them), and they are written before the anchor, so the held chain always
     /// reaches it.
-    private func rememberVerified(hubId: String, links: [Any], head: Head) throws {
+    private func rememberVerified(hubId: String, links: [Any], head: Head, userChains: [Any]) throws {
+        let verified = verifiedPrefixes(links: links, userChains: userChains)
+        let own = try heldOwnUserChain()
         lock.lock(); defer { lock.unlock() }
         var all = try anchors()
         let forward = try Self.advances(all[hubId], to: head)
-        try storeHeld(hubId: hubId, head: head, links: links)
+        // Each user chain is kept as far as it was verified; where a served one diverges
+        // from a held one the HELD one is kept, and this device's own chain over both.
+        let before = try held(hubId: hubId)?.userChains ?? []
+        let merged = Self.mergeUserChains(held: Self.mergeUserChains(held: verified, served: before).chains, served: own).chains
+        try storeHeld(hubId: hubId, head: head, links: links, userChains: merged)
         guard forward else { return }
         all[hubId] = head
         try keychainService.store(key: KeychainKey.hubChainAnchors, data: try JSONEncoder().encode(all))
@@ -188,7 +205,10 @@ final class HubChainService: @unchecked Sendable {
     /// not added, and the next verification re-records the chain.
     private func rememberAppended(hubId: String, link: Any, prev: Head, head: Head) throws {
         if let current = try self.held(hubId: hubId), current.head == prev {
-            try storeHeld(hubId: hubId, head: head, links: current.links + [link])
+            // This device signed `link` on its own user chain's verified head: that chain
+            // is held with it, so a restore that loses both is proved behind (#3729).
+            let userChains = Self.mergeUserChains(held: current.userChains, served: try heldOwnUserChain()).chains
+            try storeHeld(hubId: hubId, head: head, links: current.links + [link], userChains: userChains)
         }
         try advanceAnchor(hubId: hubId, head: head)
     }
@@ -264,6 +284,104 @@ final class HubChainService: @unchecked Sendable {
         return served
     }
 
+    // MARK: - Held user chains (#3729)
+
+    /// The user a user chain belongs to — its genesis signer, as the crate keys it.
+    private static func chainUser(_ chain: [Any]) -> String? {
+        ((chain.first as? [String: Any])?["signerPubkey"] as? String)?.lowercased()
+    }
+
+    private static func linkHash(_ link: Any) -> String? { OwnUserChain.linkHash(link) }
+
+    /// One user chain per user from `held` and `served`. Where one is a prefix of the
+    /// other the longer is kept: a restored server serves a prefix of a chain this device
+    /// verified, a user who linked a device since serves a longer one. Where they DIFFER
+    /// the served one is kept and the user is named in `diverged` — a rewritten user
+    /// chain, never a restore.
+    static func mergeUserChains(held: [Any], served: [Any]) -> (chains: [Any], diverged: [String]) {
+        var order: [String] = []
+        var byUser: [String: [Any]] = [:]
+        var diverged: [String] = []
+        for case let chain as [Any] in held {
+            guard let user = chainUser(chain) else { continue }
+            if byUser[user] == nil { order.append(user) }
+            byUser[user] = chain
+        }
+        for case let chain as [Any] in served {
+            guard let user = chainUser(chain) else { continue }
+            guard let kept = byUser[user] else { order.append(user); byUser[user] = chain; continue }
+            let (short, long) = kept.count <= chain.count ? (kept, chain) : (chain, kept)
+            let prefix = short.indices.allSatisfy { linkHash(short[$0]) != nil && linkHash(short[$0]) == linkHash(long[$0]) }
+            if prefix {
+                byUser[user] = long
+            } else {
+                diverged.append(user)
+                byUser[user] = chain
+            }
+        }
+        return (order.compactMap { byUser[$0] }, diverged)
+    }
+
+    private struct ChainState: Decodable { let userPubkey: String; let headSeq: Int; let headHash: String }
+
+    /// Each of `userChains` cut to the part that is verified: the whole chain when the
+    /// crate verifies it alone (`verifySigchain`), so a device removal past every pinned
+    /// head is kept as evidence; otherwise up to the highest head any of `links` pins for
+    /// that user, which the verification of `links` matched by hash. A tail neither check
+    /// covers is never held — a server can append anything there.
+    private func verifiedPrefixes(links: [Any], userChains: [Any]) -> [Any] {
+        var pinned: [String: Int] = [:]
+        for case let link as [String: Any] in links {
+            guard let user = (link["signerUser"] as? String)?.lowercased(),
+                  let seq = (link["signerUserHead"] as? [String: Any])?["seq"] as? Int else { continue }
+            pinned[user] = max(pinned[user] ?? 0, seq)
+        }
+        var out: [Any] = []
+        for case let chain as [Any] in userChains {
+            guard let user = Self.chainUser(chain) else { continue }
+            if let data = try? crate(["op": "verifySigchain", "links": chain]),
+               let state = try? JSONDecoder().decode(ChainState.self, from: data),
+               state.userPubkey.lowercased() == user, state.headSeq == chain.count,
+               state.headHash == Self.linkHash(chain[chain.count - 1]) {
+                out.append(chain)
+            } else if let upTo = pinned[user], upTo > 0, chain.count >= upTo {
+                out.append(Array(chain.prefix(upTo)))
+            }
+        }
+        return out
+    }
+
+    /// The user chains to verify `hubId`'s served chain with: the served ones, each
+    /// extended by the one this device holds for that user (beside the held chain, or its
+    /// own) where the served one is a prefix of it. A truncated user chain — one that
+    /// leaves out a device removal this device has seen, or that a restore lost — is not
+    /// believed over what this device verified. `diverged` names each user whose served
+    /// chain rewrites a held one: user chains are append-only, so the hub is refused.
+    private func knownUserChains(hubId: String, served: [Any]) throws -> (chains: [Any], diverged: [String]) {
+        let held = Self.mergeUserChains(held: try self.held(hubId: hubId)?.userChains ?? [], served: try heldOwnUserChain())
+        let merged = Self.mergeUserChains(held: held.chains, served: served)
+        return (merged.chains, Array(Set(held.diverged + merged.diverged)).sorted())
+    }
+
+    private static func divergedDetail(_ users: [String]) -> String {
+        "the server's user chain for \(users.joined(separator: ", ")) differs from the one this device verified"
+    }
+
+    // MARK: - This device's own user chain (#3729)
+
+    private var ownChain: OwnUserChain { OwnUserChain(keychainService: keychainService, apiService: apiService) }
+
+    private func heldOwnUserChain() throws -> [Any] {
+        guard let own = try ownChain.held(), !own.links.isEmpty else { return [] }
+        return [own.links]
+    }
+
+    /// Re-submit this device's own lost user-chain links, if the server is behind on them.
+    private func resubmitLostOwnLinks() async throws {
+        guard let own = try ownChain.held() else { return }
+        try await ownChain.resubmitLost(user: own.user, served: try await userChain(of: own.user))
+    }
+
     private var verifiedStates: [String: HubChainVerified] = [:]
 
     /// The crate's verified answer for `hubId`'s chain, from this device's last
@@ -319,7 +437,8 @@ final class HubChainService: @unchecked Sendable {
         if links.isEmpty {
             return record(hubId, anchor.map { .fork("the server serves no chain, but this device verified seq \($0.seq)") } ?? .none)
         }
-        var chain: [String: Any] = ["links": links, "userChains": try await userChains(for: links)]
+        let known = try knownUserChains(hubId: hubId, served: try await userChains(for: links))
+        var chain: [String: Any] = ["links": links, "userChains": known.chains]
         if let anchor { chain["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
         var request = chain
         request["op"] = "verify"
@@ -330,8 +449,13 @@ final class HubChainService: @unchecked Sendable {
             guard verified.hub == hubId else {
                 return record(hubId, .refused(code: "chain_hub_mismatch", detail: "the served chain is hub \(verified.hub)'s"))
             }
+            // A valid chain served with a user chain that rewrites one this device verified
+            // is refused: nothing is stored, the anchor does not move (#3729).
+            guard known.diverged.isEmpty else {
+                return record(hubId, .refused(code: "chain_user_diverged", detail: Self.divergedDetail(known.diverged)))
+            }
             let head = Head(seq: verified.head.seq, hash: verified.head.hash)
-            try rememberVerified(hubId: hubId, links: links, head: head)
+            try rememberVerified(hubId: hubId, links: links, head: head, userChains: known.chains)
             lock.withLock { verifiedStates[hubId] = verified }
             // The keyring follows every verification: a new epoch is adopted on the
             // chain event, not at the next unlock (#2831). A key failure is logged and
@@ -350,7 +474,14 @@ final class HubChainService: @unchecked Sendable {
         } catch {
             let code = Self.rejectionCode(error)
             let detail = String(describing: error)
-            if code == "chain_fork" { return try await forkOrBehind(hubId: hubId, links: links, anchor: anchor, forkDetail: detail) }
+            if code == "chain_fork" {
+                return try await forkOrBehind(hubId: hubId, links: links, anchor: anchor, forkDetail: detail, userChains: known.chains, diverged: known.diverged)
+            }
+            if !known.diverged.isEmpty {
+                return record(hubId, .refused(code: "chain_user_diverged", detail: "\(detail) (\(Self.divergedDetail(known.diverged)))"))
+            }
+            // A signer's user chain neither the server nor this device holds far enough
+            // (`chain_user_head`, `chain_user_unknown`) is refused, never a fork (#3729).
             return record(hubId, .refused(code: code, detail: detail))
         }
         // A grant this chain does not vouch for may be ahead of it: a rotation can commit
@@ -365,22 +496,31 @@ final class HubChainService: @unchecked Sendable {
     /// the verification that found the hub behind.
     private var resubmits: [String: [Any]] = [:]
 
-    /// A served chain without this device's anchor: a fork, unless the crate
-    /// finds it a strict prefix of the held chain — a server restored from a
-    /// backup (wire spec §5.7 "Server behind", #3717). The crate decides
-    /// (`verifyBehind`) and verifies the held chain from genesis while it does;
-    /// a different link at any seq, or a held chain that does not reach the
-    /// anchor or verify, stays a fork. A user chain that cannot be fetched
-    /// throws, as for the verification it follows: "could not check".
-    private func forkOrBehind(hubId: String, links: [Any], anchor: Head?, forkDetail: String) async throws -> Status {
+    /// The codes for a signer's user chain the verifier was not given far enough (#3729).
+    private static let userChainCodes: Set<String> = ["chain_user_head", "chain_user_unknown"]
+
+    /// A served chain without this device's anchor: a fork, unless the crate finds it a
+    /// strict prefix of the held chain — a server restored from a backup (wire spec §5.7
+    /// "Server behind", #3717). The crate decides (`verifyBehind`) and verifies the held
+    /// chain from genesis while it does; a different link at any seq, a held chain that
+    /// does not reach the anchor or verify, or a served user chain that rewrites a held
+    /// one (`diverged`), stays a fork. `userChains` are the held ones extended by the
+    /// served ones (`knownUserChains`) — never a fresh fetch of the held links' signers,
+    /// which a restored server refuses for a signer its shorter chain does not name
+    /// (#3729). A held link whose signer's user chain is still not far enough is refused,
+    /// never a fork: no link is in dispute.
+    private func forkOrBehind(hubId: String, links: [Any], anchor: Head?, forkDetail: String, userChains: [Any], diverged: [String]) async throws -> Status {
         guard let anchor, let heldLinks = try self.held(hubId: hubId)?.links, !heldLinks.isEmpty else {
             return record(hubId, .fork(forkDetail))
+        }
+        guard diverged.isEmpty else {
+            return record(hubId, .fork("\(forkDetail) (not a restore: \(Self.divergedDetail(diverged)))"))
         }
         let request: [String: Any] = [
             "op": "verifyBehind",
             "links": links,
             "held": heldLinks,
-            "userChains": try await userChains(for: heldLinks),
+            "userChains": userChains,
             "anchor": ["seq": anchor.seq, "hash": anchor.hash],
         ]
         do {
@@ -396,6 +536,10 @@ final class HubChainService: @unchecked Sendable {
         } catch is DecodingError {
             return record(hubId, .refused(code: "invalid_input", detail: "unreadable crate answer"))
         } catch {
+            let code = Self.rejectionCode(error)
+            if Self.userChainCodes.contains(code) {
+                return record(hubId, .refused(code: code, detail: "\(forkDetail) (a restore could not be proved: \(String(describing: error)))"))
+            }
             // Not a strict prefix of a chain this device verified: the fork stands.
             return record(hubId, .fork("\(forkDetail) (not a restore: \(String(describing: error)))"))
         }
@@ -414,6 +558,9 @@ final class HubChainService: @unchecked Sendable {
             for attempt in 1...Self.appendAttempts {
                 let status = try await self.loadNow(hubId: hubId)
                 guard case .behind = status else { return status }
+                // This user's own lost user-chain links go in first: the hub links
+                // re-submitted next may pin them (#3729).
+                try await self.resubmitLostOwnLinks()
                 let lost = self.lock.withLock { self.resubmits[hubId] ?? [] }
                 do {
                     for link in lost {
@@ -460,6 +607,7 @@ final class HubChainService: @unchecked Sendable {
         default:
             status = try await load(hubId: hubId)
         }
+        if case .behind = status { throw ChainError.serverBehind(hubId: hubId) }
         guard case .verified = status else { throw ChainError.sealingStopped(hubId: hubId) }
     }
 
@@ -468,16 +616,18 @@ final class HubChainService: @unchecked Sendable {
     private struct VerifiedHead: Decodable { let activeDevicePubkeys: [String]; let headSeq: Int; let headHash: String }
 
     /// This device's user-chain head, verified in Rust, with this device active in it.
+    /// A server restored from a backup — its copy of this user's chain a strict prefix of
+    /// the one this device verified — is given the lost links back first (#3729), so this
+    /// device signs on its real head; the verified chain is then held for the next restore.
     private func ownHead(user: String) async throws -> Head {
-        let (status, body) = try await apiService.rawRequest(method: "GET", path: "/api/users/\(user)/sigchain", body: nil)
-        guard status == 200,
-              let response = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-              let served = response["links"] as? [Any] else {
-            throw APIError.requestFailed(statusCode: status, body: body)
-        }
+        var served = try await userChain(of: user)
+        if try await ownChain.resubmitLost(user: user, served: served) { served = try await userChain(of: user) }
         let state = try JSONDecoder().decode(VerifiedHead.self, from: try crate(["op": "verifySigchain", "links": served]))
         guard let device = cryptoService.signingPubkeyHex, state.activeDevicePubkeys.contains(device) else {
             throw CryptoServiceError.noKeyLoaded
+        }
+        if state.headSeq == served.count, state.headHash == Self.linkHash(served[served.count - 1]) {
+            try ownChain.store(user: user, links: served)
         }
         return Head(seq: state.headSeq, hash: state.headHash)
     }

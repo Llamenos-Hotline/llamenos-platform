@@ -21,6 +21,12 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         appended = []
     }
 
+    /// What the server stores for one user's chain: a restore serves it from the backup.
+    static func setUserChain(_ user: String, _ links: [Any]) {
+        lock.lock(); defer { lock.unlock() }
+        userChains[user] = links
+    }
+
     static func serve(_ chain: [[String: Any]]) {
         lock.lock(); defer { lock.unlock() }
         self.chain = chain
@@ -130,6 +136,7 @@ final class HubChainRestoreTests: XCTestCase {
         let keychain = KeychainService()
         keychain.delete(key: KeychainKey.hubChainAnchors)
         keychain.delete(key: KeychainKey.hubChainHeldPrefix + hubId)
+        keychain.delete(key: KeychainKey.ownUserChain)
     }
 
     private func makeService() throws -> HubChainService {
@@ -265,5 +272,90 @@ final class HubChainRestoreTests: XCTestCase {
         XCTAssertEqual(try service.held(hubId: hubId)?.links.count, 4)
         let seals = await sealable(service)
         XCTAssertTrue(seals)
+    }
+    // MARK: - The user chains a restore lost (#3729)
+
+    /// The vector chain's third user: its first hub link is seq 8, pinning its user chain at
+    /// seq 2 (a `device_add`); its chain goes on to a `device_remove` at seq 3.
+    private func firstTimeSigner() throws -> (user: String, chain: [[String: Any]]) {
+        let userChains = try XCTUnwrap(fixture["userChains"] as? [[[String: Any]]])
+        let chain = try XCTUnwrap(userChains.first { $0.count == 3 })
+        let user = try XCTUnwrap(chain.first?["signerPubkey"] as? String)
+        let firstLink = try XCTUnwrap(self.chain.first { $0["signerUser"] as? String == user })
+        XCTAssertEqual(firstLink["seq"] as? Int, 8)
+        XCTAssertEqual((firstLink["signerUserHead"] as? [String: Any])?["seq"] as? Int, 2)
+        return (user, chain)
+    }
+
+    func testARestoreThatLostAFirstTimeSignersDeviceAddIsBehindNeverAFork() async throws {
+        let (user, userChain) = try firstTimeSigner()
+        let service = try makeService()
+        try await deviceVerified(service, 13)
+        // Restored to seq 7: the signer's first hub link is lost, and so is the device add
+        // it pins — the server's copy of that user chain is the genesis alone.
+        RestoredServerStubURLProtocol.serve(Array(chain.prefix(7)))
+        RestoredServerStubURLProtocol.setUserChain(user, Array(userChain.prefix(1)))
+
+        let status = try await service.load(hubId: hubId)
+        XCTAssertEqual(status, .behind(servedSeq: 7, missing: 6))
+        // Re-submitting puts the lost hub links back; the device keeps verifying with the
+        // user chain it holds, so the hub verifies again.
+        let after = try await service.resubmitHeldLinks(hubId: hubId)
+        guard case .verified(let head, _, _) = after else { return XCTFail("expected verified, got \(after)") }
+        XCTAssertEqual(head.seq, 13)
+        XCTAssertEqual(RestoredServerStubURLProtocol.appendedSeqs(), [8, 9, 10, 11, 12, 13])
+    }
+
+    func testARestoreWhereTheFirstTimeSignerRegisteredAfterTheBackupIsBehindNeverAFork() async throws {
+        let (user, _) = try firstTimeSigner()
+        let service = try makeService()
+        try await deviceVerified(service, 13)
+        RestoredServerStubURLProtocol.serve(Array(chain.prefix(7)))
+        // The backup predates the account: the server holds no user chain for it at all.
+        RestoredServerStubURLProtocol.setUserChain(user, [])
+
+        let status = try await service.load(hubId: hubId)
+        XCTAssertEqual(status, .behind(servedSeq: 7, missing: 6))
+    }
+
+    func testARestoreThatLostADeviceRemovalIsBehindNeverAFork() async throws {
+        let (user, userChain) = try firstTimeSigner()
+        let service = try makeService()
+        try await deviceVerified(service, 13)
+        RestoredServerStubURLProtocol.serve(Array(chain.prefix(10)))
+        // The device removal (user seq 3) was made after the backup.
+        RestoredServerStubURLProtocol.setUserChain(user, Array(userChain.prefix(2)))
+
+        let status = try await service.load(hubId: hubId)
+        XCTAssertEqual(status, .behind(servedSeq: 10, missing: 3))
+        // The removal this device verified is held, so the truncated chain is not believed.
+        let held = try XCTUnwrap(try service.held(hubId: hubId)?.userChains as? [[Any]])
+        XCTAssertEqual(held.first { ($0.first as? [String: Any])?["signerPubkey"] as? String == user }?.count, 3)
+    }
+
+    func testAServedUserChainThatRewritesAHeldOneIsNeverBehind() async throws {
+        let (user, userChain) = try firstTimeSigner()
+        let service = try makeService()
+        try await deviceVerified(service, 13)
+        RestoredServerStubURLProtocol.serve(Array(chain.prefix(10)))
+        var rewritten = userChain
+        rewritten[1]["entryHash"] = String(repeating: "f", count: 64)
+        RestoredServerStubURLProtocol.setUserChain(user, rewritten)
+
+        let status = try await service.load(hubId: hubId)
+        guard case .fork(let detail) = status else { return XCTFail("expected a fork, got \(status)") }
+        XCTAssertTrue(detail.contains("differs from the one this device verified"), detail)
+    }
+
+    func testAUserChainRefusalIsNeverRecordedAsAFork() async throws {
+        let (user, _) = try firstTimeSigner()
+        let service = try makeService()
+        // A device that never verified this hub holds no user chains: the server serves the
+        // whole chain but none of the first-time signer's user chain.
+        RestoredServerStubURLProtocol.serve(chain)
+        RestoredServerStubURLProtocol.setUserChain(user, [])
+        let status = try await service.load(hubId: hubId)
+        guard case .refused(let code, _) = status else { return XCTFail("expected refused, got \(status)") }
+        XCTAssertTrue(["chain_user_head", "chain_user_unknown"].contains(code), code)
     }
 }

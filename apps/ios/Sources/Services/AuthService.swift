@@ -173,6 +173,7 @@ final class AuthService {
             .split(separator: ":").first.map(String.init)
         if headUser != encrypted.state.signingPubkeyHex {
             keychainService.delete(key: KeychainKey.sigchainHead)
+            keychainService.delete(key: KeychainKey.ownUserChain)
         }
         try keychainService.store(key: KeychainKey.encryptedKeys, data: try JSONEncoder().encode(encrypted))
         // Device ID for the sigchain.

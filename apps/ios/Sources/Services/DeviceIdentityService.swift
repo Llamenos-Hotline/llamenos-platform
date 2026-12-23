@@ -85,6 +85,13 @@ final class DeviceIdentityService {
         if verifiedKemKey == kem { return }
 
         var links = try await sigchain(of: user)
+        // A server restored from a backup — its chain a strict prefix of the one this
+        // device verified — is behind, not rolled back: it gets the lost links back,
+        // exactly as this device verified them, before anything is judged (#3729).
+        let own = OwnUserChain(keychainService: keychainService, apiService: apiService)
+        if try await own.resubmitLost(user: user, served: try rawLinks(links)) {
+            links = try await sigchain(of: user)
+        }
         if let known = try verifiedHead(of: user) {
             guard known.seq >= 1, known.seq <= links.count, links[known.seq - 1].hash == known.hash else {
                 throw IdentityError.chainRolledBack
@@ -98,6 +105,7 @@ final class DeviceIdentityService {
         }
         let verified = try verifyAuthorises(user: user, links)
         try recordHead(user: user, verified)
+        if verified.headSeq == links.count { try own.store(user: user, links: try rawLinks(links)) }
         try assertNamesHeldKemKey(verified, user: user, kem: kem)
         verifiedKemKey = kem
     }
@@ -214,6 +222,12 @@ final class DeviceIdentityService {
     /// shape itself — no signed field is renamed or re-encoded here (#3133).
     private func cryptoLinksJson(_ links: [SigchainResponseLink]) throws -> String {
         String(decoding: try JSONEncoder().encode(links), as: UTF8.self)
+    }
+
+    /// The server's links as the JSON objects it served — the shape `OwnUserChain` holds
+    /// and re-submits, with no signed field renamed or re-encoded.
+    private func rawLinks(_ links: [SigchainResponseLink]) throws -> [Any] {
+        try JSONSerialization.jsonObject(with: try JSONEncoder().encode(links)) as? [Any] ?? []
     }
 
     private func json(_ object: [String: Any]) throws -> String {
