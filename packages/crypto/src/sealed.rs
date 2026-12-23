@@ -11,10 +11,10 @@
 //! ```
 //!
 //! The DEK is wrapped once per reader in a **header** to a group epoch
-//! (`rk = 1`) or a thread-key generation (`rk = 2`):
+//! (`hk = 1`) or a thread-key generation (`hk = 2`):
 //!
 //! ```text
-//! header_aad  = lp(L_V2_HEADER) ‖ lp(content_aad) ‖ u8(rk) ‖ rid(16) ‖ u32be(epoch)
+//! header_aad  = lp(L_V2_HEADER) ‖ lp(content_aad) ‖ u8(hk) ‖ rid(16) ‖ u32be(epoch)
 //!             ‖ u64be(head_seq) ‖ head_hash(32)
 //! ct          = HPKE.Seal(suite(format), pk, info = L_V2_DEK_WRAP, aad = header_aad, DEK)
 //! ```
@@ -123,23 +123,21 @@ impl Tier {
     }
 }
 
-/// What a header wraps the DEK to (§2.4 `recipient_kind`).
+/// What a header wraps the DEK to: its header kind `hk` (§2.1, §2.4). Not the
+/// grant field `rkind` (device, PUK, escrow), which is a different enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum RecipientKind {
+pub enum HeaderKind {
     Group = 1,
     Thread = 2,
 }
 
-impl RecipientKind {
+impl HeaderKind {
     pub fn from_u8(v: u8) -> Result<Self, CryptoError> {
         match v {
             1 => Ok(Self::Group),
             2 => Ok(Self::Thread),
-            _ => Err(rej(
-                "unknown_recipient_kind",
-                format!("rk {v} is not defined"),
-            )),
+            _ => Err(rej("unknown_header_kind", format!("hk {v} is not defined"))),
         }
     }
 }
@@ -182,7 +180,7 @@ impl DocRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Recipient {
-    pub rk: u8,
+    pub hk: u8,
     /// 16 bytes, hex: a `group_id` or a thread `rid`.
     pub rid: String,
     pub epoch: u32,
@@ -197,7 +195,7 @@ pub struct Recipient {
 #[serde(deny_unknown_fields)]
 pub struct Header {
     pub tier: u8,
-    pub rk: u8,
+    pub hk: u8,
     pub rid: String,
     pub epoch: u32,
     pub head: ChainHead,
@@ -236,7 +234,7 @@ pub(crate) fn content_aad(format: u32, doc: &DocRef, tier: Tier) -> Result<Vec<u
 
 pub(crate) fn header_aad(
     content_aad: &[u8],
-    rk: RecipientKind,
+    hk: HeaderKind,
     rid: &[u8; 16],
     epoch: u32,
     head: &ChainHead,
@@ -245,7 +243,7 @@ pub(crate) fn header_aad(
     let mut a = Vec::with_capacity(content_aad.len() + 96);
     lp(&mut a, LABEL_V2_HEADER.as_bytes())?;
     lp(&mut a, content_aad)?;
-    a.push(rk as u8);
+    a.push(hk as u8);
     a.extend_from_slice(rid);
     a.extend_from_slice(&epoch.to_be_bytes());
     a.extend_from_slice(&head.seq.to_be_bytes());
@@ -287,13 +285,13 @@ fn wrap_dek<R: CryptoRng>(
     rng: &mut R,
 ) -> Result<Header, CryptoError> {
     check_recipient_format(format, r)?;
-    let rk = RecipientKind::from_u8(r.rk)?;
+    let hk = HeaderKind::from_u8(r.hk)?;
     let rid = id16("rid", &r.rid)?;
-    let haad = header_aad(caad, rk, &rid, r.epoch, head)?;
+    let haad = header_aad(caad, hk, &rid, r.epoch, head)?;
     let env = kem::seal_with_rng(format, &r.pk, LABEL_V2_DEK_WRAP, &haad, dek, rng)?;
     Ok(Header {
         tier: tier as u8,
-        rk: r.rk,
+        hk: r.hk,
         rid: r.rid.clone(),
         epoch: r.epoch,
         head: head.clone(),
@@ -393,11 +391,11 @@ fn open_dek(
         ));
     }
     check_header_shape(tier, header)?;
-    let rk = RecipientKind::from_u8(header.rk)?;
+    let hk = HeaderKind::from_u8(header.hk)?;
     let rid = id16("rid", &header.rid)?;
     check_head(&header.head)?;
     let caad = content_aad(format, doc, tier)?;
-    let haad = header_aad(&caad, rk, &rid, header.epoch, &header.head)?;
+    let haad = header_aad(&caad, hk, &rid, header.epoch, &header.head)?;
     let env = HpkeEnvelope {
         enc: header.enc.clone(),
         ct: header.ct.clone(),
@@ -406,10 +404,32 @@ fn open_dek(
     Ok((caad, dek))
 }
 
-/// Split a blob into its format prefix and AES-GCM part, refusing a prefix
-/// that differs from the row's column (`format_mismatch`).
+/// Bytes a blob carries besides its padded plaintext: the format prefix, the
+/// nonce and the GCM tag.
+const BLOB_OVERHEAD: usize = 2 + 12 + 16;
+
+/// Whether `len` is the byte length of a padded blob: `2 + 12 + 2^k + 16`
+/// with `k ≥ 9` (§1.3, §2.6). Every blob [`seal_tier`] writes has one, so a
+/// stored length never says more than the bucket the plaintext fell in.
+pub fn is_padded_blob_len(len: usize) -> bool {
+    len.checked_sub(BLOB_OVERHEAD)
+        .is_some_and(|b| b >= crate::padding::MIN_BUCKET && b.is_power_of_two())
+}
+
+/// Split a blob into its format prefix and AES-GCM part, refusing a length
+/// that is not a padding bucket (`padding_bucket`) and a prefix that differs
+/// from the row's column (`format_mismatch`).
 fn blob_body(format: u32, blob_hex: &str) -> Result<Vec<u8>, CryptoError> {
-    let blob = decode_hex_min("blob", blob_hex, 2 + 12 + 16)?;
+    let blob = decode_hex_min("blob", blob_hex, BLOB_OVERHEAD)?;
+    if !is_padded_blob_len(blob.len()) {
+        return Err(rej(
+            "padding_bucket",
+            format!(
+                "a {}-byte blob is not 2 + 12 + 2^k + 16 bytes with k >= 9",
+                blob.len()
+            ),
+        ));
+    }
     let prefix = u16::from_be_bytes([blob[0], blob[1]]);
     if u32::from(prefix) != format {
         return Err(rej(
@@ -497,7 +517,7 @@ pub(crate) mod tests {
         (
             sk,
             Recipient {
-                rk: 1,
+                hk: 1,
                 rid: rid.into(),
                 epoch,
                 format: 2,
@@ -552,7 +572,7 @@ pub(crate) mod tests {
         h2.rid = "33".repeat(16);
         assert!(open_tier(2, &doc(), Tier::Summary, &t.blob, &h2, &s).is_err());
         let mut h2 = h.clone();
-        h2.rk = 2;
+        h2.hk = 2;
         assert!(open_tier(2, &doc(), Tier::Summary, &t.blob, &h2, &s).is_err());
     }
 
@@ -568,12 +588,39 @@ pub(crate) mod tests {
         // for one; it is not the seal's random nonce, and need not be.
         let digest = <sha2::Sha256 as sha2::Digest>::digest(&caad);
         let nonce: [u8; 12] = digest[..12].try_into().unwrap();
-        let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &[0xffu8; 3], &caad).unwrap();
+        // A bucket-sized body whose length prefix overruns it: the blob passes
+        // the bucket rule and fails only once authenticated.
+        let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &[0xffu8; 512], &caad).unwrap();
         let unpadded = format!("0002{}", hex::encode(packed));
         assert!(matches!(
             open_tier(2, &doc(), Tier::Hub, &unpadded, &t.headers[0], &s),
             Err(CryptoError::DecryptionFailed)
         ));
+    }
+
+    #[test]
+    fn a_blob_whose_length_is_not_a_padding_bucket_is_refused_before_any_key() {
+        // §1.3, §2.6 (#3370 item 1): `2 + 12 + 2^k + 16`, k >= 9, and nothing else.
+        assert!(is_padded_blob_len(542));
+        assert!(is_padded_blob_len(2 + 12 + 4096 + 16));
+        for len in [0, 30, 541, 543, 2 + 12 + 256 + 16, 2 + 12 + 768 + 16, 1053] {
+            assert!(!is_padded_blob_len(len), "{len}");
+        }
+        let (sk, a) = group(&"11".repeat(16), 1);
+        let t = seal_tier(2, &doc(), Tier::Hub, b"x", &[a], &head()).unwrap();
+        assert_eq!(t.blob.len(), 2 * 542);
+        let s = ReaderSecret { format: 2, sk: &sk };
+        let short = &t.blob[..t.blob.len() - 2];
+        let long = format!("{}00", t.blob);
+        for blob in [short, long.as_str()] {
+            assert_eq!(
+                open_tier(2, &doc(), Tier::Hub, blob, &t.headers[0], &s)
+                    .unwrap_err()
+                    .code(),
+                "padding_bucket"
+            );
+        }
+        open_tier(2, &doc(), Tier::Hub, &t.blob, &t.headers[0], &s).unwrap();
     }
 
     #[test]

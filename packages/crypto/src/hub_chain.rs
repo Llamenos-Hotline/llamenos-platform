@@ -784,6 +784,9 @@ struct Replay {
     epoch_pks: BTreeMap<String, (String, u64)>,
     /// Per group, since its current epoch.
     windows: BTreeMap<String, EpochWindow>,
+    /// Per user, the hub seq whose link first pinned their latest device
+    /// removal, and that removal's user-chain seq ([`HubChainVerified::device_departed`]).
+    device_removals: BTreeMap<String, (u64, u64)>,
 }
 
 impl Replay {
@@ -808,7 +811,34 @@ impl Replay {
             epochs: BTreeMap::new(),
             epoch_pks: BTreeMap::new(),
             windows: BTreeMap::new(),
+            device_removals: BTreeMap::new(),
         }
+    }
+
+    /// Whether `user` may sign purpose `group_epoch` links and grants here:
+    /// [`HubChainVerified::may_manage_groups`] asked of the state at `n − 1`.
+    fn may_manage_groups(&self, user: &str) -> bool {
+        (self.bootstrap && self.founder == user)
+            || self.permissions_of(user).contains(ROLE_MANAGEMENT)
+    }
+
+    /// The reason the chain derives for rotating `g`'s current epoch now
+    /// ([`rotation_reason`]), from the same rules the clients read their
+    /// rotation-pending list from at this head.
+    fn rotation_reason(&self, g: &GroupState) -> Option<&'static str> {
+        let window = self.windows.get(&g.group);
+        let members = self.members_of(g);
+        let departed = departed_from(
+            window,
+            &members,
+            g.escrow.as_deref(),
+            self.escrow.as_ref().map(|e| e.hash.as_str()),
+            |u| self.may_manage_groups(u),
+        );
+        let epoch_seq = self.epochs.get(&(g.group.clone(), g.epoch)).map(|e| e.seq);
+        let device = device_departed_from(window, epoch_seq, &g.reason, &self.device_removals);
+        let first = window.is_some_and(|w| w.memberless) && !members.is_empty();
+        rotation_reason(!device.is_empty(), !departed.is_empty(), first)
     }
 
     fn is_member(&self, user: &str) -> bool {
@@ -1313,6 +1343,14 @@ fn apply_link(
         }
     }
 
+    // A device removal this link's pinned user head carries that no earlier
+    // link of the user pinned: this link acknowledges it into the hub chain.
+    let acked_removal = {
+        let removal = latest_device_removal(ctx.user_chain(user)?, &link.signer_user_head);
+        let previous = st.device_removals.get(user).map_or(0, |(_, r)| *r);
+        (removal > previous).then_some(removal)
+    };
+
     // 3–4. Permission at n − 1 and the body.
     let body = Body::of(&link.body)?;
     if n == 1 && body.ty != "genesis" {
@@ -1359,7 +1397,15 @@ fn apply_link(
                 ));
             }
         }
-        "group_epoch" => apply_group_epoch(st, &body, user, &role_mgmt, n, &require)?,
+        "group_epoch" => apply_group_epoch(
+            st,
+            &body,
+            user,
+            &role_mgmt,
+            n,
+            acked_removal.is_some(),
+            &require,
+        )?,
         "connector_enroll" => {
             require(st, &role_mgmt)?;
             body.only(&[
@@ -1601,6 +1647,9 @@ fn apply_link(
     ) {
         st.observe_membership(user);
     }
+    if let Some(removal) = acked_removal {
+        st.device_removals.insert(user.to_string(), (n, removal));
+    }
     st.user_heads
         .insert(user.to_string(), link.signer_user_head.clone());
     st.head = Some(ChainHead {
@@ -1695,6 +1744,7 @@ fn apply_group_epoch(
     signer: &str,
     role_mgmt: &[String],
     n: u64,
+    acks_device_removal: bool,
     require: &Require<'_>,
 ) -> Result<(), CryptoError> {
     body.only(&[
@@ -1774,7 +1824,7 @@ fn apply_group_epoch(
         ));
     }
     let reason = body.str("reason")?;
-    if !matches!(reason, "create" | "removal" | "schedule" | "device") {
+    if !EPOCH_REASONS.contains(&reason) {
         return Err(rej(
             "chain_invalid_body",
             format!("epoch reason {reason} is not defined"),
@@ -1846,6 +1896,22 @@ fn apply_group_epoch(
                     format!("group {group} cannot change its kind or subject"),
                 ));
             }
+            // The reason names the cause the chain derives for this rotation
+            // (#3725): an audit trail whose reasons nobody checks says nothing.
+            let derived = st.rotation_reason(prev);
+            let matches_cause = match derived {
+                Some(r) => reason == r,
+                None => matches!(reason, "schedule" | "restore"),
+            };
+            if !matches_cause && !(reason == "device" && acks_device_removal) {
+                return Err(rej(
+                    "chain_invalid_body",
+                    format!(
+                        "epoch {epoch} of group {group} at seq {n} says {reason}; the chain derives {}",
+                        derived.unwrap_or("no cause (schedule or restore)")
+                    ),
+                ));
+            }
             if format < prev.format {
                 return Err(rej(
                     "chain_epoch",
@@ -1885,6 +1951,126 @@ fn apply_group_epoch(
         },
     );
     Ok(())
+}
+
+/// Every `group_epoch` reason (§5.6, #3725). `create` starts a group; each
+/// other names what made its rotation due, and [`apply_group_epoch`] refuses a
+/// reason that is not the cause the chain derives ([`rotation_reason`]):
+///
+/// - `device`: a holder of the current epoch had a device removed, pinned by
+///   one of their hub links ([`HubChainVerified::device_departed`]), or this
+///   very link pins its signer's own unacknowledged removal;
+/// - `removal`: someone who could hold the epoch is no longer entitled to it,
+///   a departed member or a replaced escrow key ([`HubChainVerified::departed`]);
+/// - `first_member`: a memberless epoch gained its first members
+///   ([`HubChainVerified::first_members`]);
+/// - `schedule` and `restore`: nothing on the chain makes it due — a rotation
+///   policy's period passed, or the server reported the epoch unheld after a
+///   restore (#3729). The chain cannot tell these two apart, and a wrong
+///   `restore` costs one extra rotation.
+pub const EPOCH_REASONS: [&str; 6] = [
+    "create",
+    "device",
+    "removal",
+    "first_member",
+    "schedule",
+    "restore",
+];
+
+/// The reason a rotation must give, from the causes the chain derives at its
+/// link, or `None` when none applies (`schedule` or `restore`). One rotation
+/// answers every cause at once, so the first that applies names it:
+/// `device` before `removal`, because an epoch a removed device's user signs
+/// under any other reason is itself still pending ([`HubChainVerified::device_departed`]);
+/// `removal` before `first_member`, because a departure is what the audit
+/// trail must not hide.
+pub(crate) fn rotation_reason(device: bool, departed: bool, first: bool) -> Option<&'static str> {
+    if device {
+        Some("device")
+    } else if departed {
+        Some("removal")
+    } else if first {
+        Some("first_member")
+    } else {
+        None
+    }
+}
+
+/// [`HubChainVerified::departed`] from its inputs, so the replay derives a
+/// rotation's cause at its link by the same rule the clients read at the head.
+fn departed_from(
+    window: Option<&EpochWindow>,
+    members: &[String],
+    epoch_escrow: Option<&str>,
+    escrow_in_force: Option<&str>,
+    may_manage_groups: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    // A recipient of an epoch: a user, or ("") an escrow key by its hash.
+    type Holder = (String, String);
+    fn user(u: &str) -> Holder {
+        (u.to_owned(), String::new())
+    }
+    fn escrow(hash: &str) -> Holder {
+        (String::new(), hash.to_ascii_lowercase())
+    }
+    let lapsed = window.is_some_and(|w| w.lapsed);
+    let could_hold: BTreeSet<Holder> = window
+        .into_iter()
+        .flat_map(|w| {
+            let signer = Some(&w.signer).filter(|s| !may_manage_groups(s));
+            w.seen.iter().chain(signer).map(|u| user(u))
+        })
+        .chain(epoch_escrow.map(escrow))
+        .collect();
+    let entitled: BTreeSet<Holder> = members
+        .iter()
+        .filter(|_| !lapsed)
+        .map(|u| user(u))
+        .chain(escrow_in_force.map(escrow))
+        .collect();
+    could_hold
+        .difference(&entitled)
+        .map(|(u, _)| u.clone())
+        .collect()
+}
+
+/// [`HubChainVerified::device_departed`] from its inputs.
+fn device_departed_from(
+    window: Option<&EpochWindow>,
+    epoch_seq: Option<u64>,
+    reason: &str,
+    device_removals: &BTreeMap<String, (u64, u64)>,
+) -> Vec<String> {
+    let Some(seq) = epoch_seq else {
+        return Vec::new();
+    };
+    window
+        .into_iter()
+        .flat_map(|w| w.seen.iter().chain(Some(&w.signer)))
+        .filter(|user| {
+            device_removals
+                .get(*user)
+                .is_some_and(|(ack, _)| seq < *ack || (seq == *ack && reason != "device"))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The user-chain seq of the latest `device_remove` at or below `head`, or 0.
+fn latest_device_removal(chain: &[SigchainLink], head: &ChainHead) -> u64 {
+    chain
+        .iter()
+        .take(usize::try_from(head.seq).unwrap_or(usize::MAX))
+        .filter(|user_link| {
+            serde_json::from_str::<serde_json::Value>(&user_link.payload_json)
+                .ok()
+                .and_then(|payload| payload.get("type")?.as_str().map(str::to_string))
+                .as_deref()
+                == Some("device_remove")
+        })
+        .map(|user_link| user_link.seq)
+        .max()
+        .unwrap_or(0)
 }
 
 // ── Public verification API ──
@@ -1983,55 +2169,38 @@ impl HubChainVerified {
     ///   back or not. A signer the chain never placed in the group is entitled
     ///   while they manage groups, which is what they made the epoch as.
     pub fn departed(&self, g: &GroupState) -> Vec<String> {
-        // A recipient of an epoch: a user, or ("") an escrow key by its hash.
-        type Holder = (String, String);
-        fn user(u: &str) -> Holder {
-            (u.to_owned(), String::new())
-        }
-        fn escrow(hash: &str) -> Holder {
-            (String::new(), hash.to_ascii_lowercase())
-        }
-        let window = self.windows.get(&g.group);
-        let lapsed = window.is_some_and(|w| w.lapsed);
-        let could_hold: BTreeSet<Holder> = window
-            .into_iter()
-            .flat_map(|w| {
-                let signer = Some(&w.signer).filter(|s| !self.may_manage_groups(s));
-                w.seen.iter().chain(signer).map(|u| user(u))
-            })
-            .chain(g.escrow.as_deref().map(escrow))
-            .collect();
-        let entitled: BTreeSet<Holder> = g
-            .members
-            .iter()
-            .filter(|_| !lapsed)
-            .map(|u| user(u))
-            .chain(self.state.escrow.as_ref().map(|e| escrow(&e.hash)))
-            .collect();
-        could_hold
-            .difference(&entitled)
-            .map(|(u, _)| u.clone())
-            .collect()
+        departed_from(
+            self.windows.get(&g.group),
+            &g.members,
+            g.escrow.as_deref(),
+            self.state.escrow.as_ref().map(|e| e.hash.as_str()),
+            |u| self.may_manage_groups(u),
+        )
     }
 
     /// Current-epoch holders, its signer included, whose device removal was later pinned by one of
     /// their hub links. An epoch after that acknowledgement is already fresh;
     /// its own `reason: device` user-group epoch is the acknowledgement itself.
     pub fn device_departed(&self, g: &GroupState) -> Vec<String> {
-        let Some(epoch) = self.epoch(&g.group, g.epoch) else {
-            return Vec::new();
-        };
-        self.windows
-            .get(&g.group)
-            .into_iter()
-            .flat_map(|w| w.seen.iter().chain(Some(&w.signer)))
-            .filter(|user| {
-                self.device_removals.get(*user).is_some_and(|(ack, _)| {
-                    epoch.seq < *ack || (epoch.seq == *ack && g.reason != "device")
-                })
-            })
-            .cloned()
-            .collect()
+        device_departed_from(
+            self.windows.get(&g.group),
+            self.epoch(&g.group, g.epoch).map(|e| e.seq),
+            &g.reason,
+            &self.device_removals,
+        )
+    }
+
+    /// The reason the next `group_epoch` of `g` must give, as
+    /// [`apply_group_epoch`] derives it ([`rotation_reason`]): `None` when
+    /// nothing makes it due, so only `schedule` or `restore` fits. A signer
+    /// whose own link pins a device removal no earlier link did may also give
+    /// `device`.
+    pub fn rotation_reason(&self, g: &GroupState) -> Option<&'static str> {
+        rotation_reason(
+            !self.device_departed(g).is_empty(),
+            !self.departed(g).is_empty(),
+            !self.first_members(g).is_empty(),
+        )
     }
 
     /// Whether `g`'s current epoch is memberless: the chain placed nobody in
@@ -2166,30 +2335,6 @@ pub(crate) fn verify_hub_chain_under(
     }
     let mut alerts = Vec::new();
     let st = replay(&input.links, &ctx, &mut alerts)?;
-    let mut device_removals = BTreeMap::new();
-    let mut acknowledged: BTreeMap<String, u64> = BTreeMap::new();
-    for link in &input.links {
-        let user = &link.signer_user;
-        let chain = ctx.user_chain(user)?;
-        let removal_seq = chain
-            .iter()
-            .take(usize::try_from(link.signer_user_head.seq).unwrap_or(usize::MAX))
-            .filter(|user_link| {
-                serde_json::from_str::<serde_json::Value>(&user_link.payload_json)
-                    .ok()
-                    .and_then(|payload| payload.get("type")?.as_str().map(str::to_string))
-                    .as_deref()
-                    == Some("device_remove")
-            })
-            .map(|user_link| user_link.seq)
-            .max()
-            .unwrap_or(0);
-        let previous = acknowledged.get(user).copied().unwrap_or(0);
-        if removal_seq > previous {
-            device_removals.insert(user.clone(), (link.seq, removal_seq));
-            acknowledged.insert(user.clone(), removal_seq);
-        }
-    }
     let state_hash = st.state_hash()?;
     Ok(HubChainVerified {
         hub: st.hub.clone(),
@@ -2198,8 +2343,8 @@ pub(crate) fn verify_hub_chain_under(
         state_hash,
         alerts,
         epochs: st.epochs.values().cloned().collect(),
+        device_removals: st.device_removals,
         windows: st.windows,
-        device_removals,
     })
 }
 

@@ -252,7 +252,7 @@ pub(crate) fn generate_hub_chain() -> Value {
             &bob,
             cb.head(),
             json!({"type": "group_epoch", "group": admins_group, "kind": "purpose", "subject": "admin",
-                   "epoch": 2, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": "removal"}),
+                   "epoch": 2, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": "schedule"}),
         );
     let valid = c.links.clone();
     let valid_for_cases = valid.clone();
@@ -785,6 +785,151 @@ pub(crate) fn generate_hub_chain() -> Value {
         "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
     }));
 
+    // #3725: every rotation reason names the cause the chain derives at its
+    // link. Each reason has a positive, and each wrong reason a refusal.
+    let positive = |positives: &mut Vec<Value>,
+                    name: &str,
+                    links: &[HubChainLink],
+                    prefix: usize| {
+        let v = verify(links, &users, None).unwrap();
+        positives.push(json!({
+            "name": name,
+            "prefix": prefix,
+            "append": links[prefix..],
+            "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+        }));
+    };
+    let admin_epoch2 = |reason: &str| {
+        json!({"type": "group_epoch", "group": admins_group, "kind": "purpose", "subject": "admin",
+               "epoch": 2, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": reason})
+    };
+    // Nothing makes the admin group's epoch due: `schedule` (the valid chain's
+    // last link) and `restore` fit, and no reason naming a cause does.
+    let mut restore = Builder {
+        hub: HUB.into(),
+        links: prefix(12),
+    };
+    restore.push(&bob, cb.head(), admin_epoch2("restore"));
+    positive(
+        &mut positives,
+        "reason-restore-without-a-cause",
+        &restore.links,
+        12,
+    );
+    for reason in ["removal", "first_member", "device"] {
+        neg(
+            &format!("reason-{reason}-without-its-cause"),
+            with_last(12, resign(&valid[12], &bob, admin_epoch2(reason))),
+            None,
+            "chain_invalid_body",
+        );
+    }
+    // A departure: bob's admin role is revoked, so the epoch he holds is due
+    // a `removal`, never a first member or a schedule that hides it.
+    let mut removal = Builder {
+        hub: HUB.into(),
+        links: prefix(12),
+    };
+    removal.push(
+        &alice,
+        ca.head(),
+        json!({"type": "role_revoke", "user": pk(&bob), "bundle": "role-hub-admin"}),
+    );
+    let revoked_at = removal.links.len();
+    for reason in ["first_member", "schedule"] {
+        let mut wrong = Builder {
+            hub: HUB.into(),
+            links: removal.links.clone(),
+        };
+        wrong.push(&alice, ca.head(), admin_epoch2(reason));
+        neg(
+            &format!("reason-{reason}-for-a-departure"),
+            wrong.links,
+            None,
+            "chain_invalid_body",
+        );
+    }
+    removal.push(&alice, ca.head(), admin_epoch2("removal"));
+    positive(
+        &mut positives,
+        "reason-removal-after-a-departure",
+        &removal.links,
+        revoked_at - 1,
+    );
+    // A first member: a permission group made while nobody held the
+    // permission, then the volunteer role that holds it granted.
+    let answer_group = hex16(&mut r);
+    let answer_epoch1 = xwing_pk(&mut r);
+    let answer_epoch2 = xwing_pk(&mut r);
+    let answer_epoch = |epoch: u64, pk: &str, reason: &str| {
+        json!({"type": "group_epoch", "group": answer_group, "kind": "purpose", "subject": "perm:calls:answer",
+               "epoch": epoch, "format": 2, "pk": pk, "reason": reason})
+    };
+    let mut first = Builder {
+        hub: HUB.into(),
+        links: prefix(4),
+    };
+    first
+        .push(&alice, ca.head(), answer_epoch(1, &answer_epoch1, "create"))
+        .push(
+            &alice,
+            ca.head(),
+            json!({"type": "role_grant", "user": pk(&carol), "bundle": "role-volunteer"}),
+        );
+    for reason in ["removal", "schedule", "restore"] {
+        let mut wrong = Builder {
+            hub: HUB.into(),
+            links: first.links.clone(),
+        };
+        wrong.push(&alice, ca.head(), answer_epoch(2, &answer_epoch2, reason));
+        neg(
+            &format!("reason-{reason}-for-a-first-member"),
+            wrong.links,
+            None,
+            "chain_invalid_body",
+        );
+    }
+    first.push(
+        &alice,
+        ca.head(),
+        answer_epoch(2, &answer_epoch2, "first_member"),
+    );
+    positive(
+        &mut positives,
+        "reason-first-member-after-a-grant",
+        &first.links,
+        4,
+    );
+    // A device removal: carol's surviving device rotates her own user group
+    // under the head that carries the removal, which this link is the first
+    // to pin. `device` fits; `removal` names a departure the chain has not.
+    let carol_epoch2 = |reason: &str| {
+        let b = Builder {
+            hub: HUB.into(),
+            links: prefix(12),
+        };
+        let mut u = b.unsigned(
+            &carol2,
+            cc.head(),
+            json!({"type": "group_epoch", "group": carol_group, "kind": "user", "subject": pk(&carol),
+                   "epoch": 2, "format": 2, "pk": answer_epoch2, "escrow": escrow_hash, "reason": reason}),
+        );
+        u.signer_user = pk(&carol);
+        with_last(12, sign_hub_link(&carol2, &u).unwrap())
+    };
+    positive(
+        &mut positives,
+        "reason-device-acknowledging-a-removal",
+        &carol_epoch2("device"),
+        12,
+    );
+    neg(
+        "reason-removal-for-a-device-removal",
+        carol_epoch2("removal"),
+        None,
+        "chain_invalid_body",
+    );
+
     json!({
         "description": "Hub authority chain (#2963; wire spec 2026-11-24-encryption-v2-wire-format §5, §6.2). Each case is a HubChainInput: links = the first `prefix` links of this file's valid `chain` followed by the case's `append`, its anchor if any, and this file's userChains. A positive expects the head, the derived state, stateHash = SHA-256(canonical(state)) and the advisory alerts; a negative names the closed rejection code. entryHash = SHA-256(canonical(link without entryHash and sig)) under the D10 profile; sig = Ed25519(signerDevice, utf8(L_HUB_CHAIN_SIG) || 0x00 || entryHash); permsHash = SHA-256(lp(L_HUB_BUNDLE_PERMS) || lp(p_1) || ... || lp(p_k)). Until the first bundle policy the founder holds every permission (bootstrap). Format 2 = X-Wing.",
         "format": 2,
@@ -1228,7 +1373,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 20);
+    assert_eq!(positives.len(), 24);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(
@@ -1257,7 +1402,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 30);
+    assert_eq!(negatives.len(), 39);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());

@@ -36,11 +36,11 @@ use crate::hub_chain::{
     sign_hub_link_with_key, ChainHead, GroupState, HubChainInput, HubChainLink, IndexCommit,
     UnsignedHubLink,
 };
-use crate::hub_context::{HubContext, KIND_USER};
+use crate::hub_context::{HubContext, KIND_PURPOSE, KIND_USER, PURPOSE_ADMIN};
 use crate::index_key::{self, IndexKeyWrap};
 use crate::kem;
 use crate::sealed::{
-    self, rej, DocRef, Header, ReaderSecret, Recipient, RecipientKind, SealedTier, Tier,
+    self, rej, DocRef, Header, HeaderKind, ReaderSecret, Recipient, SealedTier, Tier,
 };
 use crate::thread_key::{self, Generation, GenerationRecord};
 
@@ -94,6 +94,12 @@ pub struct RotationPending {
     /// memberless epoch has been given since its link. Its rotation is what
     /// grants them (#2961 ruling on empty groups).
     pub first_members: Vec<String>,
+    /// The `reason` its rotation signs: the cause the chain derives
+    /// (`device`, `removal` or `first_member`;
+    /// [`crate::hub_chain::HubChainVerified::rotation_reason`]), which the
+    /// verifier refuses any other reason for (#3725). Every platform's
+    /// pending-rotation job signs this, never a reason of its own.
+    pub reason: String,
 }
 
 /// Every group whose current epoch must not be written to, whether or not
@@ -109,18 +115,22 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
         departed.sort();
         departed.dedup();
         let first_members = ctx.verified.first_members(g);
-        (!departed.is_empty() || !first_members.is_empty()).then(|| {
-            let pending = RotationPending {
-                group: g.group.clone(),
-                kind: g.kind.clone(),
-                subject: g.subject.clone(),
-                epoch: g.epoch,
-                departed,
-                device: !device_holders.is_empty(),
-                first_members,
-            };
-            (g, pending)
-        })
+        let reason = crate::hub_chain::rotation_reason(
+            !device_holders.is_empty(),
+            !departed.is_empty(),
+            !first_members.is_empty(),
+        )?;
+        let pending = RotationPending {
+            group: g.group.clone(),
+            kind: g.kind.clone(),
+            subject: g.subject.clone(),
+            epoch: g.epoch,
+            departed,
+            device: !device_holders.is_empty(),
+            first_members,
+            reason: reason.to_string(),
+        };
+        Some((g, pending))
     })
 }
 
@@ -135,6 +145,20 @@ fn group_recipients(
     groups: &[GroupRef],
     guard: impl Fn(&GroupState) -> Result<(), CryptoError>,
 ) -> Result<SealedGroups, CryptoError> {
+    // Admins read every tier (§5.6). An `admin` epoch with no member would
+    // leave the tier readable by nobody the rule promises, so nothing is
+    // sealed while it stands — whichever groups the seal names (#3725).
+    if let Ok(admin) = ctx.group_for(KIND_PURPOSE, PURPOSE_ADMIN) {
+        if ctx.verified.memberless(admin) {
+            return Err(rej(
+                "epoch_memberless",
+                format!(
+                    "epoch {} of the admin group {} was made while it had no members: no tier is sealed until it has one",
+                    admin.epoch, admin.group
+                ),
+            ));
+        }
+    }
     let mut out = SealedGroups::default();
     for g in groups {
         let st = g.resolve(ctx)?;
@@ -175,7 +199,7 @@ impl SealedGroups {
 fn reader_groups(recipients: &[Recipient]) -> Vec<(String, u64)> {
     recipients
         .iter()
-        .filter(|r| r.rk == RecipientKind::Group as u8)
+        .filter(|r| r.hk == HeaderKind::Group as u8)
         .map(|r| (r.rid.clone(), u64::from(r.epoch)))
         .collect()
 }
@@ -194,9 +218,7 @@ fn signer_current(ctx: &HubContext, rec: &GenerationRecord) -> Result<bool, Cryp
 /// document belongs to (`thread_mismatch`): a message re-filed under another
 /// thread is refused by name on open, not opened with that thread's key.
 fn check_thread_headers(doc: &DocRef, headers: &[Header]) -> Result<(), CryptoError> {
-    let thread_headers = headers
-        .iter()
-        .filter(|h| h.rk == RecipientKind::Thread as u8);
+    let thread_headers = headers.iter().filter(|h| h.hk == HeaderKind::Thread as u8);
     let mut thread_headers = thread_headers.peekable();
     if thread_headers.peek().is_none() {
         return Ok(());
@@ -723,6 +745,9 @@ impl Keyring {
                         departed: vec![user.to_string()],
                         device: true,
                         first_members: vec![],
+                        // The rotation's own link pins the removal: the
+                        // verifier takes `device` for that (#3725).
+                        reason: "device".to_string(),
                     });
                 }
             }
@@ -741,14 +766,14 @@ impl Keyring {
     ) -> Option<(u32, &Zeroizing<[u8; 32]>)> {
         let keys = self.hubs.get(hub)?;
         let ctx = keys.ctx.as_ref()?;
-        match RecipientKind::from_u8(h.rk).ok()? {
-            RecipientKind::Group => {
+        match HeaderKind::from_u8(h.hk).ok()? {
+            HeaderKind::Group => {
                 let sk = keys.epochs.get(&(h.rid.clone(), u64::from(h.epoch)))?;
                 let format =
                     u32::try_from(ctx.epoch(&h.rid, u64::from(h.epoch)).ok()?.format).ok()?;
                 Some((format, sk))
             }
-            RecipientKind::Thread => {
+            HeaderKind::Thread => {
                 let t = thread?;
                 if thread_key::thread_rid(hub, t).ok()? != h.rid {
                     return None;
@@ -941,7 +966,7 @@ impl Keyring {
             .ok_or_else(|| rej("no_held_epoch", "no secret for the header being re-wrapped"))?;
         let st = to.resolve(ctx)?;
         let r = ctx.current_recipient(&st.group)?;
-        if (r.rk, &r.rid) != (header.rk, &header.rid) {
+        if (r.hk, &r.rid) != (header.hk, &header.rid) {
             return Err(rej(
                 "rewrap_new_reader",
                 format!(
@@ -4463,7 +4488,7 @@ mod tests {
                     kind: None,
                     subject: None,
                 },
-                "schedule",
+                "removal",
                 None,
             )
             .unwrap()
@@ -4986,6 +5011,7 @@ mod tests {
                 departed: vec![j.v.clone()],
                 device: false,
                 first_members: vec![],
+                reason: "removal".into(),
             }]
         );
         let seal = |kr: &Keyring, id: &str| {
@@ -5234,6 +5260,7 @@ mod tests {
                 departed: vec![],
                 device: false,
                 first_members: vec![j.v.clone()],
+                reason: "first_member".into(),
             }]
         );
         assert_eq!(
@@ -5260,7 +5287,7 @@ mod tests {
                 &head_of(&j.ca),
                 HUB,
                 &by_id(&empty),
-                "removal",
+                "first_member",
                 None,
             )
             .unwrap();

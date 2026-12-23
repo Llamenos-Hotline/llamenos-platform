@@ -16,7 +16,7 @@
 
 use crate::errors::CryptoError;
 
-const MIN_BUCKET: usize = 512;
+pub(crate) const MIN_BUCKET: usize = 512;
 
 /// Pad `plaintext` to the next power-of-2 bucket (minimum 512 B).
 ///
