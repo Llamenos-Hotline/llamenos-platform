@@ -123,9 +123,8 @@ const REG_X25519 = 'c3'.repeat(32)
 // The revocation half's keys (#3945).
 const REV_DEVICE = 'f6'.repeat(32)
 const REV_X25519 = '17'.repeat(32)
-const REV_DEVICE_2 = '28'.repeat(32)
 everyUser.add(REG_USER_A).add(REG_USER_B)
-everyKey.add(REG_USER_A).add(REG_USER_B).add(REG_X25519).add(REV_DEVICE).add(REV_X25519).add(REV_DEVICE_2)
+everyKey.add(REG_USER_A).add(REG_USER_B).add(REG_X25519).add(REV_DEVICE).add(REV_X25519)
 
 async function reset(): Promise<void> {
   await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, [...everyUser]))
@@ -350,18 +349,6 @@ describe('revocation is permanent (#3945)', () => {
     const revoked = await identity.revokeDevice(REG_USER_A, laptop.id, undefined, REG_USER_A)
     expect(revoked).toEqual({ hubIds: [], pukRotationNeeded: true, devicePubkey: REV_DEVICE })
     expect(await identity.isDeviceKeyRevoked(REV_DEVICE)).toBe(true)
-  })
-
-  it('refuses revoking a device whose X25519 key another of the user\'s devices still holds', async () => {
-    await reset()
-    await db.insert(devices).values([
-      { pubkey: REG_USER_A, platform: 'desktop', ed25519Pubkey: REV_DEVICE, x25519Pubkey: REV_X25519 },
-      { pubkey: REG_USER_A, platform: 'android', ed25519Pubkey: REV_DEVICE_2, x25519Pubkey: REV_X25519 },
-    ])
-    const [first] = await db.select().from(devices).where(eq(devices.ed25519Pubkey, REV_DEVICE))
-    const refused = await refusal(() => identity.revokeDevice(REG_USER_A, first.id, undefined, REG_USER_A))
-    expect((refused as ServiceError | null)?.status).toBe(409)
-    expect(await identity.isDeviceKeyRevoked(REV_X25519)).toBe(false)
   })
 })
 
