@@ -1067,7 +1067,9 @@ the same way, in this order:
    anything or sends the redemption, when the anchor names another hub, or when the validation
    names none. A link pairing a valid code with another hub's anchor would otherwise pin a wrong
    anchor for that other hub on a fresh device, which would then see that hub as forked until it is
-   wiped.
+   wiped. This check adds nothing against a malicious server, which chooses the `hubId` it
+   answers; it catches a mispaired link (the right anchor stapled to the wrong code, by mistake or
+   by a third party), on an honest server.
 3. **Pin before send.** The anchor is pinned for its hub before the redemption is sent, and a client
    with no hub-chain store to pin it in refuses to send. The device's keys already exist by then,
    and the user can carry on after any answer (a refusal, a 5xx, or no answer at all), so the answer
@@ -1077,6 +1079,16 @@ the same way, in this order:
    `hubId` is not the anchor's hub, the client pins the same `{seq, hash}` for the admitted hub and
    reports the refusal. That hub's chain cannot contain the link the inviter vouched for, so it
    stays a fork after the refusal is off the screen. It is never taken on first use.
+
+**Where the anchor comes from.** The client takes the anchor from the link the inviter handed over,
+out of band. The server's browser invite page (`GET /onboarding?code=`, #2385) only passes the
+link's `anchor` parameters through, verbatim and unjudged, to its "Open in app" link, its QR code
+and the `llamenos://hub-invite` deep link `/onboarding/open` redirects to, and every client's deep
+link handler routes it into the same steps above. An anchor relayed through that page could be
+altered by the server that serves it, so the page is a convenience on the path from the inviter,
+never a source of trust: a client never asks the server for an anchor, and the server neither
+adds one nor repairs one. A link the inviter sent without an anchor verifies on first use; a link
+sent with one is never downgraded to first use on its way to the client.
 
 **Recovering from a wrong pin.** No client clears a pin in this release. Recovery is a device wipe
 and a fresh enrolment. Step 2 removes the case where an honest server's validation could let a
