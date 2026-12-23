@@ -37,6 +37,7 @@ on:
       - ".github/actions/bun-install/**"
       - ".github/workflows/bun-cache-warm.yml"
       - "scripts/ci/bun-install-bounded.sh"
+      - "scripts/ci/patches/**"
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
