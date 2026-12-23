@@ -5,6 +5,16 @@ import XCTest
 /// and permission gating.
 final class TagsUITests: BaseUITest {
 
+    /// The class hub's `members` group is made by the test admin, who plays the hub admin's
+    /// app, before any test of the class launches an app. A launched admin's own app creates
+    /// every purpose group a hub lacks, and an epoch it makes is held by that app alone: the
+    /// harness could then neither open what the app seals nor grant the group to a later
+    /// launch. Idempotent, so every test but the first finds the group already there.
+    override func setUp() {
+        super.setUp()
+        grantMembersGroup()
+    }
+
     // MARK: - Helper: Navigate to Tags Admin
 
     private func navigateToTagsAdmin() {
@@ -119,21 +129,19 @@ final class TagsUITests: BaseUITest {
         XCTAssertEqual(headers.first?["epoch"] as? Int, members.epoch, "Sealed to a members epoch that is not current", file: file, line: line)
     }
 
-    /// Leave the tags admin and open it again: a fresh screen re-verifies the hub's chain and
-    /// adopts the grants made to this device since, then lists what that opens.
-    private func reopenTagsAdmin() {
-        let back = app.navigationBars.buttons.element(boundBy: 0)
-        guard back.waitForExistence(timeout: BaseUITest.eventBackstop) else {
-            XCTFail("The tags admin should have a back button")
+    /// Pull the tags list down to refresh it, the screen's own refresh: it re-verifies the
+    /// hub's chain, adopts the grants made to this device since, and lists what that opens.
+    ///
+    /// The drag starts on a row, never at the list's top edge: the List's frame runs under the
+    /// navigation bar, so a press there lands on the bar and scrolls nothing.
+    private func refreshTagsList(from row: XCUIElement) {
+        guard row.waitForExistence(timeout: BaseUITest.eventBackstop) else {
+            XCTFail("A listed row should be on screen to pull from")
             return
         }
-        tapWhenSettled(back)
-        let tagsLink = scrollToFind("admin-tags")
-        guard tagsLink.waitForExistence(timeout: BaseUITest.eventBackstop) else {
-            XCTFail("Tags link should exist in admin panel")
-            return
-        }
-        tapWhenSettled(tagsLink)
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 400)),
+                    withVelocity: .default, thenHoldForDuration: 0.5)
     }
 
     /// The scenario #2792 is about: submit the form, then look at what the SERVER kept. The
@@ -236,7 +244,7 @@ final class TagsUITests: BaseUITest {
         }
         when("the hub admin grants me the members group") {
             grantMembersGroup(hubId: hubId)
-            reopenTagsAdmin()
+            refreshTagsList(from: find("tag-row-\(slug)"))
         }
         then("my device shows the tag's label") {
             XCTAssertTrue(
