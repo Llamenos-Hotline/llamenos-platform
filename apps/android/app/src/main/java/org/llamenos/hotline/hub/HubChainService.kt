@@ -883,6 +883,38 @@ class HubChainService @Inject constructor(
                 rememberAppended(hubId, link.link, prev, link.head)
                 prev = link.head
             }
+            createFoundingGroups(hubId, founder)
+        }
+    }
+
+    /**
+     * The last step of founding: the founder's device creates each purpose group
+     * (#2961), so it holds every group's first epoch as soon as the hub exists. Before
+     * this the founder's own banner said "waiting for an admin to finish setup" about
+     * the hub they had just created, and the server refused every inbound message to
+     * it, until a later job run made the groups. Called inside the hub's serialised
+     * section.
+     *
+     * The hub exists by now, so a failure here does not fail the founding: the
+     * founder's `maintain-groups` job ([AdminJobRunner]) creates what is still missing
+     * on its next run, and until then the banner says the setup is unfinished, which is
+     * true. A cancellation is passed on.
+     */
+    private suspend fun createFoundingGroups(hubId: String, founder: String) {
+        try {
+            appendKeyringLinksNow(hubId, founder) { verified, head ->
+                if (managesRoles(verified.state, founder)) {
+                    // Only the purposes this chain has adopted (absent: version 1, #3949).
+                    val readerPurposes = vocabulary(verified.state.catalogVersion ?: 1).readerPurposes.keys
+                    groupKeys.nextPurposeGroupLink(hubId, verified.state, head, readerPurposes)
+                } else {
+                    null
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w("HubChainService", "founding could not create the reader groups; the admin jobs will retry", detail = "hub=$hubId", cause = e)
         }
     }
 

@@ -420,6 +420,25 @@ class GroupKeysService @Inject constructor(
         readerPurposes.sorted() + SealedConstants.THREAD_CHANNELS.map { SealedConstants.respondersSubject(it) }
 
     /**
+     * The `create` epoch of the first purpose group the hub's chain lacks, or null once
+     * every purpose group exists: the first step of [nextGroupEpochLink], and all that
+     * founding a hub signs after its bundle policies ([HubChainService.foundHub]), so a
+     * hub's founder holds every purpose group's first epoch from the moment the hub
+     * exists. Desktop's `nextPurposeGroupLink`.
+     */
+    suspend fun nextPurposeGroupLink(
+        hubId: String,
+        state: HubChainState,
+        signerUserHead: ChainHead,
+        readerPurposes: Collection<String>,
+    ): JsonElement? {
+        val missing = hubPurposeSubjects(readerPurposes).firstOrNull { subject ->
+            state.groups.none { it.kind == SharedKind.Purpose && it.subject == subject }
+        } ?: return null
+        return rotate(hubId, signerUserHead, buildJsonObject { put("kind", SealedConstants.PURPOSE_KIND); put("subject", missing) }, "create")
+    }
+
+    /**
      * The next `group_epoch` link this device should sign in a hub whose chain it has
      * just verified, or null — desktop's `nextGroupEpochLink`, in the same order: first a
      * missing purpose group (reason `create`), then a group a departed member, a replaced
@@ -437,12 +456,7 @@ class GroupKeysService @Inject constructor(
         readerPurposes: Collection<String>,
         now: Long = System.currentTimeMillis(),
     ): JsonElement? {
-        val missing = hubPurposeSubjects(readerPurposes).firstOrNull { subject ->
-            state.groups.none { it.kind == SharedKind.Purpose && it.subject == subject }
-        }
-        if (missing != null) {
-            return rotate(hubId, signerUserHead, buildJsonObject { put("kind", SealedConstants.PURPOSE_KIND); put("subject", missing) }, "create")
-        }
+        nextPurposeGroupLink(hubId, state, signerUserHead, readerPurposes)?.let { return it }
         nextRemovalEpochLink(hubId, signerUserHead)?.let { return it }
         val scheduled = scheduledRotationDue(hubId, state, now) ?: return null
         return rotate(hubId, signerUserHead, buildJsonObject { put("group", scheduled) }, "schedule")

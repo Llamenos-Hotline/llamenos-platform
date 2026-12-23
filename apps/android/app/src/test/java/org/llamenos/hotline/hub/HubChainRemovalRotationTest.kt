@@ -46,7 +46,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = ScreenshotTestApp::class)
 class HubChainRemovalRotationTest {
 
-    private val hub = "hub-a"
+    /** The hub under test; a founding test switches it to the hub it created. */
+    private var hub = "hub-a"
     private val signer = "a".repeat(64)
     private val member = "b".repeat(64)
 
@@ -209,7 +210,8 @@ class HubChainRemovalRotationTest {
         }
         coEvery { signHubIntent(any()) } answers {
             val request = parse(firstArg())
-            val seq = request.getValue("prev").jsonObject.getValue("seq").jsonPrimitive.int + 1
+            // A genesis has no `prev`: it is seq 1.
+            val seq = ((request["prev"] as? JsonObject)?.getValue("seq")?.jsonPrimitive?.int ?: 0) + 1
             """{"link":{"intent":${request.getValue("intent")}},"head":{"seq":$seq,"hash":"${hash(seq)}"}}"""
         }
         coEvery { v2Call(any()) } answers {
@@ -266,6 +268,14 @@ class HubChainRemovalRotationTest {
     private val server = MountedServer(
         MountedRoutes(
             Route("GET", "/api/hubs/:hubId/chain") { json("""{"links":[{"seq":1}],"hasMore":false}""") },
+            // The founder role: role management, the permission that authorises a purpose group.
+            Route("GET", "/api/hubs/founding") {
+                json("""{"bundles":[{"bundle":"role-hub-admin","permissions":["hubs:manage-members"]}],"catalogVersion":1}""")
+            },
+            Route("POST", "/api/hubs") { call ->
+                hub = parse(call.body).string("id")
+                json("""{"hub":{"id":"$hub","name":"New hub"}}""", 201)
+            },
             Route("POST", "/api/hubs/:hubId/chain") { call ->
                 if (++posts == refusedPost) {
                     json(refusal.second, refusal.first)
@@ -811,5 +821,58 @@ class HubChainRemovalRotationTest {
     private fun state(): HubChainState = runBlocking {
         service.load(hub)
         service.verified.value.getValue(hub).state
+    }
+
+    /** A hub that does not exist yet: no purpose group on its chain, and the crate's reader purposes. */
+    private fun newHub() {
+        purposeSubjects.clear()
+        readerPurposes = mapOf("admin" to listOf("hubs:manage-members"), "members" to emptyList())
+    }
+
+    private val founding = buildJsonObject {
+        put("name", JsonPrimitive("New hub"))
+        put("timezone", JsonPrimitive("UTC"))
+    }
+
+    /** The banner's notice for the hub under test, as [org.llamenos.hotline.ui.hubs.GroupKeysBanner] computes it. */
+    private fun notice() = org.llamenos.hotline.ui.hubs.GroupKeysNotice.of(
+        hub,
+        service.groupKeys.keyAlerts.value,
+        service.groupKeys.heldEpochs.value,
+        service.groupKeys.awaitingGrants.value,
+        service.groupKeys.requiredEpochs.value,
+    )
+
+    private val purposeGroupsOfANewHub = listOf("admin", "members") +
+        SealedConstants.THREAD_CHANNELS.map { SealedConstants.respondersSubject(it) }
+
+    @Test
+    fun `the founder holds every purpose group's first epoch once the hub exists, so no banner says it waits for an admin (#3247 review)`() {
+        newHub()
+        runBlocking { service.foundHub(founding) }
+
+        // The founding policy, then a `create` epoch for every purpose group, each stored with its grants.
+        assertEquals(listOf("bundlePolicy") + purposeGroupsOfANewHub.map { "create:g-$it" }, appended)
+        assertEquals(purposeGroupsOfANewHub.map { "g-$it" }, granted)
+        // Switching to the hub verifies its chain and loads its keyring.
+        runBlocking { service.reload(hub) }
+        assertEquals(purposeGroupsOfANewHub.map { "g-$it" }.toSet(), service.groupKeys.heldEpochs.value[hub].orEmpty().map { it.group }.toSet())
+        assertEquals(null, notice())
+    }
+
+    @Test
+    fun `a founding whose groups could not be made still founds the hub, and maintain-groups makes them`() {
+        newHub()
+        // The bundle policy lands; the first group epoch is refused.
+        refusedPost = 2
+        runBlocking { service.foundHub(founding) }
+        assertEquals(listOf("bundlePolicy"), appended)
+        runBlocking { service.reload(hub) }
+        // Until a job run makes the groups, the founder is told the setup is unfinished.
+        assertEquals(org.llamenos.hotline.ui.hubs.GroupKeysNotice.WaitingForAdmin, notice())
+
+        runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, service.verified.value[hub]?.state ?: state()) }
+        assertEquals(purposeGroupsOfANewHub.map { "create:g-$it" }, appended.filter { it.startsWith("create:") })
+        assertEquals(null, notice())
     }
 }
