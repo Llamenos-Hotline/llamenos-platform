@@ -398,6 +398,7 @@ const UNSCANNED_LITERALS: Record<Platform, Record<string, string>> = {
     'apps/ios/Sources/App/AppState.swift  "/api/users"': 'UI-test bootstrap: the harness admin registers the test device through sendAsTestAdmin, not APIService',
     'apps/ios/Sources/Services/APIService.swift  "/api/health"': 'reachability probe built with appendingPathComponent, before any hub exists',
     'apps/ios/Sources/Services/APIService.swift  "/api/config"': 'public config fetch built with appendingPathComponent, before any hub exists',
+    'apps/ios/Sources/Services/DeviceAccessMonitor.swift  "/api/auth/me"': 'a named constant (acceptingPath): the path a response is compared against, and the check AppState.checkDeviceAccess makes with it (#3945)',
     'apps/ios/Sources/Services/HubOnboardAPI.swift  "/api/hubs/\\(hubId)/onboard\\(suffix)"': 'a path-building helper; the suffix is chosen by its callers',
     'apps/ios/Sources/Services/InviteEnrollmentService.swift  "/api/invites/redeem"': 'a named constant (redeemPath) consumed by a later call',
     'apps/ios/Sources/Services/SecurityEventService.swift  "/api/security-events"': 'a security-event POST built with appendingPathComponent on the unauthenticated queue',
@@ -406,6 +407,7 @@ const UNSCANNED_LITERALS: Record<Platform, Record<string, string>> = {
     'apps/android/app/src/main/java/org/llamenos/hotline/api/ApiService.kt  "/api/"': 'the prefix test inside hubPath() itself, not a request',
     'apps/android/app/src/main/java/org/llamenos/hotline/api/ApiService.kt  "/api/hubs/$hubId${path.removePrefix("': 'hubPath() itself: the hub-scoping implementation, not a request',
     'apps/android/app/src/main/java/org/llamenos/hotline/api/HubOnboardApi.kt  "/api/hubs/$hubId/onboard$suffix"': 'a path-building helper; the suffix is chosen by its callers',
+    'apps/android/app/src/main/java/org/llamenos/hotline/api/DeviceAccessMonitor.kt  "/api/auth/me"': 'a named constant (ACCEPTING_PATH): the path a response is compared against, not a request (#3945)',
   },
 }
 
