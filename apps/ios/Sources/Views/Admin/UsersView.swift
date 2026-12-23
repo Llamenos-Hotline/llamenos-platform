@@ -181,6 +181,9 @@ struct UserRowView: View {
 
                     statusBadge
                 }
+
+                // Changing a role signs a grant for this key (#3971): the number to compare first.
+                MemberFingerprintView(fingerprint: try? appState.cryptoService.memberKeyFingerprint(signingPubkeyHex: user.pubkey))
             }
 
             Spacer()
