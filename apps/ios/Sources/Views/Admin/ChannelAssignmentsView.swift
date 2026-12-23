@@ -115,6 +115,22 @@ private struct ChannelAssignmentsContent: View {
                 style: .subtle
             )
             .accessibilityIdentifier(identifier)
+        case .switchedOff:
+            BadgeView(
+                text: NSLocalizedString("channel_assignments_switched_off", comment: "Switched off by its hub"),
+                icon: "pause.circle",
+                color: .red,
+                style: .subtle
+            )
+            .accessibilityIdentifier(identifier)
+        case .hubAccount:
+            BadgeView(
+                text: NSLocalizedString("channel_assignments_hub_account", comment: "Hub's own account"),
+                icon: "exclamationmark.triangle.fill",
+                color: .orange,
+                style: .subtle
+            )
+            .accessibilityIdentifier(identifier)
         case .onlyHub:
             BadgeView(
                 text: NSLocalizedString("channel_assignments_only_hub", comment: "Only hub"),
@@ -151,6 +167,10 @@ private struct ChannelAssignmentsContent: View {
             return NSLocalizedString("channel_assignments_unassigned_warning", comment: "Messages are refused until assigned")
         case .archivedHub:
             return NSLocalizedString("channel_assignments_archived_hub_warning", comment: "Messages are refused while the hub is archived")
+        case .switchedOff:
+            return NSLocalizedString("channel_assignments_switched_off_warning", comment: "Messages are refused while the hub has the channel switched off")
+        case .hubAccount:
+            return NSLocalizedString("channel_assignments_hub_account_warning", comment: "Only the hub's own provider account reaches this number")
         case .assigned, .onlyHub:
             return nil
         }
@@ -169,7 +189,7 @@ private struct ChannelAssignmentsContent: View {
                     HStack {
                         Text(entry.number).font(.brandMono(.body))
                         Spacer()
-                        if entry.status == .archivedHub {
+                        if entry.status != .assigned {
                             statusBadge(entry.status, hubID: entry.hubID, identifier: "number-assignment-status-\(entry.number)")
                         }
                     }
@@ -181,6 +201,13 @@ private struct ChannelAssignmentsContent: View {
                         Task { await viewModel.assign(number: entry.number, to: hubID) }
                     }
                     refusedWarning(entry.status, identifier: "number-assignment-warning-\(entry.number)")
+                    // Giving it to the hub that holds it makes it the deployment's, and routed.
+                    if entry.status == .hubAccount {
+                        Button(NSLocalizedString("channel_assignments_confirm_number", comment: "Confirm for this hub")) {
+                            Task { await viewModel.assign(number: entry.number, to: entry.hubID) }
+                        }
+                        .accessibilityIdentifier("number-assignment-confirm-\(entry.number)")
+                    }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("number-assignment-row-\(entry.number)")

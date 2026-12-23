@@ -38,7 +38,7 @@ data class ChannelAssignmentsUiState(
     val newNumber: String = "",
     val newNumberHubId: String? = null,
 ) {
-    /** Channels whose messages are refused until an active hub is given them: nobody holds them, or an archived hub does. */
+    /** Channels whose messages are refused: nobody holds them, an archived hub does, or the hub they reach has switched them off. */
     val refusedChannels: List<ChannelAssignment>
         get() = channels.filter { it.status.refused }
 
@@ -50,7 +50,16 @@ data class ChannelAssignmentsUiState(
 
 /** Whether deliveries under this status are refused (#3954): the screen must say so wherever it is shown. */
 val ChannelAssignmentStatus.refused: Boolean
-    get() = this == ChannelAssignmentStatus.Unassigned || this == ChannelAssignmentStatus.ArchivedHub
+    get() = this == ChannelAssignmentStatus.Unassigned ||
+        this == ChannelAssignmentStatus.ArchivedHub ||
+        this == ChannelAssignmentStatus.SwitchedOff
+
+/**
+ * Whether deliveries under this status do not reach the hub shown: refused, or (a number only
+ * that hub's own provider account reaches) routed by the channel's assignment instead.
+ */
+val ChannelAssignmentStatus.warned: Boolean
+    get() = refused || this == ChannelAssignmentStatus.HubAccount
 
 /**
  * What the instance administrator does here: gives each messaging channel and each receiving

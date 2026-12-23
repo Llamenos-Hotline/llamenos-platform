@@ -10,9 +10,10 @@ typealias ChannelAssignment = ChannelClass
 typealias ChannelAssignmentStatus = SharedAssignedNumberStatus
 
 extension ChannelAssignmentStatus {
-    /// Whether deliveries under this status are refused (#3954): nobody holds the item, or an
-    /// archived hub does. The screen must say so wherever it shows one.
-    var refused: Bool { self == .unassigned || self == .archivedHub }
+    /// Whether deliveries under this status are refused (#3954): nobody holds the item, an
+    /// archived hub does, or the hub it reaches has switched the channel off. The screen must
+    /// say so wherever it shows one.
+    var refused: Bool { self == .unassigned || self == .archivedHub || self == .switchedOff }
 }
 
 // MARK: - ChannelAssignmentsViewModel

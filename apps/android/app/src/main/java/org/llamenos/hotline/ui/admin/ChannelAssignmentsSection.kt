@@ -194,18 +194,22 @@ private fun StatusLines(status: ChannelAssignmentStatus, prefix: String, key: St
         ChannelAssignmentStatus.OnlyHub -> R.string.channel_assignments_only_hub
         ChannelAssignmentStatus.ArchivedHub -> R.string.channel_assignments_archived_hub
         ChannelAssignmentStatus.Unassigned -> R.string.channel_assignments_unassigned
+        ChannelAssignmentStatus.SwitchedOff -> R.string.channel_assignments_switched_off
+        ChannelAssignmentStatus.HubAccount -> R.string.channel_assignments_hub_account
     }
     label?.let {
         Text(
             text = stringResource(it),
             style = MaterialTheme.typography.labelMedium,
-            color = if (status.refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (status.warned) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("$prefix-status-$key"),
         )
     }
     val warning = when (status) {
         ChannelAssignmentStatus.ArchivedHub -> R.string.channel_assignments_archived_hub_warning
         ChannelAssignmentStatus.Unassigned -> R.string.channel_assignments_unassigned_warning
+        ChannelAssignmentStatus.SwitchedOff -> R.string.channel_assignments_switched_off_warning
+        ChannelAssignmentStatus.HubAccount -> R.string.channel_assignments_hub_account_warning
         else -> null
     }
     warning?.let {
@@ -248,6 +252,14 @@ private fun NumberRow(
             )
         }
         StatusLines(number.status, "number-assignment", number.number)
+        // Giving it to the hub that holds it makes it the deployment's, and routed.
+        if (number.status == ChannelAssignmentStatus.HubAccount) {
+            OutlinedButton(
+                onClick = { onAssign(number.hubID) },
+                enabled = enabled,
+                modifier = Modifier.testTag("number-assignment-confirm-${number.number}"),
+            ) { Text(stringResource(R.string.channel_assignments_confirm_number)) }
+        }
     }
 }
 
