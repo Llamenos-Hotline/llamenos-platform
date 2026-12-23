@@ -544,8 +544,11 @@ export async function signGenesis(hubId: string, founder: string): Promise<{ gen
 }
 
 /**
- * Commit the founding bundle policies after the hub exists, and take this
- * device's own genesis as the hub's first trusted anchor.
+ * Commit the founding bundle policies after the hub exists, take this
+ * device's own genesis as the hub's first trusted anchor, and create the
+ * hub's purpose groups ({@link createFoundingGroupsNow}). Both founding paths
+ * end here: a hub created from the hubs page (`foundHub`) and the first hub,
+ * founded by the setup wizard.
  */
 export function completeFounding(hubId: string, genesis: HubChainLink, policies: (prev: ChainHead) => Promise<SignedIntent[]>): Promise<void> {
   return serialisedForHub(hubId, async () => {
@@ -559,7 +562,29 @@ export function completeFounding(hubId: string, genesis: HubChainLink, policies:
       await rememberAppended(hubId, link, prev, head)
       prev = head
     }
+    await createFoundingGroupsNow(hubId, genesis.signerUser)
   })
+}
+
+/**
+ * The last step of founding: the founder's device creates each purpose group
+ * (#2961), so it holds every group's first epoch as soon as the hub exists.
+ * Before this the founder's own banner said "waiting for an admin to finish
+ * setup" about a hub they had just created, and the server refused every
+ * inbound message to it, until a later job run made the groups. Runs inside
+ * the hub's queue, which {@link completeFounding} holds.
+ *
+ * The hub exists by now, so a failure here does not undo or fail the founding.
+ * The founder's admin job runner (`maintain-groups`) creates what is still
+ * missing on its next run. Until then the banner says the setup is unfinished,
+ * which is true.
+ */
+async function createFoundingGroupsNow(hubId: string, founder: string): Promise<void> {
+  try {
+    await appendKeyringLinksNow(hubId, founder, ({ state }, head) => (managesRoles(state, founder) ? nextPurposeGroupLink(hubId, state, head) : Promise.resolve(null)))
+  } catch (err) {
+    console.error(`[hub-chain] hub ${hubId}: founding could not create the reader groups; the admin jobs will retry`, err)
+  }
 }
 
 /**
@@ -769,7 +794,7 @@ async function appendKeyringLinksNow(
   }
 }
 
-/** Found a hub: this device signs its genesis; then its bundle policies (§5.6). */
+/** Found a hub: this device signs its genesis, then its bundle policies (§5.6) and its purpose groups. */
 export async function foundHub(
   founder: string,
   data: { name: string; slug?: string; description?: string; phoneNumber?: string; timezone?: string },
@@ -778,28 +803,7 @@ export async function foundHub(
   const { genesis, policies } = await signGenesis(id, founder)
   const created = await createHub({ ...data, id, genesis })
   await completeFounding(id, genesis, policies)
-  await createFoundingGroups(id, founder)
   return created
-}
-
-/**
- * The last step of founding: the founder's device creates each purpose group
- * (#2961), so it holds every group's first epoch as soon as the hub exists.
- * Before this the founder's own banner said "waiting for an admin to finish
- * setup" about a hub they had just created, and the server refused every
- * inbound message to it, until a later job run made the groups.
- *
- * The hub exists by now, so a failure here does not undo or fail the founding.
- * The founder's admin job runner (`maintain-groups`) creates what is still
- * missing on its next run. Until then the banner says the setup is unfinished,
- * which is true.
- */
-async function createFoundingGroups(hubId: string, founder: string): Promise<void> {
-  try {
-    await appendKeyringLinks(hubId, founder, ({ state }, head) => (managesRoles(state, founder) ? nextPurposeGroupLink(hubId, state, head) : Promise.resolve(null)))
-  } catch (err) {
-    console.error(`[hub-chain] hub ${hubId}: founding could not create the reader groups; the admin jobs will retry`, err)
-  }
 }
 
 // --- Role writes (#3133): every one is a signed link, built in the crate ---

@@ -186,10 +186,10 @@ vi.mock('./platform', async importOriginal => ({
     inviterUserHead: intent.inviterUserHead, inviterDevice: SIGNER, sig: 's'.repeat(128),
   })),
   // A genesis has no `prev`: it is seq 1.
-  hubChainSign: vi.fn(async (req: { hub: string; prev: { seq: number } | null; intent: unknown }) => {
+  hubChainSign: vi.fn(async (req: { hub: string; prev: { seq: number } | null; signerUser: string; intent: unknown }) => {
     const seq = (req.prev?.seq ?? 0) + 1
     return {
-      link: { hub: req.hub, seq, entryHash: seq.toString(16).padStart(64, '0'), intent: req.intent },
+      link: { hub: req.hub, seq, entryHash: seq.toString(16).padStart(64, '0'), signerUser: req.signerUser, intent: req.intent },
       head: { seq, hash: seq.toString(16).padStart(64, '0') },
     }
   }),
@@ -256,7 +256,7 @@ vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initiali
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
 // factory runs resolves to the real package, which has no IPC to talk to.
 await import('@tauri-apps/api/core')
-const { appendIntents, appendKeyringLinks, assertHubSealable, foundHub, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
 const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
@@ -1430,6 +1430,19 @@ describe('founding a hub (#3247 review)', () => {
     mocks.currentHub = hub.id
     render(createElement(GroupKeysBanner))
     expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).toBeNull()
+  })
+
+  it("the setup wizard's founding of the first hub creates the purpose groups too", async () => {
+    const catalogVersion = await serveNewHubs()
+    // As SetupWizard founds the first hub: it signs the genesis, the server stores it
+    // with the setup completion, and the device commits the founding.
+    const id = crypto.randomUUID()
+    const { genesis, policies } = await signGenesis(id, SIGNER)
+    await createHub({ id, name: 'First hub', genesis })
+    await completeFounding(id, genesis, policies)
+    const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+    expect((mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate).map(l => `${l.reason}:${l.rotate}`))
+      .toEqual(subjects.map(s => `create:${s}`))
   })
 
   it('a founding whose groups could not be made still founds the hub, and the admin jobs make them', async () => {
