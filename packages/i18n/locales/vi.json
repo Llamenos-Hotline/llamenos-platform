@@ -5005,6 +5005,7 @@
       "rekeyFailedTitle": "Việc đổi khóa sau khi xóa thành viên chưa hoàn tất ({{count}})",
       "rekeyFailedBody": "Xóa {{member}}: {{error}}. Không có gì mới được gửi tới các nhóm mà người đó có thể đọc cho đến khi khóa được xoay vòng; thiết bị này sẽ tự động thử lại."
     },
-    "rekeyingRefusal": "Hub này đang đổi khóa sau khi xóa một thành viên. Chưa gửi gì cả: hãy thử lại sau giây lát."
+    "rekeyingRefusal": "Hub này đang đổi khóa sau khi xóa một thành viên. Chưa gửi gì cả: hãy thử lại sau giây lát.",
+    "adminMemberlessRefusal": "Hub này không có quản trị viên nên không thể lưu nội dung mới. Một thành viên có quyền quản lý vai trò phải cấp vai trò quản trị viên cho một thành viên hiện có."
   }
 }

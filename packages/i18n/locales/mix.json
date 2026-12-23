@@ -5009,6 +5009,7 @@
       "rekeyFailedTitle": "Ña nchiñu llave tándi'i nxiko iin miembro ña ndi'i ({{count}})",
       "rekeyFailedBody": "Xiko {{member}}: {{error}}. Ña ki'in tu'un jaa nuu grupo kuu ka'vi ra nda ña nchiñu llave; aparato yo'o ndukú tuku mií ña."
     },
-    "rekeyingRefusal": "Hub yo'o nchiñu llave tándi'i nxiko iin miembro. Ña ki'in nda'a: ndukú tuku iin xiin."
+    "rekeyingRefusal": "Hub yo'o nchiñu llave tándi'i nxiko iin miembro. Ña ki'in nda'a: ndukú tuku iin xiin.",
+    "adminMemberlessRefusal": "Hub yo'o koo administrador, ña kuu chuva'a nda'a xaa. Iin miembro ña kuu kunda'a roles kuni kuni ta'u iin rol administrador nda'a iin miembro ña íyo."
   }
 }

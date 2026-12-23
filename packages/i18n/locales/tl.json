@@ -5006,6 +5006,7 @@
       "rekeyFailedTitle": "Hindi natapos ang pagpapalit ng mga susi matapos ang pag-alis ({{count}})",
       "rekeyFailedBody": "Pag-alis kay {{member}}: {{error}}. Walang bagong ipinapadala sa mga grupong nababasa niya hanggang mapalitan ang mga susi; awtomatikong susubukan muli ng device na ito."
     },
-    "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya."
+    "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya.",
+    "adminMemberlessRefusal": "Walang admin ang hub na ito, kaya walang bagong maiseseyb. Ang isang miyembrong may kakayahang mamahala ng mga tungkulin ay dapat magbigay ng tungkuling admin sa isang kasalukuyang miyembro."
   }
 }

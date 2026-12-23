@@ -5005,6 +5005,7 @@
       "rekeyFailedTitle": "移除成员后的密钥更换未完成（{{count}}）",
       "rekeyFailedBody": "移除 {{member}}：{{error}}。在密钥轮换之前，不会向其可读取的组发送任何新内容；此设备会自动重试。"
     },
-    "rekeyingRefusal": "此中心正在移除成员后更换密钥。未发送任何内容：请稍后再试。"
+    "rekeyingRefusal": "此中心正在移除成员后更换密钥。未发送任何内容：请稍后再试。",
+    "adminMemberlessRefusal": "此中心没有管理员，因此无法保存任何新内容。能够管理角色的成员必须为一名现有成员授予管理员角色。"
   }
 }
