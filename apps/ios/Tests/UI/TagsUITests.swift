@@ -66,17 +66,74 @@ final class TagsUITests: BaseUITest {
         tapWhenSettled(app.buttons["tag-create-save"])
     }
 
-    /// The `members` group of this class's hub, as the chain names it: `(group id, current epoch)`.
-    private func membersGroup() -> (group: String, epoch: Int)? {
-        guard let data = TestAdminAPI.send("GET", "/api/hubs/\(testHubId)/keys/epochs", baseURL: testHubURL),
+    /// The `members` group of `hubId` (this class's hub by default), as the chain names it:
+    /// `(group id, current epoch)`, or `nil` while the hub has none.
+    private func membersGroupIfAny(hubId: String? = nil) -> (group: String, epoch: Int)? {
+        let hub = hubId ?? testHubId
+        guard let data = TestAdminAPI.send("GET", "/api/hubs/\(hub)/keys/epochs", baseURL: testHubURL),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let groups = json["groups"] as? [[String: Any]],
-              let members = groups.first(where: { $0["kind"] as? String == "purpose" && $0["subject"] as? String == "members" }),
+              let groups = json["groups"] as? [[String: Any]] else {
+            XCTFail("GET /api/hubs/\(hub)/keys/epochs did not return { groups: [...] }")
+            return nil
+        }
+        guard let members = groups.first(where: { $0["kind"] as? String == "purpose" && $0["subject"] as? String == "members" }),
               let group = members["group"] as? String, let epoch = members["epoch"] as? Int else {
-            XCTFail("GET /api/hubs/\(testHubId)/keys/epochs names no `members` group")
             return nil
         }
         return (group, epoch)
+    }
+
+    /// ``membersGroupIfAny(hubId:)`` for a hub that must have one: a missing group fails the test.
+    private func membersGroup(hubId: String? = nil) -> (group: String, epoch: Int)? {
+        guard let members = membersGroupIfAny(hubId: hubId) else {
+            XCTFail("GET /api/hubs/\(hubId ?? testHubId)/keys/epochs names no `members` group")
+            return nil
+        }
+        return members
+    }
+
+    /// The listed row's label text, matched exactly. The row shows the opened label above the
+    /// slug; a value this device cannot open shows the slug in both places, so with a
+    /// mixed-case label this text exists only when the device opened the value.
+    private func labelText(_ label: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// Assert the stored row `row` is a format-2 `hub`-tier value sealed to exactly one reader,
+    /// the `members` group at the epoch `members` names, with `label` not in the clear.
+    private func assertSealedToMembers(_ row: [String: Any], members: (group: String, epoch: Int), label: String,
+                                       file: StaticString = #filePath, line: UInt = #line) {
+        guard let sealed = row["sealed"] as? [String: Any],
+              let blob = sealed["blob"] as? String,
+              let headers = sealed["headers"] as? [[String: Any]] else {
+            XCTFail("The stored tag carries no sealed value: \(row)", file: file, line: line)
+            return
+        }
+        XCTAssertEqual(sealed["format"] as? Int, 2, "A tag is a format-2 sealed document", file: file, line: line)
+        XCTAssertEqual(sealed["tier"] as? Int, 4, "A tag is sealed as the hub tier", file: file, line: line)
+        let labelHex = Data(label.utf8).map { String(format: "%02x", $0) }.joined()
+        XCTAssertFalse(blob.lowercased().contains(labelHex), "The label was stored in the clear", file: file, line: line)
+        XCTAssertEqual(headers.count, 1, "The value should be sealed to exactly one reader", file: file, line: line)
+        XCTAssertEqual(headers.first?["rk"] as? Int, 1, "The reader should be a group", file: file, line: line)
+        XCTAssertEqual(headers.first?["rid"] as? String, members.group, "The reader should be the members group", file: file, line: line)
+        XCTAssertEqual(headers.first?["epoch"] as? Int, members.epoch, "Sealed to a members epoch that is not current", file: file, line: line)
+    }
+
+    /// Leave the tags admin and open it again: a fresh screen re-verifies the hub's chain and
+    /// adopts the grants made to this device since, then lists what that opens.
+    private func reopenTagsAdmin() {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        guard back.waitForExistence(timeout: BaseUITest.eventBackstop) else {
+            XCTFail("The tags admin should have a back button")
+            return
+        }
+        tapWhenSettled(back)
+        let tagsLink = scrollToFind("admin-tags")
+        guard tagsLink.waitForExistence(timeout: BaseUITest.eventBackstop) else {
+            XCTFail("Tags link should exist in admin panel")
+            return
+        }
+        tapWhenSettled(tagsLink)
     }
 
     /// The scenario #2792 is about: submit the form, then look at what the SERVER kept. The
@@ -101,7 +158,7 @@ final class TagsUITests: BaseUITest {
                 "The saved tag should be listed — a refused save leaves the sheet open instead"
             )
             XCTAssertTrue(
-                app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch.exists,
+                labelText(label).exists,
                 "The listed tag should show its opened label, not its slug"
             )
         }
@@ -111,63 +168,131 @@ final class TagsUITests: BaseUITest {
                 return
             }
             XCTAssertEqual(row["color"] as? String, "#ef4444")
-            guard let sealed = row["sealed"] as? [String: Any],
-                  let blob = sealed["blob"] as? String,
-                  let headers = sealed["headers"] as? [[String: Any]] else {
-                XCTFail("The stored tag carries no sealed value: \(row)")
-                return
-            }
-            XCTAssertEqual(sealed["format"] as? Int, 2, "A tag is a format-2 sealed document")
-            XCTAssertEqual(sealed["tier"] as? Int, 4, "A tag is sealed as the hub tier")
-            let labelHex = Data(label.utf8).map { String(format: "%02x", $0) }.joined()
-            XCTAssertFalse(blob.lowercased().contains(labelHex), "The label was stored in the clear")
-            // One reader: the members group at its current epoch — no other group, no device.
             if let members = membersGroup() {
-                XCTAssertEqual(headers.count, 1, "The value should be sealed to exactly one reader")
-                XCTAssertEqual(headers.first?["rk"] as? Int, 1, "The reader should be a group")
-                XCTAssertEqual(headers.first?["rid"] as? String, members.group, "The reader should be the members group")
-                XCTAssertEqual(headers.first?["epoch"] as? Int, members.epoch, "Sealed to a members epoch that is not current")
+                assertSealedToMembers(row, members: members, label: label)
             }
+            guard let sealed = row["sealed"] as? [String: Any] else { return }
             let opened = openHubValue(typeRef: "tag", docId: id, sealed: sealed)
             XCTAssertEqual(opened?["label"] as? String, label, "Another member could not open the stored label")
             XCTAssertNil(opened?["category"] as? String, "A tag created with no category was stored with one")
         }
     }
 
-    // MARK: - Scenario: A device without a members epoch refuses the save
+    // MARK: - Scenario: A member without a members epoch stores a tag that a granted member opens
 
-    /// The other half of the same instrument: a device no admin has granted the hub's
-    /// `members` group must say so and store nothing, rather than succeed or fall silent.
+    /// Sealing to a reader group needs only the epoch's PUBLIC key, which the verified chain
+    /// carries (#2961, `packages/crypto/src/hub_context.rs`). A writer need not be a reader,
+    /// as the server sealing inbound messages is not: a member whose device holds no `members`
+    /// epoch yet stores a tag every granted member opens, and sees it as a value it cannot
+    /// open — its slug — until an admin grants it the group.
     ///
-    /// The hub is this test's own. A grant is addressed to the member's per-user key, which
-    /// every device of that user opens, so once any test in the class has granted `members`
-    /// (`testAdminCreatesATagWithLabelAndColor` does) a later launch of the same admin holds
-    /// the epoch and the save succeeds. Only a hub no grant has touched has none to hold.
-    func testCreatingATagWithoutTheHubKeyIsRefusedAndStoresNothing() {
-        let label = "nokey\(Int(Date().timeIntervalSince1970))"
+    /// The member a real hub has in this state joined after another admin made the `members`
+    /// group, and no device holding its epoch has granted it to them yet. The hub is this
+    /// test's own, and its `members` group is created by the test admin, who plays that other
+    /// admin, BEFORE this launch's user is signed in. The grant then reaches only the founder,
+    /// and an epoch made while the group had a member is not rotation pending when another
+    /// joins, so this device's own admin jobs neither rotate it nor grant it.
+    ///
+    /// The label is mixed-case, so its text differs from the slug: the row showing the slug
+    /// and not the label is what proves this device did not open the value.
+    func testAMemberWithoutAMembersEpochStoresATagThatAGrantedMemberOpens() {
+        let label = "Unheld\(Int(Date().timeIntervalSince1970))"
+        let slug = label.lowercased()
         var hubId = ""
-        given("I am authenticated as admin on a device of a hub whose members group nobody has granted") {
+        given("I am a member of a hub whose members group another admin made before I joined, and nobody has granted me") {
             guard let fresh = TestAdminAPI.createHub(
-                name: "ios-tags-nokey-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
+                name: "ios-tags-unheld-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
             ) else { return }
             hubId = fresh
+            // Before the launch: the grant reaches only the hub's members at this moment.
+            grantMembersGroup(hubId: hubId)
             launchAsAdminWithAPI(hubId: hubId)
         }
-        when("I try to create a tag") {
+        when("I create a tag") {
             navigateToTagsAdmin()
             fillAndSaveTheCreateForm(label: label)
         }
-        then("the form says the hub key is missing and stays open") {
-            let error = find("tag-create-error")
+        then("the save goes through and my device lists the tag under its slug, not its label") {
             XCTAssertTrue(
-                error.waitForExistence(timeout: BaseUITest.eventBackstop),
-                "A refused save should be reported on the form"
+                find("tag-row-\(slug)").waitForExistence(timeout: BaseUITest.eventBackstop),
+                "The saved tag should be listed — a refused save leaves the sheet open instead"
             )
-            // `error_no_hub_key` (en.json `noHubKey`); the launch pins the language to English.
-            XCTAssertEqual(error.label, "Hub key not available")
+            XCTAssertFalse(
+                labelText(label).exists,
+                "This device holds no members epoch, so it should not have opened the label"
+            )
         }
-        and("the server stored no tag") {
-            XCTAssertNil(persistedTag(slug: label, hubId: hubId), "A refused save still stored a tag")
+        and("the server holds it sealed to the current members epoch, and a granted member opens the label") {
+            guard let row = persistedTag(slug: slug, hubId: hubId), let id = row["id"] as? String,
+                  let sealed = row["sealed"] as? [String: Any] else {
+                XCTFail("The server has no sealed tag named \(slug)")
+                return
+            }
+            if let members = membersGroup(hubId: hubId) {
+                assertSealedToMembers(row, members: members, label: label)
+            }
+            let opened = openHubValue(typeRef: "tag", docId: id, sealed: sealed, hubId: hubId)
+            XCTAssertEqual(opened?["label"] as? String, label, "A granted member could not open the stored label")
+        }
+        when("the hub admin grants me the members group") {
+            grantMembersGroup(hubId: hubId)
+            reopenTagsAdmin()
+        }
+        then("my device shows the tag's label") {
+            XCTAssertTrue(
+                labelText(label).waitForExistence(timeout: BaseUITest.eventBackstop),
+                "Once granted the members epoch, this device should open the tag it wrote"
+            )
+            XCTAssertTrue(find("tag-row-\(slug)").exists, "The tag should still be listed")
+        }
+    }
+
+    // MARK: - Scenario: The first tag in a hub with no members group creates the group
+
+    /// A hub admin's app creates every purpose group the hub lacks (`maintain-groups`, run on
+    /// every member hub once the session is established), so an admin in a hub with no
+    /// `members` group yet makes the group, holds its first epoch and seals the tag to it.
+    ///
+    /// The hub is this test's own and the launch is its first app: `TestAdminAPI.createHub`
+    /// founds the hub without reader groups, which the test checks before launching. The
+    /// test admin's harness keyring holds only epochs it made itself, so the member that
+    /// opens this tag is the app that made the group: its row shows the label.
+    func testCreatingATagInAHubWithNoMembersGroupCreatesTheGroup() {
+        let label = "First\(Int(Date().timeIntervalSince1970))"
+        let slug = label.lowercased()
+        var hubId = ""
+        given("I am an admin of a hub that has no members group yet") {
+            guard let fresh = TestAdminAPI.createHub(
+                name: "ios-tags-nogroup-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
+            ) else { return }
+            hubId = fresh
+            XCTAssertNil(membersGroupIfAny(hubId: hubId), "The hub should start without a members group")
+            launchAsAdminWithAPI(hubId: hubId)
+        }
+        when("my app has made the members group and I create a tag") {
+            // The group is made by a background job once the session is established; the save
+            // waits for that event on the server rather than racing it.
+            XCTAssertTrue(
+                awaitCondition(timeout: BaseUITest.eventBackstop) { self.membersGroupIfAny(hubId: hubId) != nil },
+                "The admin's app should create the hub's missing members group"
+            )
+            navigateToTagsAdmin()
+            fillAndSaveTheCreateForm(label: label)
+        }
+        then("my device lists the tag under the label it sealed") {
+            XCTAssertTrue(
+                find("tag-row-\(slug)").waitForExistence(timeout: BaseUITest.eventBackstop),
+                "The saved tag should be listed — a refused save leaves the sheet open instead"
+            )
+            XCTAssertTrue(labelText(label).exists, "The admin's device should open the tag it sealed")
+        }
+        and("the tag is sealed to the members group's current epoch") {
+            guard let members = membersGroup(hubId: hubId) else { return }
+            guard let row = persistedTag(slug: slug, hubId: hubId) else {
+                XCTFail("The server has no tag named \(slug)")
+                return
+            }
+            assertSealedToMembers(row, members: members, label: label)
         }
     }
 

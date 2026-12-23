@@ -172,8 +172,13 @@ class BaseUITest: XCTestCase {
     /// needs a hub in a state no other test in the class has touched.
     ///
     /// The device holds no epoch of the hub's `members` group at launch, exactly like a member
-    /// no admin has granted one yet: a hub-vocabulary write refuses (`error_no_hub_key`).
-    /// ``grantMembersGroup(hubId:)`` plays the hub admin's app granting it.
+    /// no admin has granted one yet: a hub-vocabulary value it writes is still sealed (sealing
+    /// needs only the epoch's public key) but every stored value shows its slug.
+    /// ``grantMembersGroup(hubId:)`` after the launch plays the hub admin's app granting it.
+    /// This user is a hub admin, so in a hub with no `members` group its own app creates one
+    /// once the session is established and holds that epoch; a scenario that needs a device
+    /// without the epoch calls ``grantMembersGroup(hubId:)`` BEFORE launching, so the group
+    /// exists and its grant misses this user.
     func launchAsAdminWithAPI(hubId: String? = nil) {
         launchConnected(["--test-admin"], hubId: hubId)
     }
@@ -297,10 +302,10 @@ class BaseUITest: XCTestCase {
 
     /// Give the hub its `members` group, with an epoch granted to every member device — this
     /// launch's app included — as the hub admin's app does (#2961 decision 1). Tags, teams and
-    /// hub roles are sealed to that group: until this device holds an epoch of it, a create
-    /// refuses (`error_no_hub_key`) and every stored value shows its slug. The app reads the
+    /// hub roles are sealed to that group: until this device holds an epoch of it, every stored
+    /// value shows its slug (a create still seals, to the epoch's public key). The app reads the
     /// grant when it next verifies the hub's chain, which a tag screen does before it seals
-    /// or opens. Idempotent. Call it after launching: the grant reaches only member devices.
+    /// or opens. Idempotent. The grant reaches only devices that are members when it is called.
     func grantMembersGroup(hubId: String? = nil) {
         simulatePost("hub-value", ["hubId": hubId ?? testHubId, "adminSeed": TestAdminAPI.seedHex, "op": "readers"])
     }
