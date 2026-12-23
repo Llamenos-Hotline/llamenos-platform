@@ -33,7 +33,7 @@ const config = vi.hoisted(() => ({ currentHubId: 'hub-banner' }))
 vi.mock('@/lib/config', () => ({ useConfig: () => config }))
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ isKeyUnlocked: true }) }))
 vi.mock('@/lib/api', () => ({
-  getHubChainPage: vi.fn(async (hub: string) => ({ links: [...(mocks.served.get(hub) ?? [{ hub: HUB, seq: 1, entryHash: H(1) }])], head: null, hasMore: false })),
+  getHubChainPage: vi.fn(async (hub: string) => ({ links: [...(mocks.served.get(hub) ?? [{ hub: HUB, seq: 1, entryHash: H(1), signerUser: SIGNER, signerUserHead: { seq: 1, hash: H(0) } }])], head: null, hasMore: false })),
   getSigchain: vi.fn(async () => {
     if (mocks.sigchainFails) throw mocks.sigchainFails
     return { links: [{ seqNo: 1, signerPubkey: SIGNER }] }
@@ -132,7 +132,7 @@ describe('HubChainBanner', () => {
     const hub = 'hub-banner-restored'
     config.currentHubId = hub
     try {
-      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq) }))
+      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq), signerUser: SIGNER, signerUserHead: { seq: 1, hash: H(0) } }))
       // This device verified seq 1..=3; the server was restored to seq 1.
       await setHubChainAnchor(hub, { seq: 3, hash: H(3) })
       await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[], userChains: [] })
@@ -168,7 +168,7 @@ describe('HubChainBanner', () => {
     const hub = 'hub-banner-stalled'
     config.currentHubId = hub
     try {
-      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq) }))
+      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq), signerUser: SIGNER, signerUserHead: { seq: 1, hash: H(0) } }))
       await setHubChainAnchor(hub, { seq: 3, hash: H(3) })
       await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[], userChains: [] })
       mocks.served.set(hub, chain.slice(0, 1))

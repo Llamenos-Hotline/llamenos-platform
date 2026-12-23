@@ -79,7 +79,7 @@ const chain = vi.hoisted(() => ({
 vi.mock('./api', async () => {
   const { ApiError } = await import('./api/client')
   return {
-    getHubChainPage: vi.fn(async (hub: string) => ({ links: [{ hub, seq: 1, entryHash: H(1) }], head: null, hasMore: false })),
+    getHubChainPage: vi.fn(async (hub: string) => ({ links: [{ hub, seq: 1, entryHash: H(1), signerUser: SIGNER, signerUserHead: { seq: 1, hash: H(0) } }], head: null, hasMore: false })),
     getSigchain: vi.fn(async (user: string) => ({ links: [{ seqNo: 1, signerPubkey: user }] })),
     appendHubChainLink: vi.fn(async (_hub: string, link: { seq: number; intent: LinkIntent; signerUser: string }) => {
       const step = chain.appends.shift() ?? null
@@ -116,8 +116,8 @@ vi.mock('./platform', async importOriginal => ({
     if (op === 'verify') return { hub: chain.state.hub, head: chain.state.head, state: structuredClone(chain.state), stateHash: H(0), alerts: [] }
     throw new Error(`unexpected crate call ${op}`)
   }),
-  hubChainSign: vi.fn(async (req: { prev: { seq: number }; signerUser: string; intent: LinkIntent }) => ({
-    link: { seq: req.prev.seq + 1, intent: req.intent, signerUser: req.signerUser },
+  hubChainSign: vi.fn(async (req: { prev: { seq: number }; signerUser: string; signerUserHead: { seq: number; hash: string }; intent: LinkIntent }) => ({
+    link: { seq: req.prev.seq + 1, intent: req.intent, signerUser: req.signerUser, signerUserHead: req.signerUserHead },
     head: { seq: req.prev.seq + 1, hash: H(req.prev.seq + 1) },
   })),
   getDevicePubkeys: vi.fn(async () => ({ signingPubkeyHex: SIGNER })),

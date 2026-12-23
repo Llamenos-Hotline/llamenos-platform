@@ -179,6 +179,25 @@ export function mergeUserChains(held: CrateSigchainLink[][], served: CrateSigcha
 }
 
 /**
+ * Each of `userChains` cut to the part a verification of `links` checked: up
+ * to the highest user-chain head any of `links` pins for that user, which the
+ * crate matched by hash (#3729). A link past it was never checked — a server
+ * can append anything there — so it is never held as evidence; a user no link
+ * pins (a recovery holder) is not held at all.
+ */
+function pinnedPrefixes(links: HubChainLink[], userChains: CrateSigchainLink[][]): CrateSigchainLink[][] {
+  const pinned = new Map<string, number>()
+  for (const l of links) {
+    const user = l.signerUser.toLowerCase()
+    pinned.set(user, Math.max(pinned.get(user) ?? 0, l.signerUserHead.seq))
+  }
+  return userChains.flatMap(chain => {
+    const upTo = chain.length > 0 ? pinned.get(chain[0].signerPubkey.toLowerCase()) : undefined
+    return upTo && chain.length >= upTo ? [chain.slice(0, upTo)] : []
+  })
+}
+
+/**
  * The user chains to verify `hubId`'s served chain with (#3729): the served
  * ones, each extended by the one this device holds for that user — beside the
  * held hub chain, or its own — where the served one is a prefix of it. A
@@ -251,10 +270,10 @@ async function rememberVerified(hubId: string, links: HubChainLink[], head: Chai
   const before = await getHubChainHeld(hubId)
   // The user chains are kept as far as this device has seen them: a later
   // verification against a server behind on one keeps the longer one.
-  // Each user chain is kept as far as this device has seen it. A diverging
-  // one never reaches here ({@link divergedUserChains}); were one to, the
-  // HELD one is kept, never replaced by what a server serves.
-  const merged = mergeUserChains(userChains, before?.userChains ?? [])
+  // Each user chain is kept as far as the crate verified it ({@link pinnedPrefixes}).
+  // A diverging one never reaches here ({@link knownUserChains}); were one to,
+  // the HELD one is kept, never replaced by what a server serves.
+  const merged = mergeUserChains(pinnedPrefixes(links, userChains), before?.userChains ?? [])
   await setHubChainHeld(hubId, { head, links, userChains: mergeUserChains(merged.chains, await heldOwnUserChain()).chains })
   if (advances) await setHubChainAnchor(hubId, head)
 }
