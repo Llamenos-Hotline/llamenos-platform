@@ -86,7 +86,7 @@ import { getUserHpkeRecipients } from '../lib/device-recipients'
  * (#3945). Until #3051 gives devices their own keys, linked devices share the
  * identity key, so one linked device cannot be revoked separately.
  */
-export const UNREVOCABLE_DEVICE_MESSAGE = 'This device signs with the account identity key or made this request, and cannot be revoked'
+export const UNREVOCABLE_DEVICE_MESSAGE = 'This device holds a key the account or another of its devices still uses, or made this request, and cannot be revoked'
 
 const INVITE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 const CHALLENGE_TTL_MS = 5 * 60 * 1000 // 5 minutes
@@ -2269,9 +2269,23 @@ export class IdentityService {
       // again, and for the ADMIN_PUBKEY account the instance would lose its
       // super-admin. Revoking the device making the request locks the caller
       // out mid-request. Both are refused here, not left to the client.
+      // The same holds for an X25519 key another of the user's devices shares:
+      // revoking it would end that device's encryption key too.
       const target = device.ed25519Pubkey?.toLowerCase()
       if (target && (target === user?.pubkey.toLowerCase() || target === requestingDevicePubkey?.toLowerCase())) {
         throw new ServiceError(409, UNREVOCABLE_DEVICE_MESSAGE)
+      }
+      if (device.x25519Pubkey) {
+        const [sharing] = await tx
+          .select({ id: devices.id })
+          .from(devices)
+          .where(and(
+            eq(devices.pubkey, pubkey),
+            ne(devices.id, deviceId),
+            sql`lower(${devices.x25519Pubkey}) = ${device.x25519Pubkey.toLowerCase()}`,
+          ))
+          .limit(1)
+        if (sharing) throw new ServiceError(409, UNREVOCABLE_DEVICE_MESSAGE)
       }
 
       // 1. Append device_remove sigchain link (if client provided signed data).
