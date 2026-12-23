@@ -21,6 +21,7 @@ const page = vi.hoisted(() => ({
   search: {} as Record<string, unknown>,
   /** The hub the server's validation names (#3975); `undefined` names none. */
   validatedHub: 'hub-1' as string | undefined,
+  validated: 0,
   redeemed: 0,
   redeem: (): Promise<Response> => Promise.reject(new Error('unset')),
 }))
@@ -42,6 +43,7 @@ vi.mock('@/lib/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/lib/net', () => ({
   netFetch: async (url: string) => {
     if (url.includes('/invites/validate/')) {
+      page.validated++
       return Response.json({ valid: true, name: 'Ana', roleIds: ['role-volunteer'], ...(page.validatedHub ? { hubId: page.validatedHub } : {}) })
     }
     page.redeemed++
@@ -52,6 +54,7 @@ vi.mock('@/lib/net', () => ({
 await import('@tauri-apps/api/core')
 const { Route } = await import('@/routes/onboarding')
 const { getHubChainAnchor, setHubChainAnchor, wipeVaultFile } = await import('./platform')
+const { getHubOrigin } = await import('./api-config')
 const Onboarding = (Route as unknown as { component: () => React.ReactNode }).component
 
 const admittedTo = (hubId: string) => async () => Response.json({ ok: true, hubId, pending: true })
@@ -76,6 +79,7 @@ beforeEach(async () => {
   await wipeVaultFile()
   page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
   page.validatedHub = 'hub-1'
+  page.validated = 0
   page.redeemed = 0
 })
 afterEach(() => cleanup())
@@ -177,5 +181,62 @@ describe('the invite link\'s anchor at onboarding', () => {
     page.redeem = admittedTo('hub-1')
     await redeemThroughThePage('onboarding-download-backup')
     expect(await getHubChainAnchor('hub-1')).toBeNull()
+  })
+})
+
+/**
+ * The path a volunteer actually takes (#3975): the invite link is pasted into
+ * the code screen, not opened as a route, so it goes through handleCodeSubmit
+ * rather than the `?code=` validation above.
+ */
+describe('a pasted invite link\'s anchor', () => {
+  const link = (...anchors: string[]) =>
+    `${getHubOrigin()}/onboarding?code=${CODE}${anchors.map(a => `&anchor=${a}`).join('')}`
+
+  async function paste(text: string) {
+    page.search = {}
+    render(<Onboarding />)
+    fireEvent.change(await screen.findByTestId('invite-code-input'), { target: { value: text } })
+    fireEvent.click(screen.getByTestId('invite-code-submit'))
+  }
+
+  it('is pinned when the code\'s validation names the anchor\'s hub', async () => {
+    page.redeem = admittedTo('hub-1')
+    await paste(link(`hub-1.7.${HASH}`))
+    await createPinAndRedeem('onboarding-download-backup')
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+  })
+
+  it.each([
+    ['names another hub', 'hub-2'],
+    ['names no hub', undefined],
+  ])('is refused before anything is pinned or sent when the code\'s validation %s', async (_name, validatedHub) => {
+    page.validatedHub = validatedHub
+    page.redeem = admittedTo('hub-1')
+    await paste(link(`hub-1.7.${HASH}`))
+    const issue = await screen.findByTestId('invite-code-error')
+    expect(issue.dataset.reason).toBe('hubMismatch')
+    expect(page.validated).toBe(1)
+    expect(screen.queryByTestId('onboarding-get-started')).toBeNull()
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
+  })
+
+  it.each([
+    ['a short hash', [`hub-1.7.${'c'.repeat(63)}`]],
+    ['an empty anchor', ['']],
+    ['a repeated anchor', [`hub-1.7.${HASH}`, `hub-1.7.${HASH}`]],
+    ['two different anchors', [`hub-1.7.${HASH}`, `hub-2.9.${'d'.repeat(64)}`]],
+  ])('is refused as malformed, never redeemed as a bare code: %s', async (_name, anchors) => {
+    page.redeem = admittedTo('hub-1')
+    await paste(link(...anchors))
+    const issue = await screen.findByTestId('invite-code-error')
+    expect(issue.dataset.reason).toBe('malformed')
+    expect(page.validated).toBe(0)
+    expect(screen.queryByTestId('onboarding-get-started')).toBeNull()
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
   })
 })
