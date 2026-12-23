@@ -6,6 +6,7 @@ import { LANGUAGE_CODES } from '@llamenos/i18n'
 import { locales } from '@llamenos/i18n'
 
 const CODE = '3f2b8c1e-9a4d-4e7b-8c55-0d1f2a3b4c5d'
+const ANCHOR = `hub-1.7.${'c'.repeat(64)}`
 
 /**
  * Words that would name the organisation, the service, or the product. The page
@@ -111,6 +112,27 @@ describe('GET /onboarding?code=', () => {
     expect(res.headers.get('content-security-policy')).toContain("default-src 'none'")
   })
 
+  // #3975: the main new-user flow goes through this page. Dropping the anchor
+  // here would leave every platform to trust on first use (wire spec §5.7).
+  it('passes the link\'s anchor through to "Open in app" and the QR code, verbatim', async () => {
+    const { get } = createApp()
+    const body = await (await get(`https://hub.example.test/onboarding?code=${CODE}&anchor=${ANCHOR}`)).text()
+    expect(body).toContain(`href="/onboarding/open?code=${CODE}&#38;anchor=${ANCHOR}"`)
+    // The QR code encodes the page's own URL: the page must equal the one whose
+    // QR value carries the anchor, and differ from the one whose QR value does not.
+    const { renderInvitePage } = await import('@worker/routes/invite-page')
+    const expected = renderInvitePage({ kind: 'valid', locale: 'en', code: CODE, anchors: [ANCHOR], pageUrl: `https://hub.example.test/onboarding?code=${CODE}&anchor=${ANCHOR}` })
+    const withoutAnchor = renderInvitePage({ kind: 'valid', locale: 'en', code: CODE, anchors: [ANCHOR], pageUrl: `https://hub.example.test/onboarding?code=${CODE}` })
+    expect(body).toBe(expected)
+    expect(body).not.toBe(withoutAnchor)
+  })
+
+  it('passes a repeated or malformed anchor through unjudged, so the app refuses it', async () => {
+    const { get } = createApp()
+    const body = await (await get(`https://hub.example.test/onboarding?code=${CODE}&anchor=${ANCHOR}&anchor=x%22y`)).text()
+    expect(body).toContain(`href="/onboarding/open?code=${CODE}&#38;anchor=${ANCHOR}&#38;anchor=x%22y"`)
+  })
+
   it('offers a download link only when the operator configured one', async () => {
     const withLink = await (await createApp({ downloadUrl: 'https://downloads.example.test/app' }).get(`https://h.test/onboarding?code=${CODE}`)).text()
     expect(withLink).toContain('href="https://downloads.example.test/app"')
@@ -147,6 +169,14 @@ describe('GET /onboarding/open', () => {
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe(`llamenos://hub-invite?code=${CODE}`)
     expect(validateInvite).not.toHaveBeenCalled()
+  })
+
+  it('carries the link\'s anchors into the deep link, in order and unjudged (#3975)', async () => {
+    const { get } = createApp()
+    const one = await get(`https://hub.example.test/onboarding/open?code=${CODE}&anchor=${ANCHOR}`)
+    expect(one.headers.get('location')).toBe(`llamenos://hub-invite?code=${CODE}&anchor=${ANCHOR}`)
+    const two = await get(`https://hub.example.test/onboarding/open?code=${CODE}&anchor=${ANCHOR}&anchor=a%26b`)
+    expect(two.headers.get('location')).toBe(`llamenos://hub-invite?code=${CODE}&anchor=${ANCHOR}&anchor=a%26b`)
   })
 
   it('does not redirect a malformed code', async () => {
