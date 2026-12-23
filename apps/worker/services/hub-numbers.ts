@@ -8,9 +8,10 @@ import type {
 } from '@protocol/schemas/provider-setup'
 import type { MessagingChannelType } from '@shared/types'
 import type { Database } from '../db'
-import { channelAssignments, hubNumbers, hubs, systemSettings, type HubNumberScope, type HubNumberSource } from '../db/schema'
+import { channelAssignments, hubNumbers, hubSettings, hubs, systemSettings, type HubNumberScope, type HubNumberSource } from '../db/schema'
 import { isDuplicateKeyError } from '../lib/db-errors'
 import { normalizeE164 } from '../lib/phone-number'
+import { hubChannelSwitchedOn } from './messaging-config'
 import { ServiceError } from './service-error'
 
 /** What a query or write needs: a `Database` or an open transaction on it. */
@@ -315,32 +316,55 @@ export async function loadActiveHubIds(db: Executor): Promise<string[]> {
  * A hub that is archived keeps what it held, and nothing it held is handed to
  * another hub; with nothing held, the only active hub takes it.
  */
-export function deliveryStatus(heldBy: string | null, activeHubIds: readonly string[]): ChannelAssignmentStatus {
+export type DeliveryBinding = Extract<ChannelAssignmentStatus, 'assigned' | 'only-hub' | 'archived-hub' | 'unassigned'>
+
+export function deliveryStatus(heldBy: string | null, activeHubIds: readonly string[]): DeliveryBinding {
   if (heldBy !== null) return activeHubIds.includes(heldBy) ? 'assigned' : 'archived-hub'
   return activeHubIds.length === 1 ? 'only-hub' : 'unassigned'
 }
 
 /**
  * Every configured channel and how its deliveries are bound, and every number a
- * hub holds, for the instance administrator.
+ * hub holds, for the instance administrator. It applies every rule a delivery
+ * meets before it reaches a hub, so nothing is listed as reaching a hub that
+ * refuses it:
+ * - whose it is (`deliveryStatus`, as `messaging/hub-binding.ts` decides);
+ * - for a channel, the switch of the hub it reaches (`hubChannelSwitchedOn`, as the
+ *   webhook's `refuseIfChannelDisabled` decides): `switched-off`;
+ * - for a number, routing's scope rule (`findRoutableNumber` with no delivering hub,
+ *   as `getMessagingAssignment` reads it): a `hub`-scope number routes nothing the
+ *   deployment's account delivers, `hub-account`.
  */
 export async function loadChannelAssignments(db: Executor): Promise<ChannelAssignmentsResponse> {
   const [settings] = await db.select({ messagingConfig: systemSettings.messagingConfig }).from(systemSettings).limit(1)
   const activeHubIds = await loadActiveHubIds(db)
   const assigned = new Map((await db.select().from(channelAssignments)).map((r) => [r.channel, r.hubId]))
+  const switches = new Map(
+    activeHubIds.length === 0
+      ? []
+      : (await db.select().from(hubSettings).where(inArray(hubSettings.hubId, activeHubIds)))
+        .map((r) => [r.hubId, (r.settings as Record<string, unknown> | null)?.channels]),
+  )
   const channels = configuredChannels(settings?.messagingConfig).map(({ channel, identity }): ChannelIdentity => {
     const hubId = assigned.get(channel) ?? null
-    return { channel, identity, hubId, status: deliveryStatus(hubId, activeHubIds) }
+    const bound = deliveryStatus(hubId, activeHubIds)
+    // The hub its deliveries reach, when they reach one.
+    const reaches = bound === 'assigned' ? hubId : bound === 'only-hub' ? activeHubIds[0] : null
+    const status = reaches && !hubChannelSwitchedOn(switches.get(reaches), channel) ? 'switched-off' : bound
+    return { channel, identity, hubId, status }
   })
   const numberRows = await db.select().from(hubNumbers).orderBy(asc(hubNumbers.createdAt), asc(hubNumbers.number))
   return {
     channels,
-    numbers: numberRows.map((r): AssignedNumber => ({
-      number: r.number,
-      hubId: r.hubId,
-      source: r.source as HubNumberSource,
-      status: deliveryStatus(r.hubId, activeHubIds),
-    })),
+    numbers: numberRows.map((r): AssignedNumber => {
+      const bound = deliveryStatus(r.hubId, activeHubIds)
+      return {
+        number: r.number,
+        hubId: r.hubId,
+        source: r.source as HubNumberSource,
+        status: bound === 'assigned' && r.scope === 'hub' ? 'hub-account' : bound,
+      }
+    }),
     activeHubIds,
   }
 }
@@ -401,13 +425,17 @@ export async function assignNumber(db: Executor, rawNumber: string, hubId: strin
 }
 
 /**
- * When a second hub is about to become active (created, or reactivated), make the
- * one active hub's implicit channels its own. With one active hub and nothing
- * assigned, every configured channel reaches that hub (`only-hub`); a second would
- * end that and the channels would be refused until assigned. Run it before the
- * second hub is active, in the same transaction. Returns what was assigned, or null
- * when nothing was (not exactly one hub is active, or every configured channel
- * already has a hub).
+ * Make the one active hub's implicit channels its own, before the set of active
+ * hubs changes. With one active hub and nothing assigned, every configured channel
+ * reaches that hub (`only-hub`). Run it in the same transaction, before:
+ * - a second hub becomes active (created, or reactivated): the channels would
+ *   otherwise be refused until assigned;
+ * - that one hub is archived: the channels would otherwise pass, with nobody
+ *   choosing it, to whichever hub is next the only active one, and its contacts'
+ *   messages would be sealed to that hub's readers. Kept, they stay with the
+ *   archived hub (`archived-hub`) until reassigned or the hub is reactivated.
+ * Returns what was assigned, or null when nothing was (not exactly one hub is
+ * active, or every configured channel already has a hub).
  */
 export async function keepChannelsForSoleHub(db: Executor): Promise<HubKeptChannels | null> {
   const active = await loadActiveHubIds(db)

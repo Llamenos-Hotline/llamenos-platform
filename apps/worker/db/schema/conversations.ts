@@ -31,8 +31,9 @@ export const conversations = pgTable(
     id: text('id')
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
-    // A conversation belongs to the hub its webhook URL named (#2395, #2459);
-    // a message that names no hub is refused, never stored hubless.
+    // A conversation belongs to the hub its first delivery was bound to, by the
+    // instance administrator's assignments and never the webhook URL (#2395, #3954);
+    // a delivery bound to no hub is refused, never stored hubless.
     hubId: text('hub_id')
       .notNull()
       .references(() => hubs.id, { onDelete: 'cascade' }),

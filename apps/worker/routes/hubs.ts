@@ -262,11 +262,12 @@ routes.post('/',
     }
 
     // The first hub keeping its channels is an instance-authority act nobody asked
-    // for by name, so it is always logged (#3954). Who holds which channel is the
+    // for by name, so it is always logged (#3954), in the instance's log as every
+    // channel assignment is, never the hub's own. Who holds which channel is the
     // instance administrator's to know: a creator with only system:create-hub is
     // not told.
     if (kept) {
-      await audit(services.audit, 'channelsKeptForFirstHub', pubkey, { channels: kept.channels, newHubId: hub.id }, undefined, kept.hubId)
+      await audit(services.audit, 'channelsKeptForFirstHub', pubkey, { channels: kept.channels, hubId: kept.hubId, newHubId: hub.id }, undefined, null)
     }
     const told = kept && permissionGranted(c.get('permissions'), 'system:manage-hubs')
     return c.json({ hub, ...(told ? { assignments: { kept } } : {}) }, 201)
@@ -360,10 +361,15 @@ routes.patch('/:hubId',
     try {
       const result = await services.hubs.updateHub(hubId, body)
       // Reactivating a hub while one other was active: that one kept the channels
-      // nobody assigned, as when a second hub is created (#3954).
+      // nobody assigned, as when a second hub is created. Archiving the only active
+      // hub: it kept them, so they do not pass to the next hub (#3954). Logged in the
+      // instance's log, as every channel assignment is.
       const kept = result.assignments?.kept
       if (kept) {
-        await audit(services.audit, 'channelsKeptForFirstHub', c.get('pubkey'), { channels: kept.channels, reactivatedHubId: hubId }, undefined, kept.hubId)
+        const [event, details] = body.status === 'active'
+          ? ['channelsKeptForFirstHub', { reactivatedHubId: hubId }] as const
+          : ['channelsKeptByArchivedHub', { archivedHubId: hubId }] as const
+        await audit(services.audit, event, c.get('pubkey'), { channels: kept.channels, hubId: kept.hubId, ...details }, undefined, null)
       }
       return c.json(result)
     } catch (err) {

@@ -191,17 +191,19 @@ async function handleEvent(
     logger.error(`Failed to parse ${channel} webhook`, err)
     return c.json({ error: 'Failed to parse message' }, 400)
   }
-  const binding = await bindDeliveryToHub(services, channel, target)
-  if (binding.status !== 'bound') return refuseUnbound(c, services, adapter, request, channel, binding)
-  const { hubId } = binding
-
   // W05-H02: Replay protection — an event already dealt with is acknowledged.
   // Only read here. The slot is claimed once the event has been dealt with.
   // Keyed on what the signature covers, so a re-encoded copy is the same event, and
   // not on the hub: an event dealt with before its channel moved is not dealt with
-  // again for the hub it moved to (#3954).
+  // again for the hub it moved to (#3954). Read before the binding, so a retry of
+  // an event already dealt with is acknowledged even when its channel has since
+  // moved or its hub been archived, never refused or stored again elsewhere.
   const eventKey = adapter.replayKey ? await adapter.replayKey(request) : await request.clone().text()
   if (await isWebhookReplay(getDb(), channel, eventKey)) return null
+
+  const binding = await bindDeliveryToHub(services, channel, target)
+  if (binding.status !== 'bound') return refuseUnbound(c, services, adapter, request, channel, binding)
+  const { hubId } = binding
   /** Acknowledge an event that stores no message (a receipt, a reaction, a typing indicator). */
   const acknowledge = async () => {
     await checkWebhookReplay(getDb(), channel, eventKey, REPLAY_WINDOW_S)
@@ -223,15 +225,17 @@ async function handleEvent(
     for (const statusUpdate of statusUpdates) {
       const result = await services.conversations.updateMessageStatus(statusUpdate)
 
-      if ('conversationId' in result && result.conversationId && 'messageId' in result && result.messageId) {
-        // Publish status update to WebSocket relay
+      if ('hubId' in result) {
+        // Published to the hub whose conversation the message is in. A receipt for a
+        // message sent before its channel moved is that hub's, never the hub the
+        // channel now reaches (#3954).
         publishEvent(c.env, KIND_MESSAGE_NEW, {
           type: 'message:status',
           conversationId: result.conversationId,
           messageId: result.messageId,
           status: statusUpdate.status,
           timestamp: statusUpdate.timestamp,
-        }, hubId)
+        }, result.hubId)
       }
 
       // Also correlate with blast deliveries (non-blocking)

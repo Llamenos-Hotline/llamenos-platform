@@ -367,10 +367,18 @@ export class HubService {
     // numbers its provider account bought (#3954).
     let kept: HubKeptChannels | undefined
     await this.db.transaction(async (tx) => {
-      // Reactivating a hub while exactly one other is active: that one keeps the
-      // channels nobody assigned, as when a second hub is created, before this hub
-      // is active, so delivery has no gap. The caller reports and audits it.
-      if (data.status === 'active' && existing.status !== 'active') kept = (await keepChannelsForSoleHub(tx)) ?? undefined
+      // Whenever the set of active hubs changes, the channels nobody assigned are
+      // made the one active hub's own first, while it is still the only one, so
+      // they never pass to another hub by default. The caller reports and audits it.
+      // - Reactivating a hub while exactly one other is active: that one keeps them,
+      //   as when a second hub is created, so delivery has no gap.
+      // - Archiving the only active hub: it keeps them, so they stay with it (refused,
+      //   and listed as held by an archived hub) rather than reaching whichever hub
+      //   is created or reactivated next. `keepChannelsForSoleHub` gives them to the
+      //   one active hub, which here is this one; with others active it does nothing.
+      const activating = data.status === 'active' && existing.status !== 'active'
+      const deactivating = data.status !== undefined && data.status !== 'active' && existing.status === 'active'
+      if (activating || deactivating) kept = (await keepChannelsForSoleHub(tx)) ?? undefined
       await tx
         .update(hubsTable)
         .set(updates)

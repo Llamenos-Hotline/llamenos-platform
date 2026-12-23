@@ -22,6 +22,19 @@ import {
 /**
  * Messaging channel configuration and which channels are enabled.
  */
+/**
+ * Does a hub's stored `hub_settings.channels` let `channel` in? None recorded (a hub
+ * not set up through hub onboarding): yes, the deployment-wide answer stands. Once
+ * any is recorded the object is the whole truth: a channel it does not name is off.
+ * The webhook (`isHubChannelEnabled`) and the instance administrator's channel list
+ * (`loadChannelAssignments`) both read it, so the list never shows a channel as
+ * reaching a hub that refuses it.
+ */
+export function hubChannelSwitchedOn(channels: unknown, channel: HubChannelType): boolean {
+  if (!channels || typeof channels !== 'object' || Object.keys(channels).length === 0) return true
+  return (channels as Partial<Record<HubChannelType, boolean>>)[channel] === true
+}
+
 export class MessagingConfigService {
   constructor(
     protected db: Database,
@@ -122,8 +135,7 @@ export class MessagingConfigService {
    */
   async isHubChannelEnabled(hubId: string, channel: HubChannelType): Promise<boolean> {
     const { channels } = await this.hubSettings.getHubSettings(hubId)
-    if (!channels || typeof channels !== 'object' || Object.keys(channels).length === 0) return true
-    return (channels as Partial<Record<HubChannelType, boolean>>)[channel] === true
+    return hubChannelSwitchedOn(channels, channel)
   }
 
   async getEnabledChannels(env: {

@@ -25,12 +25,16 @@ const STATUS_LABEL = {
   'only-hub': 'channelAssignments.onlyHub',
   'archived-hub': 'channelAssignments.archivedHub',
   unassigned: 'channelAssignments.unassigned',
+  'switched-off': 'channelAssignments.switchedOff',
+  'hub-account': 'channelAssignments.hubAccount',
 } as const satisfies Record<ChannelAssignmentStatus, string>
 
-/** Why deliveries are refused, for each status under which they are. */
+/** Why deliveries do not reach the hub shown, for each status under which they do not. */
 const REFUSED_WARNING: Partial<Record<ChannelAssignmentStatus, string>> = {
   'archived-hub': 'channelAssignments.archivedHubWarning',
   unassigned: 'channelAssignments.unassignedWarning',
+  'switched-off': 'channelAssignments.switchedOffWarning',
+  'hub-account': 'channelAssignments.hubAccountWarning',
 }
 
 const SELECT_CLASS =
@@ -131,7 +135,18 @@ export function ChannelAssignmentsSection() {
               <span className="font-mono text-sm">{entry.number}</span>
               <RefusedWarning status={entry.status} testId={`number-assignment-warning-${entry.number}`} />
             </div>
-            {entry.status === 'archived-hub' && <StatusBadge status={entry.status} testId={`number-assignment-status-${entry.number}`} />}
+            {entry.status !== 'assigned' && <StatusBadge status={entry.status} testId={`number-assignment-status-${entry.number}`} />}
+            {entry.status === 'hub-account' && (
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid={`number-assignment-confirm-${entry.number}`}
+                disabled={busy !== null}
+                onClick={() => void change(entry.number, () => assignNumber({ number: entry.number, hubId: entry.hubId }))}
+              >
+                {t('channelAssignments.confirmNumber')}
+              </Button>
+            )}
             <select
               className={SELECT_CLASS}
               aria-label={`${entry.number}: ${t('channelAssignments.hub')}`}
@@ -183,7 +198,7 @@ export function ChannelAssignmentsSection() {
   )
 }
 
-/** A status, marked as a refusal when deliveries under it are refused. */
+/** A status, marked as a warning when deliveries under it do not reach the hub shown. */
 function StatusBadge({ status, testId }: { status: ChannelAssignmentStatus; testId: string }) {
   const { t } = useTranslation()
   return (
@@ -193,7 +208,7 @@ function StatusBadge({ status, testId }: { status: ChannelAssignmentStatus; test
   )
 }
 
-/** Why deliveries are refused, when they are: the screen never shows a working state while they are. */
+/** Why deliveries do not reach the hub shown, when they do not: the screen never shows a working state while they do not. */
 function RefusedWarning({ status, testId }: { status: ChannelAssignmentStatus; testId: string }) {
   const { t } = useTranslation()
   const warning = REFUSED_WARNING[status]
