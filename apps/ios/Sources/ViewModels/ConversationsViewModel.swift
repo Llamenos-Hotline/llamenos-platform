@@ -317,7 +317,7 @@ final class ConversationsViewModel {
             replyText = ""
             await loadMessages(for: conversationId)
         } catch {
-            sendErrorMessage = error.localizedDescription
+            sendErrorMessage = GroupKeysService.refusalMessage(for: error) ?? error.localizedDescription
         }
 
         isSending = false

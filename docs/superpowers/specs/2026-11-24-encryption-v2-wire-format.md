@@ -1041,9 +1041,16 @@ bundle carrying the admin permissions (`role_grant`, or a `bundle` policy that a
 someone holds). The `admin` group then has a member its current epoch was not made for, so it is
 rotation pending with reason `first_member`; a role manager's pending-rotation job signs that
 rotation, its grants reach the new admin, and once it lands the epoch is no longer memberless and
-sealing resumes. An invite is not the way out: the admin bundle goes to someone already a member
-of the hub, whose device is on the chain and receives the `first_member` rotation's grant directly,
-never to an invitee still to redeem and be approved.
+sealing resumes. An invite is not the way out, for a reason in the chain's rules and not in the
+seal guard: a `role_grant` needs only role management (`hubs:manage-members`, `apply_link` in
+`hub_chain.rs`), but `verifyInvite` refuses an invite naming a bundle whose every permission its
+inviter does not hold (`invite_exceeds_inviter`), at the anchor and at the chain's head. So the
+role manager this state calls for, who does not hold the admin permissions, cannot sign an invite
+carrying the admin bundle; and an invitee is only a pending member until an admin device signs
+their `role_grant`, so the grant to an existing member is the shorter road in any case. An invite's
+own writes are not refused in a memberless hub: the invitee's contact is sealed under the server's
+key (`IdentityService.sealInvite`), not by a group seal, and neither `routes/invites.ts` nor
+`IdentityService` calls the group-key write guard (`GroupKeysService`'s `checkHeaders*`).
 
 *What a client shows.* A write refused with `epoch_memberless` tells the user that the hub has no
 admin, so nothing new can be saved, and that a member who can manage roles must give an existing

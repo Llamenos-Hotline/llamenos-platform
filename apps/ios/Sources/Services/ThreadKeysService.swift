@@ -280,6 +280,9 @@ final class ThreadKeysService: ConversationThreadKeys {
             ], plaintext: Data(text.utf8)))
             return (id, sealed)
         } catch {
+            // A hub with no admin seals nothing (#3725): the banner says so, and the reply's
+            // failure names it (`GroupKeysService.refusalMessage`).
+            if GroupKeysService.isAdminMemberlessRefusal(error) { hubChain.groupKeys.noteAdminMemberless(hubId: hubId) }
             guard Self.serverSeals(channelType: conversation.channelType, refusal: error) else { throw error }
             return (id, nil)
         }

@@ -19,6 +19,11 @@ enum GroupKeysNotice: Equatable {
     /// refused (by code), groups whose rotation is pending, and headers still to be
     /// re-wrapped. Desktop's admin lines. Shown beside, never instead of, the notice from ``of``.
     case adminWork(AdminWork)
+    /// A write was refused with `epoch_memberless` and the chain has not moved since (#3725,
+    /// wire spec §5.6): the hub has no admin, so nothing new is sealed until a member who
+    /// can manage roles gives an existing member an admin role. Shown beside, never
+    /// instead of, the notice from ``of``.
+    case adminMemberless
 
     struct AdminWork: Equatable {
         let waitingMembers: Int
@@ -51,6 +56,11 @@ enum GroupKeysNotice: Equatable {
         let empty = notice.waitingMembers == 0 && notice.escrowRotated == 0 && notice.refused == 0
             && notice.rotationPending == 0 && notice.rewrapPending == 0
         return empty ? nil : .adminWork(notice)
+    }
+
+    /// The no-admin notice for a hub, or nil when no write there was refused for it.
+    static func adminMemberless(_ refused: Bool) -> GroupKeysNotice? {
+        refused ? .adminMemberless : nil
     }
 
     /// The erasure notice for a hub, or nil when this device revoked no one on one.
@@ -108,6 +118,7 @@ struct GroupKeysBanner: View {
     @State private var notice: GroupKeysNotice?
     @State private var erasure: GroupKeysNotice?
     @State private var adminWork: GroupKeysNotice?
+    @State private var memberless: GroupKeysNotice?
     @State private var waitingBeside = false
 
     var body: some View {
@@ -121,6 +132,13 @@ struct GroupKeysBanner: View {
                     body: nil,
                     icon: "person.crop.circle.badge.xmark", tint: .orange, kind: "erasure-revoked",
                     dismiss: hubId.map { hub in { hubChain.groupKeys.dismissErasureRevoked(hubId: hub) } }
+                )
+            }
+            if case .adminMemberless? = memberless {
+                row(
+                    title: NSLocalizedString("group_keys_admin_memberless_refusal", comment: "The hub has no admin; who can fix it"),
+                    body: nil,
+                    icon: "person.crop.circle.badge.exclamationmark", tint: .red, kind: "admin-memberless"
                 )
             }
             if waitingBeside {
@@ -149,7 +167,7 @@ struct GroupKeysBanner: View {
                     body: nil,
                     icon: "key", tint: .orange, kind: "grants-pending"
                 )
-            case .erasureRevoked?, .adminWork?, nil:
+            case .erasureRevoked?, .adminWork?, .adminMemberless?, nil:
                 EmptyView()
             }
             if case .adminWork(let work)? = adminWork {
@@ -197,7 +215,7 @@ struct GroupKeysBanner: View {
     }
 
     private func refresh(_ hubId: String?) {
-        guard let hubId else { notice = nil; erasure = nil; adminWork = nil; waitingBeside = false; return }
+        guard let hubId else { notice = nil; erasure = nil; adminWork = nil; memberless = nil; waitingBeside = false; return }
         let keys = hubChain.groupKeys
         let alerts = keys.keyAlerts(hubId: hubId)
         let held = keys.heldEpochs(hubId: hubId)
@@ -207,6 +225,7 @@ struct GroupKeysBanner: View {
         waitingBeside = waiting && (!alerts.isEmpty || !awaiting.isEmpty)
         erasure = GroupKeysNotice.erasure(revoked: keys.erasureRevocations(hubId: hubId))
         adminWork = GroupKeysNotice.adminWork(keys.pendingWork(hubId: hubId))
+        memberless = GroupKeysNotice.adminMemberless(keys.isAdminMemberless(hubId: hubId))
         notice = GroupKeysNotice.of(
             alerts: alerts,
             loaded: keys.isLoaded(hubId: hubId),
