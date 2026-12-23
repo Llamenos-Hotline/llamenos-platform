@@ -193,10 +193,14 @@ export class HubService {
    * role the live catalog designates for it BY PERMISSION ({@link hubFounderRoleIds}),
    * resolved inside the transaction so a concurrent role edit cannot change it
    * between the choice and the grant.
+   *
+   * `founder.numberScope` is as for {@link createHub}: the hub's numbers are the
+   * platform account's only when the fixture says instance authority named them
+   * (`'platform'`); omitted, they are `'hub'` scope, as a self-serve creator's.
    */
   async createHubWithoutChain(
     hub: Hub,
-    founder: { pubkey: string; roleIds?: readonly string[] },
+    founder: { pubkey: string; roleIds?: readonly string[]; numberScope?: HubNumberScope },
   ): Promise<HubWrite> {
     return this.insertHubWithFounder(hub, founder)
   }
