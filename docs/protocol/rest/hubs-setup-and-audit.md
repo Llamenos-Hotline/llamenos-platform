@@ -201,10 +201,10 @@ Response: { "stale": [{ "doc": DocRef, "header": SealedHeader }] }  // at most 2
 
 POST /api/hubs/:hubId/keys/headers/rewrap
 Permission: hubs:manage-members
-Body: { "doc": DocRef, "from": { "tier": int, "rk": int, "rid": hex (16), "epoch": int }, "to": SealedHeader }
+Body: { "doc": DocRef, "from": { "tier": int, "hk": int, "rid": hex (16), "epoch": int }, "to": SealedHeader }
 Response: { "replaced": bool }  // false: no header matched `from` (already moved)
-Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes tier, rk or rid, or does
-           not move to a later epoch; or the header is not a group header (rk 1)
+Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes tier, hk or rid, or does
+           not move to a later epoch; or the header is not a group header (hk 1)
        400 { "code": "stale_epoch" } -- `to` is not at its group's current epoch
        400 { "code": "epoch_memberless" } -- the group's current epoch was made while it had no members
        400 { "code": "rotation_pending" } -- the group awaits a rotation after a removal

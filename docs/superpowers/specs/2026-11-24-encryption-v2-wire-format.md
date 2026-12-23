@@ -123,6 +123,8 @@ does that.
 
 ### 1.3 D2: one byte-string encoding on the JSON wire — OPERATOR DECISION
 
+*Amended by #4024 (§1.3), effective once #4024 merges.*
+
 | Option | For | Against |
 |---|---|---|
 | **Lowercase hex** for every byte string in JSON | PROTOCOL.md §2.7 already says hex. `hpkeEncSchema` already enforces it. Every pubkey, hash and token field is already hex. A regex can enforce it in the schema. It was #1649's reading | Content blobs are 2× their byte size, against 1.33× for base64url |
@@ -141,8 +143,13 @@ raw request and response bodies, never JSON strings (#1145).** Summary tiers are
   length range that admits both suites. `enc` is `kemEnc(suite)`: `hexBytes(32)` (64 characters)
   under X25519, `hexBytes(1120)` (2240 characters) under X-Wing. A key-wrap `ct` is `hexBytes(48)`
   under every suite (96 characters: a 32-byte key plus the 16-byte tag; the AEAD does not change
-  with the KEM). A content blob is `hexBytesMin(30)` (format prefix 2, nonce 12, tag 16), even
-  length.
+  with the KEM). A format-2 content blob is exactly `2 + 12 + 2^k + 16` bytes with `k ≥ 9`
+  (format prefix, nonce, one padding bucket of D6, tag): 542 bytes at the smallest bucket. Any
+  other length is refused with code **`padding_bucket`**, at the boundary schema
+  (`sealedTierSchema`) and in the crate's open (§2.6). The server can check it from the clear
+  length, so it rejects an unpadded blob from a buggy client instead of storing it, and a stored
+  length never reveals more than the bucket. The files spec reuses this rule for upload sizes
+  (#3361).
 - Uppercase is refused, not normalised. The pubkey and enc regexes are already lowercase-only.
 - The crate's `decode_wire_bytes` stops accepting base64url. Anything that is not exactly `2N`
   lowercase hex characters is `InvalidFormat` at the boundary (the #1649 verification case 2).
@@ -269,6 +276,15 @@ reset every chain is new, so changing the genesis shape costs no migration. The 
 | **header** | one HPKE wrap of a tier's DEK to one recipient: a group epoch `pk`, or a thread key (§2.7) |
 | **document** | `(hub, type_ref, doc_id)`. `type_ref` is the opaque per-hub type id from #2961's generic store |
 | **tier** | a closed enum owned by the crate (#2947): `summary = 1`, `fields = 2`, `pii = 3`, `hub = 4`, `thread_key = 5`, `message = 6`. `plaintext` has no ciphertext and no number. Adding a tier is a crate change, not a definition change |
+| **header kind** (`hk`) | what a header wraps its DEK to: `1` = a group epoch, `2` = a thread key (§2.7). A header's `epoch` is the group's epoch when `hk = 1`, and the thread-key **generation** when `hk = 2`. Not the grant field `rkind` (`1` device, `2` PUK, `3` escrow; §2.8), which is a different enum and keeps its name |
+
+*Amended by #4024 (§2.1), effective once #4024 merges.* **The header kind is `hk`.** The header field that names what a
+header wraps its DEK to was called `rk` (recipient kind). It is `hk` (header kind) in the wire, in
+storage (`sealed_document_headers.hk`, and the headers kept as JSON on a message row and in a
+thread-key generation's sealed tier) and in the header AAD's field name. Its bytes in the AAD do not
+move. Two enums named "recipient kind" with overlapping values invited a porter to mix the header
+kind with the grant's `rkind`. A header carrying `rk` is not a header: the crate's parser and the
+boundary schema refuse it.
 
 **Identifier profile.** Every id that enters an AAD or a chain link (`hub_id`, `doc_id`, `type_ref`,
 user and device pubkeys) must match `^[0-9a-z][0-9a-z-]{0,63}$` or be lowercase hex. The crate
@@ -336,7 +352,7 @@ chain head from #2963 §2. The head is what makes fork detection work on every d
 header_aad =
     lp(utf8(L_V2_HEADER))
   ‖ lp(content_aad)                // the whole content AAD, length-prefixed
-  ‖ u8(recipient_kind)             // 1 = group epoch, 2 = thread key (§2.7)
+  ‖ u8(hk)                         // header kind: 1 = group epoch, 2 = thread key (§2.1, §2.7)
   ‖ recipient_id                   // 16 bytes: group_id, or thread_id = the conversation/call doc's id hash (§2.7)
   ‖ u32be(epoch)                   // group epoch, or thread-key generation
   ‖ u64be(head_seq) ‖ head_hash    // 32 raw bytes; the hub-chain head the writer validated
@@ -366,6 +382,12 @@ and `open_entity`.
 
 ### 2.6 D6: padding — OPERATOR DECISION
 
+*Amended by #4024 (§2.6), effective once #4024 merges.* **A blob's length is a bucket, and both sides enforce it.** A format-2
+tier blob is exactly `2 + 12 + 2^k + 16` bytes with `k ≥ 9` (§1.3). The boundary schema
+(`sealedTierSchema`, which every write route validates against) refuses any other length with
+`padding_bucket`, so the server never stores one; the crate's open refuses it with
+`padding_bucket` before it tries any key. The crate's seal only ever writes a bucket length.
+
 Today record tiers are not padded, so a ciphertext's length leaks its plaintext length: a case's
 status display, the length of a short note. The format can only change cheaply now.
 
@@ -394,13 +416,15 @@ length that says nothing about a short note or a case status below 508 bytes.
 
 ### 2.7 Header wire shape
 
+*Amended by #4024 (§2.7), effective once #4024 merges.* The header field `rk` is `hk` (§2.1), in the shape below and in storage.
+
 There is one header per (document, tier, recipient). The tier's readers are the list of groups its
 definition declares (#2961 A1).
 
 ```json
 {
   "tier": 1,
-  "rk": 1,
+  "hk": 1,
   "rid": "<hex 16 B: group_id>",
   "epoch": 7,
   "head": { "seq": 412, "hash": "<hex 32 B>" },
@@ -421,8 +445,8 @@ server seals through `sealFor(hub, purposes[], userGroups[])` (#2961) to the cha
 `pk`. It binds the head it stores. Clients apply the same fork check to it as to any other writer's
 head.
 
-**Storage.** `sealed_document_headers(hub_id, type_ref, doc_id, schema_version, tier, rk, rid, epoch,
-head_seq, head_hash, enc, ct)`, with primary key `(hub_id, type_ref, doc_id, tier, rk, rid)`. A document
+**Storage.** `sealed_document_headers(hub_id, type_ref, doc_id, schema_version, tier, hk, rid, epoch,
+head_seq, head_hash, enc, ct)`, with primary key `(hub_id, type_ref, doc_id, tier, hk, rid)`. A document
 id is unique only within its type in its hub — tag, team and role ids are client-chosen — so a key of
 `doc_id` alone let one document's write replace another's headers (#3247 review). The document row carries `crypto_format`, and
 no header outlives its document (shredding deletes the headers, per #2961).
@@ -435,7 +459,7 @@ no header outlives its document (shredding deletes the headers, per #2961).
   admin guard from the #2961 reader-set comment: one key id, known from the chain.
 
 **Thread keys** (#2961 comments, "thread key"; not hub-chain groups) use the same header with
-`rk = 2`:
+`hk = 2`:
 
 - `rid` = the first 16 bytes of `H(lp(utf8(L_V2_THREAD_ID)) ‖ lp(utf8(hub_id)) ‖ lp(utf8(doc_id)))`
   for the conversation or call document.
@@ -877,6 +901,10 @@ document.
 
 ### 5.6 Link bodies
 
+*Amended by #4024 (§5.6), effective once #4024 merges.* `group_epoch` gains the reasons `first_member` and `restore`, a
+rotation's reason must be the cause the chain derives for it, and no tier is sealed while the
+`admin` group's current epoch is memberless (both rules under **Epochs** below).
+
 All ids follow §2.1. Every set is sorted and unique (§5.2).
 
 | `type` | Body fields | Signer (§5.4) |
@@ -884,7 +912,7 @@ All ids follow §2.1. Every set is sorted and unique (§5.2).
 | `genesis` | `founder` (user), `migration` (bool as `0`/`1`), optional `catalog` (the permission-catalogue version the hub is founded under, ≥ 1; absent = 1 — *amended by #3648*), `members: [{user, bundles: [bundle]}]` (for migration: the list the admin confirmed on screen, #2963 §4; for a new hub: the founder alone) | the founder's device. Its validity is the trust anchor (#2963 §3), not chain state |
 | `role_grant` | `user`, `bundle` | role management |
 | `role_revoke` | `user`, `bundle` | role management |
-| `group_epoch` | `group` (16 B hex), `kind` (`purpose` \| `user` \| `connector`), `subject` (purpose: a closed system purpose word such as `admin`, `members` or `call-history`, from `READER_PURPOSE_PERMISSIONS`; user: the user pubkey; connector: the connector id), `epoch`, `format` (the `crypto_format` whose KEM suite `pk` belongs to, D16), `pk` (hex KEM public key of that suite), `escrow` (`H(escrow pubkey)` of the key in force per its `escrow_set` link, hex 32 B, or absent; #2963 §5 "escrow joins every group"; the hash keeps a hybrid escrow key out of every epoch link), `reason` (`create` \| `removal` \| `schedule` \| `device`), optional `index: {version, commit}` (D7) | role management; for `kind = user`, the subject user's own device |
+| `group_epoch` | `group` (16 B hex), `kind` (`purpose` \| `user` \| `connector`), `subject` (purpose: a closed system purpose word such as `admin`, `members` or `call-history`, from `READER_PURPOSE_PERMISSIONS`; user: the user pubkey; connector: the connector id), `epoch`, `format` (the `crypto_format` whose KEM suite `pk` belongs to, D16), `pk` (hex KEM public key of that suite), `escrow` (`H(escrow pubkey)` of the key in force per its `escrow_set` link, hex 32 B, or absent; #2963 §5 "escrow joins every group"; the hash keeps a hybrid escrow key out of every epoch link), `reason` (`create` \| `device` \| `removal` \| `first_member` \| `schedule` \| `restore`; each later epoch's reason must be the cause the chain derives, below), optional `index: {version, commit}` (D7) | role management; for `kind = user`, the subject user's own device |
 | `connector_enroll` | `connector`, `signingPk`, `format`, `encryptionPk` (KEM public key of that format's suite), `manifestHash` (#2939 owns the manifest) | role management |
 | `connector_revoke` | `connector` | role management |
 | `escrow_set` | `format` and `pk` (KEM public key of that format's suite), or both absent to remove | escrow-management permission |
@@ -955,6 +983,38 @@ epochs" (#2963 §7).
 **Epochs.** The first `group_epoch` for a `group` must have `epoch = 1` and `reason = create`. Each
 later one is `+1`. `subject` and `kind` never change for a group. `format` may only rise from one
 epoch to the next; a lower `format` than the previous epoch's is an invalid link.
+
+*Amended by #4024 (§5.6), effective once #4024 merges.* **A rotation's reason is the cause the chain derives.** The hub chain
+is the hub's audit trail, and a reason no verifier checks tells an auditor nothing and could
+mislabel a rotation. For every `group_epoch` after a group's first, the verifier derives the cause
+from the chain at `n − 1` — the same rules every client reads its rotation-pending list from — and
+refuses any other reason as **`chain_invalid_body`**. The first cause that applies names it, because
+one rotation answers every cause at once:
+
+1. **`device`**: someone who could hold the current epoch (anyone the chain placed in the group
+   since the epoch's link, or its signer) had a device removed, and one of their hub links has
+   since pinned a user head carrying that `device_remove`. A link that is itself the first to pin
+   its signer's own removal may also say `device`, whatever else applies: an epoch that signer
+   writes under any other reason stays rotation pending for the removed device.
+2. **`removal`**: someone who could hold the current epoch is no longer entitled to it — a departed
+   member, the lapsed subject of a user group, or an escrow key the hub has since replaced or
+   removed.
+3. **`first_member`**: the current epoch is memberless and the chain has since given the group
+   members (the #2961 ruling on empty groups). The rotation is what grants them.
+4. Nothing on the chain makes the epoch due: **`schedule`** (a `policy {kind: rotation}` period
+   passed, measured on the rotating device's clock) or **`restore`** (the server reports the
+   current epoch unheld after a restore, #3729). The chain cannot tell these two apart, and a
+   wrong `restore` costs one extra rotation.
+
+The crate's rotation-pending answer carries the reason it derived (`RotationPending.reason`), and
+every platform's pending-rotation job signs that reason rather than choosing one. A join is
+therefore recorded as `first_member`, never as `removal`.
+
+*Amended by #4024 (§5.6), effective once #4024 merges.* **Admins read every tier, so nothing is sealed while the `admin` epoch is
+memberless.** If the `admin` purpose group's current epoch is memberless, the crate refuses every
+seal in the hub (`epoch_memberless`), whichever groups it names, on the client and the server
+surface (`sealTier`, `sealFor`, a thread-key mint). The server already prevents that state; the
+rule holds in the crate too, so a tier is never written that no admin can read.
 
 *Amended by #2961.* **A `kind` and `subject` name one group.** A `group_epoch` that would create a
 second group with the `kind` and `subject` of an existing one is invalid (`chain_group_exists`).
@@ -1224,15 +1284,18 @@ against it proves nothing (#2947). Each negative vector names a **closed rejecti
 
 ### 6.2 Fixtures
 
+*Amended by #4024 (§6.2), effective once #4024 merges.* `sealed-document.json` and `hub-chain.json` add the padding-bucket,
+header-kind, memberless-admin and rotation-reason cases below.
+
 | File | Pins | Negative cases |
 |---|---|---|
 | `hpke-wrap.json` | For each `Shape`: the KEM id of the suite, recipient keys, `enc`, `ct`, AAD bytes and plaintext (D1, D2, D16) | wrong shape (label); base64url `enc` or `ct`; uppercase hex; a `ct` length other than 96 for a key wrap; an `enc` of the other suite's length (`invalid_format`); a wrap sealed under the other suite and presented as this format (`decryption_failed`) |
 | `aad.json` | content and header AAD bytes for a set of field tuples (D3, D4), including ids at the length limit | an id outside the profile (§2.1); length overflow; every v2 AAD differs from every v1 AAD |
-| `sealed-document.json` | a two-tier document: definition version, plaintexts, padded bytes, DEKs, blobs, headers to two groups plus one thread-key header (§2.2–§2.7) | each AAD field swapped in turn (hub, type, doc, tier, schema version, group, epoch, head); a tier blob moved to another document; format relabelled `2` → `1` and `1` → `2`; a blob prefix that differs from the column (`format_mismatch`); a header sealed to an epoch of another `format` (`format_mismatch`); a re-wrap to another group (`rewrap_new_reader`) |
+| `sealed-document.json` | a two-tier document: definition version, plaintexts, padded bytes, DEKs, blobs, headers to two groups plus one thread-key header (§2.2–§2.7) | each AAD field swapped in turn (hub, type, doc, tier, schema version, group, epoch, head); a tier blob moved to another document; format relabelled `2` → `1` and `1` → `2`; a blob prefix that differs from the column (`format_mismatch`); a header sealed to an epoch of another `format` (`format_mismatch`); a re-wrap to another group (`rewrap_new_reader`); a 541-byte and a 543-byte blob beside the 542-byte positive (`padding_bucket`); a header carrying `rk` instead of `hk` (`invalid_format`); a seal while the `admin` group's current epoch is memberless, on the client and server surfaces (`epoch_memberless`) |
 | `thread-key.json` | a server-minted generation 1 (`signer: null`), the client-minted generation 2 on first open, a claim to generation 3, and messages sealed to each (§2.7) | `signer: null` at generation 2 or later (`thread_unsigned_generation`); a client seal to the generation-1 record (`thread_unsigned_seal`); a wrong or missing signature at generation ≥ 2 (`thread_bad_signature`); a generation gap; a record whose `format` differs from the row's (`format_mismatch`) |
 | `group-grant.json` | the three grant kinds, with signatures (§2.8); a user chain of `user_init`, `puk_epoch` generation 1, `device_add` D, `puk_epoch` generation 2, `device_remove` D, `puk_epoch` generation 3, and rkind-2 grants over it: an epoch at head 6 naming generation 3, and an epoch at head 4 naming generation 2 (both accepted) | `epoch_sk` that does not match the chain `pk`; a grant `crypto_format` other than the epoch's `format`; a granter lacking permission; a recipient device not in the owner's chain; an epoch at head 6 naming generation 2, and an epoch at head 5 naming generation 2 (both `grant_stale_puk`) |
 | `index-key.json` | an index key, its commitment and its wrap to the epoch `pk` (D7) | a key that does not match its commitment |
-| `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1`; an epoch `pk` re-used from the previous epoch or from another group (`chain_key_reused`); a second group for a purpose that has one (`chain_group_exists`); a purpose or permission used before the catalogue version that introduces it; a rotation signed by an epoch holder whose role was revoked |
+| `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1`; an epoch `pk` re-used from the previous epoch or from another group (`chain_key_reused`); a second group for a purpose that has one (`chain_group_exists`); a purpose or permission used before the catalogue version that introduces it; a rotation signed by an epoch holder whose role was revoked; a positive for each rotation reason (`device` acknowledging a removal, `removal` after a departure, `first_member` after a grant, `restore` with no cause) and a `chain_invalid_body` for each wrong reason (`removal`, `first_member` or `device` with no cause; `first_member` or `schedule` for a departure; `removal`, `schedule` or `restore` for a first member; `removal` for a device removal) |
 | `recovery.json` | `recovery_group`, K approvals and `recovery_device_add` (§5.8) | K − 1 approvals; duplicate holders; an approval over different device keys or session; a holder outside the set; an emergency approval standing in for the threshold |
 | `format-migration.json` | a format-1 row (today's bytes, with no blob prefix) and its format-2 re-encryption under fixed seeds (§3) | format `0` or `3`; v2 bytes through the v1 reader and the reverse |
 
@@ -1264,6 +1327,14 @@ Checks that are not byte vectors, named so the contract PR carries each one:
   rule 1).
 - `suite-table-closed`: `suite(crypto_format)` is defined for exactly the formats the CHECK admits,
   and every other value is `unknown_format` (D16, §3.1).
+- *Amended by #4024 (§6.3), effective once #4024 merges.* `padding-bucket-boundary`: a write whose
+  sealed blob is not a bucket length gets a 400 naming `padding_bucket` and nothing is stored
+  (`apps/worker/__tests__/unit/routes/conversations.test.ts`, `sealed-tier-bounds.test.ts`), and
+  every client's production reader refuses the `sealed-document.json` negative.
+- `header-kind-hk`: a header carrying `rk` is refused by the boundary schema and the crate.
+- `rotation-reason-from-the-crate`: every platform's pending-rotation job signs
+  `RotationPending.reason` (desktop `group-keys.test.ts`, `hub-chain.test.ts`; Android
+  `HubChainRemovalRotationTest`; iOS `GroupKeysNoticeTests`).
 
 ---
 
