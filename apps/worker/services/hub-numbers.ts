@@ -15,7 +15,7 @@ import { hubChannelSwitchedOn } from './messaging-config'
 import { ServiceError } from './service-error'
 
 /** What a query or write needs: a `Database` or an open transaction on it. */
-type Executor = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>
+type Executor = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>
 
 export interface HubNumber {
   id: string
