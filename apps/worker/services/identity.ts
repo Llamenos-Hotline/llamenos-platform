@@ -1402,12 +1402,9 @@ export class IdentityService {
   }
 
   /**
-   * Validate an invite code (check existence, usage, expiry).
-   */
-  /**
-   * Whether `code` can still be redeemed. A valid answer names the hub the
-   * invite admits its redeemer into, so a client holding an invite link's
-   * anchor can refuse a link whose anchor names another hub BEFORE it pins
+   * Whether `code` can still be redeemed: it exists, is unused and unexpired.
+   * A valid answer names the hub the invite admits its redeemer into, so a
+   * client holding an invite link's anchor can refuse a link whose anchor names another hub BEFORE it pins
    * anything (#3975, wire spec §5.7). The code is the bearer token for that
    * hub, so its holder learns nothing it could not learn by redeeming.
    */
