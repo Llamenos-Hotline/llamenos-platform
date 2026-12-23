@@ -17,6 +17,8 @@ use crate::hub_chain::{
 };
 use crate::sealed::{rej, Recipient, RecipientKind};
 use crate::sigchain::{SigchainLink, SigchainVerifiedState};
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard};
 
 /// The kind of a user's own group, as the chain names it.
 pub const KIND_USER: &str = "user";
@@ -30,6 +32,50 @@ pub struct HubContext {
     pub verified: HubChainVerified,
     links: Vec<HubChainLink>,
     user_chains: Vec<Vec<SigchainLink>>,
+    memo: Memo,
+}
+
+/// What this context has already verified, keyed by everything the answer
+/// depends on beyond the context's own `links` and `user_chains`, which never
+/// change once it is built. A grant job seals one grant per member device per
+/// epoch, and a grant verifier checks each one, and every grant asks for the
+/// state at its head and for its granter's and recipient's user chains (§2.8).
+/// Re-verifying the hub chain prefix for each of them made a batch quadratic in
+/// the chain's length (#4000: 400 grants on a 40-member hub took 97s to seal and
+/// 43s to verify). Only successes are kept: a refusal is recomputed, so it is
+/// never served from here with less detail than it was found with.
+#[derive(Debug, Default)]
+struct Memo {
+    states: Mutex<BTreeMap<u64, HubState>>,
+    users: Mutex<BTreeMap<String, SigchainVerifiedState>>,
+    users_at: Mutex<BTreeMap<(String, u64, String), SigchainVerifiedState>>,
+}
+
+/// A clone is a context over the same chains: it starts with nothing verified.
+impl Clone for Memo {
+    fn clone(&self) -> Self {
+        Memo::default()
+    }
+}
+
+/// The map behind `m`, whether or not a panic elsewhere poisoned it: every
+/// entry is a finished verification, inserted whole, so none is half-written.
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `compute`'s answer for `key`, from `cache` when an earlier call verified it.
+fn memoised<K: Ord + Clone, V: Clone>(
+    cache: &Mutex<BTreeMap<K, V>>,
+    key: K,
+    compute: impl FnOnce() -> Result<V, CryptoError>,
+) -> Result<V, CryptoError> {
+    if let Some(hit) = held(cache).get(&key) {
+        return Ok(hit.clone());
+    }
+    let value = compute()?;
+    held(cache).insert(key, value.clone());
+    Ok(value)
 }
 
 impl HubContext {
@@ -40,6 +86,7 @@ impl HubContext {
             verified,
             links: input.links.clone(),
             user_chains: input.user_chains.clone(),
+            memo: Memo::default(),
         })
     }
 
@@ -58,7 +105,9 @@ impl HubContext {
 
     /// `user`'s verified user chain.
     pub fn user_state(&self, user: &str) -> Result<SigchainVerifiedState, CryptoError> {
-        verify_user_in_context(user, &self.user_chains, &self.links)
+        memoised(&self.memo.users, user.to_string(), || {
+            verify_user_in_context(user, &self.user_chains, &self.links)
+        })
     }
 
     /// Whether `user`'s verified chain contains a device removal no hub link
@@ -96,7 +145,11 @@ impl HubContext {
         user: &str,
         head: &ChainHead,
     ) -> Result<SigchainVerifiedState, CryptoError> {
-        verify_user_at_in_context(user, head, &self.user_chains, &self.links)
+        memoised(
+            &self.memo.users_at,
+            (user.to_string(), head.seq, head.hash.clone()),
+            || verify_user_at_in_context(user, head, &self.user_chains, &self.links),
+        )
     }
 
     /// The signer's own user-chain head as this context holds it: what a
@@ -171,9 +224,13 @@ impl HubContext {
     /// different hash at its seq is the fork alert (§5.7); a seq past this
     /// chain's head means the reader must fetch forward first.
     pub fn state_at(&self, head: &ChainHead) -> Result<HubState, CryptoError> {
+        // The head is checked on every call, so a seq names one prefix of
+        // `links`: the one whose last link has this head's hash.
         self.check_head(head)?;
-        let n = usize::try_from(head.seq).unwrap_or(usize::MAX);
-        state_after(&self.links[..n], &self.user_chains)
+        memoised(&self.memo.states, head.seq, || {
+            let n = usize::try_from(head.seq).unwrap_or(usize::MAX);
+            state_after(&self.links[..n], &self.user_chains)
+        })
     }
 
     /// Refuse a head that is not on this chain.
@@ -289,5 +346,101 @@ impl HubContext {
         let g = self.group(group)?;
         Ok(g.members.iter().any(|m| m == user)
             && (g.kind != KIND_USER || self.verified.holds_role(user)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hub_chain::tests::{
+        bundle_body, device, genesis_body, head_of, pk, user_chain, Builder, ADMIN_PERMS,
+    };
+    use crate::hub_chain::HubChainInput;
+    use serde_json::json;
+
+    const HUB: &str = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+
+    /// The memo answers exactly what verifying again answers (#4000): at every
+    /// head, on the first ask and the second, and from a clone. A head with
+    /// another hash at a cached seq is still the fork it was, because the head
+    /// is checked on every call before the memo is read.
+    #[test]
+    fn a_memoised_answer_is_the_answer_verifying_again_gives() {
+        let (admin, vol) = (device(1), device(2));
+        let (ca, cv) = (user_chain(&admin), user_chain(&vol));
+        let (a, v) = (pk(&admin), pk(&vol));
+        let mut b = Builder::new(HUB);
+        b.push(&admin, head_of(&ca), genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": v, "bundle": "role-volunteer"}),
+            );
+        let users = vec![ca.clone(), cv.clone()];
+        let ctx = HubContext::verify(&HubChainInput {
+            links: b.links.clone(),
+            user_chains: users.clone(),
+            hub_chains: vec![],
+            anchor: None,
+            hub_anchors: vec![],
+        })
+        .unwrap();
+
+        for (i, link) in b.links.iter().enumerate() {
+            let head = ChainHead {
+                seq: link.seq,
+                hash: link.entry_hash.clone(),
+            };
+            let fresh = state_after(&b.links[..=i], &users).unwrap();
+            assert_eq!(ctx.state_at(&head).unwrap(), fresh);
+            assert_eq!(
+                ctx.state_at(&head).unwrap(),
+                fresh,
+                "the second ask is served from the memo"
+            );
+            assert_eq!(ctx.clone().state_at(&head).unwrap(), fresh);
+            let forked = ChainHead {
+                seq: link.seq,
+                hash: "00".repeat(32),
+            };
+            let err = ctx.state_at(&forked).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    CryptoError::HubChainRejected {
+                        code: "chain_fork",
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+        }
+
+        // SigchainVerifiedState has no PartialEq; its Debug form lists every field.
+        let same = |x: &SigchainVerifiedState, y: &SigchainVerifiedState| {
+            format!("{x:?}") == format!("{y:?}")
+        };
+        for (user, chain) in [(&a, &ca), (&v, &cv)] {
+            let fresh = verify_user_in_context(user, &users, &b.links).unwrap();
+            assert!(same(&ctx.user_state(user).unwrap(), &fresh));
+            assert!(same(&ctx.user_state(user).unwrap(), &fresh));
+            let head = head_of(chain);
+            let fresh_at = verify_user_at_in_context(user, &head, &users, &b.links).unwrap();
+            assert!(same(&ctx.user_state_at(user, &head).unwrap(), &fresh_at));
+            assert!(same(&ctx.user_state_at(user, &head).unwrap(), &fresh_at));
+        }
+        // A refusal is never memoised: an unknown user is refused every time.
+        assert!(ctx.user_state(&"ab".repeat(32)).is_err());
+        assert!(ctx.user_state(&"ab".repeat(32)).is_err());
     }
 }
