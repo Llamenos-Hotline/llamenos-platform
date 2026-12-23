@@ -1,7 +1,9 @@
 /**
  * Inbound messaging webhooks, driven as the providers drive them: a POST to
  * `/api/messaging/:channel/webhook?hub=` authenticated the way the route checks
- * each channel. Nothing here uses a dev or test route to produce a message.
+ * each channel. Nothing here uses a dev or test route to produce a message. The
+ * server does not read the hub the URL names: the instance administrator's
+ * assignments say whose a message is (#3954).
  *
  * The channel config is deployment-wide, so these are @global-setting
  * scenarios; see ./global-messaging-config.ts.
@@ -97,7 +99,7 @@ interface State {
   ref: string
   /** The number, new in every scenario, that messages on this channel are sent to. */
   receivingNumber: string
-  /** The hub the webhook URL names. */
+  /** The hub the channel or receiving number was given to; the webhook URL names it too. */
   hubId: string
   admin?: Actor
   second?: { hubId: string; admin: Actor }
@@ -117,6 +119,8 @@ interface State {
   assignments?: ChannelAssignmentsResponse
   /** The answer to archiving the hub. */
   archived?: HubWriteResponse
+  /** The hub the scenario archived. */
+  archivedHubId?: string
   /** The status of the assignment the scenario last tried. */
   assignmentStatus?: number
 }
@@ -691,10 +695,12 @@ const redeliver = async (
 When('that exact delivery is replayed', redeliver)
 When('the provider redelivers that exact message', redeliver)
 
+// The provider was told the second hub's webhook URL (and Twilio signs that URL), but
+// the message is to the channel or number given to the hub.
 When("a signed message {string} made for the hub arrives at the second hub's webhook", async ({ request, world }, text: string) => {
   const state = getWebhooks(world)
-  state.delivery = signedDelivery(state, messageBody(state, `${text} ${state.ref}`))
-  await send(request, state, { ...state.delivery, hubId: state.second!.hubId })
+  state.delivery = providerDelivery(state, state.second!.hubId, messageBody(state, `${text} ${state.ref}`), state.secrets.signing)
+  await send(request, state, state.delivery)
 })
 
 When('the provider delivers one signed message {string} {int} times at the same moment', async ({ request, world }, text: string, copies: number) => {
@@ -802,10 +808,69 @@ When('the instance administrator archives the hub', async ({ request, world }) =
   const { status, data } = await apiPatch<HubWriteResponse>(request, `/hubs/${state.hubId}`, { status: 'archived' })
   expect(status).toBe(200)
   state.archived = data
+  state.archivedHubId = state.hubId
 })
 
-Then('the channel is listed as unassigned', ({ world }) => {
-  expect(listedChannel(getWebhooks(world))).toMatchObject({ hubId: null, status: 'unassigned' })
+When('the instance administrator reactivates the hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const { status, data } = await apiPatch<HubWriteResponse>(request, `/hubs/${state.hubId}`, { status: 'active' })
+  expect(status, JSON.stringify(data)).toBe(200)
+  expect(data.hub.status).toBe('active')
+})
+
+// As the app does it: the channel itself for a Telegram bot or an RCS agent, otherwise its receiving number.
+When('the instance administrator moves the channel to the second hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const second = state.second!.hubId
+  if (isNumberless(state.channel)) {
+    await assignChannelTo(request, state, second)
+    expect(state.assignmentStatus).toBe(200)
+  } else {
+    await assignNumberTo(request, state, second)
+  }
+})
+
+/**
+ * What the list shows as refused must be refused: a new signed message on the channel
+ * is answered 503 with a retry time, never accepted into some hub. Sent apart from
+ * the scenario's own delivery, which a later step may redeliver.
+ */
+async function expectDeliveriesRefused(request: APIRequestContext, state: State, code: 'channel_unassigned' | 'hub_archived'): Promise<void> {
+  const answer = await post(request, state, signedDelivery(state, messageBody(state, `Probe ${randomBytes(4).toString('hex')} ${state.ref}`)))
+  expect(answer.status, answer.body).toBe(503)
+  expect(Number(answer.headers['retry-after'])).toBeGreaterThan(0)
+  expect(JSON.parse(answer.body)).toMatchObject({ code })
+}
+
+Then('the channel is listed as unassigned', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  expect(listedChannel(state)).toMatchObject({ hubId: null, status: 'unassigned' })
+  await expectDeliveriesRefused(request, state, 'channel_unassigned')
+})
+
+/** The listing of what the scenario's channel is delivered by: the channel itself, or its receiving number. */
+const listedHolding = (state: State) => {
+  if (isNumberless(state.channel)) return listedChannel(state)
+  const entry = state.assignments?.numbers.find((n) => n.number === state.receivingNumber)
+  if (!entry) throw new Error(`The number list does not show ${state.receivingNumber}: ${JSON.stringify(state.assignments)}`)
+  return entry
+}
+
+Then('what the hub held is listed as held by an archived hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  expect(listedHolding(state)).toMatchObject({ hubId: state.archivedHubId, status: 'archived-hub' })
+  await expectDeliveriesRefused(request, state, 'hub_archived')
+})
+
+Then("what the hub held is listed as the hub's again", ({ world }) => {
+  const state = getWebhooks(world)
+  expect(listedHolding(state)).toMatchObject({ hubId: state.hubId, status: 'assigned' })
+})
+
+Then('the archive moves nothing', ({ world }) => {
+  const state = getWebhooks(world)
+  expect(state.archived?.hub.status).toBe('archived')
+  expect(state.archived?.assignments).toBeUndefined()
 })
 
 Then('the channel is listed as assigned to the hub', ({ world }) => {
@@ -816,16 +881,6 @@ Then('the channel is listed as assigned to the hub', ({ world }) => {
 Then('the channel is listed as assigned to the second hub', ({ world }) => {
   const state = getWebhooks(world)
   expect(listedChannel(state)).toMatchObject({ hubId: state.second!.hubId, status: 'assigned' })
-})
-
-Then('the channel is assigned to no hub', ({ world }) => {
-  expect(listedChannel(getWebhooks(world)).hubId).toBeNull()
-})
-
-Then('nothing is listed under the hub', ({ world }) => {
-  const state = getWebhooks(world)
-  expect(state.assignments!.channels.filter((c) => c.hubId === state.hubId)).toEqual([])
-  expect(state.assignments!.numbers.filter((n) => n.hubId === state.hubId)).toEqual([])
 })
 
 Then('the receiving number is listed under the hub', ({ world }) => {
@@ -840,14 +895,6 @@ Then('the receiving number is listed under the second hub', ({ world }) => {
 
 Then('the receiving number is listed under no hub', ({ world }) => {
   expect(numberHub(getWebhooks(world))).toBeUndefined()
-})
-
-Then("the archive reports the hub's assignment released", ({ world }) => {
-  const state = getWebhooks(world)
-  const released = state.archived?.assignments?.released
-  expect(released?.hubId).toBe(state.hubId)
-  if (isNumberless(state.channel)) expect(released?.channels).toEqual([state.channel])
-  else expect(released?.numbers).toEqual([state.receivingNumber])
 })
 
 Then('the assignment is refused as forbidden', ({ world }) => {
@@ -1133,6 +1180,12 @@ Then('the hub admin can decrypt the message {string}', async ({ request, world }
   const admin = requireAdmin(state)
   const { messages } = await onlyConversationMessages(request, state.hubId, admin)
   expect(await readTexts(request, state.hubId, messages, admin)).toContain(`${text} ${state.ref}`)
+})
+
+Then("the second hub's admin can decrypt the message {string}", async ({ request, world }, text: string) => {
+  const { hubId, admin } = getWebhooks(world).second!
+  const { messages } = await onlyConversationMessages(request, hubId, admin)
+  expect(await readTexts(request, hubId, messages, admin)).toContain(`${text} ${getWebhooks(world).ref}`)
 })
 
 Then('the conversation holds {int} inbound messages', async ({ request, world }, count: number) => {
