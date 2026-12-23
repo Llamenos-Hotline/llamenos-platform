@@ -545,8 +545,10 @@ fun LlamenosNavigation(
     }
 
     val deviceAccessViewModel: DeviceAccessViewModel = hiltViewModel()
-    val accessEnded by deviceAccessViewModel.accessEnded.collectAsState()
+    val refusedSigner by deviceAccessViewModel.refusedSigner.collectAsState()
     val unlocked by cryptoService.unlockedState.collectAsState()
+    // The refusal holds only for the key that was refused; a new identity starts clean.
+    val accessEnded = unlocked && refusedSigner != null && refusedSigner == cryptoService.signingPubkeyHex
 
     Column(modifier = modifier) {
         // Soft-update banner (dismissible)
@@ -589,7 +591,7 @@ fun LlamenosNavigation(
             )
             // The server no longer accepts this device (#3945): nothing behind this can
             // reach it, so it covers the unlocked app until the user signs in again.
-            if (accessEnded && unlocked) {
+            if (accessEnded) {
                 DeviceAccessEndedScreen(
                     onReconnect = deviceAccessViewModel::reconnect,
                     onLogout = { confirmed ->

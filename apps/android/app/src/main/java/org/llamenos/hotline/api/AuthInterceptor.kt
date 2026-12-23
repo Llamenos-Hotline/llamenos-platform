@@ -93,7 +93,7 @@ class AuthInterceptor @Inject constructor(
 
         val (signer, authenticatedRequest) = signed
         val response = chain.proceed(authenticatedRequest)
-        accessMonitor.record(response.code, signer)
+        accessMonitor.record(response.code, signer, path)
         return response
     }
 }

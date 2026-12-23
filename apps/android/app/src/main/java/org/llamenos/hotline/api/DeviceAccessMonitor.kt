@@ -21,8 +21,11 @@ import javax.inject.Singleton
  * History tells the two apart. If the server accepted a key before and now
  * refuses it, that key's access was withdrawn: the device was revoked, or the
  * account was deactivated or removed. The monitor stores the signing key the
- * server last answered with a 2xx. It reports a 401 only when the request was
- * signed by that same key, so a new identity never inherits an old acceptance.
+ * server last answered with a 2xx on `GET /api/auth/me`. Only that answer counts:
+ * the interceptor signs public routes too (`/api/config`), and their 2xx says
+ * nothing about whether the server knows the key. It reports a 401 only when the
+ * request was signed by that same key, so a new identity never inherits an old
+ * acceptance.
  *
  * The monitor decides nothing itself. One 401 can be a replayed token: OkHttp can
  * retry a request whose nonce the server already used. So the collector of
@@ -51,16 +54,16 @@ class DeviceAccessMonitor @Inject constructor(
     val refusals: SharedFlow<Unit> = _refusals.asSharedFlow()
 
     /**
-     * Record the server's answer to a request signed by [signer]. Call this only
-     * with a real server response; never pass the synthetic 401 the interceptor
+     * Record the server's answer to a request to [path] signed by [signer]. Call this
+     * only with a real server response; never pass the synthetic 401 the interceptor
      * returns when it could not sign.
      */
-    fun record(status: Int, signer: String) {
+    fun record(status: Int, signer: String, path: String) {
         val refused = synchronized(lock) {
             load()
             when (status) {
                 in 200..299 -> {
-                    if (acceptedSigner != signer) {
+                    if (path == ACCEPTING_PATH && acceptedSigner != signer) {
                         acceptedSigner = signer
                         store.store(KEY_ACCEPTED_SIGNER, signer)
                     }
@@ -80,6 +83,9 @@ class DeviceAccessMonitor @Inject constructor(
     }
 
     companion object {
+        /** The authenticated route whose 2xx proves the server knows the signing key. */
+        const val ACCEPTING_PATH = "/api/auth/me"
+
         /** The signing key the server last accepted. Cleared with the rest of the store. */
         const val KEY_ACCEPTED_SIGNER = "accepted-signing-pubkey"
     }

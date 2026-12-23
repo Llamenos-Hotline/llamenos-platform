@@ -15,7 +15,6 @@ import kotlinx.coroutines.sync.withLock
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.DeviceAccessMonitor
-import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
 import javax.inject.Inject
 
@@ -30,21 +29,28 @@ import javax.inject.Inject
  * `GET /api/auth/me`. Only a 401 there ends access. Anything else (a 2xx, a 5xx,
  * no network) leaves it alone, because it says nothing against the device.
  *
- * Once access has ended the relay is closed, so it stops reconnecting with a key
- * the server refuses. The user is then asked to sign in again. That step destroys
- * the identity, so it goes through the [IdentityDestruction.LOGOUT] confirmation
- * like every other way of doing so (#2123); nothing here destroys keys itself.
+ * The verdict names the signing key it was reached for, and holds only while that
+ * key is the one this app signs with. This ViewModel outlives a logout, so a new
+ * identity must never inherit the old key's refusal.
+ *
+ * The relay is left alone. The server already closed a revoked device's sockets.
+ * A signed remote wipe sent before an account is removed must still be able to
+ * arrive, so it must not be cut off here.
+ *
+ * The way back is signing in again. That destroys the identity, so it goes
+ * through the [IdentityDestruction.LOGOUT] confirmation like every other way of
+ * doing so (#2123). Nothing here destroys keys itself.
  */
 @HiltViewModel
 class DeviceAccessViewModel @Inject constructor(
     private val monitor: DeviceAccessMonitor,
     private val apiService: ApiService,
-    private val webSocketService: WebSocketService,
     private val cryptoService: CryptoService,
 ) : ViewModel() {
 
-    private val _accessEnded = MutableStateFlow(false)
-    val accessEnded: StateFlow<Boolean> = _accessEnded.asStateFlow()
+    /** The signing key the server refused on a confirmed check, or null. */
+    private val _refusedSigner = MutableStateFlow<String?>(null)
+    val refusedSigner: StateFlow<String?> = _refusedSigner.asStateFlow()
 
     /** One confirmation at a time: a burst of 401s from parallel requests asks once. */
     private val checking = Mutex()
@@ -52,9 +58,15 @@ class DeviceAccessViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             monitor.refusals.collect {
-                if (!_accessEnded.value) confirm()
+                if (!accessEnded()) confirm()
             }
         }
+    }
+
+    /** Whether the key this app signs with now is the one the server refused. */
+    fun accessEnded(): Boolean {
+        val refused = _refusedSigner.value ?: return false
+        return refused == cryptoService.signingPubkeyHex
     }
 
     /** The user asked to try again: re-check, and resume if the server accepts the device. */
@@ -65,17 +77,11 @@ class DeviceAccessViewModel @Inject constructor(
     private suspend fun confirm() {
         if (checking.isLocked) return
         checking.withLock {
-            when (serverAcceptsDevice()) {
-                false -> {
-                    _accessEnded.value = true
-                    webSocketService.disconnect()
-                }
-                true -> if (_accessEnded.value) {
-                    _accessEnded.value = false
-                    webSocketService.connect()
-                }
-                null -> Unit
-            }
+            val signer = cryptoService.signingPubkeyHex ?: return
+            val accepted = serverAcceptsDevice() ?: return
+            // The identity changed while the check was in flight: its answer is about another key.
+            if (cryptoService.signingPubkeyHex != signer) return
+            _refusedSigner.value = if (accepted) null else signer
         }
     }
 

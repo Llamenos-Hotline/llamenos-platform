@@ -4,13 +4,13 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -19,14 +19,13 @@ import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.DeviceAccessMonitor
-import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
 import java.io.IOException
 
 /**
  * [DeviceAccessViewModel] (#3945): a refusal the monitor reports ends access only when
- * a fresh `GET /api/auth/me` is refused too, and Reconnect resumes when the server
- * accepts the device again.
+ * a fresh `GET /api/auth/me` is refused too, it holds only for the refused key, and
+ * Reconnect resumes when the server accepts the device again.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeviceAccessViewModelTest {
@@ -34,7 +33,6 @@ class DeviceAccessViewModelTest {
     private val signer = "a".repeat(64)
     private lateinit var monitor: DeviceAccessMonitor
     private lateinit var api: ApiService
-    private lateinit var relay: WebSocketService
     private lateinit var crypto: CryptoService
 
     @Before
@@ -42,9 +40,9 @@ class DeviceAccessViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         monitor = DeviceAccessMonitor(InMemoryKeyValueStore())
         api = mockk()
-        relay = mockk(relaxed = true)
         crypto = mockk()
         every { crypto.isUnlocked } returns true
+        every { crypto.signingPubkeyHex } returns signer
     }
 
     @After
@@ -52,23 +50,35 @@ class DeviceAccessViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = DeviceAccessViewModel(monitor, api, relay, crypto)
+    private fun viewModel() = DeviceAccessViewModel(monitor, api, crypto)
 
     /** The server accepted this device earlier, and has now refused a request it signed. */
     private fun refuseAfterAccepting() {
-        monitor.record(200, signer)
-        monitor.record(401, signer)
+        monitor.record(200, signer, DeviceAccessMonitor.ACCEPTING_PATH)
+        monitor.record(401, signer, "/api/notes")
     }
 
     @Test
-    fun `a confirmed refusal ends access and closes the relay`() {
+    fun `a confirmed refusal ends access for the refused key`() {
         coEvery { api.getAuthMe() } throws ApiException(401, """{"error":"Authentication failed"}""")
         val vm = viewModel()
 
         refuseAfterAccepting()
 
-        assertTrue(vm.accessEnded.value)
-        verify { relay.disconnect() }
+        assertTrue(vm.accessEnded())
+        assertEquals(signer, vm.refusedSigner.value)
+    }
+
+    @Test
+    fun `a new identity does not inherit the old key's refusal`() {
+        coEvery { api.getAuthMe() } throws ApiException(401, "")
+        val vm = viewModel()
+        refuseAfterAccepting()
+
+        // Logged out and set up again: the app now signs with another key.
+        every { crypto.signingPubkeyHex } returns "b".repeat(64)
+
+        assertFalse(vm.accessEnded())
     }
 
     @Test
@@ -79,8 +89,7 @@ class DeviceAccessViewModelTest {
 
         refuseAfterAccepting()
 
-        assertFalse(vm.accessEnded.value)
-        verify(exactly = 0) { relay.disconnect() }
+        assertFalse(vm.accessEnded())
     }
 
     @Test
@@ -91,7 +100,7 @@ class DeviceAccessViewModelTest {
         refuseAfterAccepting()
         refuseAfterAccepting()
 
-        assertFalse(vm.accessEnded.value)
+        assertFalse(vm.accessEnded())
     }
 
     @Test
@@ -102,7 +111,7 @@ class DeviceAccessViewModelTest {
 
         refuseAfterAccepting()
 
-        assertFalse(vm.accessEnded.value)
+        assertFalse(vm.accessEnded())
         coVerify(exactly = 0) { api.getAuthMe() }
     }
 
@@ -111,9 +120,9 @@ class DeviceAccessViewModelTest {
         coEvery { api.getAuthMe() } throws ApiException(401, "")
         val vm = viewModel()
 
-        monitor.record(401, signer)
+        monitor.record(401, signer, DeviceAccessMonitor.ACCEPTING_PATH)
 
-        assertFalse(vm.accessEnded.value)
+        assertFalse(vm.accessEnded())
         coVerify(exactly = 0) { api.getAuthMe() }
     }
 
@@ -122,12 +131,11 @@ class DeviceAccessViewModelTest {
         coEvery { api.getAuthMe() } throws ApiException(401, "") andThen mockk(relaxed = true)
         val vm = viewModel()
         refuseAfterAccepting()
-        assertTrue(vm.accessEnded.value)
+        assertTrue(vm.accessEnded())
 
         vm.reconnect()
 
-        assertFalse(vm.accessEnded.value)
-        verify { relay.connect() }
+        assertFalse(vm.accessEnded())
     }
 
     @Test
@@ -138,7 +146,6 @@ class DeviceAccessViewModelTest {
 
         vm.reconnect()
 
-        assertTrue(vm.accessEnded.value)
-        verify(exactly = 0) { relay.connect() }
+        assertTrue(vm.accessEnded())
     }
 }
