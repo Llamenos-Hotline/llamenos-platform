@@ -1448,6 +1448,24 @@
     "searchNotes": "Rechercher des notes pour \"{{query}}\"",
     "theme": "Thème"
   },
+  "channelAssignments": {
+    "title": "Canaux et numéros",
+    "description": "Chaque canal de messagerie et chaque numéro récepteur livre à un seul hub. Attribuez-les ici à leur hub. Les messages d'un canal ou numéro qu'aucun hub n'a reçu sont refusés.",
+    "channelsHeading": "Canaux de messagerie",
+    "numbersHeading": "Numéros récepteurs",
+    "hub": "Hub",
+    "unassigned": "Non attribué",
+    "onlyHub": "Seul hub",
+    "unassignedWarning": "Ses messages sont refusés tant qu'aucun hub n'est attribué.",
+    "noChannels": "Aucun canal de messagerie n'est configuré.",
+    "noNumbers": "Aucun hub ne détient de numéro récepteur.",
+    "numberPlaceholder": "Numéro récepteur (+15551234567)",
+    "giveNumber": "Donner au hub",
+    "saved": "Attribution enregistrée",
+    "failed": "L'attribution a été refusée : {{reason}}",
+    "keptNotice": "Le premier hub garde ces canaux, leurs messages continuent donc d'arriver : {{channels}}.",
+    "releasedNotice": "Libéré du hub archivé : {{items}}. Attribuez-les dans Canaux et numéros, sinon leurs messages sont refusés."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Actions",
@@ -4935,6 +4953,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {

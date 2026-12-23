@@ -411,6 +411,24 @@
     "searchNotes": "Qoraallo ka raadi \"{{query}}\"",
     "theme": "Muuqaalka"
   },
+  "channelAssignments": {
+    "title": "Kanaallada iyo lambarrada",
+    "description": "Kanaal kasta oo farriimo iyo lambar kasta oo qaadasho wuxuu gaarsiiyaa hal hub. Halkan ugu sii hubadooda. Farriimaha kanaal ama lambar aan hub la siin waa la diidaa.",
+    "channelsHeading": "Kanaallada farriimaha",
+    "numbersHeading": "Lambarrada qaadashada",
+    "hub": "Hub",
+    "unassigned": "Aan la qoondeyn",
+    "onlyHub": "Hubka kaliya",
+    "unassignedWarning": "Farriimaheeda waa la diidaa ilaa hub la qoondeeyo.",
+    "noChannels": "Wax kanaal farriimo ah lama dejin.",
+    "noNumbers": "Hubna ma haysto lambar qaadasho.",
+    "numberPlaceholder": "Lambarka qaadashada (+15551234567)",
+    "giveNumber": "Sii hubka",
+    "saved": "Qoondaynta waa la keydiyay",
+    "failed": "Qoondaynta waa la diiday: {{reason}}",
+    "keptNotice": "Hubka koowaad wuxuu haystaa kanaalladan, sidaas darteed farriimahoodu way sii imaanayaan: {{channels}}.",
+    "releasedNotice": "Waa laga sii daayay hubka kaydsan: {{items}}. Ku qoondee Kanaallada iyo lambarrada, haddii kale farriimahooda waa la diidi."
+  },
   "common": {
     "actions": "Tallaabooyin",
     "add": "Kudar",
@@ -4933,6 +4951,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {

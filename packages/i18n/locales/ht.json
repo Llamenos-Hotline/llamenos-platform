@@ -1448,6 +1448,24 @@
     "searchNotes": "Chèche nòt pou \"{{query}}\"",
     "theme": "Tèm"
   },
+  "channelAssignments": {
+    "title": "Chanèl ak nimewo",
+    "description": "Chak chanèl mesaj ak chak nimewo resepsyon livre bay yon sèl hub. Bay yo hub yo isit la. Mesaj yon chanèl oswa yon nimewo ki pa gen hub yo refize.",
+    "channelsHeading": "Chanèl mesaj",
+    "numbersHeading": "Nimewo resepsyon",
+    "hub": "Hub",
+    "unassigned": "Pa asiyen",
+    "onlyHub": "Sèl hub la",
+    "unassignedWarning": "Yo refize mesaj li yo jiskaske yo asiyen yon hub.",
+    "noChannels": "Pa gen okenn chanèl mesaj ki konfigire.",
+    "noNumbers": "Pa gen okenn hub ki gen yon nimewo resepsyon.",
+    "numberPlaceholder": "Nimewo resepsyon (+15551234567)",
+    "giveNumber": "Bay hub la",
+    "saved": "Asiyasyon an anrejistre",
+    "failed": "Yo refize asiyasyon an: {{reason}}",
+    "keptNotice": "Premye hub la kenbe chanèl sa yo, kidonk mesaj yo kontinye rive: {{channels}}.",
+    "releasedNotice": "Lage nan hub ki achive a: {{items}}. Asiyen yo nan Chanèl ak nimewo, sinon yo pral refize mesaj yo."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Aksyon",
@@ -4935,6 +4953,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {

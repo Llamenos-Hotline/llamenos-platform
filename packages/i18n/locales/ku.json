@@ -411,6 +411,24 @@
     "searchNotes": "Li notan ji bo \"{{query}}\" bigere",
     "theme": "Dirb"
   },
+  "channelAssignments": {
+    "title": "Kanal û jimare",
+    "description": "Her kanalek peyamê û her jimareyek wergirtinê li hubek radest dike. Wan li vir bidin hubên wan. Peyamên kanal an jimareya ku hub nehatiye dayîn tên red kirin.",
+    "channelsHeading": "Kanalên peyamê",
+    "numbersHeading": "Jimareyên wergirtinê",
+    "hub": "Hub",
+    "unassigned": "Nehatiye diyarkirin",
+    "onlyHub": "Hubê yekane",
+    "unassignedWarning": "Heta hub neyê diyarkirin peyamên wê tên red kirin.",
+    "noChannels": "Tu kanalek peyamê nehatiye sazkirin.",
+    "noNumbers": "Tu hub jimareyek wergirtinê nagire.",
+    "numberPlaceholder": "Jimareya wergirtinê (+15551234567)",
+    "giveNumber": "Bide hubê",
+    "saved": "Diyarkirin hat tomarkirin",
+    "failed": "Diyarkirin hat red kirin: {{reason}}",
+    "keptNotice": "Hubê yekem van kanalan digire, loma peyamên wan her tên: {{channels}}.",
+    "releasedNotice": "Ji hubê arşîvkirî hat berdan: {{items}}. Wan di Kanal û jimare de diyar bikin, wekî din peyamên wan tên red kirin."
+  },
   "common": {
     "actions": "Çalakî",
     "add": "Lê zêde bike",
@@ -4933,6 +4951,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {

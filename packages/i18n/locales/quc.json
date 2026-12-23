@@ -411,6 +411,24 @@
     "searchNotes": "Titzukux tz'ib'atajem rech \"{{query}}\"",
     "theme": "Ruwach"
   },
+  "channelAssignments": {
+    "title": "Taq b'ey chuqa' taq wokaj",
+    "description": "Jujun b'ey rech taq taqoj chuqa' jujun wokaj rech k'amoj kutzijob'ik jun hub. Chajinaq wawe chi kech ri hub. Ri taqoj rech jun b'ey o wokaj mawi' hub kab'an ruk'ayix.",
+    "channelsHeading": "Taq b'ey rech taqoj",
+    "numbersHeading": "Taq wokaj rech k'amoj",
+    "hub": "Hub",
+    "unassigned": "Majun chajin",
+    "onlyHub": "Ri nik'aj hub",
+    "unassignedWarning": "Ri taqoj kab'an ruk'ayix toq majun hub chajin.",
+    "noChannels": "Majun b'ey rech taqoj tzeb'al.",
+    "noNumbers": "Majun hub k'o jun wokaj rech k'amoj.",
+    "numberPlaceholder": "Wokaj rech k'amoj (+15551234567)",
+    "giveNumber": "Tuya' chi ri hub",
+    "saved": "Xchajin ri chajinem",
+    "failed": "Xk'ayix ri chajinem: {{reason}}",
+    "keptNotice": "Ri nab'e hub kuk'ol ri taq b'ey, rumal ri taqoj kek'oje' kewulik: {{channels}}.",
+    "releasedNotice": "Xelesax chi ri hub rech archivo: {{items}}. Chajinaq pa Taq b'ey chuqa' taq wokaj, we maj kek'ayix ri taqoj."
+  },
   "common": {
     "actions": "B'anoj",
     "add": "Titz'aqatisax",
@@ -4933,6 +4951,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "erasure.admin.envelopeRevocationJobs",
     "erasure.admin.noEnvelopeRevocationJobs",
     "erasure.envelopeRevocationComplete",

@@ -1448,6 +1448,24 @@
     "searchNotes": "Maghanap ng mga tala para sa \"{{query}}\"",
     "theme": "Tema"
   },
+  "channelAssignments": {
+    "title": "Mga channel at numero",
+    "description": "Bawat messaging channel at bawat tumatanggap na numero ay naghahatid sa isang hub. Ibigay ang mga ito sa kani-kanilang hub dito. Tinatanggihan ang mga mensahe ng channel o numerong walang hub.",
+    "channelsHeading": "Mga messaging channel",
+    "numbersHeading": "Mga tumatanggap na numero",
+    "hub": "Hub",
+    "unassigned": "Hindi pa nakatalaga",
+    "onlyHub": "Nag-iisang hub",
+    "unassignedWarning": "Tinatanggihan ang mga mensahe nito hangga't walang hub na nakatalaga.",
+    "noChannels": "Walang naka-set up na messaging channel.",
+    "noNumbers": "Walang hub na may tumatanggap na numero.",
+    "numberPlaceholder": "Tumatanggap na numero (+15551234567)",
+    "giveNumber": "Ibigay sa hub",
+    "saved": "Nai-save ang pagtatalaga",
+    "failed": "Tinanggihan ang pagtatalaga: {{reason}}",
+    "keptNotice": "Pinapanatili ng unang hub ang mga channel na ito, kaya patuloy na dumarating ang kanilang mga mensahe: {{channels}}.",
+    "releasedNotice": "Pinakawalan mula sa naka-archive na hub: {{items}}. Italaga ang mga ito sa Mga channel at numero, o tatanggihan ang kanilang mga mensahe."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Aksyon",
@@ -4935,8 +4953,9 @@
     }
   },
   "_same_as_en": [
-    "userProfile.channelTelegram",
-    "sipTrunk.title"
+    "channelAssignments.hub",
+    "sipTrunk.title",
+    "userProfile.channelTelegram"
   ],
   "testTools": {
     "description": "Subukan ang hotline nang walang linya ng telepono. Mag-simulate ng papasok na tawag o mensahe mula sa isang kathang-isip na tumatawag at panoorin itong makarating sa mga boluntaryong nasa shift sa tunay na daan ng routing.",

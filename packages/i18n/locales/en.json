@@ -1436,6 +1436,24 @@
     "searchNotes": "Search notes for \"{{query}}\"",
     "theme": "Theme"
   },
+  "channelAssignments": {
+    "title": "Channels and numbers",
+    "description": "Each messaging channel and each receiving number delivers to one hub. Give them to their hubs here. Messages on one that no hub has been given are refused.",
+    "channelsHeading": "Messaging channels",
+    "numbersHeading": "Receiving numbers",
+    "hub": "Hub",
+    "unassigned": "Unassigned",
+    "onlyHub": "Only hub",
+    "unassignedWarning": "Its messages are refused until a hub is assigned.",
+    "noChannels": "No messaging channel is set up.",
+    "noNumbers": "No hub holds a receiving number.",
+    "numberPlaceholder": "Receiving number (+15551234567)",
+    "giveNumber": "Give to hub",
+    "saved": "Assignment saved",
+    "failed": "The assignment was refused: {{reason}}",
+    "keptNotice": "The first hub keeps these channels, so their messages keep arriving: {{channels}}.",
+    "releasedNotice": "Released from the archived hub: {{items}}. Assign them under Channels and numbers, or their messages are refused."
+  },
   "common": {
     "accessDenied": "Access Denied",
     "actions": "Actions",

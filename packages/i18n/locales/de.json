@@ -1448,6 +1448,24 @@
     "searchNotes": "Notizen suchen nach \"{{query}}\"",
     "theme": "Thema"
   },
+  "channelAssignments": {
+    "title": "Kanäle und Nummern",
+    "description": "Jeder Nachrichtenkanal und jede Empfangsnummer liefert an genau einen Hub. Weisen Sie sie hier ihrem Hub zu. Nachrichten eines Kanals oder einer Nummer ohne Hub werden abgewiesen.",
+    "channelsHeading": "Nachrichtenkanäle",
+    "numbersHeading": "Empfangsnummern",
+    "hub": "Hub",
+    "unassigned": "Nicht zugewiesen",
+    "onlyHub": "Einziger Hub",
+    "unassignedWarning": "Seine Nachrichten werden abgewiesen, bis ein Hub zugewiesen ist.",
+    "noChannels": "Es ist kein Nachrichtenkanal eingerichtet.",
+    "noNumbers": "Kein Hub besitzt eine Empfangsnummer.",
+    "numberPlaceholder": "Empfangsnummer (+15551234567)",
+    "giveNumber": "Dem Hub geben",
+    "saved": "Zuweisung gespeichert",
+    "failed": "Die Zuweisung wurde abgelehnt: {{reason}}",
+    "keptNotice": "Der erste Hub behält diese Kanäle, ihre Nachrichten kommen also weiter an: {{channels}}.",
+    "releasedNotice": "Vom archivierten Hub freigegeben: {{items}}. Weisen Sie sie unter Kanäle und Nummern zu, sonst werden ihre Nachrichten abgewiesen."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Aktionen",
@@ -4935,6 +4953,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {
