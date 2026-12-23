@@ -1029,10 +1029,17 @@ follows.
   the served head, the held links above it (`resubmit`) and the verified held chain.
 - **Behind is neither a fork nor verified.** Sealing waits in that hub. The client offers to
   re-submit `resubmit`, in order, through the ordinary append (§5.1). The server stores a link only
-  if it extends its head (compare-and-set) and the stored chain plus the link verifies, whoever
-  signed it. A re-submission therefore never replaces a link the server holds. If another device
+  if it extends its head (compare-and-set) and the stored chain plus the link verifies, and for
+  every link type but `group_epoch` whoever signed it. A re-submission therefore never replaces a
+  link the server holds. If another device
   lands the same link first, the head moves: the client re-reads and continues from there. If a
   *different* link landed, the client now sees a fork.
+- **`group_epoch` links are not repaired by re-submission (#3729).** A `group_epoch` link is
+  appended by its signer together with the grants that hold its epoch (§5.6, #3247). The server
+  refuses a re-submitted one from anyone but its signer (`403`), and from the signer without those
+  grants (`epoch_unheld`). A re-submission carries the link only, not its grants, so
+  a restore past any `group_epoch` link cannot be completed from members' devices until a fix
+  release; the instance should not take traffic meanwhile.
 - **Every client resumes.** Once the server holds the links again, each client's next verification
   passes against its unchanged anchor. A client whose anchor is at or below the restored head never
   sees any of this: it follows the restored chain.

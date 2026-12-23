@@ -296,7 +296,8 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
       // without the record a retry finds it by. A record whose hub was never
       // created names no hub and is replaced by the next founding.
       await services.setupState.recordFoundingHub(defaultHub.id)
-      await services.hubs.createHub(defaultHub, { pubkey, genesis: founded.genesis })
+      // The setup admin is the instance's authority: the configured number is the platform's.
+      await services.hubs.createHub(defaultHub, { pubkey, genesis: founded.genesis, numberScope: 'platform' })
       quickSettingsHubId = defaultHub.id
     }
 

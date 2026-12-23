@@ -8,6 +8,8 @@ import {
 import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
+import type { HubNumberScope } from '../db/schema'
+import type { HubKeptChannels } from '@protocol/schemas/provider-setup'
 import { GroupKeysService } from './group-keys'
 import { HubChainService, lockHubRolesCache } from './hub-chain'
 import { removeUserRow } from './erasure-user-references'
@@ -67,11 +69,20 @@ import { insertDefaultRetentionRows } from './retention-limits'
 import {
   findAssignedHub,
   findRoutableNumber,
+  keepChannelsForSoleHub,
+  lockActiveHubSet,
+  loadActiveHubIds,
   loadHubNumbers,
   replaceDeclaredNumbers,
   setPrimaryDeclaredNumber,
   type HubNumber,
 } from './hub-numbers'
+
+/** What a hub write returns: the hub, and the channels the hub that was alone kept (see `hubWriteResponseSchema`). */
+export interface HubWrite {
+  hub: Hub
+  assignments?: { kept?: HubKeptChannels }
+}
 
 function hubFromRow(row: typeof hubsTable.$inferSelect, numbers: readonly HubNumber[]): Hub {
   return {
@@ -163,8 +174,8 @@ export class HubService {
    */
   async createHub(
     hub: Hub,
-    founder: { pubkey: string; genesis: HubChainLink },
-  ): Promise<{ hub: Hub }> {
+    founder: { pubkey: string; genesis: HubChainLink; numberScope?: HubNumberScope },
+  ): Promise<HubWrite> {
     return this.insertHubWithFounder(hub, founder)
   }
 
@@ -183,11 +194,15 @@ export class HubService {
    * role the live catalog designates for it BY PERMISSION ({@link hubFounderRoleIds}),
    * resolved inside the transaction so a concurrent role edit cannot change it
    * between the choice and the grant.
+   *
+   * `founder.numberScope` is as for {@link createHub}: the hub's numbers are the
+   * platform account's only when the fixture says instance authority named them
+   * (`'platform'`); omitted, they are `'hub'` scope, as a self-serve creator's.
    */
   async createHubWithoutChain(
     hub: Hub,
-    founder: { pubkey: string; roleIds?: readonly string[] },
-  ): Promise<{ hub: Hub }> {
+    founder: { pubkey: string; roleIds?: readonly string[]; numberScope?: HubNumberScope },
+  ): Promise<HubWrite> {
     return this.insertHubWithFounder(hub, founder)
   }
 
@@ -199,8 +214,8 @@ export class HubService {
    */
   private async insertHubWithFounder(
     hub: Hub,
-    founder: { pubkey: string; roleIds?: readonly string[]; genesis?: HubChainLink },
-  ): Promise<{ hub: Hub }> {
+    founder: { pubkey: string; roleIds?: readonly string[]; genesis?: HubChainLink; numberScope?: HubNumberScope },
+  ): Promise<HubWrite> {
     // The identifier profile (wire spec §2.1, `hub-id-profile`): a hub id
     // enters AADs and hub-chain links, and the crate refuses one outside it.
     // This is the one place a hub row is inserted, so it is where the profile
@@ -209,6 +224,7 @@ export class HubService {
       throw new ServiceError(400, 'A hub id must be inside the identifier profile (wire spec §2.1)', 'invalid_hub_id')
     }
     const genesisBundles = founder.genesis ? genesisFounderBundles(founder.genesis, hub.id, founder.pubkey) : undefined
+    let kept: HubKeptChannels | undefined
     await this.db.transaction(async (tx) => {
       const [existing] = await tx
         .select({ id: hubsTable.id })
@@ -217,6 +233,11 @@ export class HubService {
       if (existing) {
         throw new ServiceError(409, 'Hub slug already exists')
       }
+
+      // With one hub, the channels nobody assigned bind to it; with two they would
+      // be refused. The first hub keeps them, in the same transaction that makes
+      // the second one, so delivery has no gap (#3954).
+      if ((hub.status ?? 'active') === 'active') kept = (await keepChannelsForSoleHub(tx)) ?? undefined
 
       // Lock order, as on every append: the hub's admin lock, then the founder's
       // cache lock (a chain append's `cacheChainRoles` takes it before the row
@@ -272,7 +293,11 @@ export class HubService {
       // The numbers it answers on — in the same transaction, so a number another
       // hub holds fails the whole creation rather than leaving a hub with none.
       const declared = hub.phoneNumbers ?? (hub.phoneNumber ? [hub.phoneNumber] : [])
-      if (declared.length > 0) await replaceDeclaredNumbers(tx, hub.id, declared, 'platform')
+      // A number is the platform account's only when instance authority declared it
+      // (`numberScope: 'platform'`); otherwise it reaches the hub through its own
+      // provider account, and a self-serve creator cannot claim the deployment's
+      // number and with it whose messages are delivered there (#3954).
+      if (declared.length > 0) await replaceDeclaredNumbers(tx, hub.id, declared, founder.numberScope ?? 'hub')
 
       if (founder.genesis) {
         // The founder's roles are written by the chain's derivation, from the
@@ -302,7 +327,7 @@ export class HubService {
     })
 
     // What was stored, not what was typed: numbers come back in E.164.
-    return this.getHub(hub.id)
+    return { ...(await this.getHub(hub.id)), ...(kept ? { assignments: { kept } } : {}) }
   }
 
   async getHub(id: string): Promise<{ hub: Hub }> {
@@ -320,7 +345,7 @@ export class HubService {
   async updateHub(
     id: string,
     data: Partial<Hub>,
-  ): Promise<{ hub: Hub }> {
+  ): Promise<HubWrite> {
     const [existing] = await this.db
       .select()
       .from(hubsTable)
@@ -339,11 +364,35 @@ export class HubService {
 
     // Numbers and the hub row change together: a number another hub holds
     // refuses the whole update, never half of it.
+    //
+    // Archiving moves nothing: the hub keeps its channels and numbers, whose
+    // deliveries are refused (and shown as held by an archived hub) until an
+    // instance administrator gives them to another hub, or the hub is reactivated.
+    // Releasing them would hand them to whichever hub is left alone, and delete the
+    // numbers its provider account bought (#3954).
+    let kept: HubKeptChannels | undefined
     await this.db.transaction(async (tx) => {
+      // Whenever the set of active hubs changes, the channels nobody assigned are
+      // made the one active hub's own first, while it is still the only one, so
+      // they never pass to another hub by default. The caller reports and audits it.
+      // - Reactivating a hub while exactly one other is active: that one keeps them,
+      //   as when a second hub is created, so delivery has no gap.
+      // - Archiving the only active hub: it keeps them, so they stay with it (refused,
+      //   and listed as held by an archived hub) rather than reaching whichever hub
+      //   is created or reactivated next. `keepChannelsForSoleHub` gives them to the
+      //   one active hub, which here is this one; with others active it does nothing.
+      const activating = data.status === 'active' && existing.status !== 'active'
+      const deactivating = data.status !== undefined && data.status !== 'active' && existing.status === 'active'
+      if (activating || deactivating) kept = (await keepChannelsForSoleHub(tx)) ?? undefined
       await tx
         .update(hubsTable)
         .set(updates)
         .where(eq(hubsTable.id, id))
+      const requested = data.phoneNumbers ?? (data.phoneNumber ? [data.phoneNumber] : [])
+      if ((data.status ?? existing.status) !== 'active' && requested.some((n) => n.trim() !== '')) {
+        throw new ServiceError(409, 'A hub that is not active cannot be given a number')
+      }
+      if ((data.status ?? existing.status) !== 'active') return
       if (data.phoneNumbers !== undefined) {
         await replaceDeclaredNumbers(tx, id, data.phoneNumbers, 'platform')
       } else if (data.phoneNumber !== undefined) {
@@ -351,25 +400,11 @@ export class HubService {
       }
     })
 
-    return this.getHub(id)
+    return { ...(await this.getHub(id)), ...(kept ? { assignments: { kept } } : {}) }
   }
 
   async archiveHub(id: string): Promise<{ ok: true }> {
-    const [existing] = await this.db
-      .select()
-      .from(hubsTable)
-      .where(eq(hubsTable.id, id))
-    if (!existing) {
-      throw new HubNotFoundError()
-    }
-
-    await this.db
-      .update(hubsTable)
-      .set({
-        status: 'archived',
-        updatedAt: new Date(),
-      })
-      .where(eq(hubsTable.id, id))
+    await this.updateHub(id, { status: 'archived' })
     return { ok: true }
   }
 
@@ -433,6 +468,12 @@ export class HubService {
   async purgeHub(id: string, recordings: SealedRecordingEraser): Promise<{ ok: true }> {
     await recordings.eraseForHub(id)
     await this.db.transaction(async (tx) => {
+      // 0. Removing a hub changes the set of active hubs: wait for any creation,
+      // archive or reactivation deciding which hub keeps the unassigned channels
+      // from that set, so none of them writes for this hub after it is gone (#4030).
+      // First, before any row lock, as on every holder.
+      await lockActiveHubSet(tx)
+
       // 1. Delete users who belong exclusively to this hub (cascade deletes sessions, webauthn, etc.)
       // Exclude super-admins — they are system-level accounts that must survive hub deletion.
       // A user with a sigchain is not deleted but shredded to a pubkey-only row: the chain is
@@ -579,10 +620,9 @@ export class HubService {
     number?: string,
   ): Promise<{ assignedHubId: string | null; activeHubIds: string[] }> {
     const held = number ? await findRoutableNumber(this.db, number, undefined) : null
-    const active = await this.db.select({ id: hubsTable.id }).from(hubsTable).where(eq(hubsTable.status, 'active'))
     return {
       assignedHubId: held?.hubId ?? await findAssignedHub(this.db, channel),
-      activeHubIds: active.map((h) => h.id),
+      activeHubIds: await loadActiveHubIds(this.db),
     }
   }
 

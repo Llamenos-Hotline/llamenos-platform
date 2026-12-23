@@ -13,6 +13,9 @@ import type {
   CreateSipTrunkRequest,
   SipTrunkConfigResponse,
   SipTrunkStatus,
+  ChannelAssignmentsResponse,
+  AssignChannelRequest,
+  AssignNumberRequest,
 } from '@protocol/schemas/provider-setup'
 import type { TelephonyProviderType } from '@shared/types'
 import type { A2pRegistrationState, AvailableNumberList, OkResponse, OwnedNumberList, SignalRegisterRequest, SignalRegistration, SignalVerifyRequest } from '@protocol/schemas'
@@ -276,5 +279,28 @@ export async function skipA2P(providerType?: string, hubId?: string): Promise<A2
   return request('/provider-setup/a2p/skip', {
     method: 'POST',
     body: JSON.stringify({ providerType: providerType ?? 'twilio', hubId }),
+  })
+}
+
+// ── Channel and number assignment (instance administrator, #3954) ──────────
+
+/** Every configured messaging channel and held number, with the hub each belongs to. */
+export async function getChannelAssignments(): Promise<ChannelAssignmentsResponse> {
+  return request<ChannelAssignmentsResponse>('/provider-setup/channel-assignments')
+}
+
+/** Give a channel to a hub, or release it; answers with the list after the change. */
+export async function assignChannel(body: AssignChannelRequest): Promise<ChannelAssignmentsResponse> {
+  return request<ChannelAssignmentsResponse>('/provider-setup/channel-assignments', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+/** Give a receiving number to a hub, or release it; answers with the list after the change. */
+export async function assignNumber(body: AssignNumberRequest): Promise<ChannelAssignmentsResponse> {
+  return request<ChannelAssignmentsResponse>('/provider-setup/number-assignments', {
+    method: 'PUT',
+    body: JSON.stringify(body),
   })
 }

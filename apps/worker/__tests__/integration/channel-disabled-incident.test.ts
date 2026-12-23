@@ -92,10 +92,16 @@ const incoming: IncomingMessage = {
   timestamp: '2026-10-30T00:00:00.000Z',
 }
 
+/**
+ * An inbound SMS delivered to `hubId`. The webhook URL never chooses the hub
+ * (#3954): the instance administrator's channel assignment does, so the SMS
+ * channel is given to `hubId` first, as the "Channels and numbers" screen would.
+ */
 async function postSms(hubId: string): Promise<Response> {
+  await services.providerSetup.setChannelHub('sms', hubId)
   vi.mocked(getMessagingAdapterFromService).mockResolvedValue({
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter)
   const { default: messaging } = await import('../../messaging/router')
@@ -110,7 +116,7 @@ async function postSms(hubId: string): Promise<Response> {
     await next()
   })
   app.route('/api/messaging', messaging)
-  return app.request(`/api/messaging/sms/webhook?hub=${hubId}`, {
+  return app.request('/api/messaging/sms/webhook', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: MESSAGE_ID }),

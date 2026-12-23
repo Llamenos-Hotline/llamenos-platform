@@ -45,13 +45,19 @@ afterEach(() => {
 })
 
 let hubCounter = 0
+/**
+ * A hub created by instance authority: the numbers it is created with are the
+ * platform account's (`numberScope: 'platform'`), as an instance administrator's
+ * `POST /hubs` or the setup wizard makes them (#3954). A self-serve creator's would
+ * be `hub` scope, which routes only calls the hub's own account delivers.
+ */
 async function createHub(opts: { phoneNumber?: string; phoneNumbers?: string[]; status?: 'active' | 'suspended' } = {}): Promise<string> {
   const id = `hub-numbers-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
   await services.hubs.createHubWithoutChain({
     id, name: `Hub ${id}`, slug: id, status: opts.status ?? 'active',
     phoneNumber: opts.phoneNumber, phoneNumbers: opts.phoneNumbers,
     createdBy: 'integration-test', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-  } as never, await insertHubFounder(fresh.db))
+  } as never, { ...await insertHubFounder(fresh.db), numberScope: 'platform' })
   return id
 }
 

@@ -48,7 +48,7 @@ function incomingWith(overrides: Partial<IncomingMessage>): IncomingMessage {
 function adapterReturning(incoming: IncomingMessage): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter
 }
@@ -59,7 +59,7 @@ const STORING_TX = {}
 function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
-    hubs: { getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
+    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: HUB, activeHubIds: [HUB] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
@@ -131,9 +131,12 @@ describe('the messaging router hashes the sender once, per hub', () => {
     const app = await createApp(services)
 
     await post(app, `/api/messaging/sms/webhook?hub=${HUB}`)
-    await post(app, `/api/messaging/sms/webhook?hub=${OTHER_HUB}`)
+    // The instance administrator gives the channel to the other hub.
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: OTHER_HUB, activeHubIds: [HUB, OTHER_HUB] })
+    await post(app, `/api/messaging/sms/webhook?hub=${HUB}`)
 
     const calls = vi.mocked(services.conversations.handleIncoming).mock.calls
+    expect(calls.map(([, , hub]) => hub)).toEqual([HUB, OTHER_HUB])
     expect(calls[0][1]).not.toBe(calls[1][1])
   })
 

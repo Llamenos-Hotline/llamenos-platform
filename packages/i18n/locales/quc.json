@@ -411,6 +411,30 @@
     "searchNotes": "Titzukux tz'ib'atajem rech \"{{query}}\"",
     "theme": "Ruwach"
   },
+  "channelAssignments": {
+    "title": "Taq b'ey chuqa' taq wokaj",
+    "description": "Jujun b'ey rech taq taqoj chuqa' jujun wokaj rech k'amoj kutzijob'ik jun hub. Chajinaq wawe chi kech ri hub. Ri taqoj rech jun b'ey o wokaj mawi' hub kab'an ruk'ayix.",
+    "channelsHeading": "Taq b'ey rech taqoj",
+    "numbersHeading": "Taq wokaj rech k'amoj",
+    "hub": "Hub",
+    "unassigned": "Majun chajin",
+    "onlyHub": "Ri nik'aj hub",
+    "unassignedWarning": "Ri taqoj kab'an ruk'ayix toq majun hub chajin.",
+    "archivedHub": "Hub yakom",
+    "archivedHubWarning": "Ri rhub yakom chik. Ri taqoj kab'an ruk'ayix toq majun hub ri kachakun chajin.",
+    "switchedOff": "Xchup ri rhub",
+    "switchedOffWarning": "Ri rhub xuchup we canal ri', rumal ri' ri taqoj kab'an ruk'ayix. Ri ajchak re ri hub kuya' kutzij pa ri configuración re ri canal re ri hub.",
+    "hubAccount": "Ri ru cuenta ri hub",
+    "hubAccountWarning": "Xa ri ru cuenta proveedor ri hub kopan pa we número ri'. Ri taqoj ri kuya' ri cuenta re ri instalación ke'ek pa ri k'olib'al jawi' xya wi ri canal. Chak'utu' chi ri hub rech ke'opan waral.",
+    "confirmNumber": "Chak'utu' chi we hub ri'",
+    "noChannels": "Majun b'ey rech taqoj tzeb'al.",
+    "noNumbers": "Majun hub k'o jun wokaj rech k'amoj.",
+    "numberPlaceholder": "Wokaj rech k'amoj (+15551234567)",
+    "giveNumber": "Tuya' chi ri hub",
+    "saved": "Xchajin ri chajinem",
+    "failed": "Xk'ayix ri chajinem: {{reason}}",
+    "keptNotice": "Ri nab'e hub kuk'ol ri taq b'ey, rumal ri taqoj kek'oje' kewulik: {{channels}}."
+  },
   "common": {
     "actions": "B'anoj",
     "add": "Titz'aqatisax",
@@ -4934,6 +4958,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "erasure.admin.envelopeRevocationJobs",
     "erasure.admin.noEnvelopeRevocationJobs",
     "erasure.envelopeRevocationComplete",

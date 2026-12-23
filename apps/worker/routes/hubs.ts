@@ -7,7 +7,7 @@ import { validator } from '../openapi/validator'
 import type { AppEnv, Env } from '../types'
 import type { Services } from '../services'
 import { requirePermission, requireAnyPermission } from '../middleware/permission-guard'
-import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, resolveHubPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, permissionGranted, resolveHubPermissions } from '@shared/permissions'
 import { hubFounderRoleIds, hubGrantableRoleIds } from '../lib/hub-admin'
 import { hubBundlesQuerySchema, hubChainQuerySchema, hubChainResponseSchema, hubErasedMembersResponseSchema, hubFoundingResponseSchema } from '@protocol/schemas/hub-chain'
 import { hubPendingMembersResponseSchema, myPendingHubsResponseSchema } from '@protocol/schemas/invites'
@@ -15,6 +15,7 @@ import { createHubBodySchema, updateHubBodySchema, hubListResponseSchema, hubDet
 import { okResponseSchema } from '@protocol/schemas/common'
 import { authErrors, notFoundError } from '../openapi/helpers'
 import type { Hub } from '@shared/types'
+import { hubWriteResponseSchema, type HubKeptChannels } from '@protocol/schemas/provider-setup'
 import { ServiceError, serviceErrorBody } from '../services/service-error'
 import { SealedRecordingDeleteError } from '../services/call-recordings'
 import { audit } from '../services/audit'
@@ -188,7 +189,7 @@ routes.post('/',
         description: 'Hub created',
         content: {
           'application/json': {
-            schema: resolver(hubDetailResponseSchema),
+            schema: resolver(hubWriteResponseSchema),
           },
         },
       },
@@ -228,8 +229,11 @@ routes.post('/',
     // cannot be made the hub is not created. The founder's roles are the bundles
     // their signed genesis names, and the genesis is the chain's first link —
     // validated by the crate and stored in the same transaction (#2963).
+    let kept: HubKeptChannels | undefined
     try {
-      await services.hubs.createHub(hub, { pubkey, genesis: body.genesis })
+      // Numbers named at creation are the deployment's own only when instance authority names them.
+      const numberScope = permissionGranted(c.get('permissions'), 'system:manage-hubs') ? 'platform' : 'hub'
+      kept = (await services.hubs.createHub(hub, { pubkey, genesis: body.genesis, numberScope })).assignments?.kept
     } catch (err) {
       if (err instanceof ServiceError) {
         return c.json(serviceErrorBody(err), err.status as 400 | 404 | 409 | 500)
@@ -257,7 +261,16 @@ routes.post('/',
       }
     }
 
-    return c.json({ hub }, 201)
+    // The first hub keeping its channels is an instance-authority act nobody asked
+    // for by name, so it is always logged (#3954), in the instance's log as every
+    // channel assignment is, never the hub's own. Who holds which channel is the
+    // instance administrator's to know: a creator with only system:create-hub is
+    // not told.
+    if (kept) {
+      await audit(services.audit, 'channelsKeptForFirstHub', pubkey, { channels: kept.channels, hubId: kept.hubId, newHubId: hub.id }, undefined, null)
+    }
+    const told = kept && permissionGranted(c.get('permissions'), 'system:manage-hubs')
+    return c.json({ hub, ...(told ? { assignments: { kept } } : {}) }, 201)
   },
 )
 
@@ -330,7 +343,7 @@ routes.patch('/:hubId',
         description: 'Hub updated',
         content: {
           'application/json': {
-            schema: resolver(hubDetailResponseSchema),
+            schema: resolver(hubWriteResponseSchema),
           },
         },
       },
@@ -347,6 +360,17 @@ routes.patch('/:hubId',
 
     try {
       const result = await services.hubs.updateHub(hubId, body)
+      // Reactivating a hub while one other was active: that one kept the channels
+      // nobody assigned, as when a second hub is created. Archiving the only active
+      // hub: it kept them, so they do not pass to the next hub (#3954). Logged in the
+      // instance's log, as every channel assignment is.
+      const kept = result.assignments?.kept
+      if (kept) {
+        const [event, details] = body.status === 'active'
+          ? ['channelsKeptForFirstHub', { reactivatedHubId: hubId }] as const
+          : ['channelsKeptByArchivedHub', { archivedHubId: hubId }] as const
+        await audit(services.audit, event, c.get('pubkey'), { channels: kept.channels, hubId: kept.hubId, ...details }, undefined, null)
+      }
       return c.json(result)
     } catch (err) {
       // A ServiceError carries its HTTP answer (e.g. 404 for an unknown hub) —

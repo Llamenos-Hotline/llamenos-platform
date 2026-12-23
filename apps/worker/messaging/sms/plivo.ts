@@ -71,13 +71,10 @@ export class PlivoSMSAdapter implements MessagingAdapter {
     return plivoSignedString(request, this.webhookBaseUrl)
   }
 
-  /**
-   * One set of credentials serves every hub, so the signature (which covers the
-   * URL, `?hub=` included) does not say whose number this is: `To` does.
-   */
+  /** One set of credentials serves every hub: `To` says whose number this is. */
   async deliveryTarget(request: Request): Promise<DeliveryTarget> {
     const form = await request.clone().formData()
-    return { proof: 'receiving-address', number: receivingNumber(form.get('To')) }
+    return { number: receivingNumber(form.get('To')) }
   }
 
   async sendMessage(params: SendMessageParams): Promise<SendResult> {

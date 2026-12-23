@@ -227,8 +227,54 @@ everything written after that moment as **lost from the server**:
 - **Membership and role changes made after the backup are gone from the
   server's copy** of each hub's authority chain. The chain is the signed,
   hash-chained record of who belongs to a hub and what roles they hold, and
-  it is the only source of hub roles. Unlike content, these changes can be
-  put back from members' devices, as described below.
+  it is the only source of hub roles. Unlike content, most of these changes
+  can be put back from members' devices, as described below. **The exception
+  is a group-key change** (a `group_epoch` link), covered next.
+
+#### A restore past a group-key change is not repairable yet
+
+The chain also carries each hub's group-key changes: a `group_epoch` link
+records every new key epoch of a group. The server stores such a link only
+together with the key grants that make the epoch readable, and only when its
+signer appends it. A link re-submitted from a device after a restore meets
+neither requirement:
+
+- the signer replaying their own link is refused with `epoch_unheld`, because
+  the grants for that epoch were lost with the rest of the backup's newer data;
+- any other member re-submitting it gets a `403`, because a `group_epoch`
+  link is appended by its signer.
+
+Group-key links are written at hub founding, at each member's first launch,
+weekly, and at every member removal. **Almost every restore of a hub that was
+in use since the backup therefore crosses at least one.** On this version,
+such a restore **cannot yet be repaired from members' devices**. Devices that
+saw the lost links show the behind banner described below, but its
+*Restore them on the server* action cannot succeed for those links, and
+those devices stay stopped from encrypting new data in the hub.
+
+**Do not put an instance in this state back into service.** Keep it off
+traffic until a fix release makes the repair possible. Role and membership
+links (everything but `group_epoch`) still re-submit as described below, but
+a chain whose lost links include a group-key change cannot be completed.
+
+**How to tell whether your backup predates a group-key change.** The server
+cannot list what it lost. The restored database does show what the backup
+holds: for each hub, when its newest group-key link was appended.
+
+```sql
+SELECT hub_id, max(seq) AS head_seq,
+       max(appended_at) FILTER (WHERE link_json->'body'->>'type' = 'group_epoch')
+         AS newest_group_epoch
+FROM hub_chain_links
+GROUP BY hub_id;
+```
+
+Anything newer than that is lost. If you still have the pre-incident
+database or its logs, run the same query there and compare. Without that, use
+the schedule above: a backup older than a week, or from before any founding,
+first launch of a member or removal, predates a group-key change.
+
+Membership and role changes work as follows.
 
 Each member device keeps the chain it last verified for every hub it
 belongs to. After a restore, a device that saw changes made after the
@@ -244,8 +290,9 @@ backup finds that the server's chain **stops short** of what it verified:
    on the server"*. The device sends the links it holds. The server accepts
    each one only if it extends the server's current chain and verifies, the
    same check every new link gets. Any member who saw the changes can do
-   this, whoever signed them. It never overwrites a link the server already
-   has.
+   this for role and membership links, whoever signed them. A `group_epoch`
+   link is the exception: see the section above. A re-submission never
+   overwrites a link the server already has.
 3. **Every device resumes.** Once the server has the links again, every
    device verifies the chain and seals again. That includes devices that
    showed the banner without re-submitting. A device that had seen nothing

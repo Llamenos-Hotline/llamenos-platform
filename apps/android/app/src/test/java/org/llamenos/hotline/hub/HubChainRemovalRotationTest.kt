@@ -855,9 +855,9 @@ class HubChainRemovalRotationTest {
         newHub()
         val founded = runBlocking { service.foundHub(founding) }
         // The create screen closes on this answer: the hub and its policy, and no group yet (#4000).
-        assertEquals(hub, founded)
+        assertEquals(hub, founded.id)
         assertEquals(listOf("bundlePolicy"), appended)
-        runBlocking { service.createFoundingGroups(founded) }
+        runBlocking { service.createFoundingGroups(founded.id) }
 
         // The founding policy, then a `create` epoch for every purpose group, each stored with its grants.
         assertEquals(listOf("bundlePolicy") + purposeGroupsOfANewHub.map { "create:g-$it" }, appended)
@@ -877,7 +877,7 @@ class HubChainRemovalRotationTest {
         newHub()
         // The bundle policy lands; the first group epoch is refused.
         refusedPost = 2
-        runBlocking { service.createFoundingGroups(service.foundHub(founding)) }
+        runBlocking { service.createFoundingGroups(service.foundHub(founding).id) }
         assertEquals(listOf("bundlePolicy"), appended)
         assertEquals(null, service.groupKeys.pendingWork.value[hub]?.foundingGroups)
         runBlocking { service.reload(hub) }

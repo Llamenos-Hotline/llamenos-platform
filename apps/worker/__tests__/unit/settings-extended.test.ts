@@ -1560,7 +1560,9 @@ describe('HubService.archiveHub', () => {
 
   it('updates hub status to archived', async () => {
     const { db, service } = setup()
-    db.$setSelectResult([makeHub()])
+    // The hub; the active hubs (two, so none is the only one and nothing is kept);
+    // then the hub and its numbers read back. Archiving moves none of what it holds (#3954).
+    db.$setSelectResults([[makeHub()], [{ id: 'hub-1' }, { id: 'hub-2' }], [makeHub({ status: 'archived' })], []])
 
     const result = await service.hubs.archiveHub('hub-1')
     expect(result).toEqual({ ok: true })

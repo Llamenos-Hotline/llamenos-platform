@@ -31,7 +31,7 @@ import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
 function makeFormAdapter(): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn(async (request: Request): Promise<IncomingMessage> => {
       const form = await request.clone().formData()
       return {
@@ -48,7 +48,7 @@ function makeFormAdapter(): MessagingAdapter {
 function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
-    hubs: { getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
+    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: 'hub-test', activeHubIds: ['hub-test'] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),

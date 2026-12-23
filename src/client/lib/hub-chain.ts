@@ -47,7 +47,7 @@ import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundle
 import { getDevicePubkeys, getHubChainAnchor, getHubChainHeld, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor, setHubChainHeld } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
 import { heldOwnUserChain, initializeUserIdentity, recordVerifiedHead, resubmitLostOwnLinks, servedOwnChain, toCryptoSigchainLink } from './user-identity'
-import type { Hub } from '@shared/types'
+import type { HubWriteResponse } from '@protocol/schemas/provider-setup'
 import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 import { CATALOG_VERSION, DEFAULT_ROLES, catalogVersionOf, expandPermissions, permissionIntroducedIn } from '@shared/permissions'
@@ -1007,7 +1007,7 @@ async function appendKeyringLink(
 export async function foundHub(
   founder: string,
   data: { name: string; slug?: string; description?: string; phoneNumber?: string; timezone?: string },
-): Promise<{ hub: Hub } & FoundingCommitted> {
+): Promise<HubWriteResponse & FoundingCommitted> {
   const id = crypto.randomUUID()
   const { genesis, policies } = await signGenesis(id, founder)
   const created = await createHub({ ...data, id, genesis })

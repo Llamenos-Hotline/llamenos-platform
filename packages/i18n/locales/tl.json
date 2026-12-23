@@ -1448,6 +1448,30 @@
     "searchNotes": "Maghanap ng mga tala para sa \"{{query}}\"",
     "theme": "Tema"
   },
+  "channelAssignments": {
+    "title": "Mga channel at numero",
+    "description": "Bawat messaging channel at bawat tumatanggap na numero ay naghahatid sa isang hub. Ibigay ang mga ito sa kani-kanilang hub dito. Tinatanggihan ang mga mensahe ng channel o numerong walang hub.",
+    "channelsHeading": "Mga messaging channel",
+    "numbersHeading": "Mga tumatanggap na numero",
+    "hub": "Hub",
+    "unassigned": "Hindi pa nakatalaga",
+    "onlyHub": "Nag-iisang hub",
+    "unassignedWarning": "Tinatanggihan ang mga mensahe nito hangga't walang hub na nakatalaga.",
+    "archivedHub": "Naka-archive na hub",
+    "archivedHubWarning": "Naka-archive ang hub nito. Tinatanggihan ang mga mensahe nito hangga't hindi ito naibibigay sa isang aktibong hub.",
+    "switchedOff": "Pinatay ng hub nito",
+    "switchedOffWarning": "Pinatay ng hub nito ang channel na ito, kaya tinatanggihan ang mga mensahe nito. Mabubuksan ito ng administrator ng hub sa mga setting ng channel ng hub.",
+    "hubAccount": "Sariling account ng hub",
+    "hubAccountWarning": "Ang sariling provider account lang ng hub ang nakakaabot sa numerong ito. Ang mga mensaheng inihahatid dito ng account ng deployment ay napupunta kung saan nakatalaga ang channel nito. Kumpirmahin ito para sa hub para dumating sila rito.",
+    "confirmNumber": "Kumpirmahin para sa hub na ito",
+    "noChannels": "Walang naka-set up na messaging channel.",
+    "noNumbers": "Walang hub na may tumatanggap na numero.",
+    "numberPlaceholder": "Tumatanggap na numero (+15551234567)",
+    "giveNumber": "Ibigay sa hub",
+    "saved": "Nai-save ang pagtatalaga",
+    "failed": "Tinanggihan ang pagtatalaga: {{reason}}",
+    "keptNotice": "Pinapanatili ng unang hub ang mga channel na ito, kaya patuloy na dumarating ang kanilang mga mensahe: {{channels}}."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Aksyon",
@@ -4936,8 +4960,9 @@
     }
   },
   "_same_as_en": [
-    "userProfile.channelTelegram",
-    "sipTrunk.title"
+    "channelAssignments.hub",
+    "sipTrunk.title",
+    "userProfile.channelTelegram"
   ],
   "testTools": {
     "description": "Subukan ang hotline nang walang linya ng telepono. Mag-simulate ng papasok na tawag o mensahe mula sa isang kathang-isip na tumatawag at panoorin itong makarating sa mga boluntaryong nasa shift sa tunay na daan ng routing.",

@@ -37,7 +37,7 @@ const incoming: IncomingMessage = {
 function makeAdapter(message: IncomingMessage = incoming): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn().mockResolvedValue(message),
   } as unknown as MessagingAdapter
 }
@@ -46,7 +46,7 @@ function makeServices(channelEnabled: boolean) {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
     hubs: {
-      getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }),
+      getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: HUB, activeHubIds: [HUB] }),
     },
     messagingConfig: {
       getMessagingConfig: vi.fn().mockResolvedValue(null),
@@ -171,13 +171,14 @@ describe('inbound messaging webhook honours the hub channel switch — #2384', (
     expect(services.incidents.signal).not.toHaveBeenCalled()
   })
 
-  it('a webhook naming no hub is refused before any hub switch is consulted: it belongs to no hub (#2395)', async () => {
+  it('a delivery no hub was given is refused before any hub switch is consulted: it belongs to no hub (#2395, #3954)', async () => {
     const services = makeServices(false)
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: null, activeHubIds: [HUB, 'hub-b'] })
     const app = await createApp(services)
 
-    const res = await post(app, '')
+    const res = await post(app)
 
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(503)
     expect(services.messagingConfig.isHubChannelEnabled).not.toHaveBeenCalled()
     expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
   })

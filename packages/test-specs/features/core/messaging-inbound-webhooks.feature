@@ -1,9 +1,9 @@
 @backend @global-setting
 Feature: Inbound messaging webhooks
   A provider delivers a text message by calling the hotline's public webhook.
-  Only a delivery the provider authenticated is accepted, it lands in the hub the
-  webhook URL names, the hub's own readers can open it, and its text is never
-  stored in the clear.
+  Only a delivery the provider authenticated is accepted, it lands in the hub its
+  channel or receiving number was given to, the hub's own readers can open it,
+  and its text is never stored in the clear.
 
   Every delivery here is authenticated the way its provider builds it: SMS with
   Twilio's request signature, or Vonage's `sig` or signed token, WhatsApp with
@@ -16,11 +16,12 @@ Feature: Inbound messaging webhooks
   with sixty seconds of clock skew either way. An RCS event is accepted only for
   the configured agent.
 
-  Only Twilio's signature covers the URL and so the hub it names. On the other
-  channels only the instance administrator says which hub a message is for: by
-  giving a hub the receiving number (WhatsApp, Signal, SMS through Vonage) or by
-  assigning it the channel (Telegram, RCS). In every scenario "the hub" is that
-  hub.
+  Only the instance administrator says which hub a message is for: by giving a
+  hub the receiving number (SMS, WhatsApp, Signal) or by assigning it the channel
+  (Telegram, RCS). The hub a webhook URL names is not read, even where the
+  provider signs the URL (Twilio): the signature says where the provider was told
+  to send, not whose the message is (#3954). In every scenario "the hub" is the
+  hub the channel was given to.
 
   Scenario Outline: A signed <channel> message reaches its own hub and only that hub can read it
     Given inbound "<channel>" messaging is configured for the deployment
@@ -269,30 +270,32 @@ Feature: Inbound messaging webhooks
     And the replies show as "delivered" and "read"
     And the hub holds exactly the inbound messages "First, Second, Third"
 
-  Scenario: A batched WhatsApp message for another hub's number never lands in this hub
+  Scenario: Each message of a batched WhatsApp delivery lands in the hub its number belongs to
     Given inbound "whatsapp" messaging is configured for the deployment
     And the hub has an admin who can read its messages
     And a second hub has its own admin
+    And the second hub's admin switches the channel on
     When Meta delivers one webhook batching "Ours" for the hub and "Theirs" for the second hub's number
-    Then the webhook refuses it with status 403
+    Then the webhook accepts the message
     And the hub holds exactly the inbound messages "Ours"
-    And the second hub has no conversation
+    And the second hub's admin can decrypt the message "Theirs"
     And no table stores the text "Theirs"
 
-  Scenario Outline: A <channel> delivery made for one hub is refused at another hub's webhook
+  # A provider left with another hub's webhook URL (or one whose hub was moved off
+  # the channel) still delivers to the hub the channel was given to, never to the one
+  # the URL names, and never into a refusal nothing on the admin's screen explains.
+  Scenario Outline: A <channel> delivery that arrives at another hub's webhook reaches the hub it was given to
     Given inbound "<channel>" messaging is configured for the deployment
     And the hub has an admin who can read its messages
     And a second hub has its own admin
     When a signed message "Wrong door" made for the hub arrives at the second hub's webhook
-    Then the webhook refuses it with status 403
-    And the second hub has no conversation
-    And no table stores the text "Wrong door"
-    When the provider redelivers that exact message
     Then the webhook accepts the message
     And the hub admin can decrypt the message "Wrong door"
-    When that exact delivery is sent to the second hub's webhook
-    Then the webhook refuses it with status 403
     And the second hub has no conversation and its admin cannot open the message
+    And no table stores the text "Wrong door"
+    When that exact delivery is sent to the second hub's webhook
+    Then the replay is acknowledged without being processed
+    And the conversation holds 1 inbound messages
 
     Examples:
       | channel    |

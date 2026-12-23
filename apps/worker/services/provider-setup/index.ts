@@ -14,10 +14,11 @@ import type {
   ProviderStatusResponse,
   WebhookUrlsResponse,
   SipTrunkStatus,
+  ChannelAssignmentsResponse,
 } from '@protocol/schemas/provider-setup'
 import { buildProviderWebhookUrls } from '../../lib/provider-webhook-urls'
 import { ProviderConfigService } from '../provider-config'
-import { loadAssignedChannels, loadHubNumbers, recordProvisionedNumber, replaceAssignedChannels, replaceDeclaredNumbers, setPrimaryDeclaredNumber, type HubNumber } from '../hub-numbers'
+import { assignChannel, assignNumber, loadAssignedChannels, loadChannelAssignments, loadHubNumbers, recordProvisionedNumber, replaceAssignedChannels, replaceDeclaredNumbers, setPrimaryDeclaredNumber, type HubNumber } from '../hub-numbers'
 import type { HubNumberScope } from '../../db/schema'
 import { getProviderCapability, hasCapability } from './registry'
 import { encryptCredentials, decryptCredentials } from './crypto'
@@ -245,6 +246,21 @@ export class ProviderSetup {
   /** Replace the channels assigned to a hub, all or nothing. Instance authority only; the caller checks it. */
   async assignChannels(hubId: string, channels: readonly MessagingChannelType[]): Promise<MessagingChannelType[]> {
     return this.db.transaction((tx) => replaceAssignedChannels(tx, hubId, channels))
+  }
+
+  /** Every configured channel and held number, with how deliveries bind: the instance administrator's view. */
+  async channelAssignments(): Promise<ChannelAssignmentsResponse> {
+    return loadChannelAssignments(this.db)
+  }
+
+  /** Give a channel to a hub (taking it from the hub that held it), or release it. Instance authority only; the caller checks it. */
+  async setChannelHub(channel: MessagingChannelType, hubId: string | null): Promise<void> {
+    await this.db.transaction((tx) => assignChannel(tx, channel, hubId))
+  }
+
+  /** Give a receiving number to a hub, or release it. Instance authority only; the caller checks it. */
+  async setNumberHub(number: string, hubId: string | null): Promise<void> {
+    await this.db.transaction((tx) => assignNumber(tx, number, hubId))
   }
 
   /** Every provider-facing webhook URL for a hub (or the global config). */

@@ -8,7 +8,10 @@ package org.llamenos.hotline.model
  * so that existing Android code continues to compile without renaming every reference.
  */
 
+import org.llamenos.protocol.ChannelClass
+import org.llamenos.protocol.SharedAssignChannelRequestChannel
 import org.llamenos.protocol.SharedCall
+import org.llamenos.protocol.SharedAssignedNumberStatus
 import org.llamenos.protocol.SharedHub
 import org.llamenos.protocol.SharedNote
 import org.llamenos.protocol.SharedStatus
@@ -55,6 +58,14 @@ typealias HubListResponseHub = SharedHub
 
 // Hub status enum — HubResponse.status and SharedHub.status use SharedHubDetailResponseStatus
 typealias HubStatus = SharedHubDetailResponseStatus
+
+// Channel assignments (#3954) — the codegen names a `channels` element after the response it
+// sits in (ChannelClass), not after its schema (ChannelIdentity, which no response carries).
+typealias ChannelAssignment = ChannelClass
+// One status for channels and numbers (`channelAssignmentStatusSchema`); the codegen names it
+// after the first property it meets that carries it.
+typealias ChannelAssignmentStatus = SharedAssignedNumberStatus
+typealias MessagingChannel = SharedAssignChannelRequestChannel
 
 // Provider type enum — deduplicated across telephony schemas
 typealias ProviderType = SharedProviderType

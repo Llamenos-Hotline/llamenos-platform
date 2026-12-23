@@ -41,6 +41,7 @@ import type { MessagingAdapter, IncomingMessage } from '../../messaging/adapter'
 import { closeDatabase, createDatabase, databaseOptionsFromEnv, openDatabase, type Database } from '../../db'
 import { createServices, type Services } from '../../services'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { assignChannel } from '../../services/hub-numbers'
 import * as serviceFactories from '../../lib/service-factories'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { founding } from '../helpers/founder'
@@ -216,7 +217,7 @@ async function inboundSms(hubId: string, body: string, externalId = `SM-wizard-$
   }
   inboundAdapter = {
     validateWebhook: vi.fn(async () => true),
-    deliveryTarget: vi.fn(async () => ({ proof: 'signed-url' })),
+    deliveryTarget: vi.fn(async () => ({})),
     parseIncomingMessage: vi.fn(async () => incoming),
   } as unknown as MessagingAdapter
   const { default: messaging } = await import('../../messaging/router')
@@ -330,6 +331,9 @@ describe('an inbound message nobody in the hub can read is refused, never droppe
       founder.seedHex,
     )
     expect((await services.groupKeys.currentEpochs(id)).groups).toEqual([])
+    // With the wizard's hub active too, a delivery reaches this hub only once the
+    // instance administrator gives it the channel (#3954).
+    await assignChannel(db, 'sms', id)
 
     const externalId = `SM-no-reader-${crypto.randomUUID()}`
     const res = await inboundSms(id, 'please answer', externalId)

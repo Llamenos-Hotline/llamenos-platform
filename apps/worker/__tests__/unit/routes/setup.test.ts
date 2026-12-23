@@ -249,7 +249,7 @@ describe('POST /setup/complete', () => {
       expect.objectContaining({ name: 'Test Hotline', phoneNumber: '+15550001234' }),
       // No role id: the founder gets the role the catalog designates by
       // permission (`hubFounderRoleIds`), never a hardcoded one (#1034).
-      { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis },
+      { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis, numberScope: 'platform' },
     )
     expect(mockIdentity.setHubRole).not.toHaveBeenCalled()
     expect(auditLog).toHaveBeenCalledOnce()
@@ -273,7 +273,7 @@ describe('POST /setup/complete', () => {
     expect(res.status).toBe(200)
     expect(mockSettings.createHub).toHaveBeenCalledWith(
       expect.objectContaining({ phoneNumber: '+15557770001' }),
-      { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis },
+      { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis, numberScope: 'platform' },
     )
   })
 
@@ -376,7 +376,7 @@ describe('POST /setup/complete', () => {
 
     expect(mockSettings.createHub).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Hotline', slug: 'hotline' }),
-      { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis },
+      { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis, numberScope: 'platform' },
     )
   })
 

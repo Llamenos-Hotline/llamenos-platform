@@ -1,19 +1,26 @@
 /**
- * Which hub an inbound delivery belongs to (#3938).
+ * Which hub an inbound delivery belongs to (#3938, #3954).
  *
- * The webhook URL names a hub in `?hub=`, but only some providers sign the URL.
- * For the rest, the same authenticated delivery would pass at any hub's URL, so
- * the hub it names has to be confirmed, and only by instance authority:
+ * Only an instance administrator says, and the webhook URL is never read for it.
+ * Its `?hub=` says where the provider was told to send deliveries, at the time it
+ * was told: a signature over the URL (Twilio) proves that much and no more, and
+ * for the other providers the same authenticated delivery would pass at any hub's
+ * URL. A channel or number given to another hub since, or a hub archived since,
+ * would otherwise keep its messages going to whoever the URL names. So:
  *
- * 1. A signature that covers the URL settles it.
- * 2. Otherwise the hub an instance administrator gave the receiving number to
+ * 1. The hub an instance administrator gave the receiving number to
  *    (`hub_numbers`, `platform` scope, exactly as for a call the platform account
  *    delivers).
- * 3. Otherwise the hub an instance administrator assigned the channel to
+ * 2. Otherwise the hub an instance administrator assigned the channel to
  *    (`channel_assignments`). The messaging settings are deployment-wide, one
  *    sender per channel, and a Telegram bot or an RCS agent has no number.
- * 4. Otherwise the deployment's only active hub. With several there is no
- *    telling, and the delivery is refused until the channel is assigned.
+ * 3. Otherwise the deployment's only active hub.
+ *
+ * The delivery reaches that hub if it is active. It is refused, and the provider
+ * told to retry, when the hub is archived (what it held is never handed to another
+ * hub) or when nothing is assigned and several hubs are active. The instance
+ * administrator is shown the same decision (`deliveryStatus`), so a channel never
+ * shows as working while its deliveries are refused.
  *
  * A hub's own channel switches are not read. They turn its channel off; if they
  * also chose whose deliveries are accepted, any hub's administrator could cut
@@ -22,25 +29,28 @@
 import type { MessagingChannelType } from '@shared/types'
 import type { Services } from '../services'
 import { normalizeE164 } from '../lib/phone-number'
+import { deliveryStatus } from '../services/hub-numbers'
 import type { DeliveryTarget } from './adapter'
 
-/** `bound`: the delivery is this hub's. `other-hub`: it is not. `unassigned`: nobody has said whose it is. */
-export type HubBinding = 'bound' | 'other-hub' | 'unassigned'
+/**
+ * `bound`: the delivery is `hubId`'s, an active hub. `archived-hub`: the hub it
+ * belongs to (`hubId`) is archived. `unassigned`: nobody has said whose it is.
+ */
+export type HubBinding =
+  | { status: 'bound'; hubId: string }
+  | { status: 'archived-hub'; hubId: string }
+  | { status: 'unassigned' }
 
 export async function bindDeliveryToHub(
   services: Pick<Services, 'hubs'>,
-  hubId: string,
   channel: MessagingChannelType,
   target: DeliveryTarget,
 ): Promise<HubBinding> {
-  if (target.proof === 'signed-url') return 'bound'
-
   const { assignedHubId, activeHubIds } = await services.hubs.getMessagingAssignment(channel, target.number)
-  if (!activeHubIds.includes(hubId)) return 'other-hub'
-  const owner = assignedHubId ?? (activeHubIds.length === 1 ? hubId : null)
-  if (owner === hubId) return 'bound'
-  // A hub that is no longer active can take nothing, so its assignment has to be moved.
-  return owner !== null && activeHubIds.includes(owner) ? 'other-hub' : 'unassigned'
+  const status = deliveryStatus(assignedHubId, activeHubIds)
+  if (assignedHubId !== null) return { status: status === 'assigned' ? 'bound' : 'archived-hub', hubId: assignedHubId }
+  const [only] = activeHubIds
+  return status === 'only-hub' && only !== undefined ? { status: 'bound', hubId: only } : { status: 'unassigned' }
 }
 
 /**

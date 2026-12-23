@@ -240,8 +240,54 @@ describe('hubs routes', () => {
   // -------------------------------------------------------------------------
 
   describe('POST /hubs', () => {
+    // A number named at creation is the deployment's own only when instance authority names
+    // it: a self-serve creator's number reaches the hub through its own provider account, so
+    // it cannot claim the deployment's number and the messages delivered to it (#3954).
+    it.each([
+      ['system:manage-hubs', 'platform'],
+      ['system:create-hub', 'hub'],
+    ] as const)('a %s caller declares the numbers it names with %s scope', async (permission, numberScope) => {
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
+      const { app } = createTestApp({ permissions: [permission], serviceMock: { hubs: { createHub: createHubSpy } } })
+
+      const res = await app.request('/hubs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'Numbered', phoneNumber: '+15550100160' }),
+      })
+
+      expect(res.status).toBe(201)
+      expect(createHubSpy.mock.calls[0]?.[1]).toMatchObject({ numberScope })
+    })
+
+    // Creating a second hub gives the first the channels nobody assigned (#3954). It is
+    // always audited; only an instance administrator is told which hub holds what.
+    it.each([
+      ['an instance administrator is told what the first hub kept', ['system:manage-hubs'], true],
+      ['a self-serve creator is not told', ['system:create-hub'], false],
+    ] as const)('%s, and the keep is audited either way', async (_who, permissions, told) => {
+      const kept = { hubId: 'hub-first', channels: ['telegram'] }
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {}, assignments: { kept } })
+      const { app, auditLogSpy } = createTestApp({
+        permissions: [...permissions],
+        serviceMock: { hubs: { createHub: createHubSpy } },
+      })
+
+      const res = await app.request('/hubs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...VALID_HUB_FOUNDING, name: 'Second Hub' }),
+      })
+
+      expect(res.status).toBe(201)
+      const json = await res.json()
+      if (told) expect(json.assignments).toEqual({ kept })
+      else expect(json).not.toHaveProperty('assignments')
+      expect(auditLogSpy.mock.calls.map(([event]) => event)).toContain('channelsKeptForFirstHub')
+    })
+
     it('creates a hub with explicit slug', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -261,7 +307,7 @@ describe('hubs routes', () => {
     })
 
     it('gives a hub that names no zone UTC, and keeps the zone one names', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -284,7 +330,7 @@ describe('hubs routes', () => {
     })
 
     it('generates slug from name when not provided', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -302,7 +348,7 @@ describe('hubs routes', () => {
     })
 
     it('rejects empty name-derived slug with 400', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -335,7 +381,7 @@ describe('hubs routes', () => {
     })
 
     it('founds the hub with its creator as admin, in the one createHub call (#2126)', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const setHubRoleSpy = vi.fn()
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
@@ -352,7 +398,7 @@ describe('hubs routes', () => {
         expect.objectContaining({ name: 'New Hub', id: VALID_HUB_FOUNDING.id }),
         // No role named: the founder's roles are the bundles of their signed
         // genesis, which the service validates and stores (#2963).
-        { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis },
+        { pubkey: 'a'.repeat(64), genesis: VALID_HUB_FOUNDING.genesis, numberScope: 'platform' },
       )
       // No second, separately-failable step that could leave the hub adminless
       expect(setHubRoleSpy).not.toHaveBeenCalled()
@@ -466,6 +512,47 @@ describe('hubs routes', () => {
   // -------------------------------------------------------------------------
 
   describe('PATCH /hubs/:hubId', () => {
+    it('reports and audits what the active hub kept when an archived hub is reactivated (#3954)', async () => {
+      const kept = { hubId: 'hub-2', channels: ['rcs'] }
+      const updateHubSpy = vi.fn().mockResolvedValue({ hub: { id: 'hub-1', status: 'active' }, assignments: { kept } })
+      const { app, auditLogSpy } = createTestApp({
+        permissions: ['system:manage-hubs'],
+        serviceMock: { hubs: { updateHub: updateHubSpy } },
+      })
+
+      const res = await app.request('/hubs/hub-1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'active' }),
+      })
+
+      expect(res.status).toBe(200)
+      expect((await res.json()).assignments).toEqual({ kept })
+      // In the instance's log (no hub), as every channel assignment is.
+      expect(auditLogSpy.mock.calls.find(([event]) => event === 'channelsKeptForFirstHub')?.slice(2))
+        .toEqual([{ channels: ['rcs'], hubId: 'hub-2', reactivatedHubId: 'hub-1' }, null])
+    })
+
+    it('reports and audits what the only active hub kept when it is archived (#3954)', async () => {
+      const kept = { hubId: 'hub-1', channels: ['telegram', 'rcs'] }
+      const updateHubSpy = vi.fn().mockResolvedValue({ hub: { id: 'hub-1', status: 'archived' }, assignments: { kept } })
+      const { app, auditLogSpy } = createTestApp({
+        permissions: ['system:manage-hubs'],
+        serviceMock: { hubs: { updateHub: updateHubSpy } },
+      })
+
+      const res = await app.request('/hubs/hub-1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'archived' }),
+      })
+
+      expect(res.status).toBe(200)
+      expect((await res.json()).assignments).toEqual({ kept })
+      expect(auditLogSpy.mock.calls.find(([event]) => event === 'channelsKeptByArchivedHub')?.slice(2))
+        .toEqual([{ channels: ['telegram', 'rcs'], hubId: 'hub-1', archivedHubId: 'hub-1' }, null])
+    })
+
     it('updates a hub', async () => {
       const updateHubSpy = vi.fn().mockResolvedValue({ hub: { id: 'hub-1', name: 'Updated' } })
       const { app } = createTestApp({

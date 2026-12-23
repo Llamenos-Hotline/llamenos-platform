@@ -147,13 +147,13 @@ export class VonageSMSAdapter implements MessagingAdapter {
   }
 
   /**
-   * Neither signature covers the URL; the body names our number. On a status it
+   * The body names our number. On a status it
    * is the Messages API's `from`, and the SMS API's `to`.
    */
   async deliveryTarget(request: Request): Promise<DeliveryTarget> {
     const data = await request.clone().json() as VonageWebhook
     const ours = isMessagesApi(data) && data.status !== undefined ? data.from : data.to
-    return { proof: 'receiving-address', number: receivingNumber(ours) }
+    return { number: receivingNumber(ours) }
   }
 
   async sendMessage(params: SendMessageParams): Promise<SendResult> {
