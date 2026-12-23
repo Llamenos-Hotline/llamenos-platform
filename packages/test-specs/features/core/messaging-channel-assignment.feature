@@ -8,7 +8,8 @@ Feature: Assigning messaging channels and numbers to hubs
   was given to, wherever the provider still sends it, and it is never refused
   without this list saying so: archiving a hub keeps what it held, listed as held
   by an archived hub, and its deliveries are refused until an instance
-  administrator gives it to another hub or the hub is reactivated (#3954).
+  administrator gives it to another hub or the hub is reactivated (#3954). A channel
+  given to a hub that has switched it off is listed as switched off.
 
   The messaging config is deployment-wide, hence the "global-setting" tag. In every
   scenario "the hub" is the hub the channel was first given to. A scenario that
@@ -60,6 +61,33 @@ Feature: Assigning messaging channels and numbers to hubs
       | signal     |
       | sms        |
       | vonage sms |
+
+  # A hub's own switch still turns its channel off (#2384), so a channel given to a hub
+  # that has it off is refused. The list says so: it is never shown as working.
+  Scenario Outline: A <channel> channel given to a hub that has switched it off is listed so, and refused
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the hub has an admin who can read its messages
+    And a second hub has its own admin
+    And no hub has been given the channel
+    When the second hub's admin switches the channel off
+    And the instance administrator assigns the channel to the second hub
+    Then the channel is listed as switched off by the second hub
+    When the provider delivers a signed message "Switched off"
+    Then the webhook refuses it with status 403
+    And the second hub has no conversation
+    And the hub has no conversation
+    When the second hub's admin switches the channel on
+    And the instance administrator lists the channel assignments
+    Then the channel is listed as assigned to the second hub
+    When the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the second hub's admin can decrypt the message "Switched off"
+
+    Examples:
+      | channel    |
+      | telegram   |
+      | signal     |
+      | sms        |
 
   Scenario: A hub's own administrator cannot assign a channel
     Given inbound "telegram" messaging is configured for the deployment

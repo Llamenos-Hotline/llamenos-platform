@@ -878,6 +878,11 @@ Then('the channel is listed as assigned to the hub', ({ world }) => {
   expect(listedChannel(state)).toMatchObject({ hubId: state.hubId, status: 'assigned' })
 })
 
+Then('the channel is listed as switched off by the second hub', ({ world }) => {
+  const state = getWebhooks(world)
+  expect(listedChannel(state)).toMatchObject({ hubId: state.second!.hubId, status: 'switched-off' })
+})
+
 Then('the channel is listed as assigned to the second hub', ({ world }) => {
   const state = getWebhooks(world)
   expect(listedChannel(state)).toMatchObject({ hubId: state.second!.hubId, status: 'assigned' })

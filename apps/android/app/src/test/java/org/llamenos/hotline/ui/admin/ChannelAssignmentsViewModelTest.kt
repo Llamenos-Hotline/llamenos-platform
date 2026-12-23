@@ -111,6 +111,19 @@ class ChannelAssignmentsViewModelTest {
         assertTrue(server.routes.seen().all { it.endsWith("/api/provider-setup/channel-assignments") || it == "GET /api/hubs" })
     }
 
+    // #3954: a channel its hub has switched off is refused (403); a number only its hub's own
+    // provider account reaches is not refused but does not route the deployment's deliveries.
+    // Both are called out; only the first is a refusal.
+    @Test
+    fun `a switched-off channel is refused and a hub-account number is called out without being refused`() {
+        assertTrue(ChannelAssignmentStatus.SwitchedOff.refused)
+        assertTrue(ChannelAssignmentStatus.SwitchedOff.warned)
+        assertFalse(ChannelAssignmentStatus.HubAccount.refused)
+        assertTrue(ChannelAssignmentStatus.HubAccount.warned)
+        assertFalse(ChannelAssignmentStatus.Assigned.warned)
+        assertFalse(ChannelAssignmentStatus.OnlyHub.warned)
+    }
+
     // #3954: an archived hub keeps what it held, and its deliveries are refused until an
     // active hub is given it. The screen has to name the hub and call it refused.
     @Test

@@ -117,6 +117,33 @@ describe('channel assignments', () => {
     expect(screen.queryByTestId('channel-assignment-warning-telegram')).toBeNull()
   })
 
+  // A channel reaching a hub that has switched it off is refused (403), and a number only
+  // its hub's own provider account reaches routes nothing the deployment delivers: the
+  // screen must say both, never show either as working.
+  it("shows a channel its hub has switched off, and a number only its hub's own account reaches, with why", async () => {
+    state = {
+      ...state,
+      channels: [{ channel: 'telegram', identity: 'hotline_bot', hubId: 'hub-b', status: 'switched-off' }],
+      numbers: [{ number: '+15550100010', hubId: 'hub-a', source: 'provisioned', status: 'hub-account' }],
+    }
+    renderSection()
+    const telegram = await screen.findByTestId('channel-assignment-row-telegram')
+    expect(telegram.getAttribute('data-status')).toBe('switched-off')
+    expect(screen.getByTestId('channel-assignment-warning-telegram')).toBeTruthy()
+    expect((screen.getByTestId('channel-assignment-select-telegram') as HTMLSelectElement).value).toBe('hub-b')
+
+    expect(screen.getByTestId('number-assignment-row-+15550100010').getAttribute('data-status')).toBe('hub-account')
+    expect(screen.getByTestId('number-assignment-status-+15550100010')).toBeTruthy()
+    expect(screen.getByTestId('number-assignment-warning-+15550100010')).toBeTruthy()
+
+    // Confirming it for the hub that holds it makes it the deployment's.
+    fireEvent.click(screen.getByTestId('number-assignment-confirm-+15550100010'))
+    await waitFor(() => expect(screen.getByTestId('number-assignment-row-+15550100010').getAttribute('data-status')).toBe('assigned'))
+    expect(writes).toEqual([{ path: '/provider-setup/number-assignments', body: { number: '+15550100010', hubId: 'hub-a' } }])
+    expect(screen.queryByTestId('number-assignment-warning-+15550100010')).toBeNull()
+    expect(screen.queryByTestId('number-assignment-confirm-+15550100010')).toBeNull()
+  })
+
   it('offers only active hubs and gives the channel to the one chosen', async () => {
     renderSection()
     const select = (await screen.findByTestId('channel-assignment-select-telegram')) as HTMLSelectElement
