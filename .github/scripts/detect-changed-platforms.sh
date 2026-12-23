@@ -253,7 +253,7 @@ BACKEND_RE='^(apps/worker/|sip-bridge/|signal-notifier/|deploy/docker/|src/serve
 # walks the import closure of the project's steps glob and globalSetup, read from
 # playwright.config.ts, and fails when a tests/ file in it is not matched here —
 # a new helper turns that red instead of silently skipping the suite.
-BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|v2-keyring-helpers|integrity-helpers|identity-helpers|conversation-seeding|global-setup|helpers|test-ids)\.ts$)'
+BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/index\.ts$|(api-helpers|simulation-helpers|db-helpers|db-identity|hub-chain-helpers|crypto-helpers|dev-surface-secret|v2-keyring-helpers|integrity-helpers|identity-helpers|conversation-seeding|tag-authorization-helpers|global-setup|helpers|test-ids)\.ts$)'
 # `crypto-tests` is not only the crate's own unit tests: packages/crypto/tests/
 # envelope_aad_cross_platform.rs reads Android's CryptoService.kt and generated
 # binding, every hand-written Kotlin/Swift file under apps/android/app/src/main
@@ -385,7 +385,7 @@ E2E_INFRA_RE='^(packages/test-specs/|\.github/actions/)'
 # earn the bounded Android smoke tier, without the unit/build job; direct inputs
 # here earn FULL. `.github/actions/` stays direct because android-e2e bootstraps
 # through it.
-E2E_INFRA_ANDROID_RE='^(packages/test-specs/features/(platform/mobile/|admin/(blast-campaign|custom-fields|shift-management)\.feature$|core/(contacts|dashboard|note-encryption|role-deletion)\.feature$)|\.github/actions/)'
+E2E_INFRA_ANDROID_RE='^(packages/test-specs/features/(platform/mobile/|admin/(blast-campaign|custom-fields|shift-management)\.feature$|core/(contacts|dashboard|note-encryption|role-deletion)\.feature$|security/tag-create-authorization\.feature$)|\.github/actions/)'
 # playwright.config.ts is read directly by ci.yml's `e2e` and `desktop-e2e`
 # jobs (both invoke `bunx playwright test` against it) — not by android/ios,
 # which don't use Playwright at all.
