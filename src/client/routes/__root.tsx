@@ -576,7 +576,7 @@ function AuthenticatedLayout() {
         <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-yellow-500/50 bg-yellow-50 px-4 py-3 shadow-lg dark:bg-yellow-950/90">
           <span className="text-sm font-medium text-yellow-800 dark:text-yellow-200">{t('session.expiringWarning')}</span>
           <button
-            onClick={() => renewSession()}
+            onClick={() => { void renewSession() }}
             className="rounded-md bg-yellow-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-yellow-700"
           >
             {t('session.stayLoggedIn')}
@@ -593,12 +593,9 @@ function AuthenticatedLayout() {
             <div className="mt-4 flex gap-2">
               <button
                 onClick={async () => {
-                  try {
-                    await renewSession()
-                  } catch {
-                    // If renewal fails, redirect to login
-                    signOut()
-                  }
+                  // Credentials the server refuses outright (a revoked device,
+                  // #3945) can never be renewed: send the user to sign in.
+                  if (await renewSession() === 'refused') signOut()
                 }}
                 className="flex-1 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
               >
