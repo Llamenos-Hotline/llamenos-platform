@@ -102,11 +102,14 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     rule: 'DS-0002',
     reason: 'Runs as root only while building the SDK on a developer machine; the last stage is FROM scratch and nothing runs from it.',
   },
-  {
-    file: 'scripts/iso-builder/Dockerfile',
-    rule: 'DS-0002',
-    reason: 'Local, short-lived ISO build tool that writes to bind mounts; never deployed or published. #3925 tracks running it unprivileged.',
-  },
+  ...['deploy/docker/Dockerfile', 'signal-notifier/Dockerfile', 'sip-bridge/Dockerfile'].map(
+    (file): Exclusion => ({
+      file,
+      rule: 'DS-0001',
+      reason:
+        'The only untagged FROM is `FROM <stage>-${TARGETARCH}`, which names the build stage defined just above it (the per-architecture simdutf pin), not an image; every other base image in the file is pinned by digest (or is scratch).',
+    }),
+  ),
 ]
 
 export interface Finding {

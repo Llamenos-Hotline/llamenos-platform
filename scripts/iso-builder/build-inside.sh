@@ -99,7 +99,8 @@ fetch_with_offline_check "$SUMS_URL" "$SUMS_URL_ARCHIVE" "$CACHED_SUMS"
 fetch_with_offline_check "$SIGN_URL" "$SIGN_URL_ARCHIVE" "$CACHED_SIGN"
 
 echo "==> Verifying GPG signature against debian-keyring"
-gpg --no-default-keyring \
+# The container user has no home directory: keep gpg's state in a temp dir.
+gpg --homedir "$(mktemp -d)" --no-default-keyring \
     --keyring /usr/share/keyrings/debian-role-keys.gpg \
     --verify "$CACHED_SIGN" "$CACHED_SUMS"
 
