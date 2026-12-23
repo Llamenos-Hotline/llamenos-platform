@@ -152,6 +152,9 @@ class HubChainRemovalRotationTest {
     private var posts = 0
     private val granted = mutableListOf<String>()
 
+    /** The founding's group progress (#4000) as it stood when each group epoch was appended. */
+    private val foundingProgressAtRotation = mutableListOf<GroupKeysService.FoundingGroupsProgress?>()
+
     private fun hash(seq: Int) = seq.toString(16).padStart(64, '0')
 
     private fun landed() = appended.filter { ':' in it }.map { it.substringAfter(':') }
@@ -299,6 +302,7 @@ class HubChainRemovalRotationTest {
                     val body = parse(call.body)
                     val link = body.getValue("link").jsonObject
                     val intent = link["intent"]?.jsonObject
+                    if ("rotate" in link) foundingProgressAtRotation += service.groupKeys.pendingWork.value[hub]?.foundingGroups
                     appended += when {
                         intent == null -> "${link.string("reason")}:${link.string("rotate")}"
                         intent.string("type") == "rotationPolicy" -> "rotationPolicy:${intent.string("group")}"
@@ -354,7 +358,7 @@ class HubChainRemovalRotationTest {
 
     private val store = InMemoryKeyValueStore()
 
-    private val service = HubChainService(server.apiService, crypto, store, GroupKeysService(server.apiService, crypto, store))
+    private val service: HubChainService = HubChainService(server.apiService, crypto, store, GroupKeysService(server.apiService, crypto, store))
 
     @After
     fun tearDown() = server.shutdown()
@@ -865,10 +869,18 @@ class HubChainRemovalRotationTest {
     @Test
     fun `the founder holds every purpose group's first epoch once the hub exists, so no banner says it waits for an admin (#3247 review)`() {
         newHub()
-        runBlocking { service.foundHub(founding) }
+        val founded = runBlocking { service.foundHub(founding) }
+        // The create screen closes on this answer: the hub and its policy, and no group yet (#4000).
+        assertEquals(hub, founded)
+        assertEquals(listOf("bundlePolicy"), appended)
+        runBlocking { service.createFoundingGroups(founded) }
 
         // The founding policy, then a `create` epoch for every purpose group, each stored with its grants.
         assertEquals(listOf("bundlePolicy") + purposeGroupsOfANewHub.map { "create:g-$it" }, appended)
+        // Each group's link was appended with the count the chain held before it, then the progress went.
+        val total = purposeGroupsOfANewHub.size
+        assertEquals(List(total) { GroupKeysService.FoundingGroupsProgress(it, total) }, foundingProgressAtRotation)
+        assertEquals(null, service.groupKeys.pendingWork.value[hub]?.foundingGroups)
         assertEquals(purposeGroupsOfANewHub.map { "g-$it" }, granted)
         // Switching to the hub verifies its chain and loads its keyring.
         runBlocking { service.reload(hub) }
@@ -881,8 +893,9 @@ class HubChainRemovalRotationTest {
         newHub()
         // The bundle policy lands; the first group epoch is refused.
         refusedPost = 2
-        runBlocking { service.foundHub(founding) }
+        runBlocking { service.createFoundingGroups(service.foundHub(founding)) }
         assertEquals(listOf("bundlePolicy"), appended)
+        assertEquals(null, service.groupKeys.pendingWork.value[hub]?.foundingGroups)
         runBlocking { service.reload(hub) }
         // Until a job run makes the groups, the founder is told the setup is unfinished.
         assertEquals(org.llamenos.hotline.ui.hubs.GroupKeysNotice.WaitingForAdmin, notice())

@@ -970,8 +970,12 @@ final class HubChainService: @unchecked Sendable {
     /// founder bundles the server's catalog names), the server stores it as the
     /// chain's first link, then each bundle's permissions are committed in a
     /// `policy {kind: bundle}` link — every link built in the crate from its
-    /// intent. Returns the created hub's response body.
-    func foundHub(fields: [String: Any]) async throws -> String {
+    /// intent. Returns the hub's id and the created hub's response body.
+    ///
+    /// Answers once those are committed: the hub exists. Its reader groups, a dozen
+    /// keyring links, are the caller's next step (``createFoundingGroups(hubId:)``), so
+    /// the create sheet does not wait on them (#4000).
+    func foundHub(fields: [String: Any]) async throws -> (hubId: String, created: String) {
         guard let founder = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         let founding: HubFoundingResponse = try await apiService.request(method: "GET", path: "/api/hubs/founding")
         // The crate pins the newest catalogue it knows in the genesis it builds; the
@@ -1007,34 +1011,38 @@ final class HubChainService: @unchecked Sendable {
                 try self.rememberAppended(hubId: hubId, link: signed.link, prev: prev, head: signed.head)
                 prev = signed.head
             }
-            try await self.createFoundingGroups(hubId: hubId, founder: founder)
         }
-        return created
+        return (hubId, created)
     }
 
     /// The last step of founding: the founder's device creates each purpose group
     /// (#2961), so it holds every group's first epoch as soon as the hub exists. Before
     /// this the founder's own banner said "waiting for an admin to finish setup" about the
     /// hub they had just created, and the server refused every inbound message to it,
-    /// until a later job run made the groups. Called inside the hub's serialised section.
+    /// until a later job run made the groups. Takes the hub's serialised section, after
+    /// ``foundHub(fields:)``'s.
     ///
     /// The hub exists by now, so a failure here does not fail the founding: the
     /// founder's ``AdminJobRunner/maintainGroups`` creates what is still missing on its next
-    /// run, and until then the banner says the setup is unfinished, which is true. Only a
-    /// cancelled task is passed on.
-    private func createFoundingGroups(hubId: String, founder: String) async throws {
+    /// run, and until then the banner says the setup is unfinished, which is true. While
+    /// it runs, how far it has got is in ``GroupKeysService/pendingWork(hubId:)``
+    /// (`foundingGroups`), cleared when it ends. Never throws: it runs after the hub exists.
+    func createFoundingGroups(hubId: String) async {
+        guard let founder = cryptoService.signingPubkeyHex else { return }
+        let keys = groupKeys
         do {
-            let keys = groupKeys
-            _ = try await appendKeyringLinksNow(hubId: hubId, signer: founder) { verified, head in
-                guard try self.managesRoles(verified.state, user: founder) else { return nil }
-                // Only the purposes this chain has adopted (absent: version 1, #3949).
-                let readerPurposes = Array(try self.vocabulary(catalogVersion: verified.state.catalogVersion ?? 1).readerPurposes.keys)
-                return try keys.nextPurposeGroupLink(
-                    hubId: hubId, state: verified.state, signerUserHead: head, readerPurposes: readerPurposes
-                )
+            try await serialised(hubId) {
+                defer { keys.noteFoundingGroups(hubId: hubId, state: nil) }
+                _ = try await self.appendKeyringLinksNow(hubId: hubId, signer: founder) { verified, head in
+                    guard try self.managesRoles(verified.state, user: founder) else { return nil }
+                    // Only the purposes this chain has adopted (absent: version 1, #3949).
+                    let readerPurposes = Array(try self.vocabulary(catalogVersion: verified.state.catalogVersion ?? 1).readerPurposes.keys)
+                    keys.noteFoundingGroups(hubId: hubId, state: verified.state, readerPurposes: readerPurposes)
+                    return try keys.nextPurposeGroupLink(
+                        hubId: hubId, state: verified.state, signerUserHead: head, readerPurposes: readerPurposes
+                    )
+                }
             }
-        } catch is CancellationError {
-            throw CancellationError()
         } catch {
             #if DEBUG
             print("[hub-chain] hub \(hubId): founding could not create the reader groups; the admin jobs will retry: \(error)")

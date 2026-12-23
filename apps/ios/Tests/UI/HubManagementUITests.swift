@@ -202,6 +202,34 @@ final class HubManagementUITests: BaseUITest {
         }
     }
 
+    // MARK: - Scenario: The harness founds hubs as the app does
+
+    /// A hub the UI suite founds (`TestAdminHubChain.foundHub`, every class hub's founding)
+    /// has the reader groups the app's own founding creates (#4000): `admin`, `members`, and
+    /// each thread channel's responders. A harness hub without them is a hub no app founds.
+    func testAHubTheHarnessFoundsHasTheGroupsTheAppsFoundingCreates() {
+        var subjects: Set<String> = []
+        given("a hub the test admin founded") {
+            guard let hubId = TestAdminAPI.createHub(
+                name: "ios-founding-groups-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
+            ) else { return }
+            guard let data = TestAdminAPI.send("GET", "/api/hubs/\(hubId)/keys/epochs", baseURL: testHubURL),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let groups = json["groups"] as? [[String: Any]] else {
+                XCTFail("GET /api/hubs/\(hubId)/keys/epochs did not return { groups: [...] }")
+                return
+            }
+            subjects = Set(groups.filter { $0["kind"] as? String == SealedConstants.purposeKind }.compactMap { $0["subject"] as? String })
+        }
+        then("its chain carries the admin, members and every channel's responders groups") {
+            let expected = [SealedConstants.adminsSubject, SealedConstants.membersSubject]
+                + SealedConstants.threadChannels.map { SealedConstants.respondersSubjectPrefix + $0 }
+            for subject in expected {
+                XCTAssertTrue(subjects.contains(subject), "The founded hub has no \(subject) group: \(subjects.sorted())")
+            }
+        }
+    }
+
     // MARK: - Scenario: Cancel hub creation
 
     /// Cancelling the form creates nothing.

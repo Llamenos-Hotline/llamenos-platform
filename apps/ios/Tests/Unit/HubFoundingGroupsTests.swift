@@ -19,6 +19,8 @@ private final class FoundingStubURLProtocol: URLProtocol {
     private static var refuseKeyringAppends = 0
     /// What `GET /api/hubs/:hubId/bundles` serves once the hub exists; nil answers 404.
     private static var hubBundles: [String: Any]?
+    /// Called as each `group_epoch` append arrives, before it is stored.
+    static var onKeyringAppend: (@Sendable () -> Void)?
 
     static func reset(userChains: [String: [Any]], bundles: [[String: Any]], catalogVersion: Int, refuseKeyringAppends: Int = 0) {
         lock.lock(); defer { lock.unlock() }
@@ -30,6 +32,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
         links = []
         grants = []
         hubBundles = nil
+        onKeyringAppend = nil
     }
 
     /// Serve `bundles`, said to be expanded at `catalogVersion`, from the created hub's
@@ -80,6 +83,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
         } else if path == "/api/hubs/\(Self.hubId)/chain", method == "POST" {
             let link = sent["link"] as? [String: Any] ?? [:]
             let keyring = (link["body"] as? [String: Any])?["type"] as? String == "group_epoch"
+            if keyring { Self.onKeyringAppend?() }
             if keyring && Self.refuseKeyringAppends > 0 {
                 Self.refuseKeyringAppends -= 1
                 status = 503
@@ -177,6 +181,14 @@ final class HubFoundingGroupsTests: XCTestCase {
         return [["bundle": "role-hub-admin", "permissions": shipped + extra]]
     }
 
+    /// The founding progress observed at each `group_epoch` append, from the stub's thread.
+    private final class ProgressLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [GroupKeysService.FoundingGroupsProgress?] = []
+        func append(_ p: GroupKeysService.FoundingGroupsProgress?) { lock.lock(); stored.append(p); lock.unlock() }
+        var entries: [GroupKeysService.FoundingGroupsProgress?] { lock.lock(); defer { lock.unlock() }; return stored }
+    }
+
     /// The banner's notice for `hubId`, as ``GroupKeysBanner`` computes it.
     private func notice(_ keys: GroupKeysService, _ hubId: String) -> GroupKeysNotice? {
         GroupKeysNotice.of(
@@ -200,8 +212,22 @@ final class HubFoundingGroupsTests: XCTestCase {
         let (service, _, _, userChains) = try makeService()
         FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), catalogVersion: try service.vocabulary().catalogVersion)
 
-        _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+        let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         let hubId = FoundingStubURLProtocol.hubId
+        // The create sheet closes on this answer: the hub and its policy, and no group yet (#4000).
+        XCTAssertEqual(founded.hubId, hubId)
+        XCTAssertEqual(FoundingStubURLProtocol.linkTypes, ["genesis", "policy"])
+
+        // Then the groups, each link appended with the count the chain held before it.
+        let progress = ProgressLog()
+        let keys0 = service.groupKeys
+        FoundingStubURLProtocol.onKeyringAppend = { progress.append(keys0.pendingWork(hubId: hubId)?.foundingGroups) }
+        await service.createFoundingGroups(hubId: hubId)
+        let total = progress.entries.count
+        XCTAssertGreaterThan(total, 0)
+        let expected: [GroupKeysService.FoundingGroupsProgress?] = (0..<total).map { .init(created: $0, total: total) }
+        XCTAssertEqual(progress.entries, expected)
+        XCTAssertNil(keys0.pendingWork(hubId: hubId)?.foundingGroups, "The step has ended: no progress is left on the row")
 
         // Switching to the hub verifies its chain and loads its keyring, as the hub list does.
         guard case .verified = try await service.load(hubId: hubId) else { return XCTFail("The founder's chain must verify") }
@@ -224,9 +250,11 @@ final class HubFoundingGroupsTests: XCTestCase {
         )
 
         // The founding does not fail: the hub exists, and its admin jobs retry the groups.
-        _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+        let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         let hubId = FoundingStubURLProtocol.hubId
+        await service.createFoundingGroups(hubId: founded.hubId)
         XCTAssertEqual(FoundingStubURLProtocol.linkTypes, ["genesis", "policy"])
+        XCTAssertNil(service.groupKeys.pendingWork(hubId: hubId)?.foundingGroups)
 
         guard case .verified = try await service.load(hubId: hubId) else { return XCTFail("The founder's chain must verify") }
         XCTAssertEqual(notice(service.groupKeys, hubId), .waitingForAdmin)

@@ -24,7 +24,7 @@ import { ed25519PubkeyFromSeed, ed25519Sign, hubChainCall, importedIdentityInit,
 import type { ChainHead, HubChainLink, LinkIntent, UnsignedHubLink } from '@protocol/schemas/hub-chain'
 import { HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, type GroupGrant, type GroupRef, type HubTier, type HubValueType, type StoredSealedTier, type V2ClientStepOps } from '@protocol/schemas/sealed'
 import type { Hub } from '@shared/types'
-import { CATALOG_VERSION, DEFAULT_ROLES, catalogVersionOf, expandPermissions } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, catalogVersionOf, expandPermissions, hubPurposeGroups } from '@shared/permissions'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 import type { Database } from '../db'
 import { users } from '../db/schema'
@@ -212,6 +212,19 @@ export class DevFixtureService {
       const { grants } = own.call('pendingGrants', { hub: hubId, existing: index })
       if (grants.length > 0) await this.parts.groupKeys.putGrants(hubId, own.user, grants as GroupGrant[])
     }
+  }
+
+  /**
+   * The groups founding a hub creates, as the founder's app creates them right
+   * after its bundle policies (`completeFounding`, src/client/lib/hub-chain.ts;
+   * #4000): every purpose group the hub's chain is at the catalogue version
+   * for ({@link hubPurposeGroups}), each made by `founderSeedHex`'s keyring and
+   * granted to every member device. The founder's own user group comes with
+   * them, as the founder's admin jobs make it on the same pass.
+   */
+  async createFoundingGroups(hubId: string, founderSeedHex: string): Promise<void> {
+    const catalogVersion = await this.parts.hubChain.catalogVersion(hubId)
+    await this.ensureReaderGroups(hubId, founderSeedHex, [], hubPurposeGroups(catalogVersion))
   }
 
   /**

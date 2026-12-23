@@ -23,7 +23,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { grantPendingEpochs, markKeyringForked, nextPurposeGroupLink, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring, type ServedGrants } from './group-keys'
+import { grantPendingEpochs, markKeyringForked, nextPurposeGroupLink, nextRemovalEpochLink, noteFoundingGroups, noteRekey, refreshRotationPending, syncKeyring, type ServedGrants } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -543,15 +543,28 @@ export async function signGenesis(hubId: string, founder: string): Promise<{ gen
   return { genesis, policies }
 }
 
+/** A committed founding: its reader groups are still being created, in {@link FoundingCommitted.groups}. */
+export interface FoundingCommitted {
+  /**
+   * Settles when the founding's group step has ended — every purpose group
+   * created, or the step stopped and left to `maintain-groups`. Never rejects:
+   * the hub exists either way. Its progress is
+   * `groupKeysPendingWork(hub).foundingGroups`.
+   */
+  groups: Promise<void>
+}
+
 /**
- * Commit the founding bundle policies after the hub exists, take this
- * device's own genesis as the hub's first trusted anchor, and create the
- * hub's purpose groups ({@link createFoundingGroupsNow}). Both founding paths
- * end here: a hub created from the hubs page (`foundHub`) and the first hub,
- * founded by the setup wizard.
+ * Commit the founding bundle policies after the hub exists and take this
+ * device's own genesis as the hub's first trusted anchor; then START creating
+ * the hub's purpose groups ({@link createFoundingGroups}) and answer without
+ * waiting for them (#4000): they are a dozen keyring links, one round trip
+ * each, and nothing about the hub existing depends on them. Both founding
+ * paths end here: a hub created from the hubs page (`foundHub`) and the first
+ * hub, founded by the setup wizard.
  */
-export function completeFounding(hubId: string, genesis: HubChainLink, policies: (prev: ChainHead) => Promise<SignedIntent[]>): Promise<void> {
-  return serialisedForHub(hubId, async () => {
+export async function completeFounding(hubId: string, genesis: HubChainLink, policies: (prev: ChainHead) => Promise<SignedIntent[]>): Promise<FoundingCommitted> {
+  await serialisedForHub(hubId, async () => {
     const genesisHead = { seq: genesis.seq, hash: genesis.entryHash }
     // This device's own genesis is the first link it holds.
     await rememberVerified(hubId, [genesis], genesisHead)
@@ -562,29 +575,38 @@ export function completeFounding(hubId: string, genesis: HubChainLink, policies:
       await rememberAppended(hubId, link, prev, head)
       prev = head
     }
-    await createFoundingGroupsNow(hubId, genesis.signerUser)
   })
+  return { groups: createFoundingGroups(hubId, genesis.signerUser) }
 }
 
 /**
  * The last step of founding: the founder's device creates each purpose group
- * (#2961), so it holds every group's first epoch as soon as the hub exists.
+ * (#2961), so it holds every group's first epoch moments after the hub exists.
  * Before this the founder's own banner said "waiting for an admin to finish
  * setup" about a hub they had just created, and the server refused every
- * inbound message to it, until a later job run made the groups. Runs inside
- * the hub's queue, which {@link completeFounding} holds.
+ * inbound message to it, until a later job run made the groups. Takes the
+ * hub's queue, after the founding's policies.
  *
  * The hub exists by now, so a failure here does not undo or fail the founding.
  * The founder's admin job runner (`maintain-groups`) creates what is still
  * missing on its next run. Until then the banner says the setup is unfinished,
- * which is true.
+ * which is true. While it runs, how far it has got is recorded for the hubs
+ * page ({@link noteFoundingGroups}).
  */
-async function createFoundingGroupsNow(hubId: string, founder: string): Promise<void> {
-  try {
-    await appendKeyringLinksNow(hubId, founder, ({ state }, head) => (managesRoles(state, founder) ? nextPurposeGroupLink(hubId, state, head) : Promise.resolve(null)))
-  } catch (err) {
-    console.error(`[hub-chain] hub ${hubId}: founding could not create the reader groups; the admin jobs will retry`, err)
-  }
+function createFoundingGroups(hubId: string, founder: string): Promise<void> {
+  return serialisedForHub(hubId, async () => {
+    try {
+      await appendKeyringLinksNow(hubId, founder, ({ state }, head) => {
+        if (!managesRoles(state, founder)) return Promise.resolve(null)
+        noteFoundingGroups(hubId, state)
+        return nextPurposeGroupLink(hubId, state, head)
+      })
+    } catch (err) {
+      console.error(`[hub-chain] hub ${hubId}: founding could not create the reader groups; the admin jobs will retry`, err)
+    } finally {
+      noteFoundingGroups(hubId, null)
+    }
+  })
 }
 
 /**
@@ -743,8 +765,9 @@ async function appendIntentsNow(
  * Held across the whole run, it left every action on the hub queued behind
  * it — an invite waited out a run's dozen groups and never reached the server
  * (#4010). Released per link, an action waits at most for the link in flight.
- * A caller that needs nothing else to append between its links (a removal's
- * re-key) holds the queue itself and uses {@link appendKeyringLinksNow}.
+ * A caller that needs nothing else to append between its links holds the
+ * queue itself and uses {@link appendKeyringLinksNow}: a removal's re-key, and
+ * a new hub's founding groups ({@link createFoundingGroups}).
  */
 export async function appendKeyringLinks(
   hubId: string,
@@ -839,16 +862,20 @@ async function appendKeyringLink(
   return { done: false }
 }
 
-/** Found a hub: this device signs its genesis, then its bundle policies (§5.6) and its purpose groups. */
+/**
+ * Found a hub: this device signs its genesis, then its bundle policies (§5.6),
+ * and answers once those are committed, with its purpose groups still being
+ * created ({@link completeFounding}).
+ */
 export async function foundHub(
   founder: string,
   data: { name: string; slug?: string; description?: string; phoneNumber?: string; timezone?: string },
-): Promise<{ hub: Hub }> {
+): Promise<{ hub: Hub } & FoundingCommitted> {
   const id = crypto.randomUUID()
   const { genesis, policies } = await signGenesis(id, founder)
   const created = await createHub({ ...data, id, genesis })
-  await completeFounding(id, genesis, policies)
-  return created
+  const { groups } = await completeFounding(id, genesis, policies)
+  return { ...created, groups }
 }
 
 // --- Role writes (#3133): every one is a signed link, built in the crate ---

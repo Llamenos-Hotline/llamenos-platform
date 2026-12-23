@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HubChainState } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, SealedHeader } from '@protocol/schemas/sealed'
-import { CATALOG_VERSION } from '@shared/permissions'
+import { CATALOG_VERSION, hubPurposeGroups } from '@shared/permissions'
 
 const USER = 'a'.repeat(64)
 const GROUP = 'b'.repeat(32)
@@ -88,7 +88,7 @@ vi.mock('./api', () => ({
 
 const gk = await import('./group-keys')
 /** The groups of a hub whose chain is at the newest catalogue, which {@link state} is. */
-const PURPOSE_GROUPS = gk.hubPurposeGroups(CATALOG_VERSION)
+const PURPOSE_GROUPS = hubPurposeGroups(CATALOG_VERSION)
 
 function header(over: Partial<SealedHeader> = {}): SealedHeader {
   return { tier: 4, rk: 1, rid: GROUP, epoch: 1, head: HEAD, enc: '0'.repeat(2240), ct: '0'.repeat(96), ...over }
@@ -132,7 +132,7 @@ describe('nextGroupEpochLink', () => {
   // version 1 would never get `shift-overrides` or a responders group.
   it('at catalogue 1, skips the purposes a later version introduced and creates the rest', async () => {
     mocks.answers.rotateGroup = { seq: 5 }
-    const v1 = gk.hubPurposeGroups(1).map(g => g.subject)
+    const v1 = hubPurposeGroups(1).map(g => g.subject)
     expect(PURPOSE_GROUPS.map(g => g.subject).filter(s => !v1.includes(s))).toEqual(['members', 'shift-availability'])
     for (const catalogVersion of [undefined, 1]) {
       mocks.calls = []

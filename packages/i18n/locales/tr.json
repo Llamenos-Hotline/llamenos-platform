@@ -714,6 +714,7 @@
     "nameSection": "Merkez Adı",
     "active": "Aktif",
     "createdSuccess": "Merkez başarıyla oluşturuldu",
+    "creatingGroups": "Okuyucu grupları oluşturuluyor: {{created}} / {{total}}",
     "deleteHubConfirmLabel": "Type the hub name to confirm deletion",
     "deleteHubConfirmPlaceholder": "Hub name",
     "deleteHubDescription": "Permanently delete this hub and all of its data. This cannot be undone.",

@@ -710,6 +710,7 @@
     "urlPlaceholder": "https://hub.example.com",
     "descriptionSection": "توضیحات",
     "createdSuccess": "هاب با موفقیت ایجاد شد",
+    "creatingGroups": "در حال ایجاد گروه‌های خوانندگان: {{created}} از {{total}}",
     "nameSection": "نام هاب",
     "phoneSection": "شماره تلفن",
     "phonePlaceholder": "Phone number",

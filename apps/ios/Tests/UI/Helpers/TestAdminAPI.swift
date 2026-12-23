@@ -64,20 +64,30 @@ enum TestAdminAPI {
              baseURL: baseURL, file: file, line: line)
     }
 
+    /// The test server's simulation secret, matching DEV_RESET_SECRET / E2E_TEST_SECRET in
+    /// docker-compose.test.yml.
+    static var testSecret: String {
+        ProcessInfo.processInfo.environment["E2E_TEST_SECRET"]
+            ?? ProcessInfo.processInfo.environment["TEST_RESET_SECRET"]
+            ?? "test-reset-secret"
+    }
+
     /// The test admin's device on hubs' authority chains (`TestAdminHubChain`, shared with
     /// the app's UI_TESTING build): founding hubs and signing members in.
     static func chain(baseURL: String) throws -> TestAdminHubChain {
-        try TestAdminHubChain(seedHex: seedHex, baseURL: baseURL, timeout: BaseUITest.eventBackstop)
+        try TestAdminHubChain(seedHex: seedHex, baseURL: baseURL, timeout: BaseUITest.eventBackstop, testSecret: testSecret)
     }
 
     /// Found a hub through the route an operator uses, as the test admin's device founds one
-    /// (a signed genesis and the hub's bundle policies, #2963/#3133), and return its id. Use
-    /// this when a scenario needs a hub in a known state that the class-wide hub — shared by
-    /// every test in the class — cannot promise, e.g. one that has no records.
-    static func createHub(name: String, baseURL: String,
+    /// (a signed genesis, the hub's bundle policies and its reader groups, #2963/#3133/#4000),
+    /// and return its id. Use this when a scenario needs a hub in a known state that the
+    /// class-wide hub — shared by every test in the class — cannot promise, e.g. one that has
+    /// no records. `withReaderGroups: false` founds the hub a founding interrupted before its
+    /// groups leaves, which the admin app's `maintain-groups` job finishes.
+    static func createHub(name: String, baseURL: String, withReaderGroups: Bool = true,
                           file: StaticString = #filePath, line: UInt = #line) -> String? {
         do {
-            return try chain(baseURL: baseURL).foundHub(name: name)
+            return try chain(baseURL: baseURL).foundHub(name: name, withReaderGroups: withReaderGroups)
         } catch {
             XCTFail("Founding hub \(name) failed: \(error)", file: file, line: line)
             return nil

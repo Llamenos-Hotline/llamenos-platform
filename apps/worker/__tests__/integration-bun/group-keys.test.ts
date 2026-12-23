@@ -263,6 +263,82 @@ describe('grants (§2.8)', () => {
   }, 60_000)
 })
 
+// A purpose group's epoch decides who can read everything sealed to that
+// purpose, so only a signer who manages roles (`hubs:manage-members`, the
+// chain's roleManagement) may sign one (#4000). Each forged link below carries
+// the exact body an authorised admin's keyring built — a fresh, well-formed
+// epoch — signed instead by a member who cannot manage roles.
+describe('a group_epoch link from a signer who cannot manage roles is refused (#4000)', () => {
+  /** The `group_epoch` body `admin`'s keyring builds for `target`, and the grants that hold it. */
+  async function epochBuiltBy(admin: Client, hubId: string, target: Record<string, unknown>, reason: string): Promise<V2Rotation> {
+    await admin.load(hubId)
+    return admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target, reason })
+  }
+
+  /** `body`, signed by `signer` on the hub's current head. */
+  async function signedBy(hubId: string, signer: Client, body: HubChainLink['body']): Promise<HubChainLink> {
+    const head = await chain.head(db, hubId)
+    return signHubLinkMock({ hub: hubId, seq: head!.seq + 1, prevHash: head!.hash, signerUser: signer.pubkey, signerUserHead: signer.head, body }, signer.seedHex)
+  }
+
+  async function expectRefused(hubId: string, link: HubChainLink): Promise<void> {
+    const before = await chain.head(db, hubId)
+    const indexBefore = await keys.grantIndex(hubId)
+    const err = await chain.append(hubId, link, { caller: link.signerUser }).catch(e => e)
+    expect(err).toBeInstanceOf(HubChainRejectedError)
+    expect((err as HubChainRejectedError).code).toBe('chain_unauthorised_signer')
+    // Nothing of the refused append is stored: not the link, not a grant.
+    expect(await chain.head(db, hubId)).toEqual(before)
+    expect(await keys.grantIndex(hubId)).toEqual(indexBefore)
+  }
+
+  it('a volunteer may neither rotate a purpose group nor create one', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
+
+    const rotation = await epochBuiltBy(admin, hubId, { group: members }, 'schedule')
+    await expectRefused(hubId, await signedBy(hubId, vol, rotation.link.body))
+    const created = await epochBuiltBy(admin, hubId, { kind: 'purpose', subject: 'call-history' }, 'create')
+    await expectRefused(hubId, await signedBy(hubId, vol, created.link.body))
+
+    // The control: the same rotation, signed by the admin who built it, lands.
+    await chain.append(hubId, rotation.link, { caller: admin.pubkey, grants: rotation.grants.filter(g => g.ownerUser === admin.pubkey) })
+    expect((await keys.currentEpochs(hubId)).groups.find(g => g.group === members)!.epoch).toBe(2)
+  }, 60_000)
+
+  it('a member whose role management was revoked may no longer sign one', async () => {
+    const admin = await makeClient('admin')
+    const manager = await makeClient('manager')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    await appendSigned(hubId, admin, bundle('role-manager', ['hubs:manage-members']))
+    await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: 'role-manager' })
+    await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: 'role-volunteer' })
+    const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
+    // While they manage roles, an epoch their own keyring signs lands…
+    const whileManaging = await epochBuiltBy(manager, hubId, { group: members }, 'schedule')
+    await chain.append(hubId, whileManaging.link, { caller: manager.pubkey, grants: whileManaging.grants.filter(g => g.ownerUser === manager.pubkey) })
+    expect((await keys.currentEpochs(hubId)).groups.find(g => g.group === members)!.epoch).toBe(2)
+
+    // …and once role management is revoked, it is not.
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: manager.pubkey, bundle: 'role-manager' })
+    const after = await epochBuiltBy(admin, hubId, { group: members }, 'schedule')
+    await expectRefused(hubId, await signedBy(hubId, manager, after.link.body))
+  }, 60_000)
+
+  it("a member may not sign another member's user group", async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    // The admin manages roles, and still only the subject's own device signs a user group.
+    await vol.load(hubId)
+    const own = vol.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: vol.head, target: { kind: 'user', subject: vol.pubkey }, reason: 'create' })
+    await expectRefused(hubId, await signedBy(hubId, admin, own.link.body))
+  }, 60_000)
+})
+
 describe('a rotation is appended with its grants (#3247)', () => {
   /** `rotateGroup` on `members` in `admin`'s keyring: the link and the epoch's grants. */
   async function rotateMembers(hubId: string, admin: Client): Promise<V2Rotation> {

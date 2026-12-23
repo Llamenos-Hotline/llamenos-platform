@@ -101,6 +101,7 @@ describe('GroupKeysBanner', () => {
       grantsPending: [],
       rekeying: [],
       rekeyFailures: [],
+      foundingGroups: null,
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
@@ -125,6 +126,7 @@ describe('GroupKeysBanner', () => {
       grantsPending: [],
       rekeying: [],
       rekeyFailures: [],
+      foundingGroups: null,
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
@@ -134,7 +136,7 @@ describe('GroupKeysBanner', () => {
   })
 
   it('shows new epochs whose grants have not uploaded yet: the rotation is not finished (#2961)', () => {
-    state.work = { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: ['g', 'h'], rekeying: [], rekeyFailures: [] }
+    state.work = { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: ['g', 'h'], rekeying: [], rekeyFailures: [], foundingGroups: null }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
     expect(alert.getAttribute('data-alert-kind')).toBe('admin-pending')
@@ -166,7 +168,7 @@ describe('GroupKeysBanner', () => {
   })
 
   it('shows no erasure notice when this device revoked no one on an erasure', () => {
-    state.work = { unreachable: [], rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [] }], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [] }
+    state.work = { unreachable: [], rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [] }], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [], foundingGroups: null }
     render(<GroupKeysBanner />)
     expect(screen.queryByTestId('group-keys-erasure-revoked')).toBeNull()
     expect(screen.getByTestId('group-keys-alert').textContent).not.toContain('erasureRevoked')
@@ -183,6 +185,7 @@ describe('GroupKeysBanner', () => {
       grantsPending: [],
       rekeying: ['u2'],
       rekeyFailures: [],
+      foundingGroups: null,
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
@@ -199,6 +202,7 @@ describe('GroupKeysBanner', () => {
       grantsPending: [],
       rekeying: [],
       rekeyFailures: [{ user: 'e'.repeat(64), error: 'API error 503' }],
+      foundingGroups: null,
     }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-rekey-failed')
