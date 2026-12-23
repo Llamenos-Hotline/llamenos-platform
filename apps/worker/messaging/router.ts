@@ -17,7 +17,7 @@ import { OPT_IN_KEYWORDS } from '../services/messaging-suppression'
 import { observeFirehoseMessage } from './firehose-observer'
 import { refuseIfChannelDisabled } from './channel-guard'
 import { checkWebhookReplay, isWebhookReplay } from '../services/webhook-replay'
-import { DuplicateInboundError, InboundUnreadableError, type StoredInbound } from '../services/conversations'
+import { DuplicateInboundError, InboundUnreadableError, inboundUnreadableRemedy, type StoredInbound } from '../services/conversations'
 import { bindDeliveryToHub } from './hub-binding'
 import { getDb } from '../db'
 import { ServiceError } from '../services/service-error'
@@ -369,8 +369,10 @@ async function handleEvent(
   // `GET /hubs/:hubId/conversations` filters on `eq(conversations.hubId, hubId)`.
   //
   // A hub whose chain does not yet carry the thread's reader groups (the
-  // channel's responders and `admins`) cannot seal it: `handleIncoming`
-  // refuses inside its transaction, and nothing of it is kept. A STOP was
+  // channel's responders and `admins`) cannot seal it, and while the `admin`
+  // group's current epoch is memberless only a message on an existing thread
+  // is sealed (a new thread's generation 1 needs `admin`, wire spec §5.6):
+  // `handleIncoming` refuses inside its transaction, and nothing of it is kept. A STOP was
   // already recorded above, so it is honoured even then; nothing else acts on a
   // refused message.
   let convResult: StoredInbound
@@ -516,8 +518,8 @@ async function handleEvent(
  */
 function refuseUnreadableInbound(c: Context<AppEnv>, channel: string, hubId: string, reason: string): Response {
   logger.error(
-    `Inbound ${channel} message REFUSED: the hub's chain has no reader group to seal it to (${reason}). ` +
-    'A hub admin must open the app so it creates the hub\'s reader groups.',
+    `Inbound ${channel} message REFUSED: no reader of the hub could open it (${reason}). ` +
+    inboundUnreadableRemedy(reason),
     { hubId, channel, reason },
   )
   c.header('Retry-After', '60')

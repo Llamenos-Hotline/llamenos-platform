@@ -103,12 +103,24 @@ export interface AssigneeEnvelopeGaps {
  */
 export class InboundUnreadableError extends ServiceError {
   constructor(readonly hubId: string, readonly reason: string) {
-    super(
-      503,
-      `Inbound message refused: no reader of this hub could open it yet (${reason}). A hub admin must open the app so it creates the hub's reader groups`,
-    )
+    super(503, `Inbound message refused: no reader of this hub could open it yet (${reason}). ${inboundUnreadableRemedy(reason)}`)
     this.name = 'InboundUnreadableError'
   }
+}
+
+/**
+ * What an operator must do about an {@link InboundUnreadableError}, by its
+ * reason. `epoch_memberless` is the `admin` group's current epoch having no
+ * member (wire spec §5.6): the crate then seals nothing but a caller's message
+ * on an existing thread, so a first message from a new sender is refused until
+ * a holder of `hubs:manage-members` grants an existing member an admin bundle
+ * and the `first_member` rotation lands. Any other reason is a hub whose chain
+ * carries no reader group yet, which an admin's app creates.
+ */
+export function inboundUnreadableRemedy(reason: string): string {
+  return reason === 'epoch_memberless'
+    ? 'The hub\'s admin group has no members: a member who holds hubs:manage-members must grant an existing member a role carrying the admin permissions; a role manager\'s app then rotates the admin group (first_member), and sealing resumes.'
+    : 'A hub admin must open the app so it creates the hub\'s reader groups.'
 }
 
 /**

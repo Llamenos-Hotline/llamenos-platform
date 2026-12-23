@@ -155,6 +155,24 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     expect(checkWebhookReplay).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['epoch_memberless', 'admin group has no members', 'reader groups'],
+    ['unknown_group', 'creates the hub\'s reader groups', 'admin group has no members'],
+  ])('tells the operator what fixes a refusal for %s', async (reason, says, never) => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      const app = await createApp(setup(vi.fn().mockRejectedValue(new InboundUnreadableError(HUB, reason))))
+      adapterReturning(incomingWith('I need help tonight'))
+      expect((await post(app)).status).toBe(503)
+      const logged = stderr.mock.calls.map(c => String(c[0])).filter(l => l.includes('REFUSED')).join('')
+      expect(logged).toContain(says)
+      expect(logged).not.toContain(never)
+      if (reason === 'epoch_memberless') expect(logged).toContain('hubs:manage-members')
+    } finally {
+      stderr.mockRestore()
+    }
+  })
+
   it('honours a STOP even when the message itself is refused', async () => {
     const handleIncoming = vi.fn().mockRejectedValue(new InboundUnreadableError(HUB, 'no_hub_chain'))
     const services = setup(handleIncoming)
