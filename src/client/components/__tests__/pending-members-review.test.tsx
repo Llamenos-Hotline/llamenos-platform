@@ -35,9 +35,10 @@ vi.mock('@/lib/admin-jobs', () => ({
 }))
 // The IPC command the packaged app calls, stood in for by the mock that
 // lib/member-fingerprint.test.ts pins to the crate's vector (#3971).
-vi.mock('@/lib/platform', async () => {
+vi.mock('@/lib/platform', async importOriginal => {
   const { memberKeyFingerprintMock } = await import('../../../../tests/mocks/member-fingerprint-mock')
   return {
+    ...(await importOriginal<typeof import('@/lib/platform')>()),
     memberKeyFingerprint: async (pubkey: string) => {
       if (mocks.hold) await mocks.hold
       return memberKeyFingerprintMock(pubkey)

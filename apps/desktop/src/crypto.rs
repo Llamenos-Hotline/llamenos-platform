@@ -3935,8 +3935,8 @@ mod member_fingerprint_vector_tests {
     #[test]
     fn the_command_matches_every_vector() {
         let f: Fixture = serde_json::from_str(FIXTURE).expect("member-fingerprint.json parses");
-        assert_eq!(f.positives.len(), 5);
-        assert_eq!(f.negatives.len(), 5);
+        assert_eq!(f.positives.len(), 4);
+        assert_eq!(f.negatives.len(), 7);
         for p in f.positives {
             assert_eq!(
                 member_key_fingerprint(p.signing_pubkey).as_deref(),

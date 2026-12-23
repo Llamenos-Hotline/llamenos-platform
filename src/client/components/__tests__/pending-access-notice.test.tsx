@@ -20,9 +20,10 @@ vi.mock('@/lib/api', () => ({
   getMyPendingHubs: vi.fn(async () => ({ pending: [{ hubId: 'hub-1', hubName: 'Hub one' }] })),
 }))
 vi.mock('@/lib/hub-chain', () => ({ loadPendingHubChain: vi.fn(async () => ({ kind: 'verified' })) }))
-vi.mock('@/lib/platform', async () => {
+vi.mock('@/lib/platform', async importOriginal => {
   const { memberKeyFingerprintMock } = await import('../../../../tests/mocks/member-fingerprint-mock')
   return {
+    ...(await importOriginal<typeof import('@/lib/platform')>()),
     getVerifiedSigchainHead: async () => ({ userPubkey: VERIFIED_USER_PUBKEY, seq: 2, hash: 'e'.repeat(64) }),
     memberKeyFingerprint: async (pubkey: string) => memberKeyFingerprintMock(pubkey),
   }
