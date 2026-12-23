@@ -1562,6 +1562,26 @@ describe('keyring links (#2961)', () => {
     await expect(appendKeyringLinks(hub, SIGNER, next())).rejects.toBe(refusal)
     expect(mocks.verify).toHaveBeenCalledTimes(2)
   })
+
+  // A run can be a dozen reader groups, each possibly losing head races to
+  // other admin clients. Held across the run, the hub's queue kept every
+  // action on the hub — an invite — waiting for all of them (#4010).
+  it('holds the hub\'s queue one link at a time: an action queued mid-run waits for the link in flight, not for the run', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    let open!: () => void
+    mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+    const rotation = { ...EPOCH_LINK, link: { ...EPOCH_LINK.link, rotate: 'g' } }
+    const build = vi.fn(async () => (mocks.appended.length >= 3 ? null : rotation) as never)
+    const run = appendKeyringLinks(hub, SIGNER, build)
+    await vi.waitFor(() => expect(build).toHaveBeenCalledTimes(1))
+    const queued = appendIntents(hub, SIGNER, () => []).then(() => mocks.appended.length)
+    open()
+    // The link in flight landed first; the run's other two came after.
+    expect(await queued).toBe(1)
+    await expect(run).resolves.toBeDefined()
+    expect(mocks.appended).toHaveLength(3)
+  })
 })
 
 describe('invites are signed by the inviter (#3142)', () => {
