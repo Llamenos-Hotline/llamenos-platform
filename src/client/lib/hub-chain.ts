@@ -23,7 +23,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { grantPendingEpochs, markKeyringForked, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring, type ServedGrants } from './group-keys'
+import { grantPendingEpochs, markKeyringForked, nextPurposeGroupLink, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring, type ServedGrants } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -778,7 +778,28 @@ export async function foundHub(
   const { genesis, policies } = await signGenesis(id, founder)
   const created = await createHub({ ...data, id, genesis })
   await completeFounding(id, genesis, policies)
+  await createFoundingGroups(id, founder)
   return created
+}
+
+/**
+ * The last step of founding: the founder's device creates each purpose group
+ * (#2961), so it holds every group's first epoch as soon as the hub exists.
+ * Before this the founder's own banner said "waiting for an admin to finish
+ * setup" about a hub they had just created, and the server refused every
+ * inbound message to it, until a later job run made the groups.
+ *
+ * The hub exists by now, so a failure here does not undo or fail the founding.
+ * The founder's admin job runner (`maintain-groups`) creates what is still
+ * missing on its next run. Until then the banner says the setup is unfinished,
+ * which is true.
+ */
+async function createFoundingGroups(hubId: string, founder: string): Promise<void> {
+  try {
+    await appendKeyringLinks(hubId, founder, ({ state }, head) => (managesRoles(state, founder) ? nextPurposeGroupLink(hubId, state, head) : Promise.resolve(null)))
+  } catch (err) {
+    console.error(`[hub-chain] hub ${hubId}: founding could not create the reader groups; the admin jobs will retry`, err)
+  }
 }
 
 // --- Role writes (#3133): every one is a signed link, built in the crate ---

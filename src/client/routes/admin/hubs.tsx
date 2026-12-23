@@ -246,14 +246,11 @@ function CreateHubDialog({
       onCreated(res.hub)
       resetForm()
       toast(t('hubs.hubCreated'), 'success')
-      // The hub exists once its genesis and founding policies land. The creator
-      // is its founding admin, so this device now creates its reader groups and
-      // grants their first epochs. That is about a dozen chain links, each on a
-      // fresh verification, so it runs after the dialog closes instead of
-      // holding it open. The crate refuses to seal to a group that has no epoch
-      // yet, so the hub's tags, teams and role names are still sealed to
-      // `members` from the first write. If this does not complete (offline, a
-      // crash), the admin job runner finishes it on its next run.
+      // Founding created the hub's reader groups, so this device already holds
+      // their first epochs. The rest of the creator's work in the hub
+      // (rotation policies, their own user group, grants to their other
+      // devices) runs after the dialog closes. If it does not complete
+      // (offline, a crash), the admin job runner finishes it on its next run.
       void runAdminJobs([res.hub.id], publicKey)
     } catch {
       toast(t('common.error'), 'error')

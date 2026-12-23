@@ -185,10 +185,14 @@ vi.mock('./platform', async importOriginal => ({
     hub: intent.hub, inviteCodeHash: H(7), bundles: intent.bundles, anchor: intent.anchor, inviter: intent.inviter,
     inviterUserHead: intent.inviterUserHead, inviterDevice: SIGNER, sig: 's'.repeat(128),
   })),
-  hubChainSign: vi.fn(async (req: { hub: string; prev: { seq: number }; intent: unknown }) => ({
-    link: { hub: req.hub, seq: req.prev.seq + 1, entryHash: (req.prev.seq + 1).toString(16).padStart(64, '0'), intent: req.intent },
-    head: { seq: req.prev.seq + 1, hash: (req.prev.seq + 1).toString(16).padStart(64, '0') },
-  })),
+  // A genesis has no `prev`: it is seq 1.
+  hubChainSign: vi.fn(async (req: { hub: string; prev: { seq: number } | null; intent: unknown }) => {
+    const seq = (req.prev?.seq ?? 0) + 1
+    return {
+      link: { hub: req.hub, seq, entryHash: seq.toString(16).padStart(64, '0'), intent: req.intent },
+      head: { seq, hash: seq.toString(16).padStart(64, '0') },
+    }
+  }),
   getDevicePubkeys: vi.fn(async () => ({ signingPubkeyHex: SIGNER })),
   getGrantOutbox: vi.fn(async (hub: string) => mocks.outbox.get(hub) ?? []),
   updateGrantOutbox: vi.fn(async (hub: string, change: (prev: unknown[]) => unknown[]) => {
@@ -204,7 +208,7 @@ vi.mock('./platform', async importOriginal => ({
   // A tier's plaintext crosses as bytes (#3247); the seal is the same keyring's.
   v2SealTier: vi.fn(async (req: KeyringRequest) => keyringCall('sealTier', req)),
 }))
-type KeyringRequest = { target?: { group: string }; reason?: string; grants?: { group: string; ownerUser: string }[]; existing?: { group: string }[]; groups?: { subject: string }[] }
+type KeyringRequest = { target?: { group?: string; subject?: string }; reason?: string; grants?: { group: string; ownerUser: string }[]; existing?: { group: string }[]; groups?: { subject: string }[] }
 function keyringCall(op: string, req: KeyringRequest): unknown {
   {
     const landed = (mocks.appended as { rotate?: string }[]).flatMap(l => (l.rotate ? [l.rotate] : []))
@@ -217,7 +221,8 @@ function keyringCall(op: string, req: KeyringRequest): unknown {
       && (g.departed.length > 0 || g.firstMembers.some(u => grantedUsers.includes(u))))
     if (op === 'rotationPending') return { pending: pendingNow() }
     if (op === 'rotateGroup') {
-      const group = req.target?.group as string
+      // A `create` names the purpose group's subject; the stand-in uses it as the group id.
+      const group = (req.target?.group ?? req.target?.subject) as string
       mocks.keyring.add(group)
       return {
         link: { rotate: group, reason: req.reason, body: { type: 'group_epoch', group, epoch: 2 } },
@@ -251,12 +256,12 @@ vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initiali
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
 // factory runs resolves to the real package, which has no IPC to talk to.
 await import('@tauri-apps/api/core')
-const { appendIntents, appendKeyringLinks, assertHubSealable, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendIntents, appendKeyringLinks, assertHubSealable, foundHub, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
 const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
 const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage')
-const { getHubChainPage, getMyGrants } = await import('./api')
+const { createHub, getHubChainPage, getHubFounding, getMyGrants } = await import('./api')
 const { erasureRevocations, grantPendingEpochs, groupKeyAlerts, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue, sealNotesExport, sealTier } = await import('./group-keys')
 const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
@@ -1370,6 +1375,86 @@ describe('a grant ahead of the chain this device read (#3247)', () => {
 
     // Their own grants are asked for; the first user's list is not reused.
     expect(getMyGrants).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('founding a hub (#3247 review)', () => {
+  /**
+   * A server that serves the new hub's genesis once it is created, and a
+   * crate whose verdict follows what was appended to it: the founder holds
+   * their founding bundle, and each `create` epoch that landed is a purpose
+   * group with the founder in it.
+   */
+  async function serveNewHubs() {
+    const { CATALOG_VERSION } = await import('@shared/permissions')
+    mocks.unlocked = true
+    let hub = ''
+    vi.mocked(getHubFounding).mockResolvedValue({ bundles: [{ bundle: 'role-founder-custom', permissions: ['hubs:manage-members'] }], catalogVersion: CATALOG_VERSION })
+    vi.mocked(createHub).mockImplementation(async (body) => {
+      hub = body.id
+      mocks.pages = Array.from({ length: 48 }, () => ({ links: [link(hub, 1)], head: null, hasMore: false }))
+      return { hub: { id: body.id, name: body.name } } as Awaited<ReturnType<typeof createHub>>
+    })
+    mocks.verify.mockImplementation(() => {
+      const created = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.reason === 'create' && l.rotate)
+      return {
+        // The genesis, then every link this test's server stored.
+        ...verified(hub, 1 + mocks.appended.length),
+        state: {
+          bootstrap: 0,
+          founder: SIGNER,
+          catalogVersion: CATALOG_VERSION,
+          bundles: [{ bundle: 'role-founder-custom', permissions: ['hubs:manage-members'], permsHash: H(1) }],
+          members: [{ user: SIGNER, bundles: ['role-founder-custom'], permissions: ['hubs:manage-members'] }],
+          // The founder's own user group is the one whose subject is their key.
+          groups: created.map(l => ({ group: l.rotate, kind: l.rotate === SIGNER ? 'user' : 'purpose', subject: l.rotate, epoch: 2, members: [SIGNER] })),
+          rotations: [],
+        },
+      }
+    })
+    return CATALOG_VERSION
+  }
+
+  it("the founder holds every purpose group's first epoch as soon as the hub exists, so no banner says it waits for an admin", async () => {
+    const catalogVersion = await serveNewHubs()
+    const { hub } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+    // The founding links, then a `create` epoch for every purpose group, each stored with its grants.
+    const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+    const rotations = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate)
+    expect(rotations.map(l => `${l.reason}:${l.rotate}`)).toEqual(subjects.map(s => `create:${s}`))
+    expect(new Set((mocks.granted as { group: string }[]).map(g => g.group))).toEqual(new Set(subjects))
+
+    // Switching to the hub verifies its chain and loads its keyring, as the hub list does.
+    await loadHubChain(hub.id)
+    expect(heldEpochs(hub.id).map(e => e.group).sort()).toEqual([...subjects].sort())
+    mocks.currentHub = hub.id
+    render(createElement(GroupKeysBanner))
+    expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).toBeNull()
+  })
+
+  it('a founding whose groups could not be made still founds the hub, and the admin jobs make them', async () => {
+    const catalogVersion = await serveNewHubs()
+    // The genesis is on the server; the first bundle policy lands; the first group epoch is refused.
+    mocks.appendFails = [undefined, new ApiError(503, '{"error":"unavailable"}')]
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { hub } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('founding could not create the reader groups'), expect.any(ApiError))
+      // Until a job run makes the groups, the founder is told the setup is unfinished.
+      await loadHubChain(hub.id)
+      mocks.currentHub = hub.id
+      const { unmount } = render(createElement(GroupKeysBanner))
+      expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).not.toBeNull()
+      unmount()
+      await runAdminJobs([hub.id], SIGNER, ADMIN_JOBS)
+      const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+      const created = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.reason === 'create' && l.rotate !== SIGNER).map(l => l.rotate)
+      expect(created).toEqual(subjects)
+      render(createElement(GroupKeysBanner))
+      expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).toBeNull()
+    } finally {
+      logged.mockRestore()
+    }
   })
 })
 

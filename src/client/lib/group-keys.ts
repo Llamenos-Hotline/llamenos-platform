@@ -452,6 +452,19 @@ export function hubPurposeGroups(catalogVersion: number): ReadonlyArray<{ kind: 
 }
 
 /**
+ * The `create` epoch of the first purpose group the hub's chain lacks, or
+ * `null` once every purpose group exists: the first step of
+ * {@link nextGroupEpochLink}, and all that founding a hub signs after its
+ * bundle policies (`foundHub`), so a hub's founder holds every purpose group's
+ * first epoch from the moment the hub exists.
+ */
+export async function nextPurposeGroupLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<V2Rotation | null> {
+  const missing = hubPurposeGroups(catalogVersionOf(state)).find(target => !state.groups.some(g => g.kind === target.kind && g.subject === target.subject))
+  if (missing === undefined) return null
+  return v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: missing, reason: 'create' })
+}
+
+/**
  * The next `group_epoch` link this device should sign in a hub whose chain it
  * has just verified, or `null`: first a missing purpose group — a reader
  * purpose or a channel's responders (reason `create`), then a group a departed
@@ -464,10 +477,8 @@ export function hubPurposeGroups(catalogVersion: number): ReadonlyArray<{ kind: 
  */
 export async function nextGroupEpochLink(hubId: string, state: HubChainState, signerUserHead: ChainHead): Promise<V2Rotation | null> {
   const signer = user()
-  const missing = hubPurposeGroups(catalogVersionOf(state)).find(target => !state.groups.some(g => g.kind === target.kind && g.subject === target.subject))
-  if (missing !== undefined) {
-    return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: missing, reason: 'create' })
-  }
+  const created = await nextPurposeGroupLink(hubId, state, signerUserHead)
+  if (created) return created
   const removal = await nextRemovalEpochLink(hubId, signerUserHead)
   if (removal) return removal
   const scheduled = scheduledRotationDue(hubId, state, Date.now())
