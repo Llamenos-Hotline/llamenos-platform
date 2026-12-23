@@ -27,3 +27,24 @@ struct MemberFingerprintView: View {
         }
     }
 }
+
+/// This user's own fingerprint, for the member to read to an admin who is approving them
+/// or changing their roles (#3971). The key is the identity key of the user sigchain this
+/// device verified (``DeviceIdentityService/verifiedUserPubkey()``) — the key an admin's
+/// grants seal under — never the server's answer about who this user is: a server that
+/// named another key would otherwise have the member read out the number of the key it
+/// wants approved. Nothing is shown before this device has verified its user's chain.
+struct OwnKeyFingerprintView: View {
+    let cryptoService: CryptoService
+    let deviceIdentityService: DeviceIdentityService
+
+    var body: some View {
+        if let own = deviceIdentityService.verifiedUserPubkey() {
+            MemberFingerprintView(
+                fingerprint: try? cryptoService.memberKeyFingerprint(signingPubkeyHex: own),
+                hint: NSLocalizedString("hub_chain_fingerprint_own", comment: "Read your fingerprint to an admin")
+            )
+            .accessibilityIdentifier("own-key-fingerprint")
+        }
+    }
+}

@@ -85,7 +85,11 @@ struct LlamenosApp: App {
                         GroupKeysBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
 
                         if appState.authStatus == .unlocked {
-                            PendingAccessBanner(apiService: appState.apiService, cryptoService: appState.cryptoService)
+                            PendingAccessBanner(
+                                apiService: appState.apiService,
+                                cryptoService: appState.cryptoService,
+                                deviceIdentityService: appState.deviceIdentityService
+                            )
                         }
 
                         ContentView()

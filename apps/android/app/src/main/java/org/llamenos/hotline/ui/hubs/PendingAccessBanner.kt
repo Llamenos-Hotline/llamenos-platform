@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.hubs
 
+import org.llamenos.hotline.service.DeviceRegistrationManager
 import org.llamenos.hotline.ui.components.MemberFingerprint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,13 +50,17 @@ class PendingAccessViewModel @Inject constructor(
     private val apiService: ApiService,
     private val cryptoService: CryptoService,
     private val adminJobs: AdminJobRunner,
+    private val deviceIdentity: DeviceRegistrationManager,
 ) : ViewModel() {
     private val _pending = MutableStateFlow<List<PendingHub>>(emptyList())
     val pending: StateFlow<List<PendingHub>> = _pending.asStateFlow()
 
     /**
-     * This device's own key fingerprint (#3971), for the member to read to the admin approving
-     * them. From the key the device holds, never the server's answer about who this user is.
+     * This user's own key fingerprint (#3971), for the member to read to an admin approving
+     * them or changing their roles — shown here while pending, and always in Settings. From the
+     * identity key of the user sigchain this device verified
+     * ([DeviceRegistrationManager.verifiedUserPubkey]), never the server's answer about who
+     * this user is. Null until this device has verified its user's chain.
      */
     private val _ownFingerprint = MutableStateFlow<String?>(null)
     val ownFingerprint: StateFlow<String?> = _ownFingerprint.asStateFlow()
@@ -82,10 +87,12 @@ class PendingAccessViewModel @Inject constructor(
     private suspend fun refresh() {
         runCatching { apiService.request<MyPendingHubsResponse>("GET", "/api/hubs/pending") }
             .onSuccess { _pending.value = it.pending }
-        val signer = cryptoService.signingPubkeyHex ?: return
         if (_ownFingerprint.value == null) {
-            _ownFingerprint.value = runCatching { cryptoService.memberKeyFingerprint(signer) }.getOrNull()
+            deviceIdentity.verifiedUserPubkey()?.let { own ->
+                _ownFingerprint.value = runCatching { cryptoService.memberKeyFingerprint(own) }.getOrNull()
+            }
         }
+        val signer = cryptoService.signingPubkeyHex ?: return
         val hubIds = runCatching { apiService.getHubs().hubs.map { it.id } }.getOrNull() ?: return
         adminJobs.run(hubIds, signer)
     }

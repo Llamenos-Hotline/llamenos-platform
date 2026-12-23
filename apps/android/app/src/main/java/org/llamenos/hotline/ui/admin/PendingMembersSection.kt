@@ -80,6 +80,8 @@ class PendingMembersViewModel @Inject constructor(
     /** Approve a pending member: sign exactly the bundles the admin looked at. */
     fun approve(review: AdminJobRunner.Companion.Review) {
         val decision = review.decision as? AdminJobRunner.Companion.Decision.Approval ?: return
+        // Approving signs grants for this key: never for one with no fingerprint to compare.
+        if (_state.value.fingerprints[review.member.pubkey] == null) return
         act(review.member.pubkey) { hubId, signer ->
             AdminJobRunner.approve(hubChain, apiService, hubId, signer, review.member.pubkey, decision.bundles)
         }
@@ -161,7 +163,12 @@ fun PendingMembersSection(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val busy = state.busy == review.member.pubkey
                         if (approval != null) {
-                            Button(onClick = { viewModel.approve(review) }, enabled = !busy, modifier = Modifier.testTag("pending-member-approve")) {
+                            Button(
+                                onClick = { viewModel.approve(review) },
+                                // Only once the fingerprint is on screen to compare, never for a
+                                // key the crate refuses (#3971).
+                                enabled = !busy && state.fingerprints[review.member.pubkey] != null,
+                                modifier = Modifier.testTag("pending-member-approve")) {
                                 Text(stringResource(R.string.hub_chain_pending_members_approve))
                             }
                         }

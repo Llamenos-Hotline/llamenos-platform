@@ -150,6 +150,11 @@ struct UserRowView: View {
     let onRoleChange: (UserRole) -> Void
     var canViewPermissions = false
 
+    /// The listed key's fingerprint (#3971); nil for a key the crate refuses.
+    private var fingerprint: String? {
+        try? appState.cryptoService.memberKeyFingerprint(signingPubkeyHex: user.pubkey)
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             // Avatar
@@ -183,7 +188,10 @@ struct UserRowView: View {
                 }
 
                 // Changing a role signs a grant for this key (#3971): the number to compare first.
-                MemberFingerprintView(fingerprint: try? appState.cryptoService.memberKeyFingerprint(signingPubkeyHex: user.pubkey))
+                MemberFingerprintView(
+                    fingerprint: fingerprint,
+                    hint: NSLocalizedString("hub_chain_fingerprint_compare", comment: "Compare the fingerprint before approving or changing roles")
+                )
             }
 
             Spacer()
@@ -213,7 +221,7 @@ struct UserRowView: View {
             Menu {
                 ForEach(UserRole.allCases, id: \.self) { role in
                     Button {
-                        if role != user.userRole {
+                        if role != user.userRole, fingerprint != nil {
                             onRoleChange(role)
                         }
                     } label: {
@@ -228,6 +236,9 @@ struct UserRowView: View {
             } label: {
                 roleBadge
             }
+            // A role change signs a grant for this key: only for a key with a fingerprint
+            // to compare, never for one the crate refuses (#3971).
+            .disabled(fingerprint == nil)
             .accessibilityIdentifier("role-menu-\(user.id)")
         }
     }

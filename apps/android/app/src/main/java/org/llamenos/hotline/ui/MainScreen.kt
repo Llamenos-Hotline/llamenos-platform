@@ -143,6 +143,7 @@ fun MainScreen(
     // Picks the hub to browse when none is chosen yet (#1340); refreshed by pull-to-refresh.
     val hubSelectionViewModel: HubSelectionViewModel = hiltViewModel()
     val membershipUnavailable by hubSelectionViewModel.membershipUnavailable.collectAsState()
+    val ownFingerprint by pendingAccessViewModel.ownFingerprint.collectAsState()
     // Open incidents from every member hub (rule V): a banner above every tab.
     val incidentsViewModel: IncidentsViewModel = hiltViewModel()
     val incidentRows by incidentsViewModel.rows.collectAsState()
@@ -236,6 +237,7 @@ fun MainScreen(
                 MainTab.SETTINGS -> {
                     SettingsScreen(
                         signingPubkey = cryptoService.signingPubkeyHex ?: "",
+                        ownFingerprint = ownFingerprint,
                         encryptionPubkey = cryptoService.encryptionPubkeyHex ?: "",
                         hubUrl = keystoreService.retrieve(KeystoreService.KEY_HUB_URL) ?: "",
                         connectionState = connectionState,

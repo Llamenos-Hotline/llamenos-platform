@@ -449,6 +449,9 @@ private struct PendingMemberRow: View {
                 if case .approval = review.decision {
                     Button(NSLocalizedString("hub_chain_pending_members_approve", comment: "Approve"), action: onApprove)
                         .buttonStyle(.borderedProminent)
+                        // Approving signs grants for this key: only once its fingerprint
+                        // is on screen to compare, never for a key the crate refuses (#3971).
+                        .disabled(fingerprint == nil)
                         .accessibilityIdentifier("pending-member-approve")
                 }
                 Button(NSLocalizedString("hub_chain_pending_members_reject", comment: "Reject"), role: .destructive, action: onReject)
