@@ -323,16 +323,25 @@ final class HubFoundingGroupsTests: XCTestCase {
 
     // MARK: - #3949: setMemberBundles signs a server-named set only at the verified chain's catalogue
 
+    /// The founded hub's chain did not verify, so there is no verified state to drive.
+    private struct FoundedChainNotVerified: Error { let status: HubChainService.Status }
+
     /// Found a hub through the real entry point, so the chain this device verifies is at the
     /// catalogue the crate's genesis pins; return the service, the hub and its links so far.
+    /// Founding records the held chain and the anchor, not a verified state: that is the
+    /// crate's answer to a verification, so the hub is loaded, as the hub list does.
     private func foundedHub() async throws -> (service: HubChainService, hubId: String, pinned: Int, links: [String]) {
         let (service, _, _, userChains) = try makeService()
         let pinned = try service.vocabulary().catalogVersion
         FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), catalogVersion: pinned)
-        _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+        let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         let hubId = FoundingStubURLProtocol.hubId
-        XCTAssertEqual(try XCTUnwrap(service.verified(hubId: hubId)).state.catalogVersion, pinned)
-        XCTAssertFalse(try XCTUnwrap(service.verified(hubId: hubId)).state.bundles.contains { $0.bundle == "role-reporter" })
+        XCTAssertEqual(founded.hubId, hubId)
+        let status = try await service.load(hubId: hubId)
+        guard case .verified = status else { throw FoundedChainNotVerified(status: status) }
+        let state = try XCTUnwrap(service.verified(hubId: hubId)).state
+        XCTAssertEqual(state.catalogVersion, pinned)
+        XCTAssertFalse(state.bundles.contains { $0.bundle == "role-reporter" })
         return (service, hubId, pinned, FoundingStubURLProtocol.linkTypes)
     }
 
