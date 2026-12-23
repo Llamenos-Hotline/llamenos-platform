@@ -565,7 +565,7 @@ describe('a group created with no members (#2961 ruling on empty groups)', () =>
     await vol.load(hubId)
     type Pending = { pending: { group: string; departed: string[]; firstMembers: string[] }[] }
     const pending = admin.call<Pending>('rotationPending', { hub: hubId }).pending
-    expect(pending).toEqual([expect.objectContaining({ group: fax.group, departed: [], firstMembers: [vol.pubkey] })])
+    expect(pending).toEqual([expect.objectContaining({ group: fax.group, departed: [], firstMembers: [vol.pubkey], reason: 'first_member' })])
     expect(vol.call<Pending>('rotationPending', { hub: hubId }).pending.map(p => p.group)).toEqual([fax.group])
     expect([...(await keys.chainView(hubId)).pendingRotation]).toEqual([fax.group])
     // Held to the one stall rule a pending group is held to.
@@ -573,7 +573,10 @@ describe('a group created with no members (#2961 ruling on empty groups)', () =>
       .toThrow(/^rotation_pending:/)
 
     // The admin's rotation grants the joiner, with its link.
-    const rotation = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: fax.group }, reason: 'removal' })
+    // A join is signed as a join (#3725): the chain refuses `removal` for it.
+    expect(() => admin.call('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: fax.group }, reason: 'removal' }))
+      .toThrow(/chain_invalid_body/)
+    const rotation = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: fax.group }, reason: 'first_member' })
     expect(rotation.grants.map(g => [g.ownerUser, g.epoch])).toEqual([[vol.pubkey, 2]])
     await chain.append(hubId, rotation.link, { grants: rotation.grants })
     await admin.load(hubId)
