@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { memberKeyFingerprint } from '@/lib/platform'
+import { getDevicePubkeys, memberKeyFingerprint } from '@/lib/platform'
 
 type Derived = { kind: 'pending' } | { kind: 'ok'; fingerprint: string } | { kind: 'invalid' }
 
@@ -37,4 +37,23 @@ export function MemberFingerprint({ pubkey, hint }: { pubkey: string; hint?: str
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   )
+}
+
+/**
+ * This device's own fingerprint, for the member to read to the admin approving them. The
+ * key is the one the device holds (`get_device_pubkeys`, from the Rust CryptoState), never
+ * the server's answer about who this user is: a server that named another key would
+ * otherwise have the member read out the number of the key it wants approved. Nothing is
+ * shown while no device key is loaded.
+ */
+export function OwnKeyFingerprint({ hint }: { hint?: string }) {
+  const [pubkey, setPubkey] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getDevicePubkeys().then(state => { if (!cancelled) setPubkey(state?.signingPubkeyHex ?? null) })
+    return () => { cancelled = true }
+  }, [])
+
+  return pubkey ? <MemberFingerprint pubkey={pubkey} hint={hint} /> : null
 }

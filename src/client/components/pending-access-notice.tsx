@@ -6,7 +6,7 @@ import { useConfig } from '@/lib/config'
 import { getMyPendingHubs } from '@/lib/api'
 import type { PendingHub } from '@protocol/schemas/invites'
 import { loadPendingHubChain, type HubChainStatus } from '@/lib/hub-chain'
-import { MemberFingerprint } from '@/components/member-fingerprint'
+import { OwnKeyFingerprint } from '@/components/member-fingerprint'
 
 /** How often the waiting view checks whether an admin device has signed this user in. */
 export const PENDING_RECHECK_MS = 30_000
@@ -20,7 +20,7 @@ export const PENDING_RECHECK_MS = 30_000
  */
 export function PendingAccessNotice() {
   const { t } = useTranslation()
-  const { isKeyUnlocked, publicKey, refreshProfile } = useAuth()
+  const { isKeyUnlocked, refreshProfile } = useAuth()
   const { refreshMemberHubs } = useConfig()
   const [pending, setPending] = useState<Array<{ hub: PendingHub; status?: HubChainStatus }>>([])
   // The hubs the last check found this user waiting in.
@@ -72,7 +72,7 @@ export function PendingAccessNotice() {
         )
       })}
       {/* The admin approving this user compares this number with theirs (#3971). */}
-      {publicKey && <MemberFingerprint pubkey={publicKey} hint={t('hubChain.fingerprint.own')} />}
+      <OwnKeyFingerprint hint={t('hubChain.fingerprint.own')} />
     </div>
   )
 }
