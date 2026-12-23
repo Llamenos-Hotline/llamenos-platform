@@ -281,6 +281,7 @@ val copyFeatureFiles = tasks.register<Copy>("copyFeatureFiles") {
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/dashboard.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/note-encryption.feature") { into("core") }
     from("${rootProject.projectDir}/../../packages/test-specs/features/core/role-deletion.feature") { into("core") }
+    from("${rootProject.projectDir}/../../packages/test-specs/features/security/tag-create-authorization.feature") { into("security") }
     into("src/androidTest/assets/features")
 }
 

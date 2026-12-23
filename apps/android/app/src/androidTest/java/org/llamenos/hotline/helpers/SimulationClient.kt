@@ -268,6 +268,62 @@ object SimulationClient {
         return pubkey
     }
 
+    /**
+     * Make the existing device identity [pubkey] a user named [name] and a member of [hubId]
+     * holding exactly [roleIds], as the test admin (`POST /api/users`, then a signed
+     * `role_grant` per bundle on the hub's chain) — [createVolunteer] for a key the app holds.
+     */
+    fun addUserToHub(pubkey: String, name: String, hubId: String, roleIds: List<String>) {
+        authorizedRequest("POST", "/api/users", buildJsonObject { put("pubkey", pubkey); put("name", name) }.toString())
+        addHubMember(pubkey, hubId, roleIds)
+    }
+
+    // ─── Hub roles and tags ──────────────────────────────────────
+
+    /**
+     * Create a custom role in [hubId] granting exactly [permissions], as an admin's device does
+     * (#2961): its `{ name, description }` sealed to the hub's `members` group, stored through
+     * `POST /api/hubs/:hubId/settings/roles`. Returns its id. A scenario picks the bundle by what it
+     * grants; nothing here names a seeded role.
+     */
+    fun createHubRole(hubId: String, permissions: List<String>): String {
+        val id = "role-${UUID.randomUUID()}"
+        val sealed = sealHubValue(
+            hubId,
+            "hub-role",
+            id,
+            buildJsonObject {
+                put("name", "Custom ${id.substring(5, 13)}")
+                put("description", "")
+            },
+        )
+        authorizedRequest(
+            "POST",
+            "/api/hubs/$hubId/settings/roles",
+            buildJsonObject {
+                put("id", id)
+                put("permissions", JsonArray(permissions.map { JsonPrimitive(it) }))
+                put("sealed", json.encodeToJsonElement(HubTier.serializer(), sealed))
+            }.toString(),
+        )
+        return id
+    }
+
+    /** The permissions [hubId] lists for its role [roleId], as the server serves them. */
+    fun hubRolePermissions(hubId: String, roleId: String): List<String> {
+        val roles = json.parseToJsonElement(authorizedGet("/api/hubs/$hubId/settings/roles"))
+            .jsonObject.getValue("roles").jsonArray.map { it.jsonObject }
+        val role = checkNotNull(roles.firstOrNull { it["id"]?.jsonPrimitive?.content == roleId }) {
+            "$hubId lists no role $roleId; listed: ${roles.map { it["id"] }}"
+        }
+        return role.getValue("permissions").jsonArray.map { it.jsonPrimitive.content }
+    }
+
+    /** The slugs of [hubId]'s tags, as the hub admin reads them through `GET /api/hubs/:hubId/tags`. */
+    fun hubTagNames(hubId: String): List<String> =
+        json.parseToJsonElement(authorizedGet("/api/hubs/$hubId/tags"))
+            .jsonObject.getValue("tags").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }
+
     /** The pubkeys in [hubId]'s fallback ring group, as the server holds them. */
     fun getFallbackGroup(hubId: String): List<String> =
         json.parseToJsonElement(authorizedGet("/api/hubs/$hubId/shifts/fallback"))

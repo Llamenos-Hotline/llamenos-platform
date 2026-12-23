@@ -76,6 +76,8 @@ Admins always have tag creation. To allow volunteers to create tags inline (the 
 
 The `TagInput` component checks `tags:create` permission to show/hide the inline creation option. No hub settings field needed.
 
+**Amendment (#3247, reader groups #2961): this decision amends E8** (v2 document definitions §9, the write policy the server enforces) by bringing tag creation under it. A tag's label and category are no longer encrypted with the hub key: they are one `hub`-tier value sealed to the hub's `members` reader group (the §Encryption and D5b hub-key wording is superseded for tags). Sealing needs only the current epoch's public key, which the verified hub chain carries, so creating a tag no longer depends on holding a key. A member whose device holds no `members` epoch yet still creates a tag that every granted member opens; it sees the tag's slug until an admin grants it the group. The one refusal is authorization, decided by the server: `POST /api/hubs/:hubId/tags` answers 403 (`required: tags:create`) to a caller whose hub-resolved permissions lack `tags:create`, and stores nothing. The client-side `tags:create` check above only hides the control; it is not the gate. Specified in `packages/test-specs/features/security/tag-create-authorization.feature` (backend, desktop, iOS, Android) and `packages/test-specs/features/platform/mobile/admin/tag-management.feature`.
+
 Additionally, a `teams` permission domain controls team management:
 
 | Permission | Description | Default roles |

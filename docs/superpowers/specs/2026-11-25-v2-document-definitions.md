@@ -250,6 +250,8 @@ truly needs it creates a new type and migrates.
 
 ## 9. E8: the write policy the server enforces — decided
 
+**Amended by #3247 (EP03 D5, tag creation), effective once #3247 merges.** Hub vocabulary has no published definition, but a tag write follows this policy all the same: the server refuses it for want of `tags:create` (403, nothing stored), and the group-keys write guard requires the `hub` tier's header for the `members` group's current epoch. The writer need not hold that epoch, since sealing needs only its public key. Holding a key is never what refuses a tag; the permission is.
+
 The server can't read a sealed definition, but it has to refuse bad writes. Each definition version
 therefore publishes a **policy** made only of opaque ids:
 

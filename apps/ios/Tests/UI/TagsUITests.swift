@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 
 /// BDD tests for the iOS Tag Management feature (#751).
@@ -390,6 +391,108 @@ final class TagsUITests: BaseUITest {
                 "The selected tag should render as a badge with the label this device opened"
             )
         }
+    }
+
+    // MARK: - Scenario: A member without the tag-create permission is refused by the server and nothing is stored
+
+    /// security/tag-create-authorization.feature (#3247). Sealing a tag needs only the members
+    /// epoch's public key, so holding a key no longer refuses a tag — the `tags:create`
+    /// permission does, on the server (EP03 D5, amended by #3247).
+    ///
+    /// The member is a user this test makes with a key it holds, a member of the class hub
+    /// whose only role is a custom one carrying `tags:view` and nothing else — a bundle chosen
+    /// by what it grants, never by a role's name. The member signs its own request
+    /// (`TestAdminHubChain` signs with whichever seed it is given), and the tag it submits is
+    /// sealed correctly to the members group's current epoch, so the server's answer can only
+    /// be about the permission. Nothing stored is read back as the hub admin.
+    func testAMemberWithoutTheTagcreatePermissionIsRefusedByTheServerAndNothingIsStored() {
+        let label = "Refused\(Int(Date().timeIntervalSince1970))"
+        let slug = label.lowercased()
+        var member: TestAdminHubChain?
+        var answer: (status: Int, body: Data)?
+        given("a hub member whose role grants viewing tags but not creating them") {
+            let roleId = "role-\(UUID().uuidString.lowercased())"
+            guard let sealedName = sealHubValue(
+                typeRef: "hub-role", docId: roleId,
+                value: ["name": "Custom \(roleId.dropFirst(5).prefix(8))", "description": ""]
+            ) else { return }
+            TestAdminAPI.send(
+                "POST", "/api/hubs/\(testHubId)/settings/roles",
+                ["id": roleId, "permissions": ["tags:view"], "sealed": sealedName],
+                baseURL: testHubURL
+            )
+            let granted = hubRolePermissions(roleId)
+            XCTAssertTrue(Self.grants(granted, "tags:view"), "The member's role should grant tags:view (holds \(granted))")
+            XCTAssertFalse(
+                Self.grants(granted, "tags:create"),
+                "The member's role must not grant tags:create (holds \(granted)), or a refusal would say nothing"
+            )
+
+            let key = Curve25519.Signing.PrivateKey()
+            let pubkey = key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+            let seedHex = key.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+            // Under a hub the route creates the account only; the hub role is the signed
+            // role grant below (#3133), as tests/api-helpers.ts createUserViaApi does it.
+            TestAdminAPI.send(
+                "POST", "/api/hubs/\(testHubId)/users",
+                ["pubkey": pubkey, "name": "iOS UI Test Tag Member", "phone": "+12125550100", "roleIds": [String]()],
+                baseURL: testHubURL
+            )
+            TestAdminAPI.setMemberBundles(pubkey: pubkey, hubId: testHubId, roleIds: [roleId], baseURL: testHubURL)
+            do {
+                member = try TestAdminHubChain(seedHex: seedHex, baseURL: testHubURL, timeout: BaseUITest.eventBackstop)
+            } catch {
+                XCTFail("Could not make the member's signer: \(error)")
+            }
+        }
+        when("that member submits a tag sealed to the hub's members group") {
+            guard let member else { return }
+            let id = UUID().uuidString.lowercased()
+            guard let sealed = sealHubValue(typeRef: "tag", docId: id, value: ["label": label, "category": NSNull()]) else { return }
+            do {
+                answer = try member.send(
+                    method: "POST", path: "/api/hubs/\(testHubId)/tags",
+                    body: ["id": id, "name": slug, "color": "#ef4444", "sealed": sealed]
+                )
+            } catch {
+                XCTFail("The member's tag create never got an answer: \(error)")
+            }
+        }
+        then("the server refuses the tag for want of the tag-create permission") {
+            guard let answer else {
+                XCTFail("No answer to the member's tag create")
+                return
+            }
+            let text = String(decoding: answer.body, as: UTF8.self)
+            XCTAssertEqual(answer.status, 403, "The server should refuse the member's tag (body: \(text))")
+            let json = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any]
+            XCTAssertEqual(json?["required"] as? String, "tags:create", "The refusal should name the missing permission (body: \(text))")
+        }
+        and("the hub admin reading the hub's tags through the API finds no such tag") {
+            XCTAssertNil(persistedTag(slug: slug), "The server stored a tag for a member without tags:create")
+        }
+    }
+
+    /// The permissions the class hub lists for its role `roleId`, as the server serves them.
+    private func hubRolePermissions(_ roleId: String) -> [String] {
+        guard let data = TestAdminAPI.send("GET", "/api/hubs/\(testHubId)/settings/roles", baseURL: testHubURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let roles = json["roles"] as? [[String: Any]] else {
+            XCTFail("GET /api/hubs/\(testHubId)/settings/roles did not return { roles: [...] }")
+            return []
+        }
+        guard let role = roles.first(where: { $0["id"] as? String == roleId }) else {
+            XCTFail("The hub lists no role \(roleId)")
+            return []
+        }
+        return role["permissions"] as? [String] ?? []
+    }
+
+    /// Whether `granted` confers `required`: the exact id, `*`, or its domain's `<domain>:*` —
+    /// the server's matcher (`permissionGranted`, packages/shared/permissions.ts) for these ids.
+    private static func grants(_ granted: [String], _ required: String) -> Bool {
+        let domain = required.split(separator: ":").first.map(String.init) ?? required
+        return granted.contains(required) || granted.contains("*") || granted.contains("\(domain):*")
     }
 
     // MARK: - Scenario: Tags admin is hidden without the tags:view permission
