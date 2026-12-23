@@ -2829,10 +2829,6 @@ export const ALLOWED: Readonly<Record<string, string>> = {
     'operational tooling its self-test imports: the mkdtempSync dir is removed in a finally, and it also runs standalone outside any test runner',
   'scripts/release/check-desktop-voice-artifact.ts':
     'operational tooling its self-test imports: every mkdtempSync is removed in a finally (cleanupScratch retries on Windows), and it also runs standalone',
-  'packages/protocol/tools/trust-release.test.ts':
-    'trust anchor: it leaks, but converting it changes a trust anchor and needs the human release sign-off — #3895 does that conversion; drop this entry when it lands',
-  'packages/protocol/tools/trust-snapshot.test.ts':
-    'trust anchor: it leaks, but converting it changes a trust anchor and needs the human release sign-off — #3895 does that conversion; drop this entry when it lands',
 }
 
 /**
