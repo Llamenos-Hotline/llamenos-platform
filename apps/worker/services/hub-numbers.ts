@@ -319,10 +319,13 @@ export async function loadChannelAssignments(db: Executor): Promise<{
   const activeHubIds = await loadActiveHubIds(db)
   const assigned = new Map((await db.select().from(channelAssignments)).map((r) => [r.channel, r.hubId]))
   const channels = configuredChannels(settings?.messagingConfig).map(({ channel, identity }): ChannelIdentity => {
+    // As `bindDeliveryToHub` reads it: a hub that is no longer active can take nothing,
+    // and a channel still held by one is refused, not handed to the hub that remains.
     const owner = assigned.get(channel)
-    const hubId = owner !== undefined && activeHubIds.includes(owner) ? owner : null
-    const status = hubId !== null ? 'assigned' : activeHubIds.length === 1 ? 'only-hub' : 'unassigned'
-    return { channel, identity, hubId, status }
+    if (owner === undefined) return { channel, identity, hubId: null, status: activeHubIds.length === 1 ? 'only-hub' : 'unassigned' }
+    return activeHubIds.includes(owner)
+      ? { channel, identity, hubId: owner, status: 'assigned' }
+      : { channel, identity, hubId: null, status: 'unassigned' }
   })
   const numberRows = await db.select().from(hubNumbers).orderBy(asc(hubNumbers.createdAt), asc(hubNumbers.number))
   return {

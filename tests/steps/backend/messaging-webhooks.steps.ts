@@ -11,6 +11,7 @@ import { expect, type APIRequestContext } from '@playwright/test'
 import { ADMINS_GROUP, THREAD_CHANNELS, type ThreadGenerationsResponse } from '@protocol/schemas/sealed'
 import type { MessagingChannelType } from '@shared/types'
 import type { MessagingConfig } from '@protocol/schemas/settings'
+import type { ChannelAssignmentsResponse, HubWriteResponse } from '@protocol/schemas/provider-setup'
 import { Given, When, Then, After, getState, setState } from './fixtures'
 import { getScenarioState } from './common.steps'
 import { writeGlobalMessagingConfig } from './global-messaging-config'
@@ -112,6 +113,12 @@ interface State {
   replies?: Reply[]
   wroteGlobalProvider: boolean
   storeFails: boolean
+  /** What the instance administrator was last shown of the channel and number assignments. */
+  assignments?: ChannelAssignmentsResponse
+  /** The answer to archiving the hub. */
+  archived?: HubWriteResponse
+  /** The status of the assignment the scenario last tried. */
+  assignmentStatus?: number
 }
 
 function getWebhooks(world: Record<string, unknown>): State {
@@ -574,6 +581,7 @@ Given('a second hub has its own admin', async ({ request, world }) => {
   const hubId = await createHubViaApi(request, uniqueName('bdd-second-hub'))
   state.createdHubs.push(hubId)
   state.second = { hubId, admin: await createHubAdmin(request, state, hubId) }
+  await TestDB.deleteChannelAssignmentsNotHeldBy(state.hubId)
 })
 
 Given('the message is for a hub whose reader groups do not exist yet', async ({ request, world }) => {
@@ -592,9 +600,19 @@ Given('the message is for a hub whose reader groups do not exist yet', async ({ 
   expect(epochs.data.groups.filter((g) => g.kind === ADMINS_GROUP.kind && g.subject === ADMINS_GROUP.subject)).toEqual([])
 })
 
+Given('the channel is given to a hub made for this scenario', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const hubId = await createHubViaApi(request, uniqueName('bdd-own-hub'))
+  state.createdHubs.push(hubId)
+  await giveChannelTo(request, state, hubId)
+  await TestDB.deleteChannelAssignmentsNotHeldBy(hubId)
+})
+
 Given('no hub has been given the channel', async ({ request, world }) => {
   const state = getWebhooks(world)
   await setInstanceAssignment(request, state, state.hubId, false)
+  // A number's channel can still be held by the hub that was alone when another was made (#3954).
+  await TestDB.deleteChannelAssignments()
 })
 
 // ── When ────────────────────────────────────────────────────────────
@@ -712,6 +730,132 @@ When("the second hub's admin claims the channel for their own hub", async ({ req
     : [{ numbers: [state.receivingNumber] }, 200]
   const { status } = await apiPut(request, `/hubs/${hubId}/provider-setup/numbers`, claim, admin.seedHex)
   expect(status).toBe(expected)
+})
+
+// ── Assigning channels and numbers from the app (#3954) ─────────────
+
+/** The instance administrator's view of every channel and number. */
+async function readAssignments(request: APIRequestContext, state: State): Promise<ChannelAssignmentsResponse> {
+  const { status, data } = await apiGet<ChannelAssignmentsResponse>(request, '/provider-setup/channel-assignments')
+  expect(status).toBe(200)
+  state.assignments = data
+  return data
+}
+
+/** Give the scenario's channel to `hubId` as the app does, and keep the answer: the channel list after the change. */
+async function assignChannelTo(request: APIRequestContext, state: State, hubId: string, seedHex?: string): Promise<void> {
+  const { status, data } = await apiPut<ChannelAssignmentsResponse>(request, '/provider-setup/channel-assignments', { channel: state.channel, hubId }, seedHex)
+  state.assignmentStatus = status
+  if (status === 200) state.assignments = data
+}
+
+async function assignNumberTo(request: APIRequestContext, state: State, hubId: string | null): Promise<void> {
+  const { status, data } = await apiPut<ChannelAssignmentsResponse>(request, '/provider-setup/number-assignments', { number: state.receivingNumber, hubId })
+  expect(status, JSON.stringify(data)).toBe(200)
+  state.assignments = data
+}
+
+const listedChannel = (state: State) => {
+  const entry = state.assignments?.channels.find((c) => c.channel === state.channel)
+  if (!entry) throw new Error(`The channel list does not show ${state.channel}: ${JSON.stringify(state.assignments)}`)
+  return entry
+}
+
+const numberHub = (state: State) => state.assignments?.numbers.find((n) => n.number === state.receivingNumber)?.hubId
+
+When('the instance administrator lists the channel assignments', async ({ request, world }) => {
+  await readAssignments(request, getWebhooks(world))
+})
+
+When('the instance administrator assigns the channel to the hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await assignChannelTo(request, state, state.hubId)
+})
+
+When('the instance administrator assigns the channel to the second hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await assignChannelTo(request, state, state.second!.hubId)
+})
+
+When("the second hub's admin tries to assign the channel to their hub", async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const { hubId, admin } = state.second!
+  await assignChannelTo(request, state, hubId, admin.seedHex)
+})
+
+When('the instance administrator gives the receiving number to the hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await assignNumberTo(request, state, state.hubId)
+})
+
+When('the instance administrator gives the receiving number to the second hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await assignNumberTo(request, state, state.second!.hubId)
+})
+
+When('the instance administrator releases the receiving number', async ({ request, world }) => {
+  await assignNumberTo(request, getWebhooks(world), null)
+})
+
+When('the instance administrator archives the hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  const { status, data } = await apiPatch<HubWriteResponse>(request, `/hubs/${state.hubId}`, { status: 'archived' })
+  expect(status).toBe(200)
+  state.archived = data
+})
+
+Then('the channel is listed as unassigned', ({ world }) => {
+  expect(listedChannel(getWebhooks(world))).toMatchObject({ hubId: null, status: 'unassigned' })
+})
+
+Then('the channel is listed as assigned to the hub', ({ world }) => {
+  const state = getWebhooks(world)
+  expect(listedChannel(state)).toMatchObject({ hubId: state.hubId, status: 'assigned' })
+})
+
+Then('the channel is listed as assigned to the second hub', ({ world }) => {
+  const state = getWebhooks(world)
+  expect(listedChannel(state)).toMatchObject({ hubId: state.second!.hubId, status: 'assigned' })
+})
+
+Then('the channel is assigned to no hub', ({ world }) => {
+  expect(listedChannel(getWebhooks(world)).hubId).toBeNull()
+})
+
+Then('nothing is listed under the hub', ({ world }) => {
+  const state = getWebhooks(world)
+  expect(state.assignments!.channels.filter((c) => c.hubId === state.hubId)).toEqual([])
+  expect(state.assignments!.numbers.filter((n) => n.hubId === state.hubId)).toEqual([])
+})
+
+Then('the receiving number is listed under the hub', ({ world }) => {
+  const state = getWebhooks(world)
+  expect(numberHub(state)).toBe(state.hubId)
+})
+
+Then('the receiving number is listed under the second hub', ({ world }) => {
+  const state = getWebhooks(world)
+  expect(numberHub(state)).toBe(state.second!.hubId)
+})
+
+Then('the receiving number is listed under no hub', ({ world }) => {
+  expect(numberHub(getWebhooks(world))).toBeUndefined()
+})
+
+Then("the archive reports the hub's assignment released", ({ world }) => {
+  const state = getWebhooks(world)
+  const released = state.archived?.assignments?.released
+  expect(released?.hubId).toBe(state.hubId)
+  if (isNumberless(state.channel)) expect(released?.channels).toEqual([state.channel])
+  else expect(released?.numbers).toEqual([state.receivingNumber])
+})
+
+Then('the assignment is refused as forbidden', ({ world }) => {
+  expect(getWebhooks(world).assignmentStatus).toBe(403)
+})
+
+Then('the assignment is refused as a conflict', ({ world }) => {
+  expect(getWebhooks(world).assignmentStatus).toBe(409)
 })
 
 When('the instance administrator gives the channel to the hub', async ({ request, world }) => {
