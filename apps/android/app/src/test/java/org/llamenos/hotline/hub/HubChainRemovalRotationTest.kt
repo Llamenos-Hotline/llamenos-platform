@@ -30,6 +30,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
 import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.SealedConstants
+import org.llamenos.protocol.ShippedRoles
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -87,6 +88,21 @@ class HubChainRemovalRotationTest {
 
     /** The reader purposes the crate names only from catalogue version 2 on. */
     private val purposesFrom2 = setOf("shift-availability")
+
+    /** The newest catalogue version the stub crate knows: the one its genesis pins. */
+    private val crateCatalog = 2
+
+    /** The founder bundles `GET /hubs/founding` serves: the shipped hub-admin role, at the crate's catalogue. */
+    private var foundingServed = """{"bundles":[${shippedBundle("role-hub-admin", crateCatalog)}],"catalogVersion":$crateCatalog}"""
+
+    /** What `GET /hubs/:hubId/bundles` serves; null when a test never asks for it. */
+    private var bundlesServed: String? = null
+
+    /** How many hubs the server was asked to create. */
+    private var hubsCreated = 0
+
+    private fun shippedBundle(bundle: String, version: Int, extra: List<String> = emptyList()) =
+        """{"bundle":"$bundle","permissions":${strings(ShippedRoles.permissions(bundle, version)!! + extra)}}"""
 
     /** The rotation policies the chain declares: group id to period in days. */
     private val rotations = mutableMapOf<String, Int>()
@@ -203,7 +219,7 @@ class HubChainRemovalRotationTest {
                 "vocabulary" -> {
                     val at = parse(firstArg())["catalogVersion"]?.jsonPrimitive?.int ?: 2
                     val known = readerPurposes.filterKeys { at >= 2 || it !in purposesFrom2 }
-                    """{"roleManagement":"hubs:manage-members","readerPurposes":${Json.encodeToString(known)}}"""
+                    """{"roleManagement":"hubs:manage-members","readerPurposes":${Json.encodeToString(known)},"catalogVersion":$crateCatalog}"""
                 }
                 else -> error("unexpected hub-chain op $op")
             }
@@ -269,10 +285,10 @@ class HubChainRemovalRotationTest {
         MountedRoutes(
             Route("GET", "/api/hubs/:hubId/chain") { json("""{"links":[{"seq":1}],"hasMore":false}""") },
             // The founder role: role management, the permission that authorises a purpose group.
-            Route("GET", "/api/hubs/founding") {
-                json("""{"bundles":[{"bundle":"role-hub-admin","permissions":["hubs:manage-members"]}],"catalogVersion":1}""")
-            },
+            Route("GET", "/api/hubs/founding") { json(foundingServed) },
+            Route("GET", "/api/hubs/:hubId/bundles") { json(bundlesServed ?: error("unexpected bundles request")) },
             Route("POST", "/api/hubs") { call ->
+                hubsCreated++
                 hub = parse(call.body).string("id")
                 json("""{"hub":{"id":"$hub","name":"New hub"}}""", 201)
             },
@@ -874,5 +890,53 @@ class HubChainRemovalRotationTest {
         runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, service.verified.value[hub]?.state ?: state()) }
         assertEquals(purposeGroupsOfANewHub.map { "create:g-$it" }, appended.filter { it.startsWith("create:") })
         assertEquals(null, notice())
+    }
+
+    // #3949: a mobile signer signs a server-named bundle set only at the catalogue version
+    // the crate pins (founding) or the chain it verified is at (any other write), and a
+    // shipped role's set only as this client ships it — as desktop does.
+
+    @Test
+    fun `founding refuses bundles expanded at a catalogue the crate's genesis does not pin`() {
+        newHub()
+        foundingServed = """{"bundles":[${shippedBundle("role-hub-admin", 1)}],"catalogVersion":1}"""
+        assertThrows(HubChainService.CatalogMismatchException::class.java) { runBlocking { service.foundHub(founding) } }
+        assertEquals(0, hubsCreated)
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `founding refuses a shipped founder role whose set is not the role's own`() {
+        newHub()
+        foundingServed = """{"bundles":[${shippedBundle("role-hub-admin", crateCatalog, listOf("system:manage-instance"))}],"catalogVersion":$crateCatalog}"""
+        assertThrows(HubChainService.NotTheRolesOwnException::class.java) { runBlocking { service.foundHub(founding) } }
+        assertEquals(0, hubsCreated)
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `a bundle the server expanded at a catalogue the verified chain is not at is never signed`() {
+        signerPermissions = listOf("*")
+        // The chain this device verified is at version 1; the server answers at version 2.
+        bundlesServed = """{"bundles":[${shippedBundle("role-reporter", 2)}],"catalogVersion":2}"""
+        assertThrows(HubChainService.CatalogMismatchException::class.java) { setBundles(listOf("role-reporter")) }
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `a shipped role's bundle carrying more than the role's own set is never signed`() {
+        signerPermissions = listOf("*")
+        bundlesServed = """{"bundles":[${shippedBundle("role-reporter", 1, listOf("notes:read-all"))}],"catalogVersion":1}"""
+        assertThrows(HubChainService.NotTheRolesOwnException::class.java) { setBundles(listOf("role-reporter")) }
+        assertEquals(emptyList<String>(), appended)
+    }
+
+    @Test
+    fun `a shipped role's own set at the verified chain's catalogue is signed`() {
+        signerPermissions = listOf("*")
+        chainCatalog = 2
+        bundlesServed = """{"bundles":[${shippedBundle("role-reporter", 2)}],"catalogVersion":2}"""
+        setBundles(listOf("role-reporter"))
+        assertEquals("bundlePolicy", appended.firstOrNull())
     }
 }

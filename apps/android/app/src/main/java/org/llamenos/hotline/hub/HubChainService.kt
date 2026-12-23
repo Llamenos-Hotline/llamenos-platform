@@ -39,7 +39,9 @@ import org.llamenos.protocol.ChainHead
 import org.llamenos.protocol.HubChainState
 import org.llamenos.protocol.HubChainVerified
 import org.llamenos.protocol.InviteAnchor
+import org.llamenos.protocol.HubFoundingBundle
 import org.llamenos.protocol.HubFoundingResponse
+import org.llamenos.protocol.ShippedRoles
 import org.llamenos.protocol.InviterSignature
 import org.llamenos.protocol.SignedHubInvite
 import javax.inject.Inject
@@ -595,7 +597,12 @@ class HubChainService @Inject constructor(
 
     /** The permission ids the chain evaluates, from the crate — never restated here. */
     @Serializable
-    data class Vocabulary(val roleManagement: String, val readerPurposes: Map<String, List<String>>)
+    data class Vocabulary(
+        val roleManagement: String,
+        val readerPurposes: Map<String, List<String>>,
+        /** The newest catalogue version the crate knows: the one a genesis it builds pins. */
+        val catalogVersion: Int,
+    )
 
     /**
      * The newest vocabulary, or — given a chain's [catalogVersion] — the one that chain
@@ -618,11 +625,15 @@ class HubChainService @Inject constructor(
     class BundleNotGrantableException(bundle: String) : IllegalStateException("Bundle $bundle cannot be granted in this hub")
     class BeyondSignerException(bundle: String, permissions: List<String>) :
         IllegalStateException("Bundle $bundle would grant permissions this device does not hold: ${permissions.joinToString()}")
+    class CatalogMismatchException(served: Int, expected: Int) :
+        IllegalStateException("The server expanded these bundles at catalogue $served; this device signs them at catalogue $expected")
+    class NotTheRolesOwnException(bundle: String) : IllegalStateException("The server's permissions for $bundle are not the role's own")
 
     /**
      * Policy intents defining whichever of [bundleIds] the chain lacks. The server
      * names each set but this device signs it, so no bundle may declare a
-     * permission the signer does not hold.
+     * permission the signer does not hold, and each set must pass [assertSignable]
+     * at the verified chain's catalogue version.
      */
     private suspend fun missingBundlePolicies(hubId: String, signer: String, state: HubChainState, bundleIds: List<String>): List<JsonObject> {
         val defined = state.bundles.map { it.bundle }.toSet()
@@ -632,6 +643,7 @@ class HubChainService @Inject constructor(
         val own = permissionsOf(signer, state)
         return missing.map { bundle ->
             val def = catalog.bundles.firstOrNull { it.bundle == bundle } ?: throw BundleNotGrantableException(bundle)
+            assertSignable(listOf(def), catalog.catalogVersion, state.catalogVersion ?: 1)
             val beyond = when {
                 own == null -> def.permissions
                 "*" in own -> emptyList()
@@ -861,6 +873,9 @@ class HubChainService @Inject constructor(
     suspend fun foundHub(fields: JsonObject) {
         val founder = cryptoService.signingPubkeyHex ?: error("Device is locked")
         val founding = apiService.request<HubFoundingResponse>("GET", "/api/hubs/founding")
+        // The crate pins the newest catalogue it knows in the genesis it builds; the
+        // founder bundles must be expanded at that same version (#3648, #3949).
+        assertSignable(founding.bundles, founding.catalogVersion, vocabulary().catalogVersion)
         val head = ownHead(founder)
         val hubId = java.util.UUID.randomUUID().toString().lowercase()
         val genesis = sign(hubId, null, founder, head, buildJsonObject {
@@ -923,6 +938,21 @@ class HubChainService @Inject constructor(
         fun permissionsOf(user: String, state: HubChainState): List<String>? {
             if (state.bootstrap == 1 && state.founder == user) return listOf("*")
             return state.members.firstOrNull { it.user == user }?.permissions
+        }
+
+        /**
+         * Refuse to sign bundle sets the server named unless they were expanded at
+         * [catalogVersion] — the version the crate pins in a genesis, or the one this
+         * device VERIFIED the chain at, never the one the server says (#3648, #3949) —
+         * and a shipped default role's set is exactly the one this client ships for it
+         * at that version ([ShippedRoles]). Desktop's `assertShippedBundle` is the same.
+         */
+        fun assertSignable(bundles: List<HubFoundingBundle>, served: Int, catalogVersion: Int) {
+            if (served != catalogVersion) throw CatalogMismatchException(served, catalogVersion)
+            for (b in bundles) {
+                if (!ShippedRoles.isShipped(b.bundle)) continue
+                if (ShippedRoles.permissions(b.bundle, catalogVersion) != b.permissions.sorted()) throw NotTheRolesOwnException(b.bundle)
+            }
         }
 
         internal const val KEY_ANCHORS = "hub-chain-anchors"
