@@ -17,6 +17,7 @@ import { requirePermission } from '../middleware/permission-guard'
 import { rateLimit } from '../middleware/rate-limit'
 import { classifyNtfyEndpoint, configuredOrigin, ntfyOriginPolicyFromEnv } from '../lib/ntfy-origin'
 import type { Env } from '../types'
+import { getConnectionManager } from '../lib/ws-manager'
 
 const devicesRoutes = new Hono<AppEnv>()
 
@@ -65,16 +66,11 @@ devicesRoutes.get('/',
   }),
   async (c) => {
     const pubkey = c.get('pubkey')
-    const sessionToken = c.get('sessionToken')
+    // The device making this request: the key that signed it, or the device
+    // its session belongs to (#3945).
+    const currentDevicePubkey = c.get('devicePubkey')
     const services = c.get('services')
     const deviceList = await services.identity.listDevices(pubkey)
-
-    // Determine which device ID belongs to the current session
-    let currentDeviceId: string | null = null
-    if (sessionToken) {
-      const sessionInfo = await services.identity.getSessionDeviceId(sessionToken)
-      currentDeviceId = sessionInfo
-    }
 
     return c.json({
       devices: deviceList.map(d => ({
@@ -89,7 +85,7 @@ devicesRoutes.get('/',
         registeredAt: d.registeredAt.toISOString(),
         lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
         lastIpHash: d.lastIpHash ?? null,
-        isCurrent: currentDeviceId !== null && d.id === currentDeviceId,
+        isCurrent: d.ed25519Pubkey?.toLowerCase() === currentDevicePubkey,
       })),
     })
   })
@@ -309,6 +305,10 @@ devicesRoutes.post('/:id/revoke',
     })
 
     if (!result) return c.json({ error: 'Device not found' }, 404)
+
+    // Its relay sockets close now, not at the next membership revalidation:
+    // the relay authenticates by signing key, which is now revoked (#3945).
+    if (result.devicePubkey) getConnectionManager()?.terminateUser(result.devicePubkey, 'device_revoked')
 
     return c.json({
       revoked: true,

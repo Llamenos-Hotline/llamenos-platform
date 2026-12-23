@@ -401,6 +401,9 @@ const wsHandler = createWsHandler()
 
 /** Look up user hub memberships for WS auth */
 async function lookupUserHubs(pubkey: string): Promise<{ hubs: string[] } | null> {
+  // The relay authenticates by signing key; a revoked device's key is refused
+  // at auth and its socket closed at the next revalidation (#3945).
+  if (await services.identity.isDeviceKeyRevoked(pubkey)) return null
   const user = await services.identity.getUserInternal(pubkey)
   if (!user || !user.active) return null
   // The same membership rule GET /api/auth/me hands event keys by (#2999).

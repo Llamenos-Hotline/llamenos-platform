@@ -71,10 +71,10 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
   if (!authResult && c.env.ENVIRONMENT === 'development' && c.env.DEV_AUTH_BYPASS === 'true') {
     const devAuthHeader = c.req.header('Authorization') ?? null
     const authPayload = parseAuthHeader(devAuthHeader)
-    if (authPayload?.pubkey && validateToken(authPayload)) {
+    if (authPayload?.pubkey && validateToken(authPayload) && !(await services.identity.isDeviceKeyRevoked(authPayload.pubkey))) {
       const user = await services.identity.getUserInternal(authPayload.pubkey)
       if (user && user.active !== false) {
-        authResult = { pubkey: authPayload.pubkey, user }
+        authResult = { pubkey: authPayload.pubkey, user, devicePubkey: authPayload.pubkey.toLowerCase() }
         reqLog.warn('DEV_AUTH_BYPASS active — signature verification skipped', {
           pubkeyPrefix: authPayload.pubkey.slice(0, 8),
         })
@@ -131,6 +131,7 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
   const permissions = resolvePermissions(authResult.user.roles, allRoles)
 
   c.set('pubkey', authResult.pubkey)
+  c.set('devicePubkey', authResult.devicePubkey)
   c.set('user', authResult.user)
   c.set('permissions', permissions)
   c.set('allRoles', allRoles)

@@ -8,7 +8,7 @@
  * holds refuses the write. No native FFI here, so identity.ts can import it
  * statically.
  */
-import { asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { deviceKeyClaims, sigchainLinks, users } from '../db/schema'
 
@@ -94,6 +94,49 @@ export async function claimDeviceKeys(
     .from(deviceKeyClaims)
     .where(inArray(deviceKeyClaims.key, unique.map(k => k.key)))
   if (held.some(h => h.userPubkey !== userPubkey)) throw new DeviceKeyReusedError()
+}
+
+/**
+ * Mark a revoked device's keys revoked (#3945), inside the revoking
+ * transaction. The device row is deleted; the claim is what outlives it, so it
+ * is what every later authentication and registration consults. A key with no
+ * claim yet (a device registered before claims existed) is claimed revoked; a
+ * key another user holds is left alone, and revoking twice keeps the first time.
+ */
+export async function revokeDeviceKeys(
+  tx: Tx,
+  userPubkey: string,
+  keys: readonly DeviceKeyClaim[],
+): Promise<void> {
+  if (keys.length === 0) return
+  const unique = [...new Map(keys.map(k => [k.key.toLowerCase(), { key: k.key.toLowerCase(), kind: k.kind }])).values()]
+  await tx
+    .insert(deviceKeyClaims)
+    .values(unique.map(k => ({ key: k.key, userPubkey, kind: k.kind, revokedAt: sql`now()` })))
+    .onConflictDoUpdate({
+      target: deviceKeyClaims.key,
+      set: { revokedAt: sql`coalesce(${deviceKeyClaims.revokedAt}, now())` },
+      setWhere: eq(deviceKeyClaims.userPubkey, userPubkey),
+    })
+}
+
+/** The keys among `keys` whose device was revoked (#3945), lowercased. */
+export async function revokedDeviceKeysAmong(db: Database | Tx, keys: readonly string[]): Promise<string[]> {
+  if (keys.length === 0) return []
+  const rows = await db
+    .select({ key: deviceKeyClaims.key })
+    .from(deviceKeyClaims)
+    .where(and(inArray(deviceKeyClaims.key, keys.map(k => k.toLowerCase())), isNotNull(deviceKeyClaims.revokedAt)))
+  return rows.map(r => r.key)
+}
+
+/** A registration named a key whose device was revoked (#3945). */
+export class DeviceKeyRevokedError extends Error {
+  readonly status = 409 as const
+  constructor() {
+    super('device key belongs to a revoked device and cannot be registered again (#3945)')
+    this.name = 'DeviceKeyRevokedError'
+  }
 }
 
 /** The sigchain link types that put a device on a user's chain. */

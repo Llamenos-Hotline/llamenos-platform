@@ -39,9 +39,10 @@ sessionRoutes.get('/',
 
     const userSessions = await services.identity.listSessions(pubkey)
     return c.json({
-      sessions: userSessions.map(s => ({
+      sessions: userSessions.map(({ session: s, deviceId }) => ({
         id: s.id,
-        deviceId: (s.deviceInfo as Record<string, unknown>)?.deviceId ?? null,
+        // The registered device the session belongs to (#3945).
+        deviceId,
         platform: (s.deviceInfo as Record<string, unknown>)?.platform ?? null,
         userAgent: (s.deviceInfo as Record<string, unknown>)?.userAgent ?? null,
         ipHash: (s.deviceInfo as Record<string, unknown>)?.ipHash ?? null,

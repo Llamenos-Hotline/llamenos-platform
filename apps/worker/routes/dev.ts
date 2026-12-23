@@ -287,7 +287,7 @@ dev.post('/test-add-webauthn-credential', async (c) => {
     label: 'Test Passkey (BDD)',
     createdAt: new Date().toISOString(),
     lastUsedAt: new Date().toISOString(),
-  })
+  }, pubkey)
   return c.json({ ok: true, credentialId })
 })
 
@@ -302,12 +302,14 @@ dev.post('/test-add-webauthn-credential', async (c) => {
 dev.post('/test-create-session', async (c) => {
   const denied = devRouteDenied(c)
   if (denied) return denied
-  const body = await c.req.json().catch(() => ({})) as { pubkey?: string }
+  // `devicePubkey` names the device the session belongs to (#3945); by default
+  // the user's own key, the device that signs as them.
+  const body = await c.req.json().catch(() => ({})) as { pubkey?: string; devicePubkey?: string }
   if (!body.pubkey) {
     return c.json({ error: 'pubkey is required' }, 400)
   }
   const services = c.get('services')
-  const session = await services.identity.createSession(body.pubkey)
+  const session = await services.identity.createSession(body.pubkey, body.devicePubkey ?? body.pubkey)
   return c.json({ token: session.token, pubkey: session.pubkey })
 })
 

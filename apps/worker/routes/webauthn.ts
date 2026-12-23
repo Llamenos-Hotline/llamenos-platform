@@ -110,7 +110,11 @@ webauthn.post('/login/verify',
         counter: verification.authenticationInfo.newCounter,
         lastUsedAt: new Date().toISOString(),
       })
-      const session = await services.identity.createSession(matched.ownerPubkey)
+      // The session belongs to the device that registered the passkey (#3945).
+      // A passkey from before devices were recorded belongs to none and signs
+      // nobody in; createSession refuses a revoked device.
+      if (!matched.devicePubkey) return c.json({ error: 'Authentication failed' }, 401)
+      const session = await services.identity.createSession(matched.ownerPubkey, matched.devicePubkey)
       await audit(services.audit, 'webauthnLogin', matched.ownerPubkey, { credId: matched.id }, { request: c.req.raw, hmacSecret: c.env.HMAC_SECRET }, null)
       return c.json({ token: session.token, pubkey: session.pubkey })
     } catch {
@@ -209,7 +213,8 @@ webauthn.post('/register/verify',
         createdAt: new Date().toISOString(),
         lastUsedAt: new Date().toISOString(),
       }
-      await services.identity.addWebAuthnCredential(pubkey, newCred)
+      // The passkey belongs to the device registering it (#3945).
+      await services.identity.addWebAuthnCredential(pubkey, newCred, c.get('devicePubkey'))
       await audit(services.audit, 'webauthnRegistered', pubkey, { credId: newCred.id, label: body.label }, { request: c.req.raw, hmacSecret: c.env.HMAC_SECRET }, null)
       return c.json({ ok: true })
     } catch {

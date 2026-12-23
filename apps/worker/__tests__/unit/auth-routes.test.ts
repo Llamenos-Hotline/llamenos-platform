@@ -124,6 +124,7 @@ function createApp(userOverrides: Record<string, unknown> = {}) {
     identity: {
       getUser: vi.fn().mockResolvedValue(user),
       getUserInternal: vi.fn().mockResolvedValue(user),
+      isDeviceKeyRevoked: vi.fn().mockResolvedValue(false),
       hasAdmin: vi.fn().mockResolvedValue({ hasAdmin: false }),
       bootstrapAdmin: vi.fn().mockResolvedValue(undefined),
       updateUser: vi.fn().mockResolvedValue(undefined),
@@ -216,7 +217,7 @@ describe('auth routes', () => {
 
       expect(res.status).toBe(401)
       expect(await res.json()).toEqual({ error: 'Authentication failed' })
-      expect(services.identity.getUser).not.toHaveBeenCalled()
+      expect(services.identity.getUserInternal).not.toHaveBeenCalled()
     })
 
     it('answers 503, not 401, when it cannot tell whether the request was used', async () => {
@@ -224,7 +225,7 @@ describe('auth routes', () => {
       const { app, services } = createApp()
 
       expect((await login(app)).status).toBe(503)
-      expect(services.identity.getUser).not.toHaveBeenCalled()
+      expect(services.identity.getUserInternal).not.toHaveBeenCalled()
     })
 
     it('does not spend a request whose signature is wrong', async () => {
@@ -233,6 +234,20 @@ describe('auth routes', () => {
 
       expect((await login(app)).status).toBe(401)
       expect(mockConsumeAuthToken).not.toHaveBeenCalled()
+    })
+
+    // #3945: a revoked device's key gets the uniform refusal, before any lookup.
+    it('refuses the key of a revoked device exactly as any other failure', async () => {
+      mockVerifyAuthToken.mockResolvedValue(true)
+      const { app, services } = createApp()
+      services.identity.isDeviceKeyRevoked.mockResolvedValue(true)
+
+      const res = await login(app)
+
+      expect(res.status).toBe(401)
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
+      expect(services.identity.isDeviceKeyRevoked).toHaveBeenCalledWith('aabb1122eeff3344')
+      expect(services.identity.getUserInternal).not.toHaveBeenCalled()
     })
 
     it('refuses a deactivated account, and does not restore its admin role', async () => {
@@ -263,7 +278,7 @@ describe('auth routes', () => {
     it('returns 401 for unregistered pubkey', async () => {
       mockVerifyAuthToken.mockResolvedValue(true)
       const { app, services } = createApp()
-      services.identity.getUser.mockRejectedValue(new Error('not found'))
+      services.identity.getUserInternal.mockResolvedValue(null)
 
       const res = await app.request('/auth/login', {
         method: 'POST',

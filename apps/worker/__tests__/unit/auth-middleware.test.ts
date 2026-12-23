@@ -72,6 +72,7 @@ function makeServices(overrides: Record<string, unknown> = {}) {
   return {
     identity: {
       getUserInternal: vi.fn(),
+      isDeviceKeyRevoked: vi.fn().mockResolvedValue(false),
       getWebAuthnSettings: vi.fn().mockResolvedValue({ requireForAdmins: false, requireForUsers: false }),
       getWebAuthnCredentials: vi.fn().mockResolvedValue({ credentials: [] }),
       ...overrides,
@@ -99,7 +100,7 @@ function createApp() {
     await next()
   })
   app.use('*', auth)
-  app.get('/test', (c) => c.json({ ok: true, pubkey: c.get('pubkey'), permissions: c.get('permissions'), sessionToken: c.get('sessionToken') }))
+  app.get('/test', (c) => c.json({ ok: true, pubkey: c.get('pubkey'), devicePubkey: c.get('devicePubkey'), permissions: c.get('permissions'), sessionToken: c.get('sessionToken') }))
 
   return { app, services }
 }
@@ -179,18 +180,21 @@ describe('auth middleware', () => {
 
   it('authenticates valid request and sets context', async () => {
     const user = makeUser()
-    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+    const devicePubkey = 'd'.repeat(64)
+    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey })
     const { app } = createApp()
 
     const res = await req(app, '/test')
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.pubkey).toBe(user.pubkey)
+    // The device making the request (#3945).
+    expect(body.devicePubkey).toBe(devicePubkey)
   })
 
   it('resolves permissions from user roles', async () => {
     const user = makeUser({ roles: ['role-volunteer'] })
-    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
     const { app } = createApp()
 
     const res = await req(app, '/test')
@@ -202,7 +206,7 @@ describe('auth middleware', () => {
 
   it('resolves wildcard permissions for super admin', async () => {
     const user = makeUser({ roles: ['role-super-admin'] })
-    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
     const { app } = createApp()
 
     const res = await req(app, '/test')
@@ -228,6 +232,25 @@ describe('auth middleware', () => {
       expect(res.status).toBe(200)
       const body = await res.json()
       expect(body.pubkey).toBe(user.pubkey)
+      expect(body.devicePubkey).toBe(user.pubkey.toLowerCase())
+    })
+
+    // #3945: skipping the signature check never skips the device registry.
+    it('dev bypass rejects the key of a revoked device', async () => {
+      mockAuthenticateRequest.mockResolvedValue({ ok: false, reason: 'revoked_device_key' })
+      const user = makeUser()
+      mockParseAuthHeader.mockReturnValue({ pubkey: user.pubkey, timestamp: Date.now(), token: 'abc' })
+      mockValidateToken.mockReturnValue(true)
+
+      const { app, services } = createApp()
+      ;(services.identity.getUserInternal as ReturnType<typeof vi.fn>).mockResolvedValue(user)
+      ;(services.identity.isDeviceKeyRevoked as ReturnType<typeof vi.fn>).mockResolvedValue(true)
+
+      const res = await req(app, '/test',
+        { Authorization: 'Bearer {"pubkey":"aabbccdd11223344","timestamp":1234,"token":"abc"}' },
+        { ENVIRONMENT: 'development', DEV_AUTH_BYPASS: 'true' },
+      )
+      expect(res.status).toBe(401)
     })
 
     it('does NOT use dev bypass when DEV_AUTH_BYPASS is not set (even in development)', async () => {
@@ -327,7 +350,7 @@ describe('auth middleware', () => {
 
   it('does not set X-New-Session-Token header when session was not rotated', async () => {
     const user = makeUser()
-    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+    mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
     const { app } = createApp()
 
     const res = await req(app, '/test')
@@ -402,7 +425,7 @@ describe('auth middleware', () => {
   describe('WebAuthn enforcement', () => {
     it('allows access when WebAuthn is not required', async () => {
       const user = makeUser({ roles: ['role-volunteer'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
       const { app, services } = createApp()
       ;(services.identity.getWebAuthnSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
         requireForAdmins: false,
@@ -415,7 +438,7 @@ describe('auth middleware', () => {
 
     it('allows access when WebAuthn is required and user has passkeys', async () => {
       const user = makeUser({ roles: ['role-volunteer'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
       const { app, services } = createApp()
       ;(services.identity.getWebAuthnSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
         requireForAdmins: false,
@@ -431,7 +454,7 @@ describe('auth middleware', () => {
 
     it('returns 403 when WebAuthn is required for users and user has no passkeys', async () => {
       const user = makeUser({ roles: ['role-volunteer'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
       const { app, services } = createApp()
       ;(services.identity.getWebAuthnSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
         requireForAdmins: false,
@@ -449,7 +472,7 @@ describe('auth middleware', () => {
 
     it('returns 403 when WebAuthn is required for admins and admin has no passkeys', async () => {
       const user = makeUser({ roles: ['role-super-admin'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
       const { app, services } = createApp()
       ;(services.identity.getWebAuthnSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
         requireForAdmins: true,
@@ -467,7 +490,7 @@ describe('auth middleware', () => {
 
     it('allows access to /api/auth/me when WebAuthn is required but not registered', async () => {
       const user = makeUser({ roles: ['role-volunteer'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
 
       const app = new Hono<AppEnv>()
       const services = makeServices()
@@ -493,7 +516,7 @@ describe('auth middleware', () => {
 
     it('allows access to /api/webauthn routes when WebAuthn is required but not registered', async () => {
       const user = makeUser({ roles: ['role-volunteer'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
 
       const app = new Hono<AppEnv>()
       const services = makeServices()
@@ -519,7 +542,7 @@ describe('auth middleware', () => {
 
     it('allows access to /api/auth/me/logout when WebAuthn is required but not registered', async () => {
       const user = makeUser({ roles: ['role-volunteer'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
 
       const app = new Hono<AppEnv>()
       const services = makeServices()
@@ -545,7 +568,7 @@ describe('auth middleware', () => {
 
     it('does not enforce WebAuthn for users when only requireForAdmins is true', async () => {
       const user = makeUser({ roles: ['role-volunteer'] })
-      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user })
+      mockAuthenticateRequest.mockResolvedValue({ ok: true, pubkey: user.pubkey, user, devicePubkey: user.pubkey })
       const { app, services } = createApp()
       ;(services.identity.getWebAuthnSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
         requireForAdmins: true,

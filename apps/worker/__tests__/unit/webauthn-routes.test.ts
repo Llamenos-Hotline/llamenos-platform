@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types/infra'
+import { ServiceError } from '../../services/service-error'
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -62,7 +63,7 @@ import webauthnRoutes from '@worker/routes/webauthn'
 // Helpers
 // ---------------------------------------------------------------------------
 
-function createApp(pubkey = 'user-pk-1', permissions: string[] = []) {
+function createApp(pubkey = 'user-pk-1', permissions: string[] = [], devicePubkey = 'device-pk-1') {
   const app = new Hono<AppEnv>()
   const services = {
     identity: {
@@ -92,6 +93,7 @@ function createApp(pubkey = 'user-pk-1', permissions: string[] = []) {
   app.use('*', async (c, next) => {
     c.set('services', services as never)
     c.set('pubkey', pubkey as never)
+    c.set('devicePubkey', devicePubkey)
     c.set('user', { pubkey, name: 'Test User' } as never)
     c.set('permissions', permissions as never)
     await next()
@@ -149,7 +151,7 @@ describe('webauthn routes', () => {
 
   describe('POST /webauthn/login/verify', () => {
     it('returns session token on successful verification', async () => {
-      const cred = { id: 'cred-1', publicKey: 'pk', counter: 0, transports: [], ownerPubkey: 'owner-pk' }
+      const cred = { id: 'cred-1', publicKey: 'pk', counter: 0, transports: [], ownerPubkey: 'owner-pk', devicePubkey: 'owner-device' }
       const { app, services } = createApp()
       services.identity.getAllWebAuthnCredentials.mockResolvedValue({ credentials: [cred] })
       mockVerifyAuthResponse.mockResolvedValue({
@@ -170,6 +172,50 @@ describe('webauthn routes', () => {
       const body = await res.json()
       expect(body.token).toBe('session-token')
       expect(body.pubkey).toBe('user-pk-1')
+      // The session belongs to the device that registered the passkey (#3945).
+      expect(services.identity.createSession).toHaveBeenCalledWith('owner-pk', 'owner-device')
+    })
+
+    // #3945: a passkey that names no device would open a session no revocation
+    // could end, so it signs nobody in.
+    it('refuses a passkey that belongs to no device, without opening a session', async () => {
+      const cred = { id: 'cred-1', publicKey: 'pk', counter: 0, transports: [], ownerPubkey: 'owner-pk', devicePubkey: null }
+      const { app, services } = createApp()
+      services.identity.getAllWebAuthnCredentials.mockResolvedValue({ credentials: [cred] })
+      mockVerifyAuthResponse.mockResolvedValue({ verified: true, authenticationInfo: { newCounter: 1 } })
+
+      const res = await app.request('/webauthn/login/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challengeId: 'ch-id',
+          assertion: { id: 'cred-1', rawId: 'raw', response: { userHandle: 'handle-of-owner-pk' } },
+        }),
+      }, defaultEnv)
+
+      expect(res.status).toBe(401)
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
+      expect(services.identity.createSession).not.toHaveBeenCalled()
+    })
+
+    it('refuses a passkey whose device was revoked, with the uniform answer', async () => {
+      const cred = { id: 'cred-1', publicKey: 'pk', counter: 0, transports: [], ownerPubkey: 'owner-pk', devicePubkey: 'owner-device' }
+      const { app, services } = createApp()
+      services.identity.getAllWebAuthnCredentials.mockResolvedValue({ credentials: [cred] })
+      services.identity.createSession.mockRejectedValue(new ServiceError(403, 'This signing key is revoked'))
+      mockVerifyAuthResponse.mockResolvedValue({ verified: true, authenticationInfo: { newCounter: 1 } })
+
+      const res = await app.request('/webauthn/login/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challengeId: 'ch-id',
+          assertion: { id: 'cred-1', rawId: 'raw', response: { userHandle: 'handle-of-owner-pk' } },
+        }),
+      }, defaultEnv)
+
+      expect(res.status).toBe(401)
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
     })
 
     it('returns 401 for unknown credential', async () => {
@@ -370,6 +416,8 @@ describe('webauthn routes', () => {
       expect(services.identity.addWebAuthnCredential).toHaveBeenCalledWith(
         'user-pk-1',
         expect.objectContaining({ id: 'new-cred', label: 'My Phone' }),
+        // The passkey belongs to the device that registered it (#3945).
+        'device-pk-1',
       )
     })
 

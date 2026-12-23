@@ -103,11 +103,19 @@ export const sessions = pgTable(
       .notNull()
       .defaultNow(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    /**
+     * The Ed25519 signing key of the device the session belongs to (#3945) —
+     * for a passkey session, the device that registered the passkey. Revoking
+     * that device ends the session. Null only on a row written before the
+     * column existed, and such a session authenticates nothing.
+     */
+    devicePubkey: text('device_pubkey'),
     deviceInfo: jsonb('device_info'),
   },
   (table) => [
     index('sessions_pubkey_idx').on(table.pubkey),
     index('sessions_expires_at_idx').on(table.expiresAt),
+    index('sessions_device_pubkey_idx').on(table.devicePubkey),
   ],
 )
 
@@ -182,6 +190,13 @@ export const webauthnCredentials = pgTable(
       .notNull()
       .defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    /**
+     * The Ed25519 signing key of the device that registered this passkey
+     * (#3945). Sessions it signs in belong to that device, and revoking the
+     * device deletes the passkey. Null only on a row written before the column
+     * existed, and such a passkey signs nobody in.
+     */
+    devicePubkey: text('device_pubkey'),
   },
   (table) => [index('webauthn_credentials_pubkey_idx').on(table.pubkey)],
 )

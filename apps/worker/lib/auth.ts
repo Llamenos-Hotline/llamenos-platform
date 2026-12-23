@@ -191,6 +191,7 @@ export type AuthFailureReason =
   | 'invalid_session'
   | VerifyTokenFailure
   | 'replay_detected'
+  | 'revoked_device_key'
   | 'unregistered_pubkey'
   | 'inactive_user'
   | AuthUnavailableReason
@@ -198,6 +199,11 @@ export type AuthFailureReason =
 export interface AuthSuccess {
   pubkey: string
   user: User
+  /**
+   * The Ed25519 signing key of the device making the request (#3945), lowercase
+   * hex: the key that signed it, or the device its session belongs to.
+   */
+  devicePubkey: string
   newSessionToken?: string
 }
 
@@ -246,6 +252,8 @@ export async function authenticateRequest(
         ok: true,
         pubkey: session.pubkey,
         user,
+        // validateSession refused the session if its device was revoked (#3945).
+        devicePubkey: session.devicePubkey,
         // Propagate rotated token so middleware can set X-New-Session-Token header
         newSessionToken: session.newToken,
       }
@@ -269,13 +277,16 @@ export async function authenticateRequest(
 
   // Look up user via identity service
   try {
+    // The device registry is consulted on every signed request: the key of a
+    // device its owner revoked authenticates nothing from then on (#3945).
+    if (await identityService.isDeviceKeyRevoked(auth.pubkey)) return { ok: false, reason: 'revoked_device_key' }
     const user = await identityService.getUserInternal(auth.pubkey)
     // A well-formed, correctly signed request from a key with no user row is
     // an enrollment gap (e.g. a client that never completed invite redeem),
     // not a signature problem — this is the reason #1700 needed to exist.
     if (!user) return { ok: false, reason: 'unregistered_pubkey' }
     if (user.active === false) return { ok: false, reason: 'inactive_user' }
-    return { ok: true, pubkey: auth.pubkey, user }
+    return { ok: true, pubkey: auth.pubkey, user, devicePubkey: auth.pubkey.toLowerCase() }
   } catch (e) {
     logger.error('User lookup failed', e)
     return { ok: false, reason: 'user_lookup_failed' }
