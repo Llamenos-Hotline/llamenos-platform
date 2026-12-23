@@ -1029,7 +1029,26 @@ memberless.** If the `admin` purpose group's current epoch is memberless, the cr
 seal in the hub (`epoch_memberless`), whichever groups it names, on the client and the server
 surface (`sealTier`, `sealFor`, a thread-key mint), and the server's write guard refuses every
 sealed write in such a hub (`epoch_memberless`), so a client that skips the crate's rule is refused
-too. The server's append guards keep a hub with an effective admin reader out of that state — a
+too. One seal is exempt: a caller's inbound message on an existing thread (`sealFor` with
+`inbound`, `message` tier only), which the carrier has already read (#3247 ruling), is sealed to the
+thread's fresh generation or to the named groups that have members, and refused only if none does.
+A first message from a new sender is still refused (`inbound_unreadable`, 503, so the carrier
+redelivers it): its thread's generation 1 would carry a reader set without `admin` for the thread's
+whole life, so `mintThreadGen1` stays refused.
+
+*The way out.* A member who holds `hubs:manage-members` grants an existing member of the hub a
+bundle carrying the admin permissions (`role_grant`, or a `bundle` policy that adds them to a bundle
+someone holds). The `admin` group then has a member its current epoch was not made for, so it is
+rotation pending with reason `first_member`; a role manager's pending-rotation job signs that
+rotation, its grants reach the new admin, and once it lands the epoch is no longer memberless and
+sealing resumes. An invite is not the way out: the admin bundle goes to someone already a member
+of the hub, whose device is on the chain and receives the `first_member` rotation's grant directly,
+never to an invitee still to redeem and be approved.
+
+*What a client shows.* A write refused with `epoch_memberless` tells the user that the hub has no
+admin, so nothing new can be saved, and that a member who can manage roles must give an existing
+member an admin role (desktop: `groupKeys.adminMemberlessRefusal`); it is never shown as a generic
+failure. The server's refusal of an inbound message names the same remedy in its error-level log. The server's append guards keep a hub with an effective admin reader out of that state — a
 cached admin role is never broader than the chain's bundle, so a cached admin is a member of the
 chain's `admin` group, and a link that takes the last effective one away is refused
 (`chain_last_admin`) — but they do not cover a hub whose every admin stopped being able to act
