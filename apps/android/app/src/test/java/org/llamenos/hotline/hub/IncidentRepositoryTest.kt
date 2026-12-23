@@ -25,6 +25,7 @@ import org.junit.Before
 import org.junit.Test
 import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.api.AuthInterceptor
+import org.llamenos.hotline.api.DeviceAccessMonitor
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.RetryInterceptor
 import org.llamenos.hotline.api.WebSocketService
@@ -213,7 +214,7 @@ class IncidentRepositoryTest {
         val uncaught = mutableListOf<Throwable>()
         val loggedOutApp = CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> uncaught += e })
         // The store as logout leaves it: no hub URL.
-        val loggedOutApi = ApiService(AuthInterceptor(mockk(relaxed = true)), RetryInterceptor(), InMemoryKeyValueStore(), mockk(relaxed = true))
+        val loggedOutApi = ApiService(AuthInterceptor(mockk(relaxed = true), DeviceAccessMonitor(InMemoryKeyValueStore())), RetryInterceptor(), InMemoryKeyValueStore(), mockk(relaxed = true))
             .apply { ioDispatcher = dispatcher }
         val relay = MutableStateFlow(WebSocketService.ConnectionState.CONNECTING)
         val loggedOutRelay = mockk<WebSocketService> {

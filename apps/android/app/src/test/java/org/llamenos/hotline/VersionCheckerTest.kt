@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.AuthInterceptor
+import org.llamenos.hotline.api.DeviceAccessMonitor
 import org.llamenos.hotline.api.RetryInterceptor
 import org.llamenos.hotline.api.VersionChecker
 import org.llamenos.hotline.crypto.CryptoService
@@ -65,7 +66,7 @@ class VersionCheckerTest {
         val activeHubState = ActiveHubState(dataStore, testScope)
 
         val cryptoService = CryptoService()
-        val apiService = ApiService(AuthInterceptor(cryptoService), RetryInterceptor(), keyValueStore, activeHubState)
+        val apiService = ApiService(AuthInterceptor(cryptoService, DeviceAccessMonitor(keyValueStore)), RetryInterceptor(), keyValueStore, activeHubState)
         // Replace production OkHttpClient (which has AuthInterceptor + cert pinning)
         // with a plain client for JVM unit tests
         apiService.client = OkHttpClient()

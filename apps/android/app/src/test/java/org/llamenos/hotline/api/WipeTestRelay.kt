@@ -41,7 +41,7 @@ class WipeTestRelay(
     init {
         val store = InMemoryKeyValueStore()
         store.store(KeystoreService.KEY_HUB_URL, http.url("/").toString().trimEnd('/'))
-        val api = ApiService(AuthInterceptor(crypto), RetryInterceptor(), store, mockk(relaxed = true))
+        val api = ApiService(AuthInterceptor(crypto, DeviceAccessMonitor(store)), RetryInterceptor(), store, mockk(relaxed = true))
         api.client = OkHttpClient()
         val keyField = if (advertiseServerKey) ""","serverPubkey":"${server.pubkeyHex}"""" else ""
         http.enqueue(
