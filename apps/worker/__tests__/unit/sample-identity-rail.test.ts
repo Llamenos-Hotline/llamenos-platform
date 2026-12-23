@@ -249,12 +249,12 @@ describe('the signing keys whose seeds this repository published', () => {
     it.each(revoked)('%s: cannot be given a user row or a session', async (pubkey) => {
       const untouched = new IdentityService(untouchableServices().services as never)
       await expect(untouched.createUser({ pubkey, name: 'x', phone: '', encryptedSecretKey: '' })).rejects.toThrow(/revoked/)
-      await expect(untouched.createSession(pubkey)).rejects.toThrow(/revoked/)
+      await expect(untouched.createSession(pubkey, pubkey)).rejects.toThrow(/revoked/)
     })
 
     it.each(revoked)('%s: an existing session is deleted, not renewed', async (pubkey) => {
       const sessionDb = {
-        select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ token: 't', pubkey, createdAt: new Date(), expiresAt: new Date(Date.now() + 60_000) }] }) }) }),
+        select: () => ({ from: () => ({ leftJoin: () => ({ where: () => ({ limit: async () => [{ session: { token: 't', pubkey, devicePubkey: pubkey, createdAt: new Date(), expiresAt: new Date(Date.now() + 60_000) }, deviceRevokedAt: null }] }) }) }) }),
         delete: () => ({ where: async () => { deleted() } }),
         update: () => { throw new Error('a revoked session must not be renewed') },
       }

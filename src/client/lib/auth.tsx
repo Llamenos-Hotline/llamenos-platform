@@ -11,7 +11,7 @@ import {
 } from './platform'
 import * as keyManager from './key-manager'
 import { clearCallNoteDrafts } from './call-note-drafts'
-import { getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
+import { ApiError, getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
 import { instancePermissions, permissionGranted } from '@shared/permissions'
 import { loginWithPasskey as webauthnLogin } from './webauthn'
 import { useConfig, forgetHubPreference } from './config'
@@ -71,7 +71,13 @@ interface AuthContextValue extends AuthState {
   signOut: () => void
   refreshProfile: () => Promise<void>
   toggleBreak: () => Promise<void>
-  renewSession: () => Promise<void>
+  /**
+   * Re-check the session with the server. `'refused'` means the server no longer
+   * accepts these credentials at all (a 401 — e.g. this device was revoked, #3945),
+   * so renewing again cannot help and the caller should send the user to sign in.
+   * `'failed'` is anything else (offline, a 5xx): the session may still be good.
+   */
+  renewSession: () => Promise<'renewed' | 'refused' | 'failed'>
   unlockWithPin: (pin: string) => Promise<boolean>
   lockKey: () => void
   /** Gates on `permissions` — what the UI may offer in the active hub. */
@@ -581,7 +587,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const renewSession = useCallback(async () => {
+  const renewSession = useCallback(async (): Promise<'renewed' | 'refused' | 'failed'> => {
     try {
       const me = await getMe()
       lastApiActivity.current = Date.now()
@@ -610,9 +616,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionExpiring: false,
         sessionExpired: false,
       }))
-    } catch {
+      return 'renewed'
+    } catch (err) {
       // Renewal failed — session truly expired
       setState(s => ({ ...s, sessionExpired: true, sessionExpiring: false }))
+      return err instanceof ApiError && err.status === 401 ? 'refused' : 'failed'
     }
   }, [])
 

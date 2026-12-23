@@ -11,6 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.llamenos.hotline.api.AuthInterceptor
+import org.llamenos.hotline.api.DeviceAccessMonitor
 import org.llamenos.hotline.api.UnsignedRequest
 import org.llamenos.hotline.crypto.CryptoService
 
@@ -33,7 +34,7 @@ class AuthInterceptorTest {
     @Before
     fun setup() {
         cryptoService = CryptoService()
-        interceptor = AuthInterceptor(cryptoService)
+        interceptor = AuthInterceptor(cryptoService, DeviceAccessMonitor(InMemoryKeyValueStore()))
     }
 
     @Test

@@ -123,6 +123,11 @@ invites.post('/redeem',
     if ((await consumeAuthToken(authPayload, services.identity)) !== 'consumed') {
       return c.json({ error: 'Authentication failed' }, 401)
     }
+    // A revoked device's key (#3945) is refused like any other failed
+    // signature: redeeming would bind that key to an identity again.
+    if (await services.identity.isDeviceKeyRevoked(body.pubkey)) {
+      return c.json({ error: 'Authentication failed' }, 401)
+    }
 
     // Rate limit redemption attempts
     const limited = await checkRateLimit(services.rateLimits, `invite-redeem:${routeRateLimitClient(c)}`, 5)

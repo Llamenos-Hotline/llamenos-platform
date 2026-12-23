@@ -424,7 +424,10 @@ export async function appendValidatedSigchainLink(
   }
 
   try {
-    await claimDeviceKeys(tx, userPubkey, deviceKeysNamedBy({ signerPubkey, payload: link.payload }))
+    // A device_remove may name a device that is already revoked; every other
+    // link naming a revoked device's key is refused (#3945).
+    const removing = link.linkType === 'device_remove' ? deviceKeysNamedBy({ payload: link.payload }).map(k => k.key) : []
+    await claimDeviceKeys(tx, userPubkey, deviceKeysNamedBy({ signerPubkey, payload: link.payload }), removing)
   } catch (e) {
     if (e instanceof DeviceKeyReusedError) throw new CryptoKeyError(e.message, 409, 'key_reused')
     throw e

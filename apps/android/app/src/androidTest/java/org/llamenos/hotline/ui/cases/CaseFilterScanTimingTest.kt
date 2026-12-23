@@ -33,6 +33,7 @@ import org.junit.runner.RunWith
 import org.llamenos.core.CasePurpose
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.AuthInterceptor
+import org.llamenos.hotline.api.DeviceAccessMonitor
 import org.llamenos.hotline.api.RetryInterceptor
 import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.crypto.CryptoService
@@ -149,7 +150,7 @@ class CaseFilterScanTimingTest {
             PreferenceDataStoreFactory.create(scope = hubScope, produceFile = { dataStoreFile }),
             hubScope,
         )
-        val apiService = ApiService(AuthInterceptor(crypto), RetryInterceptor(), store, activeHubState).also {
+        val apiService = ApiService(AuthInterceptor(crypto, DeviceAccessMonitor(store)), RetryInterceptor(), store, activeHubState).also {
             it.client = OkHttpClient.Builder().addInterceptor(backend).build()
         }
 

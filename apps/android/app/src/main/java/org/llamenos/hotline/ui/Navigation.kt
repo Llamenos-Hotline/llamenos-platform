@@ -84,6 +84,8 @@ import org.llamenos.hotline.ui.hubs.HubListScreen
 import org.llamenos.hotline.ui.hubs.HubManagementViewModel
 import org.llamenos.hotline.ui.hubsettings.HubCommunicationsScreen
 import org.llamenos.hotline.ui.settings.ErasureRequestScreen
+import org.llamenos.hotline.ui.auth.DeviceAccessEndedScreen
+import org.llamenos.hotline.ui.auth.DeviceAccessViewModel
 import org.llamenos.hotline.ui.auth.DeviceWipeReceiptScreen
 import org.llamenos.hotline.ui.contacts.ContactDetailScreen
 import org.llamenos.hotline.ui.contacts.ContactDetailViewModel
@@ -542,6 +544,12 @@ fun LlamenosNavigation(
         }
     }
 
+    val deviceAccessViewModel: DeviceAccessViewModel = hiltViewModel()
+    val refusedSigner by deviceAccessViewModel.refusedSigner.collectAsState()
+    val unlocked by cryptoService.unlockedState.collectAsState()
+    // The refusal holds only for the key that was refused; a new identity starts clean.
+    val accessEnded = unlocked && refusedSigner != null && refusedSigner == cryptoService.signingPubkeyHex
+
     Column(modifier = modifier) {
         // Soft-update banner (dismissible)
         if (showUpdateBanner) {
@@ -581,6 +589,20 @@ fun LlamenosNavigation(
                 pendingDeepLink = pendingDeepLink,
                 onDeepLinkConsumed = onDeepLinkConsumed,
             )
+            // The server no longer accepts this device (#3945): nothing behind this can
+            // reach it, so it covers the unlocked app until the user signs in again.
+            if (accessEnded) {
+                DeviceAccessEndedScreen(
+                    onReconnect = deviceAccessViewModel::reconnect,
+                    onLogout = { confirmed ->
+                        authViewModel.destroyIdentity(confirmed)
+                        inviteViewModel.reset()
+                        navController.navigate(LlamenosRoute.Login.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    },
+                )
+            }
             if (ringing != null) {
                 IncomingCallScreen(
                     info = ringing,

@@ -166,12 +166,13 @@ beforeAll(async () => {
   adminSql = postgres(DATABASE_URL, { max: 1 })
   // Every table the exercised paths touch: appendSigchainLink writes the chain and
   // its device-key claims, IdentityService.revokeDevice touches devices, sessions,
-  // PUK envelopes and security events in the same transaction.
+  // passkeys (#3945), PUK envelopes and security events in the same transaction.
   await createSchemaTables(adminSql, TEST_SCHEMA, [
     schema.sigchainLinks,
     schema.deviceKeyClaims,
     schema.devices,
     schema.sessions,
+    schema.webauthnCredentials,
     schema.pukEnvelopes,
     schema.securityEvents,
   ])
@@ -364,7 +365,7 @@ describe('IdentityService.revokeDevice racing a concurrent sigchain append (#114
       const [deviceRow] = await testSql`SELECT id FROM devices WHERE id = ${deviceId}`
       if (revokeResult.status === 'fulfilled') {
         expect(deviceRow).toBeUndefined()
-        expect(revokeResult.value).toEqual({ hubIds: [], pukRotationNeeded: true })
+        expect(revokeResult.value).toEqual({ hubIds: [], pukRotationNeeded: true, devicePubkey })
         expect(persisted[persisted.length - 1].linkType).toBe('device_remove')
         expect(persisted[persisted.length - 1].payload).toEqual({
           deviceId,

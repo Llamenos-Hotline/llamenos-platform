@@ -28,10 +28,15 @@ import javax.inject.Singleton
  * response is returned immediately instead of dispatching an unauthenticated request.
  * This prevents unauthenticated requests from reaching the server.
  * The only exception is a request tagged [UnsignedRequest] (public endpoints).
+ *
+ * Every server answer to a signed request is reported to [DeviceAccessMonitor], which
+ * notices when the server stops accepting this device (#3945). A synthetic 401 is not
+ * the server's answer, so it is never reported.
  */
 @Singleton
 class AuthInterceptor @Inject constructor(
     private val cryptoService: CryptoService,
+    private val accessMonitor: DeviceAccessMonitor,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -42,7 +47,7 @@ class AuthInterceptor @Inject constructor(
         val method = originalRequest.method
         val path = originalRequest.url.encodedPath
 
-        val authenticatedRequest = synchronized(cryptoService) {
+        val signed = synchronized(cryptoService) {
             if (!cryptoService.isUnlocked) {
                 return@synchronized null
             }
@@ -65,7 +70,7 @@ class AuthInterceptor @Inject constructor(
                     append('}')
                 }
 
-                originalRequest.newBuilder()
+                token.pubkey to originalRequest.newBuilder()
                     .header("Authorization", "Bearer $authHeaderValue")
                     .build()
             } catch (_: Exception) {
@@ -74,7 +79,7 @@ class AuthInterceptor @Inject constructor(
             }
         }
 
-        if (authenticatedRequest == null) {
+        if (signed == null) {
             // Return synthetic 401 instead of dispatching an unauthenticated request.
             // The app's error handling will redirect to the unlock screen.
             return Response.Builder()
@@ -86,6 +91,9 @@ class AuthInterceptor @Inject constructor(
                 .build()
         }
 
-        return chain.proceed(authenticatedRequest)
+        val (signer, authenticatedRequest) = signed
+        val response = chain.proceed(authenticatedRequest)
+        accessMonitor.record(response.code, signer, path)
+        return response
     }
 }

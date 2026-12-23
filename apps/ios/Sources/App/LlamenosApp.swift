@@ -59,6 +59,10 @@ struct LlamenosApp: App {
                     UpdateRequiredView(hubURL: appState.authService.hubURL)
                 } else if appState.isDeviceWiped {
                     DeviceWipeReceiptView(reason: appState.deviceWipeReason)
+                } else if appState.authStatus == .unlocked && appState.accessEnded {
+                    // The server no longer accepts this device (#3945).
+                    DeviceAccessEndedView()
+                        .environment(appState)
                 } else {
                     VStack(spacing: 0) {
                         // Soft-update banner (dismissible)

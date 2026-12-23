@@ -279,24 +279,36 @@ final class APIService: @unchecked Sendable {
     /// log method, path, status and elapsed time; a release build logs nothing, so a
     /// seized phone's log holds no record of which hub, call or note it touched and when.
     /// The query string is never logged.
-    private static func data(for request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
+    ///
+    /// Each server answer to a signed request is reported to `accessMonitor`, which
+    /// notices when the server stops accepting this device (#3945).
+    private func data(for request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
         #if DEBUG
         let label = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "?")"
         let started = ContinuousClock.now
-        requestLog.debug("-> \(label, privacy: .public)")
+        Self.requestLog.debug("-> \(label, privacy: .public)")
+        let result: (Data, URLResponse)
         do {
-            let result = try await session.data(for: request)
+            result = try await session.data(for: request)
             let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
-            requestLog.debug("<- \(label, privacy: .public) \(status, privacy: .public) after \(ContinuousClock.now - started, privacy: .public)")
-            return result
+            Self.requestLog.debug("<- \(label, privacy: .public) \(status, privacy: .public) after \(ContinuousClock.now - started, privacy: .public)")
         } catch {
-            requestLog.debug("x  \(label, privacy: .public) after \(ContinuousClock.now - started, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            Self.requestLog.debug("x  \(label, privacy: .public) after \(ContinuousClock.now - started, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw error
         }
         #else
-        return try await session.data(for: request)
+        let result = try await session.data(for: request)
         #endif
+        if let accessMonitor,
+           let status = (result.1 as? HTTPURLResponse)?.statusCode,
+           let signer = DeviceAccessMonitor.signer(of: request) {
+            accessMonitor.record(status: status, signer: signer, path: request.url?.path ?? "")
+        }
+        return result
     }
+
+    /// Notices a device the server stops accepting (#3945). Set by AppState.
+    var accessMonitor: DeviceAccessMonitor?
 
     /// Offline write queue. Set by AppState after initialization.
     /// When a write request fails with a network error, the operation is
@@ -549,7 +561,7 @@ final class APIService: @unchecked Sendable {
         var request = URLRequest(url: healthURL, timeoutInterval: 5)
         request.httpMethod = "GET"
         do {
-            let (_, response) = try await Self.data(for: request, on: session)
+            let (_, response) = try await self.data(for: request, on: session)
             if let httpResponse = response as? HTTPURLResponse {
                 return (200...499).contains(httpResponse.statusCode)
             }
@@ -603,7 +615,7 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session)
         } catch {
             // On network error for write operations, enqueue for offline replay
             if OfflineQueue.isQueueableMethod(method) {
@@ -686,7 +698,7 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session)
         } catch {
             // On network error for write operations, enqueue for offline replay
             if OfflineQueue.isQueueableMethod(method) {
@@ -745,7 +757,7 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session)
         } catch {
             throw APIError.networkError(error)
         }
@@ -888,7 +900,7 @@ final class APIService: @unchecked Sendable {
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await Self.data(for: request, on: bootstrapSession)
+        let (data, response) = try await self.data(for: request, on: bootstrapSession)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
         }
@@ -938,7 +950,7 @@ final class APIService: @unchecked Sendable {
             urlRequest.httpBody = body.data(using: .utf8)
         }
 
-        let (data, response) = try await Self.data(for: urlRequest, on: session)
+        let (data, response) = try await self.data(for: urlRequest, on: session)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
@@ -1084,7 +1096,7 @@ extension APIService {
         """
         urlRequest.setValue("Bearer \(authJSON)", forHTTPHeaderField: "Authorization")
 
-        let (data, response) = try await Self.data(for: urlRequest, on: session)
+        let (data, response) = try await self.data(for: urlRequest, on: session)
         guard let httpResponse = response as? HTTPURLResponse,
               (200...299).contains(httpResponse.statusCode) else {
             let bodyString = String(data: data, encoding: .utf8) ?? "<binary>"
