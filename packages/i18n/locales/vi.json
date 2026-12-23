@@ -2872,7 +2872,7 @@
     "useDifferentServer": "Dùng máy chủ khác",
     "malformedCode": "Đây có vẻ không phải là mã mời. Hãy sao chép toàn bộ mã từ tin nhắn Signal của bạn và dán lại.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
-    "inviteHubMismatch": "This invite link doesn't match the hub its code is for, so it was not used. Ask the person who invited you to send a new link.",
+    "inviteHubMismatch": "Liên kết mời này không khớp với hub mà mã của nó dành cho, nên đã không được dùng. Hãy nhờ người đã mời bạn gửi một liên kết mới.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "ownedNumbersTab": "Owned Numbers",

@@ -11,7 +11,8 @@ const state = vi.hoisted(() => ({
   navigate: vi.fn(),
 }))
 
-vi.mock('@/lib/platform', () => ({
+vi.mock('@/lib/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/platform')>()),
   onInviteDeepLink: async () => () => {},
   takePendingInvite: async () => {
     const invite = state.pending

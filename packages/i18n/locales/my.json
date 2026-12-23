@@ -929,7 +929,7 @@
     "useDifferentServer": "အခြားဆာဗာ သုံးမည်",
     "malformedCode": "၎င်းသည် ဖိတ်ကြားကုဒ်နှင့် မတူပါ။ သင့် Signal မက်ဆေ့ချ်မှ ကုဒ်တစ်ခုလုံးကို ကူးယူပြီး ထပ်မံ ကူးထည့်ပါ။",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
-    "inviteHubMismatch": "This invite link doesn't match the hub its code is for, so it was not used. Ask the person who invited you to send a new link.",
+    "inviteHubMismatch": "ဤဖိတ်ကြားလင့်ခ်သည် ၎င်း၏ကုဒ်နှင့်သက်ဆိုင်သော ဟပ်နှင့် မကိုက်ညီသဖြင့် အသုံးမပြုခဲ့ပါ။ သင့်ကို ဖိတ်ကြားသူအား လင့်ခ်အသစ်ပို့ပေးရန် တောင်းဆိုပါ။",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "panicWipe": {

@@ -929,7 +929,7 @@
     "useDifferentServer": "Serverek din bikar bîne",
     "malformedCode": "Ev wek koda vexwendinê xuya nake. Tevahiya kodê ji peyama xwe ya Signal kopî bike û dîsa bizeliqîne.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
-    "inviteHubMismatch": "This invite link doesn't match the hub its code is for, so it was not used. Ask the person who invited you to send a new link.",
+    "inviteHubMismatch": "Ev lînka vexwendinê bi navenda ku koda wê ji bo wê ye nayê, ji ber vê yekê nehat bikaranîn. Ji kesê ku te vexwendiye bixwaze ku lînkeke nû ji te re bişîne.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "panicWipe": {
