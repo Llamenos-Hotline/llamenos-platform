@@ -4,6 +4,10 @@ services:
   signal-cli:
     image: {{ llamenos_signal_image | default('bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9') }}
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # MODE and RECEIVE_WEBHOOK_URL (which carries a secret) come from .env.signal.
     env_file: .env.signal
     volumes:

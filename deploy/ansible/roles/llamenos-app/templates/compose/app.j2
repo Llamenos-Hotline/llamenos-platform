@@ -4,6 +4,10 @@ services:
   app:
     image: {{ llamenos_app_image }}
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     read_only: true
     tmpfs:
       - /tmp:size=64M

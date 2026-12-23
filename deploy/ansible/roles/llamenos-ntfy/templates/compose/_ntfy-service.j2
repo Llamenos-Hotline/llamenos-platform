@@ -9,6 +9,10 @@
 image: {{ llamenos_ntfy_image }}
 command: serve
 restart: unless-stopped
+cap_drop:
+  - ALL
+security_opt:
+  - no-new-privileges:true
 environment:
   # Public URL Android's UnifiedPush client and the ntfy CLI use to build
   # links — must match the Caddy vhost for ntfy_domain.

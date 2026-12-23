@@ -4,6 +4,16 @@ services:
   prometheus:
     image: {{ prometheus_image | default('prom/prometheus:v3.2.1@sha256:6927e0919a144aa7616fd0137d4816816d42f6b816de3af269ab065250859a62') }}
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
 {% if llamenos_app_enabled | default(true) %}

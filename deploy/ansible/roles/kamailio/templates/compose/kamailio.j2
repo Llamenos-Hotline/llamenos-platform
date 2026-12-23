@@ -11,6 +11,14 @@ services:
     # step with deploy/docker/docker-compose.yml.
     image: {{ kamailio_image }}
     restart: unless-stopped
+    # Runs as root and writes into directories the image gives to the kamailio
+    # user (its control socket under /run/kamailio among them).
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
     # The image's own command, with its output filtered (#1173). Kamailio writes
     # the address of whoever it is talking to from its core and its tls module
     # (`tcp_do_connect(): <client>:<port>: could not find ...`, `tls_h_read_f():

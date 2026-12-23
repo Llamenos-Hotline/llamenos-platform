@@ -4,6 +4,10 @@ services:
   whisper:
     image: {{ llamenos_whisper_image | default('fedirz/faster-whisper-server:0.4.0-cpu@sha256:f77aaf85e2e811aae96a60b04c85ff7cb0e0f2be6729c6fd7600340842412539') }}
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       - WHISPER__MODEL={{ whisper_model | default('Systran/faster-whisper-base') }}
       - WHISPER__DEVICE={{ whisper_device | default('cpu') }}
