@@ -13,7 +13,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
     private(set) static var hubId = ""
     private static var links: [[String: Any]] = []
     private static var grants: [Any] = []
-    /// The number of keyring appends the server refuses before it stores one.
+    /// The number of `group_epoch` appends the server refuses before it stores one.
     private static var refuseKeyringAppends = 0
 
     static func reset(userChains: [String: [Any]], bundles: [[String: Any]], refuseKeyringAppends: Int = 0) {
@@ -66,7 +66,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
             reply = ["hub": ["id": Self.hubId, "name": sent["name"] ?? "", "slug": "new-hub", "status": "active"]]
         } else if path == "/api/hubs/\(Self.hubId)/chain", method == "POST" {
             let link = sent["link"] as? [String: Any] ?? [:]
-            let keyring = sent["grants"] != nil
+            let keyring = (link["body"] as? [String: Any])?["type"] as? String == "group_epoch"
             if keyring && Self.refuseKeyringAppends > 0 {
                 Self.refuseKeyringAppends -= 1
                 status = 503
