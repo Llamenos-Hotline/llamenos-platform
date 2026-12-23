@@ -36,7 +36,7 @@ vi.mock('@/lib/api', () => ({
   getHubChainPage: vi.fn(async (hub: string) => ({ links: [...(mocks.served.get(hub) ?? [{ hub: HUB, seq: 1, entryHash: H(1) }])], head: null, hasMore: false })),
   getSigchain: vi.fn(async () => {
     if (mocks.sigchainFails) throw mocks.sigchainFails
-    return { links: [{ seqNo: 1 }] }
+    return { links: [{ seqNo: 1, signerPubkey: SIGNER }] }
   }),
   appendHubChainLink: vi.fn(async (hub: string, link: { hub: string; seq: number; entryHash: string }) => {
     if (!mocks.dropsAppends) mocks.served.get(hub)?.push(link)
@@ -56,9 +56,11 @@ vi.mock('@/lib/platform', async importOriginal => ({
   )),
 }))
 vi.mock('@/lib/user-identity', () => ({
-  assertExtendsVerifiedHead: vi.fn(),
   initializeUserIdentity: vi.fn(),
   recordVerifiedHead: vi.fn(),
+  heldOwnUserChain: vi.fn(async () => []),
+  resubmitLostOwnLinks: vi.fn(async () => 0),
+  servedOwnChain: vi.fn(async () => []),
   toCryptoSigchainLink: (l: unknown) => l,
 }))
 
@@ -133,7 +135,7 @@ describe('HubChainBanner', () => {
       const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq) }))
       // This device verified seq 1..=3; the server was restored to seq 1.
       await setHubChainAnchor(hub, { seq: 3, hash: H(3) })
-      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[] })
+      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[], userChains: [] })
       mocks.served.set(hub, chain.slice(0, 1))
       mocks.verify.mockImplementation((req: { links: typeof chain; anchor?: { seq: number; hash: string } }) => {
         if (req.anchor && req.links[req.anchor.seq - 1]?.entryHash !== req.anchor.hash) throw new Error('chain_fork: the served chain ends before the trusted head at seq 3')
@@ -168,7 +170,7 @@ describe('HubChainBanner', () => {
     try {
       const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq) }))
       await setHubChainAnchor(hub, { seq: 3, hash: H(3) })
-      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[] })
+      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[], userChains: [] })
       mocks.served.set(hub, chain.slice(0, 1))
       mocks.dropsAppends = true
       mocks.verify.mockImplementation(() => { throw new Error('chain_fork: the served chain ends before the trusted head at seq 3') })

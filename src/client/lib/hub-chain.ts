@@ -12,8 +12,11 @@
  *   server. A chain that does not contain it is a fork — unless it is a
  *   strict prefix of the chain this device verified (`held`, kept beside the
  *   anchor): a server restored from a backup is BEHIND, not forked (#3717).
- *   The crate decides which (`verifyBehind`); a behind hub offers to
- *   re-submit the links the server lost ({@link resubmitHeldLinks}).
+ *   The crate decides which (`verifyBehind`), from the user chains this
+ *   device verified the held links with (never a fresh fetch: the server
+ *   serves only the users its own shorter chain names); a behind hub offers
+ *   to re-submit the links the server lost ({@link resubmitHeldLinks}). A
+ *   refusal for a missing or short user chain is never a fork (#3729).
  * - **Alerts:** a fork, an unauthorised (or otherwise invalid) link, and the
  *   advisory stale-signer finding (D13). **On a fork, or any invalid chain,
  *   this device stops sealing in that hub** ({@link assertHubSealable}).
@@ -43,7 +46,7 @@ import type { V2Rotation, V2RotationPending } from '@protocol/schemas/sealed'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain, redeemInvite } from './api'
 import { getDevicePubkeys, getHubChainAnchor, getHubChainHeld, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor, setHubChainHeld } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
-import { assertExtendsVerifiedHead, initializeUserIdentity, recordVerifiedHead, toCryptoSigchainLink } from './user-identity'
+import { heldOwnUserChain, initializeUserIdentity, recordVerifiedHead, resubmitLostOwnLinks, servedOwnChain, toCryptoSigchainLink } from './user-identity'
 import type { Hub } from '@shared/types'
 import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
@@ -64,7 +67,12 @@ export type HubChainStatus =
    * ({@link resubmitHeldLinks}), or another member's device does.
    */
   | { kind: 'behind'; behind: HubChainBehind }
-  /** The crate refused the chain — an unauthorised or otherwise invalid link. Sealing stops. */
+  /**
+   * The crate refused the chain — an unauthorised or otherwise invalid link,
+   * or a signer's user chain the server does not hold far enough and this
+   * device does not either (`chain_user_head`, `chain_user_unknown`: never a
+   * fork, #3729). Sealing stops.
+   */
   | { kind: 'refused'; code: string; detail: string }
 
 /**
@@ -138,6 +146,32 @@ async function userChainsFor(links: HubChainLink[]): Promise<CrateSigchainLink[]
   return chains.filter(c => c.length > 0)
 }
 
+/** The codes for a signer's user chain the verifier was not given far enough (#3729). */
+const USER_CHAIN_CODES = new Set(['chain_user_head', 'chain_user_unknown'])
+
+/**
+ * One user chain per user from `held` and `served`, keyed by the genesis
+ * signer as the crate keys them. Where one is a prefix of the other — the
+ * same links by `entryHash`, as far as the shorter reaches — the longer one
+ * is kept: a server restored from a backup serves a prefix of a chain this
+ * device verified, and a user who linked a device since serves a longer one.
+ * Where they differ, `held` is kept: it is the chain this device verified the
+ * held links with, and the crate re-verifies whatever it is given.
+ */
+export function mergeUserChains(held: CrateSigchainLink[][], served: CrateSigchainLink[][]): CrateSigchainLink[][] {
+  const byUser = new Map<string, CrateSigchainLink[]>()
+  for (const chain of held) if (chain.length > 0) byUser.set(chain[0].signerPubkey.toLowerCase(), chain)
+  for (const chain of served) {
+    if (chain.length === 0) continue
+    const user = chain[0].signerPubkey.toLowerCase()
+    const kept = byUser.get(user)
+    if (!kept) { byUser.set(user, chain); continue }
+    const [short, long] = kept.length <= chain.length ? [kept, chain] : [chain, kept]
+    if (short.every((l, i) => l.entryHash === long[i].entryHash)) byUser.set(user, long)
+  }
+  return [...byUser.values()]
+}
+
 /**
  * One verification or append at a time per hub. The anchor is a
  * read-modify-write — read it, verify against it, advance it — and two of them
@@ -189,10 +223,14 @@ function assertAnchorAdvance(known: ChainHead | null, head: ChainHead): boolean 
  * not advanced): the error propagates, the load records no verdict, and the
  * next load verifies against the old anchor and writes both again.
  */
-async function rememberVerified(hubId: string, links: HubChainLink[], head: ChainHead): Promise<void> {
+async function rememberVerified(hubId: string, links: HubChainLink[], head: ChainHead, userChains: CrateSigchainLink[][]): Promise<void> {
   const known = await getHubChainAnchor(hubId)
   const advances = assertAnchorAdvance(known, head)
-  await setHubChainHeld(hubId, { head, links })
+  const before = await getHubChainHeld(hubId)
+  // The user chains are kept as far as this device has seen them: a later
+  // verification against a server behind on one keeps the longer one.
+  const held = mergeUserChains(mergeUserChains(before?.userChains ?? [], userChains), await heldOwnUserChain())
+  await setHubChainHeld(hubId, { head, links, userChains: held })
   if (advances) await setHubChainAnchor(hubId, head)
 }
 
@@ -206,7 +244,9 @@ async function rememberVerified(hubId: string, links: HubChainLink[], head: Chai
 async function rememberAppended(hubId: string, link: HubChainLink, prev: ChainHead, head: ChainHead): Promise<void> {
   const held = await getHubChainHeld(hubId)
   if (held && held.head.seq === prev.seq && held.head.hash === prev.hash) {
-    await setHubChainHeld(hubId, { head, links: [...held.links, link] })
+    // This device signed `link` on its own user chain's verified head: that
+    // chain is held with it, so a restore that loses both is proved behind.
+    await setHubChainHeld(hubId, { head, links: [...held.links, link], userChains: mergeUserChains(held.userChains, await heldOwnUserChain()) })
   }
   await advanceHubAnchor(hubId, head)
 }
@@ -287,7 +327,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
     // It propagates as "could not check".
     if (code === undefined) throw err
     const detail = err instanceof Error ? err.message : String(err)
-    if (code === 'chain_fork') return forkOrBehind(hubId, links, anchor, detail)
+    if (code === 'chain_fork' || USER_CHAIN_CODES.has(code)) return forkOrBehind(hubId, links, anchor, code, detail, userChains)
     return refused(hubId, code, detail)
   }
   // The crate verified A chain; it must be THIS hub's, or a server could
@@ -296,7 +336,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
     return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
   }
   try {
-    await rememberVerified(hubId, links, verified.head)
+    await rememberVerified(hubId, links, verified.head, userChains)
   } catch (err) {
     if (err instanceof HubAnchorForkError) return forked(hubId, err.message)
     // The verdict could not be stored: nothing is recorded, and the load
@@ -319,30 +359,57 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
 }
 
 /**
- * A served chain that does not contain this device's anchor: a fork, unless
- * the crate finds it a strict prefix of the chain this device holds — a
- * server restored from a backup (§5.7 "Server behind", #3717). The crate
- * decides (`verifyBehind`), and verifies the held chain from genesis while
- * it does; a different link at any seq, a held chain that does not reach the
- * anchor or does not verify, all stay a fork. REJECTS, like the verification
- * it follows, when a signer's user chain could not be fetched.
+ * A served chain the crate refused for a fork or for a signer's user chain
+ * (#3729): a fork, unless this device can prove the server merely BEHIND it —
+ * a server restored from a backup (§5.7 "Server behind", #3717).
+ *
+ * - `chain_fork`: the served chain does not contain the anchor. It is behind
+ *   when the crate finds it a strict prefix of the chain this device holds
+ *   (`verifyBehind`), verifying the held chain from genesis while it does; a
+ *   different link at any seq, a held chain that does not reach the anchor or
+ *   does not verify, all stay a fork.
+ * - `chain_user_head` / `chain_user_unknown`: the served chain names a user
+ *   chain head the server does not hold — its copy of a signer's user chain
+ *   is from the backup. It is behind when it verifies against the anchor with
+ *   the user chains this device holds. It is NEVER a fork: a missing or short
+ *   user chain is what a restore looks like, and no link is in dispute.
+ *
+ * Either way the user chains are the ones this device verified the held links
+ * with, merged with the served ones ({@link mergeUserChains}) — never a fresh
+ * fetch of the held links' signers, which the server refuses for a signer its
+ * shorter chain does not name.
  */
-async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainHead | null, forkDetail: string): Promise<HubChainStatus> {
-  const held = anchor ? (await getHubChainHeld(hubId))?.links : undefined
-  if (!anchor || !held || held.length === 0) return forked(hubId, forkDetail)
-  const userChains = await userChainsFor(held)
+async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainHead | null, code: string, detail: string, served: CrateSigchainLink[][]): Promise<HubChainStatus> {
+  const userChainRefusal = USER_CHAIN_CODES.has(code)
+  // A missing or short user chain that cannot be proved a restore is refused, never forked.
+  const stop = (why: string) => (userChainRefusal ? refused(hubId, code, why) : forked(hubId, why))
+  const held = anchor ? await getHubChainHeld(hubId) : null
+  if (!anchor || !held || held.links.length === 0) return stop(detail)
+  const userChains = mergeUserChains(mergeUserChains(held.userChains, served), await heldOwnUserChain())
   try {
-    const behind = await hubChainCall('verifyBehind', { links, held, userChains, anchor })
+    if (userChainRefusal) {
+      const verified = await hubChainCall('verify', { links, userChains, anchor })
+      if (verified.hub !== hubId) {
+        return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
+      }
+      // Every hub link is on the server; a signer's user-chain links are not.
+      // Only that signer's device can re-submit them, ahead of anything that pins them.
+      return record(hubId, { kind: 'behind', behind: { servedHead: verified.head, resubmit: [], verified } })
+    }
+    const behind = await hubChainCall('verifyBehind', { links, held: held.links, userChains, anchor })
     if (behind.verified.hub !== hubId) {
       return refused(hubId, 'chain_hub_mismatch', `the held chain is hub ${behind.verified.hub}'s, not ${hubId}'s`)
     }
     return record(hubId, { kind: 'behind', behind })
   } catch (err) {
+    const why = rejectionCode(err)
     // No closed code: not the crate's verdict, so "could not check".
-    if (rejectionCode(err) === undefined) throw err
+    if (why === undefined) throw err
+    const message = err instanceof Error ? err.message : String(err)
+    // A user chain neither the server nor this device holds far enough: refused, never a fork.
+    if (USER_CHAIN_CODES.has(why)) return refused(hubId, why, `${detail} (a restore could not be proved: ${message})`)
     // The served chain is not a prefix of a chain this device verified: the fork stands.
-    const why = err instanceof Error ? err.message : String(err)
-    return forked(hubId, `${forkDetail} (not a restore: ${why})`)
+    return stop(`${detail} (not a restore: ${message})`)
   }
 }
 
@@ -384,6 +451,12 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
     for (let attempt = 1; attempt <= RESUBMIT_ATTEMPTS; attempt++) {
       const status = await loadHubChainNow(hubId)
       if (status.kind !== 'behind') return status
+      // This user's own lost user-chain links go in first: the hub links
+      // re-submitted next may pin them (#3729).
+      const ownLost = await resubmitLostOwnLinks()
+      // Behind only on ANOTHER signer's user chain: only that signer's device
+      // can re-submit it, so this device has nothing to post and waits.
+      if (status.behind.resubmit.length === 0 && ownLost === 0) return status
       try {
         for (const link of status.behind.resubmit) await appendHubChainLink(hubId, link)
       } catch (err) {
@@ -419,6 +492,16 @@ export class HubSealingStoppedError extends Error {
     super(`Sealing is stopped in hub ${hubId}: its authority chain ${why}`)
     this.name = 'HubSealingStoppedError'
   }
+}
+
+/**
+ * Whether `err` refused a seal because the hub's server is behind this device
+ * — restored from a backup, missing links this device verified (#3729). A
+ * reply a carrier transmits falls back to the server's seal then, as it does
+ * for `rotation_pending` ({@link sealReply} in thread-keys).
+ */
+export function isServerBehindRefusal(err: unknown): boolean {
+  return err instanceof HubSealingStoppedError && err.status.kind === 'behind'
 }
 
 /**
@@ -483,19 +566,21 @@ export function chainPermissionsFor(state: HubChainState, user: string): { all: 
 async function ownHead(userPubkey: string): Promise<ChainHead> {
   const device = await getDevicePubkeys()
   if (!device) throw new Error('device key locked')
-  const { links } = await getSigchain(userPubkey)
+  // The served chain must extend the head this device last verified (no
+  // rollback to a head where a since-removed device was still active). A
+  // server restored from a backup — behind it, a strict prefix — is given
+  // the lost links back first (#3729), so this device signs on its real head.
+  const links = await servedOwnChain(userPubkey)
   if (links.length === 0) {
     const created = await initializeUserIdentity(userPubkey)
     return { seq: created.headSeq, hash: created.headHash }
   }
-  // The served chain must extend the head this device last verified (no
-  // rollback to a head where a since-removed device was still active).
-  await assertExtendsVerifiedHead(userPubkey, links)
-  const verified = await hubChainCall('verifySigchain', { links: links.map(toCryptoSigchainLink) })
+  const chain = links.map(toCryptoSigchainLink)
+  const verified = await hubChainCall('verifySigchain', { links: chain })
   if (verified.userPubkey !== userPubkey || !verified.activeDevicePubkeys.includes(device.signingPubkeyHex)) {
     throw new Error('This device is not active in its user chain, so it cannot sign for this user in a hub')
   }
-  await recordVerifiedHead(verified)
+  await recordVerifiedHead(verified, chain)
   return { seq: verified.headSeq, hash: verified.headHash }
 }
 
@@ -567,7 +652,7 @@ export async function completeFounding(hubId: string, genesis: HubChainLink, pol
   await serialisedForHub(hubId, async () => {
     const genesisHead = { seq: genesis.seq, hash: genesis.entryHash }
     // This device's own genesis is the first link it holds.
-    await rememberVerified(hubId, [genesis], genesisHead)
+    await rememberVerified(hubId, [genesis], genesisHead, [])
     let prev = genesisHead
     for (const { link, head } of await policies(genesisHead)) {
       await appendHubChainLink(hubId, link)

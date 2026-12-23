@@ -785,11 +785,17 @@ export async function unlockStoredKeys(pin: string): Promise<DeviceKeyState | nu
 
 const SIGCHAIN_HEAD_KEY = 'llamenos-verified-sigchain-head'
 
-/** The user-sigchain head this device last verified. */
+/**
+ * The user-sigchain head this device last verified, and the links of that
+ * chain from genesis to it (#3729): a server restored from a backup serves a
+ * strict prefix of them, and this device re-submits what it lost instead of
+ * reading the restore as a rollback.
+ */
 export interface VerifiedSigchainHead {
   userPubkey: string
   seq: number
   hash: string
+  links: SigchainLink[]
 }
 
 /**
@@ -872,6 +878,13 @@ const HUB_CHAINS_HELD_KEY = 'llamenos-verified-hub-chain-links'
 export interface HeldHubChain {
   head: { seq: number; hash: string }
   links: HubChainLink[]
+  /**
+   * The user chains `links` were verified with (#3729): a `behind` verdict is
+   * proved from these, never from a fresh fetch — the server serves only the
+   * users its own, shorter chain names, so a signer whose first link was lost
+   * could not be fetched at all.
+   */
+  userChains: SigchainLink[][]
 }
 
 /**

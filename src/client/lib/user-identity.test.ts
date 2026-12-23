@@ -148,7 +148,7 @@ function expectCompleteChain(device: Device): void {
   expect(puk).toBeDefined()
   expect(epoch).toEqual({ type: 'puk_epoch', generation: 1, signPubkey: puk?.signPubkeyHex, dhPubkey: puk?.dhPubkeyHex })
   expect(server.envelopes.map(e => [e.deviceId, e.generation])).toEqual([[device.keys.deviceId, 1]])
-  expect(local.head).toEqual({ userPubkey: device.keys.signingPubkeyHex, seq: 2, hash: server.links[1].hash })
+  expect(local.head).toEqual({ userPubkey: device.keys.signingPubkeyHex, seq: 2, hash: server.links[1].hash, links: server.links.map(toCryptoSigchainLink) })
 }
 
 beforeEach(() => {
@@ -189,33 +189,62 @@ describe('ensureDeviceIdentity resumes a genesis-only chain (#3051)', () => {
     local.device = device
     await strandAfterGenesis(device.keys.signingPubkeyHex)
     // A build that took the stranded chain as initialised verified it and kept its head.
-    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: server.links[0].hash }
+    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: server.links[0].hash, links: [toCryptoSigchainLink(server.links[0])] }
 
     await ensureDeviceIdentity(device.keys.signingPubkeyHex)
 
     expectCompleteChain(device)
   })
 
-  it('a chain rolled back between the guard and the initialisation is refused, and nothing is signed', async () => {
+  it('a chain emptied between the guard and the initialisation gets this device\'s own genesis back, never a second one (#3729)', async () => {
     const device = newDevice('device-identity')
     local.device = device
     await strandAfterGenesis(device.keys.signingPubkeyHex)
-    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: server.links[0].hash }
     const genesis = server.links[0]
-    vi.mocked(appendSigchainLink).mockClear()
+    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: genesis.hash, links: [toCryptoSigchainLink(genesis)] }
     // The first read serves the chain this device verified; the read the
     // initialisation acts on serves it empty, inviting a second genesis.
     vi.mocked(getSigchain)
       .mockResolvedValueOnce({ links: [genesis], integrityBreak: null })
       .mockImplementationOnce(async () => { server.links = []; return { links: [], integrityBreak: null } })
 
-    await expect(ensureDeviceIdentity(device.keys.signingPubkeyHex)).rejects.toThrow(
-      'does not extend the head this device verified',
-    )
+    await ensureDeviceIdentity(device.keys.signingPubkeyHex)
+
+    // The empty chain is a strict prefix of the held one: the same genesis,
+    // byte for byte, went back first, and the initialisation resumed on it.
+    expect(server.links[0]).toMatchObject({ seqNo: 1, hash: genesis.hash, signature: genesis.signature, timestamp: genesis.timestamp })
+    expectCompleteChain(device)
+  })
+
+  it('a server behind this device on its own chain — a restore that lost a link — gets the lost links back before anything is signed (#3729)', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    const verified = [...server.links]
+    // The server is restored to a backup taken after the genesis only.
+    server.links = verified.slice(0, 1)
+    vi.mocked(appendSigchainLink).mockClear()
+
+    await ensureDeviceIdentity(device.keys.signingPubkeyHex)
+
+    // Exactly the lost link, re-submitted as this device verified it: nothing newly signed.
+    expect(vi.mocked(appendSigchainLink)).toHaveBeenCalledTimes(1)
+    expect(server.links.map(l => [l.seqNo, l.hash, l.signature, l.timestamp])).toEqual(verified.map(l => [l.seqNo, l.hash, l.signature, l.timestamp]))
+    expectCompleteChain(device)
+  })
+
+  it('a served chain that is shorter AND different is a rollback, not a restore: refused, and nothing is re-submitted', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    const forged = { ...server.links[0], hash: 'f'.repeat(64) }
+    server.links = [forged]
+    vi.mocked(appendSigchainLink).mockClear()
+
+    await expect(ensureDeviceIdentity(device.keys.signingPubkeyHex)).rejects.toThrow('does not extend the head this device verified')
 
     expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
-    expect(server.links).toEqual([])
-    expect(server.envelopes).toEqual([])
+    expect(server.links).toEqual([forged])
   })
 
   it('a served genesis that does not verify is not extended, and no PUK is created for it', async () => {
@@ -251,21 +280,22 @@ describe('ensureDeviceIdentity resumes a genesis-only chain (#3051)', () => {
 })
 
 describe('initializeUserIdentity keeps the rollback guard (#3051)', () => {
-  it('refuses to sign a genesis over an empty chain when this device verified a head', async () => {
+  it('never signs a genesis over an empty chain when this device verified a head: its own links go back instead (#3729)', async () => {
     const device = newDevice('device-identity')
     local.device = device
     await initializeUserIdentity(device.keys.signingPubkeyHex)
     expectCompleteChain(device)
-    // The server rolls the chain back; the device kept its head (a re-import of
-    // the same identity keeps it, platform.ts persistAndUnlockDeviceKeys).
+    const verified = [...server.links]
+    // The server loses the chain; the device kept its head and links (a
+    // re-import of the same identity keeps them, platform.ts persistAndUnlockDeviceKeys).
     server.links = []
-    vi.mocked(appendSigchainLink).mockClear()
+    const puksBefore = local.puks.length
 
-    await expect(initializeUserIdentity(device.keys.signingPubkeyHex)).rejects.toThrow(
-      'does not extend the head this device verified',
-    )
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
 
-    expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
-    expect(server.links).toEqual([])
+    expect(server.links.map(l => [l.hash, l.signature])).toEqual(verified.map(l => [l.hash, l.signature]))
+    // No PUK was created, and no new link signed.
+    expect(local.puks).toHaveLength(puksBefore)
+    expectCompleteChain(device)
   })
 })

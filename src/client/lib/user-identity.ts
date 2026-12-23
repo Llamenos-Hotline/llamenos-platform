@@ -34,13 +34,16 @@
  */
 import {
   SIGCHAIN_GENESIS_SEQ,
+  SIGCHAIN_PAYLOAD_TYPE_FOR_LINK,
   sigchainGenesisPayloadSchema,
+  sigchainLinkTypeSchema,
   type SigchainDeviceRemovePayload,
   type SigchainGenesisPayload,
   type SigchainLinkRecord,
   type SigchainLinkType,
   type SigchainPukEpochPayload,
 } from '@protocol/schemas'
+import type { AppendSigchainLinkBody } from '@protocol/schemas'
 import { appendSigchainLink, distributePukEnvelopes, getSigchain } from './api/identity'
 import { ApiError } from './api/client'
 import {
@@ -152,10 +155,9 @@ async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVe
     throw new Error('Identity initialisation must run on the device that created the user')
   }
 
-  let { links } = await getSigchain(userPubkey)
   // Guard the chain this step signs over, not an earlier read of it: a server
   // that rolls the chain back between reads must not get a second genesis.
-  await assertExtendsVerifiedHead(userPubkey, links)
+  let links = await servedOwnChain(userPubkey)
 
   if (links.length === 0) {
     const genesis = sigchainGenesisPayloadSchema.parse(JSON.parse(await userInitPayloadFromState()))
@@ -213,10 +215,9 @@ async function verifyDeviceIdentityNow(userPubkey: string): Promise<SigchainVeri
   const device = await getDevicePubkeys()
   if (!device) throw new Error('Device keys are not unlocked')
 
-  const { links } = await getSigchain(userPubkey)
-  await assertExtendsVerifiedHead(userPubkey, links)
+  const links = await servedOwnChain(userPubkey)
   const verified = await verifyAuthorisesDevice(userPubkey, links, device)
-  await recordVerifiedHead(verified)
+  await recordVerifiedHead(verified, links.map(toCryptoSigchainLink))
   assertNamesHeldKemKey(verified, device)
   return verified
 }
@@ -260,12 +261,113 @@ export async function assertExtendsVerifiedHead(userPubkey: string, links: Sigch
   }
 }
 
-export async function recordVerifiedHead(verified: SigchainVerifiedState): Promise<void> {
+/**
+ * Record `verified` — the state of `links`, just verified in the crate — as the
+ * head this device holds, with the links themselves (#3729): what a later
+ * restore is proved behind from, and re-submitted from.
+ */
+export async function recordVerifiedHead(verified: SigchainVerifiedState, links: SigchainLink[]): Promise<void> {
   // Monotonic: two verifications racing (identity start, hub founding) never
   // move the recorded head backwards for the same user.
   const known = await getVerifiedSigchainHead()
   if (known && known.userPubkey === verified.userPubkey && known.seq > verified.headSeq) return
-  await setVerifiedSigchainHead({ userPubkey: verified.userPubkey, seq: verified.headSeq, hash: verified.headHash })
+  if (links.length !== verified.headSeq || links.at(-1)?.entryHash !== verified.headHash) {
+    throw new Error('The links recorded with a verified sigchain head must end at that head')
+  }
+  await setVerifiedSigchainHead({ userPubkey: verified.userPubkey, seq: verified.headSeq, hash: verified.headHash, links })
+}
+
+/**
+ * This device's own user chain as it last verified it ({@link recordVerifiedHead}),
+ * as the one-element list of user chains the crate takes, or none.
+ */
+export async function heldOwnUserChain(): Promise<SigchainLink[][]> {
+  const own = await getVerifiedSigchainHead()
+  return own && own.links.length > 0 ? [own.links] : []
+}
+
+/**
+ * The links of this device's own user chain the server lost (#3729): its
+ * chain is a STRICT prefix of the one this device last verified — a server
+ * restored from a backup is behind, not rolled back. Empty when the served
+ * chain is not behind: it reaches the held head, or it is something else
+ * entirely (a rewrite), which {@link assertExtendsVerifiedHead} refuses.
+ */
+export async function lostOwnLinks(userPubkey: string, served: SigchainLinkRecord[]): Promise<SigchainLink[]> {
+  const known = await getVerifiedSigchainHead()
+  if (!known || known.userPubkey !== userPubkey) return []
+  const held = known.links
+  // The held links are evidence only if they are the chain the head was verified at.
+  if (held.length !== known.seq || held.at(-1)?.entryHash !== known.hash) return []
+  if (served.length >= held.length) return []
+  if (served.some((link, i) => link.seqNo !== held[i].seq || link.hash !== held[i].entryHash)) return []
+  return held.slice(served.length)
+}
+
+/** The append body that re-submits a link this device verified, byte for byte. */
+function resubmission(link: SigchainLink): AppendSigchainLinkBody {
+  const parsed: unknown = JSON.parse(link.payloadJson)
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`The link at seq ${link.seq} this device holds has no payload object`)
+  }
+  const payload = parsed as Record<string, unknown>
+  const payloadType = payload.type
+  const linkType = sigchainLinkTypeSchema.options.find(t => SIGCHAIN_PAYLOAD_TYPE_FOR_LINK[t] === payloadType)
+  if (!linkType) {
+    throw new Error(`A ${String(payloadType)} link at seq ${link.seq} cannot be re-submitted through the sigchain append route`)
+  }
+  return {
+    seqNo: link.seq,
+    linkType,
+    payload,
+    signature: link.signature,
+    prevHash: link.prevHash,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp: link.timestamp,
+  }
+}
+
+/**
+ * Re-submit, in order, the links of this user's own chain the server lost
+ * (#3729, {@link lostOwnLinks}). They go in before any hub link that pins
+ * them. Each is a link this device verified, and the server re-checks every
+ * one exactly as it checks a new link. Returns the chain the server stores after.
+ */
+async function resubmitOwnLinks(userPubkey: string, served: SigchainLinkRecord[]): Promise<SigchainLinkRecord[]> {
+  const lost = await lostOwnLinks(userPubkey, served)
+  if (lost.length === 0) return served
+  for (const link of lost) await appendSigchainLink(userPubkey, resubmission(link))
+  return (await getSigchain(userPubkey)).links
+}
+
+/**
+ * This user's chain as the server stores it, once it extends the head this
+ * device verified: a server behind this device — its chain a strict prefix of
+ * the held one, after a restore — is given the lost links back first; any
+ * other chain that does not extend the head is refused as a rollback.
+ */
+export async function servedOwnChain(userPubkey: string): Promise<SigchainLinkRecord[]> {
+  const links = await resubmitOwnLinks(userPubkey, (await getSigchain(userPubkey)).links)
+  await assertExtendsVerifiedHead(userPubkey, links)
+  return links
+}
+
+/**
+ * Re-submit this user's lost links, if the server is behind on them, from
+ * inside the identity queue — the step a hub's restore runs before it
+ * re-submits the hub links that pin them. Resolves with how many were lost.
+ */
+export function resubmitLostOwnLinks(): Promise<number> {
+  return serialised(async () => {
+    const known = await getVerifiedSigchainHead()
+    if (!known) return 0
+    const { links } = await getSigchain(known.userPubkey)
+    const lost = await lostOwnLinks(known.userPubkey, links)
+    if (lost.length > 0) await resubmitOwnLinks(known.userPubkey, links)
+    return lost.length
+  })
 }
 
 /** Append an idempotent, signed device removal from an unlocked surviving device. */
@@ -273,8 +375,7 @@ export function appendDeviceRemoval(userPubkey: string, target: { deviceId: stri
   return serialised(async () => {
     const device = await getDevicePubkeys()
     if (!device) throw new Error('Device keys are not unlocked')
-    const { links } = await getSigchain(userPubkey)
-    await assertExtendsVerifiedHead(userPubkey, links)
+    const links = await servedOwnChain(userPubkey)
     await verifyAuthorisesDevice(userPubkey, links, device)
     const alreadyRemoved = links.some(link => {
       const payload = link.payload as { type?: unknown; devicePubkey?: unknown }
@@ -300,8 +401,7 @@ export function appendDeviceRemoval(userPubkey: string, target: { deviceId: stri
  */
 export function ensureDeviceIdentity(userPubkey: string): Promise<SigchainVerifiedState> {
   return serialised(async () => {
-    const { links } = await getSigchain(userPubkey)
-    await assertExtendsVerifiedHead(userPubkey, links)
+    const links = await servedOwnChain(userPubkey)
     if (!holdsPukEpoch(links)) return initializeUserIdentityNow(userPubkey)
     return verifyDeviceIdentityNow(userPubkey)
   })

@@ -122,7 +122,14 @@ vi.mock('./platform', async importOriginal => ({
   })),
   getDevicePubkeys: vi.fn(async () => ({ signingPubkeyHex: SIGNER })),
 }))
-vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
+vi.mock('./user-identity', () => ({
+  initializeUserIdentity: vi.fn(),
+  recordVerifiedHead: vi.fn(),
+  heldOwnUserChain: vi.fn(async () => []),
+  resubmitLostOwnLinks: vi.fn(async () => 0),
+  servedOwnChain: vi.fn(async (user: string) => (await (await import('./api')).getSigchain(user)).links),
+  toCryptoSigchainLink: (l: unknown) => l,
+}))
 
 const { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, catalogVersionOf, expandPermissions, isInstanceLevel, permissionGranted, permissionIntroducedIn, resolveHubPermissions } = await import('@shared/permissions')
 const { HubCatalogUpgradeBlockedError, HubCatalogUpgradeChangedError, HubChainWriteIncompleteError, HubFoundingBlockedError, HubFoundingChangedError, HubFoundingNeedsReviewError, catalogPlanIntents, completeUnfinishedFounding, confirmCatalogUpgrade, confirmFounding, ensureBundlesDefined, managesRoles, reviewCatalogUpgrade, reviewUnfinishedFounding, setMemberBundles, shippedCatalogPlan, unfinishedFoundingBundles } = await import('./hub-chain')
