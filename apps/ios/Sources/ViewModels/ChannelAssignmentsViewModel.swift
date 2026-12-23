@@ -79,31 +79,42 @@ final class ChannelAssignmentsViewModel {
     /// Give `channel` to `hubID`, or release it (nil). The server answers with the list
     /// after the change, which is what the screen shows; a refusal leaves the list as it was.
     func assign(channel: SharedAssignChannelRequestChannel, to hubID: String?) async {
-        await save(path: "/api/provider-setup/channel-assignments", body: AssignChannelRequest(channel: channel, hubID: hubID))
+        await save {
+            try await self.apiService.request(
+                method: "PUT", path: "/api/provider-setup/channel-assignments",
+                body: AssignChannelRequest(channel: channel, hubID: hubID)
+            )
+        }
     }
 
     /// Give `number` to `hubID`, or release it (nil).
     func assign(number: String, to hubID: String?) async {
-        await save(path: "/api/provider-setup/number-assignments", body: AssignNumberRequest(hubID: hubID, number: number))
+        await save { try await self.putNumber(number, to: hubID) }
     }
 
     /// Give the number typed in the form to the hub chosen for it; the form empties once it is accepted.
     func giveNewNumber() async {
         guard canGiveNewNumber, let hubID = newNumberHubID else { return }
         let number = newNumber.trimmingCharacters(in: .whitespaces)
-        if await save(path: "/api/provider-setup/number-assignments", body: AssignNumberRequest(hubID: hubID, number: number)) {
+        if await save({ try await self.putNumber(number, to: hubID) }) {
             newNumber = ""
         }
     }
 
+    private func putNumber(_ number: String, to hubID: String?) async throws -> ChannelAssignmentsResponse {
+        try await apiService.request(
+            method: "PUT", path: "/api/provider-setup/number-assignments",
+            body: AssignNumberRequest(hubID: hubID, number: number)
+        )
+    }
+
     @discardableResult
-    private func save(path: String, body: any Encodable) async -> Bool {
+    private func save(_ request: () async throws -> ChannelAssignmentsResponse) async -> Bool {
         isSaving = true
         defer { isSaving = false }
         error = nil
         do {
-            let assignments: ChannelAssignmentsResponse = try await apiService.request(method: "PUT", path: path, body: body)
-            apply(assignments)
+            apply(try await request())
             return true
         } catch {
             self.error = error
