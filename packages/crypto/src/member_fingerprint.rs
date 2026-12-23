@@ -70,7 +70,9 @@ fn fingerprint_of(pubkey: &[u8; 32]) -> String {
     hasher.update(pubkey);
     let digest = hasher.finalize();
     digest[..MEMBER_FINGERPRINT_GROUPS * GROUP_BYTES]
-        .chunks_exact(GROUP_BYTES)
+        .as_chunks::<GROUP_BYTES>()
+        .0
+        .iter()
         .map(|group| {
             let value = group.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b));
             format!("{:05}", value % 100_000)
