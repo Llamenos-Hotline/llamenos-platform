@@ -14,6 +14,14 @@ struct ParsedInvite: Equatable {
     var anchor: InviteAnchor? = nil
 }
 
+/// The invite link's anchor names another hub than the one the server's validation of
+/// its code named (#3975, wire spec §5.7). Refused before anything is pinned.
+struct InviteHubMismatch: Error {}
+
+/// An invite link carries an anchor but no hub-chain service is attached to pin it
+/// with. Fails closed (#3975): a link the inviter anchored never redeems unpinned.
+struct InviteAnchorUnpinnable: Error {}
+
 /// Two anchors are the same anchor when hub, seq and hash agree.
 extension InviteAnchor: Equatable {
     static func == (lhs: InviteAnchor, rhs: InviteAnchor) -> Bool {
@@ -26,7 +34,9 @@ extension InviteAnchor: Equatable {
 enum InviteCodeParser {
     /// Accepts a bare invite code, an invite link carrying it as `?code=` (what the
     /// admin's "copy invite link" produces, `https://<hub>/onboarding?code=<uuid>`), or a
-    /// `llamenos://hub-invite?token=` deep link. Anything else is not an invite.
+    /// `llamenos://hub-invite?token=` deep link. Anything else is not an invite — a link
+    /// whose `anchor` is present but malformed included: it is refused, never redeemed as
+    /// a bare code (#3975).
     static func parse(_ input: String) -> ParsedInvite? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -44,29 +54,40 @@ enum InviteCodeParser {
                   let host = components.host
             else { return nil }
             let port = components.port.map { ":\($0)" } ?? ""
-            return ParsedInvite(code: code, hubURL: "\(scheme)://\(host)\(port)", anchor: anchor(items))
+            guard case .valid(let anchor) = anchor(items) else { return nil }
+            return ParsedInvite(code: code, hubURL: "\(scheme)://\(host)\(port)", anchor: anchor)
         case "llamenos":
             guard components.host == "hub-invite",
                   let value = items.first(where: { $0.name == "token" || $0.name == "code" })?.value,
-                  let code = asInviteCode(value)
+                  let code = asInviteCode(value),
+                  case .valid(let anchor) = anchor(items)
             else { return nil }
-            return ParsedInvite(code: code, hubURL: nil, anchor: anchor(items))
+            return ParsedInvite(code: code, hubURL: nil, anchor: anchor)
         default:
             return nil
         }
     }
 
+    /// What a link's `anchor` parameter holds: none, a well-formed anchor, or one that
+    /// does not parse (empty, repeated, or not the shape).
+    private enum LinkAnchor {
+        case valid(InviteAnchor?)
+        case malformed
+    }
+
     /// `anchor=<hub>.<seq>.<hash>` — the shape all three clients write and read.
-    private static func anchor(_ items: [URLQueryItem]) -> InviteAnchor? {
-        guard let raw = items.first(where: { $0.name == "anchor" })?.value else { return nil }
+    private static func anchor(_ items: [URLQueryItem]) -> LinkAnchor {
+        let given = items.filter { $0.name == "anchor" }
+        guard !given.isEmpty else { return .valid(nil) }
+        guard given.count == 1, let raw = given[0].value else { return .malformed }
         let parts = raw.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3,
               parts[0].range(of: #"^[0-9a-z][0-9a-z-]{0,63}$"#, options: .regularExpression) != nil,
               parts[1].range(of: #"^[1-9][0-9]{0,15}$"#, options: .regularExpression) != nil,
               let seq = Int(parts[1]),
               parts[2].range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil
-        else { return nil }
-        return InviteAnchor(hash: parts[2], hub: parts[0], seq: seq)
+        else { return .malformed }
+        return .valid(InviteAnchor(hash: parts[2], hub: parts[0], seq: seq))
     }
 
     private static func asInviteCode(_ value: String) -> String? {
@@ -101,6 +122,9 @@ final class InviteEnrollmentService {
     private(set) var code: String?
     /// The anchor the validated invite's link carried, if it was a link (#3133).
     private(set) var anchor: InviteAnchor?
+    /// The hub the server's validation says the code admits into (#3975). The link's
+    /// anchor is pinned only for this hub.
+    private(set) var validatedHubID: String?
 
     /// Whether a redemption request is in flight.
     private(set) var isRedeeming = false
@@ -128,6 +152,7 @@ final class InviteEnrollmentService {
     func validate() async -> String? {
         code = nil
         anchor = nil
+        validatedHubID = nil
         redeemError = nil
         outcomeUnknown = false
 
@@ -142,8 +167,16 @@ final class InviteEnrollmentService {
                 method: "GET", path: "/api/invites/validate/\(parsed.code)"
             )
             if result.valid {
+                // A link pairing this code with another hub's anchor is refused before
+                // anything is pinned (#3975, wire spec §5.7): pinned, it would make a
+                // fresh device see that other hub as forked until it is wiped. A
+                // validation naming no hub cannot confirm the anchor either.
+                if let linkAnchor = parsed.anchor, linkAnchor.hub != result.hubID {
+                    return Self.message(for: InviteHubMismatch(), validating: true)
+                }
                 code = parsed.code
                 anchor = parsed.anchor
+                validatedHubID = result.hubID
                 return nil
             }
             switch result.error {
@@ -188,7 +221,15 @@ final class InviteEnrollmentService {
             // user can carry on after any answer, a refusal or none included, so the
             // answer never decides whether the link's hub is left to first use. A bare
             // code has no anchor and verifies on first use.
-            if let anchor { try await apiService.hubChain?.trustInviteAnchor(anchor) }
+            // Pinned only for the hub the validation named, and never skipped: without a
+            // chain service to pin with, the redemption is not sent (#3975).
+            var hubChain: HubChainService?
+            if let anchor {
+                guard anchor.hub == validatedHubID else { throw InviteHubMismatch() }
+                guard let chain = apiService.hubChain else { throw InviteAnchorUnpinnable() }
+                try await chain.trustInviteAnchor(anchor)
+                hubChain = chain
+            }
             let redeemed: RedeemInviteResponse = try await apiService.publicRequest(
                 method: "POST", path: Self.redeemPath, wireBody: body
             )
@@ -196,8 +237,8 @@ final class InviteEnrollmentService {
             // pinned for that hub too. The inviter vouched for one chain only, and the
             // other hub's chain cannot contain that link, so it stays a fork after the
             // error screen is gone, never taken on first use.
-            if let anchor, anchor.hub != redeemed.hubID {
-                try await apiService.hubChain?.trustInviteAnchor(InviteAnchor(hash: anchor.hash, hub: redeemed.hubID, seq: anchor.seq))
+            if let anchor, let hubChain, anchor.hub != redeemed.hubID {
+                try await hubChain.trustInviteAnchor(InviteAnchor(hash: anchor.hash, hub: redeemed.hubID, seq: anchor.seq))
                 throw HubChainService.AnchorFork(description: "invite anchor names another hub")
             }
             finish()
@@ -239,6 +280,7 @@ final class InviteEnrollmentService {
         input = ""
         code = nil
         anchor = nil
+        validatedHubID = nil
         isRedeeming = false
         redeemError = nil
         outcomeUnknown = false
@@ -274,6 +316,8 @@ final class InviteEnrollmentService {
     /// would spend more of the same allowance.
     static func message(for error: Error, validating: Bool) -> String {
         switch error {
+        case is InviteHubMismatch:
+            return NSLocalizedString("onboarding_invite_hub_mismatch", comment: "The invite link doesn't match the hub its code is for")
         case APIError.networkError:
             return validating
                 ? NSLocalizedString("onboarding_validation_unavailable", comment: "Couldn't validate your invite right now")

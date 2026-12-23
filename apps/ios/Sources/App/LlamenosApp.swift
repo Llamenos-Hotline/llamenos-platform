@@ -192,10 +192,10 @@ struct LlamenosApp: App {
             // Fill the login screen's invite field so the enrolment flow can pick it up.
             // Does not require authentication — a new volunteer may tap this link before
             // creating their account. The code is validated against the hub when they
-            // continue, not trusted from the link.
-            if InviteCodeParser.parse(url.absoluteString) != nil {
-                appState.inviteEnrollment.input = url.absoluteString
-            }
+            // continue, not trusted from the link. A link that does not parse — a damaged
+            // anchor included — fills the field too, so validating it tells the user it
+            // was refused rather than dropping it silently (#3975).
+            appState.inviteEnrollment.input = url.absoluteString
 
         default:
             // All remaining destinations require a fully authenticated and unlocked session.

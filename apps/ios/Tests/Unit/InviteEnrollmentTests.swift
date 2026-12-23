@@ -187,9 +187,27 @@ final class InviteEnrollmentTests: XCTestCase {
         let parsed = InviteCodeParser.parse("https://hub.example.org/onboarding?code=\(code)&anchor=hub-1.7.\(hash)")
         XCTAssertEqual(parsed?.anchor, InviteAnchor(hash: hash, hub: "hub-1", seq: 7))
         XCTAssertEqual(InviteCodeParser.parse("llamenos://hub-invite?code=\(code)&anchor=hub-1.7.\(hash)")?.anchor?.seq, 7)
-        for bad in ["hub-1.7", "Hub.7.\(hash)", "hub-1.0.\(hash)", "hub-1.7.\(hash.uppercased())"] {
-            XCTAssertNil(InviteCodeParser.parse("https://hub.example.org/onboarding?code=\(code)&anchor=\(bad)")?.anchor, bad)
+    }
+
+    /// A link whose anchor is present but does not parse is refused, never redeemed as a
+    /// bare code (#3975).
+    func testALinkWithAMalformedAnchorIsNotAnInvite() {
+        let hash = String(repeating: "c", count: 64)
+        for bad in ["anchor=", "anchor", "anchor=hub-1.7", "anchor=Hub.7.\(hash)", "anchor=hub-1.0.\(hash)",
+                    "anchor=hub-1.7.\(hash.uppercased())", "anchor=hub-1.7.\(hash)&anchor=hub-1.7.\(hash)"] {
+            XCTAssertNil(InviteCodeParser.parse("https://hub.example.org/onboarding?code=\(code)&\(bad)"), bad)
+            XCTAssertNil(InviteCodeParser.parse("llamenos://hub-invite?code=\(code)&\(bad)"), bad)
         }
+    }
+
+    func testALinkWithAMalformedAnchorIsRefusedWithoutAskingTheHub() async {
+        enrollment.input = "https://hub.example.org/onboarding?code=\(code)&anchor=hub-1.7"
+
+        let error = await enrollment.validate()
+
+        XCTAssertEqual(error, localized("onboarding_invalid_code"))
+        XCTAssertFalse(enrollment.hasPendingInvite)
+        XCTAssertTrue(InviteStubURLProtocol.requests().isEmpty)
     }
 
     // MARK: - Validate
@@ -375,12 +393,54 @@ final class InviteEnrollmentTests: XCTestCase {
         api.hubChain = chain
         KeychainService().delete(key: KeychainKey.hubChainAnchors)
         addTeardownBlock { KeychainService().delete(key: KeychainKey.hubChainAnchors) }
-        validation(#"{"valid":true}"#)
+        validation(#"{"valid":true,"hubId":"\#(hub)"}"#)
         enrollment.input = "https://hub.example.org/onboarding?code=\(code)&anchor=\(hub).7.\(linkAnchor.hash)"
         let error = await enrollment.validate()
         XCTAssertNil(error)
         try unlock()
         return chain
+    }
+
+    /// #3975: a link pairing a valid code with another hub's anchor would pin a wrong
+    /// anchor for that other hub on a fresh device, which would then see that hub as
+    /// forked until it is wiped. Refused at validation, before anything is pinned.
+    func testALinkWhoseAnchorIsNotTheValidatedHubsIsRefusedBeforeAnythingIsPinned() async throws {
+        let chain = HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService())
+        api.hubChain = chain
+        KeychainService().delete(key: KeychainKey.hubChainAnchors)
+        addTeardownBlock { KeychainService().delete(key: KeychainKey.hubChainAnchors) }
+        for reply in [#"{"valid":true,"hubId":"hub-2"}"#, #"{"valid":true}"#] {
+            validation(reply)
+            enrollment.input = "https://hub.example.org/onboarding?code=\(code)&anchor=hub-1.7.\(linkAnchor.hash)"
+
+            let error = await enrollment.validate()
+
+            XCTAssertEqual(error, localized("onboarding_invite_hub_mismatch"), reply)
+            XCTAssertFalse(enrollment.hasPendingInvite, reply)
+            XCTAssertNil(try chain.anchor(hubId: "hub-1"), reply)
+            XCTAssertNil(try chain.anchor(hubId: "hub-2"), reply)
+        }
+        try unlock()
+        InviteStubURLProtocol.reset { _ in .status(200, #"{"ok":true,"hubId":"hub-1","pending":true}"#) }
+        let redeemed = await enrollment.redeem()
+        XCTAssertTrue(redeemed, "with no validated invite there is nothing to redeem")
+        XCTAssertTrue(InviteStubURLProtocol.requests().isEmpty, "nothing was sent")
+    }
+
+    /// #3975: with no chain service to pin with, an anchored link is not redeemed — the
+    /// pin is never skipped silently.
+    func testAnAnchoredLinkIsNotRedeemedWithoutAChainServiceToPinIt() async throws {
+        let chain = try await pendingLink(hub: "hub-1")
+        api.hubChain = nil
+        InviteStubURLProtocol.reset { _ in .status(200, #"{"ok":true,"hubId":"hub-1","pending":true}"#) }
+
+        let redeemed = await enrollment.redeem()
+
+        XCTAssertFalse(redeemed)
+        XCTAssertNotNil(enrollment.redeemError)
+        XCTAssertTrue(enrollment.hasPendingInvite, "kept for a retry")
+        XCTAssertTrue(InviteStubURLProtocol.requests().isEmpty, "the redemption was not sent")
+        XCTAssertNil(try chain.anchor(hubId: "hub-1"))
     }
 
     func testARedeemedLinkPinsItsAnchor() async throws {
