@@ -308,7 +308,7 @@ async function rememberAppended(hubId: string, link: HubChainLink, prev: ChainHe
   if (held && held.head.seq === prev.seq && held.head.hash === prev.hash) {
     // This device signed `link` on its own user chain's verified head: that
     // chain is held with it, so a restore that loses both is proved behind.
-    await setHubChainHeld(hubId, { head, links: [...held.links, link], userChains: mergeUserChains(held.userChains, await heldOwnUserChain()).chains })
+    await setHubChainHeld(hubId, { head, links: [...held.links, link], userChains: mergeUserChains(held.userChains ?? [], await heldOwnUserChain()).chains })
   }
   await advanceHubAnchor(hubId, head)
 }

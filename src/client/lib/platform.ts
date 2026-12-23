@@ -761,7 +761,7 @@ export async function persistAndUnlockDeviceKeys(
     const store = await getSecureStore()
     // A head recorded for ANOTHER identity is not this one's; a restore or import
     // of the same identity keeps it, so its rollback guard survives.
-    const head = await store.get<VerifiedSigchainHead>(SIGCHAIN_HEAD_KEY)
+    const head = await store.get<StoredVerifiedSigchainHead>(SIGCHAIN_HEAD_KEY)
     if (head && head.userPubkey !== encrypted.state.signingPubkeyHex) await store.delete(SIGCHAIN_HEAD_KEY)
     await store.set(STORE_KEY, encrypted)
   } catch (err) {
@@ -799,14 +799,21 @@ export interface VerifiedSigchainHead {
 }
 
 /**
+ * A {@link VerifiedSigchainHead} as the vault may hold it: a record a build
+ * before #3729 wrote is `{userPubkey, seq, hash}` alone. It holds no links,
+ * and the next verification records them.
+ */
+export type StoredVerifiedSigchainHead = Omit<VerifiedSigchainHead, 'links'> & Partial<Pick<VerifiedSigchainHead, 'links'>>
+
+/**
  * The last user-sigchain head this device verified (#2496), kept in the secure
  * store with the device keys. A chain the server later serves that does not
  * extend it — empty, shorter, or another hash at that seq — is a rollback or a
  * fork, and is refused rather than re-initialised.
  */
-export async function getVerifiedSigchainHead(): Promise<VerifiedSigchainHead | null> {
+export async function getVerifiedSigchainHead(): Promise<StoredVerifiedSigchainHead | null> {
   const store = await getSecureStore()
-  return (await store.get<VerifiedSigchainHead>(SIGCHAIN_HEAD_KEY)) ?? null
+  return (await store.get<StoredVerifiedSigchainHead>(SIGCHAIN_HEAD_KEY)) ?? null
 }
 
 export async function setVerifiedSigchainHead(head: VerifiedSigchainHead): Promise<void> {
@@ -888,6 +895,13 @@ export interface HeldHubChain {
 }
 
 /**
+ * A {@link HeldHubChain} as the vault may hold it: a record a build before
+ * #3729 wrote carries no `userChains`. It holds none, and the next
+ * verification records them.
+ */
+export type StoredHeldHubChain = Omit<HeldHubChain, 'userChains'> & Partial<Pick<HeldHubChain, 'userChains'>>
+
+/**
  * `hubId`'s held chain (#3717, wire spec §5.7 "Server behind"): this device's
  * own record, kept beside the anchor. A server restored from a backup serves a
  * strict prefix of it; with these links this device can prove that, and
@@ -896,8 +910,8 @@ export interface HeldHubChain {
  * verified ones. The links name members and their roles, so the record is
  * removed with the anchors ({@link clearStoredKey}) and by every vault wipe.
  */
-export function getHubChainHeld(hubId: string): Promise<HeldHubChain | null> {
-  return getPerHubRecord<HeldHubChain>(HUB_CHAINS_HELD_KEY, hubId)
+export function getHubChainHeld(hubId: string): Promise<StoredHeldHubChain | null> {
+  return getPerHubRecord<StoredHeldHubChain>(HUB_CHAINS_HELD_KEY, hubId)
 }
 
 export function setHubChainHeld(hubId: string, held: HeldHubChain): Promise<void> {

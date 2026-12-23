@@ -283,7 +283,9 @@ export async function recordVerifiedHead(verified: SigchainVerifiedState, links:
  */
 export async function heldOwnUserChain(): Promise<SigchainLink[][]> {
   const own = await getVerifiedSigchainHead()
-  return own && own.links.length > 0 ? [own.links] : []
+  // A head recorded before #3729 holds no links: none are held, and the next
+  // verification of this user's chain records them.
+  return own?.links && own.links.length > 0 ? [own.links] : []
 }
 
 /**
@@ -296,7 +298,8 @@ export async function heldOwnUserChain(): Promise<SigchainLink[][]> {
 export async function lostOwnLinks(userPubkey: string, served: SigchainLinkRecord[]): Promise<SigchainLink[]> {
   const known = await getVerifiedSigchainHead()
   if (!known || known.userPubkey !== userPubkey) return []
-  const held = known.links
+  // A head recorded before #3729 holds no links, so nothing is proved lost.
+  const held = known.links ?? []
   // The held links are evidence only if they are the chain the head was verified at.
   if (held.length !== known.seq || held.at(-1)?.entryHash !== known.hash) return []
   if (served.length >= held.length) return []

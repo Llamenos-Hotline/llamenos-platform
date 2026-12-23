@@ -1842,6 +1842,22 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     expect(await loadHubChain(hub)).toMatchObject({ kind: 'behind', behind: { resubmit: [own] } })
   })
 
+  it('a held chain recorded before #3729 (no user chains) reads as holding none, and the next load records them', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 2)
+    // The record as a build before #3729 wrote it: `{head, links}`, no `userChains`.
+    const name = mockVaultStorageKey('llamenos-verified-hub-chain-links')
+    const stored = JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, { userChains?: unknown }>
+    delete stored[hub].userChains
+    localStorage.setItem(name, JSON.stringify(stored))
+    expect(await getHubChainHeld(hub)).not.toHaveProperty('userChains')
+
+    expect(await loadHubChain(hub)).toMatchObject({ kind: 'verified' })
+
+    expect(await getHubChainHeld(hub)).toEqual({ head: { seq: 2, hash: H(2) }, links: chain, userChains: [] })
+  })
+
   it('a device that holds no links for the hub (an invite anchor only) cannot prove a restore: the fork stands', async () => {
     const hub = newHub()
     crateAnswers(hub)
@@ -1980,7 +1996,7 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       const req = mocks.verify.mock.calls.at(-1)![0] as { userChains: U[] }
       expect(req.userChains.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
       // And the held record keeps the longer chain.
-      expect((await getHubChainHeld(hub))!.userChains.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
+      expect((await getHubChainHeld(hub))!.userChains?.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
     })
 
     it('a user chain neither the server nor this device holds far enough is refused, never recorded as a fork', async () => {
@@ -2038,7 +2054,7 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
       // The anchor did not move, and the held user chain is the one this device verified.
       expect(await getHubChainAnchor(hub)).toEqual({ seq: 2, hash: H(2) })
-      const held = (await getHubChainHeld(hub))!.userChains.find(c => c[0].signerPubkey === MEMBER)
+      const held = (await getHubChainHeld(hub))!.userChains?.find(c => c[0].signerPubkey === MEMBER)
       expect(held?.map(l => l.entryHash)).toEqual(userChain(MEMBER, 2).map(l => l.entryHash))
       await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
     })
@@ -2050,7 +2066,7 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       // The server appends a forged third link to MEMBER's chain, past anything a hub link pins.
       mocks.userChains.set(MEMBER, [...userChain(MEMBER, 2), { ...userLink(MEMBER, 3), entryHash: 'forged' }])
       await deviceVerified(hub, 2)
-      expect((await getHubChainHeld(hub))!.userChains.find(c => c[0].signerPubkey === MEMBER)?.map(l => l.entryHash)).toEqual(userChain(MEMBER, 2).map(l => l.entryHash))
+      expect((await getHubChainHeld(hub))!.userChains?.find(c => c[0].signerPubkey === MEMBER)?.map(l => l.entryHash)).toEqual(userChain(MEMBER, 2).map(l => l.entryHash))
       // The honest chain, served next, is not read as diverging.
       mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
       expect((await loadHubChain(hub)).kind).toBe('verified')
