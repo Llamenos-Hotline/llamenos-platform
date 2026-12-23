@@ -11,7 +11,7 @@
  * RULES:
  * 1. NEVER use raw string literals for crypto contexts — import from here
  * 2. New crypto operations MUST add a new constant to crypto-labels.json before implementation
- * 3. All constants are prefixed with 'llamenos:' for collision avoidance
+ * 3. All constants share the llamenos namespace prefix for collision avoidance
  */
 
 export const LABEL_NOTE_KEY = 'llamenos:note-key'
