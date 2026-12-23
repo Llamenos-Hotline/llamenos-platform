@@ -287,7 +287,7 @@ dev.post('/test-add-webauthn-credential', async (c) => {
     label: 'Test Passkey (BDD)',
     createdAt: new Date().toISOString(),
     lastUsedAt: new Date().toISOString(),
-  })
+  }, pubkey)
   return c.json({ ok: true, credentialId })
 })
 
@@ -302,12 +302,14 @@ dev.post('/test-add-webauthn-credential', async (c) => {
 dev.post('/test-create-session', async (c) => {
   const denied = devRouteDenied(c)
   if (denied) return denied
-  const body = await c.req.json().catch(() => ({})) as { pubkey?: string }
+  // `devicePubkey` names the device the session belongs to (#3945); by default
+  // the user's own key, the device that signs as them.
+  const body = await c.req.json().catch(() => ({})) as { pubkey?: string; devicePubkey?: string }
   if (!body.pubkey) {
     return c.json({ error: 'pubkey is required' }, 400)
   }
   const services = c.get('services')
-  const session = await services.identity.createSession(body.pubkey)
+  const session = await services.identity.createSession(body.pubkey, body.devicePubkey ?? body.pubkey)
   return c.json({ token: session.token, pubkey: session.pubkey })
 })
 
@@ -1026,6 +1028,25 @@ dev.post('/test-simulate/thread-readers', async (c) => {
     return c.json({ error: `channels are among ${THREAD_CHANNELS.join(', ')}` }, 400)
   }
   await c.get('services').devFixtures.ensureReaderGroups(body.hubId, body.adminSeed, memberSeeds, [ADMINS_GROUP, ...channels.map(respondersGroup)])
+  return c.json({ ok: true })
+})
+
+// 5a+. The reader groups founding a hub creates (#4000)
+//
+// The founder's app finishes a founding by creating every purpose group the
+// hub's chain is at the catalogue version for (`completeFounding`,
+// src/client/lib/hub-chain.ts). A harness that founds hubs without the crate's
+// keyring in-process — the iOS UI tests (`TestAdminHubChain.foundHub`) — has
+// the founder's keyring here make them, the same keyring `thread-readers` and
+// `hub-value` use, so the harness can grant and open what they seal. Idempotent.
+dev.post('/test-simulate/hub-founding-groups', async (c) => {
+  const denied = simulationGuard(c)
+  if (denied) return denied
+  const body = await c.req.json().catch(() => ({})) as { hubId?: unknown; founderSeed?: unknown }
+  if (typeof body.hubId !== 'string' || typeof body.founderSeed !== 'string' || !/^[0-9a-f]{64}$/.test(body.founderSeed)) {
+    return c.json({ error: 'hubId and founderSeed (64 hex) are required' }, 400)
+  }
+  await c.get('services').devFixtures.createFoundingGroups(body.hubId, body.founderSeed)
   return c.json({ ok: true })
 })
 

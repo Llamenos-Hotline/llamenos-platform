@@ -137,16 +137,34 @@ function makeInviteRow(overrides: Partial<{
 function makeSessionRow(overrides: Partial<{
   token: string
   pubkey: string
+  devicePubkey: string | null
   createdAt: Date
   expiresAt: Date
 }> = {}) {
   return {
     token: 'session-token-abc',
     pubkey: 'pk-1',
+    devicePubkey: 'device-pk-1',
     createdAt: new Date(),
     expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000), // 8h from now
     ...overrides,
   }
+}
+
+/**
+ * `db.select` for validateSession's one read: the session joined to the
+ * revocation time of the device it belongs to (#3945).
+ */
+function sessionLookup(rows: ReturnType<typeof makeSessionRow>[], deviceRevokedAt: Date | null = null) {
+  return vi.fn().mockReturnValue({
+    from: vi.fn().mockReturnValue({
+      leftJoin: vi.fn().mockReturnValue({
+        where: vi.fn().mockReturnValue({
+          limit: vi.fn().mockResolvedValue(rows.map(session => ({ session, deviceRevokedAt }))),
+        }),
+      }),
+    }),
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -733,30 +751,42 @@ describe('IdentityService — Sessions', () => {
     it('returns session for valid, fresh token', async () => {
       const session = makeSessionRow()
       const db = {
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([session]),
-            }),
-          }),
-        }),
+        select: sessionLookup([session]),
       }
 
       const svc = new IdentityService(db as never, undefined, KEK)
       const result = await svc.validateSession('session-token-abc')
       expect(result.token).toBe('session-token-abc')
       expect(result.pubkey).toBe('pk-1')
+      expect(result.devicePubkey).toBe('device-pk-1')
+    })
+
+    // #3945: revoking a device ends its sessions, even one the revoke missed.
+    it('throws 401 and deletes the session of a revoked device, never renewing it', async () => {
+      const deleteFn = vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) })
+      const db = {
+        select: sessionLookup([makeSessionRow({ expiresAt: new Date(Date.now() + 30 * 60 * 1000) })], new Date()),
+        delete: deleteFn,
+        update: vi.fn(() => { throw new Error('a revoked device\'s session must not be renewed') }),
+      }
+
+      const svc = new IdentityService(db as never, undefined, KEK)
+      await expect(svc.validateSession('session-token-abc')).rejects.toThrow('Invalid session')
+      expect(deleteFn).toHaveBeenCalled()
+    })
+
+    it('throws 401 and deletes a session that names no device', async () => {
+      const deleteFn = vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) })
+      const db = { select: sessionLookup([makeSessionRow({ devicePubkey: null })]), delete: deleteFn }
+
+      const svc = new IdentityService(db as never, undefined, KEK)
+      await expect(svc.validateSession('session-token-abc')).rejects.toThrow('Invalid session')
+      expect(deleteFn).toHaveBeenCalled()
     })
 
     it('throws 401 for unknown token', async () => {
       const db = {
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([]),
-            }),
-          }),
-        }),
+        select: sessionLookup([]),
       }
 
       const svc = new IdentityService(db as never, undefined, KEK)
@@ -772,13 +802,7 @@ describe('IdentityService — Sessions', () => {
       })
 
       const db = {
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([expired]),
-            }),
-          }),
-        }),
+        select: sessionLookup([expired]),
         delete: deleteFn,
       }
 
@@ -801,13 +825,7 @@ describe('IdentityService — Sessions', () => {
       })
 
       const db = {
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([nearExpiry]),
-            }),
-          }),
-        }),
+        select: sessionLookup([nearExpiry]),
         update: vi.fn().mockReturnValue({ set: updateSet }),
       }
 

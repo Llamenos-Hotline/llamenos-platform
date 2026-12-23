@@ -134,7 +134,18 @@ class GroupKeysService @Inject constructor(
         val rotationPending: List<RotationPending> = emptyList(),
         /** Headers still below their group's current epoch after the last re-wrap run. */
         val rewrapPending: Int = 0,
+        /**
+         * While this device creates the reader groups of a hub it has just founded
+         * (#4000): how many of the purpose groups the founding creates the verified chain
+         * carries, of how many. Read from the chain before each group's link and cleared
+         * when the step ends — landed, or stopped and left to `maintain-groups` — so it is
+         * never a stale flag. Desktop's `foundingGroups`.
+         */
+        val foundingGroups: FoundingGroupsProgress? = null,
     )
+
+    /** [PendingWork.foundingGroups]: [created] of the [total] purpose groups a founding creates. */
+    data class FoundingGroupsProgress(val created: Int, val total: Int)
 
     private val json = Json { ignoreUnknownKeys = true }
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
@@ -173,6 +184,21 @@ class GroupKeysService @Inject constructor(
 
     private fun notePending(hubId: String, change: (PendingWork) -> PendingWork) {
         _pendingWork.update { all -> all + (hubId to change(all[hubId] ?: PendingWork())) }
+    }
+
+    /**
+     * Record how far this device's founding of [hubId] has got with its reader groups, as
+     * the verified [state] shows it against the purpose groups of [readerPurposes], or
+     * clear it ([state] null) when the step has ended (#4000).
+     */
+    fun noteFoundingGroups(hubId: String, state: HubChainState?, readerPurposes: Collection<String> = emptyList()) {
+        if (state == null) {
+            if (_pendingWork.value[hubId]?.foundingGroups != null) notePending(hubId) { it.copy(foundingGroups = null) }
+            return
+        }
+        val wanted = hubPurposeSubjects(readerPurposes)
+        val created = wanted.count { subject -> state.groups.any { it.kind == SharedKind.Purpose && it.subject == subject } }
+        notePending(hubId) { it.copy(foundingGroups = FoundingGroupsProgress(created, wanted.size)) }
     }
 
     /**

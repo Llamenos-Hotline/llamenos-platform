@@ -734,6 +734,7 @@
     "urlPlaceholder": "https://hub.example.com",
     "phoneSection": "ဖုန်းနံပါတ်",
     "createdSuccess": "ဟပ် ဖန်တီးပြီးပါပြီ",
+    "creatingGroups": "စာဖတ်သူအုပ်စုများ ဖန်တီးနေသည် - {{total}} ခုအနက် {{created}} ခု",
     "nameSection": "ဟပ်အမည်",
     "descriptionSection": "ဖော်ပြချက်",
     "active": "ဖွင့်ထားသည်",

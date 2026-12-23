@@ -267,7 +267,7 @@ const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
 /** The groups of a hub whose chain is at catalogue 1, as this file's chains are. */
-const HUB_PURPOSE_SUBJECTS = (await import('./group-keys')).hubPurposeGroups(1).map(g => g.subject)
+const HUB_PURPOSE_SUBJECTS = (await import('@shared/permissions')).hubPurposeGroups(1).map(g => g.subject)
 
 afterEach(() => cleanup())
 
@@ -1415,11 +1415,12 @@ describe('founding a hub (#3247 review)', () => {
     return CATALOG_VERSION
   }
 
-  it("the founder holds every purpose group's first epoch as soon as the hub exists, so no banner says it waits for an admin", async () => {
+  it("the founder holds every purpose group's first epoch once the founding's group step ends, so no banner says it waits for an admin", async () => {
     const catalogVersion = await serveNewHubs()
-    const { hub } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+    const { hub, groups } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+    await groups
     // The founding links, then a `create` epoch for every purpose group, each stored with its grants.
-    const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+    const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
     const rotations = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate)
     expect(rotations.map(l => `${l.reason}:${l.rotate}`)).toEqual(subjects.map(s => `create:${s}`))
     expect(new Set((mocks.granted as { group: string }[]).map(g => g.group))).toEqual(new Set(subjects))
@@ -1432,6 +1433,25 @@ describe('founding a hub (#3247 review)', () => {
     expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).toBeNull()
   })
 
+  // The create-hub dialog waits on foundHub. It used to wait for every group
+  // link too, about a dozen round trips, so on a slow link it hung (#4000).
+  it('answers once the hub and its policies are committed, before any group link, and reports the groups as they land', async () => {
+    const catalogVersion = await serveNewHubs()
+    let release!: () => void
+    mocks.epochGate = new Promise<void>(resolve => { release = resolve })
+    const { hub, groups } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+    const total = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).length
+    // The hub and its bundle policy are on the server; no group link has landed.
+    expect((mocks.appended as { rotate?: string }[]).filter(l => l.rotate)).toEqual([])
+    await vi.waitFor(() => expect(groupKeysPendingWork(hub.id)?.foundingGroups).toEqual({ created: 0, total }))
+
+    release()
+    await groups
+    expect((mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate && l.reason === 'create')).toHaveLength(total)
+    // The step has ended: no progress is left behind for the hub's row.
+    expect(groupKeysPendingWork(hub.id)?.foundingGroups).toBeNull()
+  })
+
   it("the setup wizard's founding of the first hub creates the purpose groups too", async () => {
     const catalogVersion = await serveNewHubs()
     // As SetupWizard founds the first hub: it signs the genesis, the server stores it
@@ -1439,8 +1459,8 @@ describe('founding a hub (#3247 review)', () => {
     const id = crypto.randomUUID()
     const { genesis, policies } = await signGenesis(id, SIGNER)
     await createHub({ id, name: 'First hub', genesis })
-    await completeFounding(id, genesis, policies)
-    const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+    await (await completeFounding(id, genesis, policies)).groups
+    const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
     expect((mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate).map(l => `${l.reason}:${l.rotate}`))
       .toEqual(subjects.map(s => `create:${s}`))
   })
@@ -1451,7 +1471,9 @@ describe('founding a hub (#3247 review)', () => {
     mocks.appendFails = [undefined, new ApiError(503, '{"error":"unavailable"}')]
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      const { hub } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+      const { hub, groups } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+      await groups
+      expect(groupKeysPendingWork(hub.id)?.foundingGroups ?? null).toBeNull()
       expect(logged).toHaveBeenCalledWith(expect.stringContaining('founding could not create the reader groups'), expect.any(ApiError))
       // Until a job run makes the groups, the founder is told the setup is unfinished.
       await loadHubChain(hub.id)
@@ -1460,7 +1482,7 @@ describe('founding a hub (#3247 review)', () => {
       expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).not.toBeNull()
       unmount()
       await runAdminJobs([hub.id], SIGNER, ADMIN_JOBS)
-      const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+      const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
       const created = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.reason === 'create' && l.rotate !== SIGNER).map(l => l.rotate)
       expect(created).toEqual(subjects)
       render(createElement(GroupKeysBanner))
@@ -1539,6 +1561,26 @@ describe('keyring links (#2961)', () => {
     mocks.appendFails = [refusal]
     await expect(appendKeyringLinks(hub, SIGNER, next())).rejects.toBe(refusal)
     expect(mocks.verify).toHaveBeenCalledTimes(2)
+  })
+
+  // A run can be a dozen reader groups, each possibly losing head races to
+  // other admin clients. Held across the run, the hub's queue kept every
+  // action on the hub — an invite — waiting for all of them (#4010).
+  it('holds the hub\'s queue one link at a time: an action queued mid-run waits for the link in flight, not for the run', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    let open!: () => void
+    mocks.epochGate = new Promise<void>(resolve => { open = resolve })
+    const rotation = { ...EPOCH_LINK, link: { ...EPOCH_LINK.link, rotate: 'g' } }
+    const build = vi.fn(async () => (mocks.appended.length >= 3 ? null : rotation) as never)
+    const run = appendKeyringLinks(hub, SIGNER, build)
+    await vi.waitFor(() => expect(build).toHaveBeenCalledTimes(1))
+    const queued = appendIntents(hub, SIGNER, () => []).then(() => mocks.appended.length)
+    open()
+    // The link in flight landed first; the run's other two came after.
+    expect(await queued).toBe(1)
+    await expect(run).resolves.toBeDefined()
+    expect(mocks.appended).toHaveLength(3)
   })
 })
 

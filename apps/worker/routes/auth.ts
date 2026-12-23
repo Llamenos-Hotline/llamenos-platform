@@ -75,11 +75,15 @@ auth.post('/login',
     if (consumed !== 'consumed') return c.json({ error: 'Authentication failed' }, 401)
 
     try {
-      const volunteer = await services.identity.getUser(body.pubkey)
+      // The same refusal as every other failure (#3945): a revoked device's key,
+      // a published sample key and a key nobody holds all resolve to no user,
+      // and the answer reveals nothing about which it was.
+      if (await services.identity.isDeviceKeyRevoked(body.pubkey)) return c.json({ error: 'Authentication failed' }, 401)
+      const volunteer = await services.identity.getUserInternal(body.pubkey)
 
       // A deactivated account gets the same answer as an unknown key, before the
       // role restore below can touch it.
-      if (!volunteer.active) return c.json({ error: 'Authentication failed' }, 401)
+      if (!volunteer || !volunteer.active) return c.json({ error: 'Authentication failed' }, 401)
 
       // Defensive: if this pubkey matches ADMIN_PUBKEY but has lost its admin role
       // (e.g., due to a race condition during test-reset), restore it immediately.
@@ -131,6 +135,8 @@ auth.post('/bootstrap',
     const bootstrapUrl = new URL(c.req.url)
     const isValid = await verifyAuthToken({ pubkey: body.pubkey, timestamp: body.timestamp, token: body.token, nonce: body.nonce }, c.req.method, bootstrapUrl.pathname)
     if (!isValid) return c.json({ error: 'Authentication failed' }, 401)
+    // Every route that acts on an Ed25519 signature refuses a revoked device key (#3945).
+    if (await services.identity.isDeviceKeyRevoked(body.pubkey)) return c.json({ error: 'Authentication failed' }, 401)
 
     // Check if admin already exists
     const { hasAdmin } = await services.identity.hasAdmin()

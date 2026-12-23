@@ -734,6 +734,7 @@
     "urlPlaceholder": "https://hub.example.com",
     "active": "ንቁ",
     "createdSuccess": "ሃብ በተሳካ ሁኔታ ተፈጥሯል",
+    "creatingGroups": "የአንባቢ ቡድኖች በመፈጠር ላይ ናቸው፦ {{created}} ከ{{total}}",
     "descriptionSection": "መግለጫ",
     "phoneSection": "ስልክ ቁጥር",
     "phonePlaceholder": "Phone number",

@@ -121,6 +121,7 @@ function createApp(
       createInvite: vi.fn().mockResolvedValue({ code: 'INV-123', name: 'New Invite' }),
       revokeInvite: vi.fn().mockResolvedValue(undefined),
       getInvites: vi.fn().mockResolvedValue({ invites: [] }),
+      isDeviceKeyRevoked: vi.fn().mockResolvedValue(false),
     },
     rateLimits: {
       checkRateLimit: vi.fn().mockResolvedValue({ limited: false }),
@@ -307,6 +308,22 @@ describe('invites routes', () => {
       }, defaultEnv)
 
       expect(res.status).toBe(401)
+      expect(services.identity.redeemInvite).not.toHaveBeenCalled()
+    })
+
+    it('refuses a revoked device key with the uniform authentication failure (#3945)', async () => {
+      const { app, services } = createApp()
+      services.identity.isDeviceKeyRevoked.mockResolvedValue(true)
+
+      const res = await app.request('/invites/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'INV-123', pubkey: 'new-user', timestamp: Date.now(), token: 'valid-sig' }),
+      }, defaultEnv)
+
+      expect(res.status).toBe(401)
+      expect(await res.json()).toEqual({ error: 'Authentication failed' })
+      expect(services.identity.isDeviceKeyRevoked).toHaveBeenCalledWith('new-user')
       expect(services.identity.redeemInvite).not.toHaveBeenCalled()
     })
   })

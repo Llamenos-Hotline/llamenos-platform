@@ -733,6 +733,7 @@
     "urlLabel": "URL хабу",
     "urlPlaceholder": "https://hub.example.com",
     "createdSuccess": "Хаб успішно створено",
+    "creatingGroups": "Створення груп читачів: {{created}} з {{total}}",
     "descriptionSection": "Опис",
     "active": "Активні",
     "nameSection": "Назва хабу",

@@ -736,6 +736,7 @@
     "descriptionSection": "Descripción",
     "phoneSection": "Número de Teléfono",
     "createdSuccess": "Ni̱ savaꞌa hub va̱ꞌa",
+    "creatingGroups": "Kúu savaꞌa grupo ña̱ kaꞌvi: {{created}} de {{total}}",
     "nameSection": "Sivi de Hub",
     "active": "Activo",
     "deleteHubConfirmLabel": "Type the hub name to confirm deletion",

@@ -734,6 +734,7 @@
     "urlPlaceholder": "https://hub.example.com",
     "phoneSection": "Lambarka Taleefanka",
     "createdSuccess": "Xarunta si guul leh ayaa loo sameeyay",
+    "creatingGroups": "Kooxaha akhristayaasha ayaa la abuurayaa: {{created}} ee {{total}}",
     "descriptionSection": "Sharaxaad",
     "nameSection": "Magaca Xarunta",
     "phonePlaceholder": "Phone number",

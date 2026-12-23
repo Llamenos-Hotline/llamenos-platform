@@ -23,7 +23,7 @@
  * Nothing here canonicalises, hashes or checks a link: every such step is the
  * crate's. This module only fetches, calls the crate and remembers verdicts.
  */
-import { grantPendingEpochs, markKeyringForked, nextPurposeGroupLink, nextRemovalEpochLink, noteRekey, refreshRotationPending, syncKeyring, type ServedGrants } from './group-keys'
+import { grantPendingEpochs, markKeyringForked, nextPurposeGroupLink, nextRemovalEpochLink, noteFoundingGroups, noteRekey, refreshRotationPending, syncKeyring, type ServedGrants } from './group-keys'
 import type {
   ChainHead,
   CrateSigchainLink,
@@ -543,15 +543,28 @@ export async function signGenesis(hubId: string, founder: string): Promise<{ gen
   return { genesis, policies }
 }
 
+/** A committed founding: its reader groups are still being created, in {@link FoundingCommitted.groups}. */
+export interface FoundingCommitted {
+  /**
+   * Settles when the founding's group step has ended — every purpose group
+   * created, or the step stopped and left to `maintain-groups`. Never rejects:
+   * the hub exists either way. Its progress is
+   * `groupKeysPendingWork(hub).foundingGroups`.
+   */
+  groups: Promise<void>
+}
+
 /**
- * Commit the founding bundle policies after the hub exists, take this
- * device's own genesis as the hub's first trusted anchor, and create the
- * hub's purpose groups ({@link createFoundingGroupsNow}). Both founding paths
- * end here: a hub created from the hubs page (`foundHub`) and the first hub,
- * founded by the setup wizard.
+ * Commit the founding bundle policies after the hub exists and take this
+ * device's own genesis as the hub's first trusted anchor; then START creating
+ * the hub's purpose groups ({@link createFoundingGroups}) and answer without
+ * waiting for them (#4000): they are a dozen keyring links, one round trip
+ * each, and nothing about the hub existing depends on them. Both founding
+ * paths end here: a hub created from the hubs page (`foundHub`) and the first
+ * hub, founded by the setup wizard.
  */
-export function completeFounding(hubId: string, genesis: HubChainLink, policies: (prev: ChainHead) => Promise<SignedIntent[]>): Promise<void> {
-  return serialisedForHub(hubId, async () => {
+export async function completeFounding(hubId: string, genesis: HubChainLink, policies: (prev: ChainHead) => Promise<SignedIntent[]>): Promise<FoundingCommitted> {
+  await serialisedForHub(hubId, async () => {
     const genesisHead = { seq: genesis.seq, hash: genesis.entryHash }
     // This device's own genesis is the first link it holds.
     await rememberVerified(hubId, [genesis], genesisHead)
@@ -562,29 +575,38 @@ export function completeFounding(hubId: string, genesis: HubChainLink, policies:
       await rememberAppended(hubId, link, prev, head)
       prev = head
     }
-    await createFoundingGroupsNow(hubId, genesis.signerUser)
   })
+  return { groups: createFoundingGroups(hubId, genesis.signerUser) }
 }
 
 /**
  * The last step of founding: the founder's device creates each purpose group
- * (#2961), so it holds every group's first epoch as soon as the hub exists.
+ * (#2961), so it holds every group's first epoch moments after the hub exists.
  * Before this the founder's own banner said "waiting for an admin to finish
  * setup" about a hub they had just created, and the server refused every
- * inbound message to it, until a later job run made the groups. Runs inside
- * the hub's queue, which {@link completeFounding} holds.
+ * inbound message to it, until a later job run made the groups. Takes the
+ * hub's queue, after the founding's policies.
  *
  * The hub exists by now, so a failure here does not undo or fail the founding.
  * The founder's admin job runner (`maintain-groups`) creates what is still
  * missing on its next run. Until then the banner says the setup is unfinished,
- * which is true.
+ * which is true. While it runs, how far it has got is recorded for the hubs
+ * page ({@link noteFoundingGroups}).
  */
-async function createFoundingGroupsNow(hubId: string, founder: string): Promise<void> {
-  try {
-    await appendKeyringLinksNow(hubId, founder, ({ state }, head) => (managesRoles(state, founder) ? nextPurposeGroupLink(hubId, state, head) : Promise.resolve(null)))
-  } catch (err) {
-    console.error(`[hub-chain] hub ${hubId}: founding could not create the reader groups; the admin jobs will retry`, err)
-  }
+function createFoundingGroups(hubId: string, founder: string): Promise<void> {
+  return serialisedForHub(hubId, async () => {
+    try {
+      await appendKeyringLinksNow(hubId, founder, ({ state }, head) => {
+        if (!managesRoles(state, founder)) return Promise.resolve(null)
+        noteFoundingGroups(hubId, state)
+        return nextPurposeGroupLink(hubId, state, head)
+      })
+    } catch (err) {
+      console.error(`[hub-chain] hub ${hubId}: founding could not create the reader groups; the admin jobs will retry`, err)
+    } finally {
+      noteFoundingGroups(hubId, null)
+    }
+  })
 }
 
 /**
@@ -734,76 +756,126 @@ async function appendIntentsNow(
  * answers, or even if its answer is lost, the epoch is not this process's to
  * lose. A lost head race (409) re-verifies and re-decides, as
  * {@link appendIntents} does.
+ *
+ * The hub's queue is held for ONE link at a time — its verification, its
+ * decision and its append — and taken again for the next. Every link is
+ * decided on a fresh verification anyway, so nothing is gained by holding it
+ * across links, and a run can be long: a dozen reader groups to create, each
+ * possibly losing head races to other admin clients creating the same ones.
+ * Held across the whole run, it left every action on the hub queued behind
+ * it — an invite waited out a run's dozen groups and never reached the server
+ * (#4010). Released per link, an action waits at most for the link in flight.
+ * A caller that needs nothing else to append between its links holds the
+ * queue itself and uses {@link appendKeyringLinksNow}: a removal's re-key, and
+ * a new hub's founding groups ({@link createFoundingGroups}).
  */
-export function appendKeyringLinks(
+export async function appendKeyringLinks(
   hubId: string,
   signer: string,
   next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<V2Rotation | null>,
 ): Promise<HubChainVerified> {
-  return serialisedForHub(hubId, () => appendKeyringLinksNow(hubId, signer, next))
+  const run = newKeyringRun()
+  for (;;) {
+    const step = await serialisedForHub(hubId, () => appendKeyringLink(hubId, signer, next, run))
+    if (step.done) return step.verified
+  }
 }
 
-/** {@link appendKeyringLinks}, for a caller already holding the hub's queue. */
+/** {@link appendKeyringLinks} in ONE hold of the hub's queue, for a caller already holding it. */
 async function appendKeyringLinksNow(
   hubId: string,
   signer: string,
   next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<V2Rotation | null>,
 ): Promise<HubChainVerified> {
-  // Two budgets per link, both reset when one lands. A race lost to another
-  // device's link — the refusal names a head past the one this device
-  // verified — is that device's progress, and the next round builds on it:
-  // another admin client creating the same groups, the members creating
-  // their own. A race lost with no such link — this device built on a head
-  // the chain had already passed — is a fault here, and gets three tries.
-  let lost = 0
-  let raced = 0
-  for (let appended = 0; ; ) {
-    const status = await loadHubChainNow(hubId)
-    if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
-    const builtOn = status.verified.head
-    const rotation = await next(status.verified, await ownHead(signer))
-    if (!rotation) return status.verified
-    // A decision that never converges must not grow the chain without bound.
-    if (appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)
-    try {
-      // The crate orders this user's own grants and the escrow's first: a
-      // rotation larger than one request keeps those with its link, and the
-      // pending-grant job uploads the rest from the secret this device holds.
-      await appendHubChainLink(hubId, rotation.link, rotation.grants.slice(0, APPEND_GRANTS_MAX))
-      appended++
-      lost = 0
-      raced = 0
-    } catch (err) {
-      if (isHeadMoved(err)) {
-        const head = movedTo(err)
-        const overtaken = head !== null && head.seq > builtOn.seq
-        if (overtaken ? ++raced < KEYRING_RACES_PER_LINK : ++lost < APPEND_ATTEMPTS) continue
-      }
-      // The keyring holds the secret of the link that never landed until it
-      // next loads the chain, which drops every epoch the chain does not
-      // sign. Load it now: left in, that secret is a group the chain does
-      // not declare, and the grant job after this one is refused for it
-      // (`unknown_group`) until a later verification.
-      await loadHubChainNow(hubId).catch((reloadErr: unknown) => {
-        console.warn(`[hub-chain] hub ${hubId}: could not re-verify after a refused append`, reloadErr)
-      })
-      throw err
-    }
-    // The next verification advances the anchor to this link and reloads
-    // the keyring, which keeps the new epoch's secret now the chain signs it.
+  const run = newKeyringRun()
+  for (;;) {
+    const step = await appendKeyringLink(hubId, signer, next, run)
+    if (step.done) return step.verified
   }
 }
 
-/** Found a hub: this device signs its genesis, then its bundle policies (§5.6) and its purpose groups. */
+/**
+ * What one keyring run has spent: the links it appended, and two budgets per
+ * link, both reset when one lands. A race lost to another device's link — the
+ * refusal names a head past the one this device verified — is that device's
+ * progress, and the next round builds on it: another admin client creating the
+ * same groups, the members creating their own. A race lost with no such link —
+ * this device built on a head the chain had already passed — is a fault here,
+ * and gets three tries.
+ */
+interface KeyringRun {
+  appended: number
+  lost: number
+  raced: number
+}
+
+function newKeyringRun(): KeyringRun {
+  return { appended: 0, lost: 0, raced: 0 }
+}
+
+/**
+ * One round of a keyring run, inside one hold of the hub's queue: verify,
+ * decide the next rotation, append it. `done` once nothing is left to do;
+ * otherwise the caller runs the next round (after an append, or a race the
+ * run's budgets still allow). Throws when the budgets are spent or the append
+ * is refused.
+ */
+async function appendKeyringLink(
+  hubId: string,
+  signer: string,
+  next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<V2Rotation | null>,
+  run: KeyringRun,
+): Promise<{ done: true; verified: HubChainVerified } | { done: false }> {
+  const status = await loadHubChainNow(hubId)
+  if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
+  const builtOn = status.verified.head
+  const rotation = await next(status.verified, await ownHead(signer))
+  if (!rotation) return { done: true, verified: status.verified }
+  // A decision that never converges must not grow the chain without bound.
+  if (run.appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)
+  try {
+    // The crate orders this user's own grants and the escrow's first: a
+    // rotation larger than one request keeps those with its link, and the
+    // pending-grant job uploads the rest from the secret this device holds.
+    await appendHubChainLink(hubId, rotation.link, rotation.grants.slice(0, APPEND_GRANTS_MAX))
+    run.appended++
+    run.lost = 0
+    run.raced = 0
+  } catch (err) {
+    if (isHeadMoved(err)) {
+      const head = movedTo(err)
+      const overtaken = head !== null && head.seq > builtOn.seq
+      if (overtaken ? ++run.raced < KEYRING_RACES_PER_LINK : ++run.lost < APPEND_ATTEMPTS) return { done: false }
+    }
+    // The keyring holds the secret of the link that never landed until it
+    // next loads the chain, which drops every epoch the chain does not
+    // sign. Load it now: left in, that secret is a group the chain does
+    // not declare, and the grant job after this one is refused for it
+    // (`unknown_group`) until a later verification.
+    await loadHubChainNow(hubId).catch((reloadErr: unknown) => {
+      console.warn(`[hub-chain] hub ${hubId}: could not re-verify after a refused append`, reloadErr)
+    })
+    throw err
+  }
+  // The next verification advances the anchor to this link and reloads
+  // the keyring, which keeps the new epoch's secret now the chain signs it.
+  return { done: false }
+}
+
+/**
+ * Found a hub: this device signs its genesis, then its bundle policies (§5.6),
+ * and answers once those are committed, with its purpose groups still being
+ * created ({@link completeFounding}).
+ */
 export async function foundHub(
   founder: string,
   data: { name: string; slug?: string; description?: string; phoneNumber?: string; timezone?: string },
-): Promise<HubWriteResponse> {
+): Promise<HubWriteResponse & FoundingCommitted> {
   const id = crypto.randomUUID()
   const { genesis, policies } = await signGenesis(id, founder)
   const created = await createHub({ ...data, id, genesis })
-  await completeFounding(id, genesis, policies)
-  return created
+  const { groups } = await completeFounding(id, genesis, policies)
+  return { ...created, groups }
 }
 
 // --- Role writes (#3133): every one is a signed link, built in the crate ---

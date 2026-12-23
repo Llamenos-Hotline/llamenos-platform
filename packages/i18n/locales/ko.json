@@ -2492,6 +2492,7 @@
     "createHub": "Create Hub",
     "createHubDescription": "Create a new hub to organize your hotline operations.",
     "createdSuccess": "Hub created successfully",
+    "creatingGroups": "읽기 그룹 생성 중: {{total}}개 중 {{created}}개",
     "deleteHub": "Delete Hub",
     "deleteHubConfirmLabel": "Type the hub name to confirm deletion",
     "deleteHubConfirmPlaceholder": "Hub name",

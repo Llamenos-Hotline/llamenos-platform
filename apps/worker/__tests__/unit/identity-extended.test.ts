@@ -122,6 +122,7 @@ function makeSessionRow(overrides: Record<string, unknown> = {}) {
   return {
     token: 'tok-abc123',
     pubkey: 'pk-1',
+    devicePubkey: 'device-1',
     createdAt: new Date(),
     expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000), // 8h from now
     ...overrides,
@@ -418,10 +419,23 @@ describe('IdentityService.createSession', () => {
     const { db, service } = setup()
     db.$setInsertResult([makeSessionRow()])
 
-    const result = await service.createSession('pk-1')
+    db.$setSelectResult([]) // no revoked device holds the key
+
+    const result = await service.createSession('pk-1', 'DEVICE-1')
     expect(result.token).toBeDefined()
     expect(result.pubkey).toBe('pk-1')
+    // Recorded lowercase, the form the device registry keys on (#3945).
+    expect(result.devicePubkey).toBe('device-1')
     expect(db.insert).toHaveBeenCalled()
+  })
+
+  // #3945: a revoked device gets no session.
+  it('refuses a session for a revoked device, writing nothing', async () => {
+    const { db, service } = setup()
+    db.$setSelectResult([{ key: 'device-1' }])
+
+    await expect(service.createSession('pk-1', 'device-1')).rejects.toMatchObject({ status: 403 })
+    expect(db.insert).not.toHaveBeenCalled()
   })
 })
 
@@ -494,7 +508,7 @@ describe('IdentityService.addWebAuthnCredential', () => {
       label: 'New Key',
       createdAt: new Date().toISOString(),
       lastUsedAt: '',
-    })
+    }, 'device-1')
     expect(db.insert).toHaveBeenCalled()
   })
 })
@@ -841,7 +855,7 @@ describe('IdentityService.validateSession - sliding expiry', () => {
     // Session expiring in 30 minutes (< 1h threshold)
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000)
     const sessionRow = makeSessionRow({ expiresAt })
-    db.$setSelectResult([sessionRow])
+    db.$setSelectResult([{ session: sessionRow, deviceRevokedAt: null }])
     // RACE-06: atomic update with .returning() needs a result to confirm renewal
     db.$setUpdateResult([sessionRow])
 
@@ -856,7 +870,7 @@ describe('IdentityService.validateSession - sliding expiry', () => {
     const { db, service } = setup()
     // Session expiring in 7 hours (> 1h threshold)
     const expiresAt = new Date(Date.now() + 7 * 60 * 60 * 1000)
-    db.$setSelectResult([makeSessionRow({ expiresAt })])
+    db.$setSelectResult([{ session: makeSessionRow({ expiresAt }), deviceRevokedAt: null }])
 
     await service.validateSession('tok-abc123')
     expect(db.update).not.toHaveBeenCalled()
@@ -864,7 +878,7 @@ describe('IdentityService.validateSession - sliding expiry', () => {
 
   it('throws 401 when session expired', async () => {
     const { db, service } = setup()
-    db.$setSelectResult([makeSessionRow({ expiresAt: new Date(Date.now() - 1000) })])
+    db.$setSelectResult([{ session: makeSessionRow({ expiresAt: new Date(Date.now() - 1000) }), deviceRevokedAt: null }])
 
     await expect(service.validateSession('tok-abc123')).rejects.toMatchObject({ status: 401 })
   })

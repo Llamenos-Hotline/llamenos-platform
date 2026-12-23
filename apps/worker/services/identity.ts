@@ -49,7 +49,7 @@ import type {
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
 import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
-import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError, DEVICE_ADDING_LINKS, namesDevice } from '../lib/device-key-claims'
+import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError, DEVICE_ADDING_LINKS, namesDevice, revokeDeviceKeys, revokedDeviceKeysAmong, type DeviceKeyClaim } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
 import { isRevokedSigningKey } from '../lib/revoked-signing-keys'
@@ -81,6 +81,13 @@ import {
 import { decideDeviceRegistration } from '../lib/device-eviction'
 import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
 import { getUserHpkeRecipients } from '../lib/device-recipients'
+/**
+ * Refusal for revoking the account's own signing key or the requesting device
+ * (#3945). Until #3051 gives devices their own keys, linked devices share the
+ * identity key, so one linked device cannot be revoked separately.
+ */
+export const UNREVOCABLE_DEVICE_MESSAGE = 'This device signs with the account identity key or made this request, and cannot be revoked'
+
 const INVITE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 const CHALLENGE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 const PROVISION_ROOM_TTL_MS = 5 * 60 * 1000 // 5 minutes
@@ -336,11 +343,27 @@ type SessionVerdict = RenewalDecision | { action: 'revoked_key' }
  * only reads it, so the two can never disagree about what "live" means.
  */
 function classifySession(
-  row: Pick<typeof sessions.$inferSelect, 'pubkey' | 'expiresAt' | 'createdAt'>,
+  row: Pick<typeof sessions.$inferSelect, 'pubkey' | 'devicePubkey' | 'expiresAt' | 'createdAt'>,
+  deviceRevokedAt: Date | null,
   now: Date,
 ): SessionVerdict {
   if (isRevokedSigningKey(row.pubkey)) return { action: 'revoked_key' }
+  // A session belongs to a device (#3945). One that names none cannot be ended
+  // by revoking its device, and one whose device was revoked is over.
+  if (!row.devicePubkey || isRevokedSigningKey(row.devicePubkey) || deviceRevokedAt !== null) {
+    return { action: 'revoked_key' }
+  }
   return decideSessionRenewal(row.expiresAt, now, RENEWAL_THRESHOLD_MS, SESSION_DURATION_MS, row.createdAt)
+}
+
+/**
+ * A session row with the revocation time of the device it belongs to — the one
+ * read every session verdict is made from, so a revoked device's session never
+ * counts as live anywhere.
+ */
+const sessionWithDevice = {
+  session: sessions,
+  deviceRevokedAt: deviceKeyClaims.revokedAt,
 }
 
 function isSessionLive(verdict: SessionVerdict): boolean {
@@ -348,10 +371,11 @@ function isSessionLive(verdict: SessionVerdict): boolean {
 }
 
 /** Map a DB session row to ServerSession interface */
-function rowToSession(row: typeof sessions.$inferSelect): ServerSession {
+function rowToSession(row: typeof sessions.$inferSelect, devicePubkey: string): ServerSession {
   return {
     token: row.token,
     pubkey: row.pubkey,
+    devicePubkey,
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
   }
@@ -1567,13 +1591,15 @@ export class IdentityService {
   // =========================================================================
 
   /**
-   * Create a new session for a pubkey (8h expiry).
+   * Create a new session for a pubkey (8h expiry), belonging to the device whose
+   * Ed25519 signing key is `devicePubkey` (#3945): revoking that device ends it.
+   * A revoked device gets no session.
    */
-  async createSession(
-    pubkey: string,
-    opts?: { deviceId?: string; platform?: string; userAgent?: string; ipHash?: string },
-  ): Promise<ServerSession> {
-    if (isRevokedSigningKey(pubkey)) throw new ServiceError(403, 'This signing key is revoked')
+  async createSession(pubkey: string, devicePubkey: string): Promise<ServerSession> {
+    const device = devicePubkey.toLowerCase()
+    if (isRevokedSigningKey(pubkey) || await this.isDeviceKeyRevoked(device)) {
+      throw new ServiceError(403, 'This signing key is revoked')
+    }
     const token = randomHexToken(32)
     const now = new Date()
     const expiresAt = new Date(now.getTime() + SESSION_DURATION_MS)
@@ -1581,17 +1607,22 @@ export class IdentityService {
     const [row] = await this.db.insert(sessions).values({
       token,
       pubkey,
+      devicePubkey: device,
       createdAt: now,
       expiresAt,
-      deviceInfo: opts ? {
-        deviceId: opts.deviceId ?? null,
-        platform: opts.platform ?? null,
-        userAgent: opts.userAgent ?? null,
-        ipHash: opts.ipHash ?? null,
-      } : null,
     }).returning()
 
-    return rowToSession(row)
+    return rowToSession(row, device)
+  }
+
+  /**
+   * Whether `key` may no longer authenticate: a published sample key, or the
+   * signing key of a device its owner revoked (#3945). Consulted by every
+   * authentication path — signed requests, sessions, sign-in, the relay.
+   */
+  async isDeviceKeyRevoked(key: string): Promise<boolean> {
+    if (isRevokedSigningKey(key)) return true
+    return (await revokedDeviceKeysAmong(this.db, [key])).length > 0
   }
 
   /**
@@ -1600,13 +1631,14 @@ export class IdentityService {
    */
   async validateSession(token: string): Promise<ServerSession> {
     const rows = await this.db
-      .select()
+      .select(sessionWithDevice)
       .from(sessions)
+      .leftJoin(deviceKeyClaims, eq(deviceKeyClaims.key, sessions.devicePubkey))
       .where(eq(sessions.token, token))
       .limit(1)
 
     if (rows.length === 0) throw new ServiceError(401, 'Invalid session')
-    const row = rows[0]
+    const { session: row, deviceRevokedAt } = rows[0]
 
     // B-M15: Constant-time verification of the token after DB retrieval
     // prevents timing oracle attacks even if SQL comparison leaks timing
@@ -1614,8 +1646,11 @@ export class IdentityService {
       throw new ServiceError(401, 'Invalid session')
     }
 
-    // Checked before any renewal: a session under a revoked key is removed, never extended.
-    const decision = classifySession(row, new Date())
+    // Checked before any renewal: a session under a revoked key, or of a revoked
+    // device, is removed, never extended.
+    const decision = classifySession(row, deviceRevokedAt, new Date())
+    // Past this point the verdict established the session names its device.
+    const devicePubkey = row.devicePubkey ?? ''
 
     if (decision.action === 'revoked_key') {
       await this.db.delete(sessions).where(eq(sessions.token, token))
@@ -1651,13 +1686,13 @@ export class IdentityService {
 
       if (!updated) throw new ServiceError(401, 'Session expired or revoked')
       return {
-        ...rowToSession({ ...row, token: newToken }),
+        ...rowToSession({ ...row, token: newToken }, devicePubkey),
         expiresAt: decision.newExpiresAt.toISOString(),
         newToken,
       }
     }
 
-    return rowToSession(row)
+    return rowToSession(row, devicePubkey)
   }
 
   /**
@@ -1674,12 +1709,16 @@ export class IdentityService {
    * middleware) reaches — `classifySession` — evaluated without its side
    * effects: no renewal, which would rotate another device's token out from
    * under it, and no deletion. A row that is expired, past its absolute
-   * lifetime or under a revoked signing key does not count.
+   * lifetime, under a revoked signing key or of a revoked device does not count.
    */
   async countLiveSessions(pubkey: string): Promise<number> {
-    const rows = await this.db.select().from(sessions).where(eq(sessions.pubkey, pubkey))
+    const rows = await this.db
+      .select(sessionWithDevice)
+      .from(sessions)
+      .leftJoin(deviceKeyClaims, eq(deviceKeyClaims.key, sessions.devicePubkey))
+      .where(eq(sessions.pubkey, pubkey))
     const now = new Date()
-    return rows.filter(row => isSessionLive(classifySession(row, now))).length
+    return rows.filter(({ session, deviceRevokedAt }) => isSessionLive(classifySession(session, deviceRevokedAt, now))).length
   }
 
   /**
@@ -1734,12 +1773,15 @@ export class IdentityService {
   }
 
   /**
-   * Store a new WebAuthn credential.
+   * Store a new WebAuthn credential, registered by the device whose Ed25519
+   * signing key is `devicePubkey` (#3945). Sessions it signs in belong to that
+   * device, and revoking the device deletes it.
    */
-  async addWebAuthnCredential(pubkey: string, credential: WebAuthnCredential): Promise<void> {
+  async addWebAuthnCredential(pubkey: string, credential: WebAuthnCredential, devicePubkey: string): Promise<void> {
     await this.db.insert(webauthnCredentials).values({
       credentialId: credential.id,
       pubkey,
+      devicePubkey: devicePubkey.toLowerCase(),
       publicKey: credential.publicKey,
       counter: credential.counter,
       transports: credential.transports,
@@ -1816,13 +1858,14 @@ export class IdentityService {
    * Get all WebAuthn credentials across all volunteers (admin view).
    */
   async getAllWebAuthnCredentials(): Promise<{
-    credentials: Array<WebAuthnCredential & { ownerPubkey: string }>
+    credentials: Array<WebAuthnCredential & { ownerPubkey: string; devicePubkey: string | null }>
   }> {
     const rows = await this.db.select().from(webauthnCredentials)
     return {
       credentials: rows.map(r => ({
         ...rowToWebAuthnCredential(r),
         ownerPubkey: r.pubkey,
+        devicePubkey: r.devicePubkey,
       })),
     }
   }
@@ -1988,11 +2031,15 @@ export class IdentityService {
           throw new ServiceError(409, new DeviceNotInChainError('the X25519 key is not one it names').message)
         }
       }
+      const presented: DeviceKeyClaim[] = [
+        ...(data.ed25519Pubkey ? [{ key: data.ed25519Pubkey, kind: 'signing' as const }] : []),
+        ...(data.x25519Pubkey ? [{ key: data.x25519Pubkey, kind: 'encryption' as const }] : []),
+      ]
+      // A key another user holds, or a revoked device's (#3945) — registering
+      // it again would make that device an HPKE recipient once more — is
+      // refused by the claim, with one message for both.
       try {
-        await claimDeviceKeys(tx, pubkey, [
-          ...(data.ed25519Pubkey ? [{ key: data.ed25519Pubkey, kind: 'signing' as const }] : []),
-          ...(data.x25519Pubkey ? [{ key: data.x25519Pubkey, kind: 'encryption' as const }] : []),
-        ])
+        await claimDeviceKeys(tx, pubkey, presented)
       } catch (e) {
         if (e instanceof DeviceKeyReusedError) throw new ServiceError(e.status, e.message)
         throw e
@@ -2189,7 +2236,9 @@ export class IdentityService {
       sigchainSeqNo?: number
       sigchainPrevHash?: string
     },
-  ): Promise<{ hubIds: string[]; pukRotationNeeded: boolean } | null> {
+    /** The signing key the revoke request authenticated with. */
+    requestingDevicePubkey?: string,
+  ): Promise<{ hubIds: string[]; pukRotationNeeded: boolean; devicePubkey: string | null } | null> {
     return await this.db.transaction(async (tx) => {
       // Verify device belongs to caller. FOR UPDATE locks the device row so
       // a concurrent revoke of the SAME device can't also pass this check
@@ -2205,7 +2254,7 @@ export class IdentityService {
 
       // Get user's hub memberships for key rotation
       const [user] = await tx
-        .select({ hubRoles: users.hubRoles })
+        .select({ hubRoles: users.hubRoles, pubkey: users.pubkey })
         .from(users)
         .where(eq(users.pubkey, pubkey))
         .limit(1)
@@ -2213,6 +2262,17 @@ export class IdentityService {
       const hubIds = user?.hubRoles
         ? (user.hubRoles as Array<{ hubId: string }>).map(hr => hr.hubId)
         : []
+
+      // Revocation is permanent. Revoking the account's own signing key would
+      // lock out every device that signs with it — until #3051 gives each
+      // device its own key, that is every linked device — with no way to enrol
+      // again, and for the ADMIN_PUBKEY account the instance would lose its
+      // super-admin. Revoking the device making the request locks the caller
+      // out mid-request. Both are refused here, not left to the client.
+      const target = device.ed25519Pubkey?.toLowerCase()
+      if (target && (target === user?.pubkey.toLowerCase() || target === requestingDevicePubkey?.toLowerCase())) {
+        throw new ServiceError(409, UNREVOCABLE_DEVICE_MESSAGE)
+      }
 
       // 1. Append device_remove sigchain link (if client provided signed data).
       //
@@ -2290,13 +2350,23 @@ export class IdentityService {
       // 2. Delete device record
       await tx.delete(devices).where(eq(devices.id, deviceId))
 
-      // 3. Delete all sessions for this device (C02 — atomic with device deletion)
-      await tx.delete(sessions).where(
-        and(
-          eq(sessions.pubkey, pubkey),
-          sql`${sessions.deviceInfo}->>'deviceId' = ${deviceId}`,
-        ),
-      )
+      // 3. End everything the device holds (#3945), atomically with its deletion
+      // (C02). Its keys are marked revoked, which outlives the row: from here
+      // its signing key authenticates nothing and neither key can be registered
+      // again. Every session that belongs to it ends — passkey sessions
+      // included — and so does every passkey it registered, which would
+      // otherwise sign it straight back in.
+      const devicePubkey = device.ed25519Pubkey?.toLowerCase() ?? null
+      await revokeDeviceKeys(tx, pubkey, [
+        ...(devicePubkey ? [{ key: devicePubkey, kind: 'signing' as const }] : []),
+        ...(device.x25519Pubkey ? [{ key: device.x25519Pubkey, kind: 'encryption' as const }] : []),
+      ])
+      if (devicePubkey) {
+        await tx.delete(sessions).where(eq(sessions.devicePubkey, devicePubkey))
+        await tx.delete(webauthnCredentials).where(
+          and(eq(webauthnCredentials.pubkey, pubkey), eq(webauthnCredentials.devicePubkey, devicePubkey)),
+        )
+      }
 
       // 4. Emit security event
       await tx.insert(securityEvents).values({
@@ -2311,7 +2381,7 @@ export class IdentityService {
       })
 
       // Tell the client its PUK needs rotating (excluding the revoked device)
-      return { hubIds, pukRotationNeeded: true }
+      return { hubIds, pukRotationNeeded: true, devicePubkey }
     })
   }
 
@@ -2587,21 +2657,18 @@ export class IdentityService {
   // Session Management (EP02)
   // =========================================================================
 
-  async getSessionDeviceId(token: string): Promise<string | null> {
-    const rows = await this.db
-      .select({ deviceInfo: sessions.deviceInfo })
-      .from(sessions)
-      .where(eq(sessions.token, token))
-      .limit(1)
-    if (rows.length === 0) return null
-    const info = rows[0].deviceInfo as Record<string, unknown> | null
-    return (info?.deviceId as string | undefined) ?? null
-  }
-
+  /**
+   * A user's sessions, each with the id of the registered device it belongs to
+   * (#3945) — null when that device has no row (not registered yet, or gone).
+   */
   async listSessions(pubkey: string) {
     return this.db
-      .select()
+      .select({ session: sessions, deviceId: devices.id })
       .from(sessions)
+      .leftJoin(devices, and(
+        eq(devices.pubkey, sessions.pubkey),
+        sql`lower(${devices.ed25519Pubkey}) = ${sessions.devicePubkey}`,
+      ))
       .where(eq(sessions.pubkey, pubkey))
       .orderBy(sessions.createdAt)
   }

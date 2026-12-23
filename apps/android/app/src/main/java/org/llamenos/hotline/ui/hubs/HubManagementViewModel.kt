@@ -3,13 +3,19 @@ package org.llamenos.hotline.ui.hubs
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.di.ApplicationScope
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.GroupKeysService
 import org.llamenos.hotline.hub.HubRepository
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -55,6 +61,11 @@ class HubManagementViewModel @Inject constructor(
     private val activeHubState: ActiveHubState,
     /** Hub authority chain (#2963): founding a hub, and verifying the chain on switch. */
     private val hubChain: HubChainService,
+    /**
+     * Where a founded hub's reader groups are created: the app's, not this screen's, so
+     * leaving the screen does not stop them (#4000).
+     */
+    @ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HubListState())
@@ -62,6 +73,15 @@ class HubManagementViewModel @Inject constructor(
 
     /** The currently active hub ID, driven by persisted ActiveHubState. */
     val activeHubId: StateFlow<String?> = activeHubState.activeHubId
+
+    /**
+     * Per hub this device is founding, how far its reader groups have got (#4000): the
+     * hub list shows it on the hub's card until the step ends.
+     */
+    val foundingGroups: StateFlow<Map<String, GroupKeysService.FoundingGroupsProgress>> =
+        hubChain.groupKeys.pendingWork
+            .map { work -> work.mapNotNull { (hub, w) -> w.foundingGroups?.let { hub to it } }.toMap() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     init {
         loadHubs()
@@ -104,6 +124,10 @@ class HubManagementViewModel @Inject constructor(
 
     /**
      * Create a new hub via POST /api/hubs.
+     *
+     * The create screen closes once the hub and its bundle policies exist; its reader
+     * groups are created after, on [appScope], with their progress in [foundingGroups]
+     * (#4000). If that step stops, the founder's `maintain-groups` job finishes it.
      */
     fun createHub(name: String, description: String?, phoneNumber: String?) {
         viewModelScope.launch {
@@ -111,7 +135,7 @@ class HubManagementViewModel @Inject constructor(
             try {
                 // This device signs the hub's genesis — its founding link (#2963) —
                 // and then commits the founder bundles' permissions.
-                val kept = hubChain.foundHub(
+                val founded = hubChain.foundHub(
                     buildJsonObject {
                         put("name", name)
                         description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
@@ -119,7 +143,8 @@ class HubManagementViewModel @Inject constructor(
                         put("timezone", deviceTimezone())
                     },
                 )
-                _uiState.update { it.copy(isCreating = false, createSuccess = true, keptChannels = kept?.channels) }
+                _uiState.update { it.copy(isCreating = false, createSuccess = true, keptChannels = founded.kept?.channels) }
+                appScope.launch { hubChain.createFoundingGroups(founded.id) }
                 loadHubs()
             } catch (e: Exception) {
                 _uiState.update {

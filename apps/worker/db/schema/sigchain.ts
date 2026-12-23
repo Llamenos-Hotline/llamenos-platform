@@ -92,8 +92,9 @@ export const sigchainLinks = pgTable(
  * or an erased user's key stays claimed, so it can never be re-registered as
  * someone else's device. Deliberately no foreign key to `users`, for that reason.
  *
- * Written by `claimDeviceKeys` (services/crypto-keys.ts) in the same transaction
- * as the sigchain link or `devices` row that names the key.
+ * Written by `claimDeviceKeys` (lib/device-key-claims.ts) in the same transaction
+ * as the sigchain link or `devices` row that names the key; `revoked_at` is set
+ * by `IdentityService.revokeDevice`.
  */
 export const deviceKeyClaims = pgTable('device_key_claims', {
   /** Lowercase hex public key: Ed25519 signing, X25519 or X-Wing encryption. */
@@ -103,6 +104,13 @@ export const deviceKeyClaims = pgTable('device_key_claims', {
   /** `signing` | `encryption` */
   kind: text('kind').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * When the device holding this key was revoked (#3945), or null. The device
+   * row is deleted on revocation; this is what outlives it. A revoked signing
+   * key authenticates nothing — no signed request, no session, no passkey —
+   * and no revoked key may be registered as a device again.
+   */
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
 })
 
 // ---------------------------------------------------------------------------

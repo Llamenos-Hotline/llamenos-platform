@@ -854,14 +854,18 @@ class HubChainService @Inject constructor(
     // ── Founding (new-hub genesis, §5.6) ──
 
     /**
-     * Found a hub: this device signs its genesis (the founder alone, holding the
-     * founder bundles the server's catalog names), the server stores it as the
-     * chain's first link, then each bundle's permissions are committed in a
+     * Found a hub and answer its id: this device signs its genesis (the founder alone,
+     * holding the founder bundles the server's catalog names), the server stores it as
+     * the chain's first link, then each bundle's permissions are committed in a
      * `policy {kind: bundle}` link — every link built in the crate from its intent.
-     * Returns the channels the hub that was alone kept on this creation, when the
-     * server tells this caller (#3954).
+     *
+     * Answers once those are committed: the hub exists. Its reader groups, a dozen
+     * keyring links, are the caller's next step ([createFoundingGroups]), so the
+     * create screen does not wait on them (#4000). The answer also carries the
+     * channels the hub that was alone kept on this creation, when the server tells
+     * this caller (#3954).
      */
-    suspend fun foundHub(fields: JsonObject): HubKeptChannels? {
+    suspend fun foundHub(fields: JsonObject): FoundedHub {
         val founder = cryptoService.signingPubkeyHex ?: error("Device is locked")
         val founding = apiService.request<HubFoundingResponse>("GET", "/api/hubs/founding")
         val head = ownHead(founder)
@@ -890,9 +894,8 @@ class HubChainService @Inject constructor(
                 rememberAppended(hubId, link.link, prev, link.head)
                 prev = link.head
             }
-            createFoundingGroups(hubId, founder)
         }
-        return kept
+        return FoundedHub(hubId, kept)
     }
 
     /**
@@ -900,29 +903,41 @@ class HubChainService @Inject constructor(
      * (#2961), so it holds every group's first epoch as soon as the hub exists. Before
      * this the founder's own banner said "waiting for an admin to finish setup" about
      * the hub they had just created, and the server refused every inbound message to
-     * it, until a later job run made the groups. Called inside the hub's serialised
-     * section.
+     * it, until a later job run made the groups. Takes the hub's serialised section,
+     * after [foundHub]'s.
      *
      * The hub exists by now, so a failure here does not fail the founding: the
      * founder's `maintain-groups` job ([AdminJobRunner]) creates what is still missing
      * on its next run, and until then the banner says the setup is unfinished, which is
-     * true. A cancellation is passed on.
+     * true. While it runs, how far it has got is in [GroupKeysService.pendingWork]
+     * (`foundingGroups`), cleared when it ends. A cancellation is passed on.
      */
-    private suspend fun createFoundingGroups(hubId: String, founder: String) {
-        try {
-            appendKeyringLinksNow(hubId, founder) { verified, head ->
-                if (managesRoles(verified.state, founder)) {
-                    // Only the purposes this chain has adopted (absent: version 1, #3949).
-                    val readerPurposes = vocabulary(verified.state.catalogVersion ?: 1).readerPurposes.keys
-                    groupKeys.nextPurposeGroupLink(hubId, verified.state, head, readerPurposes)
-                } else {
-                    null
+    suspend fun createFoundingGroups(hubId: String) {
+        // Never throws: it runs on the app's scope after the hub exists. Locked, there is
+        // no key to sign with; `maintain-groups` makes the groups on the next unlock.
+        val founder = cryptoService.signingPubkeyHex ?: run {
+            AppLog.w("HubChainService", "founding's reader groups not created: the device locked", detail = "hub=$hubId")
+            return
+        }
+        serialised(hubId) {
+            try {
+                appendKeyringLinksNow(hubId, founder) { verified, head ->
+                    if (managesRoles(verified.state, founder)) {
+                        // Only the purposes this chain has adopted (absent: version 1, #3949).
+                        val readerPurposes = vocabulary(verified.state.catalogVersion ?: 1).readerPurposes.keys
+                        groupKeys.noteFoundingGroups(hubId, verified.state, readerPurposes)
+                        groupKeys.nextPurposeGroupLink(hubId, verified.state, head, readerPurposes)
+                    } else {
+                        null
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w("HubChainService", "founding could not create the reader groups; the admin jobs will retry", detail = "hub=$hubId", cause = e)
+            } finally {
+                groupKeys.noteFoundingGroups(hubId, null)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.w("HubChainService", "founding could not create the reader groups; the admin jobs will retry", detail = "hub=$hubId", cause = e)
         }
     }
 
@@ -950,3 +965,9 @@ class HubChainService @Inject constructor(
         }
     }
 }
+
+/**
+ * A hub [HubChainService.foundHub] founded: its id, and the channels the hub that was
+ * alone kept on this creation, when the server told this caller (#3954).
+ */
+data class FoundedHub(val id: String, val kept: HubKeptChannels?)

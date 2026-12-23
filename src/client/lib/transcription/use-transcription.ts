@@ -24,7 +24,7 @@ export interface TranscriptionSettings {
   language: string
 }
 
-const STORAGE_KEY = 'llamenos:client-transcription'
+const STORAGE_KEY = 'llamenos-client-transcription'
 
 export function getClientTranscriptionSettings(): TranscriptionSettings {
   try {

@@ -227,6 +227,7 @@ final class AuthService {
         keychainService.delete(key: KeychainKey.hubURL)
         keychainService.delete(key: KeychainKey.biometricEnabled)
         keychainService.delete(key: KeychainKey.deviceID)
+        keychainService.delete(key: KeychainKey.acceptedSigningPubkey)
         keychainService.deleteBiometricPIN()
         keychainService.clearLockoutState()
         // The hub chains this device verified name every member of each hub and

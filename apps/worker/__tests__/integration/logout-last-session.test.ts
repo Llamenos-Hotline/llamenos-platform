@@ -25,7 +25,7 @@ import { drizzle } from 'drizzle-orm/postgres-js'
 import { eq, inArray } from 'drizzle-orm'
 import type { Database } from '../../db'
 import * as schema from '../../db/schema'
-import { activeShifts, hubs, sessions, users } from '../../db/schema'
+import { activeShifts, deviceKeyClaims, hubs, sessions, users } from '../../db/schema'
 import { ActiveShiftsService } from '../../services/active-shifts'
 import { IdentityService } from '../../services/identity'
 import { MAX_SESSION_LIFETIME_MS, SESSION_DURATION_MS } from '../../lib/session-renewal'
@@ -38,6 +38,8 @@ const pk = (name: string) => `${name}${RUN}`.padEnd(64, '0').slice(0, 64)
 
 const PK_USER = pk('logoutuser')
 const PK_BYSTANDER = pk('bystander')
+/** A device of PK_USER's that was revoked (#3945). */
+const PK_REVOKED_DEVICE = pk('revokeddevice')
 const HUBS = [`hub-logout-a-${RUN}`, `hub-logout-b-${RUN}`]
 
 let sql: ReturnType<typeof postgres>
@@ -47,15 +49,21 @@ let shiftsService: ActiveShiftsService
 
 const HOUR = 60 * 60 * 1000
 
+/**
+ * A session row. `devicePubkey` is the device it belongs to (#3945): by default
+ * the user's own key, the device every session is bound to today; `null` writes
+ * a row that names no device.
+ */
 async function insertSession(
   pubkey: string,
   token: string,
-  { createdAgoMs = 0, expiresInMs = SESSION_DURATION_MS }: { createdAgoMs?: number; expiresInMs?: number } = {},
+  { createdAgoMs = 0, expiresInMs = SESSION_DURATION_MS, devicePubkey = pubkey }: { createdAgoMs?: number; expiresInMs?: number; devicePubkey?: string | null } = {},
 ): Promise<void> {
   const now = Date.now()
   await db.insert(sessions).values({
     token,
     pubkey,
+    devicePubkey,
     createdAt: new Date(now - createdAgoMs),
     expiresAt: new Date(now + expiresInMs),
   })
@@ -83,7 +91,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await db.delete(activeShifts).where(inArray(activeShifts.hubId, HUBS))
   await db.delete(hubs).where(inArray(hubs.id, HUBS))
-  // sessions cascade from users.
+  // sessions cascade from users; device claims have no foreign key.
+  await db.delete(deviceKeyClaims).where(eq(deviceKeyClaims.key, PK_REVOKED_DEVICE))
   await db.delete(users).where(inArray(users.pubkey, [PK_USER, PK_BYSTANDER]))
   await sql.end()
 })
@@ -118,10 +127,21 @@ describe('countLiveSessions', () => {
       live: `agree-live-${RUN}`,
       expired: `agree-expired-${RUN}`,
       ancient: `agree-ancient-${RUN}`,
+      revokedDevice: `agree-revoked-device-${RUN}`,
+      noDevice: `agree-no-device-${RUN}`,
     }
-    await insertSession(PK_USER, tokens.live)
-    await insertSession(PK_USER, tokens.expired, { expiresInMs: -HOUR })
-    await insertSession(PK_USER, tokens.ancient, { createdAgoMs: MAX_SESSION_LIFETIME_MS + HOUR })
+    // #3945: a revoked device's session, and one that names no device, authenticate nothing.
+    await db.insert(deviceKeyClaims)
+      .values({ key: PK_REVOKED_DEVICE, userPubkey: PK_USER, kind: 'signing', revokedAt: new Date() })
+      .onConflictDoNothing()
+    const insertAll = async () => {
+      await insertSession(PK_USER, tokens.live)
+      await insertSession(PK_USER, tokens.expired, { expiresInMs: -HOUR })
+      await insertSession(PK_USER, tokens.ancient, { createdAgoMs: MAX_SESSION_LIFETIME_MS + HOUR })
+      await insertSession(PK_USER, tokens.revokedDevice, { devicePubkey: PK_REVOKED_DEVICE })
+      await insertSession(PK_USER, tokens.noDevice, { devicePubkey: null })
+    }
+    await insertAll()
 
     const accepted: string[] = []
     for (const token of Object.values(tokens)) {
@@ -129,9 +149,7 @@ describe('countLiveSessions', () => {
     }
     // validateSession deletes what it rejects; recreate so the count sees the same rows it judged.
     await db.delete(sessions).where(eq(sessions.pubkey, PK_USER))
-    await insertSession(PK_USER, tokens.live)
-    await insertSession(PK_USER, tokens.expired, { expiresInMs: -HOUR })
-    await insertSession(PK_USER, tokens.ancient, { createdAgoMs: MAX_SESSION_LIFETIME_MS + HOUR })
+    await insertAll()
 
     expect(accepted).toEqual([tokens.live])
     expect(await identity.countLiveSessions(PK_USER)).toBe(accepted.length)

@@ -285,14 +285,17 @@ describe('authenticateRequest', () => {
     new Request('http://localhost/api/me', { headers })
 
   const makeIdentityService = (overrides?: {
-    validateSession?: (token: string) => Promise<{ pubkey: string; newToken?: string }>
+    validateSession?: (token: string) => Promise<{ pubkey: string; devicePubkey: string; newToken?: string }>
     getUserInternal?: (pubkey: string) => Promise<{ pubkey: string; active: boolean } | null>
     checkAndMarkAuthNonce?: (hash: string, pubkey: string, expiresAt: Date) => Promise<boolean>
+    isDeviceKeyRevoked?: (key: string) => Promise<boolean>
   }) => ({
     validateSession: overrides?.validateSession ?? vi.fn(),
     getUserInternal: overrides?.getUserInternal ?? vi.fn(),
     // Default: nonce is fresh (first use). Tests for replay override this.
     checkAndMarkAuthNonce: overrides?.checkAndMarkAuthNonce ?? vi.fn().mockResolvedValue(true),
+    // Default: no device of this key was revoked.
+    isDeviceKeyRevoked: overrides?.isDeviceKeyRevoked ?? vi.fn().mockResolvedValue(false),
   })
 
   it('fails with missing_credentials when no Authorization header', async () => {
@@ -310,7 +313,7 @@ describe('authenticateRequest', () => {
   it('authenticates via session token when valid', async () => {
     const pubkey = 'a'.repeat(64)
     const svc = makeIdentityService({
-      validateSession: vi.fn().mockResolvedValue({ pubkey }),
+      validateSession: vi.fn().mockResolvedValue({ pubkey, devicePubkey: pubkey }),
       getUserInternal: vi.fn().mockResolvedValue({ pubkey, active: true }),
     })
     const req = makeRequest({ Authorization: 'Session validtoken' })
@@ -338,7 +341,7 @@ describe('authenticateRequest', () => {
   it('fails with user_lookup_failed when the user lookup throws after a valid session (#2173)', async () => {
     const pubkey = 'a'.repeat(64)
     const svc = makeIdentityService({
-      validateSession: vi.fn().mockResolvedValue({ pubkey }),
+      validateSession: vi.fn().mockResolvedValue({ pubkey, devicePubkey: pubkey }),
       getUserInternal: vi.fn().mockRejectedValue(new Error('Connection terminated unexpectedly')),
     })
     const req = makeRequest({ Authorization: 'Session validtoken' })
@@ -348,7 +351,7 @@ describe('authenticateRequest', () => {
   it('fails with inactive_user when session user is inactive', async () => {
     const pubkey = 'a'.repeat(64)
     const svc = makeIdentityService({
-      validateSession: vi.fn().mockResolvedValue({ pubkey }),
+      validateSession: vi.fn().mockResolvedValue({ pubkey, devicePubkey: pubkey }),
       getUserInternal: vi.fn().mockResolvedValue({ pubkey, active: false }),
     })
     const req = makeRequest({ Authorization: 'Session token' })
@@ -358,7 +361,7 @@ describe('authenticateRequest', () => {
   it('fails with unregistered_pubkey when session user not found', async () => {
     const pubkey = 'a'.repeat(64)
     const svc = makeIdentityService({
-      validateSession: vi.fn().mockResolvedValue({ pubkey }),
+      validateSession: vi.fn().mockResolvedValue({ pubkey, devicePubkey: pubkey }),
       getUserInternal: vi.fn().mockResolvedValue(null),
     })
     const req = makeRequest({ Authorization: 'Session token' })
@@ -379,6 +382,50 @@ describe('authenticateRequest', () => {
     const result = await authenticateRequest(req, svc as never)
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.pubkey).toBe(pubkeyHex)
+    if (result.ok) expect(result.devicePubkey).toBe(pubkeyHex.toLowerCase())
+  })
+
+  // #3945: the device registry is consulted on every signed request.
+  it('fails with revoked_device_key for a valid signature by a revoked device key, before any user lookup', async () => {
+    const { privKey, pubkeyHex } = makeEd25519Keys()
+    const ts = Date.now()
+    const token = await makeEd25519Token(privKey, pubkeyHex, ts, 'GET', '/api/me')
+    const payload: AuthPayload = { pubkey: pubkeyHex, timestamp: ts, token, nonce: ED25519_TEST_NONCE }
+    const svc = makeIdentityService({
+      isDeviceKeyRevoked: vi.fn().mockResolvedValue(true),
+      getUserInternal: vi.fn().mockResolvedValue({ pubkey: pubkeyHex, active: true }),
+    })
+    const req = new Request('http://localhost/api/me', {
+      headers: { Authorization: `Bearer ${JSON.stringify(payload)}` },
+    })
+    expect(await authenticateRequest(req, svc as never)).toEqual({ ok: false, reason: 'revoked_device_key' })
+    expect(svc.isDeviceKeyRevoked).toHaveBeenCalledWith(pubkeyHex)
+    expect(svc.getUserInternal).not.toHaveBeenCalled()
+  })
+
+  it('answers user_lookup_failed (503, retryable) when the device registry cannot be read', async () => {
+    const { privKey, pubkeyHex } = makeEd25519Keys()
+    const ts = Date.now()
+    const token = await makeEd25519Token(privKey, pubkeyHex, ts, 'GET', '/api/me')
+    const payload: AuthPayload = { pubkey: pubkeyHex, timestamp: ts, token, nonce: ED25519_TEST_NONCE }
+    const svc = makeIdentityService({
+      isDeviceKeyRevoked: vi.fn().mockRejectedValue(new Error('Connection terminated unexpectedly')),
+    })
+    const req = new Request('http://localhost/api/me', {
+      headers: { Authorization: `Bearer ${JSON.stringify(payload)}` },
+    })
+    expect(await authenticateRequest(req, svc as never)).toEqual({ ok: false, reason: 'user_lookup_failed' })
+  })
+
+  it('carries the device a session belongs to', async () => {
+    const pubkey = 'a'.repeat(64)
+    const devicePubkey = 'c'.repeat(64)
+    const svc = makeIdentityService({
+      validateSession: vi.fn().mockResolvedValue({ pubkey, devicePubkey }),
+      getUserInternal: vi.fn().mockResolvedValue({ pubkey, active: true }),
+    })
+    const result = await authenticateRequest(makeRequest({ Authorization: 'Session validtoken' }), svc as never)
+    expect(result.ok && result.devicePubkey).toBe(devicePubkey)
   })
 
   it('fails with inactive_user when Ed25519 user is inactive', async () => {
@@ -465,7 +512,7 @@ describe('authenticateRequest', () => {
     const pubkey = 'a'.repeat(64)
     const newToken = 'b'.repeat(64) // gitleaks:allow
     const svc = makeIdentityService({
-      validateSession: vi.fn().mockResolvedValue({ pubkey, newToken }),
+      validateSession: vi.fn().mockResolvedValue({ pubkey, devicePubkey: pubkey, newToken }),
       getUserInternal: vi.fn().mockResolvedValue({ pubkey, active: true }),
     })
     const req = makeRequest({ Authorization: 'Session validtoken' })
@@ -477,7 +524,7 @@ describe('authenticateRequest', () => {
   it('does not set newSessionToken when session is valid without rotation', async () => {
     const pubkey = 'a'.repeat(64)
     const svc = makeIdentityService({
-      validateSession: vi.fn().mockResolvedValue({ pubkey }),
+      validateSession: vi.fn().mockResolvedValue({ pubkey, devicePubkey: pubkey }),
       getUserInternal: vi.fn().mockResolvedValue({ pubkey, active: true }),
     })
     const req = makeRequest({ Authorization: 'Session validtoken' })

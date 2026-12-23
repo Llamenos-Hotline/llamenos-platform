@@ -322,6 +322,8 @@ export interface WebAuthnCredential {
 export interface ServerSession {
   token: string           // Random 256-bit hex
   pubkey: string          // Which user
+  /** The Ed25519 signing key of the device the session belongs to (#3945), lowercase hex. */
+  devicePubkey: string
   createdAt: string
   expiresAt: string       // 8-hour expiry
   /** Set when the session token was rotated during renewal. Client should store this as the new token. */
@@ -470,6 +472,12 @@ export type AppEnv = {
     requestId: string
     /** Current session token (set by auth middleware for session-based auth) */
     sessionToken?: string
+    /**
+     * The Ed25519 signing key of the device making the request (#3945), lowercase
+     * hex: the key that signed it, or the device its session belongs to. Set by
+     * the auth middleware on every authenticated request.
+     */
+    devicePubkey: string
     /** Service registry — replaces DO stubs */
     services: import('../services').Services
   }

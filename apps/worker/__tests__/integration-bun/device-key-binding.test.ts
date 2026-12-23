@@ -27,8 +27,8 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { deviceKeyClaims, devices, sigchainLinks, users } from '../../db/schema'
 import { CryptoKeyError, CryptoKeysService } from '../../services/crypto-keys'
-import { claimDeviceKeys } from '../../lib/device-key-claims'
-import { IdentityService } from '../../services/identity'
+import { claimDeviceKeys, DeviceKeyReusedError, revokeDeviceKeys } from '../../lib/device-key-claims'
+import { IdentityService, UNREVOCABLE_DEVICE_MESSAGE } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
 import type { AppendSigchainLinkBody, SigchainLinkType } from '@protocol/schemas/sigchain'
 import type { SigchainLink } from '@llamenos/crypto/ffi'
@@ -120,8 +120,11 @@ for (const c of [...fixture.positives, ...fixture.negatives]) {
 const REG_USER_A = 'a1'.repeat(32)
 const REG_USER_B = 'b2'.repeat(32)
 const REG_X25519 = 'c3'.repeat(32)
+// The revocation half's keys (#3945).
+const REV_DEVICE = 'f6'.repeat(32)
+const REV_X25519 = '17'.repeat(32)
 everyUser.add(REG_USER_A).add(REG_USER_B)
-everyKey.add(REG_USER_A).add(REG_USER_B).add(REG_X25519)
+everyKey.add(REG_USER_A).add(REG_USER_B).add(REG_X25519).add(REV_DEVICE).add(REV_X25519)
 
 async function reset(): Promise<void> {
   await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, [...everyUser]))
@@ -271,6 +274,81 @@ describe('device registration is bound to one user (#2496)', () => {
       refused = e
     }
     expect((refused as ServiceError | null)?.status).toBe(409)
+  })
+})
+
+/** The error `run` throws, or null. */
+async function refusal(run: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await run()
+  } catch (e) {
+    return e
+  }
+  return null
+}
+
+describe('revocation is permanent (#3945)', () => {
+  it('refuses a device_add that names a revoked device\'s key', async () => {
+    const c = positive('device_add_with_pop')
+    await reset()
+    const [genesis, deviceAdd] = c.chains[0]
+    const user = genesis.signerPubkey
+    await keys.appendSigchainLink(user, body(genesis))
+    const added = JSON.parse(deviceAdd.payloadJson) as { devicePubkey: string }
+    await db.transaction(tx => revokeDeviceKeys(tx, user, [{ key: added.devicePubkey, kind: 'signing' }]))
+
+    const refused = await refusal(() => keys.appendSigchainLink(user, body(deviceAdd)))
+    expect(refused).toBeInstanceOf(CryptoKeyError)
+    expect({ status: (refused as CryptoKeyError).status, code: (refused as CryptoKeyError).code }).toEqual({ status: 409, code: 'key_reused' })
+    expect((await keys.getSigchain(user)).map(l => l.hash)).toEqual([genesis.entryHash])
+  })
+
+  it('refuses claiming a revoked key except for the device_remove that takes it off the chain', async () => {
+    await reset()
+    await db.transaction(tx => revokeDeviceKeys(tx, REG_USER_A, [{ key: REV_DEVICE, kind: 'signing' }]))
+    const claim = [{ key: REV_DEVICE, kind: 'signing' as const }]
+    expect(await refusal(() => db.transaction(tx => claimDeviceKeys(tx, REG_USER_A, claim)))).toBeInstanceOf(DeviceKeyReusedError)
+    expect(await refusal(() => db.transaction(tx => claimDeviceKeys(tx, REG_USER_A, claim, [REV_DEVICE])))).toBeNull()
+    // The claim stays revoked.
+    const [row] = await db.select().from(deviceKeyClaims).where(eq(deviceKeyClaims.key, REV_DEVICE))
+    expect(row.revokedAt).not.toBeNull()
+  })
+
+  it('refuses re-registering a revoked key with the same message as another user\'s key', async () => {
+    await reset()
+    await identity.registerDevice(REG_USER_A, { platform: 'desktop', ed25519Pubkey: REV_DEVICE, x25519Pubkey: REV_X25519 })
+    await db.transaction(tx => revokeDeviceKeys(tx, REG_USER_A, [{ key: REV_DEVICE, kind: 'signing' }]))
+    const revoked = await refusal(() => identity.registerDevice(REG_USER_A, { platform: 'desktop', ed25519Pubkey: REV_DEVICE }))
+    const othersKey = await refusal(() => identity.registerDevice(REG_USER_B, { platform: 'desktop', x25519Pubkey: REV_X25519 }))
+    expect(revoked).toBeInstanceOf(ServiceError)
+    expect(othersKey).toBeInstanceOf(ServiceError)
+    expect({ status: (revoked as ServiceError).status, message: (revoked as ServiceError).message })
+      .toEqual({ status: (othersKey as ServiceError).status, message: (othersKey as ServiceError).message })
+    expect((revoked as ServiceError).status).toBe(409)
+  })
+
+  it('refuses revoking the device that holds the account\'s identity key, and leaves it working', async () => {
+    await reset()
+    await identity.registerDevice(REG_USER_A, { platform: 'desktop', ed25519Pubkey: REG_USER_A, x25519Pubkey: REG_X25519 })
+    const [phone] = await db.select().from(devices).where(eq(devices.ed25519Pubkey, REG_USER_A))
+    const refused = await refusal(() => identity.revokeDevice(REG_USER_A, phone.id, undefined, REV_DEVICE))
+    expect(refused).toBeInstanceOf(ServiceError)
+    expect({ status: (refused as ServiceError).status, message: (refused as ServiceError).message }).toEqual({ status: 409, message: UNREVOCABLE_DEVICE_MESSAGE })
+    expect(await db.select({ id: devices.id }).from(devices).where(eq(devices.id, phone.id))).toEqual([{ id: phone.id }])
+    expect(await identity.isDeviceKeyRevoked(REG_USER_A)).toBe(false)
+  })
+
+  it('refuses a device revoking itself, and revokes it from another device', async () => {
+    await reset()
+    await identity.registerDevice(REG_USER_A, { platform: 'desktop', ed25519Pubkey: REV_DEVICE, x25519Pubkey: REV_X25519 })
+    const [laptop] = await db.select().from(devices).where(eq(devices.ed25519Pubkey, REV_DEVICE))
+    const refused = await refusal(() => identity.revokeDevice(REG_USER_A, laptop.id, undefined, REV_DEVICE.toUpperCase()))
+    expect((refused as ServiceError | null)?.status).toBe(409)
+    expect(await identity.isDeviceKeyRevoked(REV_DEVICE)).toBe(false)
+
+    const revoked = await identity.revokeDevice(REG_USER_A, laptop.id, undefined, REG_USER_A)
+    expect(revoked).toEqual({ hubIds: [], pukRotationNeeded: true, devicePubkey: REV_DEVICE })
+    expect(await identity.isDeviceKeyRevoked(REV_DEVICE)).toBe(true)
   })
 })
 

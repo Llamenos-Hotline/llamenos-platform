@@ -89,17 +89,14 @@ class BaseUITest: XCTestCase {
     // MARK: - Test Secret
 
     /// The test secret, matching DEV_RESET_SECRET / E2E_TEST_SECRET in docker-compose.test.yml.
-    private var testSecret: String {
-        ProcessInfo.processInfo.environment["E2E_TEST_SECRET"]
-            ?? ProcessInfo.processInfo.environment["TEST_RESET_SECRET"]
-            ?? "test-reset-secret"
-    }
+    private var testSecret: String { TestAdminAPI.testSecret }
 
     // MARK: - Hub Creation (Class-Level)
 
     /// Found a fresh isolated hub for this test class, as the test admin's device founds one
     /// (`TestAdminHubChain.foundHub`: a signed genesis on `POST /api/hubs` — the route an
-    /// operator uses, never a dev route — then the hub's bundle policies, #2963/#3133).
+    /// operator uses, never a dev route — then the hub's bundle policies, #2963/#3133, then
+    /// the reader groups the app's founding creates, #4000).
     /// Called once per class in `class func setUp()` — not per test method. Answers "" when
     /// founding fails, which fails every connected test in the class with the reason printed
     /// here: setup runs outside a test, so it cannot assert.

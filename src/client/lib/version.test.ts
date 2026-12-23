@@ -8,7 +8,7 @@ describe('version constants', () => {
   })
 
   it('has correct update event name', () => {
-    expect(UPDATE_REQUIRED_EVENT).toBe('llamenos:update-required')
+    expect(UPDATE_REQUIRED_EVENT).toBe('llamenos-update-required')
   })
 })
 

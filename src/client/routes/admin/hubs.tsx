@@ -12,6 +12,7 @@ import { useToast } from '@/lib/toast'
 import { runAdminJobs } from '@/lib/admin-jobs'
 import { foundHub } from '@/lib/hub-chain'
 import { CHANNEL_LABEL } from '@/components/admin-sections/channel-assignments-section'
+import { groupKeysPendingWork, onGroupKeysChange } from '@/lib/group-keys'
 import { useConfig } from '@/lib/config'
 import { Building2, Plus, Pencil, Phone, Trash2 } from 'lucide-react'
 import { AlertTriangle } from 'lucide-react'
@@ -156,8 +157,24 @@ export function HubsPage() {
   )
 }
 
+/**
+ * How far this device's founding of `hubId` has got with its reader groups,
+ * while that step runs (#4000), or `null`.
+ */
+function useFoundingGroups(hubId: string) {
+  const [progress, setProgress] = useState(() => groupKeysPendingWork(hubId)?.foundingGroups ?? null)
+  useEffect(() => {
+    setProgress(groupKeysPendingWork(hubId)?.foundingGroups ?? null)
+    return onGroupKeysChange((changed) => {
+      if (changed === hubId) setProgress(groupKeysPendingWork(hubId)?.foundingGroups ?? null)
+    })
+  }, [hubId])
+  return progress
+}
+
 function HubRow({ hub, onEdit, onDelete }: { hub: Hub; onEdit: () => void; onDelete: () => void }) {
   const { t } = useTranslation()
+  const foundingGroups = useFoundingGroups(hub.id)
 
   const statusColors: Record<Hub['status'], string> = {
     active: 'border-green-500/50 text-green-700 dark:text-green-400',
@@ -178,6 +195,11 @@ function HubRow({ hub, onEdit, onDelete }: { hub: Hub; onEdit: () => void; onDel
           </p>
           {hub.description && (
             <p className="text-xs text-muted-foreground line-clamp-1">{hub.description}</p>
+          )}
+          {foundingGroups && (
+            <p className="text-xs text-muted-foreground" role="status" data-testid={`hub-founding-groups-${hub.id}`}>
+              {t('hubs.creatingGroups', { created: foundingGroups.created, total: foundingGroups.total })}
+            </p>
           )}
         </div>
       </div>
@@ -237,25 +259,28 @@ function CreateHubDialog({
     if (!name.trim() || !publicKey) return
     setSaving(true)
     try {
-      // This device signs the hub's genesis, its founding link (#2963).
-      const res = await foundHub(publicKey, {
+      // This device signs the hub's genesis, its founding link (#2963), and its
+      // bundle policies. The dialog closes as soon as those are committed: the
+      // hub exists. Its reader groups — a dozen keyring links — are created
+      // after, and the hub's row shows how far that has got (#4000).
+      const { hub, groups, assignments } = await foundHub(publicKey, {
         name: name.trim(),
         ...(description.trim() && { description: description.trim() }),
         ...(phoneNumber.trim() && { phoneNumber: phoneNumber.trim() }),
         timezone: timezone.trim(),
       })
-      onCreated(res.hub)
+      onCreated(hub)
       resetForm()
       toast(t('hubs.hubCreated'), 'success')
       // The first hub keeps the channels nobody had assigned: say so, so no admin finds out from a refused message.
-      const kept = res.assignments?.kept
+      const kept = assignments?.kept
       if (kept) toast(t('channelAssignments.keptNotice', { channels: kept.channels.map((c) => t(CHANNEL_LABEL[c])).join(', ') }), 'info')
-      // Founding created the hub's reader groups, so this device already holds
-      // their first epochs. The rest of the creator's work in the hub
-      // (rotation policies, their own user group, grants to their other
-      // devices) runs after the dialog closes. If it does not complete
-      // (offline, a crash), the admin job runner finishes it on its next run.
-      void runAdminJobs([res.hub.id], publicKey)
+      // The rest of the creator's work in the hub (rotation policies, their
+      // own user group, grants to their other devices) runs once the groups
+      // step has ended, and creates any group it left missing
+      // (`maintain-groups`). If it does not complete (offline, a crash), the
+      // admin job runner finishes it on its next run.
+      void groups.then(() => runAdminJobs([hub.id], publicKey))
     } catch {
       toast(t('common.error'), 'error')
     } finally {
