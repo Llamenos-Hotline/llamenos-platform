@@ -1387,7 +1387,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey() != 39092.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_member_key_fingerprint() != 36670.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_member_key_fingerprint() != 45134.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -5113,10 +5113,14 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
-         * The fingerprint of the Ed25519 signing key `signing_pubkey_hex` (64 hex
-         * characters, either case). Refuses with `InvalidPublicKey` anything that is
-         * not 32 bytes encoding a point on the curve: a fingerprint of a non-key would
-         * give an admin a number to compare for a member that cannot exist.
+         * The fingerprint of the Ed25519 signing key `signing_pubkey_hex`: 64
+         * characters of lower-case hex, the crate's one spelling of a key
+         * (`sigchain::decode_key_hex`), so one key has one accepted input. Refuses,
+         * with the closed code `invalid_format`, anything else: the wrong length,
+         * upper-case or non-hex characters, 32 bytes that encode no point on the
+         * curve, and a small-order point (`is_weak`), which no honest device holds and
+         * under which any signature verifies. A fingerprint of a non-key would give an
+         * admin a number to compare for a member that cannot exist.
          */
     @Throws(CryptoException::class) fun `memberKeyFingerprint`(`signingPubkeyHex`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(

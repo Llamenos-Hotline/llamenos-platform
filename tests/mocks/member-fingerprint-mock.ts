@@ -2,6 +2,8 @@
  * The member key fingerprint (#3971), mirrored from `packages/crypto/src/member_fingerprint.rs`
  * for the Playwright IPC mock (`member_key_fingerprint`), which never loads the crate.
  *
+ * Refuses what the crate refuses (`invalid_format`): anything but 64 lower-case hex
+ * characters, a non-point, and a small-order point.
  * `SHA-256(LABEL_MEMBER_KEY_FINGERPRINT || pubkey)`; the first 30 bytes as six big-endian
  * 40-bit groups, each mod 100000, written as five digits and joined with spaces.
  * `src/client/lib/member-fingerprint.test.ts` pins this to
@@ -17,13 +19,17 @@ import { LABEL_MEMBER_KEY_FINGERPRINT } from '../../packages/shared/crypto-label
 const INVALID_FORMAT = 'invalid_format'
 
 export function memberKeyFingerprintMock(signingPubkeyHex: string): string {
-  if (!/^[0-9a-fA-F]{64}$/.test(signingPubkeyHex)) throw new Error(INVALID_FORMAT)
+  // Lower-case hex only, as the crate's `decode_key_hex`: one key has one spelling.
+  if (!/^[0-9a-f]{64}$/.test(signingPubkeyHex)) throw new Error(INVALID_FORMAT)
   const pubkey = Uint8Array.from(signingPubkeyHex.match(/../g)!.map(b => parseInt(b, 16)))
+  let point: ReturnType<typeof ed25519.Point.fromBytes>
   try {
-    ed25519.Point.fromBytes(pubkey)
+    point = ed25519.Point.fromBytes(pubkey)
   } catch {
     throw new Error(INVALID_FORMAT)
   }
+  // A small-order point, as the crate's `is_weak`: no honest device holds one.
+  if (point.isSmallOrder()) throw new Error(INVALID_FORMAT)
   const label = utf8ToBytes(LABEL_MEMBER_KEY_FINGERPRINT)
   const input = new Uint8Array(label.length + pubkey.length)
   input.set(label)

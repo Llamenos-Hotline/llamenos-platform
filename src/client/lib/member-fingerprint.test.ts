@@ -26,14 +26,14 @@ describe('member key fingerprint vectors', () => {
   })
 
   it('gives every positive its fingerprint', () => {
-    expect(fixture.positives).toHaveLength(5)
+    expect(fixture.positives).toHaveLength(4)
     for (const p of fixture.positives) {
       expect(memberKeyFingerprintMock(p.signingPubkey), p.name).toBe(p.fingerprint)
     }
   })
 
   it('refuses every negative with its closed code', () => {
-    expect(fixture.negatives).toHaveLength(5)
+    expect(fixture.negatives).toHaveLength(7)
     for (const n of fixture.negatives) {
       expect(() => memberKeyFingerprintMock(n.signingPubkey), n.name).toThrow(n.expect)
     }

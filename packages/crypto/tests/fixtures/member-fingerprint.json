@@ -27,6 +27,16 @@
       "expect": "invalid_format",
       "name": "not-on-curve",
       "signingPubkey": "0200000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "expect": "invalid_format",
+      "name": "upper-case-hex",
+      "signingPubkey": "69C145F315D29C172A18A318F530B389C0CE45EECD95EAA02AD69CA263E26DF4"
+    },
+    {
+      "expect": "invalid_format",
+      "name": "small-order",
+      "signingPubkey": "0100000000000000000000000000000000000000000000000000000000000000"
     }
   ],
   "positives": [
@@ -49,11 +59,6 @@
       "fingerprint": "42753 87138 32606 18255 92380 59393",
       "name": "dana",
       "signingPubkey": "11f8c66c40b256ecf49941cf0be6bf84c288d8fee47c8e10e4cfafe5ce23ae89"
-    },
-    {
-      "fingerprint": "52845 21697 42724 04151 80552 18124",
-      "name": "alice-upper-case-hex",
-      "signingPubkey": "69C145F315D29C172A18A318F530B389C0CE45EECD95EAA02AD69CA263E26DF4"
     }
   ]
 }

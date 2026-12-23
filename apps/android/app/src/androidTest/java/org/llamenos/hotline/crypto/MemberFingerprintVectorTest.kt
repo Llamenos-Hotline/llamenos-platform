@@ -38,7 +38,7 @@ class MemberFingerprintVectorTest {
     @Test
     fun positivesYieldTheCratesFingerprint() {
         val positives = fixture.getValue("positives").jsonArray
-        assertEquals(5, positives.size)
+        assertEquals(4, positives.size)
         for (p in positives.map { it.jsonObject }) {
             assertEquals(
                 p.getValue("name").jsonPrimitive.content,
@@ -51,7 +51,7 @@ class MemberFingerprintVectorTest {
     @Test
     fun negativesAreRefusedWithTheirCode() {
         val negatives = fixture.getValue("negatives").jsonArray
-        assertEquals(5, negatives.size)
+        assertEquals(7, negatives.size)
         for (n in negatives.map { it.jsonObject }) {
             val name = n.getValue("name").jsonPrimitive.content
             try {

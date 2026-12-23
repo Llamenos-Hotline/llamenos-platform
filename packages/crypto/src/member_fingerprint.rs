@@ -33,6 +33,7 @@ use sha2::{Digest, Sha256};
 
 use crate::errors::CryptoError;
 use crate::labels::LABEL_MEMBER_KEY_FINGERPRINT;
+use crate::sigchain::decode_key_hex;
 
 /// Number of five-digit groups in a fingerprint.
 pub const MEMBER_FINGERPRINT_GROUPS: usize = 6;
@@ -40,18 +41,26 @@ pub const MEMBER_FINGERPRINT_GROUPS: usize = 6;
 /// Bytes of digest each group is read from.
 const GROUP_BYTES: usize = 5;
 
-/// The fingerprint of the Ed25519 signing key `signing_pubkey_hex` (64 hex
-/// characters, either case). Refuses with `InvalidPublicKey` anything that is
-/// not 32 bytes encoding a point on the curve: a fingerprint of a non-key would
-/// give an admin a number to compare for a member that cannot exist.
+/// The fingerprint of the Ed25519 signing key `signing_pubkey_hex`: 64
+/// characters of lower-case hex, the crate's one spelling of a key
+/// (`sigchain::decode_key_hex`), so one key has one accepted input. Refuses,
+/// with the closed code `invalid_format`, anything else: the wrong length,
+/// upper-case or non-hex characters, 32 bytes that encode no point on the
+/// curve, and a small-order point (`is_weak`), which no honest device holds and
+/// under which any signature verifies. A fingerprint of a non-key would give an
+/// admin a number to compare for a member that cannot exist.
 #[cfg_attr(feature = "mobile", uniffi::export)]
 pub fn member_key_fingerprint(signing_pubkey_hex: &str) -> Result<String, CryptoError> {
-    let bytes = hex::decode(signing_pubkey_hex)?;
+    let bytes = decode_key_hex(signing_pubkey_hex, 32, "signing public key")?;
     let pubkey: [u8; 32] = bytes
         .as_slice()
         .try_into()
         .map_err(|_| CryptoError::InvalidPublicKey)?;
-    ed25519_dalek::VerifyingKey::from_bytes(&pubkey).map_err(|_| CryptoError::InvalidPublicKey)?;
+    let key = ed25519_dalek::VerifyingKey::from_bytes(&pubkey)
+        .map_err(|_| CryptoError::InvalidPublicKey)?;
+    if key.is_weak() {
+        return Err(CryptoError::InvalidPublicKey);
+    }
     Ok(fingerprint_of(&pubkey))
 }
 
@@ -78,6 +87,10 @@ mod tests {
 
     const FIXTURE_PATH: &str = "tests/fixtures/member-fingerprint.json";
 
+    /// The encoding of the edwards25519 identity point (y = 1).
+    const SMALL_ORDER_IDENTITY: &str =
+        "0100000000000000000000000000000000000000000000000000000000000000";
+
     /// A signing key seeded from `name`, so the fixture never holds a key a test
     /// could not rebuild.
     fn seeded_pubkey(name: &str) -> String {
@@ -94,13 +107,7 @@ mod tests {
                 json!({ "name": name, "signingPubkey": pubkey, "fingerprint": fingerprint })
             })
             .collect();
-        // Upper-case hex names the same key, so it must give the same number.
         let alice = seeded_pubkey("alice");
-        let upper = json!({
-            "name": "alice-upper-case-hex",
-            "signingPubkey": alice.to_uppercase(),
-            "fingerprint": member_key_fingerprint(&alice).unwrap(),
-        });
         // The smallest y-coordinate with no point on edwards25519.
         let not_on_curve = (2u8..=255)
             .map(|y| {
@@ -116,6 +123,11 @@ mod tests {
             ("not-hex", format!("zz{}", &alice[2..])),
             ("empty", String::new()),
             ("not-on-curve", hex::encode(not_on_curve)),
+            // The crate spells a key in lower-case hex only, so the same key
+            // in upper case is refused rather than given a second spelling.
+            ("upper-case-hex", alice.to_uppercase()),
+            // The identity point: on the curve, order 1, so `is_weak`.
+            ("small-order", SMALL_ORDER_IDENTITY.to_string()),
         ]
         .iter()
         .map(|(name, input)| {
@@ -127,7 +139,7 @@ mod tests {
             "description": "Member key fingerprints (#3971). Every platform passes each signingPubkey through its production binding and asserts the fingerprint, or the closed rejection code for a negative.",
             "generator": "packages/crypto/src/member_fingerprint.rs (LLAMENOS_WRITE_VECTORS=1 cargo test --lib member_fingerprint)",
             "label": LABEL_MEMBER_KEY_FINGERPRINT,
-            "positives": positives.into_iter().chain([upper]).collect::<Vec<_>>(),
+            "positives": positives,
             "negatives": negatives,
         })
     }
@@ -187,7 +199,15 @@ mod tests {
     #[test]
     fn non_keys_are_refused_with_invalid_format() {
         let alice = seeded_pubkey("alice");
-        for bad in [&alice[..62], "", "zz", &format!("{alice}00")] {
+        let upper = alice.to_uppercase();
+        for bad in [
+            &alice[..62],
+            "",
+            "zz",
+            &format!("{alice}00"),
+            &upper,
+            SMALL_ORDER_IDENTITY,
+        ] {
             assert_eq!(
                 member_key_fingerprint(bad).unwrap_err().code(),
                 "invalid_format"

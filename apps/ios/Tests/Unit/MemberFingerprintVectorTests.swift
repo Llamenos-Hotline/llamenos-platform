@@ -23,7 +23,7 @@ final class MemberFingerprintVectorTests: XCTestCase {
 
     func testPositivesYieldTheCratesFingerprint() throws {
         let f = try load()
-        XCTAssertEqual(f.positives.count, 5)
+        XCTAssertEqual(f.positives.count, 4)
         for p in f.positives {
             XCTAssertEqual(try CryptoService().memberKeyFingerprint(signingPubkeyHex: p.signingPubkey), p.fingerprint, p.name)
         }
@@ -31,7 +31,7 @@ final class MemberFingerprintVectorTests: XCTestCase {
 
     func testNegativesFailWithTheirCode() throws {
         let f = try load()
-        XCTAssertEqual(f.negatives.count, 5)
+        XCTAssertEqual(f.negatives.count, 7)
         for n in f.negatives {
             XCTAssertEqual(
                 codeOfFailure { _ = try CryptoService().memberKeyFingerprint(signingPubkeyHex: n.signingPubkey) },
