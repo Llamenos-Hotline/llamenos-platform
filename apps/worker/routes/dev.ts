@@ -1031,6 +1031,25 @@ dev.post('/test-simulate/thread-readers', async (c) => {
   return c.json({ ok: true })
 })
 
+// 5a+. The reader groups founding a hub creates (#4000)
+//
+// The founder's app finishes a founding by creating every purpose group the
+// hub's chain is at the catalogue version for (`completeFounding`,
+// src/client/lib/hub-chain.ts). A harness that founds hubs without the crate's
+// keyring in-process — the iOS UI tests (`TestAdminHubChain.foundHub`) — has
+// the founder's keyring here make them, the same keyring `thread-readers` and
+// `hub-value` use, so the harness can grant and open what they seal. Idempotent.
+dev.post('/test-simulate/hub-founding-groups', async (c) => {
+  const denied = simulationGuard(c)
+  if (denied) return denied
+  const body = await c.req.json().catch(() => ({})) as { hubId?: unknown; founderSeed?: unknown }
+  if (typeof body.hubId !== 'string' || typeof body.founderSeed !== 'string' || !/^[0-9a-f]{64}$/.test(body.founderSeed)) {
+    return c.json({ error: 'hubId and founderSeed (64 hex) are required' }, 400)
+  }
+  await c.get('services').devFixtures.createFoundingGroups(body.hubId, body.founderSeed)
+  return c.json({ ok: true })
+})
+
 // 5a'. A hub-vocabulary value sealed and opened by the hub admin's app (#2961)
 //
 // A tag, team or hub role is sealed to the hub's `members` group, which the

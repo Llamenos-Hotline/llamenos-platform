@@ -54,8 +54,9 @@ final class HubSwitchUITests: BaseUITest {
         }
         submitButton.tap()
 
-        // The sheet closes once founding is done, the reader groups included: the hub
-        // list is in the hierarchy behind an open sheet, so its existence proves nothing.
+        // The sheet closes once the hub and its policies exist; its reader groups follow,
+        // shown on the hub's row (#4000). The hub list is in the hierarchy behind an open
+        // sheet, so its existence proves nothing.
         XCTAssertTrue(
             submitButton.waitForNonExistence(timeout: 30),
             "The create hub sheet must close once the hub is founded"
@@ -123,7 +124,14 @@ final class HubSwitchUITests: BaseUITest {
         }
 
         then("the active hub indicator moves to that row") {
-            let row = app.descendants(matching: .any).matching(createdRow).firstMatch
+            // The row is looked up again, scrolled to: the switch can move it off screen.
+            // This launch's device joined the class hub after the test admin made its
+            // reader groups, so nothing has granted it an epoch there and the "waiting for
+            // an admin" banner sits above the tabs until the switch (#4000). The hub this
+            // test founded is one whose groups this device made, so the banner goes, the
+            // screen re-lays out under it, and the list comes back at its top, with the new
+            // hub's row — the last — below the fold.
+            let row = scrollToMatch(createdRow)
             let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: row)
             let switched = XCTWaiter().wait(for: [selected], timeout: 10) == .completed
             let alert = app.alerts.firstMatch

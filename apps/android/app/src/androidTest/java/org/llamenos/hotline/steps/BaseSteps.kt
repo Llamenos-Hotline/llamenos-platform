@@ -36,7 +36,9 @@ import org.llamenos.hotline.LlamenosApp
 import org.llamenos.hotline.di.ActiveHubEntryPoint
 import org.llamenos.hotline.di.CryptoEntryPoint
 import org.llamenos.hotline.di.DeviceRegistrationEntryPoint
+import org.llamenos.hotline.di.HubChainEntryPoint
 import org.llamenos.hotline.helpers.SimulationClient
+import org.llamenos.hotline.hub.HubChainService
 
 /**
  * Base class for UI step definitions.
@@ -143,6 +145,38 @@ abstract class BaseSteps : SemanticsNodeInteractionsProvider {
         val result = SimulationClient.promoteToAdmin(pubkey)
         check(result.ok) { "test-promote-admin failed for ${pubkey.take(16)}…: ${result.error ?: result.detail}" }
         Log.d(TAG, "Promoted ${pubkey.take(16)}… to admin")
+        verifyScenarioHubAsThisIdentity()
+    }
+
+    /**
+     * Have the app verify the scenario hub's chain as the identity the server now knows, through
+     * its own [HubChainService], and return once the keyring holds the answer (#4016).
+     *
+     * Every verification before promotion is refused: the app's first one runs as the main
+     * screen composes, before the server knows the identity. Left alone, the first one that
+     * succeeds lands whenever something next asks for it — the hub-keys doorbell a seed's chain
+     * links ring, an admin-job pass — and its answer changes the screen. This identity holds no
+     * reader-group epoch in the scenario hub (the harness founds it with no purpose groups, and
+     * the identity is not a member of its chain), so the "waiting for an admin" banner appears.
+     * It is drawn in the dashboard's scrolling content, below the connection card (#4025).
+     * Arriving mid-step, it moves every card below it, so a card that had just been scrolled to
+     * the bottom edge left the view and the click that followed landed on nothing.
+     *
+     * The banner is the right state for this identity; what was wrong is that it arrived at a
+     * moment no step chose. Verifying here puts it before the scenario acts; a later
+     * verification reads the same epochs and leaves the screen as it is.
+     */
+    private fun verifyScenarioHubAsThisIdentity() {
+        val hubId = ScenarioHooks.currentHubId
+        check(hubId.isNotEmpty()) { "No scenario hub — ScenarioHooks.createScenarioHub() must run first" }
+        val hubChain = EntryPointAccessors.fromApplication(LlamenosApp.instance, HubChainEntryPoint::class.java)
+            .hubChainService()
+        // reload, not load: a verification still in flight from before promotion is refused.
+        val status = runBlocking { hubChain.reload(hubId) }
+        check(status is HubChainService.Status.Verified) { "The app could not verify hub $hubId's chain after promotion: $status" }
+        check(hubId in hubChain.groupKeys.heldEpochs.value) { "Hub $hubId's chain verified but the keyring did not load it" }
+        // The banner the answer shows is composed before the next step looks at the screen.
+        composeRule.waitForIdle()
     }
 
     /**

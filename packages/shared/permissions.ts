@@ -8,7 +8,7 @@
  */
 
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
-import type { StoredSealedTier } from '@protocol/schemas/sealed'
+import { RESPONDER_GROUPS, type StoredSealedTier } from '@protocol/schemas/sealed'
 import hubChainVocabulary from '../protocol/hub-chain-permissions.json' with { type: 'json' }
 
 // --- Permission Catalog ---
@@ -310,6 +310,23 @@ export function readerPurposeIntroducedIn(purpose: string): number {
   const v = PURPOSE_INTRODUCED_IN.get(purpose)
   if (v === undefined) throw new Error(`Reader purpose ${purpose} is in no catalogue version`)
   return v
+}
+
+/**
+ * Every purpose group an admin's app keeps in a hub whose chain is at
+ * `catalogVersion`, which are also the groups founding a hub creates (#4000):
+ * the reader purposes that version knows
+ * (`hub-chain-permissions.json`), then each channel's responders
+ * (`perm:conversations:claim-<channel>`), which a waiting conversation's thread
+ * key is sealed to (#2961 decision 1, §2.7).
+ *
+ * A purpose the chain has not adopted has no group there (#3949): the crate
+ * refuses its epoch (`chain_purpose_after_catalog`), so asking for one would
+ * stop the job before every group after it.
+ */
+export function hubPurposeGroups(catalogVersion: number): ReadonlyArray<{ kind: 'purpose'; subject: string }> {
+  const purposes = Object.keys(hubChainVocabulary.readerPurposes).filter(p => readerPurposeIntroducedIn(p) <= catalogVersion).sort()
+  return [...purposes.map(subject => ({ kind: 'purpose' as const, subject })), ...RESPONDER_GROUPS]
 }
 
 /**

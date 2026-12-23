@@ -148,6 +148,16 @@ fun MainScreen(
     val incidentsViewModel: IncidentsViewModel = hiltViewModel()
     val incidentRows by incidentsViewModel.rows.collectAsState()
     LaunchedEffect(incidentsViewModel) { incidentsViewModel.beginSession() }
+    // The hub notices' work runs once for the main screen, wherever the notices are drawn.
+    org.llamenos.hotline.ui.hubs.HubChainLoader(hubChainViewModel)
+    LaunchedEffect(pendingAccessViewModel) { pendingAccessViewModel.onMainScreenShown() }
+    // The active hub's chain, key and pending-access notices. Each one appears only once a
+    // network answer lands, often after the screen is first drawn (#4025).
+    val hubNotices: @Composable () -> Unit = {
+        org.llamenos.hotline.ui.hubs.HubChainBanner(hubChainViewModel)
+        org.llamenos.hotline.ui.hubs.GroupKeysBanner(groupKeysViewModel)
+        org.llamenos.hotline.ui.hubs.PendingAccessBanner(pendingAccessViewModel)
+    }
     // The shell leaves composition on logout and on lock: neither keeps the last session's
     // incidents, nor lets a late read answer into the next one.
     DisposableEffect(incidentsViewModel) { onDispose { incidentsViewModel.endSession() } }
@@ -180,9 +190,12 @@ fun MainScreen(
             ImeWarning()
             HubMembershipBanner(visible = membershipUnavailable, onRetry = hubSelectionViewModel::refresh)
             IncidentBanner(rows = incidentRows, onOpen = onNavigateToIncidents)
-            org.llamenos.hotline.ui.hubs.HubChainBanner(hubChainViewModel)
-            org.llamenos.hotline.ui.hubs.GroupKeysBanner(groupKeysViewModel)
-            org.llamenos.hotline.ui.hubs.PendingAccessBanner(pendingAccessViewModel)
+            // On the dashboard the hub notices scroll with the page instead (see its
+            // `banners`). Above it, they would take height from its pull-to-refresh area,
+            // which a pending member pulls to learn they were admitted. On a small screen that
+            // left the area too short for a pull to cross its threshold. A notice arriving
+            // late would also move the dashboard's top bar, with Lock on it, under a tap.
+            if (MainTab.entries[selectedTab] != MainTab.DASHBOARD) hubNotices()
 
             when (MainTab.entries[selectedTab]) {
                 MainTab.DASHBOARD -> {
@@ -204,7 +217,10 @@ fun MainScreen(
                         onNavigateToEvents = onNavigateToEvents,
                         onNavigateToTriage = onNavigateToTriage,
                         onRefresh = hubSelectionViewModel::refresh,
-                        banners = { FirstUnlockTextInputNotice(store = keystoreService) },
+                        banners = {
+                            hubNotices()
+                            FirstUnlockTextInputNotice(store = keystoreService)
+                        },
                     )
                 }
 

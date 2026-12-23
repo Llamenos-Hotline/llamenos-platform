@@ -153,6 +153,34 @@ final class GroupKeysService: @unchecked Sendable {
         var rotationPending: [RotationPending] = []
         /// Headers still below their group's current epoch after the last re-wrap run.
         var rewrapPending = 0
+        /// While this device creates the reader groups of a hub it has just founded
+        /// (#4000): how many of the purpose groups the founding creates the verified chain
+        /// carries, of how many. Read from the chain before each group's link and cleared
+        /// when the step ends — landed, or stopped and left to `maintain-groups` — so it
+        /// is never a stale flag. Desktop's `foundingGroups`.
+        var foundingGroups: FoundingGroupsProgress?
+    }
+
+    /// ``PendingWork/foundingGroups``: `created` of the `total` purpose groups a founding creates.
+    struct FoundingGroupsProgress: Sendable, Equatable {
+        let created: Int
+        let total: Int
+    }
+
+    /// Record how far this device's founding of `hubId` has got with its reader groups, as
+    /// the verified `state` shows it against the purpose groups of `readerPurposes`, or
+    /// clear it (`state` nil) when the step has ended (#4000).
+    func noteFoundingGroups(hubId: String, state: HubChainState?, readerPurposes: [String] = []) {
+        guard let state else {
+            guard pendingWork(hubId: hubId)?.foundingGroups != nil else { return }
+            notePending(hubId: hubId) { $0.foundingGroups = nil }
+            return
+        }
+        let wanted = Self.hubPurposeSubjects(readerPurposes: readerPurposes)
+        let created = wanted.filter { subject in
+            state.groups.contains { $0.kind.rawValue == SealedConstants.purposeKind && $0.subject == subject }
+        }.count
+        notePending(hubId: hubId) { $0.foundingGroups = FoundingGroupsProgress(created: created, total: wanted.count) }
     }
 
     /// The key work this device's jobs left unfinished in `hubId`, or nil when no job has
@@ -498,7 +526,7 @@ final class GroupKeysService: @unchecked Sendable {
     /// The `create` epoch of the first purpose group the hub's chain lacks, or nil once
     /// every purpose group exists: the first step of
     /// ``nextGroupEpochLink(hubId:state:signerUserHead:readerPurposes:now:)``, and all that
-    /// founding a hub signs after its bundle policies (``HubChainService/foundHub(fields:)``),
+    /// founding a hub signs after its bundle policies (``HubChainService/createFoundingGroups(hubId:)``),
     /// so a hub's founder holds every purpose group's first epoch from the moment the hub
     /// exists. Desktop's `nextPurposeGroupLink`.
     func nextPurposeGroupLink(
