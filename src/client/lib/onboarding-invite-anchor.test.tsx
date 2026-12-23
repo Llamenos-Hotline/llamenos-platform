@@ -18,7 +18,7 @@ const CODE = '3f6f1c2a-9b7d-4e1f-8a55-0c2d9e4b7a10'
 const HASH = 'c'.repeat(64)
 const PINNED = { seq: 7, hash: HASH }
 const page = vi.hoisted(() => ({
-  search: {} as { code?: string; anchor?: string },
+  search: {} as Record<string, unknown>,
   /** The hub the server's validation names (#3975); `undefined` names none. */
   validatedHub: 'hub-1' as string | undefined,
   redeemed: 0,
@@ -26,7 +26,9 @@ const page = vi.hoisted(() => ({
 }))
 
 vi.mock('@tanstack/react-router', () => ({
-  createFileRoute: () => (options: { component: unknown }) => ({ ...options, useSearch: () => page.search }),
+  // The route's own validateSearch runs over the raw search, as the router does.
+  createFileRoute: () => (options: { component: unknown; validateSearch: (search: Record<string, unknown>) => unknown }) =>
+    ({ ...options, useSearch: () => options.validateSearch(page.search) }),
   useNavigate: () => vi.fn(),
 }))
 vi.mock('react-i18next', async importOriginal => ({
@@ -155,8 +157,13 @@ describe('the invite link\'s anchor at onboarding', () => {
     expect(page.redeemed).toBe(0)
   })
 
-  it('refuses a link whose anchor does not parse, rather than redeeming it as a bare code', async () => {
-    page.search = { code: CODE, anchor: `hub-1.7.${'c'.repeat(63)}` }
+  it.each([
+    ['a short hash', `hub-1.7.${'c'.repeat(63)}`],
+    ['an empty anchor', ''],
+    ['a numeric anchor', 17],
+    ['a repeated anchor', [`hub-1.7.${HASH}`, `hub-1.7.${HASH}`]],
+  ])('refuses a link whose anchor does not parse, rather than redeeming it as a bare code: %s', async (_name, anchor) => {
+    page.search = { code: CODE, anchor }
     page.redeem = admittedTo('hub-1')
     render(<Onboarding />)
     await screen.findByTestId('onboarding-error')

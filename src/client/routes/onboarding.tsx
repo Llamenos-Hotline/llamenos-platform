@@ -34,7 +34,10 @@ export const Route = createFileRoute('/onboarding')({
   validateSearch: (search: Record<string, unknown>): { code?: string; anchor?: string } => ({
     ...(typeof search.code === 'string' && search.code ? { code: search.code } : {}),
     // The inviter's hub-chain anchor the link carries (#3133), read by parseInvite.
-    ...(typeof search.anchor === 'string' && search.anchor ? { anchor: search.anchor } : {}),
+    // Present means present: an empty, numeric or repeated `anchor` is kept (as
+    // a string that does not parse) so it is refused as malformed, never
+    // dropped into a bare code (#3975).
+    ...(search.anchor !== undefined ? { anchor: typeof search.anchor === 'string' ? search.anchor : '' } : {}),
   }),
 })
 
@@ -195,7 +198,7 @@ function OnboardingPage() {
     }
     // A link whose anchor does not parse is refused, never redeemed as a bare
     // code (#3975).
-    const anchor = urlAnchor
+    const anchor = urlAnchor !== undefined
       ? parseInvite(`llamenos://hub-invite?code=${encodeURIComponent(code)}&anchor=${encodeURIComponent(urlAnchor)}`)?.anchor
       : null
     if (anchor === undefined) {
