@@ -13,8 +13,9 @@
  * only over-flag. Over-flagging is settled in the code: a trailing comment that
  * quotes a label is reworded, a label split by concatenation is a failure too.
  *
- * Exempt: comment-only lines (opening `//`, `/*`, ` * ` or `*/`, with no code after a `*/`), the two files that define the
- * labels, test code (see TEST_PATH), and in Rust a `#[cfg(test)] mod`.
+ * Exempt: comment-only lines (opening with a line or block comment marker, with
+ * no code after a block comment's end), the two files that define the labels,
+ * test code (see TEST_PATH), and in Rust a `#[cfg(test)] mod`.
  *
  * What is read is derived from git, not listed: every tracked source file that
  * is not test code. A new tree is scanned the day it is committed. The one list,
