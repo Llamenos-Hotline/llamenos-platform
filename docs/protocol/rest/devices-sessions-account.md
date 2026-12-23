@@ -38,6 +38,11 @@ Response: { "revoked": true, "deviceId": string, "hubIdsRequiringKeyRotation": s
 Rate limit: strict (3/hour)
 // Revocation deletes the device's format-2 group grants in the user's hubs once the user chain carries its
 // `device_remove`. It signs no epoch: the user's own device and then an admin's rotate the groups (§2.7).
+// Revocation ends everything the device holds, at once (#3945). Its Ed25519 and X25519 keys are recorded
+// revoked, which outlives the deleted device row: a request signed by the key, POST /api/auth/login with it
+// and the relay's auth all answer as for any other failure (401 {"error":"Authentication failed"}), and
+// registering either key as a device again is refused (409). Every session that belongs to the device ends,
+// passkey sessions included, and every passkey it registered is deleted. Its relay sockets are closed.
 
 POST   /api/devices/:id/verify
 Permission: users:manage-devices
@@ -61,6 +66,9 @@ Session management. All routes require auth.
 GET    /api/sessions
 Auth: Required
 Response: { "sessions": SessionInfo[] }
+// Every session belongs to a device: the Ed25519 key that signed in, or for a passkey session the device that
+// registered the passkey. `SessionInfo.deviceId` names that device's registration (null if it has none), and
+// revoking the device ends the session (#3945).
 
 POST   /api/sessions/terminate-others
 Auth: Required
