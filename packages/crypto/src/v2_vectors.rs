@@ -1470,3 +1470,86 @@ fn strip_detail(v: &mut Value) {
         }
     }
 }
+
+/// #3725 / #3247: while the `admin` group's current epoch is memberless the
+/// crate seals nothing in the hub — except a caller's inbound message, which
+/// its carrier has already read: `sealFor` with `inbound` seals it to the
+/// named readers that have members. Only a `message` tier is inbound, and
+/// every other seal stays refused.
+#[test]
+fn inbound_message_is_sealed_to_members_while_admin_is_memberless() {
+    let f = generate_sealed_document();
+    let chain4 = f["chain4"].clone();
+    let ctx = HubContext::verify(&serde_json::from_value(chain4.clone()).unwrap()).unwrap();
+    let members = ctx.group_for("purpose", "members").unwrap().group.clone();
+    let admin = ctx.group_for("purpose", "admin").unwrap();
+    assert!(ctx.verified.memberless(admin));
+    let hub = ctx.hub().to_string();
+    let message = DocRef {
+        hub: hub.clone(),
+        type_ref: "messages".into(),
+        doc: "m1".into(),
+        schema_version: 1,
+        thread: Some("t1".into()),
+    };
+    let readers = json!([
+        {"kind": "purpose", "subject": "members"},
+        {"kind": "purpose", "subject": "admin"},
+    ]);
+    let seal = |doc: &DocRef, tier: &str, groups: &Value, inbound: Option<bool>| {
+        let mut req = json!({"chain": chain4, "doc": doc, "tier": tier, "groups": groups});
+        if let Some(i) = inbound {
+            req["inbound"] = json!(i);
+        }
+        crate::group_keys::server_seal_for(req, b"hola")
+    };
+
+    let sealed = seal(&message, "message", &readers, Some(true)).unwrap();
+    assert_eq!(
+        sealed
+            .headers
+            .iter()
+            .map(|h| h.rid.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&members),
+        "an inbound message is sealed to the readers that have members"
+    );
+    let admin_only = json!([{"kind": "purpose", "subject": "admin"}]);
+    assert_eq!(
+        seal(&message, "message", &admin_only, Some(true))
+            .unwrap_err()
+            .code(),
+        "epoch_memberless",
+        "an inbound message with no reader that has members is still refused"
+    );
+    for inbound in [None, Some(false)] {
+        assert_eq!(
+            seal(&message, "message", &readers, inbound)
+                .unwrap_err()
+                .code(),
+            "epoch_memberless",
+            "a server seal that is not a caller's message stays refused"
+        );
+    }
+    let summary = DocRef {
+        thread: None,
+        ..message.clone()
+    };
+    assert_eq!(
+        seal(&summary, "summary", &readers, Some(true))
+            .unwrap_err()
+            .code(),
+        "tier_mismatch",
+        "only a message tier is inbound"
+    );
+    assert_eq!(
+        server_call(
+            "mintThreadGen1",
+            json!({"chain": chain4, "thread": "t2", "readers": readers}),
+        )
+        .unwrap_err()
+        .code(),
+        "epoch_memberless",
+        "a new thread's generation 1 is never minted without an admin reader"
+    );
+}

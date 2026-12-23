@@ -434,6 +434,13 @@ export interface V2ServerSealForRequest {
   tier: SealedTierName
   groups?: GroupRef[]
   threads?: ThreadGenerationRecord[]
+  /**
+   * A caller's message received through a carrier, on its existing thread
+   * (`message` tier only). While the `admin` group's current epoch is
+   * memberless the crate seals nothing else; this it seals to the readers that
+   * have members, because the carrier has already read it (#3247, #3725).
+   */
+  inbound?: boolean
 }
 
 /**

@@ -131,22 +131,36 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
     })
 }
 
+/// What a seal does while the `admin` group's current epoch is memberless.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AdminMemberless {
+    /// Seal nothing (`epoch_memberless`): every seal but a caller's message.
+    Refuse,
+    /// Seal to the named readers that have members, like any memberless
+    /// group's tier: a caller's inbound message on an existing thread, which
+    /// its carrier has already seen in clear (#3247 ruling).
+    SealToMembers,
+}
+
 /// The header recipients for a seal that names `groups` as readers, each at
 /// its current epoch. `guard` runs first for every named group (a client
 /// write's `rotation_pending`). A group whose current epoch is memberless then
 /// gets no header (#2961 ruling on empty groups): the tier is sealed to its
 /// other readers only — `admin` is on every tier, so the record stays readable
-/// — and refused (`epoch_memberless`) if nothing else would read it.
+/// — and refused (`epoch_memberless`) if nothing else would read it. While
+/// `admin` itself is memberless, `admin_memberless` decides.
 fn group_recipients(
     ctx: &HubContext,
     groups: &[GroupRef],
+    admin_memberless: AdminMemberless,
     guard: impl Fn(&GroupState) -> Result<(), CryptoError>,
 ) -> Result<SealedGroups, CryptoError> {
     // Admins read every tier (§5.6). An `admin` epoch with no member would
     // leave the tier readable by nobody the rule promises, so nothing is
-    // sealed while it stands — whichever groups the seal names (#3725).
+    // sealed while it stands — whichever groups the seal names (#3725) —
+    // except a caller's message, which the carrier has already read.
     if let Ok(admin) = ctx.group_for(KIND_PURPOSE, PURPOSE_ADMIN) {
-        if ctx.verified.memberless(admin) {
+        if admin_memberless == AdminMemberless::Refuse && ctx.verified.memberless(admin) {
             return Err(rej(
                 "epoch_memberless",
                 format!(
@@ -258,7 +272,7 @@ fn check_sealing_thread(doc: &DocRef, rec: &GenerationRecord) -> Result<(), Cryp
 /// awaits a rotation (`rotation_pending`), the rule every pending group is
 /// held to whatever made it pending.
 fn writable_recipients(ctx: &HubContext, groups: &[GroupRef]) -> Result<SealedGroups, CryptoError> {
-    group_recipients(ctx, groups, |st| {
+    group_recipients(ctx, groups, AdminMemberless::Refuse, |st| {
         if stale_epochs(ctx).any(|(_, p)| p.group == st.group) {
             return Err(rej(
                 "rotation_pending",
@@ -1871,7 +1885,7 @@ impl ThreadAssignee {
 /// | `verifyGrants` | `{chain, grants}` | `{ok: true}` — `verifyGrant` for each, against one verified chain |
 /// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]) |
 /// | `currentEpochs` | `{chain}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for |
-/// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads}` | [`SealedTier`] — no header for a group whose current epoch is memberless; `epoch_memberless` if that leaves no reader |
+/// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads, inbound?}` | [`SealedTier`] — no header for a group whose current epoch is memberless; `epoch_memberless` if that leaves no reader, and for every seal while `admin`'s current epoch is memberless except `inbound` (a caller's message on its thread, `message` tier only; `tier_mismatch` otherwise) |
 /// | `mintThreadGen1` | `{chain, thread, readers}` | [`thread_key::MintedGeneration1`] |
 /// | `verifyGeneration` | `{chain, generation}` | `{ok: true}` — the record verifies, its signer is entitled now, and its secret is sealed to `admins` ([`thread_key::verify_generation_for_write`]) |
 /// | `threadSignerCurrent` | `{chain, record}` | `{current}` — `false` once the generation's signing device is removed or its signer holds no hub permission: a generation that may have nothing new sealed to it |
@@ -1980,7 +1994,8 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
             }
             let r: R = parse(request, op)?;
             let ctx = HubContext::verify(&r.chain)?;
-            let sealed_groups = group_recipients(&ctx, &r.readers, |_| Ok(()))?;
+            let sealed_groups =
+                group_recipients(&ctx, &r.readers, AdminMemberless::Refuse, |_| Ok(()))?;
             sealed_groups.require_reader(0)?;
             let recipients = sealed_groups.recipients;
             serde_json::to_value(thread_key::mint_generation_1(
@@ -2080,15 +2095,34 @@ pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, C
         groups: Vec<GroupRef>,
         #[serde(default)]
         threads: Vec<GenerationRecord>,
+        /// A caller's message received through a carrier, filed on its thread.
+        #[serde(default)]
+        inbound: bool,
     }
     let r: R = parse(request, "sealFor")?;
     let ctx = HubContext::verify(&r.chain)?;
     if r.doc.hub != ctx.hub() {
         return Err(rej("wrong_hub", "the document names another hub"));
     }
-    // Server-written content: no write is stalled (a caller's message is never
-    // refused), but nothing is sealed to a memberless epoch.
-    let sealed_groups = group_recipients(&ctx, &r.groups, |_| Ok(()))?;
+    if r.inbound && r.tier != Tier::Message {
+        return Err(rej(
+            "tier_mismatch",
+            "inbound content is a message of its thread",
+        ));
+    }
+    // Server-written content: no write is stalled by a pending rotation, and
+    // nothing is sealed to a memberless epoch. While `admin` is memberless
+    // nothing is sealed at all, except a caller's inbound message: its carrier
+    // has read it already (#3247 ruling), so it is sealed to the thread's
+    // generation or the named groups that have members. A first message from a
+    // new sender is still refused then — its thread's generation 1
+    // (`mintThreadGen1`) is never minted without `admin` among its readers.
+    let admin_memberless = if r.inbound {
+        AdminMemberless::SealToMembers
+    } else {
+        AdminMemberless::Refuse
+    };
+    let sealed_groups = group_recipients(&ctx, &r.groups, admin_memberless, |_| Ok(()))?;
     sealed_groups.require_reader(r.threads.len())?;
     let mut recipients = sealed_groups.recipients;
     for t in &r.threads {

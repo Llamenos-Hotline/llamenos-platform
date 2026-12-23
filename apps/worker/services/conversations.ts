@@ -1169,7 +1169,7 @@ export class ConversationsService {
     } else {
       const plaintext = new TextEncoder().encode(content.plaintext)
       try {
-        sealed = await this.keys.sealToThread(conversation.hubId, conversation.id, doc, plaintext, readers, tx, pending)
+        sealed = await this.keys.sealToThread(conversation.hubId, conversation.id, doc, plaintext, readers, tx, pending, direction === 'inbound')
       } finally {
         plaintext.fill(0)
       }

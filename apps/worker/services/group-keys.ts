@@ -433,7 +433,7 @@ export class GroupKeysService {
    * generation of `threads`. The plaintext never leaves this call except
    * sealed; the server holds no secret that opens the result.
    */
-  async sealFor(hubId: string, doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView): Promise<SealedTier> {
+  async sealFor(hubId: string, doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView, inbound = false): Promise<SealedTier> {
     const chain = view?.chain ?? await this.chainInput(db, hubId)
     // The plaintext crosses the FFI as bytes, never as a hex string (#3247).
     return crate(() => v2ServerSealFor({
@@ -442,6 +442,7 @@ export class GroupKeysService {
       tier,
       groups: readers.groups ?? [],
       threads: readers.threads ?? [],
+      inbound,
     }, plaintext))
   }
 
@@ -541,15 +542,17 @@ export class GroupKeysService {
    * groups instead until a client mints the next generation. With
    * `refusePending` (a user's message no carrier transmits) it is refused like
    * the client's own seal would be while a reader group awaits a removal
-   * rotation; what a carrier transmits is sealed regardless.
+   * rotation; what a carrier transmits is sealed regardless. `inbound` (a
+   * caller's message) is what the crate still seals while the `admin` group's
+   * current epoch is memberless, to the readers that have members (#3725).
    */
-  async sealToThread(hubId: string, threadId: string, doc: DocRef, plaintext: Uint8Array, readers: GroupRef[], db: Reader, { refusePending }: PendingRule): Promise<SealedTier> {
+  async sealToThread(hubId: string, threadId: string, doc: DocRef, plaintext: Uint8Array, readers: GroupRef[], db: Reader, { refusePending }: PendingRule, inbound = false): Promise<SealedTier> {
     const view = await this.chainView(hubId, db)
     const fresh = await this.freshGeneration(view, threadId, readers, db)
     if (refusePending) {
       this.refuseRotationPending(view, fresh ? fresh.groups : readers.flatMap(r => resolveGroup(view.groups, r)?.group ?? []))
     }
-    return this.sealFor(hubId, doc, 'message', plaintext, fresh ? { threads: [fresh.record] } : { groups: readers }, db, view)
+    return this.sealFor(hubId, doc, 'message', plaintext, fresh ? { threads: [fresh.record] } : { groups: readers }, db, view, inbound)
   }
 
   /**
