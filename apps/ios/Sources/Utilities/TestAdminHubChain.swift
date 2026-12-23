@@ -11,9 +11,16 @@ import Foundation
 /// members, so it plays the test admin's device the way a real admin's client does it:
 ///
 /// - **founder** — `foundHub` signs the new hub's genesis on `POST /api/hubs`, then a
-///   bundle policy for every bundle the hub can grant;
+///   bundle policy for every bundle the hub can grant, then has the hub's reader groups
+///   made, as the founder's app does (#4000);
 /// - **promotion** — `setMemberBundles` signs a role grant (or revoke) for a user the
 ///   server already knows, as a hub admin's client does for a member.
+///
+/// The reader groups are the one step not done here: a `group_epoch` carries a fresh key
+/// whose secret its signer's keyring keeps, and the harness opens, seals and grants every
+/// group through ONE keyring, the test admin's on the test server
+/// (`/api/test-simulate/hub-founding-groups`, `thread-readers`, `hub-value`). A group made
+/// anywhere else would be one that keyring could never grant to a launched app.
 ///
 /// Nothing here builds, signs, hashes or reads a link. The crate builds and signs each
 /// link from an intent (`mobileHubChainSignWithSigningKey` — `mobileHubChainSign` for a
@@ -41,7 +48,11 @@ struct TestAdminHubChain {
     /// The test admin's user pubkey; its one device key is the same key.
     let adminPubkeyHex: String
 
-    init(seedHex: String, baseURL: String, timeout: TimeInterval) throws {
+    /// The test server's simulation secret (`X-Test-Secret`), which founding a hub with its
+    /// reader groups needs. `nil` where nothing here founds a hub (the app's promotion path).
+    let testSecret: String?
+
+    init(seedHex: String, baseURL: String, timeout: TimeInterval, testSecret: String? = nil) throws {
         guard let seed = Self.bytes(hex: seedHex), seed.count == 32 else {
             throw Failure(description: "The test admin seed is not 32 bytes of hex")
         }
@@ -49,6 +60,7 @@ struct TestAdminHubChain {
         self.adminPubkeyHex = Self.hex(try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation)
         self.baseURL = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
         self.timeout = timeout
+        self.testSecret = testSecret
     }
 
     // MARK: - Founder and promotion
@@ -57,8 +69,13 @@ struct TestAdminHubChain {
     /// and the founder's signed new-hub genesis on `POST /api/hubs`, then a bundle policy
     /// for every bundle the hub can grant — the founder's first, since the first policy
     /// ends the genesis bootstrap — so the grants and invites a scenario makes name
-    /// defined bundles.
-    func foundHub(name: String) throws -> String {
+    /// defined bundles, then every purpose group the app's founding creates
+    /// (`completeFounding`: the reader purposes of the chain's catalogue version and each
+    /// channel's responders), made by the test admin's keyring and granted to every member.
+    ///
+    /// `withReaderGroups: false` founds the hub a founding interrupted before its groups
+    /// leaves behind — the state the admin app's `maintain-groups` job recovers.
+    func foundHub(name: String, withReaderGroups: Bool = true) throws -> String {
         let founding = try object(request(method: "GET", path: "/api/hubs/founding"))
         let founderBundles = ((founding["bundles"] as? [[String: Any]]) ?? [])
             .compactMap { $0["bundle"] as? String }
@@ -78,7 +95,29 @@ struct TestAdminHubChain {
             prev = try append(hubId: id, prev: prev, userHead: userHead,
                               intent: try policyIntent(bundle, grantable))
         }
+        if withReaderGroups { try createFoundingGroups(hubId: id) }
         return id
+    }
+
+    /// Have the test admin's keyring on the test server make `hubId`'s founding groups
+    /// (`POST /api/test-simulate/hub-founding-groups`). Idempotent.
+    func createFoundingGroups(hubId: String) throws {
+        guard let testSecret else {
+            throw Failure(description: "founding \(hubId) with its reader groups needs the test server's secret")
+        }
+        guard let url = URL(string: baseURL + "/api/test-simulate/hub-founding-groups") else {
+            throw Failure(description: "Invalid URL \(baseURL)")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(testSecret, forHTTPHeaderField: "X-Test-Secret")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["hubId": hubId, "founderSeed": seedHex])
+        let (status, data) = try perform(request, label: "POST /api/test-simulate/hub-founding-groups")
+        guard (200...299).contains(status) else {
+            throw Failure(description: "POST /api/test-simulate/hub-founding-groups → HTTP \(status) \(String(decoding: data, as: UTF8.self).prefix(400))")
+        }
     }
 
     /// Make `pubkey` hold exactly `roleIds` in `hubId`, as a hub admin's client does: a
@@ -139,6 +178,11 @@ struct TestAdminHubChain {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(try authorization(method: method, path: url.path))", forHTTPHeaderField: "Authorization")
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        return try perform(request, label: "\(method) \(path)")
+    }
+
+    /// Run `request`, blocking: the status and body, or a transport failure.
+    private func perform(_ request: URLRequest, label: String) throws -> (status: Int, body: Data) {
         var status = -1
         var data = Data()
         var transportError: String?
@@ -150,9 +194,9 @@ struct TestAdminHubChain {
             data = d ?? Data()
         }.resume()
         guard done.wait(timeout: .now() + timeout + 5) == .success else {
-            throw Failure(description: "\(method) \(path) timed out")
+            throw Failure(description: "\(label) timed out")
         }
-        if let transportError { throw Failure(description: "\(method) \(path) → \(transportError)") }
+        if let transportError { throw Failure(description: "\(label) → \(transportError)") }
         return (status, data)
     }
 
@@ -168,7 +212,8 @@ struct TestAdminHubChain {
     // MARK: - Links
 
     /// The test admin's signing seed. Only the crate reads it — to sign a link from an
-    /// intent, or an auth token; nothing here signs or hashes.
+    /// intent, or an auth token; nothing here signs or hashes. The test server's keyring
+    /// for the same admin is handed it to make the founding groups.
     private let seedHex: String
 
     /// The append lost the compare-and-set: re-read the chain and decide again.

@@ -267,7 +267,7 @@ const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
 const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
 /** The groups of a hub whose chain is at catalogue 1, as this file's chains are. */
-const HUB_PURPOSE_SUBJECTS = (await import('./group-keys')).hubPurposeGroups(1).map(g => g.subject)
+const HUB_PURPOSE_SUBJECTS = (await import('@shared/permissions')).hubPurposeGroups(1).map(g => g.subject)
 
 afterEach(() => cleanup())
 
@@ -1419,7 +1419,7 @@ describe('founding a hub (#3247 review)', () => {
     const catalogVersion = await serveNewHubs()
     const { hub } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
     // The founding links, then a `create` epoch for every purpose group, each stored with its grants.
-    const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+    const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
     const rotations = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate)
     expect(rotations.map(l => `${l.reason}:${l.rotate}`)).toEqual(subjects.map(s => `create:${s}`))
     expect(new Set((mocks.granted as { group: string }[]).map(g => g.group))).toEqual(new Set(subjects))
@@ -1440,7 +1440,7 @@ describe('founding a hub (#3247 review)', () => {
     const { genesis, policies } = await signGenesis(id, SIGNER)
     await createHub({ id, name: 'First hub', genesis })
     await completeFounding(id, genesis, policies)
-    const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+    const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
     expect((mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate).map(l => `${l.reason}:${l.rotate}`))
       .toEqual(subjects.map(s => `create:${s}`))
   })
@@ -1460,7 +1460,7 @@ describe('founding a hub (#3247 review)', () => {
       expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).not.toBeNull()
       unmount()
       await runAdminJobs([hub.id], SIGNER, ADMIN_JOBS)
-      const subjects = (await import('./group-keys')).hubPurposeGroups(catalogVersion).map(g => g.subject)
+      const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
       const created = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.reason === 'create' && l.rotate !== SIGNER).map(l => l.rotate)
       expect(created).toEqual(subjects)
       render(createElement(GroupKeysBanner))

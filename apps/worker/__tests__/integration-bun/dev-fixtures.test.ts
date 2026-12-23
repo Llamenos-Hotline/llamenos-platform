@@ -32,6 +32,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, MEMBERS_GROUP, respondersGroup, type HubTier } from '@protocol/schemas/sealed'
+import { hubPurposeGroups } from '@shared/permissions'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import '../../db/pg-array-patch'
@@ -388,6 +389,45 @@ describe('POST /test-simulate/hub-value', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'readers' }),
     }, ENV)
     expect(res.status).toBe(404)
+  })
+})
+
+describe('POST /test-simulate/hub-founding-groups (#4000)', () => {
+  const post = (body: Record<string, unknown>, h: Record<string, string> = headers) => devApp().request('/test-simulate/hub-founding-groups', {
+    method: 'POST', headers: h, body: JSON.stringify(body),
+  }, ENV)
+
+  it("creates every purpose group the app's founding creates, granted to a member device, and is idempotent", async () => {
+    const founder = await makeIdentity('fixture-founding-groups')
+    const hub = hubRow('fixture-founding-groups')
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    const app = await makeDevice('fixture-founding-groups-app')
+    await services.devFixtures.setMemberBundles(hub.id, founder.seedHex, app.pubkey, ['role-volunteer'])
+    expect((await services.groupKeys.currentEpochs(hub.id)).groups).toEqual([])
+
+    expect((await post({ hubId: hub.id, founderSeed: founder.seedHex })).status).toBe(200)
+    const purposeSubjects = async () => (await services.groupKeys.currentEpochs(hub.id)).groups.filter(g => g.kind === 'purpose').map(g => g.subject).sort()
+    const expected = hubPurposeGroups(await services.hubChain.catalogVersion(hub.id)).map(g => g.subject).sort()
+    expect(await purposeSubjects()).toEqual(expected)
+    expect(expected).toEqual(expect.arrayContaining([ADMINS_GROUP.subject, MEMBERS_GROUP.subject, respondersGroup('sms').subject]))
+
+    // The member device was granted the groups it reads: at least `members`.
+    app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hub.id) })
+    const { adopted, alerts } = app.call<{ adopted: { group: string }[]; alerts: unknown[] }>('adoptGrants', { hub: hub.id, grants: await services.groupKeys.grantsFor(hub.id, app.pubkey) })
+    expect(alerts).toEqual([])
+    const members = (await services.groupKeys.currentEpochs(hub.id)).groups.find(g => g.subject === MEMBERS_GROUP.subject)!
+    expect(adopted.map(a => a.group)).toContain(members.group)
+
+    // Again: nothing new is signed.
+    const head = await services.hubChain.head(db, hub.id)
+    expect((await post({ hubId: hub.id, founderSeed: founder.seedHex })).status).toBe(200)
+    expect(await services.hubChain.head(db, hub.id)).toEqual(head)
+  }, 60_000)
+
+  it('refuses a body it cannot act on, and is not served without the test secret', async () => {
+    expect((await post({ hubId: crypto.randomUUID(), founderSeed: 'nothex' })).status).toBe(400)
+    expect((await post({ founderSeed: 'ab'.repeat(32) })).status).toBe(400)
+    expect((await post({ hubId: crypto.randomUUID(), founderSeed: 'ab'.repeat(32) }, { 'content-type': 'application/json' })).status).toBe(404)
   })
 })
 

@@ -7,10 +7,9 @@ import XCTest
 final class TagsUITests: BaseUITest {
 
     /// The class hub's `members` group is made by the test admin, who plays the hub admin's
-    /// app, before any test of the class launches an app. A launched admin's own app creates
-    /// every purpose group a hub lacks, and an epoch it makes is held by that app alone: the
-    /// harness could then neither open what the app seals nor grant the group to a later
-    /// launch. Idempotent, so every test but the first finds the group already there.
+    /// app, when it founds the hub (`TestAdminHubChain.foundHub`, #4000), before any test of
+    /// the class launches an app. This grants it to every device that is a member by now;
+    /// a test whose launch must hold it grants it again after the launch. Idempotent.
     override func setUp() {
         super.setUp()
         grantMembersGroup()
@@ -262,8 +261,9 @@ final class TagsUITests: BaseUITest {
     /// every member hub once the session is established), so an admin in a hub with no
     /// `members` group yet makes the group, holds its first epoch and seals the tag to it.
     ///
-    /// The hub is this test's own and the launch is its first app: `TestAdminAPI.createHub`
-    /// founds the hub without reader groups, which the test checks before launching. The
+    /// The hub is this test's own and the launch is its first app: it is founded as a founding
+    /// interrupted before its reader groups leaves it (`withReaderGroups: false`), which the
+    /// test checks before launching. The
     /// test admin's harness keyring holds only epochs it made itself, so the member that
     /// opens this tag is the app that made the group: its row shows the label.
     func testCreatingATagInAHubWithNoMembersGroupCreatesTheGroup() {
@@ -272,7 +272,7 @@ final class TagsUITests: BaseUITest {
         var hubId = ""
         given("I am an admin of a hub that has no members group yet") {
             guard let fresh = TestAdminAPI.createHub(
-                name: "ios-tags-nogroup-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
+                name: "ios-tags-nogroup-\(UUID().uuidString.prefix(8))", baseURL: testHubURL, withReaderGroups: false
             ) else { return }
             hubId = fresh
             XCTAssertNil(membersGroupIfAny(hubId: hubId), "The hub should start without a members group")
