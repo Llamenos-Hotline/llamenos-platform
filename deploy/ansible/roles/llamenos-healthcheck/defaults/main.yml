@@ -1,5 +1,15 @@
 ---
 healthcheck_image: curlimages/curl:8.12.1@sha256:94e9e444bcba979c2ea12e27ae39bee4cd10bc7041a472c4727a558e213744e6
+
+# The uid the curlimages/curl image runs as (USER curl_user), and the HOST uid it is
+# once userns-remap shifts it (docker_userns_remap_base_uid, group_vars/all/docker.yml).
+# The script carries the ntfy token, so it is owned by that uid with mode 0400: the
+# container reads it as itself and no other account on the host can.
+healthcheck_container_uid: 101
+healthcheck_host_uid: >-
+  {{ (docker_userns_remap_base_uid | int + healthcheck_container_uid | int)
+     if (docker_userns_remap | default(false) | bool)
+     else healthcheck_container_uid | int }}
 healthcheck_interval: 30
 healthcheck_endpoints:
   - name: app

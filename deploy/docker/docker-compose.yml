@@ -847,6 +847,55 @@ services:
   # ── Optional: GlitchTip Error Tracking ────────────────────
   # Sentry-compatible error tracking. Clients send crash reports here.
   # Enable with: docker compose --profile monitoring up -d
+  #
+  # GlitchTip keeps its data in a database of its own, and the postgres service
+  # creates only `llamenos`: without this one-shot both GlitchTip services retry
+  # `database "glitchtip" does not exist` forever (the web process still answers
+  # its health probe, which never touches the database). Idempotent. Its tables
+  # come from glitchtip-migrate.
+  glitchtip-db-init:
+    <<: *hardened
+    image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
+    profiles: ["monitoring"]
+    restart: "no"
+    read_only: true
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'glitchtip'" | grep -q 1 || createdb glitchtip
+    environment:
+      - PGHOST=postgres
+      - PGUSER=llamenos
+      - PGDATABASE=llamenos
+      - "PGPASSWORD=${PG_PASSWORD:?PG_PASSWORD is required}"
+    networks:
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Creates GlitchTip's tables (and the partitions it keeps) in that database. The
+  # image's default command migrates only when DYNO says it is a Heroku web dyno,
+  # so on its own the web process starts on an empty database and answers 500;
+  # GlitchTip's own compose file runs this one-shot for the same reason.
+  glitchtip-migrate:
+    <<: *hardened
+    image: glitchtip/glitchtip:v4.1@sha256:0803e1820215905c305cd0e7c497e5bbdbb2c2c65fcbe6bdc131f4538b8ed048
+    profiles: ["monitoring"]
+    restart: "no"
+    command: ./bin/run-migrate.sh
+    environment:
+      - DATABASE_URL=postgresql://llamenos:${PG_PASSWORD:?PG_PASSWORD is required}@postgres:5432/glitchtip
+      - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-}
+      - REDIS_URL=redis://glitchtip-redis:6379/0
+    networks:
+      - internal
+    depends_on:
+      secrets-preflight-glitchtip:
+        condition: service_completed_successfully
+      glitchtip-db-init:
+        condition: service_completed_successfully
+
   glitchtip:
     <<: *hardened
     image: glitchtip/glitchtip:v4.1@sha256:0803e1820215905c305cd0e7c497e5bbdbb2c2c65fcbe6bdc131f4538b8ed048
@@ -869,6 +918,8 @@ services:
       - internal
     depends_on:
       secrets-preflight-glitchtip:
+        condition: service_completed_successfully
+      glitchtip-migrate:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
@@ -902,6 +953,8 @@ services:
     depends_on:
       secrets-preflight-glitchtip:
         condition: service_completed_successfully
+      glitchtip-migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       glitchtip-redis:
@@ -909,10 +962,10 @@ services:
 
   glitchtip-redis:
     <<: *hardened
-    # The entrypoint starts as root, takes ownership of /data and drops to the
-    # redis user.
+    # The entrypoint starts as root and drops to the redis user. /data is the
+    # image's own directory (no volume), already that user's, so there is nothing
+    # to chown: measured, it starts with these two and not without them.
     cap_add:
-      - CHOWN
       - SETGID
       - SETUID
     image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
