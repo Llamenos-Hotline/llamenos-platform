@@ -145,6 +145,52 @@ describe('cap_add is the same on both paths', () => {
   })
 })
 
+/**
+ * Compose merges the production overlay into the base file by concatenating
+ * sequences, and refuses a merged service whose set-like list repeats an entry
+ * ("security_opt items at 0 and 1 are equal"). The base file's `hardened` anchor
+ * already carries cap_drop and no-new-privileges, so an overlay that repeats them
+ * fails `docker compose config` on the merged stack. Newer Compose releases
+ * de-duplicate silently, so the rendered config cannot be trusted to show it:
+ * this merges the YAML the way Compose does and looks at the result itself.
+ */
+describe('the merged Compose stacks repeat no entry of a set-like list', () => {
+  const SET_LIKE = ['cap_add', 'cap_drop', 'security_opt', 'group_add'] as const
+  const dockerDir = path.join(DEPLOY, 'docker')
+  const load = (name: string) =>
+    (parse(readFileSync(path.join(dockerDir, name), 'utf8'), { merge: true, uniqueKeys: false }) as {
+      services?: Record<string, Record<string, unknown>>
+    }).services ?? {}
+
+  const base = load('docker-compose.yml')
+  const overlays = readdirSync(dockerDir).filter((f) => /^docker-compose\..+\.yml$/.test(f))
+
+  it('finds the overlays it is meant to merge', () => {
+    expect(overlays).toContain('docker-compose.production.yml')
+    expect(Object.keys(base).length).toBeGreaterThan(15)
+  })
+
+  const repeats = (entries: string[]) => entries.filter((entry, i) => entries.indexOf(entry) !== i)
+
+  it('docker-compose.yml: no service repeats an entry on its own', () => {
+    const found = Object.entries(base).flatMap(([name, body]) =>
+      SET_LIKE.flatMap((key) => repeats(list(body[key])).map((entry) => `${name}.${key}: ${entry}`)),
+    )
+    expect(found).toEqual([])
+  })
+
+  for (const overlayName of overlays) {
+    it(`docker-compose.yml + ${overlayName}: every merged service lists each option once`, () => {
+      const found = Object.entries(load(overlayName)).flatMap(([name, body]) =>
+        SET_LIKE.flatMap((key) =>
+          repeats([...list(base[name]?.[key]), ...list(body[key])]).map((entry) => `${name}.${key}: ${entry}`),
+        ),
+      )
+      expect(found).toEqual([])
+    })
+  }
+})
+
 describe('the files this reads exist', () => {
   it('finds the Ansible partial the ntfy templates include', () => {
     expect(existsSync(path.join(ANSIBLE, 'roles/llamenos-ntfy/templates/compose/_ntfy-service.j2'))).toBe(true)
