@@ -679,9 +679,16 @@ export interface ChainView {
  * current epoch, except a group whose current epoch is memberless — the crate
  * seals nothing to one (#2961 ruling on empty groups), so a header naming one
  * is refused (`epoch_memberless`), and so is a tier left with no declared
- * reader at all.
+ * reader at all. While the `admin` group's current epoch is memberless every
+ * write is refused (`epoch_memberless`), whichever groups it names: admins
+ * read every tier, and the crate seals nothing in such a hub (#3725), so a
+ * tier that arrives anyway came from a client that skipped the crate's rule.
  */
 function checkHeadersCurrent(view: Pick<ChainView, 'groups' | 'memberless'>, tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[]): void {
+  const admins = resolveGroup(view.groups, ADMINS_GROUP)
+  if (admins && view.memberless.has(admins.group)) {
+    throw new V2RejectedError('epoch_memberless', `The admin group ${admins.group} has a memberless current epoch: no tier is written until it is rotated`)
+  }
   for (const d of declared) {
     const t = tiers.find(x => x.tier === d.tier)
     if (!t) throw new V2RejectedError('missing_tier', `The write carries no ${d.tier} tier`)

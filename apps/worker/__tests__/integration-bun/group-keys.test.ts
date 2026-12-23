@@ -14,7 +14,7 @@
  *
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
@@ -36,7 +36,7 @@ import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/m
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, HubTier, HubValueType, SealedHeader, SealedTier, StoredSealedTier, ThreadGeneration, V2Rotation } from '@protocol/schemas/sealed'
-import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { hubRolesDrift } from '../helpers/hub-roles-invariant'
@@ -593,6 +593,42 @@ describe('a group created with no members (#2961 ruling on empty groups)', () =>
     expect(adopted).toEqual({ adopted: [{ group: fax.group, epoch: 2 }], alerts: [] })
     expect(text(vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'after'), tier: 'summary', blob: written.blob, headers: written.headers }).plaintextHex))
       .toBe('after')
+  })
+
+  // #3725: admins read every tier, so while the `admin` group's current epoch
+  // is memberless no write is accepted — not even a tier whose declared readers
+  // exclude `admin`, which a client skipping the crate's rule could send. The
+  // append guards keep a hub that has an effective admin reader out of that
+  // state (a cached admin role is never broader than the chain's bundle), but
+  // not one whose every admin stopped being able to act outside the chain; the
+  // view is therefore given a memberless `admin` epoch directly.
+  it('refuses every sealed write while the admin epoch is memberless, whatever it names', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    const real = await keys.chainView(hubId)
+    const admins = real.groups.find(g => g.kind === 'purpose' && g.subject === 'admin')!
+    const members = real.groups.find(g => g.kind === 'purpose' && g.subject === 'members')!
+    await admin.load(hubId)
+    const written = admin.call<SealedTier>('sealTier', { doc: doc(hubId, 'm'), tier: 'summary', plaintextHex: hex('m'), groups: [ADMINS_GROUP, { group: members.group }] })
+    // A tier carrying only a `members` header at its current epoch — what a
+    // client skipping the crate's rule would send.
+    const onlyMembers = [{ group: members.group }]
+    const membersOnly = written.headers.filter(h => h.rid === members.group)
+    expect(membersOnly.length).toBe(1)
+    const declared = [{ tier: 'summary' as const, groups: onlyMembers }]
+    // The control: with `admin` held, the guard accepts it.
+    await keys.assertHeadersCurrent(hubId, [{ tier: 'summary', headers: membersOnly }], declared)
+
+    const view = spyOn(keys, 'chainView').mockResolvedValue({ ...real, memberless: new Set([...real.memberless, admins.group]) })
+    try {
+      expect(((await keys.assertHeadersCurrent(hubId, [{ tier: 'summary', headers: membersOnly }], declared).catch(e => e)) as V2RejectedError).reason)
+        .toBe('epoch_memberless')
+      expect(((await keys.assertHeadersExactly(hubId, 'summary', membersOnly, onlyMembers).catch(e => e)) as V2RejectedError).reason)
+        .toBe('epoch_memberless')
+    } finally {
+      view.mockRestore()
+    }
   })
 })
 
