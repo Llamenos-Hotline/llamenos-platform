@@ -163,7 +163,7 @@ private final class RecordingThreadKeys: ConversationThreadKeys {
         headers: [SealedHeader(
             ct: String(repeating: "22", count: 48), enc: String(repeating: "11", count: 1120), epoch: 2,
             head: ChainHead(hash: String(repeating: "ef", count: 32), seq: 7),
-            rid: String(repeating: "cd", count: 16), rk: 2, tier: 6
+            hk: 2, rid: String(repeating: "cd", count: 16), tier: 6
         )],
         tier: 6
     )

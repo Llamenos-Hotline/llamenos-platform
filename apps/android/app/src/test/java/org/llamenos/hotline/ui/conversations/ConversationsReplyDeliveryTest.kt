@@ -265,7 +265,7 @@ class ConversationsReplyDeliveryTest {
     private companion object {
         val ASSIGNEE_USER = "33".repeat(32)
         val SERVER_SEALED = Json.parseToJsonElement(
-            """{"blob":"5e5e","headers":[{"ct":"ef02","enc":"${"cd".repeat(32)}","epoch":1,"head":{"hash":"${"aa".repeat(32)}","seq":3},"rid":"${"bb".repeat(16)}","rk":2,"tier":6}],"tier":6}""",
+            """{"blob":"5e5e","headers":[{"ct":"ef02","enc":"${"cd".repeat(32)}","epoch":1,"head":{"hash":"${"aa".repeat(32)}","seq":3},"hk":2,"rid":"${"bb".repeat(16)}","tier":6}],"tier":6}""",
         ).jsonObject
     }
 }

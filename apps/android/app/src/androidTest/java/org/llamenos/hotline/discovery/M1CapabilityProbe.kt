@@ -1088,12 +1088,12 @@ class M1CapabilityProbe {
         return checkNotNull(group)
     }
 
-    /** How many of [conversationId]'s messages carry a header for [group] (`rk` 1 is a group reader, wire §2.7). */
+    /** How many of [conversationId]'s messages carry a header for [group] (`hk` 1 is a group reader, wire §2.7). */
     private fun messagesSealedToGroup(flow: String, hub: String, conversationId: String, group: String): Int =
         json.parseToJsonElement(adminApi(flow, "GET", "/api/hubs/$hub/conversations/$conversationId/messages"))
             .jsonObject["messages"]!!.jsonArray.count { m ->
                 m.jsonObject["headers"]!!.jsonArray.any {
-                    it.jsonObject["rk"]?.jsonPrimitive?.contentOrNull == "1" && it.jsonObject["rid"]?.jsonPrimitive?.contentOrNull == group
+                    it.jsonObject["hk"]?.jsonPrimitive?.contentOrNull == "1" && it.jsonObject["rid"]?.jsonPrimitive?.contentOrNull == group
                 }
             }
 

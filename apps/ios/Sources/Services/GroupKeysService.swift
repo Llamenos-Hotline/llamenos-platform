@@ -437,6 +437,10 @@ final class GroupKeysService: @unchecked Sendable {
         let departed: [String]
         let firstMembers: [String]
         let device: Bool?
+        /// The reason its rotation signs: the cause the crate derived (`device`,
+        /// `removal` or `first_member`, #3725). The verifier refuses any other, so this
+        /// app never chooses one itself.
+        let reason: String
 
         /// An admin's to rotate: any group but a user group, which only its subject signs.
         var awaitsAdmin: Bool { kind != SealedConstants.userKind }
@@ -481,9 +485,7 @@ final class GroupKeysService: @unchecked Sendable {
             return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["kind": SealedConstants.userKind, "subject": me], reason: "create")
         }
         guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == SealedConstants.userKind && $0.subject == me }) else { return nil }
-        // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
-        // included. #3725's reason-matches-cause check in the crate must cover this site too.
-        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: own.device == true ? "device" : "removal")
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: own.reason)
     }
 
     /// ``rotationPending(hubId:)``, kept for the admin view (``pendingWork(hubId:)``): run on
@@ -496,22 +498,17 @@ final class GroupKeysService: @unchecked Sendable {
         return pending
     }
 
-    /// The next `removal` epoch this device signs among the pending groups `due` accepts,
-    /// or nil once none is left (#2961). A user group is left to its subject. A group
-    /// pending because a grant gave its memberless epoch a first member
-    /// (`RotationPending.firstMembers`) is rotated here too, under the same reason.
+    /// The next rotation this device signs among the pending groups `due` accepts, or nil
+    /// once none is left (#2961). A user group is left to its subject. It signs the reason
+    /// the crate derived (`RotationPending.reason`: `device`, `removal` or `first_member`,
+    /// #3725), so a join is recorded as a join. Desktop's `nextRemovalEpochLink`.
     func nextRemovalEpochLink(
         hubId: String,
         signerUserHead: HubChainService.Head,
         due: (RotationPending) -> Bool = { _ in true }
     ) throws -> Any? {
         guard let first = try refreshRotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
-        // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
-        // signed with reason `removal`, so the audit trail records a join as a
-        // removal. #3725 adds a first-member reason and has the crate check that the
-        // reason matches the cause the chain derives. It must land before real data:
-        // signed chains cannot be re-signed afterwards.
-        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.device == true ? "device" : "removal")
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.reason)
     }
 
     /// Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
@@ -636,7 +633,7 @@ final class GroupKeysService: @unchecked Sendable {
                   let header = entry["header"] as? [String: Any],
                   let tierNumber = header["tier"] as? Int,
                   let tier = SealedConstants.tierNames[tierNumber],
-                  header["rk"] as? Int == 1,
+                  header["hk"] as? Int == 1,
                   let rid = header["rid"] as? String
             else { continue }
             let to: Any
@@ -653,7 +650,7 @@ final class GroupKeysService: @unchecked Sendable {
                 #endif
                 continue
             }
-            var from: [String: Any] = ["tier": tierNumber, "rk": 1, "rid": rid]
+            var from: [String: Any] = ["tier": tierNumber, "hk": 1, "rid": rid]
             if let epoch = header["epoch"] { from["epoch"] = epoch }
             let (code, reply) = try await apiService.rawRequest(
                 method: "POST", path: APIService.hubPath(hubId, "/api/keys/headers/rewrap"),

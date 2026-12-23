@@ -337,7 +337,7 @@ class ThreadKeysService @Inject constructor(
             val wanted = readers.map { r -> groups.firstOrNull { it.kind.value == r.kind && it.subject == r.subject } ?: return false }
             val headers = generation.sealed.headers
             return headers.size == wanted.size && wanted.all { group ->
-                headers.any { it.rk == 1 && it.rid == group.group && it.epoch == group.epoch.toLong() }
+                headers.any { it.hk == 1 && it.rid == group.group && it.epoch == group.epoch.toLong() }
             }
         }
 

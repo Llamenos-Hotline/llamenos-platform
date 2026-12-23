@@ -69,7 +69,7 @@ class FakeThreadKeys(
         val SEALED = SealedTier(
             blob = "a1b2c3d4",
             headers = listOf(
-                SealedHeader(ct = "ef01", enc = "cd".repeat(32), epoch = 2, head = ChainHead(hash = "aa".repeat(32), seq = 3), rid = "bb".repeat(16), rk = 2, tier = 4),
+                SealedHeader(ct = "ef01", enc = "cd".repeat(32), epoch = 2, head = ChainHead(hash = "aa".repeat(32), seq = 3), rid = "bb".repeat(16), hk = 2, tier = 4),
             ),
             tier = 4,
         )

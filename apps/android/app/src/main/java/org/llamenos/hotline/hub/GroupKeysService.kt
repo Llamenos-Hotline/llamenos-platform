@@ -97,6 +97,12 @@ class GroupKeysService @Inject constructor(
         val departed: List<String>,
         val firstMembers: List<String> = emptyList(),
         val device: Boolean = false,
+        /**
+         * The reason its rotation signs: the cause the crate derived (`device`,
+         * `removal` or `first_member`, #3725). The verifier refuses any other, so this
+         * app never chooses one itself.
+         */
+        val reason: String,
     ) {
         /** An admin's to rotate: any group but a user group, which only its subject signs. */
         val awaitsAdmin: Boolean get() = kind != SealedConstants.USER_KIND
@@ -378,9 +384,7 @@ class GroupKeysService @Inject constructor(
             return rotate(hubId, signerUserHead, buildJsonObject { put("kind", SealedConstants.USER_KIND); put("subject", me) }, "create")
         }
         val own = rotationPending(hubId).firstOrNull { it.kind == SealedConstants.USER_KIND && it.subject == me } ?: return null
-        // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
-        // included. #3725's reason-matches-cause check in the crate must cover this site too.
-        return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, if (own.device) "device" else "removal")
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, own.reason)
     }
 
     /**
@@ -416,10 +420,11 @@ class GroupKeysService @Inject constructor(
         rotationPending(hubId).also { pending -> notePending(hubId) { it.copy(rotationPending = pending) } }
 
     /**
-     * The next `removal` epoch this device signs among the pending groups [due]
-     * accepts, or null once none is left (#2961). A user group is left to its subject.
-     * A group pending because a grant gave its memberless epoch a first member
-     * ([RotationPending.firstMembers]) is rotated here too, under the same reason.
+     * The next rotation this device signs among the pending groups [due] accepts, or
+     * null once none is left (#2961). A user group is left to its subject. It signs the
+     * reason the crate derived ([RotationPending.reason]: `device`, `removal` or
+     * `first_member`, #3725), so a join is recorded as a join. Desktop's
+     * `nextRemovalEpochLink`.
      */
     suspend fun nextRemovalEpochLink(
         hubId: String,
@@ -427,12 +432,7 @@ class GroupKeysService @Inject constructor(
         due: (RotationPending) -> Boolean = { true },
     ): JsonElement? {
         val first = refreshRotationPending(hubId).firstOrNull { it.awaitsAdmin && due(it) } ?: return null
-        // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
-        // signed with reason `removal`, so the audit trail records a join as a
-        // removal. #3725 adds a first-member reason and has the crate check that the
-        // reason matches the cause the chain derives. It must land before real data:
-        // signed chains cannot be re-signed afterwards.
-        return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, if (first.device) "device" else "removal")
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, first.reason)
     }
 
     /**
@@ -556,7 +556,7 @@ class GroupKeysService @Inject constructor(
             val header = entry.jsonObject["header"]?.jsonObject ?: continue
             val tierNumber = header["tier"]?.jsonPrimitive?.intOrNull ?: continue
             val tier = SealedConstants.TIER_NAMES[tierNumber] ?: continue
-            if (header["rk"]?.jsonPrimitive?.intOrNull != 1) continue
+            if (header["hk"]?.jsonPrimitive?.intOrNull != 1) continue
             val rid = header["rid"]?.jsonPrimitive?.content ?: continue
             val to = try {
                 json.parseToJsonElement(
@@ -585,7 +585,7 @@ class GroupKeysService @Inject constructor(
                     "from",
                     buildJsonObject {
                         put("tier", tierNumber)
-                        put("rk", 1)
+                        put("hk", 1)
                         put("rid", rid)
                         header["epoch"]?.let { put("epoch", it) }
                     },

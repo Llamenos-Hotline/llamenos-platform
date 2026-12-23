@@ -92,7 +92,7 @@ final class ThreadKeysService: ConversationThreadKeys {
         guard wanted.allSatisfy({ $0 != nil }) else { return false }
         let headers = generation.sealed.headers
         return headers.count == wanted.count && wanted.allSatisfy { group in
-            headers.contains { $0.rk == 1 && $0.rid == group!.group && $0.epoch == group!.epoch }
+            headers.contains { $0.hk == 1 && $0.rid == group!.group && $0.epoch == group!.epoch }
         }
     }
 

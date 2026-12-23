@@ -801,9 +801,8 @@ final class HubChainService: @unchecked Sendable {
     /// the memberless epoch. The device that signed the grant is online at that moment,
     /// so it runs the rotation now; `maintain-groups` is the backstop if it cannot.
     private func rotateForFirstMemberNow(hubId: String, signer: String, member: String) async throws -> Int {
-        // TODO(#3725): `cause` only names the log line; the link is signed `removal` (see
-        // ``GroupKeysService/nextRemovalEpochLink(hubId:signerUserHead:due:)``) although
-        // this rotation follows a grant.
+        // `cause` names the log line; the link signs the reason the crate derived
+        // (`first_member` here, unless the group is also due for a departure).
         try await rotatePendingNow(hubId: hubId, signer: signer, cause: "grant") { $0.awaitsAdminForFirstMember(member) }
     }
 

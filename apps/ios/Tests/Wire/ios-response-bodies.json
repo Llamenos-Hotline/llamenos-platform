@@ -155,7 +155,7 @@
       "headers": [
         {
           "tier": 6,
-          "rk": 2,
+          "hk": 2,
           "rid": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "epoch": 2,
           "head": {
