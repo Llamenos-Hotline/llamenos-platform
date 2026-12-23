@@ -1448,6 +1448,30 @@
     "searchNotes": "Notizen suchen nach \"{{query}}\"",
     "theme": "Thema"
   },
+  "channelAssignments": {
+    "title": "Kanäle und Nummern",
+    "description": "Jeder Nachrichtenkanal und jede Empfangsnummer liefert an genau einen Hub. Weisen Sie sie hier ihrem Hub zu. Nachrichten eines Kanals oder einer Nummer ohne Hub werden abgewiesen.",
+    "channelsHeading": "Nachrichtenkanäle",
+    "numbersHeading": "Empfangsnummern",
+    "hub": "Hub",
+    "unassigned": "Nicht zugewiesen",
+    "onlyHub": "Einziger Hub",
+    "unassignedWarning": "Seine Nachrichten werden abgewiesen, bis ein Hub zugewiesen ist.",
+    "archivedHub": "Archivierter Hub",
+    "archivedHubWarning": "Sein Hub ist archiviert. Seine Nachrichten werden abgewiesen, bis er einem aktiven Hub gegeben wird.",
+    "switchedOff": "Von seinem Hub abgeschaltet",
+    "switchedOffWarning": "Sein Hub hat diesen Kanal abgeschaltet, daher werden seine Nachrichten abgewiesen. Die Administration des Hubs kann ihn in den Kanaleinstellungen des Hubs einschalten.",
+    "hubAccount": "Eigenes Konto des Hubs",
+    "hubAccountWarning": "Nur das eigene Anbieterkonto des Hubs erreicht diese Nummer. Nachrichten, die das Konto der Installation an sie zustellt, gehen dorthin, wo ihr Kanal zugewiesen ist. Bestätigen Sie sie für den Hub, damit sie hier ankommen.",
+    "confirmNumber": "Für diesen Hub bestätigen",
+    "noChannels": "Es ist kein Nachrichtenkanal eingerichtet.",
+    "noNumbers": "Kein Hub besitzt eine Empfangsnummer.",
+    "numberPlaceholder": "Empfangsnummer (+15551234567)",
+    "giveNumber": "Dem Hub geben",
+    "saved": "Zuweisung gespeichert",
+    "failed": "Die Zuweisung wurde abgelehnt: {{reason}}",
+    "keptNotice": "Der erste Hub behält diese Kanäle, ihre Nachrichten kommen also weiter an: {{channels}}."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Aktionen",
@@ -4936,6 +4960,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {

@@ -411,6 +411,30 @@
     "searchNotes": "Qoraallo ka raadi \"{{query}}\"",
     "theme": "Muuqaalka"
   },
+  "channelAssignments": {
+    "title": "Kanaallada iyo lambarrada",
+    "description": "Kanaal kasta oo farriimo iyo lambar kasta oo qaadasho wuxuu gaarsiiyaa hal hub. Halkan ugu sii hubadooda. Farriimaha kanaal ama lambar aan hub la siin waa la diidaa.",
+    "channelsHeading": "Kanaallada farriimaha",
+    "numbersHeading": "Lambarrada qaadashada",
+    "hub": "Hub",
+    "unassigned": "Aan la qoondeyn",
+    "onlyHub": "Hubka kaliya",
+    "unassignedWarning": "Farriimaheeda waa la diidaa ilaa hub la qoondeeyo.",
+    "archivedHub": "Hub la kaydiyey",
+    "archivedHubWarning": "Hubkeeda waa la kaydiyey. Farriimaheeda waa la diidaa ilaa hub firfircoon la siiyo.",
+    "switchedOff": "Hubkeeda ayaa damiyey",
+    "switchedOffWarning": "Hubkeeda ayaa damiyey kanaalkan, sidaa darteed farriimaheeda waa la diidaa. Maamulaha hubka ayaa ka shidi kara dejinta kanaalada hubka.",
+    "hubAccount": "Akoonka hubka u gaarka ah",
+    "hubAccountWarning": "Lambarkan waxaa gaara oo keliya akoonka bixiyaha ee hubka u gaarka ah. Farriimaha akoonka rakibaaddu u keeno waxay aadaan meesha kanaalkeeda loo qoondeeyey. U xaqiiji hubka si ay halkan u yimaadaan.",
+    "confirmNumber": "U xaqiiji hubkan",
+    "noChannels": "Wax kanaal farriimo ah lama dejin.",
+    "noNumbers": "Hubna ma haysto lambar qaadasho.",
+    "numberPlaceholder": "Lambarka qaadashada (+15551234567)",
+    "giveNumber": "Sii hubka",
+    "saved": "Qoondaynta waa la keydiyay",
+    "failed": "Qoondaynta waa la diiday: {{reason}}",
+    "keptNotice": "Hubka koowaad wuxuu haystaa kanaalladan, sidaas darteed farriimahoodu way sii imaanayaan: {{channels}}."
+  },
   "common": {
     "actions": "Tallaabooyin",
     "add": "Kudar",
@@ -4934,6 +4958,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {

@@ -11,6 +11,7 @@ import {
 import { useToast } from '@/lib/toast'
 import { runAdminJobs } from '@/lib/admin-jobs'
 import { foundHub } from '@/lib/hub-chain'
+import { CHANNEL_LABEL } from '@/components/admin-sections/channel-assignments-section'
 import { groupKeysPendingWork, onGroupKeysChange } from '@/lib/group-keys'
 import { useConfig } from '@/lib/config'
 import { Building2, Plus, Pencil, Phone, Trash2 } from 'lucide-react'
@@ -262,7 +263,7 @@ function CreateHubDialog({
       // bundle policies. The dialog closes as soon as those are committed: the
       // hub exists. Its reader groups — a dozen keyring links — are created
       // after, and the hub's row shows how far that has got (#4000).
-      const { hub, groups } = await foundHub(publicKey, {
+      const { hub, groups, assignments } = await foundHub(publicKey, {
         name: name.trim(),
         ...(description.trim() && { description: description.trim() }),
         ...(phoneNumber.trim() && { phoneNumber: phoneNumber.trim() }),
@@ -271,6 +272,9 @@ function CreateHubDialog({
       onCreated(hub)
       resetForm()
       toast(t('hubs.hubCreated'), 'success')
+      // The first hub keeps the channels nobody had assigned: say so, so no admin finds out from a refused message.
+      const kept = assignments?.kept
+      if (kept) toast(t('channelAssignments.keptNotice', { channels: kept.channels.map((c) => t(CHANNEL_LABEL[c])).join(', ') }), 'info')
       // The rest of the creator's work in the hub (rotation policies, their
       // own user group, grants to their other devices) runs once the groups
       // step has ended, and creates any group it left missing

@@ -26,6 +26,7 @@ import { AuditSection, PlatformAuditSection } from './audit-section'
 import { AnalyticsSection } from './analytics-section'
 import { HealthSection } from './health-section'
 import { HubsSection } from './hubs-section'
+import { ChannelAssignmentsSection } from './channel-assignments-section'
 import { PlatformSection } from './platform-section'
 import { RingGroupsSection } from './ring-groups-section'
 import { ShiftOverridesSection } from './shift-overrides-section'
@@ -61,6 +62,7 @@ const sections: Record<string, ComponentType> = {
   'analytics': AnalyticsSection,
   'health': HealthSection,
   'hubs': HubsSection,
+  'channel-assignments': ChannelAssignmentsSection,
   'platform-settings': PlatformSection,
   'ring-groups': RingGroupsSection,
   'shift-overrides': ShiftOverridesSection,

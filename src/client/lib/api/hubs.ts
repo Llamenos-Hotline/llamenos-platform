@@ -5,6 +5,7 @@ import type {
   SystemHealth, CreateHubBody, HubDetailResponse, HubListResponse, OkResponse, UpdateHubBody,
 } from '@protocol/schemas'
 import type { HubReadersResponse, ReaderPurpose } from '@protocol/schemas/hubs'
+import type { HubWriteResponse } from '@protocol/schemas/provider-setup'
 
 export type { Hub }
 export type { ServiceStatus, SystemHealth }
@@ -17,7 +18,7 @@ export async function listHubs() {
 
 /** Create a hub with the client-minted id its founder's signed genesis names (#2963). Use `foundHub` (lib/hub-chain). */
 export async function createHub(data: CreateHubBody) {
-  return request<HubDetailResponse>('/hubs', {
+  return request<HubWriteResponse>('/hubs', {
     method: 'POST',
     body: JSON.stringify(data),
   })
@@ -28,7 +29,7 @@ export async function getHub(hubId: string) {
 }
 
 export async function updateHub(hubId: string, data: UpdateHubBody) {
-  return request<HubDetailResponse>(`/hubs/${hubId}`, {
+  return request<HubWriteResponse>(`/hubs/${hubId}`, {
     method: 'PATCH',
     body: JSON.stringify(data),
   })

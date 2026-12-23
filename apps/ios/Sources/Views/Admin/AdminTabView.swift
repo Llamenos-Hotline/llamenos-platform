@@ -129,6 +129,19 @@ struct AdminTabView: View {
                     )
                 }
                 .accessibilityIdentifier("admin-signal-registration")
+
+                // Which hub a channel or number belongs to is the instance administrator's call (#3943, #3954).
+                if appState.hasPermission("system:manage-hubs") {
+                    NavigationLink {
+                        ChannelAssignmentsView()
+                    } label: {
+                        Label(
+                            NSLocalizedString("channel_assignments_title", comment: "Channels and numbers"),
+                            systemImage: "point.3.connected.trianglepath.dotted"
+                        )
+                    }
+                    .accessibilityIdentifier("admin-channel-assignments")
+                }
             }
 
             // MARK: - Recovery Section

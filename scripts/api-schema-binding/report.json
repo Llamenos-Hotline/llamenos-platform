@@ -3451,7 +3451,7 @@
     {
       "functionName": "listHubs",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 14,
+      "line": 15,
       "method": "GET",
       "pathPattern": "/hubs",
       "serverPath": "/api/hubs",
@@ -3468,7 +3468,7 @@
     {
       "functionName": "createHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 19,
+      "line": 20,
       "method": "POST",
       "pathPattern": "/hubs",
       "serverPath": "/api/hubs",
@@ -3480,15 +3480,15 @@
       },
       "response": {
         "verdict": "BOUND",
-        "clientType": "HubDetailResponse",
-        "schemaIdent": "hubDetailResponseSchema",
-        "schemaTypeAlias": "HubDetailResponse"
+        "clientType": "HubWriteResponse",
+        "schemaIdent": "hubWriteResponseSchema",
+        "schemaTypeAlias": "HubWriteResponse"
       }
     },
     {
       "functionName": "getHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 26,
+      "line": 27,
       "method": "GET",
       "pathPattern": "/hubs/:param",
       "serverPath": "/api/hubs/:hubId",
@@ -3505,7 +3505,7 @@
     {
       "functionName": "updateHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 30,
+      "line": 31,
       "method": "PATCH",
       "pathPattern": "/hubs/:param",
       "serverPath": "/api/hubs/:hubId",
@@ -3517,15 +3517,15 @@
       },
       "response": {
         "verdict": "BOUND",
-        "clientType": "HubDetailResponse",
-        "schemaIdent": "hubDetailResponseSchema",
-        "schemaTypeAlias": "HubDetailResponse"
+        "clientType": "HubWriteResponse",
+        "schemaIdent": "hubWriteResponseSchema",
+        "schemaTypeAlias": "HubWriteResponse"
       }
     },
     {
       "functionName": "deleteHub",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 37,
+      "line": 38,
       "method": "DELETE",
       "pathPattern": "/hubs/:param",
       "serverPath": "/api/hubs/:hubId",
@@ -3542,7 +3542,7 @@
     {
       "functionName": "getHubReaders",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 54,
+      "line": 55,
       "method": "GET",
       "pathPattern": "/hubs/:param/readers",
       "serverPath": "/api/hubs/:hubId/readers",
@@ -3559,7 +3559,7 @@
     {
       "functionName": "fetchSystemHealth",
       "file": "src/client/lib/api/hubs.ts",
-      "line": 60,
+      "line": 61,
       "method": "GET",
       "pathPattern": "/system/health",
       "serverPath": "/api/system/health",
@@ -4028,7 +4028,7 @@
     {
       "functionName": "startOAuth",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 22,
+      "line": 25,
       "method": "POST",
       "pathPattern": "/provider-setup/oauth/start",
       "serverPath": "/api/provider-setup/oauth/start",
@@ -4048,7 +4048,7 @@
     {
       "functionName": "getOAuthStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 33,
+      "line": 36,
       "method": "GET",
       "pathPattern": "/provider-setup/oauth/status/:param",
       "serverPath": "/api/provider-setup/oauth/status/:state",
@@ -4065,7 +4065,7 @@
     {
       "functionName": "getWebhookUrls",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 45,
+      "line": 48,
       "method": "GET",
       "pathPattern": "/provider-setup/webhook-urls",
       "serverPath": "/api/hubs/:hubId/provider-setup/webhook-urls",
@@ -4082,7 +4082,7 @@
     {
       "functionName": "configureProvider",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 51,
+      "line": 54,
       "method": "POST",
       "pathPattern": "/provider-setup/configure",
       "serverPath": "/api/provider-setup/configure",
@@ -4102,7 +4102,7 @@
     {
       "functionName": "testProviderConnection",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 62,
+      "line": 65,
       "method": "POST",
       "pathPattern": "/provider-setup/test",
       "serverPath": "/api/provider-setup/test",
@@ -4119,7 +4119,7 @@
     {
       "functionName": "getProviderStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 78,
+      "line": 81,
       "method": "GET",
       "pathPattern": "/provider-setup/status/:param",
       "serverPath": "/api/provider-setup/status/:provider",
@@ -4136,7 +4136,7 @@
     {
       "functionName": "listPhoneNumbers",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 89,
+      "line": 92,
       "method": "GET",
       "pathPattern": "/provider-setup/phone-numbers",
       "serverPath": "/api/provider-setup/phone-numbers",
@@ -4153,7 +4153,7 @@
     {
       "functionName": "searchPhoneNumbers",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 99,
+      "line": 102,
       "method": "POST",
       "pathPattern": "/provider-setup/phone-numbers/search",
       "serverPath": "/api/provider-setup/phone-numbers/search",
@@ -4173,7 +4173,7 @@
     {
       "functionName": "provisionPhoneNumber",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 106,
+      "line": 109,
       "method": "POST",
       "pathPattern": "/provider-setup/phone-numbers/provision",
       "serverPath": "/api/provider-setup/phone-numbers/provision",
@@ -4193,7 +4193,7 @@
     {
       "functionName": "configureWebhooks",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 115,
+      "line": 118,
       "method": "POST",
       "pathPattern": "/provider-setup/configure-webhooks",
       "serverPath": "/api/provider-setup/configure-webhooks",
@@ -4213,7 +4213,7 @@
     {
       "functionName": "createSipTrunk",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 137,
+      "line": 140,
       "method": "POST",
       "pathPattern": "/provider-setup/create-sip-trunk",
       "serverPath": "/api/provider-setup/create-sip-trunk",
@@ -4233,7 +4233,7 @@
     {
       "functionName": "getSipTrunkStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 150,
+      "line": 153,
       "method": "GET",
       "pathPattern": "/provider-setup/sip-trunk",
       "serverPath": "/api/provider-setup/sip-trunk",
@@ -4250,7 +4250,7 @@
     {
       "functionName": "startSignalRegistration",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 172,
+      "line": 175,
       "method": "POST",
       "pathPattern": "/provider-setup/signal/register",
       "serverPath": "/api/provider-setup/signal/register",
@@ -4270,7 +4270,7 @@
     {
       "functionName": "getSignalStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 181,
+      "line": 184,
       "method": "GET",
       "pathPattern": "/provider-setup/signal/status",
       "serverPath": "/api/provider-setup/signal/status",
@@ -4287,7 +4287,7 @@
     {
       "functionName": "verifySignalCode",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 190,
+      "line": 193,
       "method": "POST",
       "pathPattern": "/provider-setup/signal/verify",
       "serverPath": "/api/provider-setup/signal/verify",
@@ -4307,7 +4307,7 @@
     {
       "functionName": "unregisterSignal",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 197,
+      "line": 200,
       "method": "DELETE",
       "pathPattern": "/provider-setup/signal/unregister",
       "serverPath": "/api/provider-setup/signal/unregister",
@@ -4324,7 +4324,7 @@
     {
       "functionName": "getSignalAccount",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 207,
+      "line": 210,
       "method": "GET",
       "pathPattern": "/provider-setup/signal/account",
       "serverPath": "/api/provider-setup/signal/account",
@@ -4338,7 +4338,7 @@
     {
       "functionName": "submitA2PBrand",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 244,
+      "line": 247,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/brand",
       "serverPath": "/api/provider-setup/a2p/brand",
@@ -4358,7 +4358,7 @@
     {
       "functionName": "submitA2PCampaign",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 255,
+      "line": 258,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/campaign",
       "serverPath": "/api/provider-setup/a2p/campaign",
@@ -4378,7 +4378,7 @@
     {
       "functionName": "getA2PStatus",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 266,
+      "line": 269,
       "method": "GET",
       "pathPattern": "/provider-setup/a2p/status",
       "serverPath": "/api/provider-setup/a2p/status",
@@ -4395,7 +4395,7 @@
     {
       "functionName": "skipA2P",
       "file": "src/client/lib/api/provider-setup.ts",
-      "line": 275,
+      "line": 278,
       "method": "POST",
       "pathPattern": "/provider-setup/a2p/skip",
       "serverPath": "/api/provider-setup/a2p/skip",
@@ -4411,6 +4411,63 @@
         "schemaTypeAlias": "A2pRegistrationState"
       },
       "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
+    },
+    {
+      "functionName": "getChannelAssignments",
+      "file": "src/client/lib/api/provider-setup.ts",
+      "line": 288,
+      "method": "GET",
+      "pathPattern": "/provider-setup/channel-assignments",
+      "serverPath": "/api/provider-setup/channel-assignments",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "ChannelAssignmentsResponse",
+        "schemaIdent": "channelAssignmentsResponseSchema",
+        "schemaTypeAlias": "ChannelAssignmentsResponse"
+      }
+    },
+    {
+      "functionName": "assignChannel",
+      "file": "src/client/lib/api/provider-setup.ts",
+      "line": 293,
+      "method": "PUT",
+      "pathPattern": "/provider-setup/channel-assignments",
+      "serverPath": "/api/provider-setup/channel-assignments",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "AssignChannelRequest",
+        "schemaIdent": "assignChannelRequestSchema",
+        "schemaTypeAlias": "AssignChannelRequest"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "ChannelAssignmentsResponse",
+        "schemaIdent": "channelAssignmentsResponseSchema",
+        "schemaTypeAlias": "ChannelAssignmentsResponse"
+      }
+    },
+    {
+      "functionName": "assignNumber",
+      "file": "src/client/lib/api/provider-setup.ts",
+      "line": 301,
+      "method": "PUT",
+      "pathPattern": "/provider-setup/number-assignments",
+      "serverPath": "/api/provider-setup/number-assignments",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "AssignNumberRequest",
+        "schemaIdent": "assignNumberRequestSchema",
+        "schemaTypeAlias": "AssignNumberRequest"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "ChannelAssignmentsResponse",
+        "schemaIdent": "channelAssignmentsResponseSchema",
+        "schemaTypeAlias": "ChannelAssignmentsResponse"
+      }
     },
     {
       "functionName": "listRecords",

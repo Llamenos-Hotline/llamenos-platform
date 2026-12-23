@@ -354,7 +354,7 @@ describe('SignalAdapter', () => {
       expect(await adapter.parseIncomingMessage(events[0].clone())).toMatchObject({
         externalId: '1700000000000', senderIdentifier: 'uuid-abc-123', aliases: ['+15559876543'], body: 'Hello',
       })
-      expect(await adapter.deliveryTarget(events[0])).toEqual({ proof: 'receiving-address', number: '+15551234567' })
+      expect(await adapter.deliveryTarget(events[0])).toEqual({ number: '+15551234567' })
     })
 
     it('takes no phone number from a sender who hides it', async () => {

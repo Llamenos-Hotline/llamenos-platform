@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { TwilioSMSAdapter } from '@worker/messaging/sms/twilio'
+import { TwilioSMSAdapter, twilioDeliveryTarget } from '@worker/messaging/sms/twilio'
 
 
 describe('TwilioSMSAdapter', () => {
@@ -23,6 +23,33 @@ describe('TwilioSMSAdapter', () => {
   describe('channelType', () => {
     it('is sms', () => {
       expect(adapter.channelType).toBe('sms')
+    })
+  })
+
+  // --- deliveryTarget ---
+
+  // The signature covers the URL, but whose a delivery is comes from our number in it (#3954).
+  describe('deliveryTarget', () => {
+    const form = (fields: Record<string, string>) => new Request('https://example.com/webhook?hub=old-hub', {
+      method: 'POST',
+      body: new URLSearchParams(fields).toString(),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    })
+
+    it('names our number from To on an inbound message', async () => {
+      expect(await adapter.deliveryTarget(form({ MessageSid: 'SM1', From: '+15559876543', To: '15551234567', Body: 'hi' })))
+        .toEqual({ number: '+15551234567' })
+    })
+
+    it('names our number from From on a status callback, where To is the person we wrote to', async () => {
+      expect(await adapter.deliveryTarget(form({ MessageSid: 'SM2', MessageStatus: 'delivered', From: '+15551234567', To: '+15559876543' })))
+        .toEqual({ number: '+15551234567' })
+    })
+
+    it('reads a WhatsApp address through Twilio', () => {
+      const fields = new FormData()
+      fields.set('To', 'whatsapp:+15551234567')
+      expect(twilioDeliveryTarget(fields)).toEqual({ number: '+15551234567' })
     })
   })
 

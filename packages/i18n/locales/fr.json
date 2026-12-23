@@ -1448,6 +1448,30 @@
     "searchNotes": "Rechercher des notes pour \"{{query}}\"",
     "theme": "Thème"
   },
+  "channelAssignments": {
+    "title": "Canaux et numéros",
+    "description": "Chaque canal de messagerie et chaque numéro récepteur livre à un seul hub. Attribuez-les ici à leur hub. Les messages d'un canal ou numéro qu'aucun hub n'a reçu sont refusés.",
+    "channelsHeading": "Canaux de messagerie",
+    "numbersHeading": "Numéros récepteurs",
+    "hub": "Hub",
+    "unassigned": "Non attribué",
+    "onlyHub": "Seul hub",
+    "unassignedWarning": "Ses messages sont refusés tant qu'aucun hub n'est attribué.",
+    "archivedHub": "Hub archivé",
+    "archivedHubWarning": "Son hub est archivé. Ses messages sont refusés tant qu'il n'est pas attribué à un hub actif.",
+    "switchedOff": "Désactivé par son hub",
+    "switchedOffWarning": "Son hub a désactivé ce canal, ses messages sont donc refusés. L'administration du hub peut le réactiver dans les paramètres de canaux du hub.",
+    "hubAccount": "Compte propre du hub",
+    "hubAccountWarning": "Seul le compte fournisseur propre du hub atteint ce numéro. Les messages que le compte de l'instance lui livre vont là où son canal est attribué. Confirmez-le pour le hub afin qu'ils arrivent ici.",
+    "confirmNumber": "Confirmer pour ce hub",
+    "noChannels": "Aucun canal de messagerie n'est configuré.",
+    "noNumbers": "Aucun hub ne détient de numéro récepteur.",
+    "numberPlaceholder": "Numéro récepteur (+15551234567)",
+    "giveNumber": "Donner au hub",
+    "saved": "Attribution enregistrée",
+    "failed": "L'attribution a été refusée : {{reason}}",
+    "keptNotice": "Le premier hub garde ces canaux, leurs messages continuent donc d'arriver : {{channels}}."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Actions",
@@ -4936,6 +4960,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "userProfile.channelTelegram"
   ],
   "testTools": {

@@ -262,9 +262,11 @@ describe('ConversationsService', () => {
       // directly and reads success off `.returning()`. The mock's update
       // result stands in for "the guard passed and the row changed".
       db.$setUpdateResult([{ id: 'msg-1', conversationId: 'conv-1', status: 'delivered', externalId: 'ext-1' }])
+      // The conversation's hub: whose the receipt is (#3954).
+      db.$setSelectResult([{ hubId: 'hub-a' }])
 
       const result = await service.updateMessageStatus({ externalId: 'ext-1', status: 'delivered', timestamp: Date.now().toString() })
-      expect(result).toHaveProperty('status', 'delivered')
+      expect(result).toEqual({ conversationId: 'conv-1', messageId: 'msg-1', status: 'delivered', hubId: 'hub-a' })
     })
 
     it('skips downgrade except for failed', async () => {
@@ -274,10 +276,10 @@ describe('ConversationsService', () => {
       // and the service falls back to a SELECT to report the current
       // (unchanged) status.
       db.$setUpdateResult([])
-      db.$setSelectResult([{ id: 'msg-1', conversationId: 'conv-1', status: 'read', externalId: 'ext-1' }])
+      db.$setSelectResults([[{ messageId: 'msg-1', conversationId: 'conv-1', status: 'read' }], [{ hubId: 'hub-a' }]])
 
       const result = await service.updateMessageStatus({ externalId: 'ext-1', status: 'delivered', timestamp: Date.now().toString() })
-      expect(result).toHaveProperty('status', 'read')
+      expect(result).toEqual({ conversationId: 'conv-1', messageId: 'msg-1', status: 'read', hubId: 'hub-a' })
     })
 
     it('returns found:false for missing message', async () => {
