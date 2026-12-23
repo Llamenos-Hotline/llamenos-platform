@@ -54,13 +54,13 @@ enum InviteCodeParser {
                   let host = components.host
             else { return nil }
             let port = components.port.map { ":\($0)" } ?? ""
-            guard case .valid(let anchor) = anchor(items) else { return nil }
+            guard case .valid(let anchor) = linkAnchor(items) else { return nil }
             return ParsedInvite(code: code, hubURL: "\(scheme)://\(host)\(port)", anchor: anchor)
         case "llamenos":
             guard components.host == "hub-invite",
                   let value = items.first(where: { $0.name == "token" || $0.name == "code" })?.value,
                   let code = asInviteCode(value),
-                  case .valid(let anchor) = anchor(items)
+                  case .valid(let anchor) = linkAnchor(items)
             else { return nil }
             return ParsedInvite(code: code, hubURL: nil, anchor: anchor)
         default:
@@ -76,7 +76,7 @@ enum InviteCodeParser {
     }
 
     /// `anchor=<hub>.<seq>.<hash>` — the shape all three clients write and read.
-    private static func anchor(_ items: [URLQueryItem]) -> LinkAnchor {
+    private static func linkAnchor(_ items: [URLQueryItem]) -> LinkAnchor {
         let given = items.filter { $0.name == "anchor" }
         guard !given.isEmpty else { return .valid(nil) }
         guard given.count == 1, let raw = given[0].value else { return .malformed }
