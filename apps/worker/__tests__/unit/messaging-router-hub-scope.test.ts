@@ -34,6 +34,8 @@ vi.mock('@worker/services/webhook-replay', () => ({
 vi.mock('@worker/db', () => ({ getDb: vi.fn().mockReturnValue({}) }))
 vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
 import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
+import { publishEvent } from '@worker/lib/ws-events'
+import { isWebhookReplay } from '@worker/services/webhook-replay'
 
 const HUB = '9f2c1b64-0000-4000-8000-0000000000aa'
 
@@ -67,6 +69,7 @@ function makeServices() {
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
+      findDeliveryByExternalId: vi.fn().mockResolvedValue(null),
     },
     conversations: {
       isIncomingStored: vi.fn().mockResolvedValue(false),
@@ -170,6 +173,68 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
     expect(res.status).toBe(503)
     expect(res.headers.get('Retry-After')).toBe('300')
     expect(await res.json()).toMatchObject({ code: 'hub_archived' })
+    expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
+  })
+
+  // A receipt for a message sent before its channel moved is the sending hub's. The
+  // binding names the hub the channel reaches now; the receipt's event goes to the
+  // hub of the message's own conversation, never the new one.
+  it("publishes a delivery receipt to the hub of the message's conversation, not the hub the channel moved to", async () => {
+    const services = makeServices()
+    const OLD_HUB = '9f2c1b64-0000-4000-8000-0000000000bb'
+    const adapter = {
+      ...makeAdapter(),
+      parseStatusWebhook: vi.fn().mockResolvedValue({ externalId: 'SM-sent-by-a', status: 'delivered', timestamp: '2026-12-23T00:00:00.000Z' }),
+    } as unknown as MessagingAdapter
+    vi.mocked(getMessagingAdapterFromService).mockResolvedValue(adapter)
+    const updateMessageStatus = vi.fn().mockResolvedValue({ conversationId: 'conv-a', messageId: 'msg-a', status: 'delivered', hubId: OLD_HUB })
+    Object.assign(services.conversations, { updateMessageStatus })
+    const app = await createApp(services)
+
+    const res = await app.request('/api/messaging/sms/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'SM-sent-by-a' }),
+    })
+
+    expect(res.status).toBe(200)
+    expect(updateMessageStatus).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(publishEvent).mock.calls.map(([, , content, hub]) => [(content as { type: string }).type, hub])).toEqual([['message:status', OLD_HUB]])
+  })
+
+  it('publishes nothing for a receipt whose message is not found', async () => {
+    const services = makeServices()
+    const adapter = {
+      ...makeAdapter(),
+      parseStatusWebhook: vi.fn().mockResolvedValue({ externalId: 'SM-unknown', status: 'delivered', timestamp: '2026-12-23T00:00:00.000Z' }),
+    } as unknown as MessagingAdapter
+    vi.mocked(getMessagingAdapterFromService).mockResolvedValue(adapter)
+    Object.assign(services.conversations, { updateMessageStatus: vi.fn().mockResolvedValue({ found: false }) })
+    const app = await createApp(services)
+
+    const res = await app.request('/api/messaging/sms/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    expect(res.status).toBe(200)
+    expect(publishEvent).not.toHaveBeenCalled()
+  })
+
+  // An event already dealt with is acknowledged before anything reads whose it is:
+  // its channel moving, or its hub being archived, since then neither refuses the
+  // retry nor stores it a second time under another hub.
+  it('acknowledges a retry of an event already dealt with even when its hub has since been archived', async () => {
+    const services = makeServices()
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValue({ assignedHubId: 'archived-hub', activeHubIds: [HUB] })
+    vi.mocked(isWebhookReplay).mockResolvedValueOnce(true)
+    const app = await createApp(services)
+
+    const res = await app.request('/api/messaging/sms/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'SM-already-stored' }),
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('OK')
+    expect(services.hubs.getMessagingAssignment).not.toHaveBeenCalled()
     expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
   })
 

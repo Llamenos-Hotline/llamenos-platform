@@ -528,7 +528,29 @@ describe('hubs routes', () => {
 
       expect(res.status).toBe(200)
       expect((await res.json()).assignments).toEqual({ kept })
-      expect(auditLogSpy.mock.calls.map(([event]) => event)).toContain('channelsKeptForFirstHub')
+      // In the instance's log (no hub), as every channel assignment is.
+      expect(auditLogSpy.mock.calls.find(([event]) => event === 'channelsKeptForFirstHub')?.slice(2))
+        .toEqual([{ channels: ['rcs'], hubId: 'hub-2', reactivatedHubId: 'hub-1' }, null])
+    })
+
+    it('reports and audits what the only active hub kept when it is archived (#3954)', async () => {
+      const kept = { hubId: 'hub-1', channels: ['telegram', 'rcs'] }
+      const updateHubSpy = vi.fn().mockResolvedValue({ hub: { id: 'hub-1', status: 'archived' }, assignments: { kept } })
+      const { app, auditLogSpy } = createTestApp({
+        permissions: ['system:manage-hubs'],
+        serviceMock: { hubs: { updateHub: updateHubSpy } },
+      })
+
+      const res = await app.request('/hubs/hub-1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'archived' }),
+      })
+
+      expect(res.status).toBe(200)
+      expect((await res.json()).assignments).toEqual({ kept })
+      expect(auditLogSpy.mock.calls.find(([event]) => event === 'channelsKeptByArchivedHub')?.slice(2))
+        .toEqual([{ channels: ['telegram', 'rcs'], hubId: 'hub-1', archivedHubId: 'hub-1' }, null])
     })
 
     it('updates a hub', async () => {

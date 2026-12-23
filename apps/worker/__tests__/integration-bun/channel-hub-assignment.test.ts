@@ -20,7 +20,7 @@ import { eq } from 'drizzle-orm'
 import '../../db/pg-array-patch'
 import type { MessagingChannelType } from '@shared/types'
 import { closeDatabase, databaseOptionsFromEnv, openDatabase, type Database } from '../../db'
-import { channelAssignments, hubNumbers, hubs, systemSettings } from '../../db/schema'
+import { channelAssignments, hubNumbers, hubSettings, hubs, systemSettings } from '../../db/schema'
 import { bindDeliveryToHub } from '../../messaging/hub-binding'
 import { HubService } from '../../services/hubs'
 import {
@@ -29,6 +29,7 @@ import {
   loadChannelAssignments,
   recordProvisionedNumber,
   replaceAssignedChannels,
+  replaceDeclaredNumbers,
 } from '../../services/hub-numbers'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { insertHubFounder } from '../helpers/hub-founder'
@@ -226,6 +227,46 @@ describe('archiving a hub', () => {
   })
 })
 
+describe('archiving the only active hub', () => {
+  it('keeps the channels nobody assigned, so the next hub does not take them, and reactivating gives them back', async () => {
+    await configure(['telegram', 'rcs'])
+    const { id: only } = await makeHub()
+    expect(await deliver('telegram')).toEqual({ status: 'bound', hubId: only })
+
+    const archived = await service.updateHub(only, { status: 'archived' })
+    expect(archived.assignments).toEqual({ kept: { hubId: only, channels: ['telegram', 'rcs'] } })
+    expect(await heldBy(only)).toEqual(['rcs', 'telegram'])
+    expect(await deliver('telegram')).toEqual({ status: 'archived-hub', hubId: only })
+    expect(await shown('telegram')).toMatchObject({ hubId: only, status: 'archived-hub' })
+
+    // The next hub anyone creates is alone, and takes none of it.
+    const { id: next, kept } = await makeHub()
+    expect(kept).toBeUndefined()
+    expect(await heldBy(next)).toEqual([])
+    expect(await deliver('telegram')).toEqual({ status: 'archived-hub', hubId: only })
+    expect(await deliver('rcs')).toEqual({ status: 'archived-hub', hubId: only })
+    expect(await shown('rcs')).toMatchObject({ hubId: only, status: 'archived-hub' })
+
+    expect((await service.updateHub(only, { status: 'active' })).assignments).toBeUndefined()
+    expect(await deliver('telegram')).toEqual({ status: 'bound', hubId: only })
+    expect(await shown('telegram')).toMatchObject({ hubId: only, status: 'assigned' })
+  })
+
+  it('keeps nothing when no channel is unassigned, and archiving one of several active hubs decides nothing', async () => {
+    await configure(['telegram'])
+    const { id: only } = await makeHub()
+    await assignChannel(db, 'telegram', only)
+    expect((await service.updateHub(only, { status: 'archived' })).assignments).toBeUndefined()
+
+    await db.delete(channelAssignments)
+    const { id: a } = await makeHub()
+    await makeHub() // `a` keeps telegram on this creation
+    await db.delete(channelAssignments)
+    expect((await service.updateHub(a, { status: 'archived' })).assignments).toBeUndefined()
+    expect(await heldBy(a)).toEqual([])
+  })
+})
+
 describe('reactivating a hub', () => {
   it('while another is the only active hub: that one keeps its implicit channels, and the change is reported', async () => {
     await configure(['telegram', 'rcs'])
@@ -258,6 +299,74 @@ describe('reactivating a hub', () => {
     expect((await service.updateHub(returning, { status: 'active' })).assignments).toBeUndefined()
     expect(await deliver('telegram')).toEqual({ status: 'unassigned' })
     expect((await shown('telegram'))?.status).toBe('unassigned')
+  })
+})
+
+/** Record a hub's own channel switches, as `PUT /hubs/:hubId/onboard/channels` does. */
+async function switches(hubId: string, channels: Record<string, boolean>): Promise<void> {
+  await db.update(hubSettings).set({ settings: { channels } }).where(eq(hubSettings.hubId, hubId))
+}
+
+describe('a hub that has switched the channel off', () => {
+  it('is listed as switched off, never as assigned, while its switches leave the channel out', async () => {
+    await configure(['telegram'])
+    await makeHub()
+    const { id: b } = await makeHub()
+    await assignChannel(db, 'telegram', b)
+    // No switch recorded: the deployment-wide answer stands.
+    expect(await shown('telegram')).toMatchObject({ hubId: b, status: 'assigned' })
+
+    await switches(b, { sms: true })
+    expect(await shown('telegram')).toMatchObject({ hubId: b, status: 'switched-off' })
+    await switches(b, { sms: true, telegram: false })
+    expect(await shown('telegram')).toMatchObject({ hubId: b, status: 'switched-off' })
+    await switches(b, { telegram: true })
+    expect(await shown('telegram')).toMatchObject({ hubId: b, status: 'assigned' })
+  })
+
+  it('is the only hub: listed as switched off', async () => {
+    await configure(['rcs'])
+    const { id: only } = await makeHub()
+    await switches(only, { sms: true })
+    expect(await shown('rcs')).toMatchObject({ hubId: null, status: 'switched-off' })
+  })
+
+  it('an archived or unassigned channel is listed as such, whatever any switch says', async () => {
+    await configure(['telegram'])
+    const { id: a } = await makeHub()
+    const { id: b } = await makeHub()
+    await db.delete(channelAssignments)
+    await switches(a, { sms: true })
+    await switches(b, { sms: true })
+    expect((await shown('telegram'))?.status).toBe('unassigned')
+    await assignChannel(db, 'telegram', a)
+    await service.updateHub(a, { status: 'archived' })
+    expect(await shown('telegram')).toMatchObject({ hubId: a, status: 'archived-hub' })
+  })
+})
+
+describe("a number only its own hub's provider account reaches", () => {
+  it("is listed as the hub's own account, and routes nothing the deployment delivers, until given to the hub", async () => {
+    await configure(['signal', 'telegram'])
+    const { id: a } = await makeHub()
+    const { id: b } = await makeHub()
+    await assignChannel(db, 'signal', b)
+    await recordProvisionedNumber(db, a, '+15550100160', null)
+    await replaceDeclaredNumbers(db, a, ['+15550100161'], 'hub')
+
+    for (const number of ['+15550100160', '+15550100161']) {
+      expect(await shownNumber(number)).toMatchObject({ hubId: a, status: 'hub-account' })
+      // A message to it goes where the channel is assigned, as the list now says.
+      expect(await deliver('signal', number)).toEqual({ status: 'bound', hubId: b })
+    }
+
+    // Given to its hub by the instance administrator: the deployment's, and routed.
+    await assignNumber(db, '+15550100160', a)
+    expect(await shownNumber('+15550100160')).toMatchObject({ hubId: a, status: 'assigned', source: 'provisioned' })
+    expect(await deliver('signal', '+15550100160')).toEqual({ status: 'bound', hubId: a })
+
+    await service.updateHub(a, { status: 'archived' })
+    expect(await shownNumber('+15550100161')).toMatchObject({ hubId: a, status: 'archived-hub' })
   })
 })
 
