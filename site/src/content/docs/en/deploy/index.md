@@ -84,45 +84,43 @@ After deploying, point your telephony provider's webhooks to your deployment URL
 
 ### Which hub a message belongs to
 
-> **Upgrading a server with two or more hubs: do this right after you upgrade.** Until you do, inbound Telegram, RCS and Signal messages, and SMS or WhatsApp messages from Vonage, Plivo or Meta to a number you have not given to a hub, are refused with `503`. A message is lost if the provider stops retrying before you finish. Twilio, SignalWire and WhatsApp through Twilio are not affected.
+> **Upgrading a server with two or more hubs: do this right after you upgrade.** Until you do, an inbound message on a channel, or to a number, that no hub has been given is refused with `503`. This now includes SMS through Twilio or SignalWire and WhatsApp through Twilio: the hub in their webhook URL no longer decides. A message is lost if the provider stops retrying before you finish.
 
-Replace `<hubId>` with the hub that should receive the channel's messages. The messaging settings are shared by the whole deployment, so the server also checks that each message really is for the hub in the URL:
+The messaging settings are shared by the whole deployment, so only an **instance administrator** (a hub's own administrator cannot) says which hub each channel's messages are for. The `?hub=` in a webhook URL is not read for this: it says where the provider was told to send, not whose the message is now. The server picks the hub in this order:
 
-| Channel | How the hub is confirmed |
-|---------|--------------------------|
-| SMS through Twilio or SignalWire, WhatsApp through Twilio | The provider's signature covers the whole URL. Nothing to set up. |
-| SMS through Vonage or Plivo, WhatsApp through Meta, Signal | The number the message was sent to is one of the hub's phone numbers. |
-| Telegram, RCS | The channel is assigned to the hub. |
+1. The hub given the number the message was sent to (SMS, WhatsApp and Signal).
+2. Otherwise the hub given the channel. Telegram and RCS have no number, so they always need this when you have several hubs.
+3. Otherwise, if there is exactly one active hub, that hub.
 
-With a single hub there is nothing to do. With several hubs, an **instance administrator** (a hub's own administrator cannot) assigns each channel you use. Do it in the app under **Platform → Channels and numbers** on desktop, iOS or Android. It lists every configured channel with its hub and marks one that no hub has been given as **Unassigned**, because its messages are refused. Or use the API:
+With a single hub there is nothing to do. With several, give each channel or number to its hub in the app under **Platform → Channels and numbers** on desktop, iOS or Android. It lists every configured channel and every number with its hub. If nobody has given one to a hub, it is marked **Unassigned**. If its hub is archived, it is marked **Archived hub**. In both cases its messages are refused. You can also use the API:
 
 1. Find the hub's ID: `GET /api/hubs`.
-2. **Telegram and RCS:** assign the channel to its hub.
+2. Give a channel to a hub, or move it from another one:
 
    ```
-   PUT /api/provider-setup/numbers
-   { "hubId": "<hubId>", "channels": ["telegram", "rcs"] }
+   PUT /api/provider-setup/channel-assignments
+   { "channel": "telegram", "hubId": "<hubId>" }
    ```
 
-3. **Signal, Vonage, Plivo and WhatsApp through Meta:** add the number that receives the messages to its hub's phone numbers. Use **Phone Number** when editing the hub, or:
+3. Give a receiving number to a hub, or move it from another one:
 
    ```
-   PATCH /api/hubs/<hubId>
-   { "phoneNumbers": ["+15551234567"] }
+   PUT /api/provider-setup/number-assignments
+   { "number": "+15551234567", "hubId": "<hubId>" }
    ```
 
-   `phoneNumbers` replaces the hub's list, so include the numbers the hub already has.
-4. Check that each provider's webhook URL ends in `?hub=` with that same hub ID.
-5. Send a test message on each channel and check that it appears in the hub.
+   A number bought through a provider for one hub cannot be moved (`409`).
+4. Send a test message on each channel and check that it appears in the hub.
 
-`channels` replaces the hub's assigned channels; send `[]` to remove them all. A channel or a number belongs to one hub, so remove it from the old hub before giving it to another. If a number cannot be entered (a short code, for example), assign the whole channel instead, with `"channels": ["sms"]`.
+Leave out `hubId` (or send `null`) to take a channel or a number away from every hub. The audit log records `channelAssigned` and `numberAssigned`. If a number cannot be entered (a short code, for example), give the whole channel instead.
 
-**Adding or archiving a hub never changes this silently.**
+**Adding, archiving or reactivating a hub never stops messages without the list saying so.**
 
-- **Creating a second hub:** while exactly one hub is active, every configured channel delivers to it. Creating another hub assigns each channel nobody had assigned to the first hub, in the same step, so its messages keep arriving. The response to `POST /api/hubs` names them under `assignments.kept`, and the audit log records `channelsKeptForFirstHub`. Move a channel to the new hub afterwards if that is where it belongs.
-- **Archiving a hub** (`PATCH /api/hubs/<hubId>` with `{ "status": "archived" }`): the phone numbers and channels it held are released, so they cannot block the hub that takes over. The response lists them under `assignments.released`, and the audit log records `hubAssignmentsReleased`. With one active hub left they deliver to it; with several they are refused with `503` and show as **Unassigned** until you assign them. A hub that is not active cannot be given a number or a channel.
+- **Creating a second hub:** while exactly one hub is active, every configured channel delivers to it. Creating another hub gives each channel nobody had assigned to the first hub, in the same step, so its messages keep arriving. The response to `POST /api/hubs` names them under `assignments.kept` (shown only to an instance administrator), and the audit log records `channelsKeptForFirstHub`. Move a channel to the new hub afterwards if that is where it belongs.
+- **Archiving a hub** (`PATCH /api/hubs/<hubId>` with `{ "status": "archived" }`): nothing moves. The hub keeps its channels and numbers, including numbers bought through a provider. They are listed as **Archived hub**, and their messages are refused with `503` until you give them to an active hub or reactivate the hub. They are never handed to whichever hub is left. A hub that is not active cannot be given a number or a channel (`409`).
+- **Reactivating a hub** while exactly one other hub is active: that hub keeps the channels nobody had assigned, as when a second hub is created. The response names them under `assignments.kept`, and the audit log records `channelsKeptForFirstHub`. Whatever the reactivated hub held before it was archived delivers to it again.
 
-A message for another hub is refused with `403`. If nothing says which hub a message is for, it is refused with `503` and the server logs the reason. Fix the setup, and the message is stored if the provider is still retrying.
+A refused message gets `503` with `Retry-After`, and the server logs the reason. Once the setup is fixed, the message is stored if the provider is still retrying.
 
 For provider-specific setup: [Twilio](/docs/deploy/providers/twilio), [SignalWire](/docs/deploy/providers/signalwire), [Vonage](/docs/deploy/providers/vonage), [Plivo](/docs/deploy/providers/plivo), [Asterisk](/docs/deploy/providers/asterisk), [SMS](/docs/deploy/providers/sms), [WhatsApp](/docs/deploy/providers/whatsapp), [Signal](/docs/deploy/providers/signal).
 
