@@ -20,6 +20,7 @@ import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.DeviceAccessMonitor
 import org.llamenos.hotline.crypto.CryptoService
+import org.llamenos.hotline.model.AuthMeEventKeysResponse
 import java.io.IOException
 
 /**
@@ -84,7 +85,7 @@ class DeviceAccessViewModelTest {
     @Test
     fun `a refusal the fresh check does not repeat leaves access alone`() {
         // One 401 can be a replayed token; the device is still accepted.
-        coEvery { api.getAuthMe() } returns mockk(relaxed = true)
+        coEvery { api.getAuthMe() } returns mockk<AuthMeEventKeysResponse>(relaxed = true)
         val vm = viewModel()
 
         refuseAfterAccepting()
@@ -128,7 +129,7 @@ class DeviceAccessViewModelTest {
 
     @Test
     fun `reconnect resumes when the server accepts the device again`() {
-        coEvery { api.getAuthMe() } throws ApiException(401, "") andThen mockk(relaxed = true)
+        coEvery { api.getAuthMe() } throws ApiException(401, "") andThen mockk<AuthMeEventKeysResponse>(relaxed = true)
         val vm = viewModel()
         refuseAfterAccepting()
         assertTrue(vm.accessEnded())
