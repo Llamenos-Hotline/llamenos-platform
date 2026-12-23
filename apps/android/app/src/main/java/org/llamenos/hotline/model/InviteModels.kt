@@ -37,12 +37,31 @@ object InviteCodeParser {
     fun extract(input: String): String? =
         INVITE_CODE_REGEX.find(input.trim())?.value?.lowercase()
 
-    private val ANCHOR_PARAM_REGEX = Regex("[?&]anchor=([^&#\\s]*)")
+    private val ANCHOR_PARAM_REGEX = Regex("[?&]anchor(?:=([^&#\\s]*))?(?=[&#\\s]|$)")
     private val ANCHOR_REGEX = Regex("([0-9a-z][0-9a-z-]{0,63})\\.([1-9][0-9]{0,15})\\.([0-9a-f]{64})")
 
-    /** The anchor an invite link in [input] carries; null for a bare code. */
-    fun extractAnchor(input: String): InviteAnchor? =
-        ANCHOR_PARAM_REGEX.find(input)?.let { parseAnchor(it.groupValues[1]) }
+    /** What an invite link's `anchor` parameter holds. */
+    sealed interface LinkAnchor {
+        /** No `anchor` parameter: a bare code, which verifies on first use. */
+        data object None : LinkAnchor
+        data class Given(val anchor: InviteAnchor) : LinkAnchor
+        /** Present but empty, repeated or not the shape: the link is refused (#3975). */
+        data object Malformed : LinkAnchor
+    }
+
+    /**
+     * The anchor an invite link in [input] carries. A malformed one is reported, never
+     * dropped: falling back to the bare code would quietly turn a link the inviter
+     * anchored into trust on first use (#3975).
+     */
+    fun extractAnchor(input: String): LinkAnchor {
+        val given = ANCHOR_PARAM_REGEX.findAll(input).toList()
+        return when {
+            given.isEmpty() -> LinkAnchor.None
+            given.size > 1 -> LinkAnchor.Malformed
+            else -> parseAnchor(given[0].groupValues[1])?.let(LinkAnchor::Given) ?: LinkAnchor.Malformed
+        }
+    }
 
     /**
      * `<hub>.<seq>.<hash>`, the inviter's verified hub-chain head (wire spec §5.7): the shape

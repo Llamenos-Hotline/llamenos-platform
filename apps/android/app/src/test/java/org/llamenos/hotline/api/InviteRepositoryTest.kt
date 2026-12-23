@@ -53,6 +53,8 @@ class InviteRepositoryTest {
     private val hub = "0d9c1f7e-1111-4222-8333-444455556666"
     private val anchor = InviteAnchor(hash = "e".repeat(64), hub = hub, seq = 7)
     private val link = "https://hub.example.org/onboarding?code=$code&anchor=$hub.7.${"e".repeat(64)}"
+    private val bare = ValidatedInvite(code = code, hubId = hub, anchor = null)
+    private val anchored = ValidatedInvite(code = code, hubId = hub, anchor = anchor)
     private lateinit var hubChain: HubChainService
 
     private lateinit var server: MockWebServer
@@ -96,6 +98,11 @@ class InviteRepositoryTest {
         server.shutdown()
     }
 
+    private fun validated(hubId: String? = hub) =
+        MockResponse().setResponseCode(200).setBody(
+            if (hubId == null) """{"valid":true,"name":"Ana"}""" else """{"valid":true,"name":"Ana","hubId":"$hubId"}""",
+        )
+
     private fun ok(body: String = """{"ok":true,"hubId":"$hub","pending":true}""") =
         MockResponse().setResponseCode(200).setBody(body)
 
@@ -103,7 +110,7 @@ class InviteRepositoryTest {
     fun `redeem posts the nonce-less signed body to the non-hub-scoped route`() = runTest {
         server.enqueue(ok())
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         assertTrue(result.isSuccess)
         val request = server.takeRequest()
@@ -121,31 +128,42 @@ class InviteRepositoryTest {
     }
 
     @Test
-    fun `redeem extracts the code from a pasted invite link and normalizes case`() = runTest {
+    fun `validateAndRedeem extracts the code from a pasted invite link, normalizes case and validates first`() = runTest {
+        server.enqueue(validated())
         server.enqueue(ok())
         val link = "https://hub.example.org/onboarding?code=${code.uppercase()}"
 
-        val result = repository.redeemInvite(link)
+        val result = repository.validateAndRedeem(link)
 
         assertTrue(result.isSuccess)
+        assertEquals("/api/invites/validate/$code", server.takeRequest().path)
         val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals(code, body.getValue("code").jsonPrimitive.content)
     }
 
     @Test
-    fun `redeem with no code anywhere fails before any request`() = runTest {
-        val result = repository.redeemInvite("not-a-code")
+    fun `validateAndRedeem with no code anywhere fails before any request`() = runTest {
+        val result = repository.validateAndRedeem("not-a-code")
 
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(400, (result.exceptionOrNull() as ApiException).code)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `validateAndRedeem refuses an invite the hub says cannot be redeemed, and sends no redemption`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"valid":false,"error":"expired"}"""))
+
+        val result = repository.validateAndRedeem(code)
+
+        assertEquals(410, (result.exceptionOrNull() as ApiException).code)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
     fun `invalid code surfaces as ApiException 400`() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"Invalid invite code"}"""))
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         val error = result.exceptionOrNull()
         assertTrue(error is ApiException)
@@ -156,7 +174,7 @@ class InviteRepositoryTest {
     fun `unknown code surfaces as ApiException 404`() = runTest {
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"Invite not found"}"""))
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         assertEquals(404, (result.exceptionOrNull() as ApiException).code)
     }
@@ -165,7 +183,7 @@ class InviteRepositoryTest {
     fun `expired or used invite surfaces as ApiException 410`() = runTest {
         server.enqueue(MockResponse().setResponseCode(410).setBody("""{"error":"Invite expired"}"""))
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         assertEquals(410, (result.exceptionOrNull() as ApiException).code)
     }
@@ -174,7 +192,7 @@ class InviteRepositoryTest {
     fun `rate limit surfaces as ApiException 429`() = runTest {
         server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"Too many requests"}"""))
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         assertEquals(429, (result.exceptionOrNull() as ApiException).code)
     }
@@ -185,7 +203,7 @@ class InviteRepositoryTest {
         // rejected with the same public shape (status varies, never a success).
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"Invite not valid for this hub"}"""))
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is ApiException)
@@ -195,7 +213,7 @@ class InviteRepositoryTest {
     fun `unreachable hub surfaces as IOException`() = runTest {
         server.shutdown()
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is IOException)
@@ -205,7 +223,7 @@ class InviteRepositoryTest {
     fun `ok response body does not confuse success`() = runTest {
         server.enqueue(ok())
 
-        val result = repository.redeemInvite(code)
+        val result = repository.redeemInvite(bare)
 
         assertTrue(result.isSuccess)
     }
@@ -215,23 +233,66 @@ class InviteRepositoryTest {
     @Test
     fun `redeeming an invite link makes its anchor this device's trusted anchor for the hub`() = runTest {
         server.enqueue(ok())
-        assertTrue(repository.redeemInvite(link).isSuccess)
+        assertTrue(repository.redeemInvite(anchored).isSuccess)
         coVerify(exactly = 1) { hubChain.trustInviteAnchor(anchor) }
     }
 
     @Test
-    fun `a bare code or a malformed anchor pins nothing`() = runTest {
-        for (invite in listOf(code, "https://hub.example.org/onboarding?code=$code&anchor=$hub.0.${"e".repeat(64)}")) {
-            server.enqueue(ok())
-            assertTrue(repository.redeemInvite(invite).isSuccess)
+    fun `validateAndRedeem pins a link's anchor for the hub its validation named`() = runTest {
+        server.enqueue(validated())
+        server.enqueue(ok())
+        assertTrue(repository.validateAndRedeem(link).isSuccess)
+        coVerify(exactly = 1) { hubChain.trustInviteAnchor(anchor) }
+    }
+
+    @Test
+    fun `a bare code pins nothing`() = runTest {
+        server.enqueue(ok())
+        assertTrue(repository.redeemInvite(bare).isSuccess)
+        coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
+    }
+
+    // #3975: a link pairing a valid code with another hub's anchor would pin a wrong
+    // anchor for that other hub on a fresh device, which would then see that hub as
+    // forked until it is wiped.
+
+    @Test
+    fun `an anchor naming another hub than the validated one is refused before anything is pinned or sent`() = runTest {
+        for (validatedHub in listOf("another-hub", null)) {
+            val error = repository.redeemInvite(ValidatedInvite(code = code, hubId = validatedHub, anchor = anchor)).exceptionOrNull()
+            assertTrue("$error", error is InviteHubMismatchException)
         }
+        assertEquals(0, server.requestCount)
+        coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
+        coVerify(exactly = 0) { cryptoService.createAuthTokenWithoutNonce(any(), any()) }
+    }
+
+    @Test
+    fun `validateAndRedeem refuses a link whose anchor is not the validated hub's, sending only the validation`() = runTest {
+        for (validatedHub in listOf("another-hub", null)) {
+            server.enqueue(validated(validatedHub))
+            val error = repository.validateAndRedeem(link).exceptionOrNull()
+            assertTrue("$error", error is InviteHubMismatchException)
+        }
+        assertEquals(2, server.requestCount)
+        coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
+    }
+
+    @Test
+    fun `validateAndRedeem refuses a link whose anchor is malformed, rather than redeeming it as a bare code`() = runTest {
+        val e = "e".repeat(64)
+        for (bad in listOf("anchor=", "anchor", "anchor=$hub.0.$e", "anchor=$hub.7.${e.uppercase()}", "anchor=$hub.7.$e&anchor=$hub.7.$e")) {
+            val error = repository.validateAndRedeem("https://hub.example.org/onboarding?code=$code&$bad").exceptionOrNull()
+            assertEquals(bad, 400, (error as ApiException).code)
+        }
+        assertEquals(0, server.requestCount)
         coVerify(exactly = 0) { hubChain.trustInviteAnchor(any()) }
     }
 
     @Test
     fun `an anchor naming another hub than the one the server admitted this device to is refused and pinned for both`() = runTest {
         server.enqueue(ok("""{"ok":true,"hubId":"another-hub","pending":true}"""))
-        val error = repository.redeemInvite(link).exceptionOrNull()
+        val error = repository.redeemInvite(anchored).exceptionOrNull()
         assertTrue("$error", error is HubChainService.AnchorForkException)
         // The link's hub is never left to first use because of what the server answered.
         coVerify(exactly = 1) { hubChain.trustInviteAnchor(anchor) }
@@ -253,7 +314,7 @@ class InviteRepositoryTest {
         for (answer in answers) {
             val alreadySent = server.requestCount
             server.enqueue(answer)
-            assertTrue(repository.redeemInvite(link).isFailure)
+            assertTrue(repository.redeemInvite(anchored).isFailure)
             assertEquals(alreadySent, sentWhenPinned.last())
             assertTrue(server.requestCount > alreadySent)
         }

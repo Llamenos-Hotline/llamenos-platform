@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.llamenos.hotline.api.ApiException
+import org.llamenos.hotline.api.InviteHubMismatchException
 import org.llamenos.hotline.api.InviteRepository
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
@@ -491,7 +492,7 @@ class AuthViewModelTest {
 
     @Test
     fun `redeem success marks enrollment redeemed and authenticates`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns Result.success(Unit)
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns Result.success(Unit)
         val vm = createViewModel()
 
         vm.redeemInvite(inviteCode)
@@ -500,11 +501,23 @@ class AuthViewModelTest {
         assertTrue(vm.uiState.value.isAuthenticated)
     }
 
+    @Test
+    fun `an invite link whose anchor names another hub is a hub-mismatch failure, not an authentication`() = runTest {
+        // #3975: this path validates before redeeming, and the repository refuses the link.
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns Result.failure(InviteHubMismatchException())
+        val vm = createViewModel()
+
+        vm.redeemInvite(inviteCode)
+
+        assertEquals(EnrollmentState.Failed(EnrollmentError.HUB_MISMATCH), vm.uiState.value.enrollment)
+        assertFalse(vm.uiState.value.isAuthenticated)
+    }
+
     // ---- UnifiedPush registration on authentication (#955) ----
 
     @Test
     fun `successful invite redemption triggers UnifiedPush registration`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns Result.success(Unit)
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns Result.success(Unit)
         val vm = createViewModel()
 
         vm.redeemInvite(inviteCode)
@@ -516,7 +529,7 @@ class AuthViewModelTest {
 
     @Test
     fun `successful invite redemption registers the device keys with the server`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns Result.success(Unit)
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns Result.success(Unit)
         val vm = createViewModel()
 
         vm.redeemInvite(inviteCode)
@@ -526,7 +539,7 @@ class AuthViewModelTest {
 
     @Test
     fun `failed invite redemption does not register the device keys`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(404, "Invite not found"))
         val vm = createViewModel()
 
@@ -537,7 +550,7 @@ class AuthViewModelTest {
 
     @Test
     fun `failed invite redemption does not trigger UnifiedPush registration`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(404, "Invite not found"))
         val vm = createViewModel()
 
@@ -759,7 +772,7 @@ class AuthViewModelTest {
 
     @Test
     fun `redeem invalid code surfaces INVALID_CODE and stays unauthenticated`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(400, "Invalid invite code"))
         val vm = createViewModel()
 
@@ -773,7 +786,7 @@ class AuthViewModelTest {
 
     @Test
     fun `redeem not-found invite surfaces NOT_FOUND`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(404, "Invite not found"))
         val vm = createViewModel()
 
@@ -786,7 +799,7 @@ class AuthViewModelTest {
 
     @Test
     fun `redeem expired invite surfaces EXPIRED`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(410, "Invite expired"))
         val vm = createViewModel()
 
@@ -799,7 +812,7 @@ class AuthViewModelTest {
 
     @Test
     fun `redeem rate limit surfaces RATE_LIMITED`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(429, "Too many requests"))
         val vm = createViewModel()
 
@@ -814,7 +827,7 @@ class AuthViewModelTest {
     fun `redeem hub rejection surfaces UNKNOWN`() = runTest {
         // A code valid for another hub comes back as a generic failure the
         // client cannot fix locally.
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(403, "Access denied"))
         val vm = createViewModel()
 
@@ -827,7 +840,7 @@ class AuthViewModelTest {
 
     @Test
     fun `redeem network failure surfaces NETWORK`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(IOException("Connection refused"))
         val vm = createViewModel()
 
@@ -840,7 +853,7 @@ class AuthViewModelTest {
 
     @Test
     fun `retryEnrollment retries the same code after a failure`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(400, "Invalid invite code")) andThen
             Result.success(Unit)
         val vm = createViewModel()
@@ -852,12 +865,12 @@ class AuthViewModelTest {
 
         assertTrue(vm.uiState.value.enrollment is EnrollmentState.Redeemed)
         assertTrue(vm.uiState.value.isAuthenticated)
-        coVerify(exactly = 2) { inviteRepository.redeemInvite(inviteCode) }
+        coVerify(exactly = 2) { inviteRepository.validateAndRedeem(inviteCode) }
     }
 
     @Test
     fun `skipEnrollment enters unauthenticated-on-server but unlocks the app`() = runTest {
-        coEvery { inviteRepository.redeemInvite(inviteCode) } returns
+        coEvery { inviteRepository.validateAndRedeem(inviteCode) } returns
             Result.failure(ApiException(410, "Invite expired"))
         val vm = createViewModel()
         vm.redeemInvite(inviteCode)

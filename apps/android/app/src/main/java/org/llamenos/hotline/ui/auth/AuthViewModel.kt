@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.llamenos.hotline.api.ApiException
+import org.llamenos.hotline.api.InviteHubMismatchException
 import org.llamenos.hotline.api.InviteRepository
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.BiometricKeyInvalidatedException
@@ -132,6 +133,8 @@ data class AuthUiState(
 /** Classified redemption failure, mapped to a localized message by the UI. */
 enum class EnrollmentError {
     INVALID_CODE,
+    /** The invite link's anchor names another hub than its code (#3975). */
+    HUB_MISMATCH,
     NOT_FOUND,
     EXPIRED,
     RATE_LIMITED,
@@ -266,7 +269,9 @@ class AuthViewModel @Inject constructor(
     fun redeemInvite(code: String) {
         _uiState.update { it.copy(enrollment = EnrollmentState.Redeeming) }
         viewModelScope.launch {
-            inviteRepository.redeemInvite(code)
+            // Validated first, like the invite screen's flow: the link's anchor is pinned
+            // only for the hub the validation names (#3975).
+            inviteRepository.validateAndRedeem(code)
                 .onSuccess {
                     _uiState.update {
                         it.copy(
@@ -327,6 +332,7 @@ class AuthViewModel @Inject constructor(
     }
 
     private fun classifyRedeemFailure(e: Throwable): EnrollmentError = when (e) {
+        is InviteHubMismatchException -> EnrollmentError.HUB_MISMATCH
         is ApiException -> when (e.code) {
             400 -> EnrollmentError.INVALID_CODE
             404 -> EnrollmentError.NOT_FOUND
