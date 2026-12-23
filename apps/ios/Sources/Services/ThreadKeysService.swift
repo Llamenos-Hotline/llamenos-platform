@@ -122,8 +122,10 @@ final class ThreadKeysService: ConversationThreadKeys {
         SealedConstants.carrierTransmits(channelType) && rejectionCode(refusal) == "rotation_pending"
     }
 
-    /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …).
-    static func rejectionCode(_ error: Error) -> String {
+    /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …). A pure parse
+    /// of the error's text that touches no actor state, so callers on any isolation
+    /// (`GroupKeysService.isAdminMemberlessRefusal`) may use it.
+    nonisolated static func rejectionCode(_ error: Error) -> String {
         let message = String(describing: error)
         if let open = message.range(of: "v2 rejected ("),
            let close = message[open.upperBound...].firstIndex(of: ")") {
