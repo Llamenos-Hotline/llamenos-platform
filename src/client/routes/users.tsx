@@ -34,7 +34,7 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PhoneInput } from '@/components/phone-input'
-import { MemberFingerprint } from '@/components/member-fingerprint'
+import { FingerprintDisplay, useMemberFingerprints } from '@/components/member-fingerprint'
 import { isDialablePhone } from '@protocol/schemas/common'
 
 export const Route = createFileRoute('/users')({
@@ -346,6 +346,9 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
   const [showPhone, setShowPhone] = useState(false)
   const pinChallenge = usePinChallenge()
   const { publicKey } = useAuth()
+  // Changing a role signs a grant for this key (#3971), so the role picker waits
+  // until the fingerprint the admin compares is on screen.
+  const fingerprint = useMemberFingerprints([user.pubkey])(user.pubkey)
 
   // A member may hold no role (the hub template named no default), and roles are
   // user-definable permission bundles: "admin" is what the roles grant, never
@@ -355,7 +358,7 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
   const isAdminRole = rolesConferHubAdmin(user.roles, roles)
 
   async function changeRole(newRoleId: string) {
-    if (newRoleId === primaryRoleId) return
+    if (newRoleId === primaryRoleId || fingerprint.kind !== 'ok') return
     try {
       // A hub role is a link this device signs on the hub's chain (#3133).
       const hubId = getActiveHub()
@@ -411,7 +414,7 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
         <div className="min-w-0 flex-1">
           <Link to="/users/$pubkey" params={{ pubkey: user.pubkey }} data-testid="volunteer-row-name-link" className="text-sm font-medium hover:underline">{user.name} <span className="font-mono text-xs text-muted-foreground">({user.pubkey.slice(0, 8)})</span></Link>
           {/* Changing a role signs a grant for this key (#3971): the number to compare first. */}
-          <MemberFingerprint pubkey={user.pubkey} hint={t('hubChain.fingerprint.compare')} />
+          <FingerprintDisplay state={fingerprint} hint={t('hubChain.fingerprint.compare')} />
           {user.phone && (
             <p className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
               {showPhone ? user.phone : maskedPhone(user.phone)}
@@ -457,7 +460,7 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
           </Badge>
         )}
         <div className="flex items-center gap-1">
-          <Select value={primaryRoleId} onValueChange={changeRole}>
+          <Select value={primaryRoleId} onValueChange={changeRole} disabled={fingerprint.kind !== 'ok'}>
             <SelectTrigger data-testid="volunteer-row-role-select" className="h-7 w-auto gap-1 border-none bg-transparent px-2 text-xs shadow-none" aria-label={t('users.changeRole')}>
               <Shield className="h-3 w-3" />
               <SelectValue placeholder={'\u2014'} />
