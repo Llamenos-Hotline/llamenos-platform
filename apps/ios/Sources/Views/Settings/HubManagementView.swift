@@ -108,6 +108,7 @@ struct HubManagementView: View {
                         hub: hub,
                         isActive: vm.isActive(hub),
                         hasKey: vm.hasKey(hub),
+                        foundingGroups: vm.foundingGroups[hub.id],
                         onTap: {
                             Task { await vm.switchHub(to: hub) }
                         }
@@ -124,6 +125,12 @@ struct HubManagementView: View {
         }
         .listStyle(.insetGrouped)
         .accessibilityIdentifier("hubs-list")
+        // A founding's group step records its progress, then posts the chain-status
+        // notification for the hub (#4000).
+        .onReceive(NotificationCenter.default.publisher(for: HubChainService.statusDidChange).receive(on: RunLoop.main)) { note in
+            guard let hubId = note.object as? String else { return }
+            vm.refreshFoundingGroups(hubId: hubId)
+        }
     }
 }
 
@@ -136,6 +143,8 @@ private struct HubRow: View {
     /// The hub is still browsable — only its encrypted content is unreadable —
     /// so this is an inline notice, never a blocking alert (#1262).
     let hasKey: Bool
+    /// While this device creates the hub's reader groups after founding it (#4000).
+    let foundingGroups: GroupKeysService.FoundingGroupsProgress?
     let onTap: () -> Void
 
     var body: some View {
@@ -203,6 +212,16 @@ private struct HubRow: View {
                             .font(.brand(.caption))
                             .foregroundStyle(Color.brandMutedForeground)
                             .lineLimit(1)
+                    }
+
+                    if let foundingGroups {
+                        Text(L10n.format(
+                            "hubs_creating_groups", comment: "Creating reader groups: created of total",
+                            foundingGroups.created, foundingGroups.total
+                        ))
+                        .font(.brand(.caption))
+                        .foregroundStyle(Color.brandMutedForeground)
+                        .accessibilityIdentifier("hub-founding-groups-\(hub.slug)")
                     }
                 }
 
