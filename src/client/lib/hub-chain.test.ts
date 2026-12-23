@@ -1941,25 +1941,32 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       expect(await loadHubChain(hub)).toMatchObject({ kind: 'behind', behind: { resubmit: [chain[2]] } })
     })
 
-    it('hub links re-submitted without their signer\'s user-chain links are behind on that user chain, never a fork', async () => {
+    it('hub links re-submitted without their signer\'s user-chain links verify with the held user chain, never a fork', async () => {
       const hub = newHub()
       crateAnswers(hub)
       mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
       mocks.pins.set(H(3), { user: MEMBER, seq: 3 })
-      const chain = await deviceVerified(hub, 3)
+      await deviceVerified(hub, 3)
       // Another device re-submitted the hub links; MEMBER's lost user-chain link is not back yet.
       mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
-      const status = await loadHubChain(hub)
-      expect(status).toMatchObject({ kind: 'behind', behind: { servedHead: { seq: 3 }, resubmit: [] } })
-      await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
-      // This device is not MEMBER's: it has nothing to post, and waits for MEMBER's device.
-      expect(await resubmitHeldLinks(hub)).toMatchObject({ kind: 'behind' })
-      expect(mocks.appended).toEqual([])
-      // MEMBER's device re-submits its own links; the hub verifies again.
-      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      expect((await loadHubChain(hub)).kind).toBe('verified')
       await expect(assertHubSealable(hub)).resolves.toBeUndefined()
-      expect(hubChainStatus(hub)?.kind).toBe('verified')
-      expect(chain).toHaveLength(3)
+    })
+
+    it.each(['device_remove', 'device_add'])('a served user chain truncated before a held %s is not believed: the crate and the keyring get the held one', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      mocks.pins.set(H(2), { user: MEMBER, seq: 1 })
+      await deviceVerified(hub, 2)
+      // The server serves MEMBER's chain without its third link.
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      mocks.verify.mockClear()
+      expect((await loadHubChain(hub)).kind).toBe('verified')
+      const req = mocks.verify.mock.calls.at(-1)![0] as { userChains: U[] }
+      expect(req.userChains.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
+      // And the held record keeps the longer chain.
+      expect((await getHubChainHeld(hub))!.userChains.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
     })
 
     it('a user chain neither the server nor this device holds far enough is refused, never recorded as a fork', async () => {
