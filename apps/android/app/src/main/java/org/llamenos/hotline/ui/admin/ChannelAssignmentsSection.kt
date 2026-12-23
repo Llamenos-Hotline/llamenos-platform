@@ -11,7 +11,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,9 +30,9 @@ import org.llamenos.hotline.model.ChannelAssignment
 import org.llamenos.hotline.model.ChannelAssignmentStatus
 import org.llamenos.hotline.model.Hub
 import org.llamenos.hotline.model.MessagingChannel
+import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import org.llamenos.protocol.ChannelAssignmentsResponseNumber
 
-/** The label of each channel, shared with every other place a channel is named. */
 /** The name of each channel, as every other screen writes it. */
 internal fun MessagingChannel.labelRes(): Int = when (this) {
     MessagingChannel.SMS -> R.string.user_profile_channel_sms
@@ -116,7 +115,7 @@ fun ChannelAssignmentsSection(
             )
         }
 
-        OutlinedTextField(
+        PrivateOutlinedTextField(
             value = state.newNumber,
             onValueChange = viewModel::updateNewNumber,
             label = { Text(stringResource(R.string.channel_assignments_number_placeholder)) },
