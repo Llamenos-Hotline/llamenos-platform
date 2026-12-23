@@ -1,5 +1,8 @@
 import { buildAllowedOrigins, localhostOriginsAllowed, type OriginEnv } from './allowed-origins'
 
+/** The app's deep-link scheme (apps/desktop/src/deep_link.rs). */
+const APP_SCHEME = 'llamenos'
+
 /**
  * Validates that an OAuth redirect URL is safe to redirect to.
  *
@@ -23,7 +26,7 @@ export function isAllowedOAuthRedirectUrl(redirectUrl: string, env: OriginEnv): 
   }
 
   // Native desktop deep link — always allowed
-  if (parsed.protocol === 'llamenos:') return true
+  if (parsed.protocol === `${APP_SCHEME}:`) return true
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
 
