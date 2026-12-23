@@ -93,6 +93,8 @@ internal fun KeyValueStore.storeDeviceKeys(encrypted: EncryptedDeviceKeys, json:
     val head = retrieve(KeystoreService.KEY_SIGCHAIN_HEAD)
     if (head != null && head.substringBefore(':') != encrypted.state.signingPubkeyHex) {
         delete(KeystoreService.KEY_SIGCHAIN_HEAD)
+        // The own user chain held beside it is that identity's too (#3729).
+        delete(org.llamenos.hotline.hub.OwnUserChain.KEY_OWN_USER_CHAIN)
     }
     store(KeystoreService.KEY_ENCRYPTED_KEYS, json.encodeToString(StoredKeyData.of(encrypted)))
     // Pubkeys for display when locked.

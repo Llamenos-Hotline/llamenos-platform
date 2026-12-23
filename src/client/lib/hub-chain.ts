@@ -167,12 +167,14 @@ export function mergeUserChains(held: CrateSigchainLink[][], served: CrateSigcha
     if (chain.length === 0) continue
     const user = chain[0].signerPubkey.toLowerCase()
     const kept = byUser.get(user)
-    const [short, long] = !kept || kept.length <= chain.length ? [kept ?? [], chain] : [chain, kept]
+    const held = kept ?? []
+    const [short, long] = held.length <= chain.length ? [held, chain] : [chain, held]
     if (!short.every((l, i) => l.entryHash === long[i].entryHash)) {
       diverged.push(user)
       byUser.set(user, chain)
     } else {
-      byUser.set(user, long)
+      // The held links for the overlap, and only the served links past them.
+      byUser.set(user, chain.length > held.length ? [...held, ...chain.slice(held.length)] : held)
     }
   }
   return { chains: [...byUser.values()], diverged }

@@ -311,12 +311,14 @@ final class HubChainService: @unchecked Sendable {
             guard let user = chainUser(chain) else { continue }
             guard let kept = byUser[user] else { order.append(user); byUser[user] = chain; continue }
             let (short, long) = kept.count <= chain.count ? (kept, chain) : (chain, kept)
-            let prefix = short.indices.allSatisfy { linkHash(short[$0]) != nil && linkHash(short[$0]) == linkHash(long[$0]) }
-            if prefix {
-                byUser[user] = long
-            } else {
+            if !OwnUserChain.isPrefix(short, of: long) {
                 diverged.append(user)
                 byUser[user] = chain
+            } else if chain.count > kept.count {
+                // The held links for the overlap, and only the served links past them.
+                byUser[user] = kept + Array(chain[kept.count...])
+            } else {
+                byUser[user] = kept
             }
         }
         return (order.compactMap { byUser[$0] }, diverged)
@@ -371,14 +373,16 @@ final class HubChainService: @unchecked Sendable {
 
     private var ownChain: OwnUserChain { OwnUserChain(keychainService: keychainService, apiService: apiService) }
 
+    /// This device's own user chain as it last verified it — only while it is this identity's.
     private func heldOwnUserChain() throws -> [Any] {
-        guard let own = try ownChain.held(), !own.links.isEmpty else { return [] }
+        guard let own = try ownChain.held(), !own.links.isEmpty,
+              own.user.lowercased() == cryptoService.signingPubkeyHex?.lowercased() else { return [] }
         return [own.links]
     }
 
     /// Re-submit this device's own lost user-chain links, if the server is behind on them.
     private func resubmitLostOwnLinks() async throws {
-        guard let own = try ownChain.held() else { return }
+        guard let own = try ownChain.held(), own.user.lowercased() == cryptoService.signingPubkeyHex?.lowercased() else { return }
         try await ownChain.resubmitLost(user: own.user, served: try await userChain(of: own.user))
     }
 

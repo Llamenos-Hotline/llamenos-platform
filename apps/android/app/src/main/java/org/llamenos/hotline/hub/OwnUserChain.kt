@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeyValueStore
+import org.llamenos.hotline.crypto.KeystoreService
 
 /**
  * This device's own user chain, as it last verified it, held beside the verified head
@@ -54,10 +55,20 @@ class OwnUserChain(
     /** The server's chain does not extend the one this device verified: a rollback or a rewrite, never signed over. */
     class NotExtendedException : IllegalStateException("The server's sigchain does not extend the chain this device verified")
 
-    /** Throw unless [served] extends the chain held for [user] (or none is held). */
+    /**
+     * Throw unless [served] extends the chain held for [user] — or, where no chain is held
+     * for them, the head this device recorded ([KeystoreService.KEY_SIGCHAIN_HEAD]).
+     */
     fun assertExtends(user: String, served: List<JsonElement>) {
-        val current = held() ?: return
-        if (current.first.equals(user, ignoreCase = true) && !isPrefix(current.second, served)) throw NotExtendedException()
+        val current = held()
+        if (current != null && current.first.equals(user, ignoreCase = true)) {
+            if (!isPrefix(current.second, served)) throw NotExtendedException()
+            return
+        }
+        val head = keyValueStore.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD)?.split(':') ?: return
+        if (head.size != 3 || !head[0].equals(user, ignoreCase = true)) return
+        val seq = head[1].toIntOrNull() ?: throw NotExtendedException()
+        if (seq < 1 || linkHash(served.getOrNull(seq - 1) ?: throw NotExtendedException()) != head[2]) throw NotExtendedException()
     }
 
     /**

@@ -45,9 +45,17 @@ struct OwnUserChain {
         var description: String { "The server's sigchain does not extend the chain this device verified" }
     }
 
-    /// Throw unless `served` extends the chain held for `user` (or none is held).
+    /// Throw unless `served` extends the chain held for `user` — or, where no chain is held
+    /// for them, the head this device recorded (`KeychainKey.sigchainHead`).
     func assertExtends(user: String, served: [Any]) throws {
-        if let current = try held(), current.user.lowercased() == user.lowercased(), !Self.isPrefix(current.links, of: served) {
+        if let current = try held(), current.user.lowercased() == user.lowercased() {
+            if !Self.isPrefix(current.links, of: served) { throw NotExtended() }
+            return
+        }
+        guard let stored = try keychainService.retrieveString(key: KeychainKey.sigchainHead) else { return }
+        let parts = stored.split(separator: ":").map(String.init)
+        guard parts.count == 3, parts[0].lowercased() == user.lowercased() else { return }
+        guard let seq = Int(parts[1]), seq >= 1, seq <= served.count, Self.linkHash(served[seq - 1]) == parts[2] else {
             throw NotExtended()
         }
     }

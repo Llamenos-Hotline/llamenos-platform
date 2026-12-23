@@ -329,8 +329,14 @@ class HubChainService @Inject constructor(
             val user = chainUser(chain) ?: continue
             val kept = byUser[user]
             if (kept == null) { byUser[user] = chain.jsonArray; continue }
-            val (short, long) = if (kept.size <= chain.jsonArray.size) kept to chain.jsonArray else chain.jsonArray to kept
-            if (OwnUserChain.isPrefix(short, long)) byUser[user] = long else { diverged += user; byUser[user] = chain.jsonArray }
+            val served = chain.jsonArray
+            val (short, long) = if (kept.size <= served.size) kept to served else served to kept
+            when {
+                !OwnUserChain.isPrefix(short, long) -> { diverged += user; byUser[user] = served }
+                // The held links for the overlap, and only the served links past them.
+                served.size > kept.size -> byUser[user] = JsonArray(kept + served.subList(kept.size, served.size))
+                else -> byUser[user] = kept
+            }
         }
         return Merged(byUser.values.toList(), diverged)
     }
@@ -393,9 +399,11 @@ class HubChainService @Inject constructor(
 
     private val ownChain by lazy { OwnUserChain(keyValueStore, apiService) }
 
+    /** This device's own user chain as it last verified it — only while it is this identity's. */
     private fun heldOwnUserChain(): List<JsonElement> {
         val own = ownChain.held() ?: return emptyList()
-        return if (own.second.isEmpty()) emptyList() else listOf(JsonArray(own.second))
+        if (!own.first.equals(cryptoService.signingPubkeyHex, ignoreCase = true) || own.second.isEmpty()) return emptyList()
+        return listOf(JsonArray(own.second))
     }
 
     private suspend fun servedUserChain(user: String): List<JsonElement> =
@@ -404,6 +412,7 @@ class HubChainService @Inject constructor(
     /** Re-submit this device's own lost user-chain links, if the server is behind on them. */
     private suspend fun resubmitLostOwnLinks() {
         val own = ownChain.held() ?: return
+        if (!own.first.equals(cryptoService.signingPubkeyHex, ignoreCase = true)) return
         ownChain.resubmitLost(own.first, servedUserChain(own.first))
     }
 
