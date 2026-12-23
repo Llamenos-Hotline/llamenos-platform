@@ -98,8 +98,12 @@ struct LlamenosApp: App {
                                 }
                             }
                             // Content scrolls under the inset, and the banners' tints are
-                            // translucent: an opaque ground keeps them legible.
-                            .background(Color.brandBackground)
+                            // translucent: an opaque ground keeps them legible. The ground
+                            // stays inside the stack's own frame (`ignoresSafeAreaEdges: []`):
+                            // left to its default it reaches into every safe area, the
+                            // keyboard's included, and a text field in a sheet over this view
+                            // then got a caret but never a keyboard.
+                            .background(Color.brandBackground, ignoresSafeAreaEdges: [])
                         }
                 }
             }
