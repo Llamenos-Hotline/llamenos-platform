@@ -5,6 +5,7 @@ import android.net.Uri
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.llamenos.hotline.ui.DeepLinkDestination
+import org.llamenos.hotline.ui.auth.InviteViewModel
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
@@ -25,6 +26,27 @@ class MainActivityDeepLinkTest {
     fun `invite link carries the link as received`() {
         val link = "llamenos://hub-invite?code=$code"
         assertEquals(DeepLinkDestination.HubInvite(link), MainActivity.parseDeepLink(Uri.parse(link)))
+    }
+
+    /**
+     * #3975: the browser invite page's "Open in app" redirects to this link with the
+     * inviter's anchor on it. It reaches the invite field intact, so validating it runs
+     * the same hub check and pin as a pasted link instead of trust on first use.
+     */
+    @Test
+    fun `invite link keeps the inviter's anchor for the same validate-then-pin path`() {
+        val hash = "c".repeat(64)
+        val link = "llamenos://hub-invite?code=$code&anchor=hub-1.7.$hash"
+        val destination = MainActivity.parseDeepLink(Uri.parse(link))
+        assertEquals(DeepLinkDestination.HubInvite(link), destination)
+        val parsed = InviteViewModel.parseInvite((destination as DeepLinkDestination.HubInvite).input)
+        assertEquals("hub-1", parsed?.anchor?.hub)
+        assertEquals(7, parsed?.anchor?.seq)
+        assertEquals(hash, parsed?.anchor?.hash)
+        // A repeated anchor is carried as received, and refused when it is parsed.
+        val repeated = "$link&anchor=hub-2.9.${"d".repeat(64)}"
+        val refused = MainActivity.parseDeepLink(Uri.parse(repeated)) as DeepLinkDestination.HubInvite
+        assertNull(InviteViewModel.parseInvite(refused.input))
     }
 
     @Test
