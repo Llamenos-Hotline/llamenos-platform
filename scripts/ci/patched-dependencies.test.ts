@@ -11,11 +11,13 @@
 // (webdriverio) and the site's build tool (astro), the server image installs --production
 // without the site, and the desktop bundle imports none of it. The SBOM lists it from
 // bun.lock as a dev component, so the patch is not recorded there.
-import { describe, expect, test } from 'bun:test'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { cleanupTmpDirs, tmpDir } from '../../tests/helpers/tmp'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = join(import.meta.dir, '..', '..')
 const TREES = ['.', 'scripts/release/sbom']
@@ -170,25 +172,21 @@ describe('the bun cache key follows the patches, not only bun.lock (#3998)', () 
   })
 
   test('editing a patch moves the key; touching nothing does not', () => {
-    const tree = mkdtempSync(join(tmpdir(), 'cache-key-'))
-    try {
-      writeFileSync(join(tree, 'bun.lock'), readText('.', 'bun.lock'))
-      mkdirSync(join(tree, 'scripts/ci/patches'), { recursive: true })
-      cpSync(join(ROOT, 'scripts/ci/patches'), join(tree, 'scripts/ci/patches'), { recursive: true })
+    const tree = tmpDir('cache-key-')
+    writeFileSync(join(tree, 'bun.lock'), readText('.', 'bun.lock'))
+    mkdirSync(join(tree, 'scripts/ci/patches'), { recursive: true })
+    cpSync(join(ROOT, 'scripts/ci/patches'), join(tree, 'scripts/ci/patches'), { recursive: true })
 
-      const before = keyFor(tree)
-      expect(keyFor(tree)).toBe(before)
+    const before = keyFor(tree)
+    expect(keyFor(tree)).toBe(before)
 
-      const patch = join(tree, patchFiles[0])
-      writeFileSync(patch, `${readFileSync(patch, 'utf8')}// edited\n`)
-      const patched = keyFor(tree)
-      expect(patched).not.toBe(before)
+    const patch = join(tree, patchFiles[0])
+    writeFileSync(patch, `${readFileSync(patch, 'utf8')}// edited\n`)
+    const patched = keyFor(tree)
+    expect(patched).not.toBe(before)
 
-      writeFileSync(join(tree, 'bun.lock'), `${readText('.', 'bun.lock')}\n`)
-      expect(keyFor(tree)).not.toBe(patched)
-    } finally {
-      rmSync(tree, { recursive: true, force: true })
-    }
+    writeFileSync(join(tree, 'bun.lock'), `${readText('.', 'bun.lock')}\n`)
+    expect(keyFor(tree)).not.toBe(patched)
   })
 
   test('a patch-only push to main re-warms the cache', () => {
