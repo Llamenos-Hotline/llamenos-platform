@@ -53,6 +53,20 @@ final class HubChainService: @unchecked Sendable {
         }
     }
 
+    /// The server accepted this device's re-submitted links ``appendAttempts`` times and
+    /// still serves a chain behind it: it is not keeping the links it accepts. The
+    /// message is the desktop's (`HubChainResubmitStalledError`) and names who can act.
+    struct ResubmitStalled: Error, Equatable, CustomStringConvertible {
+        let hubId: String
+        let servedSeq: Int
+        let heldSeq: Int
+        var description: String {
+            "The server for hub \(hubId) accepted this device's re-submitted authority-chain links \(HubChainService.appendAttempts) times "
+                + "but still serves a chain ending at seq \(servedSeq), behind this device's seq \(heldSeq). "
+                + "It is not keeping the links it accepts: ask the server operator to check the server and its database."
+        }
+    }
+
     static let statusDidChange = Notification.Name("HubChainService.statusDidChange")
     static let verifiedLifetime: TimeInterval = 5 * 60
 
@@ -565,6 +579,8 @@ final class HubChainService: @unchecked Sendable {
     /// landing them first moves the head — progress, so the chain is re-read.
     /// Returns the verdict after: `.verified` once the server holds this
     /// device's chain again, `.fork` if it took a different link meanwhile.
+    /// Throws ``ResubmitStalled`` when the server is still behind after
+    /// ``appendAttempts`` rounds: it answers the appends without keeping them.
     @discardableResult
     func resubmitHeldLinks(hubId: String) async throws -> Status {
         try await serialised(hubId) {
@@ -587,7 +603,12 @@ final class HubChainService: @unchecked Sendable {
                     continue
                 }
             }
-            return try await self.loadNow(hubId: hubId)
+            let after = try await self.loadNow(hubId: hubId)
+            guard case .behind(let servedSeq, let missing) = after else { return after }
+            // The crate's `resubmit` is the held chain past the served head.
+            let stalled = ResubmitStalled(hubId: hubId, servedSeq: servedSeq, heldSeq: servedSeq + missing)
+            print("[hub-chain] \(stalled)")
+            throw stalled
         }
     }
 

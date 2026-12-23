@@ -45,19 +45,25 @@ class HubChainViewModel @Inject constructor(
         if (statuses.value[hubId] == null) runCatching { hubChain.load(hubId) }
     }
 
+    /** How a re-submission ended — never a verdict on the chain. */
+    enum class ResubmitOutcome { DONE, FAILED, STALLED }
+
     /**
-     * Re-submit the links a restored server lost (#3717). Whether it worked:
-     * false when the append or the re-check failed — never a verdict on the chain.
+     * Re-submit the links a restored server lost (#3717): [ResubmitOutcome.FAILED] when
+     * the append or the re-check failed, [ResubmitOutcome.STALLED] when the server kept
+     * none of the links it accepted ([HubChainService.ResubmitStalledException]).
      */
-    suspend fun resubmit(hubId: String): Boolean =
+    suspend fun resubmit(hubId: String): ResubmitOutcome =
         try {
             hubChain.resubmitHeldLinks(hubId)
-            true
+            ResubmitOutcome.DONE
         } catch (e: CancellationException) {
             throw e
+        } catch (e: HubChainService.ResubmitStalledException) {
+            ResubmitOutcome.STALLED
         } catch (e: Exception) {
             AppLog.e("HubChainBanner", "re-submitting the held links failed", cause = e)
-            false
+            ResubmitOutcome.FAILED
         }
 }
 
@@ -76,7 +82,7 @@ fun HubChainBanner(viewModel: HubChainViewModel) {
     LaunchedEffect(hubId) { hubId?.let { viewModel.ensureLoaded(it) } }
     val scope = rememberCoroutineScope()
     var running by remember(hubId) { mutableStateOf(false) }
-    var failed by remember(hubId) { mutableStateOf(false) }
+    var outcome by remember(hubId) { mutableStateOf(HubChainViewModel.ResubmitOutcome.DONE) }
     val active = hubId ?: return
     val status = statuses[active] ?: return
     when (status) {
@@ -98,7 +104,14 @@ fun HubChainBanner(viewModel: HubChainViewModel) {
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (failed) {
+            if (outcome == HubChainViewModel.ResubmitOutcome.STALLED) {
+                Text(
+                    text = stringResource(R.string.hub_chain_alert_behind_resubmit_stalled),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("hub-chain-resubmit-stalled"),
+                )
+            } else if (outcome == HubChainViewModel.ResubmitOutcome.FAILED) {
                 Text(
                     text = stringResource(R.string.hub_chain_alert_behind_resubmit_failed),
                     color = MaterialTheme.colorScheme.error,
@@ -110,7 +123,7 @@ fun HubChainBanner(viewModel: HubChainViewModel) {
                 onClick = {
                     running = true
                     scope.launch {
-                        failed = !viewModel.resubmit(active)
+                        outcome = viewModel.resubmit(active)
                         running = false
                     }
                 },

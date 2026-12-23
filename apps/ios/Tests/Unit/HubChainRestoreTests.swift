@@ -11,6 +11,8 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
     static var chain: [[String: Any]] = []
     static var userChains: [String: [Any]] = [:]
     static var appended: [Int] = []
+    /// A server that answers an append 201 without keeping the link.
+    static var dropsAppends = false
     private static let lock = NSLock()
 
     static func reset(hubId: String, chain: [[String: Any]], userChains: [String: [Any]]) {
@@ -19,6 +21,12 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         self.chain = chain
         self.userChains = userChains
         appended = []
+        dropsAppends = false
+    }
+
+    static func dropAppends() {
+        lock.lock(); defer { lock.unlock() }
+        dropsAppends = true
     }
 
     /// What the server stores for one user's chain: a restore serves it from the backup.
@@ -68,7 +76,12 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         if path == chainPath && request.httpMethod == "POST" {
             let sent = (try? JSONSerialization.jsonObject(with: body())) as? [String: Any]
             let link = sent?["link"] as? [String: Any]
-            if let link, let seq = link["seq"] as? Int, seq == Self.chain.count + 1 {
+            if let link, let seq = link["seq"] as? Int, Self.dropsAppends {
+                // Accepted, and not kept.
+                Self.appended.append(seq)
+                status = 201
+                reply = ["head": ["seq": seq, "hash": link["entryHash"] ?? ""] as [String: Any]] as [String: Any]
+            } else if let link, let seq = link["seq"] as? Int, seq == Self.chain.count + 1 {
                 Self.chain.append(link)
                 Self.appended.append(seq)
                 status = 201
@@ -183,6 +196,30 @@ final class HubChainRestoreTests: XCTestCase {
         XCTAssertEqual(RestoredServerStubURLProtocol.appendedSeqs(), [5, 6], "exactly the lost links, in order")
         let sealsAfter = await sealable(service)
         XCTAssertTrue(sealsAfter)
+    }
+
+    func testAServerThatAcceptsTheReSubmittedLinksWithoutKeepingThemStallsWithGuidance() async throws {
+        let service = try makeService()
+        try await deviceVerified(service, 6)
+        RestoredServerStubURLProtocol.serve(Array(chain.prefix(4)))
+        RestoredServerStubURLProtocol.dropAppends()
+
+        do {
+            try await service.resubmitHeldLinks(hubId: hubId)
+            XCTFail("a server that keeps nothing it accepts must not read as merely behind")
+        } catch let stalled as HubChainService.ResubmitStalled {
+            XCTAssertEqual(stalled, HubChainService.ResubmitStalled(hubId: hubId, servedSeq: 4, heldSeq: 6))
+            XCTAssertEqual(
+                stalled.description,
+                "The server for hub \(hubId) accepted this device's re-submitted authority-chain links 3 times "
+                    + "but still serves a chain ending at seq 4, behind this device's seq 6. "
+                    + "It is not keeping the links it accepts: ask the server operator to check the server and its database."
+            )
+        }
+        // Bounded: three rounds of the two lost links, and no more.
+        XCTAssertEqual(RestoredServerStubURLProtocol.appendedSeqs(), [5, 6, 5, 6, 5, 6])
+        let seals = await sealable(service)
+        XCTAssertFalse(seals, "sealing still waits")
     }
 
     func testADeviceThatWasBehindSealsAgainOnceAnotherDeviceReSubmitted() async throws {

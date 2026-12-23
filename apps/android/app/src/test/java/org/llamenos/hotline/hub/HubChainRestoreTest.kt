@@ -72,11 +72,17 @@ class HubChainRestoreTest {
     /** The server's stored chain. Appends extend it only at head + 1, as the server's compare-and-set does. */
     private val server = mutableListOf<JsonObject>()
 
+    /** A server that answers an append 201 without keeping the link. */
+    private var dropsAppends = false
+
     private val backend = ScriptedBackend { sent ->
         when {
             sent.method == "POST" && sent.path == chainPath -> {
                 val l = Json.parseToJsonElement(sent.body).jsonObject.getValue("link").jsonObject
-                if (l.seq() != server.size + 1) {
+                if (dropsAppends) {
+                    // Accepted, and not kept.
+                    Answer(201, """{"head":{"seq":${l.seq()},"hash":"${l.hash()}"}}""")
+                } else if (l.seq() != server.size + 1) {
                     Answer(409, """{"error":"The hub chain head moved","code":"chain_head_moved","head":null}""")
                 } else {
                     server += l
@@ -209,6 +215,35 @@ class HubChainRestoreTest {
         assertEquals("exactly the lost links, in order", listOf(4, 5), postedSeqs())
         assertEquals(chain, server)
         assertTrue(sealable())
+    }
+
+    @Test
+    fun `a server that accepts the re-submitted links without keeping them stalls, with guidance`() = runTest {
+        val chain = deviceVerified(5)
+        server.clear()
+        server += chain.take(3)
+        dropsAppends = true
+
+        val stalled = try {
+            service.resubmitHeldLinks(hub)
+            null
+        } catch (e: HubChainService.ResubmitStalledException) {
+            e
+        }
+
+        assertEquals(hub, stalled?.hubId)
+        assertEquals(3, stalled?.servedSeq)
+        assertEquals(5, stalled?.heldSeq)
+        assertEquals(
+            "The server for hub $hub accepted this device's re-submitted authority-chain links 3 times " +
+                "but still serves a chain ending at seq 3, behind this device's seq 5. " +
+                "It is not keeping the links it accepts: ask the server operator to check the server and its database.",
+            stalled?.message,
+        )
+        // Bounded: three rounds of the two lost links, and no more.
+        assertEquals(listOf(4, 5, 4, 5, 4, 5), postedSeqs())
+        assertEquals(chain.take(3), server)
+        assertTrue("sealing still waits", !sealable())
     }
 
     @Test

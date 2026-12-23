@@ -131,6 +131,17 @@ class HubChainService @Inject constructor(
      */
     class ServerBehindException(hubId: String) : SealingStoppedException(hubId)
 
+    /**
+     * The server accepted this device's re-submitted links [APPEND_ATTEMPTS] times and
+     * still serves a chain behind it: it is not keeping the links it accepts. The message
+     * is the desktop's (`HubChainResubmitStalledError`) and names who can act.
+     */
+    class ResubmitStalledException(val hubId: String, val servedSeq: Int, val heldSeq: Int) : IllegalStateException(
+        "The server for hub $hubId accepted this device's re-submitted authority-chain links $APPEND_ATTEMPTS times " +
+            "but still serves a chain ending at seq $servedSeq, behind this device's seq $heldSeq. " +
+            "It is not keeping the links it accepts: ask the server operator to check the server and its database.",
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
 
     // This is a process-wide singleton, so no lock here may be owned by a coroutine
@@ -576,6 +587,8 @@ class HubChainService @Inject constructor(
      * landing the links first moves the head — progress, so the chain is re-read.
      * Returns the verdict after: [Status.Verified] once the server holds this
      * device's chain again, [Status.Fork] if it took a different link meanwhile.
+     * Throws [ResubmitStalledException] when the server is still behind after
+     * [APPEND_ATTEMPTS] rounds: it answers the appends without keeping them.
      */
     suspend fun resubmitHeldLinks(hubId: String): Status = serialised(hubId) {
         var status: Status = Status.None
@@ -594,7 +607,12 @@ class HubChainService @Inject constructor(
                 throw e
             }
         }
-        loadNow(hubId)
+        val after = loadNow(hubId)
+        if (after !is Status.Behind) return@serialised after
+        // The crate's `resubmit` is the held chain past the served head.
+        val stalled = ResubmitStalledException(hubId, after.servedSeq, after.servedSeq + after.resubmit.size)
+        AppLog.e("HubChainService", stalled.message ?: "re-submitting stalled", detail = "hub=$hubId")
+        throw stalled
     }
 
     /**
