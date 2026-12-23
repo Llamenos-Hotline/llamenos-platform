@@ -2006,22 +2006,20 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
     })
 
-    it('a later verification never replaces a held user chain with a diverging one', async () => {
+    it('a valid hub chain served with a user chain that rewrites a held one is refused, and nothing it says is stored', async () => {
       const hub = newHub()
       crateAnswers(hub)
       mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
       mocks.pins.set(H(2), { user: MEMBER, seq: 1 })
       await deviceVerified(hub, 2)
-      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      try {
-        mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
-        expect((await loadHubChain(hub)).kind).toBe('verified')
-        expect(warned).toHaveBeenCalledWith(expect.stringContaining('the held one is kept'))
-      } finally {
-        warned.mockRestore()
-      }
+      mocks.server.get(hub)!.push(link(hub, 3))
+      mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
+      // The anchor did not move, and the held user chain is the one this device verified.
+      expect(await getHubChainAnchor(hub)).toEqual({ seq: 2, hash: H(2) })
       const held = (await getHubChainHeld(hub))!.userChains.find(c => c[0].signerPubkey === MEMBER)
       expect(held?.map(l => l.entryHash)).toEqual(userChain(MEMBER, 2).map(l => l.entryHash))
+      await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
     })
 
     it('a chain_user_unknown with no held chain to prove from is refused, not forked', async () => {

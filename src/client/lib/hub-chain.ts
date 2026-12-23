@@ -179,6 +179,18 @@ export function mergeUserChains(held: CrateSigchainLink[][], served: CrateSigcha
 }
 
 /**
+ * The users whose served chain is neither a prefix nor an extension of the
+ * one this device holds for them — beside `hubId`'s held chain, or its own
+ * (#3729). User chains are append-only: a server serving another history for
+ * one is equivocating, and the hub is refused (`chain_user_diverged`).
+ */
+async function divergedUserChains(hubId: string, served: CrateSigchainLink[][]): Promise<string[]> {
+  const held = (await getHubChainHeld(hubId))?.userChains ?? []
+  const withOwn = mergeUserChains(held, await heldOwnUserChain())
+  return [...new Set([...withOwn.diverged, ...mergeUserChains(withOwn.chains, served).diverged])]
+}
+
+/**
  * One verification or append at a time per hub. The anchor is a
  * read-modify-write — read it, verify against it, advance it — and two of them
  * interleaving let a server time a SHORTER chain to finish last and roll the
@@ -235,17 +247,11 @@ async function rememberVerified(hubId: string, links: HubChainLink[], head: Chai
   const before = await getHubChainHeld(hubId)
   // The user chains are kept as far as this device has seen them: a later
   // verification against a server behind on one keeps the longer one.
-  // Where a served chain diverges from a held one, the HELD one is kept: it is
-  // the evidence a later restore is proved from, and a server must not be
-  // able to replace it by serving another chain. This device's own chain, as
-  // it last verified it, is kept over both.
+  // Each user chain is kept as far as this device has seen it. A diverging
+  // one never reaches here ({@link divergedUserChains}); were one to, the
+  // HELD one is kept, never replaced by what a server serves.
   const merged = mergeUserChains(userChains, before?.userChains ?? [])
-  const withOwn = mergeUserChains(merged.chains, await heldOwnUserChain())
-  const diverged = [...merged.diverged, ...withOwn.diverged]
-  if (diverged.length > 0) {
-    console.warn(`[hub-chain] hub ${hubId}: the server's user chain for ${diverged.join(', ')} differs from the one this device holds; the held one is kept`)
-  }
-  await setHubChainHeld(hubId, { head, links, userChains: withOwn.chains })
+  await setHubChainHeld(hubId, { head, links, userChains: mergeUserChains(merged.chains, await heldOwnUserChain()).chains })
   if (advances) await setHubChainAnchor(hubId, head)
 }
 
@@ -349,6 +355,12 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
   // answer one hub's request with another hub's valid chain.
   if (verified.hub !== hubId) {
     return refused(hubId, 'chain_hub_mismatch', `the served chain is hub ${verified.hub}'s, not ${hubId}'s`)
+  }
+  // A valid chain verified with a user chain that rewrites one this device
+  // verified is refused: nothing is stored, the anchor does not move.
+  const rewritten = await divergedUserChains(hubId, userChains)
+  if (rewritten.length > 0) {
+    return refused(hubId, 'chain_user_diverged', `the server's user chain for ${rewritten.join(', ')} differs from the one this device verified`)
   }
   try {
     await rememberVerified(hubId, links, verified.head, userChains)
