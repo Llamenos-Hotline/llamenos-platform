@@ -163,8 +163,17 @@ final class HubChainService: @unchecked Sendable {
         guard let data = try keychainService.retrieve(key: KeychainKey.hubChainHeldPrefix + hubId) else { return nil }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let head = object["head"] as? [String: Any], let seq = head["seq"] as? Int, let hash = head["hash"] as? String,
-              let links = object["links"] as? [Any], let userChains = object["userChains"] as? [Any] else {
+              let links = object["links"] as? [Any] else {
             throw HeldChainUnreadable()
+        }
+        // A record written before user chains were held has none, and proves no restore
+        // with them; one that is present but unreadable is unreadable.
+        let userChains: [Any]
+        if let present = object["userChains"] {
+            guard let chains = present as? [Any] else { throw HeldChainUnreadable() }
+            userChains = chains
+        } else {
+            userChains = []
         }
         return HeldChain(head: Head(seq: seq, hash: hash), links: links, userChains: userChains)
     }
@@ -1127,7 +1136,7 @@ final class HubChainService: @unchecked Sendable {
         let genesisLink = genesis.link
         try await serialised(hubId) {
             // This device's own genesis is the first link it holds.
-            try self.rememberVerified(hubId: hubId, links: [genesisLink], head: genesisHead)
+            try self.rememberVerified(hubId: hubId, links: [genesisLink], head: genesisHead, userChains: [])
             var prev = genesisHead
             for bundle in bundles {
                 let signed = try self.sign(

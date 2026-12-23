@@ -1055,7 +1055,7 @@ class HubChainService @Inject constructor(
         apiService.request<JsonObject>("POST", "/api/hubs", body)
         serialised(hubId) {
             // This device's own genesis is the first link it holds.
-            rememberVerified(hubId, listOf(genesis.link), genesis.head)
+            rememberVerified(hubId, listOf(genesis.link), genesis.head, emptyList())
             var prev = genesis.head
             for (b in founding.bundles) {
                 val link = sign(hubId, prev, founder, head, buildJsonObject {
