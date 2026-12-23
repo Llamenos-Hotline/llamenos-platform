@@ -1,5 +1,15 @@
 ---
 alertmanager_image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+
+# The uid the prom/alertmanager image runs as (USER nobody), and the HOST uid it is
+# once userns-remap shifts it (docker_userns_remap_base_uid, group_vars/all/docker.yml).
+# The config holds the receivers' credentials, so it is owned by that uid with mode
+# 0600: the container reads it as itself and no other account on the host can.
+alertmanager_container_uid: 65534
+alertmanager_host_uid: >-
+  {{ (docker_userns_remap_base_uid | int + alertmanager_container_uid | int)
+     if (docker_userns_remap | default(false) | bool)
+     else alertmanager_container_uid | int }}
 alert_notification_method: ntfy
 alert_smtp_host: ""
 alert_smtp_port: 587

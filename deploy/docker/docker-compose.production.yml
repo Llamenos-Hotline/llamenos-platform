@@ -1,7 +1,9 @@
 # Production overrides for Llamenos Docker deployment
 #
 # Adds: production Caddyfile (real domain + TLS), resource limits, log rotation,
-# hardened container options (read-only rootfs, no-new-privileges), and
+# hardened container options (read-only rootfs; the base file already drops all
+# capabilities and sets no-new-privileges on every service via `x-hardened` -- do not
+# repeat them here, Compose concatenates sequences and refuses a duplicate), and
 # Watchtower for automated image updates.
 #
 # Usage:
@@ -30,8 +32,6 @@ services:
       # Caddy is the only path into `app` in this topology and sets/overwrites
       # X-Forwarded-For itself, so forwarded headers are safe to trust here.
       - TRUST_PROXY_HEADERS=true
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -77,8 +77,6 @@ services:
       - DOWNLOADS_DOMAIN=${DOWNLOADS_DOMAIN:?DOWNLOADS_DOMAIN is required — e.g. downloads.hotline.example}
       - UPDATES_DOMAIN=${UPDATES_DOMAIN:?UPDATES_DOMAIN is required — e.g. updates.hotline.example}
       - ACME_EMAIL=${ACME_EMAIL:?ACME_EMAIL is required}
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -97,8 +95,6 @@ services:
       start_period: 15s
 
   postgres:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -119,8 +115,6 @@ services:
       start_period: 15s
 
   rustfs:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -141,8 +135,6 @@ services:
   # ── Optional profiles: resource limits ─────────────────────
 
   ntfy:
-    security_opt:
-      - no-new-privileges:true
     read_only: true
     tmpfs:
       - /tmp:size=16M
@@ -159,8 +151,6 @@ services:
         tag: "llamenos-ntfy"
 
   whisper:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -173,8 +163,6 @@ services:
         max-file: "3"
 
   asterisk:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -187,8 +175,6 @@ services:
         max-file: "3"
 
   sip-bridge:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -201,8 +187,6 @@ services:
         max-file: "3"
 
   signal-cli:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -215,8 +199,6 @@ services:
         max-file: "3"
 
   signal-notifier:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -229,8 +211,6 @@ services:
         max-file: "3"
 
   glitchtip:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -243,8 +223,6 @@ services:
         max-file: "3"
 
   glitchtip-worker:
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -301,10 +279,20 @@ services:
   watchtower:
     image: containrrr/watchtower:1.7.1@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038  # pinned 2026-05-18
     restart: unless-stopped
+    # Nothing here needs a capability: it is a static Go binary that talks to the
+    # socket proxy over TCP and runs as root only because the image says so.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # No docker.sock volume — connects via docker-socket-proxy instead
     environment:
       # Point Watchtower at the restricted socket proxy
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
+      # 1.7.1 speaks API 1.25 unless told otherwise, and Docker 29 refuses
+      # anything below 1.40 ("client version 1.25 is too old"): without this it
+      # restarts forever. 1.44 is Docker 25, the oldest engine this supports.
+      - DOCKER_API_VERSION=1.44
       # Only watch containers with the watchtower.enable=true label
       - WATCHTOWER_LABEL_ENABLE=true
       # Cron schedule for update checks (default: 04:00 UTC daily)

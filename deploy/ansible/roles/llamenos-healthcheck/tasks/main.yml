@@ -20,9 +20,9 @@
   ansible.builtin.template:
     src: healthcheck.sh.j2
     dest: "{{ app_dir }}/observability/healthcheck/healthcheck.sh"
-    owner: "{{ deploy_user }}"
-    group: "{{ deploy_group }}"
-    mode: "0750"
+    owner: "{{ healthcheck_host_uid }}"
+    group: "{{ healthcheck_host_uid }}"
+    mode: "0400"
   notify: Restart healthcheck
 
 - name: Template healthcheck docker-compose.yml

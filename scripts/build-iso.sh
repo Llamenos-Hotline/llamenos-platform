@@ -303,6 +303,7 @@ fi
 
 echo "==> Running builder container"
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   "${NET_FLAGS[@]}" \
   -v "${CACHE_DIR}:/cache" \
   -v "${OUT_DIR_ABS}:/out" \

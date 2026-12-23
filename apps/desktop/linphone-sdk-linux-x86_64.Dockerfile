@@ -59,13 +59,12 @@ ARG LINPHONE_SDK_VERSION=5.5.39
 ARG LINPHONE_SDK_COMMIT=4d00285c92511acbeba7b2c7c9c621599192584f
 RUN git clone --quiet --depth 1 --branch "${LINPHONE_SDK_VERSION}" \
       https://gitlab.linphone.org/BC/public/linphone-sdk.git /src \
- && cd /src \
- && actual="$(git rev-parse HEAD)" \
+ && actual="$(git -C /src rev-parse HEAD)" \
  && if [ "$actual" != "${LINPHONE_SDK_COMMIT}" ]; then \
       echo "tag ${LINPHONE_SDK_VERSION} resolves to $actual, pinned ${LINPHONE_SDK_COMMIT} — refusing" >&2; exit 1; \
     fi \
- && git -c advice.detachedHead=false submodule update --init --recursive --depth 1 --jobs 8 \
- && git submodule status --recursive > /src-submodules.txt \
+ && git -C /src -c advice.detachedHead=false submodule update --init --recursive --depth 1 --jobs 8 \
+ && git -C /src submodule status --recursive > /src-submodules.txt \
  && if grep -qE '^[-+U]' /src-submodules.txt; then \
       echo "submodules not at the commits the tag records:" >&2; grep -E '^[-+U]' /src-submodules.txt >&2; exit 1; \
     fi
@@ -108,9 +107,9 @@ RUN cmake --build /build
 
 FROM build-all AS package
 ARG LINPHONE_SDK_VERSION=5.5.39
-RUN cmake --install /build \
- && cd /opt/linphone-sdk \
- && test -f include/linphone/core.h \
+RUN cmake --install /build
+WORKDIR /opt/linphone-sdk
+RUN test -f include/linphone/core.h \
  && test -f lib/liblinphone.so \
  && test -d share/belr/grammars \
  && ms2="$(readlink -f lib/libmediastreamer2.so)" \

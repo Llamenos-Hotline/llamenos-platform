@@ -4,13 +4,21 @@ services:
   whisper:
     image: {{ llamenos_whisper_image | default('fedirz/faster-whisper-server:0.4.0-cpu@sha256:f77aaf85e2e811aae96a60b04c85ff7cb0e0f2be6729c6fd7600340842412539') }}
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       - WHISPER__MODEL={{ whisper_model | default('Systran/faster-whisper-base') }}
       - WHISPER__DEVICE={{ whisper_device | default('cpu') }}
+      # The image bakes UVICORN_PORT=8000. The app's WHISPER_URL and the probe
+      # below both name 8080, so the server is told to listen there.
+      - UVICORN_PORT=8080
     networks:
       - llamenos-internal
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      # The image ships python3 and neither curl nor wget.
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/health', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3

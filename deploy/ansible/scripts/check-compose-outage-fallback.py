@@ -60,7 +60,9 @@ def render(files: list[str], settings: dict[str, str]) -> dict:
     with tempfile.NamedTemporaryFile("w", suffix=".env") as env_file:
         env_file.write("".join(f"{k}={v}\n" for k, v in values.items()))
         env_file.flush()
-        cmd = ["docker", "compose", "--env-file", env_file.name]
+        # `--profile "*"`: services behind a profile (glitchtip, telephony, signal) are
+        # validated too; Compose refuses an invalid merged service even when it is off.
+        cmd = ["docker", "compose", "--env-file", env_file.name, "--profile", "*"]
         for name in files:
             cmd += ["-f", str(DOCKER_DIR / name)]
         cmd += ["config", "--format", "json"]

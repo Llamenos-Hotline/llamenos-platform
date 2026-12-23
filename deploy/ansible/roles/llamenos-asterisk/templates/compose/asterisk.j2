@@ -15,6 +15,19 @@ services:
     image: llamenos-asterisk:local
     pull_policy: build
     restart: unless-stopped
+    # Starts as root to hand its state directories to the asterisk user (CHOWN,
+    # and FOWNER/DAC_OVERRIDE for the chmod and the writes into them), then drops
+    # to that user itself (SETUID, SETGID).
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
     # Root for the entrypoint ONLY, so it can hand the fresh astdb volume to
     # the asterisk user — Docker creates a mount point the image lacks as root.
     # Asterisk itself drops to asterisk:asterisk (-U/-G) as it starts, which is
@@ -105,6 +118,8 @@ services:
     # written — see llamenos_sip_bridge_image in defaults/main.yml (#1697).
     image: {{ _sip_bridge_image }}
     restart: unless-stopped
+    cap_drop:
+      - ALL
     env_file:
       - .env.asterisk
     # Loopback-only, for the smoke-check health probe — public telephony
@@ -116,11 +131,9 @@ services:
     depends_on:
       asterisk:
         condition: service_healthy
-    # The one guard the deleted templates/compose/asterisk.j2 carried that is
-    # worth keeping: a plain Bun HTTP process needs no setuid, and
-    # deploy/docker/docker-compose.production.yml sets the same on this
-    # service. NOT set on `asterisk` above — that image's command does its own
-    # privilege drop to asterisk:asterisk.
+    # A plain Bun HTTP process needs no setuid. `asterisk` above sets the same:
+    # its privilege drop is a setuid(2) call by the daemon itself, which
+    # `no-new-privileges` does not stop (only a setuid-BINARY exec is refused).
     security_opt:
       - no-new-privileges:true
     healthcheck:
