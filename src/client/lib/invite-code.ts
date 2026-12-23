@@ -53,9 +53,21 @@ export interface ParsedInvite {
 const ANCHOR_PARAM = 'anchor'
 const ANCHOR = /^([0-9a-z][0-9a-z-]{0,63})\.([1-9][0-9]{0,15})\.([0-9a-f]{64})$/
 
-function parseAnchor(raw: string | null): InviteAnchor | null {
-  const m = raw ? ANCHOR.exec(raw) : null
-  return m ? { hub: m[1], seq: Number(m[2]), hash: m[3] } : null
+/**
+ * The anchor a link's `anchor` parameter names: `null` when the link carries
+ * none, `undefined` when it carries one that does not parse. A damaged anchor
+ * refuses the whole link (#3975): falling back to the bare code would quietly
+ * turn a link the inviter anchored into trust on first use.
+ */
+function parseAnchor(raw: string | null): InviteAnchor | null | undefined {
+  if (raw === null) return null
+  const m = ANCHOR.exec(raw)
+  return m ? { hub: m[1], seq: Number(m[2]), hash: m[3] } : undefined
+}
+
+function linkInvite(code: string | null, hubOrigin: string | null, rawAnchor: string | null): ParsedInvite | null {
+  const anchor = parseAnchor(rawAnchor)
+  return code && anchor !== undefined ? { code, hubOrigin, anchor } : null
 }
 
 /**
@@ -65,7 +77,8 @@ function parseAnchor(raw: string | null): InviteAnchor | null {
  * apps/ios/Sources/Services/InviteEnrollmentService.swift). `null` for anything else.
  *
  * A link's hub is reported, never acted on: the code is a bearer token, and only the
- * volunteer chooses which server it is sent to.
+ * volunteer chooses which server it is sent to. A link whose `anchor` is present but
+ * malformed is `null` too — refused, never redeemed as a bare code (#3975).
  */
 export function parseInvite(raw: string): ParsedInvite | null {
   const bare = normalizeInviteCode(raw)
@@ -78,12 +91,10 @@ export function parseInvite(raw: string): ParsedInvite | null {
     return null
   }
   if (url.protocol === 'https:' || url.protocol === 'http:') {
-    const code = normalizeInviteCode(url.searchParams.get('code') ?? '')
-    return code ? { code, hubOrigin: url.origin, anchor: parseAnchor(url.searchParams.get(ANCHOR_PARAM)) } : null
+    return linkInvite(normalizeInviteCode(url.searchParams.get('code') ?? ''), url.origin, url.searchParams.get(ANCHOR_PARAM))
   }
   if (url.protocol === `${DEEP_LINK_SCHEME}:` && url.host === DEEP_LINK_INVITE_HOST && (url.pathname === '' || url.pathname === '/')) {
-    const code = normalizeInviteCode(url.searchParams.get('code') ?? url.searchParams.get('token') ?? '')
-    return code ? { code, hubOrigin: null, anchor: parseAnchor(url.searchParams.get(ANCHOR_PARAM)) } : null
+    return linkInvite(normalizeInviteCode(url.searchParams.get('code') ?? url.searchParams.get('token') ?? ''), null, url.searchParams.get(ANCHOR_PARAM))
   }
   return null
 }

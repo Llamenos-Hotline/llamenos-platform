@@ -151,6 +151,16 @@ describe('redeemInvite makes a pending member, never a member', () => {
     expect(await pendingOf(pubkey)).toEqual([{ hubId, bundles: ['role-volunteer'] }])
   })
 
+  it('names the invite\'s hub when validating it, so a client can check an anchored link before pinning (#3975)', async () => {
+    const hubId = await createHub()
+    await createHub()
+    const code = await invite(hubId, ['role-volunteer'])
+
+    const result = await identity.validateInvite(code)
+    expect(result.valid).toBe(true)
+    expect(result.hubId).toBe(hubId)
+  })
+
   it('is pending only in the hub they were invited to', async () => {
     const invitedHub = await createHub()
     const otherHub = await createHub()

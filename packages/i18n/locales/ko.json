@@ -2872,6 +2872,7 @@
     "useDifferentServer": "다른 서버 사용",
     "malformedCode": "초대 코드가 아닌 것 같습니다. Signal 메시지에서 코드 전체를 복사해 다시 붙여넣으세요.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "This invite link doesn't match the hub its code is for, so it was not used. Ask the person who invited you to send a new link.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "ownedNumbersTab": "Owned Numbers",

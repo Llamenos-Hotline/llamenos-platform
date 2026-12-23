@@ -17,7 +17,13 @@ vi.mock('@tauri-apps/api/core', async () => await import('../../../tests/mocks/t
 const CODE = '3f6f1c2a-9b7d-4e1f-8a55-0c2d9e4b7a10'
 const HASH = 'c'.repeat(64)
 const PINNED = { seq: 7, hash: HASH }
-const page = vi.hoisted(() => ({ search: {} as { code?: string; anchor?: string }, redeem: (): Promise<Response> => Promise.reject(new Error('unset')) }))
+const page = vi.hoisted(() => ({
+  search: {} as { code?: string; anchor?: string },
+  /** The hub the server's validation names (#3975); `undefined` names none. */
+  validatedHub: 'hub-1' as string | undefined,
+  redeemed: 0,
+  redeem: (): Promise<Response> => Promise.reject(new Error('unset')),
+}))
 
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute: () => (options: { component: unknown }) => ({ ...options, useSearch: () => page.search }),
@@ -32,9 +38,13 @@ vi.mock('@/lib/auth', () => ({ useAuth: () => ({ isAuthenticated: false, loginAf
 vi.mock('@/lib/config', () => ({ useConfig: () => ({ hotlineName: 'Test' }) }))
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/lib/net', () => ({
-  netFetch: async (url: string) => (url.includes('/invites/validate/')
-    ? Response.json({ valid: true, name: 'Ana', roleIds: ['role-volunteer'] })
-    : page.redeem()),
+  netFetch: async (url: string) => {
+    if (url.includes('/invites/validate/')) {
+      return Response.json({ valid: true, name: 'Ana', roleIds: ['role-volunteer'], ...(page.validatedHub ? { hubId: page.validatedHub } : {}) })
+    }
+    page.redeemed++
+    return page.redeem()
+  },
 }))
 
 await import('@tauri-apps/api/core')
@@ -63,6 +73,8 @@ async function createPinAndRedeem(outcome: 'onboarding-error' | 'onboarding-down
 beforeEach(async () => {
   await wipeVaultFile()
   page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+  page.validatedHub = 'hub-1'
+  page.redeemed = 0
 })
 afterEach(() => cleanup())
 
@@ -113,14 +125,44 @@ describe('the invite link\'s anchor at onboarding', () => {
 
   it('is the one of the link being redeemed when a second link arrives while the first is on screen', async () => {
     page.search = { code: '11111111-9b7d-4e1f-8a55-0c2d9e4b7a10', anchor: `hub-0.3.${'a'.repeat(64)}` }
+    page.validatedHub = 'hub-0'
     const { rerender } = render(<Onboarding />)
     await screen.findByTestId('onboarding-get-started')
     page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+    page.validatedHub = 'hub-1'
     page.redeem = admittedTo('hub-1')
     rerender(<Onboarding />)
     await createPinAndRedeem('onboarding-download-backup')
     expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
     expect(await getHubChainAnchor('hub-0')).toBeNull()
+  })
+
+  // #3975: a link pairing a valid code with another hub's anchor would pin a
+  // wrong anchor for that other hub on a fresh device, which would then see
+  // that hub as forked until it is wiped.
+  it.each([
+    ['names another hub', 'hub-2'],
+    ['names no hub', undefined],
+  ])('is refused before anything is pinned or sent when the code\'s validation %s', async (_name, validatedHub) => {
+    page.validatedHub = validatedHub
+    page.redeem = admittedTo('hub-1')
+    render(<Onboarding />)
+    await screen.findByTestId('onboarding-error')
+    expect(screen.getByTestId('onboarding-error-message').textContent).toBe('onboarding.inviteHubMismatch')
+    expect(screen.queryByTestId('onboarding-get-started')).toBeNull()
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
+  })
+
+  it('refuses a link whose anchor does not parse, rather than redeeming it as a bare code', async () => {
+    page.search = { code: CODE, anchor: `hub-1.7.${'c'.repeat(63)}` }
+    page.redeem = admittedTo('hub-1')
+    render(<Onboarding />)
+    await screen.findByTestId('onboarding-error')
+    expect(screen.getByTestId('onboarding-error-message').textContent).toBe('onboarding.malformedCode')
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(page.redeemed).toBe(0)
   })
 
   it('a bare code pins nothing', async () => {

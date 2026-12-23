@@ -84,9 +84,10 @@ describe('buildInviteLink', () => {
     expect(parseInvite(`llamenos://hub-invite?code=${CODE}&anchor=hub-1.7.${'c'.repeat(64)}`)?.anchor).toEqual(anchor)
   })
 
-  it('ignores a malformed anchor rather than trusting part of it', () => {
-    for (const bad of ['hub-1.7', `Hub.7.${'c'.repeat(64)}`, `hub-1.0.${'c'.repeat(64)}`, `hub-1.7.${'C'.repeat(64)}`, `hub-1.7.${'c'.repeat(63)}`]) {
-      expect(parseInvite(`https://hub.example.org/onboarding?code=${CODE}&anchor=${bad}`)?.anchor, bad).toBeNull()
+  it('refuses a link whose anchor is malformed, rather than redeeming it as a bare code (#3975)', () => {
+    for (const bad of ['', 'hub-1.7', `Hub.7.${'c'.repeat(64)}`, `hub-1.0.${'c'.repeat(64)}`, `hub-1.7.${'C'.repeat(64)}`, `hub-1.7.${'c'.repeat(63)}`]) {
+      expect(parseInvite(`https://hub.example.org/onboarding?code=${CODE}&anchor=${bad}`), bad).toBeNull()
+      expect(parseInvite(`llamenos://hub-invite?code=${CODE}&anchor=${bad}`), bad).toBeNull()
     }
   })
 

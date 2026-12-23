@@ -8,7 +8,7 @@ import { validateInvite } from '@/lib/api'
 import { getApiBase, getHubOrigin, isAbsoluteUrl, isPackagedTauri } from '@/lib/api-config'
 import { leaveServer } from '@/lib/server-switch'
 import { INVITE_CODE_LENGTH, normalizeInviteCode, parseInvite } from '@/lib/invite-code'
-import { InviteHubMismatchError, redeemAnchoredInvite } from '@/lib/hub-chain'
+import { InviteHubMismatchError, inviteAnchorMatchesHub, redeemAnchoredInvite } from '@/lib/hub-chain'
 import type { InviteAnchor } from '@protocol/schemas/invites'
 import { generateKeypairAndLoad, generateRecoveryKey, createNoncelessAuthToken, type GenerateAndLoadResult } from '@/lib/platform'
 import { isValidPin, markUnlocked } from '@/lib/key-manager'
@@ -65,7 +65,7 @@ type InviteRefusal =
   | { reason: 'retryable'; retryAfterSeconds?: number }
 
 type InviteCheck =
-  | { ok: true; name: string }
+  | { ok: true; name: string; hubId?: string }
   | ({ ok: false } & InviteRefusal)
 
 /**
@@ -73,14 +73,14 @@ type InviteCheck =
  * that are never sent anywhere — `malformed`, or a link naming `otherServer`
  * (the code is a bearer token for that hub, not for the one configured here).
  */
-type CodeIssue = InviteRefusal | { reason: 'malformed' } | { reason: 'otherServer'; server: string }
+type CodeIssue = InviteRefusal | { reason: 'malformed' } | { reason: 'otherServer'; server: string } | { reason: 'hubMismatch' }
 
 /** Ask the configured server about an already-normalized code. */
 async function checkInvite(code: string): Promise<InviteCheck> {
   // validateInvite never throws: every failure to get a verdict is `retryable`.
   const result = await validateInvite(code)
   if (result.outcome === 'valid') {
-    return { ok: true, name: result.name }
+    return { ok: true, name: result.name, ...(result.hubId ? { hubId: result.hubId } : {}) }
   }
   if (result.outcome === 'invalid') {
     const reason = result.error === 'expired' || result.error === 'already_used' ? result.error : 'invalid'
@@ -96,6 +96,7 @@ function inviteErrorMessage(t: TFunction, issue: CodeIssue): string {
     case 'invalid': return t('onboarding.invalidCode')
     case 'malformed': return t('onboarding.malformedCode')
     case 'otherServer': return t('onboarding.otherServer', { server: issue.server })
+    case 'hubMismatch': return t('onboarding.inviteHubMismatch')
     case 'retryable':
       return issue.retryAfterSeconds
         ? t('onboarding.rateLimitedRetry', { seconds: issue.retryAfterSeconds })
@@ -119,6 +120,9 @@ function OnboardingPage() {
   // trusted anchor this device verifies the hub's chain against (§5.7). Set
   // with the code it came with, so a second link never redeems with the first's.
   const [inviteAnchor, setInviteAnchor] = useState<InviteAnchor | null>(null)
+  // The hub the server's validation says the code admits into (#3975): the
+  // anchor is pinned only for this hub.
+  const [inviteHubId, setInviteHubId] = useState<string | undefined>(undefined)
   const [codeInput, setCodeInput] = useState('')
   const [codeIssue, setCodeIssue] = useState<CodeIssue | null>(null)
   const [checkingCode, setCheckingCode] = useState(false)
@@ -189,12 +193,30 @@ function OnboardingPage() {
       setErrorMsg(t('onboarding.invalidCode'))
       return
     }
+    // A link whose anchor does not parse is refused, never redeemed as a bare
+    // code (#3975).
+    const anchor = urlAnchor
+      ? parseInvite(`llamenos://hub-invite?code=${encodeURIComponent(code)}&anchor=${encodeURIComponent(urlAnchor)}`)?.anchor
+      : null
+    if (anchor === undefined) {
+      setErrorRetryable(false)
+      setStep('error')
+      setErrorMsg(inviteErrorMessage(t, { reason: 'malformed' }))
+      return
+    }
     void checkInvite(code).then(result => {
+      if (result.ok && !inviteAnchorMatchesHub(anchor, result.hubId)) {
+        // The link pairs this code with another hub's anchor: refused before
+        // anything is pinned (#3975, wire spec §5.7).
+        setErrorRetryable(false)
+        setStep('error')
+        setErrorMsg(inviteErrorMessage(t, { reason: 'hubMismatch' }))
+        return
+      }
       if (result.ok) {
         setInviteCode(code)
-        setInviteAnchor(urlAnchor
-          ? parseInvite(`llamenos://hub-invite?code=${encodeURIComponent(code)}&anchor=${encodeURIComponent(urlAnchor)}`)?.anchor ?? null
-          : null)
+        setInviteAnchor(anchor)
+        setInviteHubId(result.hubId)
         setInviteData({ name: result.name })
         setStep('welcome')
         return
@@ -234,12 +256,17 @@ function OnboardingPage() {
       return
     }
     const { code } = invite
-    setInviteAnchor(invite.anchor)
     setCheckingCode(true)
     const result = await checkInvite(code)
     setCheckingCode(false)
+    if (result.ok && !inviteAnchorMatchesHub(invite.anchor, result.hubId)) {
+      setCodeIssue({ reason: 'hubMismatch' })
+      return
+    }
     if (result.ok) {
       setInviteCode(code)
+      setInviteAnchor(invite.anchor)
+      setInviteHubId(result.hubId)
       setInviteData({ name: result.name })
       setStep('welcome')
     } else {
@@ -298,7 +325,7 @@ function OnboardingPage() {
       const parsed = JSON.parse(tokenJson) as { timestamp: number; token: string }
       // A pending member after this (#3133), with the link's anchor pinned
       // whatever the server answers.
-      await redeemAnchoredInvite(inviteCode, { pubkey: result.publicKey, ...parsed }, inviteAnchor)
+      await redeemAnchoredInvite(inviteCode, { pubkey: result.publicKey, ...parsed }, inviteAnchor, inviteHubId)
 
       // Generate recovery key (shown to user instead of device key)
       const rk = await generateRecoveryKey()

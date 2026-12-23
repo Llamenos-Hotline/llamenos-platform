@@ -929,6 +929,7 @@
     "useDifferentServer": "Використати інший сервер",
     "malformedCode": "Це не схоже на код запрошення. Скопіюйте код повністю з повідомлення в Signal і вставте його ще раз.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "This invite link doesn't match the hub its code is for, so it was not used. Ask the person who invited you to send a new link.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "panicWipe": {

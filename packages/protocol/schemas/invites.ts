@@ -52,7 +52,16 @@ export const inviteValidationResponseSchema = z.object({
   error: z.enum(['not_found', 'already_used', 'expired']).optional(),
   name: z.string().optional(),
   roleIds: z.array(z.string()).optional(),
+  /**
+   * The hub a valid invite admits its redeemer into (#3975). A client whose
+   * invite link carries an anchor refuses the link before pinning anything
+   * when the anchor names another hub (wire spec §5.7). Absent on an invalid
+   * invite, and on one minted before every invite named a hub (#2194), which
+   * redemption refuses.
+   */
+  hubId: z.string().optional(),
 })
+export type InviteValidationResponse = z.infer<typeof inviteValidationResponseSchema>
 
 // --- List/wrapper response schemas ---
 
