@@ -36,7 +36,7 @@ import {
 import type { HubChainState } from '@protocol/schemas/hub-chain'
 import { getThreadGenerations, postThreadGeneration } from './api'
 import { ApiError, getApiErrorCode } from './api/client'
-import { isServerBehindRefusal, loadHubChain } from './hub-chain'
+import { HubSealingStoppedError, isServerBehindRefusal, loadHubChain } from './hub-chain'
 import { openTier, sealFormat2 } from './group-keys'
 import { isRekeyingRefusal } from './rekeying'
 import { getPublicKeyHex, isUnlocked, KeyLockedError, onLock } from './key-manager'
@@ -111,9 +111,9 @@ function codeOf(err: unknown): string {
 
 async function verifiedState(hubId: string): Promise<HubChainState> {
   const status = await loadHubChain(hubId)
-  if (status.kind !== 'verified') {
-    throw new Error(`hub ${hubId}: its chain is not verified (${status.kind}); nothing is sealed to its groups`)
-  }
+  // Nothing is sealed to the groups of a hub whose chain is not verified. A
+  // `behind` one is told apart by the reply path ({@link isServerBehindRefusal}).
+  if (status.kind !== 'verified') throw new HubSealingStoppedError(hubId, status)
   return status.verified.state
 }
 

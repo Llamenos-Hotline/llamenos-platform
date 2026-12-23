@@ -1978,6 +1978,21 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_unknown' })
     })
 
+    it('a served user chain that DIFFERS from the held one is refused, never proved behind', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      // MEMBER signed seq 2 (still served) and seq 4 (lost), so the restored chain names MEMBER.
+      mocks.pins.set(H(2), { user: MEMBER, seq: 1 })
+      mocks.pins.set(H(4), { user: MEMBER, seq: 3 })
+      const chain = await deviceVerified(hub, 4)
+      mocks.server.set(hub, chain.slice(0, 3))
+      // MEMBER's chain is as long as before the restore was claimed, but rewritten at seq 2.
+      mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
+      expect(mocks.verifyBehind).not.toHaveBeenCalled()
+    })
+
     it('a chain_user_unknown with no held chain to prove from is refused, not forked', async () => {
       const hub = newHub()
       crateAnswers(hub)

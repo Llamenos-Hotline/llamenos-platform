@@ -155,21 +155,27 @@ const USER_CHAIN_CODES = new Set(['chain_user_head', 'chain_user_unknown'])
  * same links by `entryHash`, as far as the shorter reaches — the longer one
  * is kept: a server restored from a backup serves a prefix of a chain this
  * device verified, and a user who linked a device since serves a longer one.
- * Where they differ, `held` is kept: it is the chain this device verified the
- * held links with, and the crate re-verifies whatever it is given.
+ * Where they DIFFER the served one is kept and the user is named in
+ * `diverged`: that is a rewritten user chain, never a restore, and a caller
+ * proving `behind` refuses it.
  */
-export function mergeUserChains(held: CrateSigchainLink[][], served: CrateSigchainLink[][]): CrateSigchainLink[][] {
+export function mergeUserChains(held: CrateSigchainLink[][], served: CrateSigchainLink[][]): { chains: CrateSigchainLink[][]; diverged: string[] } {
   const byUser = new Map<string, CrateSigchainLink[]>()
+  const diverged: string[] = []
   for (const chain of held) if (chain.length > 0) byUser.set(chain[0].signerPubkey.toLowerCase(), chain)
   for (const chain of served) {
     if (chain.length === 0) continue
     const user = chain[0].signerPubkey.toLowerCase()
     const kept = byUser.get(user)
-    if (!kept) { byUser.set(user, chain); continue }
-    const [short, long] = kept.length <= chain.length ? [kept, chain] : [chain, kept]
-    if (short.every((l, i) => l.entryHash === long[i].entryHash)) byUser.set(user, long)
+    const [short, long] = !kept || kept.length <= chain.length ? [kept ?? [], chain] : [chain, kept]
+    if (!short.every((l, i) => l.entryHash === long[i].entryHash)) {
+      diverged.push(user)
+      byUser.set(user, chain)
+    } else {
+      byUser.set(user, long)
+    }
   }
-  return [...byUser.values()]
+  return { chains: [...byUser.values()], diverged }
 }
 
 /**
@@ -229,8 +235,10 @@ async function rememberVerified(hubId: string, links: HubChainLink[], head: Chai
   const before = await getHubChainHeld(hubId)
   // The user chains are kept as far as this device has seen them: a later
   // verification against a server behind on one keeps the longer one.
-  const held = mergeUserChains(mergeUserChains(before?.userChains ?? [], userChains), await heldOwnUserChain())
-  await setHubChainHeld(hubId, { head, links, userChains: held })
+  // A held chain the verified one diverges from is replaced by it: the crate
+  // just verified the hub chain with `userChains`.
+  const merged = mergeUserChains(before?.userChains ?? [], userChains).chains
+  await setHubChainHeld(hubId, { head, links, userChains: mergeUserChains(await heldOwnUserChain(), merged).chains })
   if (advances) await setHubChainAnchor(hubId, head)
 }
 
@@ -246,7 +254,7 @@ async function rememberAppended(hubId: string, link: HubChainLink, prev: ChainHe
   if (held && held.head.seq === prev.seq && held.head.hash === prev.hash) {
     // This device signed `link` on its own user chain's verified head: that
     // chain is held with it, so a restore that loses both is proved behind.
-    await setHubChainHeld(hubId, { head, links: [...held.links, link], userChains: mergeUserChains(held.userChains, await heldOwnUserChain()) })
+    await setHubChainHeld(hubId, { head, links: [...held.links, link], userChains: mergeUserChains(held.userChains, await heldOwnUserChain()).chains })
   }
   await advanceHubAnchor(hubId, head)
 }
@@ -385,7 +393,13 @@ async function forkOrBehind(hubId: string, links: HubChainLink[], anchor: ChainH
   const stop = (why: string) => (userChainRefusal ? refused(hubId, code, why) : forked(hubId, why))
   const held = anchor ? await getHubChainHeld(hubId) : null
   if (!anchor || !held || held.links.length === 0) return stop(detail)
-  const userChains = mergeUserChains(mergeUserChains(held.userChains, served), await heldOwnUserChain())
+  const withOwn = mergeUserChains(held.userChains, await heldOwnUserChain())
+  const { chains: userChains, diverged } = mergeUserChains(withOwn.chains, served)
+  // A served user chain that is not a prefix or an extension of the one this
+  // device holds is a rewritten user chain: not a restore, whatever the hub chain says.
+  if (withOwn.diverged.length > 0 || diverged.length > 0) {
+    return refused(hubId, 'chain_user_diverged', `${detail} (not a restore: the server's user chain for ${[...withOwn.diverged, ...diverged].join(', ')} differs from the one this device verified)`)
+  }
   try {
     if (userChainRefusal) {
       const verified = await hubChainCall('verify', { links, userChains, anchor })
