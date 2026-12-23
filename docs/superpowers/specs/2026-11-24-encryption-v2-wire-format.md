@@ -994,17 +994,31 @@ one rotation answers every cause at once:
 1. **`device`**: someone who could hold the current epoch (anyone the chain placed in the group
    since the epoch's link, or its signer) had a device removed, and one of their hub links has
    since pinned a user head carrying that `device_remove`. A link that is itself the first to pin
-   its signer's own removal may also say `device`, whatever else applies: an epoch that signer
-   writes under any other reason stays rotation pending for the removed device.
+   its signer's own removal may also say `device`, whatever else applies, **only when that signer
+   could hold the epoch it replaces** (placed in the group since the epoch's link, or its signer):
+   that is when its own pin makes `device` a cause at this link. A signer who never held the epoch
+   may not name it. The epoch such a link makes is fresh against that removal whatever its reason
+   — its signer's device made the secret under a user head that already carries the removal — so a
+   holder counts as `device` only when the link that pinned their removal comes after the epoch's
+   own.
 2. **`removal`**: someone who could hold the current epoch is no longer entitled to it — a departed
    member, the lapsed subject of a user group, or an escrow key the hub has since replaced or
    removed.
 3. **`first_member`**: the current epoch is memberless and the chain has since given the group
    members (the #2961 ruling on empty groups). The rotation is what grants them.
-4. Nothing on the chain makes the epoch due: **`schedule`** (a `policy {kind: rotation}` period
-   passed, measured on the rotating device's clock) or **`restore`** (the server reports the
-   current epoch unheld after a restore, #3729). The chain cannot tell these two apart, and a
-   wrong `restore` costs one extra rotation.
+4. Nothing on the chain makes the epoch due: **`schedule`**, accepted only when a
+   `policy {kind: rotation}` names the group (its period, measured on the rotating device's clock,
+   is the one part the chain cannot see), or **`restore`** (the server reports the current epoch
+   unheld after a restore, #3729). `restore` is the one reason the chain cannot check: its sender is
+   the server's report (#3729 rule 3), and a wrong `restore` costs one extra rotation.
+
+**Deploying this rule requires resetting every stage-2 hub.** Before #4024 a client signed
+`removal` for a first-member rotation, and `schedule` without a rotation policy. The server
+re-verifies a hub's whole chain on every append, so a hub chain holding such a link no longer
+verifies and can never append again; replaying a backup taken before #4024 fails the same way.
+Under the pre-production reset policy (#3068) no such chain is grandfathered: every hub founded
+before #4024 is reset and founded again (self-hoster upgrade note: `docs/OPERATOR_HANDBOOK.md`
+§4.1 and `docs/operations/backup-restore.md`).
 
 The crate's rotation-pending answer carries the reason it derived (`RotationPending.reason`), and
 every platform's pending-rotation job signs that reason rather than choosing one. A join is
@@ -1013,8 +1027,15 @@ therefore recorded as `first_member`, never as `removal`.
 *Amended by #4024 (§5.6), effective once #4024 merges.* **Admins read every tier, so nothing is sealed while the `admin` epoch is
 memberless.** If the `admin` purpose group's current epoch is memberless, the crate refuses every
 seal in the hub (`epoch_memberless`), whichever groups it names, on the client and the server
-surface (`sealTier`, `sealFor`, a thread-key mint). The server already prevents that state; the
-rule holds in the crate too, so a tier is never written that no admin can read.
+surface (`sealTier`, `sealFor`, a thread-key mint), and the server's write guard refuses every
+sealed write in such a hub (`epoch_memberless`), so a client that skips the crate's rule is refused
+too. The server's append guards keep a hub with an effective admin reader out of that state — a
+cached admin role is never broader than the chain's bundle, so a cached admin is a member of the
+chain's `admin` group, and a link that takes the last effective one away is refused
+(`chain_last_admin`) — but they do not cover a hub whose every admin stopped being able to act
+outside the chain (deactivated, erased, a revoked key): a later link may then empty the `admin`
+group, and its next epoch is memberless. Hence the rule in the crate and the guard, so a tier is
+never written that no admin can read.
 
 *Amended by #2961.* **A `kind` and `subject` name one group.** A `group_epoch` that would create a
 second group with the `kind` and `subject` of an existing one is invalid (`chain_group_exists`).

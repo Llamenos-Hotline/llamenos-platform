@@ -270,6 +270,16 @@ its chain, holds no links it could re-submit. If the restore removed the
 part of the chain that invite pointed at, that device sees a fork and needs
 a new invite.
 
+**A backup taken before the release that checks rotation reasons cannot be
+restored into it.** That release (#3725) refuses a key rotation whose stated
+reason is not the cause the chain records, and earlier clients signed
+rotations it now refuses: a new member's first rotation labelled as a
+removal, or a scheduled rotation with no rotation policy. Every append
+re-verifies the hub's whole chain, so a restored hub holding such a link can
+never take another change. The project is pre-production, and such hubs are
+reset and founded again rather than migrated (see the release's Breaking
+Changes and the [Operator Handbook, §4.1](../OPERATOR_HANDBOOK.md#41-update-docker-images)).
+
 ---
 
 ## Verification
