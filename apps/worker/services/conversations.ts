@@ -1213,9 +1213,15 @@ export class ConversationsService {
     return { messages: rows, total: totalRow.count }
   }
 
+  /**
+   * Record a delivery receipt for a message we sent, found by the provider's id
+   * wherever it is. Returns the hub of the message's conversation (`hubId`), which
+   * is whose the receipt is: never the hub the receipt was delivered for, which a
+   * channel moved since may have changed (#3954).
+   */
   async updateMessageStatus(
     update: MessageStatusUpdate,
-  ): Promise<{ conversationId: string; messageId: string; status: string } | { found: false }> {
+  ): Promise<{ conversationId: string; messageId: string; status: string; hubId: string } | { found: false }> {
     // Status rank, used to guard against moving status backwards.
     const statusOrder: Record<string, number> = {
       pending: 0,
@@ -1267,20 +1273,24 @@ export class ConversationsService {
       .where(and(eq(messages.externalId, update.externalId), rankGuard))
       .returning()
 
-    if (row) {
-      return { conversationId: row.conversationId, messageId: row.id, status: row.status ?? update.status }
-    }
-
     // Either the message doesn't exist, or the status didn't advance.
     // Both need the current row to answer correctly.
-    const [existing] = await this.db
-      .select()
-      .from(messages)
-      .where(eq(messages.externalId, update.externalId))
-      .limit(1)
+    const [current] = row
+      ? [{ conversationId: row.conversationId, messageId: row.id, status: row.status ?? update.status }]
+      : await this.db
+        .select({ conversationId: messages.conversationId, messageId: messages.id, status: messages.status })
+        .from(messages)
+        .where(eq(messages.externalId, update.externalId))
+        .limit(1)
+    if (!current) return { found: false }
 
-    if (!existing) return { found: false }
-    return { conversationId: existing.conversationId, messageId: existing.id, status: existing.status ?? 'pending' }
+    const [conversation] = await this.db
+      .select({ hubId: conversations.hubId })
+      .from(conversations)
+      .where(eq(conversations.id, current.conversationId))
+      .limit(1)
+    if (!conversation) return { found: false }
+    return { ...current, status: current.status ?? 'pending', hubId: conversation.hubId }
   }
 
   // --- External ID lookup ---

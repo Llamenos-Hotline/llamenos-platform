@@ -102,12 +102,13 @@ async function platformRouting() {
 }
 
 let hubCounter = 0
+/** A hub whose number instance authority set, so the platform account's calls to it route there (#3954). */
 async function createHub(phoneNumber: string, status: 'active' | 'suspended' = 'active'): Promise<string> {
   const id = `hub-unrouted-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
   await services.hubs.createHubWithoutChain({
     id, name: `Hub ${id}`, slug: id, status, phoneNumber,
     createdBy: 'integration-test', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-  } as never, await insertHubFounder(fresh.db))
+  } as never, { ...await insertHubFounder(fresh.db), numberScope: 'platform' })
   return id
 }
 

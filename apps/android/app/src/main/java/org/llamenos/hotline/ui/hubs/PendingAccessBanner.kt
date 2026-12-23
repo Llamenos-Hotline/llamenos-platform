@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -83,12 +82,13 @@ class PendingAccessViewModel @Inject constructor(
 /**
  * The pending member's view (#3133): "waiting for an admin to confirm your
  * access" for each hub no admin device has signed this user into yet — the
- * waiting state, not a stripped UI.
+ * waiting state, not a stripped UI. Drawing it asks for nothing: the main screen calls
+ * [PendingAccessViewModel.onMainScreenShown] once. The banner is drawn in different places
+ * on different tabs, and a tab switch is not the main screen being shown again (#4025).
  */
 @Composable
 fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
     val pending by viewModel.pending.collectAsState()
-    LaunchedEffect(viewModel) { viewModel.onMainScreenShown() }
     for (hub in pending) {
         Column(
             modifier = Modifier

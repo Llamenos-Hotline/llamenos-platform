@@ -207,6 +207,7 @@ object AdminNavConfig {
     val platformItems = listOf(
         AdminNavItem("hubs", R.string.admin_nav_items_hubs, "admin-sidebar-item-hubs", listOf("system:manage-hubs")),
         AdminNavItem("platform-roles", R.string.admin_nav_items_platform_roles, "admin-sidebar-item-platform-roles", listOf("system:manage-roles")),
+        AdminNavItem("channel-assignments", R.string.channel_assignments_title, "admin-sidebar-item-channel-assignments", listOf("system:manage-hubs")),
         AdminNavItem("platform-bans", R.string.admin_nav_items_platform_bans, "admin-sidebar-item-platform-bans", listOf("system:view-bans")),
         AdminNavItem("platform-audit", R.string.admin_nav_items_platform_audit, "admin-sidebar-item-platform-audit", listOf("system:view-audit")),
         AdminNavItem("platform-analytics", R.string.admin_nav_items_platform_analytics, "admin-sidebar-item-platform-analytics", listOf("system:view-analytics")),

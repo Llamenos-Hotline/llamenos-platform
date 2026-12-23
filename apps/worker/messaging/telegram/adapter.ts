@@ -131,9 +131,9 @@ export class TelegramAdapter implements MessagingAdapter {
     return constantTimeEqual(token, this.webhookSecret)
   }
 
-  /** Telegram proves only that it knows the bot's secret, and an update does not name the bot. */
+  /** An update does not name the bot, which has no number: the channel's assignment decides. */
   async deliveryTarget(): Promise<DeliveryTarget> {
-    return { proof: 'receiving-address' }
+    return {}
   }
 
   /**

@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.llamenos.protocol.HubKeptChannels
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoException
@@ -860,9 +861,11 @@ class HubChainService @Inject constructor(
      *
      * Answers once those are committed: the hub exists. Its reader groups, a dozen
      * keyring links, are the caller's next step ([createFoundingGroups]), so the
-     * create screen does not wait on them (#4000).
+     * create screen does not wait on them (#4000). The answer also carries the
+     * channels the hub that was alone kept on this creation, when the server tells
+     * this caller (#3954).
      */
-    suspend fun foundHub(fields: JsonObject): String {
+    suspend fun foundHub(fields: JsonObject): FoundedHub {
         val founder = cryptoService.signingPubkeyHex ?: error("Device is locked")
         val founding = apiService.request<HubFoundingResponse>("GET", "/api/hubs/founding")
         val head = ownHead(founder)
@@ -872,7 +875,11 @@ class HubChainService @Inject constructor(
             put("bundles", JsonArray(founding.bundles.map { JsonPrimitive(it.bundle) }))
         })
         val body = JsonObject(fields + mapOf("id" to JsonPrimitive(hubId), "genesis" to genesis.link))
-        apiService.request<JsonObject>("POST", "/api/hubs", body)
+        val created = apiService.request<JsonObject>("POST", "/api/hubs", body)
+        // The channels the hub that was alone kept, so a second hub does not stop them (#3954);
+        // the server says so only to an instance administrator.
+        val kept = (created["assignments"] as? JsonObject)?.get("kept")
+            ?.let { json.decodeFromJsonElement(HubKeptChannels.serializer(), it) }
         serialised(hubId) {
             // This device's own genesis is the first link it holds.
             rememberVerified(hubId, listOf(genesis.link), genesis.head)
@@ -888,7 +895,7 @@ class HubChainService @Inject constructor(
                 prev = link.head
             }
         }
-        return hubId
+        return FoundedHub(hubId, kept)
     }
 
     /**
@@ -958,3 +965,9 @@ class HubChainService @Inject constructor(
         }
     }
 }
+
+/**
+ * A hub [HubChainService.foundHub] founded: its id, and the channels the hub that was
+ * alone kept on this creation, when the server told this caller (#3954).
+ */
+data class FoundedHub(val id: String, val kept: HubKeptChannels?)

@@ -11,7 +11,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
+import org.llamenos.hotline.ui.admin.labelRes
 
 /**
  * Screen for creating a new hub.
@@ -56,12 +59,33 @@ fun CreateHubScreen(
     var description by rememberSaveable { mutableStateOf("") }
     var phoneNumber by rememberSaveable { mutableStateOf("") }
 
-    // Navigate back on successful creation
-    LaunchedEffect(uiState.createSuccess) {
-        if (uiState.createSuccess) {
+    // Navigate back on successful creation, once any notice about it has been read.
+    LaunchedEffect(uiState.createSuccess, uiState.keptChannels) {
+        if (uiState.createSuccess && uiState.keptChannels == null) {
             viewModel.clearCreateSuccess()
             onNavigateBack()
         }
+    }
+
+    // The hub that was alone kept the channels nobody had assigned, so this one does not
+    // stop their messages (#3954): say so, so no admin finds out from a refused message.
+    uiState.keptChannels?.let { kept ->
+        val names = kept.map { stringResource(it.labelRes()) }.joinToString(", ")
+        AlertDialog(
+            onDismissRequest = { viewModel.clearKeptChannels() },
+            text = {
+                Text(
+                    text = stringResource(R.string.channel_assignments_kept_notice, names),
+                    modifier = Modifier.testTag("create-hub-kept-notice"),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.clearKeptChannels() },
+                    modifier = Modifier.testTag("create-hub-kept-notice-ok"),
+                ) { Text(stringResource(R.string.common_ok)) }
+            },
+        )
     }
 
     Scaffold(

@@ -295,7 +295,7 @@ describe('WhatsAppAdapter', () => {
         ])
         // Each keeps its own sender's contact and its own receiving number.
         expect(parsed[1]!.metadata?.profileName).toBe('Caller 2')
-        expect(await adapter.deliveryTarget(events[3]!)).toEqual({ proof: 'receiving-address', number: '+15550002222' })
+        expect(await adapter.deliveryTarget(events[3]!)).toEqual({ number: '+15550002222' })
       })
 
       it('gives each sender with no phone number their own contact', async () => {

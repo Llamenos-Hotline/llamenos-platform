@@ -411,6 +411,30 @@
     "searchNotes": "\"{{query}}\" için notlarda ara",
     "theme": "Tema"
   },
+  "channelAssignments": {
+    "title": "Kanallar ve numaralar",
+    "description": "Her mesaj kanalı ve her alıcı numara tek bir hub'a iletir. Bunları buradan hub'larına atayın. Hub atanmamış bir kanalın veya numaranın mesajları reddedilir.",
+    "channelsHeading": "Mesaj kanalları",
+    "numbersHeading": "Alıcı numaralar",
+    "hub": "Hub",
+    "unassigned": "Atanmamış",
+    "onlyHub": "Tek hub",
+    "unassignedWarning": "Bir hub atanana kadar mesajları reddedilir.",
+    "archivedHub": "Arşivlenmiş hub",
+    "archivedHubWarning": "Hub'ı arşivlendi. Etkin bir hub'a verilene kadar mesajları reddedilir.",
+    "switchedOff": "Hub'ı tarafından kapatıldı",
+    "switchedOffWarning": "Hub'ı bu kanalı kapattı, bu yüzden mesajları reddedilir. Hub yöneticisi kanalı hub'ın kanal ayarlarından açabilir.",
+    "hubAccount": "Hub'ın kendi hesabı",
+    "hubAccountWarning": "Bu numaraya yalnızca hub'ın kendi sağlayıcı hesabı ulaşır. Kurulumun hesabının bu numaraya ilettiği mesajlar, kanalının atandığı yere gider. Buraya gelmeleri için numarayı hub için onaylayın.",
+    "confirmNumber": "Bu hub için onayla",
+    "noChannels": "Hiçbir mesaj kanalı kurulmamış.",
+    "noNumbers": "Hiçbir hub'ın alıcı numarası yok.",
+    "numberPlaceholder": "Alıcı numara (+15551234567)",
+    "giveNumber": "Hub'a ver",
+    "saved": "Atama kaydedildi",
+    "failed": "Atama reddedildi: {{reason}}",
+    "keptNotice": "İlk hub bu kanalları korur, bu yüzden mesajları gelmeye devam eder: {{channels}}."
+  },
   "common": {
     "actions": "İşlemler",
     "add": "Ekle",
@@ -4934,8 +4958,9 @@
     }
   },
   "_same_as_en": [
-    "userProfile.channelTelegram",
-    "sipTrunk.title"
+    "channelAssignments.hub",
+    "sipTrunk.title",
+    "userProfile.channelTelegram"
   ],
   "testTools": {
     "description": "Yardım hattını bir telefon hattı olmadan deneyin. Hayali bir arayandan gelen bir aramayı veya mesajı simüle edin ve gerçek yönlendirme yolu üzerinden vardiyadaki gönüllülere ulaşmasını izleyin.",

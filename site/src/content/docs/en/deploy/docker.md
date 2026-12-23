@@ -194,7 +194,7 @@ docker compose -f docker-compose.yml -f docker-compose.production.yml exec -T po
   psql -U llamenos llamenos < backup-20250101.sql
 ```
 
-A restore loses everything written after the backup, and members' devices may need to put back recent changes to each hub's authority record. Read [Restoring from a backup](/docs/deploy/self-hosting#restoring-from-a-backup) before you restore.
+A restore loses everything written after the backup, and members' devices may need to put back recent changes to each hub's authority record, and a restore past a group-key change cannot be repaired from devices yet. Read [Restoring from a backup](/docs/deploy/self-hosting#restoring-from-a-backup) before you restore.
 
 ### Automated backups (cron)
 

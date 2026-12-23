@@ -12,6 +12,7 @@ import type {
 } from '../adapter'
 import type { MessageDeliveryStatus } from '../../types'
 import type { MessagingChannelType } from '@shared/types'
+import { receivingNumber } from '../hub-binding'
 
 /**
  * TwilioSMSAdapter -- Twilio SMS implementation of MessagingAdapter.
@@ -72,9 +73,13 @@ export class TwilioSMSAdapter implements MessagingAdapter {
     return twilioSignedString(request, this.webhookBaseUrl)
   }
 
-  /** The signature covers the full webhook URL. */
-  async deliveryTarget(): Promise<DeliveryTarget> {
-    return { proof: 'signed-url' }
+  /**
+   * The signature covers the webhook URL too, but that only says where Twilio was
+   * told to send deliveries, not whose they are now. Our number is `To` on a
+   * message and `From` on a status callback.
+   */
+  async deliveryTarget(request: Request): Promise<DeliveryTarget> {
+    return twilioDeliveryTarget(await request.clone().formData())
   }
 
   async sendMessage(params: SendMessageParams): Promise<SendResult> {
@@ -254,4 +259,14 @@ export class TwilioSMSAdapter implements MessagingAdapter {
       }
     )
   }
+}
+
+/**
+ * Our receiving number in a Twilio delivery: `To` on an inbound message, `From` on a
+ * status callback (`MessageStatus`), which reports a message we sent. WhatsApp
+ * through Twilio writes it as `whatsapp:+1555…`.
+ */
+export function twilioDeliveryTarget(form: FormData): DeliveryTarget {
+  const ours = form.get(form.has('MessageStatus') ? 'From' : 'To')
+  return { number: receivingNumber(typeof ours === 'string' ? ours.replace(/^whatsapp:/, '') : undefined) }
 }

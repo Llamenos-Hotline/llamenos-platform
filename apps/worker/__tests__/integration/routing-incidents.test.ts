@@ -76,7 +76,12 @@ beforeEach(async () => {
 
 let hubCounter = 0
 let numberCounter = 0
-/** A hub; with a number unless `phone: false` (a hub without one receives no calls). */
+/**
+ * A hub; with a number unless `phone: false` (a hub without one receives no calls).
+ * Instance authority set the number (`numberScope: 'platform'`), so a call the
+ * platform account delivers to it, or a webhook refused on its way there, is this
+ * hub's (#3954).
+ */
 async function createHub(opts: { phone?: boolean } = {}): Promise<{ id: string; phone: string | undefined }> {
   const id = `hub-rt-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
   const phone = opts.phone === false ? undefined : `+1555${String(7000000 + ++numberCounter)}`
@@ -89,7 +94,7 @@ async function createHub(opts: { phone?: boolean } = {}): Promise<{ id: string; 
     createdBy: 'integration-test',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
-  } as never, await insertHubFounder(fresh.db))
+  } as never, { ...await insertHubFounder(fresh.db), numberScope: 'platform' })
   return { id, phone }
 }
 

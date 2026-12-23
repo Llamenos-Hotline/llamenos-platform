@@ -44,7 +44,7 @@ const incoming: IncomingMessage = {
 function makeAdapter(): MessagingAdapter {
   return {
     validateWebhook: vi.fn().mockResolvedValue(true),
-    deliveryTarget: vi.fn().mockResolvedValue({ proof: 'signed-url' }),
+    deliveryTarget: vi.fn().mockResolvedValue({}),
     parseIncomingMessage: vi.fn().mockResolvedValue(incoming),
   } as unknown as MessagingAdapter
 }
@@ -52,7 +52,7 @@ function makeAdapter(): MessagingAdapter {
 function makeServices(auditLog: ReturnType<typeof vi.fn>) {
   return {
     audit: { log: auditLog },
-    hubs: { getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
+    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: 'hub-test', activeHubIds: ['hub-test'] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),

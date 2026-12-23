@@ -1448,6 +1448,30 @@
     "searchNotes": "Buscar notas de \"{{query}}\"",
     "theme": "Tema"
   },
+  "channelAssignments": {
+    "title": "Canales y números",
+    "description": "Cada canal de mensajería y cada número receptor entrega a un solo hub. Asígnelos aquí a su hub. Los mensajes de uno que ningún hub tenga asignado se rechazan.",
+    "channelsHeading": "Canales de mensajería",
+    "numbersHeading": "Números receptores",
+    "hub": "Hub",
+    "unassigned": "Sin asignar",
+    "onlyHub": "Único hub",
+    "unassignedWarning": "Sus mensajes se rechazan hasta que se asigne un hub.",
+    "archivedHub": "Hub archivado",
+    "archivedHubWarning": "Su hub está archivado. Sus mensajes se rechazan hasta que se asigne a un hub activo.",
+    "switchedOff": "Desactivado por su hub",
+    "switchedOffWarning": "Su hub ha desactivado este canal, así que sus mensajes se rechazan. La administración del hub puede activarlo en la configuración de canales del hub.",
+    "hubAccount": "Cuenta propia del hub",
+    "hubAccountWarning": "Solo la cuenta de proveedor propia del hub llega a este número. Los mensajes que la cuenta de la instalación le entrega van adonde esté asignado su canal. Confírmelo para el hub para que lleguen aquí.",
+    "confirmNumber": "Confirmar para este hub",
+    "noChannels": "No hay ningún canal de mensajería configurado.",
+    "noNumbers": "Ningún hub tiene un número receptor.",
+    "numberPlaceholder": "Número receptor (+15551234567)",
+    "giveNumber": "Dar al hub",
+    "saved": "Asignación guardada",
+    "failed": "Se rechazó la asignación: {{reason}}",
+    "keptNotice": "El primer hub conserva estos canales, así que sus mensajes siguen llegando: {{channels}}."
+  },
   "common": {
     "accessDenied": "Access denied",
     "actions": "Acciones",
@@ -4936,6 +4960,7 @@
     }
   },
   "_same_as_en": [
+    "channelAssignments.hub",
     "hubChain.pendingMembers.roles",
     "userProfile.channelTelegram"
   ],

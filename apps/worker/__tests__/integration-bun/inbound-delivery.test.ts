@@ -1,5 +1,6 @@
 /**
- * An inbound message is stored exactly once, in the hub it was delivered for (#3938).
+ * An inbound message is stored exactly once, in the hub its channel or receiving
+ * number was given to (#3938, #3954), whichever hub's webhook URL it arrives at.
  *
  * MUST run under `bun test` (see admin-definition.test.ts). Requires postgres at
  * DATABASE_URL with migrations applied and the Rust crypto library.
@@ -20,7 +21,7 @@ import { createDatabase } from '../../db'
 import { channelAssignments, conversations, hubs, messages, messagingSuppressions, sigchainLinks, users, webhookNonces } from '../../db/schema'
 import messaging from '../../messaging/router'
 import { createServices } from '../../services'
-import { replaceAssignedChannels, replaceDeclaredNumbers } from '../../services/hub-numbers'
+import { assignChannel, assignNumber, replaceAssignedChannels, replaceDeclaredNumbers } from '../../services/hub-numbers'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { foundThreadHub, insertHubFounder } from '../helpers/hub-founder'
 
@@ -66,11 +67,14 @@ const createdHubs: string[] = []
 const createdUsers: string[] = []
 let counter = 0
 
-/** A hub with the reader groups a thread is sealed to, or without them (`readers: false`). */
+/**
+ * A hub with the reader groups a thread is sealed to, or without them (`readers: false`),
+ * given `numbers` on the deployment's provider account as the instance administrator gives them.
+ */
 async function makeHub(options: { numbers?: string[]; channels?: Record<string, boolean>; readers?: boolean } = {}): Promise<string> {
   const id = `hub-3938-${suite}-${counter++}`
   const at = new Date().toISOString()
-  const hub = { id, name: id, slug: id, status: 'active' as const, timezone: 'UTC', createdBy: 'a'.repeat(64), createdAt: at, updatedAt: at, phoneNumbers: options.numbers }
+  const hub = { id, name: id, slug: id, status: 'active' as const, timezone: 'UTC', createdBy: 'a'.repeat(64), createdAt: at, updatedAt: at }
   if (options.readers === false) {
     const founder = await insertHubFounder(db)
     createdUsers.push(founder.pubkey)
@@ -79,6 +83,7 @@ async function makeHub(options: { numbers?: string[]; channels?: Record<string, 
     createdUsers.push((await foundThreadHub(db, services.devFixtures, hub)).pubkey)
   }
   createdHubs.push(id)
+  if (options.numbers) await replaceDeclaredNumbers(db, id, options.numbers, 'platform')
   if (options.channels) await services.hubSettings.updateHubSettings(id, { channels: options.channels })
   return id
 }
@@ -101,6 +106,7 @@ interface Delivery {
 }
 
 interface MessageFields {
+  /** The hub whose webhook URL the provider was told, which Twilio and Plivo sign. */
   hubId: string
   /** The address the message was sent to. */
   to: string
@@ -466,19 +472,22 @@ describe('different messages that share a provider id', () => {
   })
 })
 
-describe('a delivery made for one hub', () => {
-  it.each(TRANSPORTS)("%s: is refused at another hub's URL, leaves nothing there, and still reaches its own", async (transport) => {
+describe('a delivery that arrives at another hub\'s webhook', () => {
+  // The provider was told the other hub's URL, and Twilio and Plivo sign that URL.
+  // Neither says whose the message is: the receiving number or the channel does.
+  it.each(TRANSPORTS)('%s: is stored in the hub it was given to, once, and nothing in the other', async (transport) => {
     const { hubId, number } = await owningHub()
     const otherHub = await makeHub()
-    const message = delivery(transport, { hubId, to: number })
+    const message = delivery(transport, { hubId: otherHub, to: number })
 
-    expect((await send(message, otherHub)).status).toBe(403)
+    const answer = await send(message, otherHub)
+    expect(answer.status).toBe(200)
+    expect(await answer.text()).toBe('{"ok":true}')
+    expect(await messagesOf(hubId)).toHaveLength(1)
     expect(await conversationsOf(otherHub)).toEqual([])
 
-    expect((await send(message, hubId)).status).toBe(200)
+    expect(await (await send(message, otherHub)).text()).toBe('OK')
     expect(await messagesOf(hubId)).toHaveLength(1)
-
-    expect((await send(message, otherHub)).status).toBe(403)
     expect(await conversationsOf(otherHub)).toEqual([])
     await removeHubs()
   })
@@ -488,8 +497,9 @@ describe('a delivery made for one hub', () => {
     async (transport) => {
       const { hubId, number } = await owningHub()
       const otherHub = await makeHub({ channels: { sms: true, whatsapp: true, signal: true } })
-      expect((await send(delivery(transport, { hubId, to: number }), otherHub)).status).toBe(403)
-      expect((await send(delivery(transport, { hubId, to: number }), hubId)).status).toBe(200)
+      expect((await send(delivery(transport, { hubId: otherHub, to: number }), otherHub)).status).toBe(200)
+      expect(await messagesOf(hubId)).toHaveLength(1)
+      expect(await conversationsOf(otherHub)).toEqual([])
       await removeHubs()
     },
   )
@@ -499,9 +509,51 @@ describe('a delivery made for one hub', () => {
     const hubId = await makeHub()
     const otherHub = await makeHub()
     await replaceAssignedChannels(db, hubId, ['whatsapp'])
+    // Declared for the other hub's own provider account, which claims nothing on the deployment's.
     await replaceDeclaredNumbers(db, otherHub, [number], 'hub')
-    expect((await send(delivery('whatsapp', { hubId, to: number }), otherHub)).status).toBe(403)
-    expect((await send(delivery('whatsapp', { hubId, to: number }), hubId)).status).toBe(200)
+    expect((await send(delivery('whatsapp', { hubId: otherHub, to: number }), otherHub)).status).toBe(200)
+    expect(await messagesOf(hubId)).toHaveLength(1)
+    expect(await conversationsOf(otherHub)).toEqual([])
+    await removeHubs()
+  })
+})
+
+describe('a channel or number the instance administrator moves (#3954)', () => {
+  /** Give what delivers `transport`'s messages to `hubId`: the number, or the channel itself. */
+  async function move(transport: Transport, number: string, hubId: string): Promise<void> {
+    const channel = CHANNEL[transport]
+    if (numberless(channel)) await assignChannel(db, channel, hubId)
+    else await assignNumber(db, number, hubId)
+  }
+
+  // The provider still has the first hub's URL, signed (Twilio, Plivo) or not.
+  it.each(TRANSPORTS)('%s: its deliveries reach the hub it was moved to, at the old URL', async (transport) => {
+    const { hubId, number } = await owningHub()
+    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true } })
+    await move(transport, number, otherHub)
+
+    expect((await send(delivery(transport, { hubId, to: number }), hubId)).status).toBe(200)
+    expect(await messagesOf(otherHub)).toHaveLength(1)
+    expect(await conversationsOf(hubId)).toEqual([])
+    await removeHubs()
+  })
+
+  it.each(TRANSPORTS)('%s: held by an archived hub, is refused visibly and stored nowhere until it is moved', async (transport) => {
+    const { hubId, number } = await owningHub()
+    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true } })
+    await services.hubs.archiveHub(hubId)
+    const message = delivery(transport, { hubId, to: number })
+
+    const refused = await send(message, hubId)
+    expect(refused.status).toBe(503)
+    expect(Number(refused.headers.get('Retry-After'))).toBeGreaterThan(0)
+    expect(await refused.json()).toMatchObject({ code: 'hub_archived' })
+    expect(await conversationsOf(hubId)).toEqual([])
+    expect(await conversationsOf(otherHub)).toEqual([])
+
+    await move(transport, number, otherHub)
+    expect((await send(message, hubId)).status).toBe(200)
+    expect(await messagesOf(otherHub)).toHaveLength(1)
     await removeHubs()
   })
 })
@@ -529,9 +581,9 @@ describe("what a hub's own administrator switches", () => {
 
     await throughEverySwitch(otherHub, channel, async () => {
       expect((await send(delivery(transport, { hubId, to: number }), hubId)).status).toBe(200)
-      expect((await send(delivery(transport, { hubId, to: number }), otherHub)).status).toBe(403)
+      expect((await send(delivery(transport, { hubId: otherHub, to: number }), otherHub)).status).toBe(200)
     })
-    expect(await messagesOf(hubId)).toHaveLength(3)
+    expect(await messagesOf(hubId)).toHaveLength(6)
     expect(await conversationsOf(otherHub)).toEqual([])
     await removeHubs()
   })
@@ -550,7 +602,9 @@ describe("what a hub's own administrator switches", () => {
 })
 
 describe('a channel no instance administrator has assigned, with several hubs', () => {
-  it.each(TRANSPORTS.filter((t) => t !== 'twilio'))('%s: is refused until it is, and then stored once', async (transport) => {
+  // Twilio included: its signature covers the URL, which says where Twilio was told
+  // to send, not whose the message is.
+  it.each(TRANSPORTS)('%s: is refused until it is, and then stored once', async (transport) => {
     const channel = CHANNEL[transport]
     const hubId = await makeHub()
     const otherHub = await makeHub()
@@ -576,13 +630,6 @@ describe('a channel no instance administrator has assigned, with several hubs', 
     expect(await services.messagingSuppression.isSuppressed('telegram', [from])).toBe(true)
     expect(await conversationsOf(hubId)).toEqual([])
     await db.delete(messagingSuppressions).where(eq(messagingSuppressions.channel, 'telegram'))
-    await removeHubs()
-  })
-
-  it('twilio: its signature covers the URL, so nothing has to be assigned', async () => {
-    const hubId = await makeHub()
-    await makeHub()
-    expect((await send(delivery('twilio', { hubId, to: uniqueNumber() }), hubId)).status).toBe(200)
     await removeHubs()
   })
 })
