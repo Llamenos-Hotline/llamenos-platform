@@ -197,9 +197,10 @@ async function handleEvent(
 
   // W05-H02: Replay protection — an event already dealt with is acknowledged.
   // Only read here. The slot is claimed once the event has been dealt with.
-  // Keyed on what the signature covers, so a re-encoded copy is the same event.
-  const signed = adapter.replayKey ? await adapter.replayKey(request) : await request.clone().text()
-  const eventKey = `${hubId}\n${signed}`
+  // Keyed on what the signature covers, so a re-encoded copy is the same event, and
+  // not on the hub: an event dealt with before its channel moved is not dealt with
+  // again for the hub it moved to (#3954).
+  const eventKey = adapter.replayKey ? await adapter.replayKey(request) : await request.clone().text()
   if (await isWebhookReplay(getDb(), channel, eventKey)) return null
   /** Acknowledge an event that stores no message (a receipt, a reaction, a typing indicator). */
   const acknowledge = async () => {

@@ -231,7 +231,9 @@ routes.post('/',
     // validated by the crate and stored in the same transaction (#2963).
     let kept: HubKeptChannels | undefined
     try {
-      kept = (await services.hubs.createHub(hub, { pubkey, genesis: body.genesis })).assignments?.kept
+      // Numbers named at creation are the deployment's own only when instance authority names them.
+      const numberScope = permissionGranted(c.get('permissions'), 'system:manage-hubs') ? 'platform' : 'hub'
+      kept = (await services.hubs.createHub(hub, { pubkey, genesis: body.genesis, numberScope })).assignments?.kept
     } catch (err) {
       if (err instanceof ServiceError) {
         return c.json(serviceErrorBody(err), err.status as 400 | 404 | 409 | 500)

@@ -8,6 +8,7 @@ import {
 import type { Database } from '../db'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { hubIdSchema } from '@protocol/schemas/hubs'
+import type { HubNumberScope } from '../db/schema'
 import type { HubKeptChannels } from '@protocol/schemas/provider-setup'
 import { GroupKeysService } from './group-keys'
 import { HubChainService, lockHubRolesCache } from './hub-chain'
@@ -172,7 +173,7 @@ export class HubService {
    */
   async createHub(
     hub: Hub,
-    founder: { pubkey: string; genesis: HubChainLink },
+    founder: { pubkey: string; genesis: HubChainLink; numberScope?: HubNumberScope },
   ): Promise<HubWrite> {
     return this.insertHubWithFounder(hub, founder)
   }
@@ -208,7 +209,7 @@ export class HubService {
    */
   private async insertHubWithFounder(
     hub: Hub,
-    founder: { pubkey: string; roleIds?: readonly string[]; genesis?: HubChainLink },
+    founder: { pubkey: string; roleIds?: readonly string[]; genesis?: HubChainLink; numberScope?: HubNumberScope },
   ): Promise<HubWrite> {
     // The identifier profile (wire spec §2.1, `hub-id-profile`): a hub id
     // enters AADs and hub-chain links, and the crate refuses one outside it.
@@ -287,7 +288,11 @@ export class HubService {
       // The numbers it answers on — in the same transaction, so a number another
       // hub holds fails the whole creation rather than leaving a hub with none.
       const declared = hub.phoneNumbers ?? (hub.phoneNumber ? [hub.phoneNumber] : [])
-      if (declared.length > 0) await replaceDeclaredNumbers(tx, hub.id, declared, 'platform')
+      // A number is the platform account's only when instance authority declared it
+      // (`numberScope: 'platform'`); otherwise it reaches the hub through its own
+      // provider account, and a self-serve creator cannot claim the deployment's
+      // number and with it whose messages are delivered there (#3954).
+      if (declared.length > 0) await replaceDeclaredNumbers(tx, hub.id, declared, founder.numberScope ?? 'hub')
 
       if (founder.genesis) {
         // The founder's roles are written by the chain's derivation, from the
