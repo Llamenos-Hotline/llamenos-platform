@@ -42,9 +42,9 @@ async function listTags(request: APIRequestContext, hubId: string, seedHex?: str
 export async function memberWithoutTagCreate(request: APIRequestContext, hubId: string): Promise<TagMember> {
   const role = await createRoleViaApi(request, { hubId, permissions: ['tags:view'] })
   const listed = (await listHubRolesViaApi(request, hubId)).find(r => r.id === role.id)
-  expect(listed, `the hub lists the role it just created (${role.id})`).toBeTruthy()
-  expect(permissionGranted(listed!.permissions, 'tags:view'), `role grants tags:view: ${listed!.permissions}`).toBe(true)
-  expect(permissionGranted(listed!.permissions, 'tags:create'), `role must not grant tags:create: ${listed!.permissions}`).toBe(false)
+  if (!listed) throw new Error(`the hub does not list the role it just created (${role.id})`)
+  expect(permissionGranted(listed.permissions, 'tags:view'), `role grants tags:view: ${listed.permissions}`).toBe(true)
+  expect(permissionGranted(listed.permissions, 'tags:create'), `role must not grant tags:create: ${listed.permissions}`).toBe(false)
 
   const user = await createUserViaApi(request, { hubId, roleIds: [role.id] })
   return { pubkey: user.pubkey, seedHex: user.seedHex, roleId: role.id }
