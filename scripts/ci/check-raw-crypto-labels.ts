@@ -13,7 +13,7 @@
  * only over-flag. Over-flagging is settled in the code: a trailing comment that
  * quotes a label is reworded, a label split by concatenation is a failure too.
  *
- * Exempt: comment-only lines (`//`, `*`, `/*`), the two files that define the
+ * Exempt: comment-only lines (opening `//`, `/*`, ` * ` or `*/`, with no code after a `*/`), the two files that define the
  * labels, test code (see TEST_PATH), and in Rust a `#[cfg(test)] mod`.
  *
  * What is read is derived from git, not listed: every tracked source file that
@@ -60,7 +60,10 @@ const DEFINING_FILES = /^packages\/crypto\/src\/labels\.rs$|^packages\/shared\/c
  * split by concatenation. (`'llamenos'` alone is the app, scheme and database name.)
  */
 const RAW_LABEL = /["'`})]llamenos:(?!\/\/)|^\s*llamenos:(?!\/\/)|llamenos["'`]\s*\+/
-const COMMENT_ONLY = /^\s*(\/\/|\*|\/\*)/
+// A comment line opens with `//`, `/*`, a block comment's ` * ` or its `*/`. A `*` hugging an
+// identifier is Rust's dereference, and code after a `*/` is code: neither is exempt.
+const COMMENT_START = /^\s*(?:\/\/|\/\*|\*(?=\s|$)|\*\/)/
+const CODE_AFTER_COMMENT = /\*\/\s*\S/
 const CFG_TEST = /^\s*#\[cfg\(test\)\]\s*$/
 const MOD_OPEN = /^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/
 
@@ -96,7 +99,7 @@ export function findViolations(path: string, content: string): string[] {
     if (mod) {
       const depth = braces(line)
       if (depth > 0) testMod = { indent: mod[1], depth }
-    } else if (!COMMENT_ONLY.test(line) && RAW_LABEL.test(line)) out.push(`${path}:${index + 1}:${line}`)
+    } else if (!(COMMENT_START.test(line) && !CODE_AFTER_COMMENT.test(line)) && RAW_LABEL.test(line)) out.push(`${path}:${index + 1}:${line}`)
   })
   return out
 }

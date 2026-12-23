@@ -138,6 +138,11 @@ describe('what counts as a label literal', () => {
     // reword the comment, compare against a scheme constant.
     ['apps/worker/a.ts', "const s = 'ok' // 'llamenos:x:v1'"],
     ['apps/worker/a.ts', "if (url.protocol === 'llamenos:') return true"],
+    // Not comments: a Rust dereference, and code before or after a block comment.
+    ['packages/crypto/src/a.rs', '*out = seal(b"llamenos:x:v1");'],
+    ['apps/worker/a.ts', '/* c */ seal("llamenos:x:v1")'],
+    ['apps/worker/a.ts', '*/ seal("llamenos:x:v1")'],
+    ['packages/crypto/src/a.rs', '/* outer /* nested */ "llamenos:x:v1" */'],
     // A label split by concatenation.
     ['apps/worker/a.ts', "const e = 'llamenos' + ':event'"],
     ['apps/ios/Sources/A.swift', 'let a = "llamenos" + ":x:v1"'],
@@ -168,7 +173,6 @@ describe('what counts as a label literal', () => {
     ['apps/worker/a.ts', "// the label 'llamenos:x:v1' is defined in the registry"],
     ['apps/worker/a.ts', '/**\n * the label `llamenos:x:v1`\n */'],
     ['packages/crypto/src/a.rs', '/// the label "llamenos:x:v1"'],
-    ['packages/crypto/src/a.rs', '/* outer /* nested */ "llamenos:x:v1" */'],
     ['apps/ios/Sources/A.swift', '/// `SHA-256("llamenos:x:v1")`'],
     ['packages/crypto/src/labels.rs', 'pub const LABEL_X: &str = "llamenos:x:v1";'],
     ['packages/shared/crypto-labels.ts', "export const LABEL_X = 'llamenos:x:v1'"],
