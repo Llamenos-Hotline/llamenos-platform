@@ -241,7 +241,7 @@ describe('hubs routes', () => {
 
   describe('POST /hubs', () => {
     it('creates a hub with explicit slug', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -261,7 +261,7 @@ describe('hubs routes', () => {
     })
 
     it('gives a hub that names no zone UTC, and keeps the zone one names', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -284,7 +284,7 @@ describe('hubs routes', () => {
     })
 
     it('generates slug from name when not provided', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -302,7 +302,7 @@ describe('hubs routes', () => {
     })
 
     it('rejects empty name-derived slug with 400', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: { hubs: { createHub: createHubSpy } },
@@ -335,7 +335,7 @@ describe('hubs routes', () => {
     })
 
     it('founds the hub with its creator as admin, in the one createHub call (#2126)', async () => {
-      const createHubSpy = vi.fn().mockResolvedValue(undefined)
+      const createHubSpy = vi.fn().mockResolvedValue({ hub: {} })
       const setHubRoleSpy = vi.fn()
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],

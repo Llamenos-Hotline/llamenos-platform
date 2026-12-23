@@ -94,7 +94,7 @@ Replace `<hubId>` with the hub that should receive the channel's messages. The m
 | SMS through Vonage or Plivo, WhatsApp through Meta, Signal | The number the message was sent to is one of the hub's phone numbers. |
 | Telegram, RCS | The channel is assigned to the hub. |
 
-With a single hub there is nothing to do. With several hubs, an **instance administrator** (a hub's own administrator cannot) does this for each channel you use:
+With a single hub there is nothing to do. With several hubs, an **instance administrator** (a hub's own administrator cannot) assigns each channel you use. Do it in the app under **Settings → Messaging → Channels and numbers** on desktop, iOS or Android. It lists every configured channel with its hub and marks one that no hub has been given as **Unassigned**, because its messages are refused. Or use the API:
 
 1. Find the hub's ID: `GET /api/hubs`.
 2. **Telegram and RCS:** assign the channel to its hub.
@@ -116,6 +116,11 @@ With a single hub there is nothing to do. With several hubs, an **instance admin
 5. Send a test message on each channel and check that it appears in the hub.
 
 `channels` replaces the hub's assigned channels; send `[]` to remove them all. A channel or a number belongs to one hub, so remove it from the old hub before giving it to another. If a number cannot be entered (a short code, for example), assign the whole channel instead, with `"channels": ["sms"]`.
+
+**Adding or archiving a hub never changes this silently.**
+
+- **Creating a second hub:** while exactly one hub is active, every configured channel delivers to it. Creating another hub assigns each channel nobody had assigned to the first hub, in the same step, so its messages keep arriving. The response to `POST /api/hubs` names them under `assignments.kept`, and the audit log records `channelsKeptForFirstHub`. Move a channel to the new hub afterwards if that is where it belongs.
+- **Archiving a hub** (`PATCH /api/hubs/<hubId>` with `{ "status": "archived" }`): the phone numbers and channels it held are released, so they cannot block the hub that takes over. The response lists them under `assignments.released`, and the audit log records `hubAssignmentsReleased`. With one active hub left they deliver to it; with several they are refused with `503` and show as **Unassigned** until you assign them. A hub that is not active cannot be given a number or a channel.
 
 A message for another hub is refused with `403`. If nothing says which hub a message is for, it is refused with `503` and the server logs the reason. Fix the setup, and the message is stored if the provider is still retrying.
 
