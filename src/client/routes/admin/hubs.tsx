@@ -11,6 +11,7 @@ import {
 import { useToast } from '@/lib/toast'
 import { runAdminJobs } from '@/lib/admin-jobs'
 import { foundHub } from '@/lib/hub-chain'
+import { CHANNEL_LABEL } from '@/components/admin-sections/channel-assignments-section'
 import { useConfig } from '@/lib/config'
 import { Building2, Plus, Pencil, Phone, Trash2 } from 'lucide-react'
 import { AlertTriangle } from 'lucide-react'
@@ -246,6 +247,9 @@ function CreateHubDialog({
       onCreated(res.hub)
       resetForm()
       toast(t('hubs.hubCreated'), 'success')
+      // The first hub keeps the channels nobody had assigned: say so, so no admin finds out from a refused message.
+      const kept = res.assignments?.kept
+      if (kept) toast(t('channelAssignments.keptNotice', { channels: kept.channels.map((c) => t(CHANNEL_LABEL[c])).join(', ') }), 'info')
       // Founding created the hub's reader groups, so this device already holds
       // their first epochs. The rest of the creator's work in the hub
       // (rotation policies, their own user group, grants to their other

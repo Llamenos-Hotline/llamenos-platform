@@ -249,6 +249,12 @@ export const adminNavConfig: AdminNavConfig = {
           testid: 'admin-sidebar-item-hubs',
         },
         {
+          slug: 'channel-assignments',
+          labelKey: 'channelAssignments.title',
+          requiredPermissions: ['system:manage-hubs'],
+          testid: 'admin-sidebar-item-channel-assignments',
+        },
+        {
           slug: 'platform-bans',
           labelKey: 'adminNav.items.platformBans',
           requiredPermissions: ['system:view-bans'],
