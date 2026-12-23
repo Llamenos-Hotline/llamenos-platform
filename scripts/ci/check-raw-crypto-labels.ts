@@ -1,7 +1,21 @@
 #!/usr/bin/env bun
 /**
  * Crypto context strings come from the crypto-labels constants, never from a raw
- * `"llamenos:` literal (ci.yml `crypto-guardrails`).
+ * `llamenos:` string literal (ci.yml `crypto-guardrails`).
+ *
+ * The check is one regular expression run over each line, with no lexer: a
+ * lexer that loses its place (an apostrophe in JSX text, `${}` or `\(…)`
+ * interpolation, a `/` it took for a regex) stops seeing literals, and for a
+ * guard every such slip is a missed label (#3965). A line is flagged when a
+ * quote — `"`, `'` or a backtick, with any `b`/`r#` prefix — is immediately
+ * followed by `llamenos:` and not by the URL scheme's `//`, or when a line
+ * starts with `llamenos:` (the body of a Swift/Kotlin multi-line string). It can
+ * only over-flag. Over-flagging is settled in the code: a trailing comment that
+ * quotes a label is reworded, a label split by concatenation is a failure too.
+ *
+ * Exempt: comment-only lines (opening with a line or block comment marker, with
+ * no code after a block comment's end), the two files that define the labels,
+ * test code (see TEST_PATH), and in Rust a `#[cfg(test)] mod`.
  *
  * What is read is derived from git, not listed: every tracked source file that
  * is not test code. A new tree is scanned the day it is committed. The one list,
@@ -34,35 +48,61 @@ export const REQUIRED_ROOTS: readonly string[] = [
 const SOURCE_FILE = /\.(ts|tsx|mts|cts|rs|swift|kt|kts)$/
 const TEST_PATH = /(^|\/)(tests|Tests|test|androidTest|__tests__)\/|\.(test|spec)\./
 
-/** Files that may spell a label out: where the constants are defined, and this checker. */
-const DEFINING_FILES = /labels\.rs$|hub-event-crypto\.ts$|^scripts\/ci\/check-raw-crypto-labels\.ts$/
+/**
+ * Files that define the label constants, so spell every label out: the crate
+ * registry and the TypeScript constants codegen writes from crypto-labels.json.
+ */
+const DEFINING_FILES = /^packages\/crypto\/src\/labels\.rs$|^packages\/shared\/crypto-labels\.ts$/
 
-const NEEDLE = '"llamenos:'
-
-/** Lines that hold the needle without being a crypto context used in code. */
-const ALLOWED_LINES: readonly RegExp[] = [
-  /\/\/.*llamenos:/, // line and doc comments
-  /\*.*"llamenos:/, // block comments
-  /pub const.*=.*"llamenos:/, // Rust constant definitions
-  /private let LABEL_/, // Swift constant definitions
-  /private const val LABEL_/, // Kotlin constant definitions
-  /assert_eq!/,
-  /#\[test\]/,
-  /let aad = b"llamenos:/,
-  /"llamenos:event"/, // WebSocket event tags at the protocol boundary
-  /"llamenos:provision-/,
-  /"llamenos:stronghold/, // desktop vault salt
-  /"llamenos:\/\//, // deep-link URLs
-]
+/**
+ * A quote and then `llamenos:` — the start of a label, anything but `llamenos://`;
+ * a line that starts with `llamenos:` — a multi-line string's body; and a literal
+ * that is or ends in `llamenos` and is then added to, the front half of a label
+ * split by concatenation. (`'llamenos'` alone is the app, scheme and database name.)
+ */
+const RAW_LABEL = /["'`})]llamenos:(?!\/\/)|^\s*llamenos:(?!\/\/)|llamenos["'`]\s*\+/
+// A comment line opens with `//`, `/*`, a block comment's ` * ` or its `*/`. A `*` hugging an
+// identifier is Rust's dereference, and code after a `*/` is code: neither is exempt.
+const COMMENT_START = /^\s*(?:\/\/|\/\*|\*(?=\s|$)|\*\/)/
+const CODE_AFTER_COMMENT = /\*\/\s*\S/
+const CFG_TEST = /^\s*#\[cfg\(test\)\]\s*$/
+const MOD_OPEN = /^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/
 
 export const isTestPath = (path: string): boolean => TEST_PATH.test(path)
 
-/** `path:line:text` for every raw label in `content`, as `grep -n` would print it. */
-export function findViolations(path: string, content: string): string[] {
-  if (DEFINING_FILES.test(path)) return []
-  return content.split('\n').flatMap((line, i) =>
-    line.includes(NEEDLE) && !ALLOWED_LINES.some((allowed) => allowed.test(line)) ? [`${path}:${i + 1}:${line}`] : [],
+/** Net `{` minus `}` in `line`, outside its string and char literals and comments. */
+const braces = (line: string): number =>
+  [...line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|\/\/.*|\/\*.*?\*\//g, '')].reduce(
+    (depth, c) => depth + (c === '{' ? 1 : c === '}' ? -1 : 0),
+    0,
   )
+
+/**
+ * `path:line:text` for every raw label in `content`, as `grep -n` would print it.
+ * A Rust `#[cfg(test)] mod` ends where its braces balance, or at the first line
+ * that is just `}` at the indent of the `mod`, whichever comes first: a miscount
+ * can only end the skip early (more is read), never run past the module.
+ */
+export function findViolations(path: string, content: string): string[] {
+  if (!SOURCE_FILE.test(path) || DEFINING_FILES.test(path)) return []
+  const rust = path.endsWith('.rs')
+  const out: string[] = []
+  let testMod: { indent: string; depth: number } | undefined
+  let afterCfgTest = false
+  content.split('\n').forEach((line, index) => {
+    if (testMod) {
+      testMod.depth += braces(line)
+      if (testMod.depth <= 0 || line === `${testMod.indent}}`) testMod = undefined
+      return
+    }
+    const mod = rust && afterCfgTest ? MOD_OPEN.exec(line) : null
+    afterCfgTest = rust && CFG_TEST.test(line)
+    if (mod) {
+      const depth = braces(line)
+      if (depth > 0) testMod = { indent: mod[1], depth }
+    } else if (!(COMMENT_START.test(line) && !CODE_AFTER_COMMENT.test(line)) && RAW_LABEL.test(line)) out.push(`${path}:${index + 1}:${line}`)
+  })
+  return out
 }
 
 export interface ScanResult {

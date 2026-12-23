@@ -11,7 +11,7 @@
  * RULES:
  * 1. NEVER use raw string literals for crypto contexts — import from here
  * 2. New crypto operations MUST add a new constant to crypto-labels.json before implementation
- * 3. All constants are prefixed with 'llamenos:' for collision avoidance
+ * 3. All constants share the llamenos namespace prefix for collision avoidance
  */
 
 export const LABEL_NOTE_KEY = 'llamenos:note-key'
@@ -117,6 +117,7 @@ export const LABEL_DEVICE_PROVISION_CLAIM = 'llamenos:device-provision-claim:v1'
 export const LABEL_AUDIT_USER_KEY_SERVER_SEAL = 'llamenos:audit-user-key-server-seal:v1'
 export const HMAC_BAN_PREFIX = 'llamenos:ban:'
 export const LABEL_BAN_KEY_DERIVE = 'llamenos:ban-key-derive:v1'
+export const LABEL_BAN_KEY_FINGERPRINT = 'llamenos:ban-key-fingerprint:v1'
 export const LABEL_CALLER_NUMBER_SEAL = 'llamenos:caller-number-seal:v1'
 export const HMAC_MESSAGING_CONTACT_PREFIX = 'llamenos:messaging-contact:'
 export const LABEL_MESSAGING_CONTACT_HUB_KEY = 'llamenos:messaging-contact-hub-key:v1'

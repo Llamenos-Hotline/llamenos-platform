@@ -1,5 +1,8 @@
 import { useEffect, useCallback } from 'react'
 
+/** The app's deep-link scheme (apps/desktop/src/deep_link.rs). */
+const APP_SCHEME = 'llamenos'
+
 /**
  * Hook to handle OAuth deep link callbacks.
  * Supports both Tauri deep links (llamenos://oauth/callback) and
@@ -13,7 +16,7 @@ export function useOAuthDeepLinkHandler() {
         const parsed = new URL(url)
 
         // Validate the callback origin — only accept expected schemes
-        const allowedProtocols = ['llamenos:', 'http:', 'https:']
+        const allowedProtocols = [`${APP_SCHEME}:`, 'http:', 'https:']
         if (!allowedProtocols.includes(parsed.protocol)) {
           return // Reject unexpected origins
         }

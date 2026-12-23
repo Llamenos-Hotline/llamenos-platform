@@ -12,7 +12,7 @@ export const APP_API_VERSION = 1
  * Event name dispatched on window when the server requires a newer client version.
  * The UpdateRequiredScreen listens for this event.
  */
-export const UPDATE_REQUIRED_EVENT = 'llamenos:update-required'
+export const UPDATE_REQUIRED_EVENT = 'llamenos-update-required'
 
 export interface UpdateRequiredDetail {
   minVersion: number

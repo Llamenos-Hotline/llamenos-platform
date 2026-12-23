@@ -325,6 +325,12 @@ pub const LABEL_AUDIT_USER_KEY_SERVER_SEAL: &str = "llamenos:audit-user-key-serv
 /// file-only BAN_HASH_KEY, so a hub's digests cannot be compared with another hub's or the platform's.
 pub const LABEL_BAN_KEY_DERIVE: &str = "llamenos:ban-key-derive:v1";
 
+/// The fixed public input whose ban digest fingerprints BAN_HASH_KEY (#2829) — OPRF `Evaluate`
+/// under the `ban-key-fingerprint` scope's key (`LABEL_BAN_KEY_DERIVE:ban-key-fingerprint`).
+/// The server stores the result beside the ban digests so a boot can tell the key it was handed
+/// is the key they were made under; it is not a digest of any number (#3965).
+pub const LABEL_BAN_KEY_FINGERPRINT: &str = "llamenos:ban-key-fingerprint:v1";
+
 /// Per-hub messaging-thread key derivation — HKDF info = `label:hubId` (or `label:global` for
 /// the hub-less webhook path). Derives the HMAC key behind a conversation's contact hash from
 /// the file-only MESSAGING_HASH_KEY, so one hub's thread hashes cannot be compared with another's.
@@ -788,6 +794,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_V2_INDEX_COMMIT, // 130
     // 131: wire spec §7 (#2961)
     LABEL_V2_INDEX_WRAP, // 131
+    // 132: Fixed input of the BAN_HASH_KEY fingerprint (#2829, #3965)
+    LABEL_BAN_KEY_FINGERPRINT, // 132
 ];
 
 /// Look up a label string by its registry index.
@@ -983,6 +991,7 @@ mod tests {
         );
         assert_eq!(HMAC_BAN_PREFIX, "llamenos:ban:");
         assert_eq!(LABEL_BAN_KEY_DERIVE, "llamenos:ban-key-derive:v1");
+        assert_eq!(LABEL_BAN_KEY_FINGERPRINT, "llamenos:ban-key-fingerprint:v1");
         assert_eq!(LABEL_CALLER_NUMBER_SEAL, "llamenos:caller-number-seal:v1");
         assert_eq!(LABEL_USER_PHONE_SEAL, "llamenos:user-phone-seal:v1");
         assert_eq!(
@@ -1085,6 +1094,7 @@ mod tests {
         assert_eq!(id_to_label(119), Some(LABEL_USER_NAME_SEAL));
         assert_eq!(id_to_label(120), Some(LABEL_INVITE_CONTACT_SEAL));
         assert_eq!(id_to_label(121), Some(LABEL_DEVICE_NAME_SEAL));
+        assert_eq!(id_to_label(132), Some(LABEL_BAN_KEY_FINGERPRINT));
     }
 
     /// Verify bidirectional lookup (skipping tombstoned indices).

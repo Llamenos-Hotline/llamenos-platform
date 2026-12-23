@@ -73,7 +73,7 @@ function wsProxyTarget(): string {
  */
 function servePinnedOnnxRuntime(): Plugin {
   return {
-    name: 'llamenos:pinned-onnx-runtime',
+    name: 'llamenos-pinned-onnx-runtime',
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
         if (req.url?.startsWith('/models/ort/')) req.url = req.url.split('?')[0]
