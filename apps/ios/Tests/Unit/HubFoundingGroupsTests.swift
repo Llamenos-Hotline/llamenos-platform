@@ -17,6 +17,8 @@ private final class FoundingStubURLProtocol: URLProtocol {
     private static var grants: [Any] = []
     /// The number of `group_epoch` appends the server refuses before it stores one.
     private static var refuseKeyringAppends = 0
+    /// What `GET /api/hubs/:hubId/bundles` serves once the hub exists; nil answers 404.
+    private static var hubBundles: [String: Any]?
 
     static func reset(userChains: [String: [Any]], bundles: [[String: Any]], catalogVersion: Int, refuseKeyringAppends: Int = 0) {
         lock.lock(); defer { lock.unlock() }
@@ -27,6 +29,14 @@ private final class FoundingStubURLProtocol: URLProtocol {
         hubId = ""
         links = []
         grants = []
+        hubBundles = nil
+    }
+
+    /// Serve `bundles`, said to be expanded at `catalogVersion`, from the created hub's
+    /// `GET /api/hubs/:hubId/bundles` — the sets a bundle policy is signed from.
+    static func serveHubBundles(_ bundles: [[String: Any]], catalogVersion: Int) {
+        lock.lock(); defer { lock.unlock() }
+        hubBundles = ["bundles": bundles, "catalogVersion": catalogVersion]
     }
 
     /// The `body.type` of every stored link, in seq order.
@@ -85,6 +95,8 @@ private final class FoundingStubURLProtocol: URLProtocol {
             }
         } else if path == "/api/hubs/\(Self.hubId)/chain" {
             reply = ["hubId": Self.hubId, "links": Self.links, "head": NSNull(), "hasMore": false]
+        } else if path == "/api/hubs/\(Self.hubId)/bundles", let served = Self.hubBundles {
+            reply = served
         } else if path == "/api/hubs/\(Self.hubId)/keys/grants" {
             reply = ["grants": Self.grants]
         } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
@@ -279,5 +291,53 @@ final class HubFoundingGroupsTests: XCTestCase {
         // A custom role's set is bounded by the signer's own permissions, not by a shipped one.
         let custom = HubFoundingBundle(bundle: "role-custom", permissions: ["calls:answer"])
         XCTAssertNoThrow(try HubChainService.assertSignable([custom], servedAt: 1, catalogVersion: 1))
+    }
+
+    // MARK: - #3949: setMemberBundles signs a server-named set only at the verified chain's catalogue
+
+    /// Found a hub through the real entry point, so the chain this device verifies is at the
+    /// catalogue the crate's genesis pins; return the service, the hub and its links so far.
+    private func foundedHub() async throws -> (service: HubChainService, hubId: String, pinned: Int, links: [String]) {
+        let (service, _, _, userChains) = try makeService()
+        let pinned = try service.vocabulary().catalogVersion
+        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), catalogVersion: pinned)
+        _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+        let hubId = FoundingStubURLProtocol.hubId
+        XCTAssertEqual(try XCTUnwrap(service.verified(hubId: hubId)).state.catalogVersion, pinned)
+        XCTAssertFalse(try XCTUnwrap(service.verified(hubId: hubId)).state.bundles.contains { $0.bundle == "role-reporter" })
+        return (service, hubId, pinned, FoundingStubURLProtocol.linkTypes)
+    }
+
+    func testSetMemberBundlesNeverSignsABundleExpandedAtACatalogueTheVerifiedChainIsNotAt() async throws {
+        let (service, hubId, pinned, before) = try await foundedHub()
+        // The server answers at an older catalogue than the chain this device verified.
+        let older = pinned - 1
+        let reporter = try XCTUnwrap(ShippedRoles.permissions(of: "role-reporter", at: older))
+        FoundingStubURLProtocol.serveHubBundles([["bundle": "role-reporter", "permissions": reporter]], catalogVersion: older)
+
+        do {
+            try await service.setMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64), bundleIds: ["role-reporter"])
+            XCTFail("A bundle expanded at a catalogue the verified chain is not at must not be signed")
+        } catch HubChainService.RoleWriteError.catalogMismatch(let served, let expected) {
+            XCTAssertEqual(served, older)
+            XCTAssertEqual(expected, pinned)
+        }
+        XCTAssertEqual(FoundingStubURLProtocol.linkTypes, before, "No link is appended")
+    }
+
+    func testSetMemberBundlesNeverSignsAShippedRoleWidenedBeyondItsOwnSet() async throws {
+        let (service, hubId, pinned, before) = try await foundedHub()
+        // The server answers at the chain's catalogue, but widens the shipped role.
+        let reporter = try XCTUnwrap(ShippedRoles.permissions(of: "role-reporter", at: pinned))
+        XCTAssertFalse(reporter.contains("notes:read-all"))
+        FoundingStubURLProtocol.serveHubBundles([["bundle": "role-reporter", "permissions": reporter + ["notes:read-all"]]], catalogVersion: pinned)
+
+        do {
+            try await service.setMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64), bundleIds: ["role-reporter"])
+            XCTFail("A shipped role's set beyond its own must not be signed")
+        } catch HubChainService.RoleWriteError.notTheRolesOwn(let bundle) {
+            XCTAssertEqual(bundle, "role-reporter")
+        }
+        XCTAssertEqual(FoundingStubURLProtocol.linkTypes, before, "No link is appended")
     }
 }
