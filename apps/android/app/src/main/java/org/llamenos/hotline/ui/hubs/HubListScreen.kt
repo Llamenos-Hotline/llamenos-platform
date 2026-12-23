@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
+import org.llamenos.hotline.hub.GroupKeysService
 import org.llamenos.hotline.model.Hub
 import org.llamenos.hotline.ui.components.EmptyState
 import org.llamenos.hotline.util.DateFormatUtils
@@ -71,6 +72,7 @@ fun HubListScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val activeHubId by viewModel.activeHubId.collectAsState()
+    val foundingGroups by viewModel.foundingGroups.collectAsState()
 
     Scaffold(
         topBar = {
@@ -171,6 +173,7 @@ fun HubListScreen(
                             HubCard(
                                 hub = hub,
                                 isActive = hub.id == activeHubId,
+                                foundingGroups = foundingGroups[hub.id],
                                 onClick = { viewModel.switchHub(hub) },
                             )
                         }
@@ -189,6 +192,7 @@ fun HubListScreen(
 private fun HubCard(
     hub: Hub,
     isActive: Boolean,
+    foundingGroups: GroupKeysService.FoundingGroupsProgress?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -276,6 +280,17 @@ private fun HubCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("hub-description"),
+                )
+            }
+
+            // While this device creates the hub's reader groups after founding it (#4000).
+            if (foundingGroups != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.hubs_creating_groups, foundingGroups.created, foundingGroups.total),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("hub-founding-groups"),
                 )
             }
 
