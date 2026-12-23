@@ -22,7 +22,7 @@
  * invite carries, not whose key redeemed it. So an admin decides each one
  * ({@link approvePendingMember}, #3247).
  */
-import type { HubChainState, HubInviteVerified, LinkIntent } from '@protocol/schemas/hub-chain'
+import type { HubChainState, HubChainVerified, HubInviteVerified, LinkIntent } from '@protocol/schemas/hub-chain'
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
@@ -236,8 +236,26 @@ export const maintainOwnUserGroup: AdminJob = {
   id: 'maintain-own-user-group',
   applies: isMember,
   async run(hubId, signer) {
-    await appendKeyringLinks(hubId, signer, ({ state }, head) => nextOwnUserGroupLink(hubId, state, head))
+    await ensureOwnUserGroup(hubId, signer)
   },
+}
+
+/**
+ * Resolves once `signer`'s own user group in `hubId` exists at an epoch that
+ * is not rotation pending: created or rotated here if it is not. Each step
+ * decides on a fresh verification in the hub's queue, so a creation this
+ * device's job already has in flight lands first and is then found, never
+ * made twice.
+ *
+ * Whatever is assigned to a user is sealed to their user group (a claimed
+ * conversation, #3247), and the server refuses to assign to a member who has
+ * none (`assignee_has_no_user_group`). The job makes it on unlock, but that
+ * run is still in flight just after sign-in, and in a hub other admin clients
+ * are appending to it can lose head races for seconds. So an action that
+ * assigns to this device's own user awaits this first instead of racing it.
+ */
+export function ensureOwnUserGroup(hubId: string, signer: string): Promise<HubChainVerified> {
+  return appendKeyringLinks(hubId, signer, ({ state }, head) => nextOwnUserGroupLink(hubId, state, head))
 }
 
 /**

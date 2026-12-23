@@ -17,6 +17,7 @@ import {
   type HubConversation,
 } from '@/lib/api'
 import { freshGeneration, sealReply, threadKeySettled } from '@/lib/thread-keys'
+import { ensureOwnUserGroup } from '@/lib/admin-jobs'
 import { carrierTransmits } from '@protocol/schemas/sealed'
 import { useToast } from '@/lib/toast'
 import { writeFailureMessage } from '@/lib/rekeying'
@@ -116,6 +117,11 @@ function ConversationsPage() {
 
   const handleClaim = useCallback(async (conv: HubConversation) => {
     try {
+      if (!publicKey) throw new Error('no device key')
+      // A claimed thread is sealed to the claimer's own user group, which the
+      // server requires to exist: this device makes it right after sign-in, so
+      // the claim waits for that (or makes it) instead of racing it.
+      await ensureOwnUserGroup(conv.hubId, publicKey)
       // The claim changes the thread's readers: this device's key work begun
       // for the waiting readers lands first, so it is never refused as stale.
       await threadKeySettled(conv.hubId, conv.id)
@@ -124,7 +130,7 @@ function ConversationsPage() {
     } catch {
       toast(t('conversations.claimError', { defaultValue: 'Failed to claim conversation' }), 'error')
     }
-  }, [applyConversation, t, toast])
+  }, [applyConversation, publicKey, t, toast])
 
   const handleClose = useCallback(async (conv: HubConversation) => {
     try {
