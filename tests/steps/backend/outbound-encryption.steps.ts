@@ -147,11 +147,11 @@ Then('the stored message is sealed to its thread at format 2', async ({ world })
   // envelope, and headers that name the thread's key generation or groups.
   expect(row!.crypto_format).toBe(2)
   expect(row!.reader_envelopes).toEqual([])
-  const headers = row!.headers as Array<{ tier: number; rk: number; rid: string; epoch: number; enc: string; ct: string }>
+  const headers = row!.headers as Array<{ tier: number; hk: number; rid: string; epoch: number; enc: string; ct: string }>
   expect(headers.length).toBeGreaterThan(0)
   for (const h of headers) {
     expect(h.tier).toBe(6)
-    expect([1, 2]).toContain(h.rk)
+    expect([1, 2]).toContain(h.hk)
     expect(h.rid).toMatch(/^[0-9a-f]{32}$/)
     expect(h.enc).toMatch(/^[0-9a-f]+$/)
     expect(h.ct).toMatch(/^[0-9a-f]{96}$/)

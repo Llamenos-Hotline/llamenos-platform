@@ -1004,7 +1004,7 @@ describe('the re-wrap queue (§2.7)', () => {
     const rewrapOf = (id: string, t: HubTier) => admin.call<SealedHeader>('rewrap', {
       format: 2, doc: ref(id), tier: 'hub', header: t.headers[0], to: { group: members },
     })
-    const from = { tier: first.headers[0]!.tier, rk: 1, rid: members, epoch: 1 }
+    const from = { tier: first.headers[0]!.tier, hk: 1, rid: members, epoch: 1 }
     const firstTo = rewrapOf('first', first)
     const secondTo = rewrapOf('second', second)
 

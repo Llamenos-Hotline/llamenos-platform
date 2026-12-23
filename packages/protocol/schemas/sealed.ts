@@ -11,7 +11,7 @@
  */
 import { z } from 'zod'
 import { hexBytes, hexBytesBetween, hpkeKeyWrapCtSchema, kemEnc, kemPk } from './common'
-import { chainHeadSchema, hubChainLinkSchema, type HubChainInput, type HubChainLink } from './hub-chain'
+import { chainHeadSchema, hubChainLinkSchema, type GroupEpochReason, type HubChainInput, type HubChainLink } from './hub-chain'
 
 const hex16Schema = hexBytes(16)
 const hex32Schema = hexBytes(32)
@@ -56,10 +56,14 @@ export const docRefSchema = z.object({
 })
 export type DocRef = z.infer<typeof docRefSchema>
 
-/** One header (§2.7). `rk` 1 = group epoch, 2 = thread key. */
+/**
+ * One header (§2.7). `hk`, the header kind: 1 = group epoch, 2 = thread key
+ * (whose `epoch` is the thread-key generation, §2.1). Not the grant field
+ * `rkind` (device, PUK, escrow).
+ */
 export const sealedHeaderSchema = z.object({
   tier: z.number().int().min(1).max(7),
-  rk: z.number().int().min(1).max(2),
+  hk: z.number().int().min(1).max(2),
   rid: hex16Schema,
   epoch: z.number().int().min(1),
   head: chainHeadSchema,
@@ -121,6 +125,21 @@ export const MAX_SEALED_HEADERS = 16
 const MIN_SEALED_BLOB_BYTES = sealedBlobBytesFor(0)
 
 /**
+ * Whether a blob of `bytes` bytes is a padded blob: `2 + 12 + 2^k + 16` with
+ * `k ≥ 9` (§1.3, §2.6). The crate's open refuses any other length as
+ * `padding_bucket`, and so does this boundary: the server rejects an unpadded
+ * blob from a buggy client instead of storing it, so a stored length never
+ * reveals more than the plaintext's bucket.
+ */
+export function isPaddedBlobBytes(bytes: number): boolean {
+  const bucket = bytes - 2 - 12 - 16
+  return Number.isInteger(bucket) && bucket >= MIN_PADDED_BUCKET && (bucket & (bucket - 1)) === 0
+}
+
+/** The closed rejection code of a blob whose length is not a padding bucket. */
+export const PADDING_BUCKET_CODE = 'padding_bucket'
+
+/**
  * A sealed tier: `hex(u16be(format) ‖ nonce ‖ ct ‖ tag)` and one header per reader.
  *
  * The blob is bounded by the largest document type any write carries (a
@@ -129,7 +148,8 @@ const MIN_SEALED_BLOB_BYTES = sealedBlobBytesFor(0)
  */
 export const sealedTierSchema = z.object({
   tier: z.number().int().min(1).max(7),
-  blob: hexBytesBetween(MIN_SEALED_BLOB_BYTES, sealedBlobBytesFor(SEALED_PLAINTEXT_MAX_BYTES.message)),
+  blob: hexBytesBetween(MIN_SEALED_BLOB_BYTES, sealedBlobBytesFor(SEALED_PLAINTEXT_MAX_BYTES.message))
+    .refine(blob => isPaddedBlobBytes(blob.length / 2), PADDING_BUCKET_CODE),
   headers: z.array(sealedHeaderSchema).min(1).max(MAX_SEALED_HEADERS),
 })
 export type SealedTier = z.infer<typeof sealedTierSchema>
@@ -373,7 +393,7 @@ export type StaleHeadersResponse = z.infer<typeof staleHeadersResponseSchema>
  */
 export const rewrapHeaderBodySchema = z.object({
   doc: docRefSchema,
-  from: z.object({ tier: z.number().int(), rk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }),
+  from: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }),
   to: sealedHeaderSchema,
 })
 export type RewrapHeaderBody = z.infer<typeof rewrapHeaderBodySchema>
@@ -476,6 +496,12 @@ export interface V2RotationPending {
   device?: boolean
   /** The members a memberless epoch has gained since its link: its rotation is what grants them. */
   firstMembers: string[]
+  /**
+   * The reason its rotation signs: the cause the chain derives (#3725). The
+   * verifier refuses any other, so every platform's pending-rotation job sends
+   * this and never chooses one itself.
+   */
+  reason: Exclude<GroupEpochReason, 'create' | 'schedule' | 'restore'>
 }
 
 /**
@@ -535,7 +561,7 @@ export interface V2ClientOps {
   rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
-    request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: 'create' | 'removal' | 'schedule' | 'device' }
+    request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: GroupEpochReason }
     /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */
     answer: V2Rotation
   }

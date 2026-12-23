@@ -104,7 +104,7 @@ Then('the stored role\'s sealed value opens to {string} only for the hub\'s memb
   const row = await TestDB.getRow('roles', st.roleId!)
   const blob = row!.sealed_blob as string
   expect(blob, 'the role row carries its sealed value').toBeTruthy()
-  const listed = (await listHubRolesViaApi(request, workerHub)).find(r => r.id === st.roleId) as { sealed?: { format: number; blob: string; headers: Array<{ rk: number; rid: string; epoch: number }> } } | undefined
+  const listed = (await listHubRolesViaApi(request, workerHub)).find(r => r.id === st.roleId) as { sealed?: { format: number; blob: string; headers: Array<{ hk: number; rid: string; epoch: number }> } } | undefined
   const sealed = listed?.sealed
   expect(sealed, 'the hub lists the role with its sealed value').toBeDefined()
   expect(sealed!.blob).toBe(blob)
@@ -112,7 +112,7 @@ Then('the stored role\'s sealed value opens to {string} only for the hub\'s memb
   const epochs = await apiGet<CurrentEpochsResponse>(request, `/hubs/${workerHub}/keys/epochs`)
   const members = epochs.data.groups.find(g => g.kind === MEMBERS_GROUP.kind && g.subject === MEMBERS_GROUP.subject)
   expect(members, 'the hub has a members group').toBeDefined()
-  expect(sealed!.headers.map(h => [h.rk, h.rid, h.epoch])).toEqual([[1, members!.group, members!.epoch]])
+  expect(sealed!.headers.map(h => [h.hk, h.rid, h.epoch])).toEqual([[1, members!.group, members!.epoch]])
   // A member's keyring opens the stored blob to the name and description.
   const stored = { format: sealed!.format, blob, headers: sealed!.headers as never }
   expect(await openHubValueViaApi(request, workerHub, HUB_VALUE_TYPE.role, st.roleId!, stored))

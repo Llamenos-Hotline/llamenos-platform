@@ -91,7 +91,7 @@ const gk = await import('./group-keys')
 const PURPOSE_GROUPS = hubPurposeGroups(CATALOG_VERSION)
 
 function header(over: Partial<SealedHeader> = {}): SealedHeader {
-  return { tier: 4, rk: 1, rid: GROUP, epoch: 1, head: HEAD, enc: '0'.repeat(2240), ct: '0'.repeat(96), ...over }
+  return { tier: 4, hk: 1, rid: GROUP, epoch: 1, head: HEAD, enc: '0'.repeat(2240), ct: '0'.repeat(96), ...over }
 }
 
 function state(over: Partial<HubChainState> = {}): HubChainState {
@@ -161,15 +161,24 @@ describe('nextGroupEpochLink', () => {
   })
 
   it('rotates a group a departed member still reads, with reason removal', async () => {
-    const due = { group: GROUP, kind: 'purpose', subject: 'admin', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [] }
+    const due = { group: GROUP, kind: 'purpose', subject: 'admin', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [], reason: 'removal' as const }
     // A user group is its subject's to sign: listed for the admin to see, never rotated here.
-    const theirs = { group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [] }
+    const theirs = { group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [], reason: 'removal' as const }
     mocks.answers.rotationPending = { pending: [theirs, due] }
     mocks.answers.rotateGroup = { seq: 9 }
     const have = state({ groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))) })
     expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 9 })
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
     expect(gk.groupKeysPendingWork('hub-1')?.rotationPending).toEqual([theirs, due])
+  })
+
+  it('signs the reason the crate derived: a first member is first_member, never removal (#3725)', async () => {
+    const joined = { group: GROUP, kind: 'purpose', subject: 'admin', epoch: 1, departed: [], firstMembers: ['e'.repeat(64)], reason: 'first_member' as const }
+    mocks.answers.rotationPending = { pending: [joined] }
+    mocks.answers.rotateGroup = { seq: 9 }
+    const have = state({ groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))) })
+    expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 9 })
+    expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'first_member' } })
   })
 
   it('answers null once every group exists and none is pending rotation', async () => {
@@ -251,14 +260,14 @@ describe('nextOwnUserGroupLink', () => {
   it('signs nothing once it exists and is not due a rotation', async () => {
     const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
     // Another member's user group being due is not this device's to sign.
-    mocks.answers.rotationPending = { pending: [{ group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [] }] }
+    mocks.answers.rotationPending = { pending: [{ group: '9'.repeat(32), kind: 'user', subject: 'd'.repeat(64), epoch: 1, departed: [''], firstMembers: [], reason: 'removal' as const }] }
     expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toBeNull()
     expect(mocks.calls.map(c => c.op)).toEqual(['rotationPending'])
   })
 
   it('rotates it, with reason removal, when the crate says it is due', async () => {
     const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
-    mocks.answers.rotationPending = { pending: [{ group: GROUP, kind: 'user', subject: USER, epoch: 1, departed: [''], firstMembers: [] }] }
+    mocks.answers.rotationPending = { pending: [{ group: GROUP, kind: 'user', subject: USER, epoch: 1, departed: [''], firstMembers: [], reason: 'removal' as const }] }
     mocks.answers.rotateGroup = { seq: 7 }
     expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toEqual({ seq: 7 })
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
@@ -335,7 +344,7 @@ describe('rewrapStaleHeaders (A4)', () => {
     mocks.answers.rewrap = moved
     expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
     expect(mocks.calls[0]).toEqual({ op: 'rewrap', request: { format: 2, doc, tier: 'hub', header: old, to: { group: GROUP } } })
-    expect(mocks.rewraps).toEqual([{ doc, from: { tier: 4, rk: 1, rid: GROUP, epoch: 1 }, to: moved }])
+    expect(mocks.rewraps).toEqual([{ doc, from: { tier: 4, hk: 1, rid: GROUP, epoch: 1 }, to: moved }])
   })
 
   it('leaves pending a header this device holds no secret for, and one that lost the race', async () => {
@@ -354,7 +363,7 @@ describe('rewrapStaleHeaders (A4)', () => {
   })
 
   it('never re-wraps a thread-key header: a thread generation is not an epoch', async () => {
-    mocks.stale = [{ doc, header: header({ rk: 2 }) }]
+    mocks.stale = [{ doc, header: header({ hk: 2 }) }]
     expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 0, pending: 1 })
     expect(mocks.calls).toEqual([])
   })

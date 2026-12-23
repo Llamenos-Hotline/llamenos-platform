@@ -1161,7 +1161,7 @@ export class ConversationsService {
     let sealed: SealedTier
     if ('sealed' in content) {
       sealed = content.sealed
-      if (sealed.headers.every(h => h.rk === 1)) {
+      if (sealed.headers.every(h => h.hk === 1)) {
         await this.keys.assertUserSealedToGroups(conversation.hubId, sealed.headers, readers, tx, pending)
       } else {
         await this.keys.assertSealedToFreshThread(conversation.hubId, conversation.id, sealed, readers, tx, pending)

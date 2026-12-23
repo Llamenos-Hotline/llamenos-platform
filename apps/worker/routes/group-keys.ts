@@ -139,12 +139,12 @@ routes.post('/headers/rewrap',
     if (doc.hub !== hubId) {
       return c.json({ error: 'A re-wrap names a document of the hub it is posted to', code: 'invalid_rewrap' }, 400)
     }
-    if (to.tier !== from.tier || to.rk !== from.rk || to.rid !== from.rid || to.epoch <= from.epoch) {
+    if (to.tier !== from.tier || to.hk !== from.hk || to.rid !== from.rid || to.epoch <= from.epoch) {
       return c.json({ error: 'A re-wrap keeps the tier and recipient and moves to a later epoch', code: 'invalid_rewrap' }, 400)
     }
     // Thread-key headers never move by re-wrap: a claim or transfer mints a
     // new generation (§2.7). Only group headers are re-wrapped.
-    if (to.rk !== 1) {
+    if (to.hk !== 1) {
       return c.json({ error: 'Only group-epoch headers are re-wrapped; a thread moves by a new generation', code: 'invalid_rewrap' }, 400)
     }
     // A re-wrap moves a header to its group's CURRENT epoch, never anywhere else.

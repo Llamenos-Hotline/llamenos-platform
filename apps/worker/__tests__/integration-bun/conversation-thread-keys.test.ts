@@ -353,7 +353,7 @@ describe('an inbound message (#1034, wire §2.7 rule 1)', () => {
     expect(g1!.sealed.headers.map(h => h.rid).sort()).toEqual([sms.group, admins.group].sort())
 
     const [header] = await headersOf(r.conversationId, r.messageId)
-    expect(header).toMatchObject({ rk: 2, epoch: 1, tier: 6 })
+    expect(header).toMatchObject({ hk: 2, epoch: 1, tier: 6 })
 
     expect(await admin.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
     expect(await vol1.read(hubId, r.conversationId, r.messageId)).toBe('I need help tonight')
@@ -395,7 +395,7 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
 
     // Inbound now seals to generation 2, which every responder adopts.
     const second = await receive(hubId, contact, 'second')
-    expect((await headersOf(conv, second.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect((await headersOf(conv, second.messageId))[0]).toMatchObject({ hk: 2, epoch: 2 })
     expect(await vol1.read(hubId, conv, second.messageId)).toBe('second')
 
     // A claim by someone whose app has not created their user group is refused, naming why.
@@ -407,7 +407,7 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
     const third = await receive(hubId, contact, 'after the claim')
     const userGroup = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
     const admins = await groupId(hubId, ADMINS)
-    expect((await headersOf(conv, third.messageId)).map(h => [h.rk, h.rid]).sort()).toEqual([[1, admins.group], [1, userGroup.group]].sort())
+    expect((await headersOf(conv, third.messageId)).map(h => [h.hk, h.rid]).sort()).toEqual([[1, admins.group], [1, userGroup.group]].sort())
     expect(await vol1.read(hubId, conv, third.messageId)).toBe('after the claim')
     expect(await admin.read(hubId, conv, third.messageId)).toBe('after the claim')
     expect(await vol2.read(hubId, conv, third.messageId)).toBe('refused:no_held_epoch')
@@ -439,7 +439,7 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
 
     // Inbound goes to the fresh generation 3 again.
     const fourth = await receive(hubId, contact, 'thank you')
-    expect((await headersOf(conv, fourth.messageId))[0]).toMatchObject({ rk: 2, epoch: 3 })
+    expect((await headersOf(conv, fourth.messageId))[0]).toMatchObject({ hk: 2, epoch: 3 })
     expect(await vol1.read(hubId, conv, fourth.messageId)).toBe('thank you')
     expect(await vol2.read(hubId, conv, fourth.messageId)).toBe('refused:no_held_epoch')
   }, SCENARIO_MS)
@@ -520,7 +520,7 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
     // The waiting thread's generation 1 is sealed to the old responders epoch:
     // stale, so the server seals straight to the current epochs.
     const after = await receive(hubId, contact, 'after the removal')
-    expect((await headersOf(before.conversationId, after.messageId)).every(h => h.rk === 1)).toBe(true)
+    expect((await headersOf(before.conversationId, after.messageId)).every(h => h.hk === 1)).toBe(true)
     expect(await vol2.read(hubId, before.conversationId, after.messageId)).toBe('refused:no_held_epoch')
     expect(await vol1.read(hubId, before.conversationId, after.messageId)).toBe('after the removal')
 
@@ -535,7 +535,7 @@ describe('the removal gate, server half (#2974 stage 2)', () => {
     expect(((await service.putThreadGeneration(before.conversationId, vol1.pubkey, smuggled).catch(e => e)) as V2RejectedError).reason).toBe('stale_epoch')
     await service.putThreadGeneration(before.conversationId, vol1.pubkey, honest)
     const later = await receive(hubId, contact, 'on the new generation')
-    expect((await headersOf(before.conversationId, later.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect((await headersOf(before.conversationId, later.messageId))[0]).toMatchObject({ hk: 2, epoch: 2 })
     expect(await vol2.read(hubId, before.conversationId, later.messageId)).toBe('refused:no_held_epoch')
     expect(await vol1.read(hubId, before.conversationId, later.messageId)).toBe('on the new generation')
 
@@ -593,7 +593,7 @@ describe('a pending rotation stalls only what exists in the app alone (#3247, op
     // The caller's message is accepted too, as it always was.
     const inbound = await receive(hubId, contact, 'are you there?')
     for (const id of [clientSealed.id, serverSealed.id, inbound.messageId]) {
-      expect((await headersOf(conv, id))[0]).toMatchObject({ rk: 2, epoch: 2 })
+      expect((await headersOf(conv, id))[0]).toMatchObject({ hk: 2, epoch: 2 })
     }
 
     // The admin's app rotates and grants. What went out in the window stays
@@ -694,7 +694,7 @@ describe('a generation whose signer left takes nothing new, and inbound still la
     const g2 = dev2.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: [SMS, ADMINS] })
     await service.putThreadGeneration(conv, dev2.pubkey, g2)
     const before = await receive(hubId, contact, 'before they left')
-    expect((await headersOf(conv, before.messageId))[0]).toMatchObject({ rk: 2, epoch: 2 })
+    expect((await headersOf(conv, before.messageId))[0]).toMatchObject({ hk: 2, epoch: 2 })
 
     if (leave === 'device') {
       await appendUserLink(vol2, 'device_remove', { type: 'device_remove', deviceId: `${dev2.name}`, devicePubkey: bytesToHex(ed25519.getPublicKey(dev2.signingSeed)) })
@@ -707,7 +707,7 @@ describe('a generation whose signer left takes nothing new, and inbound still la
     const after = await receive(hubId, contact, 'are you still there?')
     const sms = await groupId(hubId, SMS)
     const admins = await groupId(hubId, ADMINS)
-    expect((await headersOf(conv, after.messageId)).map(h => [h.rk, h.rid]).sort()).toEqual([[1, admins.group], [1, sms.group]].sort())
+    expect((await headersOf(conv, after.messageId)).map(h => [h.hk, h.rid]).sort()).toEqual([[1, admins.group], [1, sms.group]].sort())
     await vol1.sync(hubId)
     await admin.sync(hubId)
     expect(await vol1.read(hubId, conv, after.messageId)).toBe('are you still there?')
@@ -730,7 +730,7 @@ describe('a generation whose signer left takes nothing new, and inbound still la
     const g3 = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [SMS, ADMINS] })
     await service.putThreadGeneration(conv, vol1.pubkey, g3)
     const next = await receive(hubId, contact, 'thank you')
-    expect((await headersOf(conv, next.messageId))[0]).toMatchObject({ rk: 2, epoch: 3 })
+    expect((await headersOf(conv, next.messageId))[0]).toMatchObject({ hk: 2, epoch: 3 })
     expect(await admin.read(hubId, conv, next.messageId)).toBe('thank you')
   }, SCENARIO_MS)
 
@@ -834,7 +834,7 @@ describe('removal of a responder releases their threads (#2961 Model 3)', () => 
     expect(await service.getById(theirs.conversationId)).toMatchObject({ assignedTo: vol1.pubkey, status: 'active' })
     const between = await receive(hubId, contact, 'before the admin device acts')
     const betweenHeaders = await headersOf(conv, between.messageId)
-    expect(betweenHeaders.every(h => h.rk === 1)).toBe(true)
+    expect(betweenHeaders.every(h => h.hk === 1)).toBe(true)
     expect(betweenHeaders.map(h => h.rid)).not.toContain(userGroup.group)
 
     await rotateAfterRemoval(hubId, admin)
@@ -925,7 +925,7 @@ describe('deactivation releases and refuses thread assignment (#3247 review)', (
     await rotateAfterRemoval(hubId, admin)
     for (const client of [admin, vol1, vol2]) await client.sync(hubId)
     const inbound = await receive(hubId, contact, 'after deactivation')
-    expect((await headersOf(conv, inbound.messageId)).every(h => h.rk === 1)).toBe(true)
+    expect((await headersOf(conv, inbound.messageId)).every(h => h.hk === 1)).toBe(true)
     await vol2.sync(hubId)
     expect(await vol2.read(hubId, conv, inbound.messageId)).toBe('after deactivation')
     expect(await vol1.open(hubId, conv, inbound.messageId)).toBe('refused:no_held_epoch')
@@ -950,7 +950,7 @@ describe('erasure of a responder (#2961 Model 3)', () => {
     const between = await receive(hubId, contact, 'before the admin device acts')
     const betweenHeaders = await headersOf(conv, between.messageId)
     // Sealed straight to groups, never to the generation the erased member minted.
-    expect(betweenHeaders.every(h => h.rk === 1)).toBe(true)
+    expect(betweenHeaders.every(h => h.hk === 1)).toBe(true)
     expect(betweenHeaders.map(h => h.rid)).not.toContain(userGroup.group)
     // Nor may it be handed back to them while the chain still lists them.
     expect(await service.update(conv, { assignedTo: vol1.pubkey }).catch(e => e)).toMatchObject({ status: 409, code: 'assignee_erased' })
@@ -961,7 +961,7 @@ describe('erasure of a responder (#2961 Model 3)', () => {
     for (const c of [admin, vol1, vol2]) await c.sync(hubId)
 
     const after = await receive(hubId, contact, 'after the erasure')
-    expect((await headersOf(conv, after.messageId)).every(h => h.rk === 1)).toBe(true)
+    expect((await headersOf(conv, after.messageId)).every(h => h.hk === 1)).toBe(true)
     // vol1's keyring keeps the thread key it minted and every epoch it was granted.
     expect(await vol1.open(hubId, conv, after.messageId)).toBe('refused:no_held_epoch')
     expect(await vol2.open(hubId, conv, after.messageId)).toBe('after the erasure')

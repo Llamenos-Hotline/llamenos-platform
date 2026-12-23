@@ -99,7 +99,7 @@ describe('HubShredService.execute', () => {
     }
     await fresh.db.insert(schema.groupGrants).values(grant)
     await fresh.db.insert(schema.sealedDocumentHeaders).values({
-      hubId, docId: `doc-${hubId}`, typeRef: 'tag', schemaVersion: 1, tier: 4, rk: 1, rid: '00'.repeat(16),
+      hubId, docId: `doc-${hubId}`, typeRef: 'tag', schemaVersion: 1, tier: 4, hk: 1, rid: '00'.repeat(16),
       epoch: 1, headSeq: 1, headHash: '33'.repeat(32), enc: 'e', ct: 'c',
     })
     await fresh.db.insert(schema.indexKeyWraps).values({ hubId, groupId: '00'.repeat(16), version: 1, epoch: 1, enc: 'e', ct: 'c' })
@@ -151,7 +151,7 @@ describe('HubShredService.execute', () => {
     const hubId = await createHub()
     const [conversation] = await fresh.db.insert(schema.conversations).values({ hubId }).returning()
     const header = {
-      tier: 2, rk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '33'.repeat(32) }, enc: 'e', ct: 'c',
+      tier: 2, hk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '33'.repeat(32) }, enc: 'e', ct: 'c',
     }
     const [message] = await fresh.db
       .insert(schema.messages)

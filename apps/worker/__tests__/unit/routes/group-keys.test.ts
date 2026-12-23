@@ -13,10 +13,10 @@ import { serviceErrorHandler } from '../../helpers/service-error-handler'
 vi.mock('@worker/lib/ws-events', () => ({ publishEvent: vi.fn() }))
 
 const HUB = 'hub-1'
-const header = { tier: 4, rk: 1, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }
+const header = { tier: 4, hk: 1, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }
 const rewrap = {
   doc: { hub: HUB, typeRef: 'tag', doc: 'ab'.repeat(16), schemaVersion: 1 },
-  from: { tier: 4, rk: 1, rid: header.rid, epoch: 1 },
+  from: { tier: 4, hk: 1, rid: header.rid, epoch: 1 },
   to: header,
 }
 
