@@ -16,18 +16,20 @@
  *
  *   bun test packages/protocol/tools/trust-snapshot.test.ts
  */
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { X509Certificate, createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseDocument, stringify } from 'yaml'
+import { cleanupTmpDirs, tmpDir } from '../../../tests/helpers/tmp'
 import {
   SIGNOFF_LEDGER_PATH, SNAPSHOT_PATH, TrustExtractionError, diffSnapshots, extractTrustSnapshot, fsReader, functionBodies, gitReader,
   controlDelta, parsePlist, parseXml, readSignoffs, releaseVerdict, RELEASE_CONTROL_FILES, resolveMode, readLedger, serializeSnapshot, snapshotDigest, stripComments, stripRustTests,
   type TreeReader, type TrustSnapshot,
 } from './trust-snapshot'
+
+afterAll(cleanupTmpDirs)
 
 const ROOT = resolve(import.meta.dir, '..', '..', '..')
 const real = fsReader(ROOT)
@@ -108,7 +110,7 @@ describe('the committed snapshot', () => {
   })
 
   test('reads the same from git objects as from the working tree', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'trust-git-'))
+    const dir = tmpDir('trust-git-')
     for (const f of real.list(PREFIXES)) {
       mkdirSync(dirname(join(dir, f)), { recursive: true })
       cpSync(join(ROOT, f), join(dir, f))
