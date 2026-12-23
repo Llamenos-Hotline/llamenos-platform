@@ -62,6 +62,17 @@ class HubChainViewModel @Inject constructor(
 }
 
 /**
+ * Verify the active hub's chain whenever the active hub changes. The main screen runs
+ * this once, whichever tab is shown: [HubChainBanner] is composed in different places on
+ * different tabs (#4025), and a re-entry must not ask for another verification.
+ */
+@Composable
+fun HubChainLoader(viewModel: HubChainViewModel) {
+    val hubId by viewModel.activeHubId.collectAsState()
+    LaunchedEffect(hubId) { hubId?.let { viewModel.ensureLoaded(it) } }
+}
+
+/**
  * The active hub's authority-chain alerts (#2963): a fork or a refused
  * (unauthorised or invalid) chain — sealing in the hub has stopped — a server
  * that is behind this device after a restore from a backup (#3717), with the
@@ -73,7 +84,6 @@ class HubChainViewModel @Inject constructor(
 fun HubChainBanner(viewModel: HubChainViewModel) {
     val hubId by viewModel.activeHubId.collectAsState()
     val statuses by viewModel.statuses.collectAsState()
-    LaunchedEffect(hubId) { hubId?.let { viewModel.ensureLoaded(it) } }
     val scope = rememberCoroutineScope()
     var running by remember(hubId) { mutableStateOf(false) }
     var failed by remember(hubId) { mutableStateOf(false) }
