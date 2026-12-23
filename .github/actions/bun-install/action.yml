@@ -84,8 +84,11 @@ runs:
       id: key
       if: inputs.cache == 'restore'
       shell: bash
+      # The key covers the lockfile AND the patches: bun caches a patched package under
+      # the patch's hash, so a patch-only change must move the key (#3998).
       run: |
-        echo "key=bun-install-v1-${RUNNER_OS}-${RUNNER_ARCH}-bun$(bun --version)-$(sha256sum bun.lock | cut -c1-32)" >> "$GITHUB_OUTPUT"
+        shopt -s nullglob
+        echo "key=bun-install-v1-${RUNNER_OS}-${RUNNER_ARCH}-bun$(bun --version)-$(cat bun.lock scripts/ci/patches/* | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
 
     - name: Restore dependency cache (read-only)
       id: cache
