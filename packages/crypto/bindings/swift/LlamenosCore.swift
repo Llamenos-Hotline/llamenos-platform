@@ -4509,6 +4509,19 @@ public func mobileWakeKeyPubkey()throws  -> String  {
     )
 })
 }
+/**
+ * The fingerprint of the Ed25519 signing key `signing_pubkey_hex` (64 hex
+ * characters, either case). Refuses with `InvalidPublicKey` anything that is
+ * not 32 bytes encoding a point on the curve: a fingerprint of a non-key would
+ * give an admin a number to compare for a member that cannot exist.
+ */
+public func memberKeyFingerprint(signingPubkeyHex: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_member_key_fingerprint(
+        FfiConverterString.lower(signingPubkeyHex),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -4787,6 +4800,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey() != 39092) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_member_key_fingerprint() != 36670) {
         return InitializationResult.apiChecksumMismatch
     }
 
