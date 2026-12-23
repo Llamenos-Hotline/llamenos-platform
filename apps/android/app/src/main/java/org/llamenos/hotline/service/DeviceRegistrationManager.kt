@@ -21,6 +21,7 @@ import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.di.ApplicationScope
+import org.llamenos.hotline.hub.OwnUserChain
 import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.RegisterDeviceRequest
 import org.llamenos.protocol.AppendSigchainLinkBody
@@ -130,6 +131,11 @@ class DeviceRegistrationManager @Inject constructor(
         if (verifiedKemKey == kem) return@withLock Result.success(Unit)
         try {
             var links = apiService.getSigchain(user).links
+            // A server restored from a backup — its chain a strict prefix of the one this
+            // device verified — is behind, not rolled back: it gets the lost links back,
+            // exactly as this device verified them, before anything is judged (#3729).
+            val own = OwnUserChain(keyValueStore, apiService)
+            if (own.resubmitLost(user, rawLinks(links))) links = apiService.getSigchain(user).links
             val known = verifiedHead(user)
             if (known != null) {
                 // Never take a server's word that the chain shrank: a chain that
@@ -148,6 +154,7 @@ class DeviceRegistrationManager @Inject constructor(
             }
             val verified = verifyAuthorises(user, links)
             recordHead(user, verified)
+            if (verified.headSeq.toInt() == links.size) own.store(user, rawLinks(links))
             assertNamesHeldKemKey(verified, user, kem)
             verifiedKemKey = kem
             Result.success(Unit)
@@ -174,6 +181,11 @@ class DeviceRegistrationManager @Inject constructor(
         }
         return seq to parts[2]
     }
+
+    /** The server's links as the JSON records it served — the shape [OwnUserChain] holds and re-submits. */
+    private fun rawLinks(links: List<SigchainResponseLink>) = links.map { linkJson.encodeToJsonElement(SigchainResponseLink.serializer(), it) }
+
+    private val linkJson = Json { explicitNulls = false }
 
     private fun recordHead(user: String, verified: org.llamenos.core.SigchainVerifiedState) {
         keyValueStore.store(KeystoreService.KEY_SIGCHAIN_HEAD, "$user:${verified.headSeq}:${verified.headHash}")

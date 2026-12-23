@@ -1,0 +1,116 @@
+package org.llamenos.hotline.hub
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.crypto.KeyValueStore
+
+/**
+ * This device's own user chain, as it last verified it, held beside the verified head
+ * (#3729). A server restored from a backup serves a STRICT prefix of it: that server is
+ * behind, not rolled back, and the links it lost are re-submitted — each exactly as this
+ * device verified it, before any hub link that pins them — instead of the restore being
+ * read as a rollback ([org.llamenos.hotline.service.DeviceRegistrationManager]) or this
+ * device signing on the server's older head ([HubChainService]).
+ */
+class OwnUserChain(
+    private val keyValueStore: KeyValueStore,
+    private val apiService: ApiService,
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** The held chain and its user, or null when none was recorded. An unreadable record throws. */
+    fun held(): Pair<String, List<JsonElement>>? {
+        val raw = keyValueStore.retrieve(KEY_OWN_USER_CHAIN) ?: return null
+        val obj = json.parseToJsonElement(raw).jsonObject
+        val user = obj["user"]?.jsonPrimitive?.contentOrNull ?: throw IllegalStateException("The held own user chain cannot be read")
+        val links = obj["links"]?.jsonArray ?: throw IllegalStateException("The held own user chain cannot be read")
+        return user to links
+    }
+
+    /**
+     * Hold [links] — [user]'s chain, just verified to its last link — when it extends the
+     * chain held for that user: the record never moves backwards or sideways.
+     */
+    fun store(user: String, links: List<JsonElement>) {
+        val current = held()
+        if (current != null && current.first.equals(user, ignoreCase = true) && !isPrefix(current.second, links)) return
+        val obj = buildJsonObject {
+            put("user", user)
+            put("links", JsonArray(links))
+        }
+        keyValueStore.store(KEY_OWN_USER_CHAIN, obj.toString())
+    }
+
+    /** The server's chain does not extend the one this device verified: a rollback or a rewrite, never signed over. */
+    class NotExtendedException : IllegalStateException("The server's sigchain does not extend the chain this device verified")
+
+    /** Throw unless [served] extends the chain held for [user] (or none is held). */
+    fun assertExtends(user: String, served: List<JsonElement>) {
+        val current = held() ?: return
+        if (current.first.equals(user, ignoreCase = true) && !isPrefix(current.second, served)) throw NotExtendedException()
+    }
+
+    /**
+     * The links of [user]'s chain the server lost: [served] is a strict prefix of the held
+     * chain. Empty when the server is not behind — it reaches the held head, or it is
+     * something else entirely (a rewrite), which the caller's own guard refuses.
+     */
+    fun lost(user: String, served: List<JsonElement>): List<JsonElement> {
+        val current = held() ?: return emptyList()
+        if (!current.first.equals(user, ignoreCase = true)) return emptyList()
+        if (served.size >= current.second.size || !isPrefix(served, current.second)) return emptyList()
+        return current.second.subList(served.size, current.second.size)
+    }
+
+    /**
+     * Re-submit, in order, the links of [user]'s chain the server lost. The server
+     * re-checks each one exactly as it checks a new link. Returns whether any were.
+     */
+    suspend fun resubmitLost(user: String, served: List<JsonElement>): Boolean {
+        val lost = lost(user, served)
+        for (link in lost) {
+            val record = link.jsonObject
+            val body = buildJsonObject {
+                for (key in RECORD_FIELDS) {
+                    val value = record[key]
+                    if (value != null && value !is JsonNull) put(key, value)
+                }
+            }
+            apiService.request<JsonObject>("POST", "/api/users/$user/sigchain", body)
+        }
+        return lost.isNotEmpty()
+    }
+
+    companion object {
+        internal const val KEY_OWN_USER_CHAIN = "own-user-chain"
+
+        /** The fields of a server sigchain record the append route takes, as signed. */
+        private val RECORD_FIELDS = listOf("seqNo", "linkType", "payload", "signature", "prevHash", "hash", "signerDeviceId", "signerPubkey", "timestamp")
+
+        /**
+         * A user-chain link's entry hash, read by its shape as the crate reads it: a server
+         * record (it carries `seqNo`) by `hash`, a crate link by `entryHash`. A link
+         * carrying both hash fields has no single reading, and so none.
+         */
+        fun linkHash(link: JsonElement): String? {
+            val obj = link as? JsonObject ?: return null
+            if (obj["hash"] != null && obj["entryHash"] != null) return null
+            val field = if (obj["seqNo"] != null) "hash" else "entryHash"
+            return (obj[field] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+        }
+
+        /** Whether [short] is a prefix of [long]: the same links by entry hash, as far as [short] reaches. */
+        fun isPrefix(short: List<JsonElement>, long: List<JsonElement>): Boolean =
+            short.size <= long.size && short.indices.all { i -> linkHash(short[i]).let { it != null && it == linkHash(long[i]) } }
+    }
+}

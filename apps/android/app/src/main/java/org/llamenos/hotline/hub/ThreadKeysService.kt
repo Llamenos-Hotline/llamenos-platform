@@ -295,6 +295,9 @@ class ThreadKeysService @Inject constructor(
         } catch (e: CryptoException) {
             if (!serverSeals(conversation.channelType, e)) throw e
             null
+        } catch (e: HubChainService.ServerBehindException) {
+            if (!serverSeals(conversation.channelType, e)) throw e
+            null
         }
         return SealedReply(id, sealed)
     }
@@ -361,10 +364,14 @@ class ThreadKeysService @Inject constructor(
          * read by that carrier in clear. Refusing it would buy no confidentiality and
          * cost the caller their reply, so it goes out with only its plaintext and the
          * server seals it to the current epoch, as it seals the caller's inbound message.
-         * On a thread no carrier transmits, the refusal stands.
+         * The same holds while the hub's server is BEHIND this device after a restore from
+         * a backup and sealing waits for the lost links
+         * ([HubChainService.ServerBehindException], #3729). On a thread no carrier
+         * transmits, the refusal stands.
          */
         fun serverSeals(channelType: String, refusal: Throwable): Boolean =
-            SealedConstants.carrierTransmits(channelType) && rejectionCode(refusal) == ROTATION_PENDING
+            SealedConstants.carrierTransmits(channelType) &&
+                (refusal is HubChainService.ServerBehindException || rejectionCode(refusal) == ROTATION_PENDING)
 
         private const val ROTATION_PENDING = "rotation_pending"
 

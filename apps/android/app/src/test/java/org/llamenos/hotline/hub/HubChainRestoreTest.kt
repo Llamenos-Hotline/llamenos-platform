@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -43,9 +44,26 @@ class HubChainRestoreTest {
 
     private fun hash(seq: Int, history: Int = 0) = (seq + history * 1000).toString().padStart(64, '0')
 
+    /** The user-chain head each hub link pins, by the link's seq (#3729); others are signed by [signer] at seq 1. */
+    private val pins = mutableMapOf<Int, Pair<String, Int>>()
+
+    /** The user chain the server stores per user; absent means the server serves none. */
+    private val userChains = mutableMapOf<String, List<JsonObject>>()
+
+    private fun userLink(user: String, seq: Int, hash: String = "$user-$seq"): JsonObject = buildJsonObject {
+        put("seq", seq)
+        put("signerPubkey", user)
+        put("entryHash", hash)
+    }
+
+    private fun userChain(user: String, n: Int) = (1..n).map { userLink(user, it) }
+
     private fun link(seq: Int, history: Int = 0): JsonObject = buildJsonObject {
         put("hub", hub)
         put("seq", seq)
+        val pin = pins[seq]
+        put("signerUser", pin?.first ?: signer)
+        put("signerUserHead", buildJsonObject { put("seq", pin?.second ?: 1); put("hash", hash(0)) })
         // A rewritten link extends the same parent as the original at its seq.
         if (seq > 1) put("prevHash", hash(seq - 1))
         put("entryHash", hash(seq, history))
@@ -66,6 +84,10 @@ class HubChainRestoreTest {
                 }
             }
             sent.path == chainPath -> Answer(200, """{"links":${JsonArray(server)},"hasMore":false}""")
+            sent.path.startsWith("/api/users/") && sent.path.endsWith("/sigchain") -> {
+                val user = sent.path.removePrefix("/api/users/").removeSuffix("/sigchain")
+                Answer(200, """{"links":${JsonArray(userChains[user] ?: emptyList())}}""")
+            }
             else -> Answer(200, """{"links":[]}""")
         }
     }
@@ -74,6 +96,17 @@ class HubChainRestoreTest {
     private fun JsonElement.hash() = jsonObject.getValue("entryHash").jsonPrimitive.content
 
     private fun fork(detail: String) = CryptoException("Hub chain operation failed", RuntimeException("hub chain rejected (chain_fork): $detail"))
+    private fun rejected(code: String, detail: String) = CryptoException("Hub chain operation failed", RuntimeException("hub chain rejected ($code): $detail"))
+
+    /** As the crate checks each link's pinned signer head against the supplied user chains. */
+    private fun checkPins(links: JsonArray, supplied: JsonArray?) {
+        for (l in links) {
+            val pin = pins[l.seq()] ?: continue
+            val chain = supplied?.firstOrNull { it.jsonArray.firstOrNull()?.jsonObject?.get("signerPubkey")?.jsonPrimitive?.content == pin.first }
+                ?: throw rejected("chain_user_unknown", "no user chain was supplied for ${pin.first}")
+            if (chain.jsonArray.size < pin.second) throw rejected("chain_user_head", "${pin.first}'s user chain has no link at seq ${pin.second}")
+        }
+    }
 
     private val crypto = mockk<CryptoService> {
         every { signingPubkeyHex } returns signer
@@ -91,7 +124,17 @@ class HubChainRestoreTest {
         coEvery { hubChainCall(any()) } answers {
             val req = Json.parseToJsonElement(firstArg<String>()).jsonObject
             when (val op = req.getValue("op").jsonPrimitive.content) {
-                "usersNamed" -> """{"users":[]}"""
+                "usersNamed" -> {
+                    val users = req.getValue("links").jsonArray.mapNotNull { pins[it.seq()]?.first }.distinct()
+                    """{"users":${JsonArray(users.map { JsonPrimitive(it) })}}"""
+                }
+                "verifySigchain" -> {
+                    val chain = req.getValue("links").jsonArray
+                    if (chain.any { it.jsonObject["entryHash"]?.jsonPrimitive?.content == "forged" }) throw rejected("sigchain_bad_signature", "a link does not verify")
+                    val last = chain.last().jsonObject
+                    """{"userPubkey":"${last.getValue("signerPubkey").jsonPrimitive.content}","activeDevicePubkeys":["$signer"],""" +
+                        """"headSeq":${chain.size},"headHash":"${last.getValue("entryHash").jsonPrimitive.content}"}"""
+                }
                 "verify" -> {
                     val links = req.getValue("links").jsonArray
                     val anchor = req["anchor"]?.jsonObject
@@ -99,6 +142,7 @@ class HubChainRestoreTest {
                         val at = links.getOrNull(anchor.getValue("seq").jsonPrimitive.int - 1)
                         if (at == null || at.hash() != anchor.getValue("hash").jsonPrimitive.content) throw fork("no trusted head")
                     }
+                    checkPins(links, req["userChains"]?.jsonArray)
                     verified(links.last().seq(), links.last().hash())
                 }
                 "verifyBehind" -> {
@@ -107,6 +151,7 @@ class HubChainRestoreTest {
                     val anchor = req.getValue("anchor").jsonObject
                     val anchorSeq = anchor.getValue("seq").jsonPrimitive.int
                     if (links.isEmpty() || links.size >= anchorSeq) throw fork("not below the anchor")
+                    checkPins(held, req["userChains"]?.jsonArray)
                     if (held.getOrNull(anchorSeq - 1)?.hash() != anchor.getValue("hash").jsonPrimitive.content || held.size <= links.size) {
                         throw fork("the held chain does not reach the anchor")
                     }
@@ -215,5 +260,92 @@ class HubChainRestoreTest {
         server += listOf(link(1), link(2))
         val status = service.load(hub)
         if (status !is HubChainService.Status.Fork) fail("expected a fork, got $status")
+    }
+    // ── The user chains a restore lost (#3729) ──
+
+    private val member = "b".repeat(64)
+    private val newcomer = "d".repeat(64)
+
+    private fun heldUserChain(user: String): List<String>? {
+        val held = Json.parseToJsonElement(store.retrieve(HubChainService.KEY_HELD_PREFIX + hub)!!).jsonObject
+        return held["userChains"]?.jsonArray
+            ?.firstOrNull { it.jsonArray.first().jsonObject.getValue("signerPubkey").jsonPrimitive.content == user }
+            ?.jsonArray?.map { it.jsonObject.getValue("entryHash").jsonPrimitive.content }
+    }
+
+    @Test
+    fun `a lost device add that a lost hub link pins is proved behind from the held user chain, never a fork`() = runTest {
+        userChains[member] = userChain(member, 3)
+        pins[4] = member to 3
+        val chain = deviceVerified(5)
+        // The restore: the hub chain AND the member's user chain are from the backup.
+        server.clear()
+        server += chain.take(3)
+        userChains[member] = userChain(member, 2)
+
+        assertEquals(HubChainService.Status.Behind(3, chain.drop(3)), service.load(hub))
+        assertTrue(service.resubmitHeldLinks(hub) is HubChainService.Status.Verified)
+        assertEquals(listOf(4, 5), postedSeqs())
+    }
+
+    @Test
+    fun `a lost device removal is held, so a truncated user chain is not believed and the restore is behind`() = runTest {
+        // The member's chain ends in a device removal past every pinned head.
+        userChains[member] = userChain(member, 3)
+        pins[2] = member to 1
+        val chain = deviceVerified(4)
+        assertEquals(userChain(member, 3).map { it.hash() }, heldUserChain(member))
+        server.clear()
+        server += chain.take(3)
+        userChains[member] = userChain(member, 2)
+
+        assertEquals(HubChainService.Status.Behind(3, chain.drop(3)), service.load(hub))
+        assertEquals("the held removal is kept", userChain(member, 3).map { it.hash() }, heldUserChain(member))
+    }
+
+    @Test
+    fun `a first-time signer the restored server holds no user chain for is proved behind, never a fork`() = runTest {
+        userChains[newcomer] = userChain(newcomer, 2)
+        pins[4] = newcomer to 2
+        val chain = deviceVerified(4)
+        server.clear()
+        server += chain.take(3)
+        // Registered after the backup: the server holds no user chain for them at all.
+        userChains.remove(newcomer)
+
+        assertEquals(HubChainService.Status.Behind(3, chain.drop(3)), service.load(hub))
+    }
+
+    @Test
+    fun `a served user chain that rewrites a held one is refused on a full hub chain and a fork on a short one`() = runTest {
+        userChains[member] = userChain(member, 3)
+        pins[2] = member to 2
+        pins[4] = member to 3
+        val chain = deviceVerified(4)
+        userChains[member] = listOf(userLink(member, 1), userLink(member, 2, hash = "rewritten"), userLink(member, 3))
+        // As long as the anchor: the hub chain verifies, but the user chain was rewritten.
+        val refused = service.load(hub)
+        assertTrue("$refused", refused is HubChainService.Status.Refused && refused.code == "chain_user_diverged")
+        // Shorter than the anchor too: never behind.
+        server.clear()
+        server += chain.take(3)
+        val forked = service.load(hub)
+        assertTrue("$forked", forked is HubChainService.Status.Fork)
+    }
+
+    @Test
+    fun `a user chain nobody holds far enough is refused, never recorded as a fork`() = runTest {
+        pins[2] = newcomer to 1
+        server += listOf(link(1), link(2))
+        val status = service.load(hub)
+        assertTrue("$status", status is HubChainService.Status.Refused && status.code == "chain_user_unknown")
+    }
+
+    @Test
+    fun `a carrier reply falls back to the server seal while the server is behind`() {
+        val behind = HubChainService.ServerBehindException(hub)
+        assertTrue(ThreadKeysService.serverSeals("sms", behind))
+        assertTrue(!ThreadKeysService.serverSeals("web", behind))
+        assertTrue(!ThreadKeysService.serverSeals("sms", HubChainService.SealingStoppedException(hub)))
     }
 }
