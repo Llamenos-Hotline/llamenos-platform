@@ -54,6 +54,9 @@ enum KeychainKey {
     /// Prefix of `hub-chain-held:<hubId>`: the links of the hub's chain this device
     /// last verified, from genesis (#3717). Proves a restored server merely behind.
     static let hubChainHeldPrefix = "hub-chain-held:"
+    /// The signing key the server last accepted on `GET /api/auth/me` (#3945). A 401 to
+    /// that key means its access was withdrawn (`DeviceAccessMonitor`).
+    static let acceptedSigningPubkey = "accepted-signing-pubkey"
 }
 
 // MARK: - KeychainService

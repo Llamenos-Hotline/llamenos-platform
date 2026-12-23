@@ -57,11 +57,27 @@ final class AppState {
     let authMeLoader: AuthMeLoader
     let shiftClockService: ShiftClockService
     let inviteEnrollment: InviteEnrollmentService
+    /// Notices a 401 to a signing key the server had accepted (#3945).
+    let deviceAccessMonitor: DeviceAccessMonitor
 
     // MARK: - Auth State
 
     /// Current authentication status, drives top-level navigation.
     var authStatus: AuthStatus = .unauthenticated
+
+    /// The signing key the server refused on a confirmed check (#3945), or nil.
+    private(set) var refusedSigner: String?
+
+    /// Whether the server no longer accepts the key this app signs with: the device was
+    /// revoked, or its account deactivated or removed. The refusal holds only for the key
+    /// it was reached for, so a new identity never inherits it.
+    var accessEnded: Bool {
+        guard let refusedSigner else { return false }
+        return refusedSigner == cryptoService.signingPubkeyHex
+    }
+
+    /// One access check at a time: a burst of 401s from parallel requests asks once.
+    private var accessCheckInFlight = false
 
     /// Whether the app is currently locked (background timeout or manual lock).
     /// Distinct from authStatus == .locked because it tracks the explicit "needs re-auth" state.
@@ -115,6 +131,8 @@ final class AppState {
         let crypto = CryptoService()
         let keychain = KeychainService()
         let api = APIService(cryptoService: crypto, hubContext: hubContext)
+        let accessMonitor = DeviceAccessMonitor(keychain: keychain)
+        api.accessMonitor = accessMonitor
         let auth = AuthService(cryptoService: crypto, keychainService: keychain)
         let ws = WebSocketService(cryptoService: crypto)
         let wake = WakeKeyService(keychainService: keychain, cryptoService: crypto, apiService: api)
@@ -129,6 +147,7 @@ final class AppState {
         self.cryptoService = crypto
         self.keychainService = keychain
         self.apiService = api
+        self.deviceAccessMonitor = accessMonitor
         self.authService = auth
         self.webSocketService = ws
         self.wakeKeyService = wake
@@ -185,6 +204,15 @@ final class AppState {
 
         // Generate wake keypair on first launch (non-blocking)
         try? wake.ensureKeypairExists()
+
+        // A 401 to a key the server had accepted: confirm, then ask the user to sign in.
+        // Once access has ended, further 401s are expected and ask nothing.
+        accessMonitor.onRefusal = { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.accessEnded else { return }
+                await self.checkDeviceAccess()
+            }
+        }
 
         // Determine initial auth state
         resolveAuthStatus()
@@ -437,6 +465,62 @@ final class AppState {
         authStatus = .locked
     }
 
+    // MARK: - Device Access (#3945)
+
+    /// The user asked to try again after access ended: re-check, and resume if the server
+    /// accepts the device.
+    func retryDeviceAccess() async {
+        await checkDeviceAccess()
+    }
+
+    /// Ask the server, with a fresh signed `GET /api/auth/me`, whether it still accepts
+    /// this device's signing key.
+    ///
+    /// `DeviceAccessMonitor` calls this for a 401 to a key the server had accepted. One
+    /// such 401 can be a replayed token, so only a 401 here ends access. Anything else (a
+    /// 2xx, a 5xx, no network) says nothing against the device and changes nothing.
+    ///
+    /// A locked app cannot sign, and a request it sends goes out unsigned and is refused
+    /// for that reason alone. So the check runs only while unlocked, and its answer counts
+    /// only if the app still signs with the same key when it lands.
+    ///
+    /// Ending access stops the work that retries against a refusal (the `/api/auth/me`
+    /// refresh, the offline queue) and puts `DeviceAccessEndedView` over the app. The relay
+    /// is left alone: the server already closed a revoked device's sockets, and a signed
+    /// remote wipe sent before an account is removed must still be able to arrive. Signing
+    /// in again destroys the identity, so that view asks the user first.
+    func checkDeviceAccess() async {
+        guard !accessCheckInFlight, cryptoService.isUnlocked,
+              let signer = cryptoService.signingPubkeyHex else { return }
+        accessCheckInFlight = true
+        defer { accessCheckInFlight = false }
+
+        let status: Int
+        do {
+            (status, _) = try await apiService.rawRequest(
+                method: "GET", path: DeviceAccessMonitor.acceptingPath, body: nil
+            )
+        } catch {
+            return
+        }
+        guard cryptoService.isUnlocked, cryptoService.signingPubkeyHex == signer else { return }
+
+        switch status {
+        case 401:
+            guard refusedSigner != signer else { return }
+            refusedSigner = signer
+            cancelRoleFetch()
+            offlineQueue.stopMonitoring()
+        case 200...299:
+            guard refusedSigner != nil else { return }
+            refusedSigner = nil
+            fetchUserRole()
+            offlineQueue.startMonitoring()
+        default:
+            return
+        }
+    }
+
     /// Called after successful PIN/biometric unlock.
     func didUnlock() {
         isLocked = false
@@ -549,6 +633,7 @@ final class AppState {
         shiftClockService.reset()
         inviteEnrollment.reset()
         authService.logout()
+        refusedSigner = nil
         isLocked = false
         authStatus = .unauthenticated
         userRole = .volunteer
