@@ -653,7 +653,12 @@ final class HubChainService: @unchecked Sendable {
     // MARK: - Role writes (#3133): every one a signed link, built in the crate
 
     /// The permission ids the chain evaluates, from the crate — never restated here.
-    struct Vocabulary: Decodable { let roleManagement: String; let readerPurposes: [String: [String]] }
+    struct Vocabulary: Decodable {
+        let roleManagement: String
+        let readerPurposes: [String: [String]]
+        /// The newest catalogue version the crate knows: the one a genesis it builds pins.
+        let catalogVersion: Int
+    }
 
     /// The newest vocabulary, or — given a chain's `catalogVersion` — the one that chain has
     /// adopted: only its reader purposes may have a group in the hub (#3949).
@@ -679,10 +684,29 @@ final class HubChainService: @unchecked Sendable {
     enum RoleWriteError: LocalizedError {
         case bundleNotGrantable(String)
         case beyondSigner(bundle: String, permissions: [String])
+        case catalogMismatch(served: Int, expected: Int)
+        case notTheRolesOwn(String)
         var errorDescription: String? {
             switch self {
             case .bundleNotGrantable(let b): return "Bundle \(b) cannot be granted in this hub"
             case .beyondSigner(let b, let p): return "Bundle \(b) would grant permissions this device does not hold: \(p.joined(separator: ", "))"
+            case .catalogMismatch(let served, let expected):
+                return "The server expanded these bundles at catalogue \(served); this device signs them at catalogue \(expected)"
+            case .notTheRolesOwn(let b): return "The server's permissions for \(b) are not the role's own"
+            }
+        }
+    }
+
+    /// Refuse to sign bundle sets the server named unless they were expanded at
+    /// `catalogVersion` — the version the crate pins in a genesis, or the one this
+    /// device VERIFIED the chain at, never the one the server says (#3648, #3949) —
+    /// and a shipped default role's set is exactly the one this client ships for it
+    /// at that version (``ShippedRoles``). Desktop's `assertShippedBundle` is the same.
+    static func assertSignable(_ bundles: [HubFoundingBundle], servedAt served: Int, catalogVersion: Int) throws {
+        guard served == catalogVersion else { throw RoleWriteError.catalogMismatch(served: served, expected: catalogVersion) }
+        for b in bundles where ShippedRoles.isShipped(b.bundle) {
+            guard ShippedRoles.permissions(of: b.bundle, at: catalogVersion) == b.permissions.sorted() else {
+                throw RoleWriteError.notTheRolesOwn(b.bundle)
             }
         }
     }
@@ -690,7 +714,8 @@ final class HubChainService: @unchecked Sendable {
     /// Policy intents defining whichever of `bundleIds` the chain lacks. The
     /// server names each set, but this device signs it, so no bundle may declare
     /// a permission the signer does not hold — a server cannot borrow an admin's
-    /// signature to escalate.
+    /// signature to escalate — and each set must pass ``assertSignable(_:servedAt:catalogVersion:)``
+    /// at the verified chain's catalogue version.
     private func missingBundlePolicies(hubId: String, signer: String, state: HubChainState, bundleIds: [String]) async throws -> [[String: Any]] {
         let defined = Set(state.bundles.map(\.bundle))
         let missing = Array(Set(bundleIds).subtracting(defined)).sorted()
@@ -699,6 +724,7 @@ final class HubChainService: @unchecked Sendable {
         let own = Self.permissions(of: signer, in: state)
         return try missing.map { bundle in
             guard let def = catalog.bundles.first(where: { $0.bundle == bundle }) else { throw RoleWriteError.bundleNotGrantable(bundle) }
+            try Self.assertSignable([def], servedAt: catalog.catalogVersion, catalogVersion: state.catalogVersion ?? 1)
             let beyond = own == nil ? def.permissions : own!.contains("*") ? [] : def.permissions.filter { !own!.contains($0) }
             if !beyond.isEmpty { throw RoleWriteError.beyondSigner(bundle: bundle, permissions: beyond) }
             return ["type": "bundlePolicy", "bundle": bundle, "permissions": def.permissions]
@@ -952,6 +978,9 @@ final class HubChainService: @unchecked Sendable {
     func foundHub(fields: [String: Any]) async throws -> (hubId: String, created: String) {
         guard let founder = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         let founding: HubFoundingResponse = try await apiService.request(method: "GET", path: "/api/hubs/founding")
+        // The crate pins the newest catalogue it knows in the genesis it builds; the
+        // founder bundles must be expanded at that same version (#3648, #3949).
+        try Self.assertSignable(founding.bundles, servedAt: founding.catalogVersion, catalogVersion: try vocabulary().catalogVersion)
         let head = try await ownHead(user: founder)
         let hubId = UUID().uuidString.lowercased()
         let genesis = try sign(

@@ -369,13 +369,20 @@ const WILDCARD_COVERAGE: ReadonlyMap<string, readonly string[]> = (() => {
  * neither. The one thing resolved without being declared is a wildcard's: a
  * version-1 `shifts:*` keeps the two {@link V1_COMPATIBILITY} ids it already
  * granted before they were catalogued.
+ *
+ * An empty expansion confers nothing (#3949): a wildcard covering no catalogued
+ * id (an unknown domain) is dropped, so a role that is all such wildcards
+ * resolves to the empty set on every path — including a role the hub caches
+ * because its (empty) expansion is vacuously declared by any bundle.
  */
 export function boundToCatalog(granted: readonly string[], version: number): string[] {
   const out = new Set<string>()
   for (const g of granted) {
     if (isWildcard(g)) {
       const covered = WILDCARD_COVERAGE.get(g) ?? []
-      if (covered.every(p => nameableAt(p, version))) out.add(g)
+      // A wildcard over no catalogued id confers nothing (#3949): no bundle can
+      // declare anything it covers, so keeping it would pass guards nobody signed.
+      if (covered.length > 0 && covered.every(p => nameableAt(p, version))) out.add(g)
       else for (const p of covered) if (nameableAt(p, version)) out.add(p)
     } else if (Object.hasOwn(PERMISSION_CATALOG, g) && nameableAt(g, version)) {
       out.add(g)
