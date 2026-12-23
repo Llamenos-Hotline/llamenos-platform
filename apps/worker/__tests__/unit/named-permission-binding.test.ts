@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { HubChainState } from '@protocol/schemas/hub-chain'
-import { DEFAULT_ROLES, boundToCatalog, expandPermissions, grantShortfall, isInstanceLevel, permissionGranted, resolveHubPermissions, type Role } from '@shared/permissions'
+import { CATALOG_VERSION, DEFAULT_ROLES, boundToCatalog, expandPermissions, grantShortfall, isInstanceLevel, permissionGranted, resolveHubPermissions, type Role } from '@shared/permissions'
 import vocabulary from '../../../../packages/protocol/hub-chain-permissions.json'
 import { hubGrantableRoleIds } from '../../lib/hub-admin'
 import { chainDerivedHubRoles } from '../../services/hub-chain'
@@ -23,7 +23,7 @@ const HUB = 'hub-named'
 const MEMBER = 'e'.repeat(64)
 const COMPAT = ['shifts:manage', 'shifts:read-availability']
 const NAMED = ['shifts:read', ...COMPAT]
-const VERSIONS = [1, 2]
+const VERSIONS = Array.from({ length: CATALOG_VERSION }, (_, i) => i + 1)
 
 const role = (id: string, permissions: string[], hubId: string | null = null): Role => ({
   id, name: null, slug: id, permissions, hubId, isDefault: false, isSystem: false, description: '', createdAt: '', updatedAt: '',
@@ -77,7 +77,7 @@ describe('the known answer: a version-1 role naming shifts:read and both compati
   })
 })
 
-describe('every role, at version 1 and version 2', () => {
+describe('every role, at every catalogue version', () => {
   it.each(CASES)('$id at $version: every id it names is resolved only if it is offered for signing', ({ def, version }) => {
     const offered = expandPermissions(def.permissions, version)
     const named = def.permissions.filter(p => !isWildcard(p))
@@ -154,6 +154,17 @@ describe('the other questions asked at a catalogue version', () => {
   it('the compatibility list is exactly these two ids, and version 2 introduces both', () => {
     expect([...vocabulary.v1CompatibilityPermissions].sort()).toEqual(COMPAT)
     expect([...vocabulary.catalogVersions[1].permissions].sort()).toEqual(COMPAT)
+  })
+
+  it.each([1, 2])('growing the shipped hub admin role neither drops an admin signed at version %i nor hands them what it gained', version => {
+    const admin = ROLES.find(r => r.id === 'role-hub-admin')!
+    const recovery = admin.permissions.filter(p => p.startsWith('recovery:'))
+    expect(recovery.length).toBeGreaterThan(0)
+    // What was signed before the role named any `recovery:*`.
+    const signed = expandPermissions(admin.permissions.filter(p => !recovery.includes(p)), version)
+    const { roleIds, permissions } = resolved(admin, version, signed)
+    expect(roleIds).toEqual(['role-hub-admin'])
+    expect(recovery.filter(p => permissionGranted(permissions, p))).toEqual([])
   })
 
   it('another hub\'s role stays unusable whatever its bundle declares', () => {

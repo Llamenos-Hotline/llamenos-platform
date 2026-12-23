@@ -353,18 +353,19 @@ Feature: Inbound messaging webhooks
       | signal     |
       | vonage sms |
 
-  # With no admin device and no escrow key there is nobody to seal to, so the
-  # message is refused recoverably: the provider is told to retry, and the retry
-  # must be processed once an admin can read.
+  # A message is sealed to the hub's reader groups, which its admin's app creates.
+  # Until it has, there is nobody to seal to, so the message is refused
+  # recoverably: the provider is told to retry, and the retry must be processed
+  # once the groups exist.
   Scenario Outline: A <channel> message nobody could read is refused, then accepted on redelivery
     Given inbound "<channel>" messaging is configured for the deployment
-    And the message is for a hub whose admin has not registered a device
+    And the message is for a hub whose reader groups do not exist yet
     When the provider delivers a signed message "Nobody can read this yet"
     Then the webhook refuses it with status 503
     And the refusal tells the provider when to retry
     And the hub has no conversation
     And no table stores the text "Nobody can read this yet"
-    When the hub admin registers a device
+    When the hub admin's app creates the hub's reader groups
     And the provider redelivers that exact message
     Then the webhook accepts the message
     And the hub admin can decrypt the message "Nobody can read this yet"

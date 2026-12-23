@@ -24,6 +24,13 @@ func cryptoErrorCode(_ error: Error) -> String {
             return String(message[open.upperBound..<close])
         }
         return "invalid_input"
+    case .V2Rejected(let message):
+        // A flat error: `v2 rejected (<code>): …` (#2961).
+        if let open = message.range(of: "v2 rejected ("),
+           let close = message[open.upperBound...].firstIndex(of: ")") {
+            return String(message[open.upperBound..<close])
+        }
+        return "invalid_input"
     case .HubChainRejected(let message):
         // A flat error: `hub chain rejected (<code>): …` (#2963).
         if let open = message.range(of: "hub chain rejected ("),

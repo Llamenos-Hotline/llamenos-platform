@@ -8,8 +8,9 @@ import Foundation
 /// | availability reason    | `admin` + `shift-availability` (`shifts:read-availability`) |
 /// | override note          | `admin` + `shift-overrides` (`shifts:manage-overrides`) |
 ///
-/// Each second set is the holders of the permission that lists those rows, so
-/// whoever can list a field can open it. Neither is ever every hub member.
+/// Each second set is the holders of the permission that lists those rows. Neither is
+/// ever every hub member. The `shift-availability` set is empty until the hub's chain
+/// adopts that purpose (#3949): a reason is then sealed to the admins alone.
 ///
 /// The sets come from `GET /api/hubs/:hubId/readers?purpose=` (PROTOCOL §2.4.2):
 /// the server alone decides which permissions make a reader, and nothing here

@@ -103,7 +103,7 @@ struct DecryptedRole: Identifiable, Sendable {
 @Observable
 final class RolesViewModel {
     private let rolesAPI: RolesAPIServiceProtocol
-    private let cryptoService: CryptoService
+    private let crypto: any HubValueCrypting
     private let hubIdProvider: () -> String?
 
     var roles: [DecryptedRole] = []
@@ -113,11 +113,11 @@ final class RolesViewModel {
 
     init(
         rolesAPI: RolesAPIServiceProtocol,
-        cryptoService: CryptoService,
+        crypto: any HubValueCrypting,
         hubIdProvider: @escaping () -> String?
     ) {
         self.rolesAPI = rolesAPI
-        self.cryptoService = cryptoService
+        self.crypto = crypto
         self.hubIdProvider = hubIdProvider
     }
 
@@ -152,8 +152,11 @@ final class RolesViewModel {
         catalogLabels[permissionKey] ?? permissionKey
     }
 
-    // MARK: - Envelope Decryption
+    // MARK: - Opening role names
 
+    /// A seeded role's name is a public constant; every custom role is a hub
+    /// role (#2177), whose `{ name, description }` is sealed to the hub's
+    /// `members` group (#2961). A role this device cannot open shows its slug.
     private func decryptRole(_ role: RoleResponse) -> DecryptedRole {
         if let name = role.name {
             return DecryptedRole(
@@ -164,44 +167,14 @@ final class RolesViewModel {
                 assignedUserCount: role.assignedUserCount.map(Int.init)
             )
         }
-
-        if let hubId = role.hubID {
-            return decryptHubRole(role, hubId: hubId)
-        }
-
-        guard let myPubkey = cryptoService.encryptionPubkeyHex,
-              let envelope = role.envelopes?.first(where: { $0.adminPubkey == myPubkey }),
-              let name = openRoleField(envelope.encryptedName, roleId: role.id, field: "name")
+        guard let hubId = role.hubID, let sealed = role.sealed,
+              let value = crypto.openHubValue(HubRoleValue.self, hubId: hubId, valueType: .role, docId: role.id, sealed: sealed)
         else {
             return fallback(role)
         }
-
-        let description = openRoleField(envelope.encryptedDescription, roleId: role.id, field: "description") ?? ""
         return DecryptedRole(
-            id: role.id, slug: role.slug, name: name,
-            roleDescription: description,
-            permissions: role.permissions,
-            isSystem: role.isSystem, isDefault: role.isDefault,
-            assignedUserCount: role.assignedUserCount.map(Int.init)
-        )
-    }
-
-    private func decryptHubRole(_ role: RoleResponse, hubId: String) -> DecryptedRole {
-        guard let sealedName = role.encryptedName,
-              let name = cryptoService.decryptHubField(
-                  ciphertextHex: sealedName, hubId: hubId, label: CryptoLabels.LABEL_HUB_ROLE_ENCRYPT
-              )
-        else {
-            return fallback(role)
-        }
-        let description = role.encryptedDescription.flatMap {
-            cryptoService.decryptHubField(
-                ciphertextHex: $0, hubId: hubId, label: CryptoLabels.LABEL_HUB_ROLE_ENCRYPT
-            )
-        } ?? ""
-        return DecryptedRole(
-            id: role.id, slug: role.slug, name: name,
-            roleDescription: description,
+            id: role.id, slug: role.slug, name: value.name,
+            roleDescription: value.description,
             permissions: role.permissions,
             isSystem: role.isSystem, isDefault: role.isDefault,
             assignedUserCount: role.assignedUserCount.map(Int.init)
@@ -217,32 +190,12 @@ final class RolesViewModel {
             assignedUserCount: role.assignedUserCount.map(Int.init)
         )
     }
-
-    /// `encrypted` is the server string: JSON of the one envelope `{enc, ct}`
-    /// (lowercase hex). The platform-role shapes bind the role id; the crate
-    /// supplies the label and AAD.
-    private func openRoleField(_ encrypted: String, roleId: String, field: String) -> String? {
-        guard let jsonData = encrypted.data(using: .utf8),
-              let wire = try? JSONDecoder().decode(RoleFieldEnvelopeWire.self, from: jsonData) else {
-            return nil
-        }
-        let shape: Shape = field == "name" ? .platformRoleName : .platformRoleDescription
-        guard let plaintextHex = try? cryptoService.shapeOpen(
-            shape: shape,
-            envelope: HpkeEnvelope(enc: wire.enc, ct: wire.ct),
-            aadFields: [roleId]
-        ), let bytes = Data(hexString: plaintextHex) else {
-            return nil
-        }
-        return String(data: bytes, encoding: .utf8)
-    }
 }
 
-/// Wire shape of the JSON string inside `RoleEnvelope.encryptedName/Description`:
-/// the one envelope `{enc, ct}` (lowercase hex), exactly what the desktop seals.
-private struct RoleFieldEnvelopeWire: Codable {
-    let enc: String
-    let ct: String
+/// A hub role's sealed value, the shape desktop seals (`role-vocabulary.ts`).
+struct HubRoleValue: Codable, Sendable, Equatable {
+    let name: String
+    let description: String
 }
 
 // MARK: - EffectivePermissionsViewModel

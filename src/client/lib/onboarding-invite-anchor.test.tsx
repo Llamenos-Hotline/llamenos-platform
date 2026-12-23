@@ -1,0 +1,132 @@
+/**
+ * Whatever the server answers to a redemption, the hub an invite link names is
+ * never left to trust on first use (wire spec §5.7, #3133). The device key is
+ * stored before the redemption is sent and the error screen offers "Go to
+ * login", so an anchor pinned only after a clean success would leave the next
+ * login unpinned.
+ *
+ * The real onboarding page, API client and hub-chain module run here; the
+ * network is stubbed, and the anchors are read back from the IPC mock's vault.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+
+vi.hoisted(() => { vi.stubEnv('PLAYWRIGHT_TEST', 'true') })
+vi.mock('@tauri-apps/api/core', async () => await import('../../../tests/mocks/tauri-core'))
+
+const CODE = '3f6f1c2a-9b7d-4e1f-8a55-0c2d9e4b7a10'
+const HASH = 'c'.repeat(64)
+const PINNED = { seq: 7, hash: HASH }
+const page = vi.hoisted(() => ({ search: {} as { code?: string; anchor?: string }, redeem: (): Promise<Response> => Promise.reject(new Error('unset')) }))
+
+vi.mock('@tanstack/react-router', () => ({
+  createFileRoute: () => (options: { component: unknown }) => ({ ...options, useSearch: () => page.search }),
+  useNavigate: () => vi.fn(),
+}))
+vi.mock('react-i18next', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: translate, i18n: { language: 'en' } }),
+}))
+const translate = (key: string) => key
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ isAuthenticated: false, loginAfterKeyLoaded: vi.fn() }) }))
+vi.mock('@/lib/config', () => ({ useConfig: () => ({ hotlineName: 'Test' }) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
+vi.mock('@/lib/net', () => ({
+  netFetch: async (url: string) => (url.includes('/invites/validate/')
+    ? Response.json({ valid: true, name: 'Ana', roleIds: ['role-volunteer'] })
+    : page.redeem()),
+}))
+
+await import('@tauri-apps/api/core')
+const { Route } = await import('@/routes/onboarding')
+const { getHubChainAnchor, setHubChainAnchor, wipeVaultFile } = await import('./platform')
+const Onboarding = (Route as unknown as { component: () => React.ReactNode }).component
+
+const admittedTo = (hubId: string) => async () => Response.json({ ok: true, hubId, pending: true })
+
+/** Open the invite link, create a PIN, and wait for the redemption's outcome. */
+async function redeemThroughThePage(outcome: 'onboarding-error' | 'onboarding-download-backup') {
+  render(<Onboarding />)
+  await createPinAndRedeem(outcome)
+}
+
+async function createPinAndRedeem(outcome: 'onboarding-error' | 'onboarding-download-backup') {
+  fireEvent.click(await screen.findByTestId('onboarding-get-started'))
+  for (let i = 0; i < 2; i++) {
+    const input = (await screen.findByTestId('pin-input')).querySelector('input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '12345678' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+  await screen.findByTestId(outcome, undefined, { timeout: 10_000 })
+}
+
+beforeEach(async () => {
+  await wipeVaultFile()
+  page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+})
+afterEach(() => cleanup())
+
+describe('the invite link\'s anchor at onboarding', () => {
+  it('is pinned when the redemption succeeds', async () => {
+    page.redeem = admittedTo('hub-1')
+    await redeemThroughThePage('onboarding-download-backup')
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+  })
+
+  it.each([
+    ['a 5xx', async () => new Response('bad gateway', { status: 502 })],
+    ['no answer', async () => { throw new TypeError('connection lost') }],
+    ['an unreadable success', async () => new Response('<html>', { status: 200 })],
+    ['a refusal', async () => Response.json({ error: 'Invalid, expired, or already-used invite code' }, { status: 400 })],
+  ])('is pinned when the redemption fails: %s', async (_name, redeem) => {
+    page.redeem = redeem
+    await redeemThroughThePage('onboarding-error')
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+  })
+
+  it('is pinned before the redemption is sent, so closing the app while it is unanswered leaves it pinned', async () => {
+    let whenSent: unknown
+    page.redeem = async () => {
+      whenSent = await getHubChainAnchor('hub-1')
+      return admittedTo('hub-1')()
+    }
+    await redeemThroughThePage('onboarding-download-backup')
+    expect(whenSent).toEqual(PINNED)
+  })
+
+  it('is pinned for both hubs when the server admits the device to another one, and the admission is refused', async () => {
+    page.redeem = admittedTo('hub-2')
+    await redeemThroughThePage('onboarding-error')
+    expect(screen.getByTestId('onboarding-error-message').textContent).toBe('hubChain.alert.forkTitle')
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+    // The other hub's chain cannot contain this link: a fork, never first use.
+    expect(await getHubChainAnchor('hub-2')).toEqual(PINNED)
+  })
+
+  it('never moves an anchor this device already holds', async () => {
+    const held = { seq: 9, hash: 'd'.repeat(64) }
+    await setHubChainAnchor('hub-2', held)
+    page.redeem = admittedTo('hub-2')
+    await redeemThroughThePage('onboarding-error')
+    expect(await getHubChainAnchor('hub-2')).toEqual(held)
+  })
+
+  it('is the one of the link being redeemed when a second link arrives while the first is on screen', async () => {
+    page.search = { code: '11111111-9b7d-4e1f-8a55-0c2d9e4b7a10', anchor: `hub-0.3.${'a'.repeat(64)}` }
+    const { rerender } = render(<Onboarding />)
+    await screen.findByTestId('onboarding-get-started')
+    page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+    page.redeem = admittedTo('hub-1')
+    rerender(<Onboarding />)
+    await createPinAndRedeem('onboarding-download-backup')
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+    expect(await getHubChainAnchor('hub-0')).toBeNull()
+  })
+
+  it('a bare code pins nothing', async () => {
+    page.search = { code: CODE }
+    page.redeem = admittedTo('hub-1')
+    await redeemThroughThePage('onboarding-download-backup')
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+  })
+})

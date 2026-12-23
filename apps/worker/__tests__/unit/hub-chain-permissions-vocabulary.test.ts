@@ -6,6 +6,7 @@
  * reader purposes must agree with it, or the server's reader sets and the
  * chain's purpose groups name different members.
  */
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import vocabulary from '../../../../packages/protocol/hub-chain-permissions.json'
 import { CATALOG_VERSION, PERMISSION_CATALOG, READER_PURPOSE_PERMISSIONS } from '@shared/permissions'
@@ -32,6 +33,17 @@ describe('hub-chain permission vocabulary', () => {
     expect(new Set(listed).size, 'a permission is introduced by two versions').toBe(listed.length)
     expect(sorted(listed)).toEqual(sorted(Object.keys(PERMISSION_CATALOG)))
     expect(CATALOG_VERSION).toBe(versions.length)
+  })
+
+  // A shipped version is never edited: a bundle signed under it was judged
+  // against exactly this list, and an id slipped into it reaches a hub whose
+  // admins signed nothing. To grow the catalogue, append a version and its hash.
+  it('no shipped catalogue version has been edited', () => {
+    expect(vocabulary.catalogVersions.map(v => createHash('sha256').update(JSON.stringify(v)).digest('hex'))).toEqual([
+      '029233c2b0be709f0c2eae5dd1a4d1a4b2f6dd4d358da3fdb7e4587ec09c62c4',
+      '8e074fa5dbfbe14af64d0267b257d743ddc43fe813adf73ea7c4cc660fce026d',
+      '9c4d857f6b869a8dc18531d93c2bf86583f7f5ebceba6e72db0104d5cef769bc',
+    ])
   })
 
   it('every reader purpose is introduced by exactly one catalogue version', () => {

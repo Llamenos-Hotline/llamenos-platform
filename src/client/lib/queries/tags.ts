@@ -6,9 +6,9 @@ import {
   deleteTag,
 } from '@/lib/api'
 import type { TagResponse } from '@protocol/schemas'
+import { HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { getActiveHub, NoActiveHubError } from '@/lib/api/client'
-import { encryptForHub, decryptFromHub } from '@/lib/hub-key-manager'
-import { LABEL_TAG_ENCRYPT } from '@shared/crypto-labels'
+import { openHubValueOrNull, sealHubValue } from '@/lib/group-keys'
 
 export const tagKeys = {
   all: ['tags'] as const,
@@ -20,24 +20,30 @@ export const tagKeys = {
 // Decrypted types
 // ---------------------------------------------------------------------------
 
-export interface DecryptedTag extends Omit<TagResponse, 'encryptedLabel' | 'encryptedCategory'> {
+/** A tag's sealed value: one `hub`-tier document sealed to `members` (#2961). */
+interface TagValue {
   label: string
   category: string | null
-  encryptedLabel: string
-  encryptedCategory: string | null
+}
+
+export interface DecryptedTag extends Omit<TagResponse, 'sealed'> {
+  label: string
+  category: string | null
+  /**
+   * False when this device holds no epoch that opens the tag yet ("waiting for
+   * an admin to finish setup") — `label` is then the plaintext slug.
+   */
+  readable: boolean
 }
 
 async function decryptTag(tag: TagResponse): Promise<DecryptedTag> {
-  const [label, category] = await Promise.all([
-    decryptFromHub(tag.hubId, tag.encryptedLabel, LABEL_TAG_ENCRYPT),
-    tag.encryptedCategory
-      ? decryptFromHub(tag.hubId, tag.encryptedCategory, LABEL_TAG_ENCRYPT)
-      : Promise.resolve(null),
-  ])
+  const { sealed, ...rest } = tag
+  const value = await openHubValueOrNull<TagValue>(tag.hubId, HUB_VALUE_TYPE.tag, tag.id, sealed)
   return {
-    ...tag,
-    label: label ?? tag.encryptedLabel,
-    category: category,
+    ...rest,
+    label: value?.label ?? tag.name,
+    category: value?.category ?? null,
+    readable: value !== null,
   }
 }
 
@@ -77,16 +83,13 @@ export function useCreateTag() {
       // Sealed under the hub the request is about to be scoped to (`hp()`).
       const hubId = getActiveHub()
       if (!hubId) throw new NoActiveHubError('/tags')
-      const encryptedLabel = await encryptForHub(hubId, label, LABEL_TAG_ENCRYPT)
-      const encryptedCategory = category
-        ? await encryptForHub(hubId, category, LABEL_TAG_ENCRYPT)
-        : undefined
+      const id = crypto.randomUUID()
+      const value: TagValue = { label, category: category ?? null }
       return createTag({
-        id: crypto.randomUUID(),
+        id,
         name: name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, ''),
-        encryptedLabel,
         color,
-        encryptedCategory,
+        sealed: await sealHubValue(hubId, HUB_VALUE_TYPE.tag, id, value),
       })
     },
     onSuccess: () => {
@@ -105,22 +108,15 @@ export function useUpdateTag() {
       category,
     }: {
       id: string
-      label?: string
+      label: string
       color?: string
-      category?: string | null
+      category: string | null
     }) => {
       const hubId = getActiveHub()
       if (!hubId) throw new NoActiveHubError(`/tags/${id}`)
-      const encryptedLabel = label !== undefined
-        ? await encryptForHub(hubId, label, LABEL_TAG_ENCRYPT)
-        : undefined
-      const encryptedCategory =
-        category === null
-          ? null
-          : category !== undefined
-            ? await encryptForHub(hubId, category, LABEL_TAG_ENCRYPT)
-            : undefined
-      return updateTag(id, { encryptedLabel, color, encryptedCategory })
+      // The whole value, under a fresh DEK (D5): a tier is never patched.
+      const value: TagValue = { label, category }
+      return updateTag(id, { color, sealed: await sealHubValue(hubId, HUB_VALUE_TYPE.tag, id, value) })
     },
     onSuccess: (_data, { id }) => {
       queryClient.invalidateQueries({ queryKey: tagKeys.list() })

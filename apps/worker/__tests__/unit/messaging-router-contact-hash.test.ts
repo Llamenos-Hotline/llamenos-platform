@@ -53,6 +53,9 @@ function adapterReturning(incoming: IncomingMessage): MessagingAdapter {
   } as unknown as MessagingAdapter
 }
 
+/** The transaction the conversation service would store the message on. */
+const STORING_TX = {}
+
 function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
@@ -68,15 +71,12 @@ function makeServices() {
       recordIdentity: vi.fn().mockResolvedValue({ isNew: false, keyChanged: false }),
     },
     firehose: {},
-    // The hub's admin reader set (#1034): one hub admin with a registered device.
-    identity: { readersFor: vi.fn().mockResolvedValue(['ad'.repeat(32)]) },
     conversations: {
       isIncomingStored: vi.fn().mockResolvedValue(false),
-      handleIncoming: vi.fn().mockResolvedValue({
-        conversationId: 'conv-2182',
-        messageId: 'msg-2182',
-        isNew: false,
-        status: 'active',
+      // Stores: runs the router's claim on the storing transaction, as the service does.
+      handleIncoming: vi.fn(async (_message, _hash, _hub, claimDelivery: (tx: object) => Promise<boolean>) => {
+        expect(await claimDelivery(STORING_TX)).toBe(true)
+        return { conversationId: 'conv-2182', messageId: 'msg-2182', isNew: false, status: 'active' }
       }),
       getById: vi.fn().mockResolvedValue({ id: 'conv-2182', assignedTo: null, channelType: 'sms' }),
     },
@@ -119,7 +119,7 @@ describe('the messaging router hashes the sender once, per hub', () => {
     const res = await post(await createApp(services), `/api/messaging/sms/webhook?hub=${HUB}`)
 
     expect(res.status).toBe(200)
-    const [, hashArg, , hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
+    const [, hashArg, hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
     expect(hubArg).toBe(HUB)
     expect(hashArg).toBe(messagingContactHash(SENDER, HUB, KEY))
     expect(hashArg).not.toContain(SENDER.slice(-4))
@@ -319,7 +319,7 @@ describe('STOP is looked up by every identifier shape the sender carried', () =>
 
     await post(await createApp(services), `/api/messaging/signal/webhook?hub=${HUB}`)
 
-    expect(services.messagingSuppression.clear).toHaveBeenCalledWith('signal', [UUID])
+    expect(services.messagingSuppression.clear).toHaveBeenCalledWith('signal', [UUID], STORING_TX)
     expect(lookup).not.toHaveBeenCalled()
   })
 

@@ -132,7 +132,7 @@ class AdminViewModelInvitesTest {
             it.client = OkHttpClient()
             it.ioDispatcher = UnconfinedTestDispatcher()
         }
-        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), activeHubState)
+        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), mockk(), activeHubState)
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path}" }

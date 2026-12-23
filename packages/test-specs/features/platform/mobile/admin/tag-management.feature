@@ -1,10 +1,12 @@
 @ios
 Feature: Tag Management (Mobile)
-  Admins manage hub tags (E2EE labels encrypted with the hub key under
-  LABEL_TAG_ENCRYPT, AES-256-GCM nonce||ciphertext||tag hex — the same wire
-  format as the desktop encrypt_hub_field) and volunteers assign tags to
-  directory contacts from the contact form. Mirrors the desktop tags-section,
-  tag-input and tag-badge components.
+  Admins manage hub tags and volunteers assign tags to directory contacts from
+  the contact form. A tag's label and category are one `hub`-tier value sealed
+  to the hub's `members` reader group (#2961). Sealing needs only the epoch's
+  public key, which the verified chain carries, so a member whose device holds
+  no `members` epoch yet can still write a tag; it reads the label only once an
+  admin grants it the group. Mirrors the desktop tags-section, tag-input and
+  tag-badge components.
 
   Background:
     Given the app is launched and authenticated as admin
@@ -18,20 +20,34 @@ Feature: Tag Management (Mobile)
 
   @ios @regression
   Scenario: Admin creates a tag with label and color
-    Given this device holds the hub's key
+    Given this device has been granted the hub's members group
     When I navigate to the Tags admin screen
     And I create a tag named "Urgent" with the red color
-    Then the tag should appear in the list
-    And the server should hold the tag's color and a label that only the hub's key opens
-    And another member holding the hub key should be able to open the stored label
+    Then the tag should appear in the list under its label
+    And the server should hold the tag's color and a label sealed only to the members group's current epoch
+    And another member holding that epoch should be able to open the stored label
 
   @ios @regression
-  Scenario: Creating a tag without the hub key is refused and stores nothing
-    Given this device holds no hub key
+  Scenario: A member without a members epoch stores a tag that a granted member opens
+    Given another admin made the hub's members group before I joined
+    And no device holding its epoch has granted it to me
     When I navigate to the Tags admin screen
-    And I create a tag named "Urgent"
-    Then the form should say the hub key is not available
-    And the server should hold no such tag
+    And I create a tag named "Unheld"
+    Then the tag should appear in the list under its slug, not its label
+    And the server should hold the label sealed only to the members group's current epoch
+    And another member holding that epoch should be able to open the stored label
+    When an admin grants me the members group
+    And I open the Tags admin screen again
+    Then the tag should appear in the list under its label
+
+  @ios @regression
+  Scenario: Creating a tag in a hub with no members group creates the group
+    Given the hub has no members group yet
+    When my app has created the hub's members group
+    And I navigate to the Tags admin screen
+    And I create a tag named "First"
+    Then the tag should appear in the list under its label
+    And the server should hold the label sealed only to the members group's current epoch
 
   @ios @regression
   Scenario: Admin deletes a tag

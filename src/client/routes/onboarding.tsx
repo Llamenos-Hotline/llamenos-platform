@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useAuth } from '@/lib/auth'
 import { useConfig } from '@/lib/config'
-import { validateInvite, redeemInvite } from '@/lib/api'
+import { validateInvite } from '@/lib/api'
 import { getApiBase, getHubOrigin, isAbsoluteUrl, isPackagedTauri } from '@/lib/api-config'
 import { leaveServer } from '@/lib/server-switch'
 import { INVITE_CODE_LENGTH, normalizeInviteCode, parseInvite } from '@/lib/invite-code'
-import { trustInviteAnchor } from '@/lib/hub-chain'
+import { InviteHubMismatchError, redeemAnchoredInvite } from '@/lib/hub-chain'
 import type { InviteAnchor } from '@protocol/schemas/invites'
 import { generateKeypairAndLoad, generateRecoveryKey, createNoncelessAuthToken, type GenerateAndLoadResult } from '@/lib/platform'
 import { isValidPin, markUnlocked } from '@/lib/key-manager'
@@ -116,9 +116,9 @@ function OnboardingPage() {
   const { code: urlCode, anchor: urlAnchor } = Route.useSearch()
   const [inviteCode, setInviteCode] = useState('')
   // The anchor the invite link carried — from the inviter, out of band, so the
-  // trusted anchor this device verifies the hub's chain against (§5.7).
-  const [inviteAnchor, setInviteAnchor] = useState<InviteAnchor | null>(() =>
-    urlCode && urlAnchor ? parseInvite(`llamenos://hub-invite?code=${encodeURIComponent(urlCode)}&anchor=${encodeURIComponent(urlAnchor)}`)?.anchor ?? null : null)
+  // trusted anchor this device verifies the hub's chain against (§5.7). Set
+  // with the code it came with, so a second link never redeems with the first's.
+  const [inviteAnchor, setInviteAnchor] = useState<InviteAnchor | null>(null)
   const [codeInput, setCodeInput] = useState('')
   const [codeIssue, setCodeIssue] = useState<CodeIssue | null>(null)
   const [checkingCode, setCheckingCode] = useState(false)
@@ -192,6 +192,9 @@ function OnboardingPage() {
     void checkInvite(code).then(result => {
       if (result.ok) {
         setInviteCode(code)
+        setInviteAnchor(urlAnchor
+          ? parseInvite(`llamenos://hub-invite?code=${encodeURIComponent(code)}&anchor=${encodeURIComponent(urlAnchor)}`)?.anchor ?? null
+          : null)
         setInviteData({ name: result.name })
         setStep('welcome')
         return
@@ -200,7 +203,7 @@ function OnboardingPage() {
       setStep('error')
       setErrorMsg(inviteErrorMessage(t, result))
     })
-  }, [urlCode, t])
+  }, [urlCode, urlAnchor, t])
 
   useEffect(() => {
     // Skip if there is no link, or it is already validated / being validated
@@ -293,15 +296,9 @@ function OnboardingPage() {
       // a hard 401 (#1389).
       const tokenJson = await createNoncelessAuthToken(Date.now(), 'POST', '/api/invites/redeem')
       const parsed = JSON.parse(tokenJson) as { timestamp: number; token: string }
-      const redeemed = await redeemInvite(inviteCode, result.publicKey, parsed.timestamp, parsed.token)
-      // A pending member now (#3133). The link's anchor becomes this device's
-      // trusted anchor for its hub; a bare code verifies on first use. A link
-      // whose anchor names another hub than the one the server admitted this
-      // device to is refused, never quietly downgraded to first use.
-      if (inviteAnchor) {
-        if (inviteAnchor.hub !== redeemed.hubId) throw new Error(t('hubChain.alert.forkTitle'))
-        await trustInviteAnchor(inviteAnchor)
-      }
+      // A pending member after this (#3133), with the link's anchor pinned
+      // whatever the server answers.
+      await redeemAnchoredInvite(inviteCode, { pubkey: result.publicKey, ...parsed }, inviteAnchor)
 
       // Generate recovery key (shown to user instead of device key)
       const rk = await generateRecoveryKey()
@@ -310,7 +307,8 @@ function OnboardingPage() {
       setStep('backup')
     } catch (err) {
       setStep('error')
-      setErrorMsg(err instanceof Error ? err.message : t('onboarding.redeemFailed'))
+      setErrorMsg(err instanceof InviteHubMismatchError ? t('hubChain.alert.forkTitle')
+        : err instanceof Error ? err.message : t('onboarding.redeemFailed'))
     }
   }
 

@@ -5,8 +5,8 @@ import XCTest
 /// A hub whose authority chain verifies (#2963): the crate's own positive vector
 /// (`packages/crypto/tests/fixtures/v2/hub-chain.json`), served as the server serves
 /// it. Sealing hub content requires this device to have VERIFIED the hub's chain in
-/// Rust (`HubAdminReaders.resolve` → `HubChainService.assertSealable`), so a reply
-/// can only be sealed in a hub that has one.
+/// Rust (`ThreadKeysService` → `HubChainService.assertSealable`), so a reply can only
+/// be sealed in a hub that has one.
 private enum VerifiedHubFixture {
     static let vector: [String: Any] = {
         var dir = URL(fileURLWithPath: #filePath)
@@ -40,19 +40,15 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
     private static var _handedToCarrier: [String] = []
     private static var _stored: [[String: Any]] = []
     private static var _carrierOutcome = "sent"
-    private static var _admins: [String] = []
     private static var _servesChain = true
 
-    /// `admins` is what `GET /api/hubs/:hubId/readers?purpose=admin` answers with: the
-    /// registered device key of every admin of the hub. `servesChain: false` is a hub
-    /// for which the server serves no authority chain.
+    /// `servesChain: false` is a hub for which the server serves no authority chain.
     static func reset(
         carrierOutcome: String = "sent",
-        admins: [String] = [String(repeating: "ab", count: 32)],
         servesChain: Bool = true
     ) {
         lock.lock(); defer { lock.unlock() }
-        _bodies = []; _handedToCarrier = []; _stored = []; _carrierOutcome = carrierOutcome; _admins = admins
+        _bodies = []; _handedToCarrier = []; _stored = []; _carrierOutcome = carrierOutcome
         _servesChain = servesChain
     }
     /// Every POST body the client sent, decoded.
@@ -94,10 +90,6 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
     override func startLoading() {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
-        if path.hasSuffix("/readers") {
-            Self.lock.lock(); let admins = Self._admins; Self.lock.unlock()
-            return respond(200, ["hubId": VerifiedHubFixture.hubId, "purpose": "admin", "recipients": admins])
-        }
         if path == "/api/hubs/\(VerifiedHubFixture.hubId)/chain" {
             Self.lock.lock(); let serves = Self._servesChain; Self.lock.unlock()
             return respond(200, ["links": serves ? VerifiedHubFixture.links : [], "hasMore": false])
@@ -105,6 +97,13 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
         if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
             let user = path.split(separator: "/")[2]
             return respond(200, ["links": VerifiedHubFixture.userChain(String(user))])
+        }
+        if method == "GET", path == "/api/hubs/\(VerifiedHubFixture.hubId)/conversations/conv-1" {
+            return respond(200, [
+                "id": "conv-1", "channelType": "sms", "contactIdentifierHash": "deadbeefdeadbeef",
+                "assignedTo": String(repeating: "ab", count: 32), "status": "active",
+                "createdAt": "2026-10-20T10:00:00.000Z", "updatedAt": "2026-10-20T10:00:00.000Z", "messageCount": 0,
+            ])
         }
         guard path.hasSuffix("/messages") else { return respond(404, ["error": "Not Found"]) }
 
@@ -125,10 +124,11 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
         }
         Self.lock.lock()
         Self._handedToCarrier.append(plaintext)
+        let sealed = body["sealed"] as? [String: Any] ?? [:]
         var row: [String: Any] = [
-            "id": "msg-out-1", "conversationId": "conv-1", "direction": "outbound",
-            "encryptedContent": body["encryptedContent"] as? String ?? "",
-            "readerEnvelopes": body["readerEnvelopes"] ?? [],
+            "id": body["id"] as? String ?? "", "conversationId": "conv-1", "direction": "outbound",
+            "cryptoFormat": 2, "encryptedContent": sealed["blob"] as? String ?? "",
+            "readerEnvelopes": [Any](), "headers": sealed["headers"] ?? [Any](),
             "createdAt": "2026-10-20T10:06:00.000Z", "status": Self._carrierOutcome,
         ]
         if Self._carrierOutcome == "failed" { row["failureReason"] = "Provider error" }
@@ -146,13 +146,54 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
 /// was stored `pending` and handed to no provider while the volunteer believed they had
 /// answered someone in crisis. These tests drive the real view model and a real
 /// `CryptoService` against a fake server that refuses what the real one refuses.
+/// The thread's keys as the view model sees them: the crate's seal and open are pinned by
+/// the vector suites and `conversation-thread-keys.test.ts`; this records what the view
+/// model asks of them, and opens what it sealed.
+@MainActor
+private final class RecordingThreadKeys: ConversationThreadKeys {
+    var sealError: Error?
+    /// Every reply is left to the server to seal, as `ThreadKeysService` does for a
+    /// carrier-channel reply the keyring refused during a removal rotation (#3247).
+    var serverSeals = false
+    private(set) var sealed: [(hubId: String, conversationId: String, text: String)] = []
+    private var texts: [String: String] = [:]
+
+    static let tier = SealedTier(
+        blob: "0002" + String(repeating: "ab", count: 12 + 512 + 16),
+        headers: [SealedHeader(
+            ct: String(repeating: "22", count: 48), enc: String(repeating: "11", count: 1120), epoch: 2,
+            head: ChainHead(hash: String(repeating: "ef", count: 32), seq: 7),
+            rid: String(repeating: "cd", count: 16), rk: 2, tier: 6
+        )],
+        tier: 6
+    )
+
+    func bringCurrent(hubId: String, conversation: AppConversation) async throws {}
+
+    func open(hubId: String, conversationId: String, messages: [ConversationMessage]) async -> [String: ThreadOpenOutcome] {
+        Dictionary(uniqueKeysWithValues: messages.map { ($0.id, texts[$0.id].map(ThreadOpenOutcome.opened) ?? .noKeyForThisDevice) })
+    }
+
+    func seal(hubId: String, conversation: AppConversation, text: String) async throws -> (id: String, sealed: SealedTier?) {
+        if let sealError { throw sealError }
+        sealed.append((hubId, conversation.id, text))
+        let id = UUID().uuidString.lowercased()
+        texts[id] = text
+        return (id, serverSeals ? nil : Self.tier)
+    }
+}
+
 @MainActor
 final class ConversationReplyDeliveryTests: XCTestCase {
 
     /// `APIService.hubChain` is weak, as `AppState` owns the service; the test owns it here.
     private var hubChain: HubChainService?
 
-    private func makeViewModel() async throws -> ConversationsViewModel {
+    private var threadKeys = RecordingThreadKeys()
+
+    /// `realThreadKeys` drives the production `ThreadKeysService` — the one that refuses
+    /// to seal in a hub whose chain this device has not verified — instead of the recorder.
+    private func makeViewModel(realThreadKeys: Bool = false) async throws -> ConversationsViewModel {
         UserDefaults.standard.removeObject(forKey: "activeHubId")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ReplyServerStubURLProtocol.self]
@@ -168,14 +209,18 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         let chain = HubChainService(apiService: api, cryptoService: crypto, keychainService: keychain)
         api.hubChain = chain
         hubChain = chain
+        threadKeys = RecordingThreadKeys()
         let vm = ConversationsViewModel(
             apiService: api,
             cryptoService: crypto,
             webSocketService: WebSocketService(cryptoService: crypto),
-            hubContext: hubContext
+            hubContext: hubContext,
+            threadKeys: realThreadKeys
+                ? ThreadKeysService(apiService: api, cryptoService: crypto, hubChain: chain)
+                : threadKeys
         )
-        // Scopes the view model to the active hub, as opening the thread does.
-        await vm.loadMessages(for: "conv-1")
+        // Opens the thread as the screen does: the conversation, then its messages.
+        await vm.loadThread(for: "conv-1")
         return vm
     }
 
@@ -194,8 +239,10 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         await vm.sendReply()
 
         let sent = try XCTUnwrap(ReplyServerStubURLProtocol.postBodies.first, "no reply reached the server")
-        XCTAssertFalse((sent["encryptedContent"] as? String ?? "").isEmpty, "the sealed copy is missing")
-        XCTAssertFalse((sent["readerEnvelopes"] as? [Any] ?? []).isEmpty, "the sealed copy has no envelopes")
+        let sealed = try XCTUnwrap(sent["sealed"] as? [String: Any], "the sealed copy is missing")
+        XCTAssertFalse((sealed["blob"] as? String ?? "").isEmpty, "the sealed copy has no blob")
+        XCTAssertFalse((sealed["headers"] as? [Any] ?? []).isEmpty, "the sealed copy has no header")
+        XCTAssertFalse((sent["id"] as? String ?? "").isEmpty, "the sealed copy names no id for its AAD")
         XCTAssertEqual(sent["plaintextForSending"] as? String, "We hear you. Help is on the way.")
         // What the carrier behind the route received — not merely that a call was made.
         XCTAssertEqual(ReplyServerStubURLProtocol.handedToCarrier, ["We hear you. Help is on the way."])
@@ -229,41 +276,78 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         XCTAssertTrue(ReplyServerStubURLProtocol.stored.isEmpty)
     }
 
-    /// #1035: every admin of the hub is a reader of the reply, not one env-configured key.
-    func testAReplyIsSealedToEveryAdminOfTheHub() async throws {
-        let admins = [String(repeating: "ab", count: 32), String(repeating: "cd", count: 32)]
-        ReplyServerStubURLProtocol.reset(admins: admins)
+    /// #1035, #2961: the reply's readers are the thread's — sealed through its keys for
+    /// the conversation on screen, under the id the body names — never a list this
+    /// device assembles.
+    func testAReplyIsSealedThroughTheThreadsKeysForTheConversationOnScreen() async throws {
+        ReplyServerStubURLProtocol.reset()
         let vm = try await makeViewModel()
+        vm.replyText = "We hear you."
+
+        await vm.sendReply()
+
+        XCTAssertEqual(threadKeys.sealed.map(\.conversationId), ["conv-1"])
+        XCTAssertEqual(threadKeys.sealed.map(\.hubId), [VerifiedHubFixture.hubId])
+        XCTAssertEqual(threadKeys.sealed.map(\.text), ["We hear you."])
+        let sent = try XCTUnwrap(ReplyServerStubURLProtocol.postBodies.first)
+        XCTAssertEqual((sent["sealed"] as? [String: Any])?["blob"] as? String, RecordingThreadKeys.tier.blob)
+    }
+
+    /// A reply the thread cannot seal is refused before anything is sent, and the
+    /// volunteer's text stays on screen with the reason.
+    func testAReplyTheThreadCannotSealIsNotSentAndIsKept() async throws {
+        ReplyServerStubURLProtocol.reset()
+        let vm = try await makeViewModel()
+        threadKeys.sealError = HubChainService.ChainError.sealingStopped(hubId: VerifiedHubFixture.hubId)
+        vm.replyText = "We hear you."
+
+        await vm.sendReply()
+
+        XCTAssertTrue(ReplyServerStubURLProtocol.postBodies.isEmpty, "a reply nobody could read must not be sent")
+        XCTAssertEqual(vm.replyText, "We hear you.", "the text must stay in the field")
+        XCTAssertNotNil(vm.sendErrorMessage)
+    }
+
+    /// #3247: while a reader group awaits a removal rotation the keyring refuses to seal
+    /// for it, but a reply the carrier transmits in clear is not refused for that: it
+    /// goes with only its plaintext, the server seals it, and the carrier is handed it.
+    func testAReplyTheKeyringCannotSealDuringARotationStillReachesTheCarrier() async throws {
+        ReplyServerStubURLProtocol.reset()
+        let vm = try await makeViewModel()
+        threadKeys.serverSeals = true
         vm.replyText = "We hear you."
 
         await vm.sendReply()
 
         let sent = try XCTUnwrap(ReplyServerStubURLProtocol.postBodies.first, "no reply reached the server")
-        let recipients = (sent["readerEnvelopes"] as? [[String: Any]] ?? []).compactMap { $0["pubkey"] as? String }
-        for admin in admins {
-            XCTAssertTrue(recipients.contains(admin), "admin \(admin.prefix(4)) is not a reader of the stored reply")
-        }
+        XCTAssertNil(sent["sealed"], "no sealed copy is sent when the server seals")
+        XCTAssertFalse((sent["id"] as? String ?? "").isEmpty)
+        XCTAssertEqual(sent["plaintextForSending"] as? String, "We hear you.")
+        XCTAssertEqual(ReplyServerStubURLProtocol.handedToCarrier, ["We hear you."])
+        XCTAssertNil(vm.sendErrorMessage)
+        XCTAssertEqual(vm.replyText, "")
     }
 
-    /// #1035: a hub with no admin able to read refuses the reply before anything is sealed,
-    /// and the volunteer's text stays on screen with the reason.
-    func testAReplyIsRefusedAndKeptWhenTheHubHasNoAdminReader() async throws {
-        ReplyServerStubURLProtocol.reset(admins: [])
-        let vm = try await makeViewModel()
-        vm.replyText = "We hear you."
-
-        await vm.sendReply()
-
-        XCTAssertTrue(ReplyServerStubURLProtocol.postBodies.isEmpty, "a reply no admin could read must not be sent")
-        XCTAssertEqual(vm.replyText, "We hear you.", "the text must stay in the field")
-        XCTAssertNotNil(vm.sendErrorMessage)
+    /// Only a `rotation_pending` refusal on a channel a carrier transmits hands the reply
+    /// to the server; a `web` thread's text exists only in the app, so the refusal stands.
+    func testOnlyARotationPendingRefusalOnACarrierChannelIsTheServersToSeal() {
+        struct Refusal: Error, CustomStringConvertible { let description: String }
+        let pending = Refusal(description: "v2 rejected (rotation_pending): group awaits rotation after a removal")
+        for channel in ["sms", "whatsapp", "signal", "rcs"] {
+            XCTAssertTrue(ThreadKeysService.serverSeals(channelType: channel, refusal: pending), channel)
+        }
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "web", refusal: pending))
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "sms", refusal: Refusal(description: "v2 rejected (stale_epoch): no")))
+        // A web thread's reply never carries its plaintext to the server.
+        XCTAssertNil(SendMessageRequest.reply(id: "m", sealed: RecordingThreadKeys.tier, text: "hi", channelType: "web").plaintextForSending)
+        XCTAssertEqual(SendMessageRequest.reply(id: "m", sealed: nil, text: "hi", channelType: "sms").plaintextForSending, "hi")
     }
 
     /// #2963: a hub whose authority chain this device has not verified gets no seal —
     /// the reply is not sent and stays on screen, never sealed to readers nobody checked.
     func testAReplyIsNotSealedInAHubWhoseChainIsUnverified() async throws {
         ReplyServerStubURLProtocol.reset(servesChain: false)
-        let vm = try await makeViewModel()
+        let vm = try await makeViewModel(realThreadKeys: true)
         vm.replyText = "We hear you."
 
         await vm.sendReply()

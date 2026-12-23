@@ -4,8 +4,8 @@
  * gains the new permissions once an admin re-signs its bundle after the chain
  * adopted the new version.
  *
- * The real catalogue has two versions, so this file extends version 2 by moving
- * two version-1 ids, and the reader purpose gated by one of them, into it:
+ * This file folds everything after version 1 into a version 2, and moves two
+ * version-1 ids, and the reader purpose gated by one of them, into it:
  * `shifts:manage-overrides` (the `shift-overrides` purpose — so a new
  * requirement of setting the escrow key, as #3645's purpose is) and
  * `shifts:manage-fallback`. The hub admin role holds `shifts:*`, so both are
@@ -21,19 +21,20 @@ const GROWN = ['shifts:manage-fallback', 'shifts:manage-overrides']
 vi.mock('../../../../packages/protocol/hub-chain-permissions.json', async importOriginal => {
   const real = (await importOriginal<{ default: { catalogVersions: { version: number; permissions: string[]; readerPurposes: string[] }[] } }>()).default
   const v1 = real.catalogVersions[0]
-  const v2 = real.catalogVersions[1]
+  // Everything later than version 1, in one version.
+  const later = real.catalogVersions.slice(1)
   return {
     default: {
       ...real,
       catalogVersions: [
         { ...v1, permissions: v1.permissions.filter(p => !GROWN.includes(p)), readerPurposes: v1.readerPurposes.filter(p => p !== 'shift-overrides') },
-        { ...v2, permissions: [...v2.permissions, ...GROWN], readerPurposes: [...v2.readerPurposes, 'shift-overrides'] },
+        { version: 2, permissions: [...later.flatMap(v => v.permissions), ...GROWN], readerPurposes: [...later.flatMap(v => v.readerPurposes), 'shift-overrides'] },
       ],
     },
   }
 })
 
-const { CATALOG_VERSION, DEFAULT_ROLES, READER_PURPOSE_PERMISSIONS, boundToCatalog, expandPermissions, permissionGranted, resolveHubPermissions } = await import('@shared/permissions')
+const { CATALOG_VERSION, DEFAULT_ROLES, PERMISSION_CATALOG, READER_PURPOSE_PERMISSIONS, boundToCatalog, expandPermissions, permissionGranted, resolveHubPermissions } = await import('@shared/permissions')
 const { administersHub, holdsInHub } = await import('../../lib/hub-admin')
 const { assertMayManageHubEscrow, hubEscrowManagePermissions } = await import('../../lib/readers')
 const { chainDerivedHubRoles } = await import('../../services/hub-chain')
@@ -161,5 +162,25 @@ describe('catalogue growth on the server (#3648)', () => {
     expect(boundToCatalog(['shifts:manage-fallback', 'calls:answer'], 1)).toEqual(['calls:answer'])
     // A wildcard nothing grew under survives as itself, uncatalogued guards included.
     expect(boundToCatalog(['reports:*'], 1)).toEqual(['reports:*'])
+  })
+
+  // boundToCatalog looks a wildcard's ids up in a table built once (#3247);
+  // the permission check stays the definition of what a wildcard covers.
+  it('boundToCatalog expands every wildcard to exactly the ids permissionGranted says it covers', () => {
+    const all = Object.keys(PERMISSION_CATALOG)
+    const wildcards = ['*', ...new Set(all.map(p => `${p.split(':')[0]}:*`))]
+    // A version before the first has no ids at all, so every wildcard is replaced
+    // by its (empty) expansion there and none may survive as itself.
+    for (const wildcard of wildcards) expect(boundToCatalog([wildcard], 0), wildcard).toEqual([])
+    for (let version = 1; version <= CATALOG_VERSION; version++) {
+      const nameable = new Set(all.filter(p => boundToCatalog([p], version).length > 0))
+      for (const wildcard of wildcards) {
+        const covered = all.filter(p => permissionGranted([wildcard], p))
+        const expected = covered.every(p => nameable.has(p)) ? [wildcard] : covered.filter(p => nameable.has(p))
+        expect(boundToCatalog([wildcard], version), `${wildcard} at version ${version}`).toEqual(expected)
+      }
+    }
+    // A domain the catalogue does not list: nothing is covered, so nothing grew under it.
+    expect(boundToCatalog(['nope:*'], 1)).toEqual(['nope:*'])
   })
 })

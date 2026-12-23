@@ -14,8 +14,10 @@ import kotlinx.coroutines.launch
 import org.llamenos.hotline.R
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.InviteRepository
+import org.llamenos.hotline.model.InviteCodeParser
 import org.llamenos.hotline.service.DeviceRegistrationManager
 import org.llamenos.protocol.ErrorEnum
+import org.llamenos.protocol.InviteAnchor
 import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
@@ -28,6 +30,8 @@ data class InviteUiState(
     val input: String = "",
     /** The invite code parsed out of [input], once it has been validated. */
     val code: String? = null,
+    /** The anchor the validated invite's link carried; null for a bare code (wire spec §5.7). */
+    val anchor: InviteAnchor? = null,
     val stage: InviteStage = InviteStage.NONE,
     @StringRes val errorRes: Int? = null,
 )
@@ -66,15 +70,15 @@ class InviteViewModel @Inject constructor(
      * becomes [InviteStage.VALID], which is the signal to continue to PIN set.
      */
     fun validate() {
-        val code = parseInvite(_uiState.value.input)?.code
-        if (code == null) {
+        val invite = parseInvite(_uiState.value.input)
+        if (invite == null) {
             _uiState.update { it.copy(stage = InviteStage.NONE, errorRes = R.string.onboarding_invalid_code) }
             return
         }
         _uiState.update { it.copy(stage = InviteStage.VALIDATING, errorRes = null) }
         viewModelScope.launch {
             val errorRes = try {
-                val result = inviteRepository.validate(code)
+                val result = inviteRepository.validate(invite.code)
                 when {
                     result.valid -> null
                     result.error == ErrorEnum.Expired -> R.string.onboarding_expired
@@ -87,7 +91,7 @@ class InviteViewModel @Inject constructor(
                 e.inviteErrorRes(R.string.onboarding_invalid_code)
             }
             _uiState.update {
-                if (errorRes == null) it.copy(code = code, stage = InviteStage.VALID)
+                if (errorRes == null) it.copy(code = invite.code, anchor = invite.anchor, stage = InviteStage.VALID)
                 else it.copy(stage = InviteStage.NONE, errorRes = errorRes)
             }
         }
@@ -96,11 +100,12 @@ class InviteViewModel @Inject constructor(
     /** Redeem the validated invite with the device keys created at PIN set. */
     fun redeem() {
         val code = _uiState.value.code ?: return
+        val anchor = _uiState.value.anchor
         if (_uiState.value.stage == InviteStage.REDEEMING || _uiState.value.stage == InviteStage.REDEEMED) return
         _uiState.update { it.copy(stage = InviteStage.REDEEMING, errorRes = null) }
         viewModelScope.launch {
             val errorRes = try {
-                inviteRepository.redeemInvite(code).exceptionOrNull()
+                inviteRepository.redeemInvite(code, anchor).exceptionOrNull()
                     ?.inviteErrorRes(R.string.onboarding_redeem_failed)
             } catch (e: CancellationException) {
                 throw e
@@ -149,13 +154,14 @@ class InviteViewModel @Inject constructor(
         else -> fallback
     }
 
-    data class ParsedInvite(val code: String, val hubUrl: String?)
+    data class ParsedInvite(val code: String, val hubUrl: String?, val anchor: InviteAnchor? = null)
 
     companion object {
         /**
          * Accept either a bare invite code or an invite link carrying it as `?code=`
          * (`?token=` on a `llamenos://hub-invite` link).
-         * A link also names the hub it came from (its http(s) origin).
+         * A link also names the hub it came from (its http(s) origin) and carries the
+         * inviter's anchor for that hub's chain.
          *
          * This runs on every keystroke of the invite field (#2120), so it must never
          * throw: a half-typed link (`http:`, `abc:`, `tel:123`) is an *opaque* URI, and
@@ -180,7 +186,7 @@ class InviteViewModel @Inject constructor(
             } else {
                 null
             }
-            return ParsedInvite(code, hubUrl)
+            return ParsedInvite(code, hubUrl, uri.getQueryParameter("anchor")?.let(InviteCodeParser::parseAnchor))
         }
 
         private fun asInviteCode(value: String): String? =

@@ -12,6 +12,7 @@ import {
   hasAnyHubAccess,
   getUserHubIds,
   isSuperAdmin,
+  HUB_ADMIN_PERMISSIONS,
   canClaimChannel,
   getClaimableChannels,
   PERMISSION_CATALOG,
@@ -19,6 +20,7 @@ import {
   CHANNEL_CLAIM_PERMISSIONS,
   type Role,
 } from '@shared/permissions'
+import { ADMINS_GROUP, THREAD_CHANNELS, respondersGroup, threadReadersFor } from '@protocol/schemas/sealed'
 
 // Helper to create a full Role from a partial definition
 function makeRole(partial: Omit<Role, 'createdAt' | 'updatedAt'>): Role {
@@ -364,6 +366,23 @@ describe('getUserHubIds', () => {
   })
 })
 
+describe('channel claim permissions and responders groups', () => {
+  // A responders group is derived from the channel's claim permission. A channel in one
+  // list and not the other is sealed to a group no chain can carry, and refuses every message.
+  it('a channel has a responders group exactly when it has a claim permission', () => {
+    expect([...THREAD_CHANNELS].sort()).toEqual(Object.keys(CHANNEL_CLAIM_PERMISSIONS).sort())
+    for (const channel of THREAD_CHANNELS) {
+      expect(respondersGroup(channel).subject).toBe(`perm:${CHANNEL_CLAIM_PERMISSIONS[channel]}`)
+      expect(threadReadersFor(channel, null)).toEqual([respondersGroup(channel), ADMINS_GROUP])
+    }
+  })
+
+  it('a channel without one waits sealed to admins alone', () => {
+    expect(threadReadersFor('telegram', null)).toEqual([ADMINS_GROUP])
+    expect(threadReadersFor('telegram', 'ab'.repeat(32))).toEqual([{ kind: 'user', subject: 'ab'.repeat(32) }, ADMINS_GROUP])
+  })
+})
+
 describe('canClaimChannel', () => {
   it('claim-any grants all channels', () => {
     expect(canClaimChannel(['conversations:claim-any'], 'sms')).toBe(true)
@@ -388,6 +407,16 @@ describe('canClaimChannel', () => {
 
   it('returns false for unknown channel type', () => {
     expect(canClaimChannel(['conversations:claim-sms'], 'telegram')).toBe(false)
+  })
+
+  // Telegram has no claim permission, so no responders group: a waiting thread is
+  // sealed to admins alone (#2961), and whoever claimed it otherwise could not read it.
+  it('on a channel with no claim permission, claim-any is enough only for an admin', () => {
+    expect(canClaimChannel(['conversations:claim-any'], 'telegram')).toBe(false)
+    expect(canClaimChannel(['conversations:*'], 'telegram')).toBe(false)
+    expect(canClaimChannel(['conversations:claim-any', ...HUB_ADMIN_PERMISSIONS], 'telegram')).toBe(true)
+    expect(canClaimChannel([...HUB_ADMIN_PERMISSIONS], 'telegram')).toBe(false)
+    expect(canClaimChannel(['*'], 'telegram')).toBe(true)
   })
 
   it('returns false when no matching permissions', () => {

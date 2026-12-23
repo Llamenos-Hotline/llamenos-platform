@@ -3,7 +3,7 @@
  *
  * `messaging/router.ts` reads the hub from the webhook's `?hub=` query parameter
  * and uses it for the relay event and the push notification — but did not pass
- * it to `conversations.handleIncoming()`, whose fourth parameter is the hub the
+ * it to `conversations.handleIncoming()`, whose `hubId` parameter is the hub the
  * conversation belongs to. Every inbound conversation was therefore created with
  * `hub_id = NULL`, and `GET /hubs/:hubId/conversations` filters on
  * `eq(conversations.hubId, hubId)` — so no hub's list could ever show it. The
@@ -69,8 +69,6 @@ function makeServices() {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
     },
-    // The hub's admin reader set (#1034): one hub admin with a registered device.
-    identity: { readersFor: vi.fn().mockResolvedValue(['ad'.repeat(32)]) },
     conversations: {
       isIncomingStored: vi.fn().mockResolvedValue(false),
       handleIncoming: vi.fn().mockResolvedValue({
@@ -119,9 +117,9 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
 
     expect(res.status).toBe(200)
     expect(services.conversations.handleIncoming).toHaveBeenCalledTimes(1)
-    // Fourth argument is the hub the conversation belongs to. Omitting it writes
+    // Third argument is the hub the conversation belongs to. Omitting it writes
     // hub_id NULL, which no hub-scoped list query can match.
-    const [, , , hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
+    const [, , hubArg] = vi.mocked(services.conversations.handleIncoming).mock.calls[0]
     expect(hubArg).toBe(HUB)
   })
 

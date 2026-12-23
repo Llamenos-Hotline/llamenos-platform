@@ -2638,6 +2638,14 @@ public enum CryptoError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     case BackupMissingXwingSeed(message: String)
     
     /**
+     * A format-2 object (sealed document, header, grant, index key, thread key)
+     * refused by one of its closed rules (wire spec §2, §6.2): `format_mismatch`,
+     * `unknown_format`, `grant_pk_mismatch`, `thread_unsigned_seal`, …; see
+     * [`crate::sealed`], [`crate::grants`], [`crate::thread_key`].
+     */
+    case V2Rejected(message: String)
+    
+    /**
      * The hub has no admin reader to seal to. See [`crate::readers`].
      */
     case NoAdminReader(message: String)
@@ -2771,7 +2779,11 @@ public struct FfiConverterTypeCryptoError: FfiConverterRustBuffer {
             message: try FfiConverterString.read(from: &buf)
         )
         
-        case 26: return .NoAdminReader(
+        case 26: return .V2Rejected(
+            message: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 27: return .NoAdminReader(
             message: try FfiConverterString.read(from: &buf)
         )
         
@@ -2836,8 +2848,10 @@ public struct FfiConverterTypeCryptoError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(24))
         case .BackupMissingXwingSeed(_ /* message is ignored*/):
             writeInt(&buf, Int32(25))
-        case .NoAdminReader(_ /* message is ignored*/):
+        case .V2Rejected(_ /* message is ignored*/):
             writeInt(&buf, Int32(26))
+        case .NoAdminReader(_ /* message is ignored*/):
+            writeInt(&buf, Int32(27))
 
         
         }
@@ -3688,14 +3702,6 @@ public func mobileClearEphemeralKey()  {try! rustCall() {
 }
 }
 /**
- * Clear all hub keys from Rust memory.
- */
-public func mobileClearHubKeys()  {try! rustCall() {
-    uniffi_llamenos_core_fn_func_mobile_clear_hub_keys($0
-    )
-}
-}
-/**
  * Clear the relay-event keys from Rust memory.
  */
 public func mobileClearServerEventKeys()  {try! rustCall() {
@@ -3809,31 +3815,6 @@ public func mobileDecryptCallMetadata(encryptedContent: String, envelopes: [Reci
 })
 }
 /**
- * Decrypt a draft using the stored hub key for the given hub.
- * The hub key is looked up from MOBILE_STATE and passed to `decrypt_draft`.
- */
-public func mobileDecryptDraft(packedHex: String, hubId: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_decrypt_draft(
-        FfiConverterString.lower(packedHex),
-        FfiConverterString.lower(hubId),$0
-    )
-})
-}
-/**
- * Open a field sealed by `mobile_encrypt_hub_field` (or the desktop
- * `encrypt_hub_field`) under the stored hub key.
- */
-public func mobileDecryptHubField(packedHex: String, hubId: String, label: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_decrypt_hub_field(
-        FfiConverterString.lower(packedHex),
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(label),$0
-    )
-})
-}
-/**
  * Decrypt a conversation message (`LABEL_MESSAGE`) as this device, whether a
  * client or the server sealed it. Takes all of the message's reader envelopes.
  */
@@ -3866,32 +3847,6 @@ public func mobileEd25519Verify(messageHex: String, signatureHex: String, pubkey
         FfiConverterString.lower(messageHex),
         FfiConverterString.lower(signatureHex),
         FfiConverterString.lower(pubkeyHex),$0
-    )
-})
-}
-/**
- * Encrypt a draft using the stored hub key for the given hub.
- * The hub key is looked up from MOBILE_STATE and passed to `encrypt_draft`.
- */
-public func mobileEncryptDraft(plaintext: String, hubId: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_encrypt_draft(
-        FfiConverterString.lower(plaintext),
-        FfiConverterString.lower(hubId),$0
-    )
-})
-}
-/**
- * Seal a small hub-scoped field (tag label, tag category, team name) under the
- * stored hub key. `label` is bound as AAD and must be a registered
- * domain-separation label. The hub key never leaves Rust.
- */
-public func mobileEncryptHubField(plaintext: String, hubId: String, label: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_encrypt_hub_field(
-        FfiConverterString.lower(plaintext),
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(label),$0
     )
 })
 }
@@ -3977,16 +3932,6 @@ public func mobileGenerateWakeKey()throws  -> String  {
 public func mobileGetDeviceState()throws  -> DeviceKeyState  {
     return try  FfiConverterTypeDeviceKeyState_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_get_device_state($0
-    )
-})
-}
-/**
- * Check if a hub key is stored.
- */
-public func mobileHasHubKey(hubId: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_llamenos_core_fn_func_mobile_has_hub_key(
-        FfiConverterString.lower(hubId),$0
     )
 })
 }
@@ -4107,23 +4052,6 @@ public func mobileIsValidPin(pin: String) -> Bool  {
         FfiConverterString.lower(pin),$0
     )
 })
-}
-/**
- * Unwrap a hub key from the server's stored wrap and hold it in state, per hub.
- *
- * `enc` and `ct` are the wrap exactly as `GET /api/hubs/:hubId/key` returns it:
- * lowercase **hex**, the one wire encoding (spec D2; base64url and uppercase are
- * refused as `invalid_format`, never normalised). The label and AAD are the
- * hub-key shape's, fixed by the crate (spec D1) — the same shape the desktop
- * loader opens — so no client names a protocol constant.
- */
-public func mobileLoadHubKey(hubId: String, enc: String, ct: String)throws   {try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_load_hub_key(
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(enc),
-        FfiConverterString.lower(ct),$0
-    )
-}
 }
 /**
  * Load a wake key secret into Rust state from encrypted storage.
@@ -4378,16 +4306,6 @@ public func mobileSealShiftField(purpose: ShiftFieldPurpose, plaintext: String, 
 })
 }
 /**
- * Store a hub symmetric key in Rust memory (never exposed to Swift/Kotlin).
- */
-public func mobileSetHubKey(hubId: String, keyHex: String)throws   {try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_set_hub_key(
-        FfiConverterString.lower(hubId),
-        FfiConverterString.lower(keyHex),$0
-    )
-}
-}
-/**
  * Replace the relay-event keys held in Rust with the server's list (one entry per
  * hub the user belongs to and epoch it hands out, `GET /api/auth/me`). The keys
  * never come back out (#2999).
@@ -4521,6 +4439,52 @@ public func mobileUserInitPayload()throws  -> String  {
 })
 }
 /**
+ * One format-2 operation on this device's keyring (`group_keys::call`), JSON
+ * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
+ * "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+ * "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
+ * and opening a tier carry record content, so they are their own calls
+ * taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).
+ * `user` is this device's user (its user chain's genesis key). Epoch and thread
+ * secrets stay in Rust; a refusal is a `CryptoError` whose message starts with
+ * its closed rejection code.
+ */
+public func mobileV2(user: String, requestJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_v2(
+        FfiConverterString.lower(user),
+        FfiConverterString.lower(requestJson),$0
+    )
+})
+}
+/**
+ * Open one tier of a document with this device's keyring (`openTier`):
+ * `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
+ * record content as bytes (#3247). A thread-key tier is refused
+ * (`thread_key_not_host_readable`).
+ */
+public func mobileV2OpenTier(requestJson: String)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_v2_open_tier(
+        FfiConverterString.lower(requestJson),$0
+    )
+})
+}
+/**
+ * Seal one tier of a document with this device's keyring (`sealTier`):
+ * `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
+ * content, as bytes — never hex inside the JSON (#3247). Zeroized here once
+ * sealed. Returns the sealed tier as JSON.
+ */
+public func mobileV2SealTier(requestJson: String, plaintext: Data)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_v2_seal_tier(
+        FfiConverterString.lower(requestJson),
+        FfiConverterData.lower(plaintext),$0
+    )
+})
+}
+/**
  * Verify an Ed25519 auth token (stateless).
  *
  * Exposed so platform tests can assert the domain-separation property
@@ -4636,9 +4600,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_clear_ephemeral_key() != 9718) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_clear_hub_keys() != 49932) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_llamenos_core_checksum_func_mobile_clear_server_event_keys() != 4711) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4666,12 +4627,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_decrypt_call_metadata() != 6684) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_decrypt_draft() != 61700) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_decrypt_hub_field() != 13981) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_llamenos_core_checksum_func_mobile_decrypt_message() != 49000) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4679,12 +4634,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_ed25519_verify() != 35261) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_encrypt_draft() != 30232) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_encrypt_hub_field() != 34062) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_encrypt_message() != 47681) {
@@ -4706,9 +4655,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_get_device_state() != 13863) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_has_hub_key() != 39831) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_has_wake_key() != 11945) {
@@ -4736,9 +4682,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_is_valid_pin() != 59853) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_load_hub_key() != 59873) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_load_wake_key() != 41647) {
@@ -4798,9 +4741,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_seal_shift_field() != 23967) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_set_hub_key() != 25956) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_llamenos_core_checksum_func_mobile_set_server_event_keys() != 43749) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4832,6 +4772,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_v2() != 38450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 43843) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 54446) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646) {

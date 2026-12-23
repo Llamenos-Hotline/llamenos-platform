@@ -422,7 +422,7 @@ function requireCoordinator(world: Record<string, unknown>): { pubkey: string; s
 // Creating the role is itself the assertion that the permission is in the
 // catalog: the server refuses (400) a role naming one that is not.
 Given('a hub coordinator whose role grants only {string}', async ({ request, world, workerHub }, permission: string) => {
-  const role = await createRoleViaApi(request, { permissions: [permission] })
+  const role = await createRoleViaApi(request, { hubId: workerHub, permissions: [permission] })
   getEP07State(world).coordinator = await createVolunteerViaApi(request, {
     name: 'shift-coordinator', hubId: workerHub, roleIds: [role.id],
   })

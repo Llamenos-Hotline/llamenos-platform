@@ -3,6 +3,7 @@ package org.llamenos.hotline.hub
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -76,6 +77,17 @@ class HubChainRestoreTest {
 
     private val crypto = mockk<CryptoService> {
         every { signingPubkeyHex } returns signer
+        every { isUnlocked } returns true
+        every { unlockedState } returns MutableStateFlow(true)
+        // The keyring every verification loads (#2961), holding nothing.
+        coEvery { v2Call(any()) } answers {
+            when (val op = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("op").jsonPrimitive.content) {
+                "loadHub" -> "{}"
+                "adoptGrants" -> """{"alerts":[]}"""
+                "heldEpochs" -> """{"held":[]}"""
+                else -> error("unexpected keyring op $op")
+            }
+        }
         coEvery { hubChainCall(any()) } answers {
             val req = Json.parseToJsonElement(firstArg<String>()).jsonObject
             when (val op = req.getValue("op").jsonPrimitive.content) {
@@ -115,7 +127,7 @@ class HubChainRestoreTest {
     }
 
     private val store = InMemoryKeyValueStore()
-    private val service = HubChainService(backend.apiService, crypto, store)
+    private val service = HubChainService(backend.apiService, crypto, store, GroupKeysService(backend.apiService, crypto, store))
 
     /** This device verifies the first [n] links of the hub's chain (so it holds them and anchors the last). */
     private suspend fun deviceVerified(n: Int): List<JsonObject> {

@@ -82,10 +82,10 @@ struct HubActivityServiceTests {
         #expect(svc.state(for: "hub-001").unreadConversationCount == 1)
     }
 
-    @Test func envelopesAddedChangesNoCounts() {
-        // The keys for messages already counted arrived; nothing new to read (#2202).
+    @Test func aThreadKeyGenerationChangesNoCounts() {
+        // A thread's key moved to a new generation; nothing new to read (#2202, #2961).
         let svc = HubActivityService()
-        svc.handle(event(hubId: "hub-001", type: .conversationEnvelopesAdded))
+        svc.handle(event(hubId: "hub-001", type: .conversationThreadKey))
         #expect(svc.state(for: "hub-001") == HubActivityState())
     }
 

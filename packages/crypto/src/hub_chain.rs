@@ -141,6 +141,16 @@ const CATALOGUE: &[CatalogueVersion] = &[
         permissions: &["shifts:manage", "shifts:read-availability"],
         reader_purposes: &[("shift-availability", &["shifts:read-availability"])],
     },
+    CatalogueVersion {
+        version: 3,
+        permissions: &[
+            "recovery:approve",
+            "recovery:hold-share",
+            "recovery:manage",
+            "recovery:view",
+        ],
+        reader_purposes: &[("members", &[])],
+    },
 ];
 
 /// Formerly uncatalogued ids that a signed v1 bundle could already contain.
@@ -148,6 +158,29 @@ const CATALOGUE: &[CatalogueVersion] = &[
 /// name them, and in the host's resolution of a v1 role: one that names either
 /// id must have it declared by its bundle, and a v1 wildcard keeps granting both.
 const V1_COMPATIBILITY_PERMISSIONS: &[&str] = &["shifts:manage", "shifts:read-availability"];
+
+/// The prefix of a permission-holder group subject: `perm:<permission>`.
+pub const PERM_SUBJECT_PREFIX: &str = "perm:";
+
+/// True for a concrete hub permission id (`domain:action`, lowercase, `-`):
+/// the only thing a `perm:` subject may name. Instance-level permissions never
+/// make anyone a member of a hub group.
+fn is_hub_permission_id(p: &str) -> bool {
+    let Some((domain, action)) = p.split_once(':') else {
+        return false;
+    };
+    let ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+    ok(domain) && ok(action) && !is_instance_level(p)
+}
+
+/// The permissions whose holders are a purpose group's members, for a
+/// closed purpose word or a `perm:` subject. `None` if `subject` is neither.
+fn subject_permissions(rules: &Rules, subject: &str) -> Option<Vec<String>> {
+    if let Some(p) = subject.strip_prefix(PERM_SUBJECT_PREFIX) {
+        return is_hub_permission_id(p).then(|| vec![p.to_string()]);
+    }
+    rules.purpose_permissions(subject).map(<[String]>::to_vec)
+}
 
 /// The rules a chain is evaluated under, indexed from a [`CatalogueVersion`] table.
 pub(crate) struct Rules {
@@ -487,7 +520,7 @@ pub fn sign_hub_link(
 
 /// Sign `unsigned` with the device whose Ed25519 key is `key`: the signer
 /// device is that key's pubkey. The one place a link's signature is made.
-fn sign_hub_link_with_key(
+pub(crate) fn sign_hub_link_with_key(
     key: &SigningKey,
     unsigned: &UnsignedHubLink,
 ) -> Result<HubChainLink, CryptoError> {
@@ -550,8 +583,8 @@ pub struct GroupState {
     pub index: Option<IndexCommit>,
     /// Derived, never listed in a link: a purpose group's members are the
     /// users holding its purpose's permissions; a user group's is its subject
-    /// user (whose active devices and PUK hold its grants); a connector
-    /// group's is the connector.
+    /// user (whose active devices hold its grants; a PUK grant is not accepted
+    /// yet, #3606); a connector group's is the connector.
     pub members: Vec<String>,
 }
 
@@ -625,6 +658,48 @@ pub struct RecoveryGroupState {
     pub emergency_floor_hours: u64,
 }
 
+/// One `group_epoch` link as the chain committed it: what check 4 of a grant
+/// (§2.8) and every header seal compare against. Every epoch of every group is
+/// kept, so a reader opens old epochs with their own chain-signed keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpochRecord {
+    pub group: String,
+    pub epoch: u64,
+    pub format: u64,
+    pub pk: String,
+    /// The seq of the link that introduced it.
+    pub seq: u64,
+    /// `H(escrow pk)` the epoch named, if the hub had an escrow key then.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub escrow: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub index: Option<IndexCommit>,
+}
+
+/// What happened to a group's membership from its current epoch's link to the
+/// head: who could hold that epoch. A grant is accepted only for a member at
+/// the moment it is checked (§2.8 check 2), and every epoch is granted to every
+/// member there then is, so someone who joined after the link and left again
+/// could hold it as well as anyone who was there when it was made (#2961
+/// Model 3). History, not state: no `checkpoint` commits it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EpochWindow {
+    /// Who signed the epoch's own link. Their device made its secret, so they
+    /// hold it whether or not the chain ever placed them in the group.
+    signer: String,
+    /// Every user the chain placed in the group after any of those links.
+    seen: BTreeSet<String>,
+    /// A user group only: after one of them, its subject held no role. Leaving
+    /// a hub deletes the leaver's grants and only the subject may grant a user
+    /// group, so the epoch cannot be handed back to them if they return.
+    lapsed: bool,
+    /// The chain placed nobody in the group at the epoch's own link: a
+    /// memberless epoch ([`HubChainVerified::memberless`]). Fixed when the
+    /// window opens, so every verifier of the same links agrees on it.
+    memberless: bool,
+}
+
 /// The chain-derived state after a verified prefix (§5.4, §5.6). Every
 /// collection is sorted by its key, so its canonical form is deterministic;
 /// a `checkpoint` link commits `H(canonical(state))`.
@@ -654,6 +729,29 @@ pub struct HubState {
     pub recovery_group: Option<RecoveryGroupState>,
 }
 
+impl HubState {
+    /// [`HubChainVerified::holds_permissions`], asked of this state — the
+    /// current one, or the state at the head a signer named.
+    pub fn holds_permissions(&self, user: &str) -> bool {
+        self.members.iter().any(|m| {
+            m.user == user
+                && (!m.permissions.is_empty() || (self.bootstrap == 1 && self.founder == user))
+        })
+    }
+
+    /// The highest user-chain head of `user` any link in this state referenced
+    /// (D13), if they signed one.
+    pub fn user_head(&self, user: &str) -> Option<ChainHead> {
+        self.user_heads
+            .iter()
+            .find(|h| h.user == user)
+            .map(|h| ChainHead {
+                seq: h.seq,
+                hash: h.hash.clone(),
+            })
+    }
+}
+
 /// Mutable state while replaying a chain.
 #[derive(Clone)]
 struct Replay {
@@ -677,6 +775,15 @@ struct Replay {
     revoked_connectors: BTreeSet<String>,
     rotations: BTreeMap<String, u64>,
     recovery_group: Option<RecoveryGroupState>,
+    epochs: BTreeMap<(String, u64), EpochRecord>,
+    /// Every epoch public key the chain has named (lowercase hex of the
+    /// decoded key) → the `(group, epoch)` that named it. An epoch key is
+    /// named once, ever, in any group: a "rotation" that re-publishes an
+    /// earlier key re-keys nothing (`chain_key_reused`, as the user chain
+    /// refuses a key named for two devices).
+    epoch_pks: BTreeMap<String, (String, u64)>,
+    /// Per group, since its current epoch.
+    windows: BTreeMap<String, EpochWindow>,
 }
 
 impl Replay {
@@ -698,6 +805,9 @@ impl Replay {
             revoked_connectors: BTreeSet::new(),
             rotations: BTreeMap::new(),
             recovery_group: None,
+            epochs: BTreeMap::new(),
+            epoch_pks: BTreeMap::new(),
+            windows: BTreeMap::new(),
         }
     }
 
@@ -725,14 +835,49 @@ impl Replay {
     }
 
     fn purpose_members(&self, purpose: &str) -> Vec<String> {
-        let Some(perms) = self.rules.purpose_permissions(purpose) else {
+        let Some(perms) = subject_permissions(self.rules, purpose) else {
             return vec![];
         };
         self.roles
             .keys()
-            .filter(|u| self.is_member(u) && self.has_all(u, perms))
+            .filter(|u| self.is_member(u) && self.has_all(u, &perms))
             .cloned()
             .collect()
+    }
+
+    fn members_of(&self, g: &GroupState) -> Vec<String> {
+        match g.kind.as_str() {
+            "purpose" => self.purpose_members(&g.subject),
+            _ => vec![g.subject.clone()],
+        }
+    }
+
+    /// Add what the state now says, after a link of `signer`'s, to every
+    /// group's [`EpochWindow`].
+    fn observe_membership(&mut self, signer: &str) {
+        let now: Vec<(String, Vec<String>, bool)> = self
+            .groups
+            .values()
+            .map(|g| {
+                (
+                    g.group.clone(),
+                    self.members_of(g),
+                    g.kind == "user" && !self.is_member(&g.subject),
+                )
+            })
+            .collect();
+        for (group, members, lapsed) in now {
+            // A window opens at its epoch's own link (`apply_group_epoch`
+            // removes the last one), and this is its first observation, so
+            // `signer` is who signed that link.
+            let window = self.windows.entry(group).or_insert_with(|| EpochWindow {
+                signer: signer.to_string(),
+                memberless: members.is_empty(),
+                ..EpochWindow::default()
+            });
+            window.seen.extend(members);
+            window.lapsed |= lapsed;
+        }
     }
 
     fn view(&self) -> HubState {
@@ -741,10 +886,7 @@ impl Replay {
             .values()
             .map(|g| {
                 let mut g = g.clone();
-                g.members = match g.kind.as_str() {
-                    "purpose" => self.purpose_members(&g.subject),
-                    _ => vec![g.subject.clone()],
-                };
+                g.members = self.members_of(&g);
                 g
             })
             .collect();
@@ -1451,6 +1593,14 @@ fn apply_link(
         }
     }
 
+    // Every link but these may change who is in a group (a link type added
+    // later is observed until it is listed here).
+    if !matches!(
+        body.ty,
+        "connector_enroll" | "connector_revoke" | "escrow_set" | "recovery_group" | "checkpoint"
+    ) {
+        st.observe_membership(user);
+    }
     st.user_heads
         .insert(user.to_string(), link.signer_user_head.clone());
     st.head = Some(ChainHead {
@@ -1561,13 +1711,17 @@ fn apply_group_epoch(
     let subject = body.str("subject")?;
     match kind {
         "purpose" => {
-            if st.rules.purpose_permissions(subject).is_none() {
+            if subject_permissions(st.rules, subject).is_none() {
                 return Err(rej(
                     "chain_invalid_body",
-                    format!("{subject} is not a reader purpose"),
+                    format!("{subject} is not a reader purpose or a hub permission subject"),
                 ));
             }
-            if !st.rules.purposes_at(st.catalog).contains_key(subject) {
+            let after_catalog = match subject.strip_prefix(PERM_SUBJECT_PREFIX) {
+                Some(permission) => st.rules.permission_version(permission) > st.catalog,
+                None => !st.rules.purposes_at(st.catalog).contains_key(subject),
+            };
+            if after_catalog {
                 return Err(rej(
                     "chain_purpose_after_catalog",
                     format!(
@@ -1606,7 +1760,19 @@ fn apply_group_epoch(
     let epoch = body.int("epoch")?;
     let format = body.int("format")?;
     let pk = body.str("pk")?;
-    kem_pk(pk, format)?;
+    let pk_key = hex::encode(kem_pk(pk, format)?);
+    // A new epoch is a new key. An epoch `pk` named before — by an earlier
+    // epoch of this group or by any other group — is refused, so a removal
+    // or scheduled rotation that re-publishes the key the departed member
+    // already holds cannot verify (F7, #2961).
+    if let Some((g, e)) = st.epoch_pks.get(&pk_key) {
+        return Err(rej(
+            "chain_key_reused",
+            format!(
+                "epoch {epoch} of group {group} at seq {n} names the key of epoch {e} of group {g}"
+            ),
+        ));
+    }
     let reason = body.str("reason")?;
     if !matches!(reason, "create" | "removal" | "schedule" | "device") {
         return Err(rej(
@@ -1651,6 +1817,21 @@ fn apply_group_epoch(
                     format!("group {group} starts at epoch 1 with reason create"),
                 ));
             }
+            // One group per kind and subject, or `group_for` could answer with
+            // another than the one content is already sealed to.
+            if let Some(g) = st
+                .groups
+                .values()
+                .find(|g| g.kind == kind && g.subject == subject)
+            {
+                return Err(rej(
+                    "chain_group_exists",
+                    format!(
+                        "group {group} at seq {n} is a second {kind} group for {subject}: {} is the first",
+                        g.group
+                    ),
+                ));
+            }
         }
         Some(prev) => {
             if epoch != prev.epoch + 1 || reason == "create" {
@@ -1673,6 +1854,21 @@ fn apply_group_epoch(
             }
         }
     }
+    st.epoch_pks.insert(pk_key, (group.to_string(), epoch));
+    st.epochs.insert(
+        (group.to_string(), epoch),
+        EpochRecord {
+            group: group.to_string(),
+            epoch,
+            format,
+            pk: pk.to_string(),
+            seq: n,
+            escrow: escrow.map(str::to_string),
+            index: index.clone(),
+        },
+    );
+    // A new epoch's window opens at its own link.
+    st.windows.remove(group);
     st.groups.insert(
         group.to_string(),
         GroupState {
@@ -1732,6 +1928,189 @@ pub struct HubChainVerified {
     pub state: HubState,
     pub state_hash: String,
     pub alerts: Vec<HubChainAlert>,
+    /// Every epoch of every group, in `(group, epoch)` order. Not part of
+    /// `state_hash`: it is the history the state's latest epochs came from.
+    pub epochs: Vec<EpochRecord>,
+    /// Per group, since its current epoch ([`Self::departed`]). Never
+    /// serialised: only a verification fills it.
+    #[serde(skip)]
+    pub(crate) windows: BTreeMap<String, EpochWindow>,
+    /// Hub sequence at which each user's latest link pins a user chain that
+    /// contains a device removal at or below its signed user head.
+    #[serde(skip)]
+    pub(crate) device_removals: BTreeMap<String, (u64, u64)>,
+}
+
+impl HubChainVerified {
+    /// The chain-signed epoch `(group, epoch)`, if the chain has one.
+    pub fn epoch(&self, group: &str, epoch: u64) -> Option<&EpochRecord> {
+        self.epochs
+            .iter()
+            .find(|e| e.group == group && e.epoch == epoch)
+    }
+
+    /// The group's current state, if the chain declares it.
+    pub fn group(&self, group: &str) -> Option<&GroupState> {
+        self.state.groups.iter().find(|g| g.group == group)
+    }
+
+    /// The group of `kind`/`subject` (a purpose word, `perm:` subject or
+    /// user), if the chain declares one. There is never a second: the chain
+    /// refuses it (`chain_group_exists`).
+    pub fn group_for(&self, kind: &str, subject: &str) -> Option<&GroupState> {
+        self.state
+            .groups
+            .iter()
+            .find(|g| g.kind == kind && g.subject == subject)
+    }
+
+    /// Whether `user` holds a role grant: a member of the hub.
+    pub fn holds_role(&self, user: &str) -> bool {
+        self.state.members.iter().any(|m| m.user == user)
+    }
+
+    /// Who could hold `g`'s current epoch and is not entitled to it now (#2961
+    /// Models 3 and 7): users by key, and the escrow key, a member of every
+    /// group, as `""` (as on a grant). While this is not empty, the epoch must
+    /// not be written to.
+    ///
+    /// - Could hold: everyone in the group at any link from the epoch's own to
+    ///   the head ([`EpochWindow`]), whoever signed the epoch, in the group or
+    ///   not (their device made its secret), and the escrow key the epoch names
+    ///   (§2.8 check 1 refuses a grant of it to any other).
+    /// - Entitled now: the group's members, and the escrow key in force. The
+    ///   subject of a user group who has left the hub since the epoch is not,
+    ///   back or not. A signer the chain never placed in the group is entitled
+    ///   while they manage groups, which is what they made the epoch as.
+    pub fn departed(&self, g: &GroupState) -> Vec<String> {
+        // A recipient of an epoch: a user, or ("") an escrow key by its hash.
+        type Holder = (String, String);
+        fn user(u: &str) -> Holder {
+            (u.to_owned(), String::new())
+        }
+        fn escrow(hash: &str) -> Holder {
+            (String::new(), hash.to_ascii_lowercase())
+        }
+        let window = self.windows.get(&g.group);
+        let lapsed = window.is_some_and(|w| w.lapsed);
+        let could_hold: BTreeSet<Holder> = window
+            .into_iter()
+            .flat_map(|w| {
+                let signer = Some(&w.signer).filter(|s| !self.may_manage_groups(s));
+                w.seen.iter().chain(signer).map(|u| user(u))
+            })
+            .chain(g.escrow.as_deref().map(escrow))
+            .collect();
+        let entitled: BTreeSet<Holder> = g
+            .members
+            .iter()
+            .filter(|_| !lapsed)
+            .map(|u| user(u))
+            .chain(self.state.escrow.as_ref().map(|e| escrow(&e.hash)))
+            .collect();
+        could_hold
+            .difference(&entitled)
+            .map(|(u, _)| u.clone())
+            .collect()
+    }
+
+    /// Current-epoch holders, its signer included, whose device removal was later pinned by one of
+    /// their hub links. An epoch after that acknowledgement is already fresh;
+    /// its own `reason: device` user-group epoch is the acknowledgement itself.
+    pub fn device_departed(&self, g: &GroupState) -> Vec<String> {
+        let Some(epoch) = self.epoch(&g.group, g.epoch) else {
+            return Vec::new();
+        };
+        self.windows
+            .get(&g.group)
+            .into_iter()
+            .flat_map(|w| w.seen.iter().chain(Some(&w.signer)))
+            .filter(|user| {
+                self.device_removals.get(*user).is_some_and(|(ack, _)| {
+                    epoch.seq < *ack || (epoch.seq == *ack && g.reason != "device")
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Whether `g`'s current epoch is memberless: the chain placed nobody in
+    /// the group at the epoch's own link, so no member could be granted it
+    /// there (#2961 ruling on empty groups). Nothing is sealed to such an
+    /// epoch — [`crate::hub_context::HubContext::current_recipient`] refuses
+    /// the header (`epoch_memberless`) — and once the chain gives the group a
+    /// member it is rotation pending ([`Self::first_members`]). Computed from
+    /// the chain alone, as [`Self::departed`] is, so the server and every
+    /// client agree on it.
+    pub fn memberless(&self, g: &GroupState) -> bool {
+        self.windows.get(&g.group).is_some_and(|w| w.memberless)
+    }
+
+    /// The members a memberless epoch ([`Self::memberless`]) has been given
+    /// since its link: while this is not empty the group is rotation pending,
+    /// and the rotation that follows is what grants them. Empty for an epoch
+    /// made while the group had members — a member who joins one is granted it
+    /// on purpose, for the history their role reads.
+    pub fn first_members(&self, g: &GroupState) -> Vec<String> {
+        if self.memberless(g) {
+            g.members.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether anyone can sign `g`'s next epoch: not for the user group of
+    /// someone who holds no role, nor for a revoked connector's group
+    /// (`apply_group_epoch` refuses both).
+    pub fn can_rotate(&self, g: &GroupState) -> bool {
+        match g.kind.as_str() {
+            "user" => self.holds_role(&g.subject),
+            "connector" => self
+                .state
+                .connectors
+                .iter()
+                .any(|c| c.connector == g.subject),
+            _ => true,
+        }
+    }
+
+    /// The member's chain-derived permissions (empty for a non-member).
+    pub fn permissions_of(&self, user: &str) -> Vec<String> {
+        self.state
+            .members
+            .iter()
+            .find(|m| m.user == user)
+            .map(|m| m.permissions.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether `user` holds any hub permission in this state — what makes a
+    /// user's signature count as a member's (a thread-key generation's
+    /// `signerUser`, §2.7).
+    ///
+    /// A user holds permissions only through a role grant they still hold: a
+    /// revoked user holds none, whoever they are. What a grant confers is its
+    /// defined bundles' permissions. Before the first `policy {kind: bundle}`
+    /// link no bundle is defined yet, so the founder's genesis grant confers
+    /// every permission (the bootstrap, [`HubState::bootstrap`]). That is
+    /// bounded by the founding epoch: `bootstrap` is set only by the genesis
+    /// and cleared for good by the first bundle policy, and no role can be
+    /// granted or revoked before then (a role link names a defined bundle). It
+    /// never outlives the founder's own role grant.
+    pub fn holds_permissions(&self, user: &str) -> bool {
+        self.state.holds_permissions(user)
+    }
+
+    /// Whether `user` may manage groups (sign purpose `group_epoch` links and
+    /// grants) per this state: the founder during the bootstrap, or a holder of
+    /// role management.
+    pub fn may_manage_groups(&self, user: &str) -> bool {
+        (self.state.bootstrap == 1 && self.state.founder == user)
+            || self
+                .permissions_of(user)
+                .iter()
+                .any(|p| p == role_management_permission())
+    }
 }
 
 /// Refuse a served chain that does not contain the trusted anchor: a different
@@ -1787,6 +2166,30 @@ pub(crate) fn verify_hub_chain_under(
     }
     let mut alerts = Vec::new();
     let st = replay(&input.links, &ctx, &mut alerts)?;
+    let mut device_removals = BTreeMap::new();
+    let mut acknowledged: BTreeMap<String, u64> = BTreeMap::new();
+    for link in &input.links {
+        let user = &link.signer_user;
+        let chain = ctx.user_chain(user)?;
+        let removal_seq = chain
+            .iter()
+            .take(usize::try_from(link.signer_user_head.seq).unwrap_or(usize::MAX))
+            .filter(|user_link| {
+                serde_json::from_str::<serde_json::Value>(&user_link.payload_json)
+                    .ok()
+                    .and_then(|payload| payload.get("type")?.as_str().map(str::to_string))
+                    .as_deref()
+                    == Some("device_remove")
+            })
+            .map(|user_link| user_link.seq)
+            .max()
+            .unwrap_or(0);
+        let previous = acknowledged.get(user).copied().unwrap_or(0);
+        if removal_seq > previous {
+            device_removals.insert(user.clone(), (link.seq, removal_seq));
+            acknowledged.insert(user.clone(), removal_seq);
+        }
+    }
     let state_hash = st.state_hash()?;
     Ok(HubChainVerified {
         hub: st.hub.clone(),
@@ -1794,6 +2197,9 @@ pub(crate) fn verify_hub_chain_under(
         state: st.view(),
         state_hash,
         alerts,
+        epochs: st.epochs.values().cloned().collect(),
+        windows: st.windows,
+        device_removals,
     })
 }
 
@@ -1926,6 +2332,40 @@ pub fn state_after(
         ctx.anchored.insert(first.hub.clone());
     }
     Ok(replay(links, &ctx, &mut Vec::new())?.view())
+}
+
+/// `user`'s whole user chain from `user_chains`, verified with `hub_links` (an
+/// already-verified hub chain, so anchored) as recovery evidence. What a grant
+/// verifier asks for a recipient's or granter's devices (§2.8 checks 1 and 3).
+pub fn verify_user_in_context(
+    user: &str,
+    user_chains: &[Vec<SigchainLink>],
+    hub_links: &[HubChainLink],
+) -> Result<SigchainVerifiedState, CryptoError> {
+    let own = [hub_links.to_vec()];
+    let mut ctx = Context::new(user_chains, &own, &[])?;
+    if let Some(first) = hub_links.first() {
+        ctx.anchored.insert(first.hub.clone());
+    }
+    ctx.user_state(user)
+}
+
+/// `user`'s user chain from `user_chains` at exactly `head` (a prefix of the
+/// supplied chain, ending in that hash), verified like
+/// [`verify_user_in_context`]. What a verifier asks when it judges a signer at
+/// the point it signed (§2.7, §2.8 check 3).
+pub fn verify_user_at_in_context(
+    user: &str,
+    head: &ChainHead,
+    user_chains: &[Vec<SigchainLink>],
+    hub_links: &[HubChainLink],
+) -> Result<SigchainVerifiedState, CryptoError> {
+    let own = [hub_links.to_vec()];
+    let mut ctx = Context::new(user_chains, &own, &[])?;
+    if let Some(first) = hub_links.first() {
+        ctx.anchored.insert(first.hub.clone());
+    }
+    ctx.user_state_at(user, head)
 }
 
 /// Verify `links` as a user sigchain, deciding each `recovery_device_add` with
@@ -2585,8 +3025,8 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `inviteMessage` | `{intent, inviterDevice}` ([`HubInviteIntent`]) | `{message}` (hex) |
 /// | `verifyInvite` | [`HubInviteInput`] | [`HubInviteVerified`] |
 /// | `build` | [`LinkIntentRequest`] | [`UnsignedHubLink`] (for hosts whose key is outside a crate session) |
-/// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder), sorted |
-/// | `vocabulary` | `{}` | `{roleManagement, readerPurposes, catalogVersion}`: the permission ids the chain evaluates and the newest catalogue version this crate knows, so no host restates them |
+/// | `usersNamed` | `{links}` | `{users}`: every user whose chain a verifier of `links` needs (each signer, each recovery holder, each user a role link names), sorted |
+/// | `vocabulary` | `{catalogVersion?}` | `{roleManagement, readerPurposes, catalogVersion}`: the permission ids the chain evaluates and the newest catalogue version this crate knows, so no host restates them. Given a chain's `catalogVersion`, `readerPurposes` holds only what that version knows: the purpose groups a hub at it may have |
 pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
     Ok(match op {
         "verify" => serde_json::to_value(verify_hub_chain(&parse(request, op)?)?)?,
@@ -2619,11 +3059,29 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
             )?)?
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,
-        "vocabulary" => serde_json::json!({
-            "roleManagement": ROLE_MANAGEMENT,
-            "readerPurposes": RULES.purposes_at(RULES.current()),
-            "catalogVersion": RULES.current(),
-        }),
+        "vocabulary" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct R {
+                catalog_version: Option<u64>,
+            }
+            let r: R = parse(request, op)?;
+            let at = r.catalog_version.unwrap_or(RULES.current());
+            if !(1..=RULES.current()).contains(&at) {
+                return Err(rej(
+                    "chain_catalog_unknown",
+                    format!(
+                        "this verifier knows catalogue versions 1 to {}, not {at}",
+                        RULES.current()
+                    ),
+                ));
+            }
+            serde_json::json!({
+                "roleManagement": ROLE_MANAGEMENT,
+                "readerPurposes": RULES.purposes_at(at),
+                "catalogVersion": RULES.current(),
+            })
+        }
         "usersNamed" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -2673,10 +3131,12 @@ pub fn call_json(request_json: &str) -> Result<String, CryptoError> {
     Ok(serde_json::to_string(&call(&op, v)?)?)
 }
 
-/// Every user a verifier of `links` needs the user chain of — each signer and
-/// each recovery holder — sorted and unique. Hosts ask this instead of reading
-/// link fields themselves; a malformed link names nothing and is refused by
-/// `verify` on its own terms.
+/// Every user whose chain a verifier of `links` needs — each signer, each
+/// recovery holder, and every user a role link names (the genesis members and
+/// each `role_grant` / `role_revoke` user, whose devices format-2 grants are
+/// made to and checked against, §2.8 check 1) — sorted and unique. Hosts ask
+/// this instead of reading link fields themselves; a malformed link names
+/// nothing and is refused by `verify` on its own terms.
 pub fn users_named(links: &[Value]) -> Vec<String> {
     let mut named = BTreeSet::new();
     for l in links {
@@ -2684,6 +3144,26 @@ pub fn users_named(links: &[Value]) -> Vec<String> {
             named.insert(u.to_string());
         }
         let body = l.get("body");
+        match body.and_then(|b| b.get("type")).and_then(Value::as_str) {
+            Some("role_grant") | Some("role_revoke") => {
+                if let Some(u) = body.and_then(|b| b.get("user")).and_then(Value::as_str) {
+                    named.insert(u.to_string());
+                }
+            }
+            Some("genesis") => {
+                for m in body
+                    .and_then(|b| b.get("members"))
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(u) = m.get("user").and_then(Value::as_str) {
+                        named.insert(u.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
         if body.and_then(|b| b.get("type")).and_then(Value::as_str) == Some("recovery_group") {
             if let Some(hs) = body
                 .and_then(|b| b.get("holders"))
@@ -2740,6 +3220,20 @@ pub enum LinkIntent {
     RoleGrant { user: String, bundle: String },
     /// `role_revoke {user, bundle}`.
     RoleRevoke { user: String, bundle: String },
+    /// `escrow_set {format, pk}` naming the hub's escrow key, or removing it
+    /// when both are absent (#2961 Model 7).
+    EscrowSet {
+        #[serde(default)]
+        format: Option<u64>,
+        #[serde(default)]
+        pk: Option<String>,
+    },
+    /// `policy {kind: rotation, group, periodDays}` (#2961 A3, decision 4).
+    RotationPolicy {
+        group: String,
+        #[serde(rename = "periodDays")]
+        period_days: u64,
+    },
     /// `policy {kind: catalog, version}` (#3648): adopt catalogue `version`.
     CatalogUpgrade { version: u64 },
 }
@@ -2812,6 +3306,24 @@ pub fn build_intent(req: &LinkIntentRequest) -> Result<UnsignedHubLink, CryptoEr
         LinkIntent::RoleRevoke { user, bundle } => {
             serde_json::json!({ "type": "role_revoke", "user": user, "bundle": bundle })
         }
+        LinkIntent::EscrowSet { format, pk } => match (format, pk) {
+            (Some(f), Some(pk)) => {
+                serde_json::json!({ "type": "escrow_set", "format": f, "pk": pk })
+            }
+            (None, None) => serde_json::json!({ "type": "escrow_set" }),
+            _ => {
+                return Err(rej(
+                    "chain_invalid_body",
+                    "escrow_set carries both format and pk, or neither",
+                ))
+            }
+        },
+        LinkIntent::RotationPolicy { group, period_days } => serde_json::json!({
+            "type": "policy",
+            "kind": "rotation",
+            "group": group,
+            "periodDays": period_days,
+        }),
         LinkIntent::CatalogUpgrade { version } => {
             serde_json::json!({ "type": "policy", "kind": "catalog", "version": version })
         }
@@ -3044,6 +3556,24 @@ pub(crate) mod tests {
             vocab["readerPurposes"]["admin"],
             serde_json::json!(["notes:read-all", "settings:manage"])
         );
+        // #3949: a host asks which purposes a chain has adopted, so it never
+        // tries to create a group the chain refuses.
+        let known = |at: u64, purpose: &str| {
+            call("vocabulary", serde_json::json!({"catalogVersion": at})).unwrap()["readerPurposes"]
+                .get(purpose)
+                .is_some()
+        };
+        assert!(!known(1, "shift-availability"));
+        assert!(known(1, "shift-overrides"));
+        assert!(known(2, "shift-availability"));
+        assert!(!known(2, "members"), "a version-3 purpose");
+        assert!(known(3, "members"));
+        assert!(vocab["readerPurposes"].get("shift-availability").is_some());
+        for unknown in [0, catalogue_version() + 1] {
+            let err =
+                call("vocabulary", serde_json::json!({"catalogVersion": unknown})).unwrap_err();
+            assert_eq!(err.code(), "chain_catalog_unknown");
+        }
         // `usersNamed` names each signer once.
         let named = call("usersNamed", serde_json::json!({"links": [g.link, p.link]})).unwrap();
         assert_eq!(named["users"], serde_json::json!([a]));
@@ -3190,7 +3720,7 @@ pub(crate) mod tests {
         })
     }
 
-    fn current_genesis_body(founder: &str) -> Value {
+    pub(crate) fn current_genesis_body(founder: &str) -> Value {
         let mut body = genesis_body(founder);
         body["catalog"] = serde_json::json!(catalogue_version());
         body
@@ -3235,6 +3765,67 @@ pub(crate) mod tests {
             anchor: None,
             hub_anchors: vec![],
         })
+    }
+
+    /// The chain is the escrow key's only source (#2961 Model 7), and the key
+    /// reads every group epoch made after it: naming one takes every
+    /// reader-purpose permission. Managing hub keys confers none of them.
+    #[test]
+    fn escrow_set_needs_every_reader_permission() {
+        let founder = device(1);
+        let signer = device(2);
+        let (cf, cs) = (user_chain(&founder), user_chain(&signer));
+        // A bundle's permissions are a sorted set on the wire.
+        let readers: Vec<&str> = CATALOGUE
+            .iter()
+            .flat_map(|version| version.reader_purposes)
+            .flat_map(|(_, perms)| perms.iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert!(readers.len() > 1, "more than one reader permission to omit");
+        let escrow = hex::encode(device(9).kem_pubkey());
+
+        // `signer` holds `perms` (nothing when empty), then names an escrow key.
+        let attempt = |perms: &[&str]| {
+            let mut c = Builder::new("hub-1");
+            c.push(&founder, head_of(&cf), current_genesis_body(&pk(&founder)))
+                .push(
+                    &founder,
+                    head_of(&cf),
+                    bundle_body("role-hub-admin", ADMIN_PERMS),
+                );
+            if !perms.is_empty() {
+                c.push(&founder, head_of(&cf), bundle_body("role-custom", perms))
+                    .push(
+                        &founder,
+                        head_of(&cf),
+                        serde_json::json!({"type": "role_grant", "user": pk(&signer), "bundle": "role-custom"}),
+                    );
+            }
+            c.push(
+                &signer,
+                head_of(&cs),
+                serde_json::json!({"type": "escrow_set", "format": 2, "pk": escrow}),
+            );
+            verify(&c.links, &[cf.clone(), cs.clone()])
+        };
+        let refused = |perms: &[&str]| match attempt(perms) {
+            Err(e) => assert_eq!(e.code(), "chain_unauthorised_signer", "{perms:?}"),
+            Ok(_) => panic!("escrow_set accepted from a signer holding {perms:?}"),
+        };
+
+        // No role in this hub, which is what another hub's admin is here.
+        refused(&[]);
+        refused(&["hubs:manage-keys"]);
+        for missing in &readers {
+            let rest: Vec<&str> = readers.iter().copied().filter(|p| p != missing).collect();
+            refused(&rest);
+        }
+        assert!(
+            attempt(&readers).is_ok(),
+            "every reader permission names the escrow key"
+        );
     }
 
     // ── Catalogue growth (#3648) ──
@@ -3427,21 +4018,125 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every id the shipped catalogue adds after version 1 is one a v1 bundle
-    /// may already name, so no chain can make this crate answer
-    /// `chain_permission_after_catalog`, and `hub-chain.json` has no negative
-    /// for it. The synthetic id in the next test covers the rule until then.
-    /// When this fails, a new version has made the code reachable: add that
-    /// negative to `hub_chain_vectors.rs`, then delete this test.
+    /// Versions are append-only: what #2961 and #3292 added (`members`, the
+    /// `recovery:*` ids) is version 3. A hub at version 1 or 2 has none of it
+    /// until its admin signs the upgrade, and then has all of it.
     #[test]
-    fn no_shipped_permission_can_be_named_too_early_yet() {
-        let gated: Vec<&str> = CATALOGUE
-            .iter()
-            .flat_map(|v| v.permissions.iter().copied())
-            .filter(|p| !V1_COMPATIBILITY_PERMISSIONS.contains(p))
-            .collect();
-        assert_eq!(gated, Vec::<&str>::new());
-        assert_eq!(catalogue_version(), 2);
+    fn the_members_purpose_and_recovery_permissions_arrive_with_version_3() {
+        let a = device(1);
+        let ca = user_chain(&a);
+        let users = vec![ca.clone()];
+        const RECOVERY: [&str; 4] = [
+            "recovery:approve",
+            "recovery:hold-share",
+            "recovery:manage",
+            "recovery:view",
+        ];
+        for founded_at in [1, 2] {
+            let hub = |upgrade: bool, body: Value| {
+                let mut g = genesis_body(&pk(&a));
+                g["catalog"] = serde_json::json!(founded_at);
+                let mut c = Builder::new("hub-1");
+                c.push(&a, head_of(&ca), g).push(
+                    &a,
+                    head_of(&ca),
+                    bundle_body("role-hub-admin", PRE_GROWTH_ADMIN_PERMS),
+                );
+                if upgrade {
+                    c.push(&a, head_of(&ca), catalog_body(3));
+                }
+                c.push(&a, head_of(&ca), body);
+                verify(&c.links, &users)
+                    .map(|_| ())
+                    .map_err(|e| e.code().to_string())
+            };
+            let members = || group_body(&"01".repeat(16), "members", 3);
+            assert_eq!(
+                hub(false, members()),
+                Err("chain_purpose_after_catalog".into()),
+                "founded at {founded_at}"
+            );
+            assert_eq!(hub(true, members()), Ok(()), "founded at {founded_at}");
+            for p in RECOVERY {
+                let body = || bundle_body("role-recovery", &[p]);
+                assert_eq!(
+                    hub(false, body()),
+                    Err("chain_permission_after_catalog".into()),
+                    "{p}, founded at {founded_at}"
+                );
+                assert_eq!(hub(true, body()), Ok(()), "{p}, founded at {founded_at}");
+                // Nor may a group be made of its holders.
+                assert_eq!(
+                    hub(false, group_body(&"02".repeat(16), &format!("perm:{p}"), 4)),
+                    Err("chain_purpose_after_catalog".into()),
+                    "{p}, founded at {founded_at}"
+                );
+            }
+        }
+    }
+
+    /// The first epoch of purpose group `group` for `subject`, in a hub with no escrow key.
+    fn group_body(group: &str, subject: &str, key_seed: u8) -> Value {
+        serde_json::json!({"type": "group_epoch", "group": group, "kind": "purpose",
+            "subject": subject, "epoch": 1, "format": 2,
+            "pk": hex::encode(crate::device_keys::xwing_public_key(&[key_seed; 32])),
+            "reason": "create"})
+    }
+
+    /// One group per kind and subject: with two, `group_for` would name
+    /// whichever id sorts first, so a second `admin` group could take over what
+    /// is sealed to admins. Its own next epoch is no second group.
+    #[test]
+    fn a_second_group_with_the_same_kind_and_subject_is_refused() {
+        let a = device(1);
+        let ca = user_chain(&a);
+        let users = vec![ca.clone()];
+        let hub = |bodies: &[Value]| {
+            let mut c = Builder::new("hub-1");
+            c.push(&a, head_of(&ca), current_genesis_body(&pk(&a)))
+                .push(&a, head_of(&ca), bundle_body("role-hub-admin", ADMIN_PERMS))
+                .push(
+                    &a,
+                    head_of(&ca),
+                    serde_json::json!({"type": "connector_enroll", "connector": "intake-1",
+                        "signingPk": pk(&device(6)), "format": 2,
+                        "encryptionPk": hex::encode(device(6).kem_pubkey()),
+                        "manifestHash": "ab".repeat(32)}),
+                );
+            for body in bodies {
+                c.push(&a, head_of(&ca), body.clone());
+            }
+            verify(&c.links, &users).map_err(|e| e.code().to_string())
+        };
+        let (first, second) = ("0f".repeat(16), "01".repeat(16));
+        for (kind, subject) in [
+            ("purpose", "admin".to_string()),
+            ("purpose", "perm:conversations:claim-sms".to_string()),
+            ("user", pk(&a)),
+            ("connector", "intake-1".to_string()),
+        ] {
+            let of = |group: &str, seed: u8| {
+                let mut body = group_body(group, &subject, seed);
+                body["kind"] = serde_json::json!(kind);
+                body
+            };
+            let mut next = of(&first, 5);
+            next["epoch"] = serde_json::json!(2);
+            next["reason"] = serde_json::json!("schedule");
+            let v = hub(&[of(&first, 3), next]).unwrap();
+            assert_eq!(v.group_for(kind, &subject).unwrap().group, first);
+            assert_eq!(
+                hub(&[of(&first, 3), of(&second, 4)]).err(),
+                Some("chain_group_exists".into()),
+                "{kind} {subject}"
+            );
+        }
+        // Another subject is another group.
+        hub(&[
+            group_body(&first, "admin", 3),
+            group_body(&second, "members", 4),
+        ])
+        .unwrap();
     }
 
     #[test]

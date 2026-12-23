@@ -36,7 +36,7 @@ const CODE_REFUSED = 'Invalid or expired verification code'
  * not a member of the hub any more, and not an enrolled share holder. Kept
  * identical so neither answer confirms the other.
  */
-const NOT_A_SHARE_HOLDER = 'Not a share holder for this hub'
+export const NOT_A_SHARE_HOLDER = 'Not a share holder for this hub'
 
 /** How long an issued liveness challenge stays valid (#2782). */
 const LIVENESS_CHALLENGE_TTL_MS = 5 * 60 * 1000

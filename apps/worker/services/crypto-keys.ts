@@ -9,7 +9,7 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { sigchainLinks, pukEnvelopes, mlsPendingMessages } from '../db/schema'
-import { claimDeviceKeys, deviceKeysNamedBy, DeviceKeyReusedError } from '../lib/device-key-claims'
+import { claimDeviceKeys, deviceKeysNamedBy, DeviceKeyReusedError, DEVICE_ADDING_LINKS, namesDevice } from '../lib/device-key-claims'
 import { CryptoError, ed25519Verify, sigchainVerify, type SigchainLink } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex } from '@shared/encoding'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -567,11 +567,11 @@ function authorizedDevices(links: SigchainRow[]): Map<string, string> {
     const payload = link.payload as { deviceId?: unknown; devicePubkey?: unknown } | null
     const deviceId = typeof payload?.deviceId === 'string' ? payload.deviceId : undefined
     const devicePubkey = typeof payload?.devicePubkey === 'string' ? payload.devicePubkey : undefined
-    if (link.linkType === 'genesis' || link.linkType === 'device_add' || link.linkType === 'recovery-device-add') {
+    if (DEVICE_ADDING_LINKS.has(link.linkType)) {
       if (deviceId !== undefined) devices.set(deviceId, devicePubkey ?? '')
     } else if (link.linkType === 'device_remove') {
       for (const [id, pubkey] of [...devices]) {
-        if (id === deviceId || (devicePubkey !== undefined && pubkey === devicePubkey)) devices.delete(id)
+        if (id === deviceId || (devicePubkey !== undefined && pubkey.toLowerCase() === devicePubkey.toLowerCase())) devices.delete(id)
       }
     }
   }
@@ -587,20 +587,25 @@ async function loadSigchainRows(db: Pick<Database, 'select'>, userPubkey: string
 }
 
 /**
- * Delete the PUK envelopes sealed to the sigchain device(s) whose signing key
- * is `devicePubkey`. Called by the revoke path BEFORE it appends the
- * `device_remove` link (while the chain still names the device) and inside the
- * same transaction, so a failed append rolls the deletion back. PUK envelopes
- * no longer reference the push registry, so deleting the registry row does not
- * cascade to them.
+ * Delete the PUK envelopes sealed to every sigchain device whose signing key is
+ * `devicePubkey` and that the chain no longer authorises. The revoke path calls
+ * this AFTER the `device_remove` link is stored, whether it appended the link
+ * itself or the client had already posted it, so the ids come from the links
+ * that added the device, not from the authorised set it has just left. A device
+ * the chain still authorises keeps its envelopes. PUK envelopes do not reference
+ * the push registry, so deleting the registry row does not cascade to them.
  */
 export async function deletePukEnvelopesForDevicePubkey(
   tx: SigchainTx,
   userPubkey: string,
   devicePubkey: string,
 ): Promise<void> {
-  const authorized = authorizedDevices(await loadSigchainRows(tx, userPubkey))
-  const deviceIds = [...authorized].filter(([, pubkey]) => pubkey === devicePubkey).map(([id]) => id)
+  const links = await loadSigchainRows(tx, userPubkey)
+  const authorized = authorizedDevices(links)
+  const deviceIds = links
+    .filter(link => DEVICE_ADDING_LINKS.has(link.linkType) && namesDevice(link.payload, devicePubkey))
+    .map(link => (link.payload as { deviceId?: unknown }).deviceId)
+    .filter((id): id is string => typeof id === 'string' && !authorized.has(id))
   if (deviceIds.length === 0) return
   await tx
     .delete(pukEnvelopes)

@@ -283,6 +283,16 @@ const CATCH_UP_REPLAY_ERRORS: ReadonlyArray<{
     shape: /\bCREATE\s+(UNIQUE\s+)?INDEX\b/i,
     matches: (msg) => /column "[^"]+"( of relation "[^"]+")? does not exist/.test(msg),
   },
+  {
+    // The same, for a CHECK constraint: 20261114213554 checks
+    // roles.encrypted_name, which the hub-key port dropped (#2961) — the
+    // constraint was re-made over sealed_blob. Only a missing COLUMN is
+    // tolerated, as for an index.
+    name: 'constraint-on-since-dropped-column',
+    shape: /\bADD\s+CONSTRAINT\b[^;]*\bCHECK\b/i,
+    // A CHECK names its columns qualified and unquoted: `column roles.encrypted_name does not exist`.
+    matches: (msg) => /column "?[\w.]+"?( of relation "[^"]+")? does not exist/.test(msg),
+  },
 ]
 
 /**
@@ -294,8 +304,22 @@ function catchUpReplayError(stmt: string, msg: string, code: unknown): string | 
   for (const rule of CATCH_UP_REPLAY_ERRORS) {
     if (rule.shape.test(s) && rule.matches(msg, code)) return rule.name
   }
+  // An ALTER of a table a migration later in the sequence DROPS: the replay
+  // reaches the old ALTER after the table is gone (hub_keys and
+  // platform_role_envelopes, dropped by the hub-key port, #2961). Only a table
+  // some file explicitly drops qualifies — any other missing table is a CREATE
+  // that failed upstream, which stays fatal.
+  const altered = /^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?"?(\w+)"?/i.exec(s)?.[1]
+  if (altered && DROPPED_TABLES.has(altered) && msg.includes(`relation "${altered}" does not exist`)) {
+    return 'alter-on-since-dropped-table'
+  }
   return null
 }
+
+/** Every table some migration file drops: the only tables an ALTER replay may find missing. */
+const DROPPED_TABLES: ReadonlySet<string> = new Set(
+  files.flatMap(file => [...readFileSync(join(migrationsDir, file), 'utf-8').matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?/gi)].map(m => m[1]!)),
+)
 
 /**
  * Note a table the catch-up pass resurrected and then failed to rename away.

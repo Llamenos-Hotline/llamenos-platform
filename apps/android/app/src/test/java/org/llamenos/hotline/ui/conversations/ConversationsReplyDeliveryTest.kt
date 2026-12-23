@@ -1,6 +1,5 @@
 package org.llamenos.hotline.ui.conversations
 
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -26,18 +25,15 @@ import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
-import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.api.WebSocketService
-import org.llamenos.hotline.crypto.CryptoService
-import org.llamenos.hotline.crypto.EncryptedMessage
-import org.llamenos.protocol.RecipientEnvelope
 
 /**
  * A reply to an SMS / WhatsApp / Signal conversation must reach the carrier (#2500).
  *
  * The server keeps no plaintext, so an outbound message carries two things: the sealed
- * copy for the hub's readers (`encryptedContent` + `readerEnvelopes`) and the plaintext the
- * carrier transmits (`plaintextForSending`). Android sent only the first, so the reply was
+ * copy for the thread's readers (`sealed`, the `message` tier of document `id`, sealed to
+ * the thread's key generation, #2961 wire §2.7) and the plaintext the carrier transmits
+ * (`plaintextForSending`). Android sent only the first, so the reply was
  * stored `pending` and handed to no provider while the volunteer believed they had
  * answered someone in crisis.
  *
@@ -65,8 +61,8 @@ class ConversationsReplyDeliveryTest {
     /** The conversation's assignee: an account (Ed25519 signing) pubkey, as the server sends it. */
     private var assignee: String? = null
 
-    /** The reader keys the app asked the crypto layer to seal a reply to. */
-    private val sealedTo = mutableListOf<List<String>>()
+    /** The thread-key seam: what each reply was sealed for. */
+    private val threadKeys = FakeThreadKeys()
 
     private fun assignedToJson() = assignee?.let { ""","assignedTo":"$it"""" } ?: ""
 
@@ -95,9 +91,11 @@ class ConversationsReplyDeliveryTest {
                     )
                 } else {
                     handedToCarrier += plaintext
-                    val row = """{"id":"msg-out-1","conversationId":"conv-1","direction":"outbound",
-                        |"encryptedContent":"${body.getValue("encryptedContent").jsonPrimitive.content}",
-                        |"readerEnvelopes":${body.getValue("readerEnvelopes")},
+                    // Without a client seal the server seals the plaintext it hands the carrier.
+                    val sealed = body["sealed"]?.jsonObject ?: SERVER_SEALED
+                    val row = """{"id":"${body.getValue("id").jsonPrimitive.content}","conversationId":"conv-1","direction":"outbound",
+                        |"cryptoFormat":2,"encryptedContent":"${sealed.getValue("blob").jsonPrimitive.content}",
+                        |"readerEnvelopes":[],"headers":${sealed.getValue("headers")},
                         |"createdAt":"2026-10-20T10:06:00.000Z","status":"$carrierOutcome"${
                         if (carrierOutcome == "failed") ""","failureReason":"Provider error"""" else ""
                     }}""".trimMargin()
@@ -118,21 +116,11 @@ class ConversationsReplyDeliveryTest {
     private fun viewModel(): ConversationsViewModel {
         val webSocketService = mockk<WebSocketService>(relaxed = true)
         every { webSocketService.typedEvents } returns MutableSharedFlow()
-        val cryptoService = mockk<CryptoService>(relaxed = true)
-        coEvery { cryptoService.decryptMessage(any(), any()) } returns "we hear you"
-        every { cryptoService.encryptionPubkeyHex } returns OWN_ENCRYPTION_KEY
-        coEvery { cryptoService.encryptMessage(any(), capture(sealedTo)) } returns EncryptedMessage(
-            ciphertextHex = "a1b2c3d4",
-            envelopes = listOf(RecipientEnvelope(pubkey = "ab".repeat(32), enc = "cd".repeat(32), ct = "ef01")),
-        )
         return ConversationsViewModel(
             apiService = server.apiService,
-            cryptoService = cryptoService,
             webSocketService = webSocketService,
-            sessionState = mockk<SessionState>(relaxed = true).also {
-                coEvery { it.adminReaders(any(), any()) } returns listOf(ADMIN_ENCRYPTION_KEY)
-            },
             activeHubState = server.activeHubState,
+            threadKeys = threadKeys,
         )
     }
 
@@ -150,8 +138,12 @@ class ConversationsReplyDeliveryTest {
             val sent = Json.parseToJsonElement(
                 routes.bodiesSentTo("POST /api/hubs/hub-a/conversations/conv-1/messages").single(),
             ).jsonObject
-            assertEquals("a1b2c3d4", sent.getValue("encryptedContent").jsonPrimitive.content)
-            assertTrue("sealed copy lost its envelopes: $sent", sent.getValue("readerEnvelopes").jsonArray.isNotEmpty())
+            assertEquals(FakeThreadKeys.REPLY_ID, sent.getValue("id").jsonPrimitive.content)
+            val sealed = sent.getValue("sealed").jsonObject
+            assertEquals("a1b2c3d4", sealed.getValue("blob").jsonPrimitive.content)
+            assertTrue("sealed copy lost its headers: $sent", sealed.getValue("headers").jsonArray.isNotEmpty())
+            // A reader list chosen by this device is gone (#2961): no format-1 fields.
+            assertFalse("a format-1 field was sent: $sent", "readerEnvelopes" in sent || "encryptedContent" in sent)
             assertEquals("We hear you. Help is on the way.", sent.getValue("plaintextForSending").jsonPrimitive.content)
 
             // The carrier — behind the route — received the reply text.
@@ -215,34 +207,65 @@ class ConversationsReplyDeliveryTest {
         }
 
     /**
-     * #2552: `assignedTo` is the assignee's Ed25519 signing pubkey. HPKE accepts any 32
-     * bytes as an X25519 point, so sealing to it succeeds and yields an envelope nobody can
-     * open — and the recipient set differs from iOS's (#1512). A reply is sealed to this
-     * device and the admins only; the assignee's other devices get theirs via re-wrap.
+     * While a reader group awaits a removal rotation, the keyring refuses to seal for it.
+     * A reply the carrier transmits in clear is not refused for that (#3247): it goes out
+     * with only its plaintext, the server seals it, and the carrier is handed the text.
      */
     @Test
-    fun `a reply is never sealed to the assignee's signing key`() =
+    fun `a reply the keyring cannot seal during a rotation still reaches the carrier`() =
         runTest(UnconfinedTestDispatcher()) {
-            assignee = ASSIGNEE_SIGNING_KEY
+            threadKeys.serverSeals = true
             val vm = viewModel()
             advanceUntilIdle()
             vm.openConversation(vm.uiState.value.conversations.single())
             advanceUntilIdle()
-            assertEquals(ASSIGNEE_SIGNING_KEY, vm.uiState.value.selectedConversation?.assignedTo)
 
             vm.sendReply("We hear you.")
             advanceUntilIdle()
 
+            val sent = Json.parseToJsonElement(
+                routes.bodiesSentTo("POST /api/hubs/hub-a/conversations/conv-1/messages").single(),
+            ).jsonObject
+            assertFalse("no sealed copy is sent when the server seals: $sent", "sealed" in sent)
+            assertEquals(FakeThreadKeys.REPLY_ID, sent.getValue("id").jsonPrimitive.content)
+            assertEquals("We hear you.", sent.getValue("plaintextForSending").jsonPrimitive.content)
+            assertEquals(listOf("We hear you."), handedToCarrier)
+            assertNull(vm.uiState.value.sendError)
+            assertEquals(1, vm.uiState.value.messages.size)
+        }
+
+    /**
+     * The thread's readers are a rule (#2961, wire §2.7). A claimed conversation is
+     * sealed for its assignee's user group and `admins`. This screen hands the
+     * conversation, with its assignee as listed, to the thread keys and never picks
+     * a reader list or key itself. #2552 was a key chosen here (the assignee's
+     * signing key) that nobody could open with.
+     */
+    @Test
+    fun `a reply is sealed for the conversation as listed, assignee included`() =
+        runTest(UnconfinedTestDispatcher()) {
+            assignee = ASSIGNEE_USER
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openConversation(vm.uiState.value.conversations.single())
+            advanceUntilIdle()
+            assertEquals(ASSIGNEE_USER, vm.uiState.value.selectedConversation?.assignedTo)
+
+            vm.sendReply("We hear you.")
+            advanceUntilIdle()
+
+            assertEquals(listOf(ASSIGNEE_USER), threadKeys.sealedFor.map { it.assignedTo })
             assertEquals(
-                "readers must be this device + admins, as on iOS",
-                listOf(listOf(OWN_ENCRYPTION_KEY, ADMIN_ENCRYPTION_KEY)),
-                sealedTo.toList(),
+                "opening the thread brings its generation current first",
+                listOf("conv-1"),
+                threadKeys.broughtCurrent.map { it.id },
             )
         }
 
     private companion object {
-        val OWN_ENCRYPTION_KEY = "11".repeat(32)
-        val ADMIN_ENCRYPTION_KEY = "22".repeat(32)
-        val ASSIGNEE_SIGNING_KEY = "33".repeat(32)
+        val ASSIGNEE_USER = "33".repeat(32)
+        val SERVER_SEALED = Json.parseToJsonElement(
+            """{"blob":"5e5e","headers":[{"ct":"ef02","enc":"${"cd".repeat(32)}","epoch":1,"head":{"hash":"${"aa".repeat(32)}","seq":3},"rid":"${"bb".repeat(16)}","rk":2,"tier":6}],"tier":6}""",
+        ).jsonObject
     }
 }

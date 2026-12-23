@@ -1,6 +1,5 @@
 package org.llamenos.hotline.ui.conversations
 
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -26,9 +25,7 @@ import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
-import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.api.WebSocketService
-import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.protocol.SharedReportResponseStatus
 
 /**
@@ -79,7 +76,9 @@ class ConversationsRoutesTest {
             Route("GET", "/api/hubs/:hubId/conversations/:id/messages") {
                 json(
                     """{"messages":[{"id":"msg-1","conversationId":"conv-1","direction":"inbound",
-                    |"encryptedContent":"cafe","readerEnvelopes":[{"pubkey":"aa","enc":"e1","ct":"c1"}],
+                    |"cryptoFormat":2,"encryptedContent":"cafe","readerEnvelopes":[],
+                    |"headers":[{"rk":2,"rid":"${"bb".repeat(16)}","epoch":2,"head":{"seq":3,"hash":"${"aa".repeat(32)}"},
+                    |"tier":4,"enc":"${"cd".repeat(32)}","ct":"ef01"}],
                     |"createdAt":"2026-10-20T10:05:00.000Z"}],"total":1,"page":1,"limit":50}""".trimMargin(),
                 )
             },
@@ -107,14 +106,11 @@ class ConversationsRoutesTest {
     private fun viewModel(): ConversationsViewModel {
         val webSocketService = mockk<WebSocketService>(relaxed = true)
         every { webSocketService.typedEvents } returns MutableSharedFlow()
-        val cryptoService = mockk<CryptoService>(relaxed = true)
-        coEvery { cryptoService.decryptMessage(any(), any()) } returns "hello from the caller"
         return ConversationsViewModel(
             apiService = server.apiService,
-            cryptoService = cryptoService,
             webSocketService = webSocketService,
-            sessionState = mockk<SessionState>(relaxed = true),
             activeHubState = server.activeHubState,
+            threadKeys = FakeThreadKeys(openedText = "hello from the caller"),
         )
     }
 

@@ -3,19 +3,22 @@ package org.llamenos.hotline.helpers
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.llamenos.hotline.LlamenosApp
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.di.ApiServiceEntryPoint
-import org.llamenos.protocol.CreateRole
+import org.llamenos.protocol.CreateHubRole
 import org.llamenos.protocol.RoleListResponse
 import org.llamenos.protocol.RoleResponse
+import java.util.UUID
 
 /**
- * The deployment's roles as the signed-in device reaches them.
+ * The hub's roles as the signed-in device reaches them.
  *
  * Android has no role screen — roles are managed from the desktop client — so a role scenario
  * has nothing to tap. Its steps drive the role API through the app's own [ApiService]: the
@@ -24,7 +27,7 @@ import org.llamenos.protocol.RoleResponse
  * Nothing here names a role: callers find a role in [list] by what the scenario says about it,
  * and judge the caller by [callerHolds], never by who it is.
  */
-class RoleApi(private val api: ApiService) {
+class RoleApi(private val api: ApiService, private val hubId: String) {
 
     /** What the server answered to a delete. A refusal keeps the status and body it came with. */
     sealed interface Deletion {
@@ -32,9 +35,9 @@ class RoleApi(private val api: ApiService) {
         data class Refused(val status: Int, val body: String) : Deletion
     }
 
-    /** Every role the deployment lists to this caller. */
+    /** Every role this hub lists to the caller. */
     fun list(): List<RoleResponse> = runBlocking {
-        api.request<RoleListResponse>("GET", "/api/settings/roles")
+        api.request<RoleListResponse>("GET", "/api/hubs/$hubId/settings/roles")
     }.roles
 
     /**
@@ -46,13 +49,29 @@ class RoleApi(private val api: ApiService) {
         val offered = runBlocking { api.request<JsonObject>("GET", "/api/settings/permissions") }
             .getValue("permissions").jsonObject.keys
         check(offered.isNotEmpty()) { "The server's permission catalog is empty" }
-        return runBlocking { api.request<RoleResponse>("POST", "/api/settings/roles", CreateRole(listOf(offered.first()))) }
+        val id = "role-${UUID.randomUUID()}"
+        val sealed = SimulationClient.sealHubValue(
+            hubId,
+            "hub-role",
+            id,
+            buildJsonObject {
+                put("name", "Custom role")
+                put("description", "")
+            },
+        )
+        return runBlocking {
+            api.request<RoleResponse>(
+                "POST",
+                "/api/hubs/$hubId/settings/roles",
+                CreateHubRole(id = id, permissions = listOf(offered.first()), sealed = sealed),
+            )
+        }
     }
 
     /** Ask the server to delete [id], answering what it said rather than throwing on a refusal. */
     fun delete(id: String): Deletion = runBlocking {
         try {
-            api.requestNoContent("DELETE", "/api/settings/roles/$id")
+            api.requestNoContent("DELETE", "/api/hubs/$hubId/settings/roles/$id")
             Deletion.Deleted
         } catch (e: ApiException) {
             Deletion.Refused(e.code, e.message)
@@ -66,8 +85,9 @@ class RoleApi(private val api: ApiService) {
 
     companion object {
         /** The app's own request pipeline, from the running application. */
-        fun ofTheApp(): RoleApi = RoleApi(
+        fun ofTheApp(hubId: String): RoleApi = RoleApi(
             EntryPointAccessors.fromApplication(LlamenosApp.instance, ApiServiceEntryPoint::class.java).apiService(),
+            hubId,
         )
     }
 }

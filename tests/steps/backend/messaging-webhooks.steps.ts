@@ -8,13 +8,14 @@
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { expect, type APIRequestContext } from '@playwright/test'
-import { LABEL_MESSAGE } from '@shared/crypto-labels'
+import { ADMINS_GROUP, THREAD_CHANNELS, type ThreadGenerationsResponse } from '@protocol/schemas/sealed'
 import type { MessagingChannelType } from '@shared/types'
 import type { MessagingConfig } from '@protocol/schemas/settings'
 import { Given, When, Then, After, getState, setState } from './fixtures'
 import { getScenarioState } from './common.steps'
 import { writeGlobalMessagingConfig } from './global-messaging-config'
 import {
+  ADMIN_SEED,
   apiGet,
   apiPatch,
   apiPost,
@@ -24,18 +25,11 @@ import {
   createVolunteerViaApi,
   deleteHubViaApi,
   foundHubViaApi,
-  registerDeviceKeyViaApi,
   uniqueName,
 } from '../../api-helpers'
-import {
-  decryptStoredRecordContent,
-  hpkeRecipientForSeed,
-  importedDeviceHpkeRecipient,
-  openStoredRecordKey,
-  type TestHpkeRecipient,
-} from '../../crypto-helpers'
 import { TestDB } from '../../db-helpers'
-import { simulateOutboundMessage, uniqueCallerNumber } from '../../simulation-helpers'
+import { ensureThreadReaders, simulateOutboundMessage, uniqueCallerNumber } from '../../simulation-helpers'
+import { loadHubKeyringViaApi, openThreadMessageViaApi, v2CallViaApi } from '../../v2-keyring-helpers'
 
 const BASE_URL = process.env.TEST_HUB_URL || 'http://localhost:3000'
 const STATE_KEY = 'messaging_webhooks'
@@ -72,8 +66,6 @@ interface WebhookAnswer {
 interface Actor {
   seedHex: string
   pubkey: string
-  /** The device encryption key this user registers, which reader envelopes are sealed to. */
-  recipient: TestHpkeRecipient
 }
 
 /** One message of a batched WhatsApp delivery, as Meta writes it. */
@@ -431,14 +423,7 @@ interface StoredConversation {
   channelType: string
 }
 
-interface StoredMessage {
-  id: string
-  externalId?: string
-  status?: string
-  direction: string
-  encryptedContent: string
-  readerEnvelopes: Array<{ pubkey: string; enc: string; ct: string }>
-}
+type StoredMessage = Parameters<typeof openThreadMessageViaApi>[2] & { id: string; externalId?: string; status?: string; direction: string }
 
 async function listConversations(request: APIRequestContext, hubId: string, reader: Actor): Promise<StoredConversation[]> {
   const { status, data } = await apiGet<{ conversations: StoredConversation[] }>(
@@ -459,16 +444,10 @@ async function onlyConversationMessages(request: APIRequestContext, hubId: strin
   return { id, messages: data.messages }
 }
 
-/** The texts of the messages `reader` can open with their own device key. */
-async function readableTexts(messages: StoredMessage[], reader: Actor): Promise<string[]> {
-  const { recipient } = reader
+/** The texts of a hub's messages, opened with `reader`'s own device keyring. */
+async function readTexts(request: APIRequestContext, hubId: string, messages: StoredMessage[], reader: Actor): Promise<string[]> {
   const texts: string[] = []
-  for (const message of messages) {
-    const envelope = message.readerEnvelopes.find((e) => e.pubkey === recipient.pubkeyHex)
-    if (!envelope) continue
-    const key = await openStoredRecordKey(envelope.ct, envelope.enc, recipient.skHex, LABEL_MESSAGE)
-    texts.push(decryptStoredRecordContent(message.encryptedContent, key))
-  }
+  for (const message of messages) texts.push(await openThreadMessageViaApi(request, hubId, message, reader.seedHex))
   return texts
 }
 
@@ -484,10 +463,24 @@ async function hubThreads(request: APIRequestContext, hubId: string, reader: Act
   }))
 }
 
-/** A volunteer whose device `createVolunteerViaApi` registered, with the key it registered. */
-async function createHubAdmin(request: APIRequestContext, hubId: string): Promise<Actor> {
+/**
+ * Create the groups a thread on this channel is sealed to, as the app of
+ * `adminSeed` does on first open, and grant them to `members`' devices. A
+ * channel with no responders (Telegram) is sealed to the hub's admins alone.
+ */
+async function createThreadReaders(
+  request: APIRequestContext, state: State, hubId: string, adminSeed: string, members: Actor[] = [],
+): Promise<void> {
+  const channels = (THREAD_CHANNELS as readonly string[]).includes(state.channel) ? [state.channel] : []
+  await ensureThreadReaders(request, { hubId, channels, adminSeed, memberSeeds: members.map((m) => m.seedHex) })
+}
+
+/** A hub admin who joined the hub the test admin founded, whose device holds its reader groups. */
+async function createHubAdmin(request: APIRequestContext, state: State, hubId: string): Promise<Actor> {
   const { seedHex, pubkey } = await createVolunteerViaApi(request, { hubId, roleIds: ['role-hub-admin'] })
-  return { seedHex, pubkey, recipient: hpkeRecipientForSeed(seedHex) }
+  const admin = { seedHex, pubkey }
+  await createThreadReaders(request, state, hubId, ADMIN_SEED, [admin])
+  return admin
 }
 
 function requireAdmin(state: State): Actor {
@@ -573,36 +566,30 @@ Given('inbound {string} messaging is configured for the deployment', async ({ re
 
 Given('the hub has an admin who can read its messages', async ({ request, world }) => {
   const state = getWebhooks(world)
-  state.admin = await createHubAdmin(request, state.hubId)
+  state.admin = await createHubAdmin(request, state, state.hubId)
 })
 
 Given('a second hub has its own admin', async ({ request, world }) => {
   const state = getWebhooks(world)
   const hubId = await createHubViaApi(request, uniqueName('bdd-second-hub'))
   state.createdHubs.push(hubId)
-  state.second = { hubId, admin: await createHubAdmin(request, hubId) }
+  state.second = { hubId, admin: await createHubAdmin(request, state, hubId) }
 })
 
-Given('the message is for a hub whose admin has not registered a device', async ({ request, world }) => {
+Given('the message is for a hub whose reader groups do not exist yet', async ({ request, world }) => {
   const state = getWebhooks(world)
-  // The founder of a hub is its admin; this one never registers a device.
+  // The founder of a hub is its admin; this one has not opened the app since.
   const founder = await createUserViaApi(request, { roleIds: ['role-super-admin'] })
   const { status, data } = await foundHubViaApi(request, { name: uniqueName('bdd-unread-hub') }, founder.seedHex)
   expect(status).toBe(201)
   const hubId = data.hub!.id
   state.createdHubs.push(hubId)
   await giveChannelTo(request, state, hubId)
-  // Founding started the founder's sigchain, which names this encryption key;
-  // the device registered later has to be the one it names.
-  state.admin = {
-    seedHex: founder.seedHex,
-    pubkey: founder.pubkey,
-    recipient: importedDeviceHpkeRecipient(founder.seedHex),
-  }
+  state.admin = { seedHex: founder.seedHex, pubkey: founder.pubkey }
 
-  const readers = await apiGet<{ recipients: string[] }>(request, `/hubs/${hubId}/readers?purpose=admin`, founder.seedHex)
-  expect(readers.status).toBe(200)
-  expect(readers.data.recipients).toEqual([])
+  const epochs = await apiGet<{ groups: Array<{ kind: string; subject: string }> }>(request, `/hubs/${hubId}/keys/epochs`, founder.seedHex)
+  expect(epochs.status).toBe(200)
+  expect(epochs.data.groups.filter((g) => g.kind === ADMINS_GROUP.kind && g.subject === ADMINS_GROUP.subject)).toEqual([])
 })
 
 Given('no hub has been given the channel', async ({ request, world }) => {
@@ -751,9 +738,9 @@ When("that exact delivery is sent to the second hub's webhook", async ({ request
   await send(request, state, { ...requireDelivery(state), hubId: state.second!.hubId })
 })
 
-When('the hub admin registers a device', async ({ request, world }) => {
-  const admin = requireAdmin(getWebhooks(world))
-  await registerDeviceKeyViaApi(request, admin.seedHex, admin.recipient.pubkeyHex)
+When("the hub admin's app creates the hub's reader groups", async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await createThreadReaders(request, state, state.hubId, requireAdmin(state).seedHex)
 })
 
 const verifyWhatsApp = async (request: APIRequestContext, state: State, token: string): Promise<void> => {
@@ -823,23 +810,18 @@ When('the provider accepts a reply to {string} and a reply to {string}', async (
   const replies: Reply[] = []
   for (const text of [first, second]) {
     const threads = await hubThreads(request, state.hubId, admin)
-    let thread: { id: string; inbound: StoredMessage } | undefined
+    let threadId: string | undefined
     for (const { id, messages } of threads) {
       for (const message of messages) {
-        if ((await readableTexts([message], admin)).includes(`${text} ${state.ref}`)) thread = { id, inbound: message }
+        if ((await readTexts(request, state.hubId, [message], admin)).includes(`${text} ${state.ref}`)) threadId = id
       }
     }
-    if (!thread) throw new Error(`No conversation holds ${text}`)
-    const claimed = await apiPost(request, `/hubs/${state.hubId}/conversations/${thread.id}/claim`, {}, admin.seedHex)
+    if (!threadId) throw new Error(`No conversation holds ${text}`)
+    const claimed = await apiPost(request, `/hubs/${state.hubId}/conversations/${threadId}/claim`, {}, admin.seedHex)
     expect(claimed.status).toBe(200)
-    // What the reply says does not matter here, so it borrows the sealed message it answers.
-    const { messageId } = await simulateOutboundMessage(request, {
-      conversationId: thread.id,
-      encryptedContent: thread.inbound.encryptedContent,
-      readerEnvelopes: thread.inbound.readerEnvelopes,
-    })
+    const { messageId } = await simulateOutboundMessage(request, { conversationId: threadId, body: `Reply to ${text}` })
     const stored = (await hubThreads(request, state.hubId, admin)).flatMap((t) => t.messages).find((m) => m.id === messageId)
-    replies.push({ conversationId: thread.id, messageId, externalId: stored!.externalId! })
+    replies.push({ conversationId: threadId, messageId, externalId: stored!.externalId! })
   }
   state.replies = replies
 })
@@ -930,7 +912,7 @@ Then('the hub holds exactly the inbound messages {string}', async ({ request, wo
   const threads = await hubThreads(request, state.hubId, admin)
   const inbound = threads.flatMap((t) => t.messages).filter((m) => m.direction === 'inbound')
   expect(inbound).toHaveLength(listed(texts).length)
-  expect((await readableTexts(inbound, admin)).sort()).toEqual(listed(texts).map((t) => `${t} ${state.ref}`).sort())
+  expect((await readTexts(request, state.hubId, inbound, admin)).sort()).toEqual(listed(texts).map((t) => `${t} ${state.ref}`).sort())
 })
 
 Then('the replies show as {string} and {string}', async ({ request, world }, first: string, second: string) => {
@@ -1006,7 +988,7 @@ Then('the hub admin can decrypt the message {string}', async ({ request, world }
   const state = getWebhooks(world)
   const admin = requireAdmin(state)
   const { messages } = await onlyConversationMessages(request, state.hubId, admin)
-  expect(await readableTexts(messages, admin)).toContain(`${text} ${state.ref}`)
+  expect(await readTexts(request, state.hubId, messages, admin)).toContain(`${text} ${state.ref}`)
 })
 
 Then('the conversation holds {int} inbound messages', async ({ request, world }, count: number) => {
@@ -1032,8 +1014,18 @@ Then('the second hub has no conversation and its admin cannot open the message',
   const second = state.second!
   expect(await listConversations(request, second.hubId, second.admin)).toEqual([])
 
-  const { id, messages } = await onlyConversationMessages(request, state.hubId, requireAdmin(state))
-  expect(await readableTexts(messages, second.admin)).toEqual([])
+  const admin = requireAdmin(state)
+  const { id } = await onlyConversationMessages(request, state.hubId, admin)
+  // Even handed everything the server stores for the thread, their device opens
+  // none of its keys: it holds no epoch of the groups they are sealed to.
+  await loadHubKeyringViaApi(request, state.hubId, second.admin.seedHex, admin.seedHex)
+  const threadKeys = await apiGet<ThreadGenerationsResponse>(request, `/hubs/${state.hubId}/conversations/${id}/thread-keys`, admin.seedHex)
+  expect(threadKeys.status).toBe(200)
+  expect(threadKeys.data.generations.length).toBeGreaterThan(0)
+  for (const generation of threadKeys.data.generations) {
+    await expect(v2CallViaApi(request, second.admin.seedHex, 'adoptThread', { hub: state.hubId, generation }))
+      .rejects.toThrow(/^no_held_epoch/)
+  }
   const throughOwnHub = await apiGet(request, `/hubs/${second.hubId}/conversations/${id}/messages`, second.admin.seedHex)
   expect(throughOwnHub.status).toBe(404)
   const throughFirstHub = await apiGet(request, `/hubs/${state.hubId}/conversations/${id}/messages`, second.admin.seedHex)

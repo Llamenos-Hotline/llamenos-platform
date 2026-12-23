@@ -70,8 +70,12 @@ final class APIServiceResponseDecodingTests: XCTestCase {
         XCTAssertEqual(message.conversationId, "33333333-3333-4333-8333-333333333333")
         XCTAssertEqual(message.direction, "outbound")
         XCTAssertFalse(message.encryptedContent.isEmpty)
-        XCTAssertEqual(message.readerEnvelopes.count, 1)
-        XCTAssertEqual(message.readerEnvelopes.first?.pubkey, String(repeating: "ab", count: 32))
+        // A conversation's message is the `message` tier (#2961, wire §2.7): format 2,
+        // opened through its headers; the per-reader envelopes are format 1's.
+        XCTAssertEqual(message.cryptoFormat, 2)
+        XCTAssertEqual(message.readerEnvelopes.count, 0)
+        XCTAssertEqual(message.headers.count, 1)
+        XCTAssertEqual(message.headers.first?.rk, 2)
         // `readAt` arrives as JSON null for an unread message; `String?` takes that as nil.
         XCTAssertNil(message.readAt)
         XCTAssertFalse(message.isRead)

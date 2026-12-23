@@ -5,7 +5,7 @@ import { useConfig } from '@/lib/config'
 import { useConversations } from '@/lib/hooks'
 import { useMemberHubIds } from '@/lib/member-hubs'
 import { useRelaySubscriptions } from '@/lib/relay/hooks'
-import type { ConversationEnvelopesAddedEvent } from '@/lib/relay/types'
+import type { ConversationThreadKeyEvent } from '@/lib/relay/types'
 import { KIND_CONVERSATION_ASSIGNED } from '@shared/event-kinds'
 import { useState, useEffect, useCallback } from 'react'
 import {
@@ -16,8 +16,10 @@ import {
   type ConversationMessage,
   type HubConversation,
 } from '@/lib/api'
-import { encryptMessage } from '@/lib/platform'
+import { freshGeneration, sealReply, threadKeySettled } from '@/lib/thread-keys'
+import { carrierTransmits } from '@protocol/schemas/sealed'
 import { useToast } from '@/lib/toast'
+import { writeFailureMessage } from '@/lib/rekeying'
 import { useNoteSheet } from '@/lib/note-sheet-context'
 import { ConversationList } from '@/components/ConversationList'
 import { ConversationThread } from '@/components/ConversationThread'
@@ -28,13 +30,12 @@ import { MessageSquare, X, UserCheck, Lock, UserCog, StickyNote, RotateCcw } fro
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ReassignDialog } from '@/components/ReassignDialog'
-import { hubAdminReaders } from '@/lib/admin-recipient'
 
 export const Route = createFileRoute('/conversations')({
   component: ConversationsPage,
 })
 
-const ENVELOPE_KINDS = [KIND_CONVERSATION_ASSIGNED]
+const THREAD_KEY_KINDS = [KIND_CONVERSATION_ASSIGNED]
 
 function ConversationsPage() {
   const { t } = useTranslation()
@@ -82,18 +83,42 @@ function ConversationsPage() {
     return () => clearInterval(interval)
   }, [selectedId, selectedHubId, refreshMessages])
 
-  // An admin client re-wrapped this conversation's earlier messages for its
-  // assignee (#2046): re-read them now, so they open without waiting for the
-  // next background refresh.
+  // The open thread's key generation follows its readers (#2961 §2.7): the
+  // first client to open it mints generation 2, and whoever next opens it
+  // after a claim, a transfer or a rotation of a reader group mints the next.
+  // The server refuses any reader set but the rule's, and a lost race adopts
+  // the winner's generation.
+  const selectedAssignee = selectedConv?.assignedTo
+  const selectedChannel = selectedConv?.channelType
+  useEffect(() => {
+    if (!selectedId || !selectedHubId || !selectedChannel || !hasDeviceKey) return
+    // A run whose readers changed under it (a claim landing while it minted for
+    // the waiting thread) is answered by the server's refusal — rightly: that
+    // reader set is no longer the rule's. The run for the new readers is the
+    // one that brings the key current, so only ITS failure is a fault.
+    let superseded = false
+    freshGeneration(selectedHubId, { id: selectedId, channelType: selectedChannel, assignedTo: selectedAssignee })
+      .catch(err => {
+        if (superseded) console.debug(`[conversations] ${selectedId}: a superseded thread-key run ended`, err)
+        else console.error(`[conversations] ${selectedId}: the thread key could not be brought current`, err)
+      })
+    return () => { superseded = true }
+  }, [selectedId, selectedHubId, selectedChannel, selectedAssignee, hasDeviceKey])
+
+  // Another client moved this thread to a new key generation: re-read its
+  // messages now, so they open without waiting for the next refresh.
   const memberHubIds = useMemberHubIds()
-  useRelaySubscriptions(memberHubIds, ENVELOPE_KINDS, (_kind, content) => {
-    if (content.type !== 'conversation:envelopes-added') return
-    const { conversationId } = content as ConversationEnvelopesAddedEvent
+  useRelaySubscriptions(memberHubIds, THREAD_KEY_KINDS, (_kind, content) => {
+    if (content.type !== 'conversation:thread-key') return
+    const { conversationId } = content as ConversationThreadKeyEvent
     if (conversationId === selectedId && selectedHubId) refreshMessages(selectedHubId, conversationId)
   }, selectedId !== null)
 
   const handleClaim = useCallback(async (conv: HubConversation) => {
     try {
+      // The claim changes the thread's readers: this device's key work begun
+      // for the waiting readers lands first, so it is never refused as stale.
+      await threadKeySettled(conv.hubId, conv.id)
       applyConversation(await claimConversation(conv.hubId, conv.id))
       toast(t('conversations.claimed', { defaultValue: 'Conversation claimed' }))
     } catch {
@@ -120,25 +145,28 @@ function ConversationsPage() {
     }
   }, [applyConversation, t, toast])
 
-  // Encrypt and send a message using envelope pattern
+  // Seal the message to the thread's fresh key generation (#2961 §2.7) — the
+  // readers are the thread's, never a list this client picks — and send it.
+  // An external channel also carries the plaintext the carrier transmits; while
+  // a reader group awaits a removal rotation that plaintext alone goes, and the
+  // server seals it (#3247, `sealReply`).
   const handleComposerSend = useCallback(async (plaintext: string) => {
-    if (!selectedId || !selectedHubId || !hasDeviceKey || !publicKey) return
+    if (!selectedConv || !hasDeviceKey || !publicKey) return
 
     try {
-      // Readers: this user's devices and every admin of the CONVERSATION's
-      // hub, which may not be the active one (#1035).
-      const readerPubkeys = [publicKey, ...await hubAdminReaders(selectedHubId)]
-      const encrypted = await encryptMessage(plaintext, readerPubkeys)
-      const msg = await sendConversationMessage(selectedHubId, selectedId, {
-        encryptedContent: encrypted.encryptedContent,
-        readerEnvelopes: encrypted.readerEnvelopes,
-        plaintextForSending: plaintext,
+      const id = crypto.randomUUID()
+      const sealed = await sealReply(selectedConv.hubId, selectedConv, id, plaintext)
+      const msg = await sendConversationMessage(selectedConv.hubId, selectedConv.id, {
+        id,
+        ...(sealed && { sealed }),
+        ...(carrierTransmits(selectedConv.channelType) && { plaintextForSending: plaintext }),
       })
       setMessages(prev => [msg, ...prev])
-    } catch {
-      toast(t('conversations.sendError', { defaultValue: 'Failed to send message' }), 'error')
+    } catch (err) {
+      console.error(`[conversations] ${selectedConv.id}: send failed`, err)
+      toast(writeFailureMessage(err, t, t('conversations.sendError', { defaultValue: 'Failed to send message' })), 'error')
     }
-  }, [selectedId, selectedHubId, hasDeviceKey, publicKey, t, toast])
+  }, [selectedConv, hasDeviceKey, publicKey, t, toast])
 
   const hasAnyMessaging = channels.sms || channels.whatsapp || channels.signal || channels.reports
 

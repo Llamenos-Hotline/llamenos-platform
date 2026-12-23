@@ -2,13 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://llamenos.org/schemas/hub-chain-permissions.json",
   "title": "Hub authority chain permission vocabulary",
-  "description": "The system permission ids the hub authority chain evaluates (wire spec 2026-11-24-encryption-v2-wire-format §5.4, §5.6; #2963). packages/crypto/src/hub_chain.rs holds the same vocabulary as constants (it builds without packages/protocol/) and its test vocabulary_matches_protocol_json pins them to this file: roleManagement authorises role_grant, role_revoke, purpose and connector group_epoch, connector_*, policy, checkpoint and recovery_group links; escrow-management is every permission of every reader purpose (the same rule as the escrow-key route); readerPurposes maps each closed purpose word to the permissions whose holders are that purpose group's members. packages/shared/permissions.ts READER_PURPOSE_PERMISSIONS must match readerPurposes (pinned by apps/worker/__tests__/unit/hub-chain-permissions-vocabulary.test.ts). Permission ids are concrete: a bundle commits expanded ids, never a wildcard. catalogVersions (#3648) is the versioned catalogue: each entry names the permission ids and reader purposes its version introduces, oldest first, numbered 1, 2, … without gaps. Version 1 is the baseline: its permissions are the catalogue as it stood when versioning began. A chain pins the version it is evaluated under (genesis catalog; advanced only by a signed policy {kind: catalog} link), every link is judged under the version in force at its position, and the server bounds a role resolved from a bundle to the version the bundle was defined under. To grow the catalogue, APPEND a version; never edit an existing one. packages/shared/permissions.ts PERMISSION_CATALOG must equal the union of every version's permissions (pinned by hub-chain-permissions-vocabulary.test.ts), and the crate's CATALOGUE must match version for version (vocabulary_matches_protocol_json). v1CompatibilityPermissions names formerly uncatalogued ids that a pre-versioning bundle could already commit: a version-1 bundle may still declare them. A role that NAMES one is offered with it for signing at version 1, and resolves only if its signed bundle declares it, like any other named id. A version-1 wildcard over one keeps granting it without the bundle listing it, and is offered for signing without it. Everywhere else they keep their later introduced-in version.",
+  "description": "The system permission ids the hub authority chain evaluates (wire spec 2026-11-24-encryption-v2-wire-format §5.4, §5.6; #2963). packages/crypto/src/hub_chain.rs holds the same vocabulary as constants (it builds without packages/protocol/) and its test vocabulary_matches_protocol_json pins them to this file: roleManagement authorises role_grant, role_revoke, purpose and connector group_epoch, connector_*, policy, checkpoint and recovery_group links; escrow-management is every permission of every reader purpose; readerPurposes maps each closed purpose word to the permissions whose holders are that purpose group's members (`members` needs none: every user holding a role grant in the hub). A purpose group may also name the subject `perm:<permission>`, whose members are that one hub permission's holders; an instance-level permission is never a subject. packages/shared/permissions.ts READER_PURPOSE_PERMISSIONS must match readerPurposes (pinned by apps/worker/__tests__/unit/hub-chain-permissions-vocabulary.test.ts). Permission ids are concrete: a bundle commits expanded ids, never a wildcard. catalogVersions (#3648) is the versioned catalogue: each entry names the permission ids and reader purposes its version introduces, oldest first, numbered 1, 2, … without gaps. Version 1 is the baseline: its permissions are the catalogue as it stood when versioning began. A chain pins the version it is evaluated under (genesis catalog; advanced only by a signed policy {kind: catalog} link), every link is judged under the version in force at its position, and the server bounds a role resolved from a bundle to the version the bundle was defined under. To grow the catalogue, APPEND a version; never edit an existing one. packages/shared/permissions.ts PERMISSION_CATALOG must equal the union of every version's permissions (pinned by hub-chain-permissions-vocabulary.test.ts), and the crate's CATALOGUE must match version for version (vocabulary_matches_protocol_json). v1CompatibilityPermissions names formerly uncatalogued ids that a pre-versioning bundle could already commit: a version-1 bundle may still declare them. A role that NAMES one is offered with it for signing at version 1, and resolves only if its signed bundle declares it, like any other named id. A version-1 wildcard over one keeps granting it without the bundle listing it, and is offered for signing without it. Everywhere else they keep their later introduced-in version.",
   "roleManagement": "hubs:manage-members",
   "readerPurposes": {
     "admin": [
       "notes:read-all",
       "settings:manage"
     ],
+    "members": [],
     "call-history": [
       "calls:read-history"
     ],
@@ -199,6 +200,18 @@
       "permissions": [
         "shifts:manage",
         "shifts:read-availability"
+      ]
+    },
+    {
+      "version": 3,
+      "readerPurposes": [
+        "members"
+      ],
+      "permissions": [
+        "recovery:approve",
+        "recovery:hold-share",
+        "recovery:manage",
+        "recovery:view"
       ]
     }
   ]

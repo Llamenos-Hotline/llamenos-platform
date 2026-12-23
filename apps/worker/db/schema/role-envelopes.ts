@@ -21,7 +21,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { users } from './users'
 import { roles } from './settings'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // user_role_envelopes
@@ -57,7 +57,7 @@ export const userRoleEnvelopes = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('user_role_envelopes', table.cryptoFormat),

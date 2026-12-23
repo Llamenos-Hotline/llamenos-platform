@@ -249,13 +249,8 @@ async function createRoleAccount(
     phone: string
     roleId: string
     /**
-     * The bundle the invite names, when it is not `roleId`. Redeeming makes the
-     * invitee a PENDING member (#3133); the admin's client signs them in by
-     * itself only for a bundle it may grant unattended — one granting neither
-     * role management nor a reader purpose (src/client/lib/admin-jobs.ts
-     * `autoGrantable`). A stronger role waits for an explicit admin decision
-     * (#3142, not built), so such an account is invited with a plain bundle and
-     * then given its role the way an admin does it today: the users page.
+     * The bundle the invite names, when it is not `roleId`: the account is
+     * invited with it, approved, and then given its role on the users page.
      */
     inviteRoleId?: string
     storageFile: string
@@ -294,13 +289,6 @@ async function createRoleAccount(
   const inviteLink = await inviteLinkCard.textContent()
   if (!inviteLink) throw new Error(`Failed to get invite link for ${opts.name}`)
   console.log(`[SETUP] ${opts.name}: invite link = ${inviteLink}`)
-  // From here, the admin client's grant for this invitee — whether its
-  // once-a-minute run or the run on unlock below signs it.
-  const admitted = chainAppended(adminPage, 'role_grant')
-  // Awaited below; marked handled so a failure before then reports itself, not
-  // this wait being cut short when the context closes.
-  admitted.catch(() => {})
-
   // Dismiss invite link card
   const dismissBtn = adminPage.getByTestId('dismiss-invite')
   if (await dismissBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
@@ -364,12 +352,17 @@ async function createRoleAccount(
     )
 
     // Redeeming made them a pending member: no role in the hub until an admin
-    // device signs one (#3133). The admin's client runs its jobs on unlock, so
-    // unlocking it again is the trigger; its signed role_grant is the event.
+    // approves them (#3247). No admin client signs one in on its own, so the
+    // approval on the users page is the trigger; its signed role_grant is the event.
     const { pubkey } = await expectInitialisedIdentity(userPage)
     await unlockAndNavigateToDashboard(adminPage)
+    await adminPage.getByTestId(TestIds.NAV_VOLUNTEERS).click()
+    const pendingRow = adminPage.locator(`[data-testid="pending-member-row"][data-pubkey="${pubkey}"]`)
+    await expect(pendingRow).toHaveAttribute('data-decision', 'approval', { timeout: 60_000 })
+    const admitted = chainAppended(adminPage, 'role_grant')
+    await pendingRow.getByTestId('pending-member-approve').click()
     await admitted
-    console.log(`[SETUP] ${opts.name}: signed in by the admin's device as ${inviteRoleId}`)
+    console.log(`[SETUP] ${opts.name}: approved by the admin as ${inviteRoleId}`)
     if (opts.roleId !== inviteRoleId) {
       await adminPage.getByTestId(TestIds.NAV_VOLUNTEERS).click()
       const row = adminPage.locator(`[data-testid="volunteer-row"][data-volunteer-id="${pubkey.slice(0, 8)}"]`)

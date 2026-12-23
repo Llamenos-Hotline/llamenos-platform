@@ -11,6 +11,7 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.logging.AppLog
 import kotlinx.serialization.json.JsonObject
 import org.llamenos.protocol.HubChainState
+import org.llamenos.protocol.HubErasedMembersResponse
 import org.llamenos.protocol.HubPendingMember
 import org.llamenos.protocol.HubPendingMembersResponse
 import javax.inject.Inject
@@ -24,6 +25,11 @@ import javax.inject.Singleton
  * this device's user belongs to — not only the one being browsed (multi-hub
  * axiom) — it verifies the chain and runs each job that applies to this device
  * there. Stage 2 adds its jobs to [jobs]; there is no second runner.
+ *
+ * No job signs a pending member in. Every member of a hub reads the content sealed to
+ * its `members` group, whatever their role, and who redeemed an invite is the server's
+ * answer: an inviter's signature proves which roles an invite carries, not whose key
+ * redeemed it. So an admin decides each one ([approve], #3247).
  */
 @Singleton
 class AdminJobRunner @Inject constructor(
@@ -36,7 +42,12 @@ class AdminJobRunner @Inject constructor(
         val run: suspend (HubChainService, ApiService, String, String, HubChainState) -> Unit,
     )
 
-    private val jobs: List<Job> = listOf(SIGN_PENDING_MEMBERS)
+    /**
+     * In order, as desktop's `ADMIN_JOBS`: removals first (a group rotates only once its
+     * departed member is off the chain), then groups and this member's own user group (an epoch must
+     * exist before it is granted), then grants.
+     */
+    private val jobs: List<Job> = DEFAULT_JOBS
     private val running = Mutex()
 
     /**
@@ -70,32 +81,11 @@ class AdminJobRunner @Inject constructor(
         private const val TAG = "AdminJobRunner"
 
         /**
-         * Whether [bundle] may be granted without an admin looking at it: defined in
-         * the verified chain, granting nothing the signer lacks, and neither role
-         * management nor any reader-purpose permission. The pending list is the
-         * server's answer, so signing it blind must never make anyone an admin or a
-         * reader (#3142 binds it to an inviter-signed record).
-         */
-        fun autoGrantable(state: HubChainState, signer: String, bundle: String, vocabulary: HubChainService.Vocabulary): Boolean {
-            val def = state.bundles.firstOrNull { it.bundle == bundle } ?: return false
-            val own = HubChainService.permissionsOf(signer, state) ?: return false
-            if ("*" !in own && def.permissions.any { it !in own }) return false
-            val readers = vocabulary.readerPurposes.values.flatten().toSet()
-            return def.permissions.none { it == vocabulary.roleManagement || it in readers }
-        }
-
-        /**
-         * What an admin device may do with one pending member, decided from inviter
-         * signatures it verified in the crate — never from the server's say-so.
+         * What an admin may do with one pending member, decided from inviter signatures
+         * this device verified in the crate — never from the server's say-so.
          */
         sealed interface Decision {
-            /** Every bundle a verified record names is [autoGrantable]. */
-            data class Unattended(val bundles: List<String>) : Decision
-
-            /**
-             * Verified, but a bundle is stronger (or undefined here, or beyond this
-             * device's own permissions): signed only on an explicit [approve].
-             */
+            /** Every record verified: signed only on an explicit [approve], whatever the bundles grant. */
             data class Approval(val bundles: List<String>) : Decision
 
             /** No inviter signature, or one the crate refused: never signed in; the admin may reject. */
@@ -110,9 +100,6 @@ class AdminJobRunner @Inject constructor(
          * every pending member, how many list each invite code hash.
          */
         fun decide(
-            state: HubChainState,
-            signer: String,
-            vocabulary: HubChainService.Vocabulary,
             member: HubPendingMember,
             verdicts: List<HubChainService.InviteVerified?>,
             holders: Map<String, Int>,
@@ -123,14 +110,12 @@ class AdminJobRunner @Inject constructor(
             val replayed = ok.any { (holders[it.inviteCodeHash] ?: 0) > 1 }
             if (verdicts.isEmpty() || ok.size != verdicts.size || replayed) return Review(member, Decision.Unverified, emptyList())
             val bundles = ok.flatMap { it.bundles }.toSortedSet().toList()
-            val strong = bundles.any { !autoGrantable(state, signer, it, vocabulary) }
-            return Review(member, if (strong) Decision.Approval(bundles) else Decision.Unattended(bundles), ok.map { it.inviter }.toSortedSet().toList())
+            return Review(member, Decision.Approval(bundles), ok.map { it.inviter }.toSortedSet().toList())
         }
 
-        /** Decide every pending member of [hubId] against the verified [state]. */
-        suspend fun review(hubChain: HubChainService, apiService: ApiService, hubId: String, signer: String, state: HubChainState): List<Review> {
+        /** Sort every pending member of [hubId] by what their verified invite records name. */
+        suspend fun review(hubChain: HubChainService, apiService: ApiService, hubId: String): List<Review> {
             val response = apiService.request<HubPendingMembersResponse>("GET", apiService.hubPath(hubId, "/api/pending-members"))
-            val vocabulary = hubChain.vocabulary()
             val verdicts = hubChain.verifyInviteRecords(hubId, response.members.flatMap { it.invites })
             // Each member's verdicts are the slice of the flattened answer at their own
             // position — never matched by a field the server chose.
@@ -143,7 +128,7 @@ class AdminJobRunner @Inject constructor(
                 m.invites.mapIndexed { j, r -> perMember[i][j]?.inviteCodeHash ?: r.inviteCodeHash }.toSet()
                     .forEach { holders[it] = (holders[it] ?: 0) + 1 }
             }
-            return response.members.mapIndexed { i, m -> decide(state, signer, vocabulary, m, perMember[i], holders) }
+            return response.members.mapIndexed { i, m -> decide(m, perMember[i], holders) }
         }
 
         /** The `role_grant`s that sign [pubkey] into [bundles], from the verified [state]. */
@@ -160,40 +145,170 @@ class AdminJobRunner @Inject constructor(
             IllegalStateException("The bundles this pending member would receive changed since you looked: review them again")
 
         /**
-         * An admin's explicit approval of a pending member the job will not sign
-         * unattended: sign the bundles their verified records name, stronger ones
-         * included — but exactly [approved], the set the admin saw. Re-reviews first,
-         * so what is signed is what is verified NOW; a changed set is refused.
+         * An admin's explicit approval of a pending member, the only way one is signed
+         * in: sign the bundles their verified records name — but exactly [approved], the
+         * set the admin saw. Re-reviews first, so what is signed is what is verified NOW;
+         * a changed set is refused. Decided again on every head the grants are signed on:
+         * this device must still manage roles, and a bundle a policy link redefined
+         * meanwhile is refused too. A group the grants give its first member is rotated in
+         * the same hold ([HubChainService.signMemberIn]).
          */
         suspend fun approve(hubChain: HubChainService, apiService: ApiService, hubId: String, signer: String, pubkey: String, approved: List<String>) {
             val status = hubChain.load(hubId)
             val verified = hubChain.verified.value[hubId]
             check(status is HubChainService.Status.Verified && verified != null) { "Hub $hubId's chain is not verified" }
-            val found = review(hubChain, apiService, hubId, signer, verified.state).firstOrNull { it.member.pubkey == pubkey }
+            val found = review(hubChain, apiService, hubId).firstOrNull { it.member.pubkey == pubkey }
                 ?: error("Not a pending member of this hub")
             val bundles = when (val d = found.decision) {
                 is Decision.Unverified -> error("This pending member has no valid inviter signature")
-                is Decision.Unattended -> d.bundles
                 is Decision.Approval -> d.bundles
             }
             if (bundles != approved.toSortedSet().toList()) throw ApprovalChangedException()
-            hubChain.appendIntents(hubId) { current -> grants(hubChain, current.state, signer, pubkey, bundles) }
+            hubChain.signMemberIn(hubId, pubkey) { current ->
+                if (bundles.any { definitionOf(current.state, it) != definitionOf(verified.state, it) }) throw ApprovalChangedException()
+                grants(hubChain, current.state, signer, pubkey, bundles)
+            }
+        }
+
+        /** What [bundle] grants in [state]; `null` when it is not defined. */
+        private fun definitionOf(state: HubChainState, bundle: String): Set<String>? =
+            state.bundles.firstOrNull { it.bundle == bundle }?.permissions?.toSet()
+
+        /** Whether [signer] holds a role grant in the verified [state]: a member of the hub. */
+        fun isMember(state: HubChainState, signer: String): Boolean =
+            state.members.any { it.user == signer && it.bundles.isNotEmpty() }
+
+        /**
+         * Sign erased members out of the hub (#2961 Model 3), as desktop's
+         * `revoke-erased-members`. Erasure is the server's act and signs no link: until a
+         * `role_revoke` lands the chain lists the erased member, no group they read is
+         * rotation pending, and every epoch they hold stays current. This revokes every
+         * bundle the verified state shows them holding; [MAINTAIN_GROUPS], which runs
+         * after it, then rotates.
+         *
+         * Who was erased is the server's word, the one thing here the chain cannot prove.
+         * A revoke only takes access away, and the crate and the server refuse one that
+         * would strand the hub. This device never signs out its own user.
+         *
+         * That trade rests on someone noticing a revoke the server talked this device
+         * into, so each one this device signs is shown to its admin
+         * ([GroupKeysService.noteErasureRevoked]): the server's audit entry marks it too,
+         * but a server lying about an erasure can leave that out, and it cannot reach this.
+         */
+        val REVOKE_ERASED_MEMBERS = Job(
+            id = "revoke-erased-members",
+            applies = { hubChain, state, signer -> hubChain.managesRoles(state, signer) },
+            run = { hubChain, apiService, hubId, signer, _ ->
+                val erased = apiService.request<HubErasedMembersResponse>("GET", apiService.hubPath(hubId, "/api/erased-members"))
+                for (user in erased.members.filter { it != signer }) {
+                    // Shown whenever any decision signed a revoke for them — on a lost race a
+                    // re-read then finds settled, and when an append failed: some revokes may
+                    // have landed, and neither a server's refusal nor its "the head moved" may
+                    // be what hides that it named them erased.
+                    var signed = false
+                    runCatching {
+                        hubChain.appendIntents(hubId) { current ->
+                            revocationsFor(hubChain, current.state, signer, user).also { if (it.isNotEmpty()) signed = true }
+                        }
+                    }.onFailure { AppLog.w(TAG, "an erased member stays on the chain", detail = "hub=$hubId", cause = it) }
+                    if (signed) hubChain.groupKeys.noteErasureRevoked(hubId, user)
+                    // A cancelled run signs nobody else out: `runCatching` caught its
+                    // cancellation too. The notice above is shown first, whatever landed.
+                    currentCoroutineContext().ensureActive()
+                }
+            },
+        )
+
+        /** The `role_revoke`s that take every bundle [pubkey] holds, from the verified [state]. */
+        private suspend fun revocationsFor(hubChain: HubChainService, state: HubChainState, signer: String, pubkey: String): List<JsonObject> {
+            if (!hubChain.managesRoles(state, signer)) return emptyList()
+            val held = state.members.firstOrNull { it.user == pubkey }?.bundles.orEmpty()
+            return held.sorted().map { bundle ->
+                buildJsonObject { put("type", "roleRevoke"); put("user", pubkey); put("bundle", bundle) }
+            }
         }
 
         /**
-         * The first job: sign pending members in — a `role_grant` per bundle a
-         * verified inviter record names, only when every one is [autoGrantable].
-         * Anything else stays pending for [approve] or a rejection.
+         * Keep a hub's purpose groups (#2961 Models 3, 5 and 7, A3, decision 4) — the same
+         * job as desktop's `maintain-groups`, so a hub whose admins use only mobile is
+         * fully maintained: create each missing reader-purpose and responders group, rotate
+         * every group a departed member, a replaced escrow key or a first member makes
+         * pending, rotate a group whose declared period has passed
+         * ([GroupKeysService.nextGroupEpochLink]), and declare the weekly rotation of
+         * `admin` and `members` ([GroupKeysService.missingRotationPolicies]). Each epoch is
+         * built and signed by the crate's keyring and appended with its grants. A removal or
+         * a first member's grant also rotates in the signing admin's own action
+         * ([HubChainService.setMemberBundles], [HubChainService.signMemberIn]); this catches
+         * what that missed. [GRANT_PENDING_EPOCHS] then hands out what is left.
          */
-        val SIGN_PENDING_MEMBERS = Job(
-            id = "sign-pending-members",
+        val MAINTAIN_GROUPS = Job(
+            id = "maintain-groups",
             applies = { hubChain, state, signer -> hubChain.managesRoles(state, signer) },
-            run = { hubChain, apiService, hubId, signer, state ->
-                for (item in review(hubChain, apiService, hubId, signer, state)) {
-                    val decision = item.decision as? Decision.Unattended ?: continue
-                    hubChain.appendIntents(hubId) { current -> grants(hubChain, current.state, signer, item.member.pubkey, decision.bundles) }
+            run = { hubChain, _, hubId, signer, _ ->
+                hubChain.appendKeyringLinks(hubId) { verified, head ->
+                    if (hubChain.managesRoles(verified.state, signer)) {
+                        // Only the purposes this chain has adopted (absent: version 1, #3949).
+                        val readerPurposes = hubChain.vocabulary(verified.state.catalogVersion ?: 1).readerPurposes.keys
+                        hubChain.groupKeys.nextGroupEpochLink(hubId, verified.state, head, readerPurposes)
+                    } else {
+                        null
+                    }
+                }
+                hubChain.appendIntents(hubId) { verified ->
+                    if (hubChain.managesRoles(verified.state, signer)) hubChain.groupKeys.missingRotationPolicies(verified.state) else emptyList()
                 }
             },
+        )
+
+        /**
+         * Create this member's own user group and rotate it when it is due (§5.6: only
+         * its subject's device signs its epochs). Every member runs it. It is the one
+         * job that needs no role.
+         */
+        val MAINTAIN_OWN_USER_GROUP = Job(
+            id = "maintain-own-user-group",
+            applies = { _, state, signer -> isMember(state, signer) },
+            run = { hubChain, _, hubId, _, _ ->
+                hubChain.appendKeyringLinks(hubId) { verified, head ->
+                    hubChain.groupKeys.nextOwnUserGroupLink(hubId, verified.state, head)
+                }
+            },
+        )
+
+        /**
+         * Grant every epoch this device holds and may grant to every member device that
+         * has none (#2961 Model 5). An admin grants the purpose groups, and every member
+         * its own user group, so a user's other devices read what is sealed to them.
+         */
+        val GRANT_PENDING_EPOCHS = Job(
+            id = "grant-pending-epochs",
+            applies = { _, state, signer -> isMember(state, signer) },
+            run = { hubChain, _, hubId, _, _ -> hubChain.groupKeys.grantPendingEpochs(hubId) },
+        )
+
+        /**
+         * Move headers below their group's current epoch up to it, keeping each DEK
+         * (#2961 A4) — desktop's `rewrap-stale-headers`. Runs after the grants, because a
+         * re-wrap needs the new epoch held.
+         */
+        val REWRAP_STALE_HEADERS = Job(
+            id = "rewrap-stale-headers",
+            applies = { hubChain, state, signer -> hubChain.managesRoles(state, signer) },
+            run = { hubChain, _, hubId, _, _ -> hubChain.groupKeys.rewrapStaleHeaders(hubId) },
+        )
+
+        /**
+         * Every job, in the order [AdminJobRunner.run] offers them — desktop's `ADMIN_JOBS`,
+         * job for job: removals first (a group rotates only once its departed member is off
+         * the chain), then groups (an epoch must exist before it is granted),
+         * then grants, then the re-wrap (which needs the new epoch held).
+         */
+        val DEFAULT_JOBS: List<Job> = listOf(
+            REVOKE_ERASED_MEMBERS,
+            MAINTAIN_GROUPS,
+            MAINTAIN_OWN_USER_GROUP,
+            GRANT_PENDING_EPOCHS,
+            REWRAP_STALE_HEADERS,
         )
     }
 }

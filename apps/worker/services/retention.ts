@@ -75,7 +75,7 @@ const list = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}`), s
 export const RETENTION_PURGE_TABLES: Record<RetentionCategory, readonly string[]> = {
   call_records: ['call_records', 'call_tokens', 'provider_recordings'],
   notes: ['notes', 'note_replies'],
-  messages: ['conversations', 'messages', 'contact_identifiers', 'files', 'signal_message_queue'],
+  messages: ['conversations', 'messages', 'contact_identifiers', 'files', 'signal_message_queue', 'thread_key_generations'],
   audit_log: ['audit_log'],
   records: [
     'case_records', 'events', 'contacts', 'case_contacts', 'case_events', 'case_interactions',
@@ -504,7 +504,8 @@ export class RetentionService {
 
   /**
    * A conversation is its skeleton: the row (who, when, how often), its messages,
-   * its contact identifiers and its files. They go TOGETHER, on the conversation's
+   * its contact identifiers, its files and its thread-key generations (which name
+   * who minted each). They go TOGETHER, on the conversation's
    * last activity. The messages purge used to delete message rows and leave the
    * conversation, which kept exactly the "who texted, when, how often" record the
    * purge was meant to remove (#2186).
@@ -539,12 +540,20 @@ export class RetentionService {
         step: 'rows',
         run: async (ids) => {
           for (const batch of batches(ids)) {
-            // The Signal queue names its conversation without a foreign key.
-            await this.db.execute(sql`
-              DELETE FROM signal_message_queue WHERE hub_id = ${hubId} AND conversation_id IN (${list(batch)})
-            `)
-            // messages, contact_identifiers and files follow by foreign-key cascade.
-            await this.db.execute(sql`DELETE FROM conversations WHERE hub_id = ${hubId} AND id IN (${list(batch)})`)
+            // One transaction: once its conversation row is gone no later run
+            // would find a row left behind.
+            await this.db.transaction(async (tx) => {
+              // The Signal queue and the thread-key generations name their
+              // conversation without a foreign key.
+              await tx.execute(sql`
+                DELETE FROM signal_message_queue WHERE hub_id = ${hubId} AND conversation_id IN (${list(batch)})
+              `)
+              await tx.execute(sql`
+                DELETE FROM thread_key_generations WHERE hub_id = ${hubId} AND thread_id IN (${list(batch)})
+              `)
+              // messages, contact_identifiers and files follow by foreign-key cascade.
+              await tx.execute(sql`DELETE FROM conversations WHERE hub_id = ${hubId} AND id IN (${list(batch)})`)
+            })
           }
           return []
         },

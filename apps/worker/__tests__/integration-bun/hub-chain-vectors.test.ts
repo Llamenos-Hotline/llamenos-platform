@@ -57,7 +57,7 @@ function codeOf(f: () => unknown): string {
 
 describe('hub-chain.json through ffi_hub_chain', () => {
   it('opens every positive with its head, state, stateHash and alerts', () => {
-    expect(hub.positives.length).toBe(19)
+    expect(hub.positives.length).toBe(20)
     for (const p of hub.positives) {
       const v = hubChainCall('verify', input(p))
       const want = p.expect
@@ -67,7 +67,7 @@ describe('hub-chain.json through ffi_hub_chain', () => {
   })
 
   it('refuses every negative with its named code', () => {
-    expect(hub.negatives.length).toBe(24)
+    expect(hub.negatives.length).toBe(30)
     for (const n of hub.negatives) {
       expect({ name: n.name, code: codeOf(() => hubChainCall('verify', input(n))) }).toEqual({ name: n.name, code: n.expect })
     }

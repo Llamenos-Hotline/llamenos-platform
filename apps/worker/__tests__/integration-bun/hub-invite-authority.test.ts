@@ -35,6 +35,7 @@ import { hubChainLinks, hubs, inviteCodes, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { IdentityService } from '../../services/identity'
 import { HubChainService } from '../../services/hub-chain'
+import { GroupKeysService } from '../../services/group-keys'
 import { ServiceError } from '../../services/service-error'
 import { createSettingsDomain } from '../../services/settings-domain'
 import type { AppEnv } from '../../types'
@@ -51,7 +52,7 @@ const identity = new IdentityService(db, undefined, 'a'.repeat(64))
 // record is hub-invite-signing.test.ts's, against a real chain; the chains here
 // are one fabricated link, so the two methods that verify
 // one are left out: `verifyInvite`, and `catalogVersion` (at the newest, #3648).
-const hubChain = Object.create(new HubChainService(db), {
+const hubChain = Object.create(new HubChainService(db, new GroupKeysService(db)), {
   verifyInvite: { value: async () => undefined },
   catalogVersion: { value: async () => CATALOG_VERSION },
 }) as HubChainService
@@ -240,7 +241,7 @@ describe('redeeming an invite grants no role at all until an admin device signs 
     const { volunteer } = await identity.redeemInvite({ code, pubkey: NEWCOMER })
     expect(volunteer.roles).toEqual([])
     expect(volunteer.hubRoles).toEqual([])
-    expect((await new HubChainService(db).pendingHubsOf(NEWCOMER)).map(p => [p.hubId, p.bundles])).toEqual([[HUB_A, ['role-hub-admin']]])
+    expect((await new HubChainService(db, new GroupKeysService(db)).pendingHubsOf(NEWCOMER)).map(p => [p.hubId, p.bundles])).toEqual([[HUB_A, ['role-hub-admin']]])
 
     const [row] = await db.select().from(users).where(eq(users.pubkey, NEWCOMER))
     expect(row.roles).toEqual([])

@@ -8,6 +8,7 @@
  */
 
 import type { ReaderPurpose, SubjectReaderPurpose } from '@protocol/schemas/hubs'
+import type { StoredSealedTier } from '@protocol/schemas/sealed'
 import hubChainVocabulary from '../protocol/hub-chain-permissions.json' with { type: 'json' }
 
 // --- Permission Catalog ---
@@ -231,6 +232,15 @@ export const PERMISSION_CATALOG = {
   // Retention (EP08)
   'retention:manage': 'Configure hub-level data retention periods',
 
+  // Recovery group (EP09, #3292). Hub permissions: a recovery group, its
+  // sessions, shares and envelopes all belong to one hub, and every recovery
+  // route checks these in the hub the request names. `hold-share` is in no
+  // default role — share holders are chosen people, granted through a hub role.
+  'recovery:manage': "Enrol, rotate and cancel the hub's recovery group and sessions",
+  'recovery:view': "View the hub's recovery group and recovery sessions",
+  'recovery:approve': 'Approve an emergency override of a recovery delay',
+  'recovery:hold-share': "Hold a share of the hub's recovery secret and contribute it",
+
   // Bans — platform scope (EP08, extends existing bans domain)
   'bans:read-platform': 'View bans across all hubs',
   'bans:create-platform': 'Create bans that apply across all hubs',
@@ -442,7 +452,7 @@ export function assignmentCatalogVersion(assignment: Pick<HubRoleAssignment, 'ca
 export const PERMISSION_GROUP_DOMAINS = [
   'audit', 'bans', 'blasts', 'calls', 'cases', 'contacts', 'conversations',
   'erasure', 'events', 'evidence', 'files', 'firehose', 'hubs', 'invites', 'messaging',
-  'metrics', 'notes', 'reports', 'retention', 'settings', 'shifts', 'system', 'tags', 'teams', 'telephony', 'users',
+  'metrics', 'notes', 'recovery', 'reports', 'retention', 'settings', 'shifts', 'system', 'tags', 'teams', 'telephony', 'users',
 ] as const
 
 /** All permission domains (first part before the colon) */
@@ -465,16 +475,15 @@ export interface Role {
   id: string
   /**
    * Plaintext only for the seeded {@link DEFAULT_ROLES}, whose names are public
-   * constants shipped in this file. Every custom role is `null` here: a hub
-   * role's name is sealed under its hub key (`encryptedName`,
-   * `LABEL_HUB_ROLE_ENCRYPT`), a platform role's in per-admin `envelopes`. A
-   * role vocabulary describes what an organisation does and who does it, so it
-   * is never stored in the clear (#2780).
+   * constants shipped in this file. Every custom role is a hub role and `null`
+   * here: its `{ name, description }` is `sealed` to the hub's `members` group
+   * (#2961). A role vocabulary describes what an organisation does and who
+   * does it, so it is never stored in the clear (#2780).
    */
   name: string | null
   /**
    * The hub that owns this role, or null/absent for a deployment-wide role
-   * (the seeded defaults and platform roles). A hub-owned role is assignable
+   * (only the seeded ones: custom roles exist only inside a hub, #2177). A hub-owned role is assignable
    * only inside its hub — see {@link roleUsableIn}.
    */
   hubId?: string | null
@@ -489,9 +498,8 @@ export interface Role {
   isDefault: boolean   // ships with system
   isSystem: boolean    // can't be modified at all (super-admin)
   description: string
-  encryptedName?: string | null
-  encryptedDescription?: string | null
-  envelopes?: Array<{ adminPubkey: string; encryptedName: string; encryptedDescription: string }>
+  /** A hub role's sealed `{ name, description }` (type `hub-role`); null for a seeded role. */
+  sealed?: StoredSealedTier | null
   assignedUserCount?: number
   createdAt: string
   updatedAt: string
@@ -526,6 +534,10 @@ export const DEFAULT_ROLES: Omit<Role, 'createdAt' | 'updatedAt'>[] = [
       'teams:*', 'tags:*',
       'metrics:read', 'system:view-roles',
       'erasure:*', 'retention:manage',
+      // A hub's recovery group is the hub's own business (#3292). Not
+      // `recovery:*`: `hold-share` makes its holder a custodian of the hub's
+      // recovery secret, which an admin is chosen for, not given by default.
+      'recovery:manage', 'recovery:view', 'recovery:approve',
       // No `bans:*-platform`: a platform ban applies to every hub, which is not
       // a hub's to decide. It was inert only because /admin/bans is mounted
       // unscoped, and would have gone live the moment this role was granted
@@ -754,14 +766,19 @@ export function rolesGrantAll(roleIds: readonly string[], required: readonly str
  * ({@link boundToCatalog}). THE resolution of a user's authority inside a hub:
  * {@link resolveHubPermissions} and the server's admin and reader predicates
  * both build on it.
+ *
+ * `resolve` is {@link boundToCatalog}, or {@link expandPermissions} for exactly
+ * what each signed bundle had to declare: the two differ only in a version-1
+ * wildcard's {@link V1_COMPATIBILITY} ids, which no bundle lists.
  */
 export function assignmentPermissions(
   assignment: Pick<HubRoleAssignment, 'roleIds' | 'catalogVersions'>,
   catalog: RoleCatalog,
+  resolve: (granted: readonly string[], version: number) => string[] = boundToCatalog,
 ): string[] {
   const out = new Set<string>()
   for (const id of assignment.roleIds) {
-    for (const p of boundToCatalog(permissionsOfRole(id, catalog), assignmentCatalogVersion(assignment, id))) out.add(p)
+    for (const p of resolve(permissionsOfRole(id, catalog), assignmentCatalogVersion(assignment, id))) out.add(p)
   }
   return [...out]
 }
@@ -783,6 +800,9 @@ export const READER_PURPOSE_PERMISSIONS = {
   admin: HUB_ADMIN_PERMISSIONS,
   'call-history': ['calls:read-history'],
   'shift-overrides': ['shifts:manage-overrides'],
+  // Every user holding a role grant in the hub: no permission is needed, and
+  // none (platform permissions included) adds anyone (#2961 stage 2).
+  members: [],
   'shift-availability': ['shifts:read-availability'],
 } as const satisfies Record<ReaderPurpose, readonly Permission[]>
 
@@ -1019,14 +1039,6 @@ export const CHANNEL_CLAIM_PERMISSIONS: Record<string, string> = {
   web: 'conversations:claim-web',
 }
 
-/**
- * Check if a user can claim conversations on a specific channel.
- * Returns true if user has:
- * - Global wildcard (*)
- * - conversations:* wildcard
- * - conversations:claim-any (bypass channel restrictions)
- * - The specific channel claim permission (e.g., conversations:claim-sms)
- */
 // --- Permission Group Labels (for role editor UI) ---
 
 export const PERMISSION_GROUP_LABELS: Record<string, string> = {
@@ -1056,6 +1068,7 @@ export const PERMISSION_GROUP_LABELS: Record<string, string> = {
   tags: 'Tags',
   erasure: 'Erasure',
   retention: 'Retention',
+  recovery: 'Recovery',
 }
 
 // --- Permission Validation ---
@@ -1076,15 +1089,21 @@ export function isValidPermission(perm: string): boolean {
   return perm in PERMISSION_CATALOG
 }
 
+/**
+ * Whether `permissions` let their holder claim a conversation on `channelType`:
+ * `conversations:claim-any` or the channel's own claim permission (wildcards
+ * count for either).
+ *
+ * A channel with no claim permission (Telegram) has no responders group, so its
+ * waiting threads are sealed to the hub's admins alone (#2961). Only someone who
+ * is also an admin ({@link HUB_ADMIN_PERMISSIONS}) can read one, so only they may
+ * claim it: `claim-any` by itself is not enough there.
+ */
 export function canClaimChannel(permissions: string[], channelType: string): boolean {
-  // Global or domain wildcard
-  if (permissionGranted(permissions, 'conversations:claim-any')) return true
-
-  // Check specific channel permission
+  const claimAny = permissionGranted(permissions, 'conversations:claim-any')
   const channelPerm = CHANNEL_CLAIM_PERMISSIONS[channelType]
-  if (channelPerm && permissionGranted(permissions, channelPerm)) return true
-
-  return false
+  if (!channelPerm) return claimAny && HUB_ADMIN_PERMISSIONS.every(p => permissionGranted(permissions, p))
+  return claimAny || permissionGranted(permissions, channelPerm)
 }
 
 /**

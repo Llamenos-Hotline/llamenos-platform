@@ -167,7 +167,7 @@ class AdminBansAndFieldsRoutesTest {
         server.shutdown()
     }
 
-    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), crypto, TEST_INVITE_ANCHORS, sessionState, server.activeHubState)
+    private fun viewModel() = AdminViewModel(server.apiService, SavedStateHandle(), crypto, TEST_INVITE_ANCHORS, sessionState, mockk(), server.activeHubState)
 
     // ── Ban list ─────────────────────────────────────────────────────────────
 

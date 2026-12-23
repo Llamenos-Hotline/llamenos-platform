@@ -14,7 +14,6 @@ import UIKit
 @Observable
 final class HubManagementViewModel {
     private let apiService: any HubAPIServiceProtocol
-    private let cryptoService: any HubCryptoServiceProtocol
     private let hubContext: HubContext
     /// Hub authority chain (#2963): founding a hub, and verifying the chain on switch.
     private let hubChain: HubChainService?
@@ -27,9 +26,11 @@ final class HubManagementViewModel {
     var isSaving: Bool = false
     var isSwitching: Bool = false
     var error: Error?
-    /// Hub IDs whose key envelope could not be fetched or unwrapped.
-    /// Not an error state: browsing these hubs works, only their encrypted
-    /// content cannot be decrypted. The list surfaces that inline per row.
+    /// Hub IDs in which this device holds no group epoch yet — "waiting for an
+    /// admin to finish setup" (#2961 Model 5, #1105). Not an error state:
+    /// browsing these hubs works, only their sealed content cannot be opened
+    /// until an admin's device grants this device's epochs. The list surfaces
+    /// that inline per row.
     var hubKeysUnavailable: Set<String> = []
     var errorMessage: String? { error?.localizedDescription }
     var successMessage: String?
@@ -39,12 +40,10 @@ final class HubManagementViewModel {
     /// Primary init — uses protocol types so tests can inject mocks.
     init(
         apiService: any HubAPIServiceProtocol,
-        cryptoService: any HubCryptoServiceProtocol,
         hubContext: HubContext,
         hubChain: HubChainService? = nil
     ) {
         self.apiService = apiService
-        self.cryptoService = cryptoService
         self.hubContext = hubContext
         self.hubChain = hubChain
         feedbackGenerator.prepare()
@@ -65,10 +64,10 @@ final class HubManagementViewModel {
             )
             hubs = response.hubs
 
-            // Eager-load hub keys for all hubs in parallel. A hub whose key cannot
-            // be fetched is still listed and still selectable — only its encrypted
-            // content is unreadable, which the row says for itself.
-            await eagerLoadHubKeys(for: hubs)
+            // Verify every hub's chain, which loads its keyring (#2961). A hub this
+            // device holds no epoch in is still listed and still selectable — only
+            // its sealed content is unreadable, which the row says for itself.
+            await refreshKeyrings(for: hubs)
 
             // If no active hub is set and there are hubs, select the first one
             if hubContext.activeHubId == nil, let first = hubs.first {
@@ -79,38 +78,25 @@ final class HubManagementViewModel {
         }
     }
 
-    // MARK: - Eager Hub Key Loading
+    // MARK: - Keyrings
 
-    /// Pre-fetch and cache hub keys for all hubs in the background.
-    /// Runs fetches in parallel. A failure never fails the load — it is recorded
-    /// in `hubKeysUnavailable` so the list can say which hubs cannot be decrypted,
-    /// instead of disappearing into an empty `catch`.
-    func eagerLoadHubKeys(for hubs: [SharedHub]) async {
-        let results = await withTaskGroup(of: (String, Bool).self) { group -> [(String, Bool)] in
-            for hub in hubs where !cryptoService.hasHubKey(hubId: hub.id) {
-                group.addTask { [apiService, cryptoService] in
-                    do {
-                        let envelope = try await apiService.getHubKey(hub.id)
-                        try cryptoService.loadHubKey(hubId: hub.id, envelope: envelope)
-                        return (hub.id, true)
-                    } catch {
-                        #if DEBUG
-                        print("[HubKeys] No key for hub \(hub.id): \(error.localizedDescription)")
-                        #endif
-                        return (hub.id, false)
-                    }
-                }
-            }
-            var collected: [(String, Bool)] = []
-            for await result in group { collected.append(result) }
-            return collected
-        }
-
-        for (hubId, loaded) in results {
-            if loaded {
-                hubKeysUnavailable.remove(hubId)
+    /// Verify each hub's chain — the one entry point, which adopts this device's
+    /// grants — and record the hubs in which it holds no epoch. A chain that
+    /// could not be checked never fails the load; that hub is recorded as
+    /// unavailable, instead of disappearing into an empty `catch`.
+    func refreshKeyrings(for hubs: [SharedHub]) async {
+        guard let hubChain else { return }
+        for hub in hubs {
+            let held: Bool
+            if case .verified? = try? await hubChain.load(hubId: hub.id) {
+                held = !hubChain.groupKeys.heldEpochs(hubId: hub.id).isEmpty
             } else {
-                hubKeysUnavailable.insert(hubId)
+                held = false
+            }
+            if held {
+                hubKeysUnavailable.remove(hub.id)
+            } else {
+                hubKeysUnavailable.insert(hub.id)
             }
         }
     }
@@ -148,13 +134,13 @@ final class HubManagementViewModel {
         hubContext.setActiveHub(hub.id)
         feedbackGenerator.notificationOccurred(.success)
 
-        await eagerLoadHubKeys(for: [hub])
         // Verify the hub's authority chain in Rust on every switch (#2963). The
-        // verdict gates sealing in that hub; a fetch failure keeps the last one.
-        if let hubChain { _ = try? await hubChain.load(hubId: hub.id) }
+        // verdict gates sealing in that hub, and the verification loads its
+        // keyring (#2961); a fetch failure keeps the last verdict.
+        await refreshKeyrings(for: [hub])
     }
 
-    /// Whether this hub's encrypted content can be decrypted on this device.
+    /// Whether this device holds an epoch in this hub — whether its sealed content opens here.
     func hasKey(_ hub: SharedHub) -> Bool {
         !hubKeysUnavailable.contains(hub.id)
     }

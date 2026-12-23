@@ -142,81 +142,11 @@ GET    /api/admin/security-events?limit=&offset=
 
 ### 4.29 Tags
 
-Hub-scoped: `/api/hubs/:hubId/tags/*`
-
-```
-GET    /api/hubs/:hubId/tags
-       Permission: tags:view
-       Response: { "tags": Tag[] }
-
-POST   /api/hubs/:hubId/tags
-       Permission: tags:create
-       Body: { "id": string, "name": string, "encryptedLabel": hex, "color": string, "encryptedCategory"?: hex }
-       Response: Tag
-
-PATCH  /api/hubs/:hubId/tags/:tagId
-       Permission: tags:manage
-       Body: partial Tag
-       Response: Tag
-
-DELETE /api/hubs/:hubId/tags/:tagId
-       Permission: tags:manage
-       Response: { "removedFromContacts": number }
-```
+> See **Section 4.52 Tags** for the full endpoint reference. Section 4.52 is the canonical and complete documentation for all `/api/hubs/:hubId/tags` endpoints.
 
 ### 4.30 Teams
 
-Hub-scoped: `/api/hubs/:hubId/teams/*`
-
-```
-GET    /api/hubs/:hubId/teams
-       Permission: teams:read
-       Response: { "teams": Team[] }
-
-POST   /api/hubs/:hubId/teams
-       Permission: teams:manage
-       Body: { "id": string, "encryptedName": hex, "encryptedDescription"?: hex }
-       Response: Team
-
-GET    /api/hubs/:hubId/teams/:teamId
-       Permission: teams:read
-       Response: Team
-
-PATCH  /api/hubs/:hubId/teams/:teamId
-       Permission: teams:manage
-       Body: partial Team
-       Response: Team
-
-DELETE /api/hubs/:hubId/teams/:teamId
-       Permission: teams:manage
-       Response: { "ok": true }
-
-GET    /api/hubs/:hubId/teams/:teamId/members
-       Permission: teams:read
-       Response: { "members": TeamMember[] }
-
-POST   /api/hubs/:hubId/teams/:teamId/members
-       Permission: teams:manage
-       Body: { "pubkeys": string[] }
-       Response: { "ok": true }
-
-DELETE /api/hubs/:hubId/teams/:teamId/members/:userPubkey
-       Permission: teams:manage
-       Response: { "ok": true }
-
-GET    /api/hubs/:hubId/teams/:teamId/contacts
-       Permission: teams:read
-       Response: { "assignments": ContactTeamAssignment[] }
-
-POST   /api/hubs/:hubId/teams/:teamId/contacts
-       Permission: teams:manage
-       Body: { "contactIds": string[] }
-       Response: { "ok": true }
-
-DELETE /api/hubs/:hubId/teams/:teamId/contacts/:contactId
-       Permission: teams:manage
-       Response: { "ok": true }
-```
+> See **Section 4.51 Teams** for the full endpoint reference. Section 4.51 is the canonical and complete documentation for all `/api/hubs/:hubId/teams` endpoints.
 
 ### 4.31 PUK (Per-User Key)
 

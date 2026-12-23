@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { decryptMessage } from '@/lib/platform'
+import { adoptThread, openThreadMessage } from '@/lib/thread-keys'
+import { CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+import { useActiveHubId } from '@/lib/hub-owned'
 import * as keyManager from '@/lib/key-manager'
 import type { ConversationMessage } from '@/lib/api'
 import { formatTimestamp } from '@/lib/format'
@@ -21,10 +24,12 @@ interface ConversationThreadProps {
   compact?: boolean
 }
 
-export function ConversationThread({ conversationId: _conversationId, hubId, messages, isLoading, compact }: ConversationThreadProps) {
+export function ConversationThread({ conversationId, hubId, messages, isLoading, compact }: ConversationThreadProps) {
   const { t } = useTranslation()
   const { hasDeviceKey, publicKey } = useAuth()
   const [decryptedContent, setDecryptedContent] = useState<Map<string, string>>(new Map())
+  const [formatErrors, setFormatErrors] = useState<Map<string, string>>(new Map())
+  const activeHubId = useActiveHubId()
   const scrollRef = useRef<HTMLDivElement>(null)
   const [showScrollDown, setShowScrollDown] = useState(false)
 
@@ -35,20 +40,46 @@ export function ConversationThread({ conversationId: _conversationId, hubId, mes
 
     ;(async () => {
       const newDecrypted = new Map<string, string>()
+      const newFormatErrors = new Map<string, string>()
+      // A conversation's messages are format 2, opened through the thread's
+      // key generations this device's groups open (#2961 §2.7); adopt them
+      // first. A report's and a note reply's are format 1, opened through
+      // their envelopes.
+      const threadHub = hubId ?? activeHubId
+      if (threadHub && messages.some(m => m.cryptoFormat === CRYPTO_FORMAT_V2)) {
+        try {
+          await adoptThread(threadHub, conversationId)
+        } catch (err) {
+          console.error(`[conversation-thread] ${conversationId}: thread keys could not be loaded`, err)
+        }
+      }
       for (const msg of messages) {
-        if (msg.encryptedContent && msg.readerEnvelopes?.length) {
-          const plaintext = await decryptMessage(
-            msg.encryptedContent,
-            msg.readerEnvelopes,
-          )
-          if (plaintext !== null) {
-            newDecrypted.set(msg.id, plaintext)
+        if (msg.cryptoFormat === CRYPTO_FORMAT_V2) {
+          if (!threadHub) continue
+          try {
+            newDecrypted.set(msg.id, await openThreadMessage(threadHub, conversationId, msg))
+          } catch (err) {
+            console.warn(`[conversation-thread] message ${msg.id} is not readable on this device`, err)
           }
+        } else if (msg.cryptoFormat === CRYPTO_FORMAT_V1) {
+          if (msg.encryptedContent && msg.readerEnvelopes?.length) {
+            const plaintext = await decryptMessage(
+              msg.encryptedContent,
+              msg.readerEnvelopes,
+            )
+            if (plaintext !== null) {
+              newDecrypted.set(msg.id, plaintext)
+            }
+          }
+        } else {
+          console.warn(`[conversation-thread] message ${msg.id}: unknown_format (${msg.cryptoFormat})`)
+          newFormatErrors.set(msg.id, 'unknown_format')
         }
       }
       setDecryptedContent(newDecrypted)
+      setFormatErrors(newFormatErrors)
     })()
-  }, [messages, hasDeviceKey, publicKey])
+  }, [messages, hasDeviceKey, publicKey, hubId, activeHubId, conversationId])
 
   // Auto-scroll to bottom when new messages arrive
   useEffect(() => {
@@ -115,6 +146,7 @@ export function ConversationThread({ conversationId: _conversationId, hubId, mes
         {messages.map((msg) => {
           const isInbound = msg.direction === 'inbound'
           const text = decryptedContent.get(msg.id)
+          const formatError = formatErrors.get(msg.id)
           const isEncrypted = text === undefined
 
           return (
@@ -134,7 +166,9 @@ export function ConversationThread({ conversationId: _conversationId, hubId, mes
                   data-testid={isEncrypted ? 'message-encrypted' : 'message-plaintext'}
                   className="text-sm whitespace-pre-wrap break-words"
                 >
-                  {isEncrypted ? (
+                  {formatError ? (
+                    <span className="italic text-muted-foreground">{formatError}</span>
+                  ) : isEncrypted ? (
                     <span className="italic text-muted-foreground">{t('conversations.encrypted', '[Encrypted]')}</span>
                   ) : (
                     text

@@ -79,6 +79,7 @@ Given('the second hub\'s queue timeout is set to {int} seconds', async ({ reques
 
 Given('a hub admin who administers only the first hub', async ({ request, world, workerHub }) => {
   const role = await createRoleViaApi(request, {
+    hubId: workerHub,
     permissions: ['settings:manage-spam', 'settings:manage-calls'],
   })
   // No global roles — every permission comes from membership of the first hub.

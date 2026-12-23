@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Smartphone, Monitor, Pencil, Trash2, Copy, Check } from 'lucide-react'
-import { useDevices, renameDevice, revokeDevice } from '@/lib/queries/devices'
+import { useDevices, renameDevice, revokeDevice, type DeviceDetail } from '@/lib/queries/devices'
 import { cn } from '@/lib/utils'
 import { useSensitiveCopy } from '@/lib/use-sensitive-copy'
 
@@ -19,7 +19,7 @@ function DevicesPage() {
   const { data: devices, isLoading, refetch } = useDevices()
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
-  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string } | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<(Pick<DeviceDetail, 'id' | 'ed25519Pubkey'> & { name: string }) | null>(null)
   const [revokeLoading, setRevokeLoading] = useState(false)
   const [renameLoading, setRenameLoading] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -47,7 +47,7 @@ function DevicesPage() {
     if (!revokeTarget) return
     setRevokeLoading(true)
     try {
-      await revokeDevice(revokeTarget.id)
+      await revokeDevice(revokeTarget)
       setRevokeTarget(null)
       refetch()
     } finally {
@@ -150,7 +150,7 @@ function DevicesPage() {
                   <Button
                     size="icon"
                     variant="ghost"
-                    onClick={() => setRevokeTarget({ id: device.id, name: device.deviceName ?? device.platform })}
+                    onClick={() => setRevokeTarget({ id: device.id, ed25519Pubkey: device.ed25519Pubkey, name: device.deviceName ?? device.platform })}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>

@@ -14,7 +14,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { hubs } from './settings'
 import { jsonb } from '../bun-jsonb'
-import { cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
 
 // ---------------------------------------------------------------------------
 // subscribers
@@ -38,7 +38,7 @@ export const subscribers = pgTable(
     subscribedAt: timestamp('subscribed_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    cryptoFormat: cryptoFormatColumn(),
+    cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
   (table) => [
     cryptoFormatCheck('subscribers', table.cryptoFormat),

@@ -69,7 +69,7 @@ describe('POST /account/lockdown — elevated auth', () => {
     const res = await app.request('/account/lockdown/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pukRotated: true, hubKeysRotated: ['hub-1'], hubKeysFailed: [] }),
+      body: JSON.stringify({ pukRotated: true, groupsRotated: ['hub-1'], groupsFailed: [] }),
     })
     // HIGH-W5: lockdown/complete now requires elevated auth (Ed25519 device-key signature)
     expect(res.status).toBe(401)
@@ -83,7 +83,7 @@ describe('POST /account/lockdown — elevated auth', () => {
     const res = await app.request('/account/lockdown/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pukRotated: true, hubKeysRotated: ['hub-1'], hubKeysFailed: [] }),
+      body: JSON.stringify({ pukRotated: true, groupsRotated: ['hub-1'], groupsFailed: [] }),
     })
     expect(res.status).toBe(200)
   })

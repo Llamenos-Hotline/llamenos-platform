@@ -139,14 +139,10 @@ describe('shipped template permissions (#1363)', () => {
   // A guard naming a permission the catalog lacks can be granted by nobody: no
   // role editor or template import accepts the name, so only a wildcard
   // satisfies it (#2821, `shifts:manage`). The list below is what is left of
-  // that class; it only ever shrinks. `recovery:*` is deliberately global-only.
+  // that class; it only ever shrinks.
   it('no guard names a permission outside the catalog, beyond the known ones', () => {
     expect(findPhantomGuardPermissions(guardCalls, catalog)).toEqual([
       'cases:read-cross-hub',
-      'recovery:approve',
-      'recovery:hold-share',
-      'recovery:manage',
-      'recovery:view',
       'reports:triage',
     ])
   })

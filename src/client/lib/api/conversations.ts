@@ -1,13 +1,11 @@
 import { request, hubPath } from './client'
 import type {
-  AddAssigneeEnvelopesBody,
-  AddAssigneeEnvelopesResponse,
-  AssigneeEnvelopeGapsResponse,
   Conversation,
   ConversationListResponse,
   ConversationMessage,
   MessageListResponse, SendMessageBody, UpdateConversationBody, VolunteerLoadResponse,
 } from '@protocol/schemas'
+import type { PostThreadGenerationBody, ThreadGenerationsResponse } from '@protocol/schemas/sealed'
 
 export type { Conversation, ConversationMessage }
 
@@ -70,38 +68,17 @@ export async function getUserLoads(hubId: string) {
   return request<VolunteerLoadResponse>(hubPath(hubId, '/conversations/load'))
 }
 
-// --- Assignee re-wrap (#1512, #2046) ---
-//
-// Hub-explicit, never `hp()`: a re-wrap answers an assignment event from
-// whichever member hub published it, not the hub the user is browsing.
+// --- Thread keys (#2961, wire §2.7) ---
 
-/**
- * Active conversations in `hubId` — the set an admin client sweeps for
- * assignee envelope gaps when it comes online.
- */
-export async function listActiveConversationsInHub(hubId: string, page: number, limit: number) {
-  const qs = new URLSearchParams({ status: 'active', page: String(page), limit: String(limit) })
-  return request<ConversationListResponse>(hubPath(hubId, `/conversations?${qs}`))
+/** Every thread-key generation of a conversation, in order. */
+export async function getThreadGenerations(hubId: string, conversationId: string) {
+  return request<ThreadGenerationsResponse>(hubPath(hubId, `/conversations/${conversationId}/thread-keys`))
 }
 
-/** Messages the current assignee cannot open yet (≤ 200, oldest first). */
-export async function getAssigneeEnvelopeGaps(hubId: string, conversationId: string) {
-  return request<AssigneeEnvelopeGapsResponse>(
-    hubPath(hubId, `/conversations/${conversationId}/assignee-envelopes`),
-  )
-}
-
-/**
- * Append client-sealed envelopes for the current assignee. All-or-nothing.
- *
- * Never queued for offline replay: the envelopes are derived from a read of the
- * conversation's gaps, and the re-wrap sweep reads them afresh on the next
- * reconnect (`assignee-rewrap.ts`). A copy replayed later would be stale, and
- * would sit in the queue as a pending write the user never made.
- */
-export async function addAssigneeEnvelopes(hubId: string, conversationId: string, body: AddAssigneeEnvelopesBody) {
-  return request<AddAssigneeEnvelopesResponse>(
-    hubPath(hubId, `/conversations/${conversationId}/assignee-envelopes`),
-    { method: 'POST', body: JSON.stringify(body), queueOffline: false },
-  )
+/** Publish the next generation; a 409 means another client won the race. */
+export async function postThreadGeneration(hubId: string, conversationId: string, body: PostThreadGenerationBody) {
+  return request<{ ok: true }>(hubPath(hubId, `/conversations/${conversationId}/thread-keys`), {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }

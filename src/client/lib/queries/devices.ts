@@ -2,6 +2,10 @@ import { useState, useEffect, useCallback } from 'react'
 import { request } from '@/lib/api'
 import { registerCredential } from '@/lib/webauthn'
 import type { RenameCredentialBody, WebAuthnCredentialInfo } from '@protocol/schemas/webauthn'
+import { appendDeviceRemoval } from '@/lib/user-identity'
+import { getPublicKeyHex, isUnlocked } from '@/lib/key-manager'
+import { appendKeyringLinks } from '@/lib/hub-chain'
+import { nextOwnUserGroupLink } from '@/lib/group-keys'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -87,11 +91,19 @@ export async function renameDevice(deviceId: string, deviceName: string) {
   })
 }
 
-export async function revokeDevice(deviceId: string) {
-  return request<{ revoked: boolean; deviceId: string; hubIdsRequiringKeyRotation: string[] }>(
-    `/devices/${deviceId}/revoke`,
+export async function revokeDevice(device: Pick<DeviceDetail, 'id' | 'ed25519Pubkey'>) {
+  if (!isUnlocked()) throw new Error('Device keys are not unlocked')
+  const userPubkey = getPublicKeyHex()
+  if (!userPubkey || !device.ed25519Pubkey) throw new Error('The device has no verified signing key to revoke')
+  await appendDeviceRemoval(userPubkey, { deviceId: device.id, devicePubkey: device.ed25519Pubkey })
+  const result = await request<{ revoked: boolean; deviceId: string; hubIdsRequiringKeyRotation: string[] }>(
+    `/devices/${device.id}/revoke`,
     { method: 'POST', body: JSON.stringify({ confirm: true }) },
   )
+  for (const hubId of result.hubIdsRequiringKeyRotation) {
+    await appendKeyringLinks(hubId, userPubkey, (verified, head) => nextOwnUserGroupLink(hubId, verified.state, head))
+  }
+  return result
 }
 
 export async function verifyDevice(deviceId: string, signedAuditEntry: string) {
@@ -144,8 +156,8 @@ export async function performLockdown() {
 
 export async function completeLockdown(data: {
   pukRotated: boolean
-  hubKeysRotated: string[]
-  hubKeysFailed: string[]
+  groupsRotated: string[]
+  groupsFailed: string[]
 }) {
   return request<{ ok: boolean }>('/account/lockdown/complete', {
     method: 'POST',

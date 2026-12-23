@@ -1,6 +1,7 @@
 package org.llamenos.hotline.model
 
 import kotlinx.serialization.Serializable
+import org.llamenos.protocol.InviteAnchor
 
 /**
  * Request body for `POST /api/invites/redeem`.
@@ -20,7 +21,7 @@ data class RedeemInviteRequest(
 )
 
 /**
- * Parses an invite code out of free-form user input.
+ * Parses an invite code, and the anchor its link carries, out of free-form user input.
  *
  * Accepts a bare UUID (`3f6f...-...`) or any text containing one, so a
  * volunteer can paste the full invite link the admin copied from the desktop
@@ -35,4 +36,20 @@ object InviteCodeParser {
     /** Returns the normalized (lowercase) invite code, or null if none was found. */
     fun extract(input: String): String? =
         INVITE_CODE_REGEX.find(input.trim())?.value?.lowercase()
+
+    private val ANCHOR_PARAM_REGEX = Regex("[?&]anchor=([^&#\\s]*)")
+    private val ANCHOR_REGEX = Regex("([0-9a-z][0-9a-z-]{0,63})\\.([1-9][0-9]{0,15})\\.([0-9a-f]{64})")
+
+    /** The anchor an invite link in [input] carries; null for a bare code. */
+    fun extractAnchor(input: String): InviteAnchor? =
+        ANCHOR_PARAM_REGEX.find(input)?.let { parseAnchor(it.groupValues[1]) }
+
+    /**
+     * `<hub>.<seq>.<hash>`, the inviter's verified hub-chain head (wire spec §5.7): the shape
+     * all three clients write and read. Anything else is no anchor.
+     */
+    fun parseAnchor(raw: String): InviteAnchor? {
+        val (hub, seq, hash) = ANCHOR_REGEX.matchEntire(raw)?.destructured ?: return null
+        return seq.toIntOrNull()?.let { InviteAnchor(hash = hash, hub = hub, seq = it) }
+    }
 }

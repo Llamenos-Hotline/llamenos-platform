@@ -52,15 +52,13 @@ struct RolesViewModelTests {
             assignedUserCount: assignedUserCount,
             createdAt: "2026-01-01T00:00:00Z",
             description: "System administrator role",
-            encryptedDescription: nil,
-            encryptedName: nil,
-            envelopes: nil,
             hubID: nil,
             id: id,
             isDefault: isDefault,
             isSystem: isSystem,
             name: name,
             permissions: permissions,
+            sealed: nil,
             slug: slug,
             updatedAt: "2026-01-01T00:00:00Z"
         )
@@ -74,7 +72,7 @@ struct RolesViewModelTests {
             makeSystemRole(id: "r3", slug: "admin", name: "Admin"),
             makeSystemRole(id: "r4", slug: "auditor", name: "Auditor", isSystem: false),
         ]))
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { nil })
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
         #expect(vm.roles.count == 4)
         #expect(vm.isLoading == false)
@@ -87,77 +85,90 @@ struct RolesViewModelTests {
         mock.listRolesResult = .success(RoleListResponse(roles: [
             makeSystemRole(name: "System Admin"),
         ]))
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { nil })
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
         #expect(vm.roles[0].name == "System Admin")
     }
 
-    @Test func customRoleFallsBackToSlugWhenNoEnvelope() async {
+    @Test func customRoleFallsBackToSlugWhenNothingOpensIt() async {
         let mock = MockRolesAPIService()
         let role = RoleResponse(
             assignedUserCount: nil,
             createdAt: "2026-01-01T00:00:00Z",
             description: "",
-            encryptedDescription: "enc",
-            encryptedName: "enc",
-            envelopes: nil,
             hubID: nil,
             id: "r1",
             isDefault: false,
             isSystem: false,
             name: nil,
             permissions: ["notes:read"],
+            sealed: nil,
             slug: "custom-role",
             updatedAt: "2026-01-01T00:00:00Z"
         )
         mock.listRolesResult = .success(RoleListResponse(roles: [role]))
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { nil })
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
         #expect(vm.roles[0].name == "custom-role")
     }
 
     @Test func activeHubScopesTheListing() async {
         let mock = MockRolesAPIService()
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { "hub-1" })
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { "hub-1" })
         await vm.loadRoles(includeCatalog: false)
         #expect(mock.listedHubIds == ["hub-1"])
     }
 
     @Test func noActiveHubListsDeploymentWideRolesOnly() async {
         let mock = MockRolesAPIService()
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { nil })
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
         #expect(mock.listedHubIds == [nil])
     }
 
-    /// A hub role this device cannot open (no hub key here) must show its id —
-    /// never the sealed ciphertext and never an empty name.
+    private static let hubRoleId = "role-0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f"
+    private static let sealed = StoredSealedTier(blob: String(repeating: "ab", count: 542), format: 2, headers: [], tier: 4)
+
+    private func hubRole() -> RoleResponse {
+        RoleResponse(
+            assignedUserCount: nil,
+            createdAt: "2026-01-01T00:00:00Z",
+            description: "",
+            hubID: "hub-1",
+            id: Self.hubRoleId,
+            isDefault: false,
+            isSystem: false,
+            name: nil,
+            permissions: ["notes:read"],
+            sealed: Self.sealed,
+            slug: Self.hubRoleId,
+            updatedAt: "2026-01-01T00:00:00Z"
+        )
+    }
+
+    /// A hub role this device cannot open (no epoch here yet) must show its id —
+    /// never the sealed blob and never an empty name.
     @Test func hubRoleThatCannotBeOpenedShowsItsIdNotCiphertext() async {
-        let sealed = String(repeating: "ab", count: 40)
         let mock = MockRolesAPIService()
-        mock.listRolesResult = .success(RoleListResponse(roles: [
-            RoleResponse(
-                assignedUserCount: nil,
-                createdAt: "2026-01-01T00:00:00Z",
-                description: "",
-                encryptedDescription: sealed,
-                encryptedName: sealed,
-                envelopes: nil,
-                hubID: "hub-1",
-                id: "role-0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f",
-                isDefault: false,
-                isSystem: false,
-                name: nil,
-                permissions: ["notes:read"],
-                slug: "role-0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f",
-                updatedAt: "2026-01-01T00:00:00Z"
-            ),
-        ]))
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { "hub-1" })
+        mock.listRolesResult = .success(RoleListResponse(roles: [hubRole()]))
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { "hub-1" })
         await vm.loadRoles(includeCatalog: false)
-        #expect(vm.roles[0].name == "role-0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f")
-        #expect(vm.roles[0].name != sealed)
+        #expect(vm.roles[0].name == Self.hubRoleId)
+        #expect(vm.roles[0].name != Self.sealed.blob)
         #expect(vm.roles[0].roleDescription.isEmpty)
+    }
+
+    /// A hub role this device holds the epoch for opens as a `hub-role` document of its hub.
+    @Test func hubRoleOpensThroughTheKeyring() async {
+        let mock = MockRolesAPIService()
+        mock.listRolesResult = .success(RoleListResponse(roles: [hubRole()]))
+        let crypto = StubHubValueCrypto()
+        crypto.opened = HubRoleValue(name: "Legal observer", description: "Observes arrests")
+        let vm = RolesViewModel(rolesAPI: mock, crypto: crypto, hubIdProvider: { "hub-1" })
+        await vm.loadRoles(includeCatalog: false)
+        #expect(vm.roles[0].name == "Legal observer")
+        #expect(vm.roles[0].roleDescription == "Observes arrests")
+        #expect(crypto.openedRequests == ["hub-1/hub-role/\(Self.hubRoleId)"])
     }
 
     @Test func permissionsByDomainGroupsCorrectly() {
@@ -180,7 +191,7 @@ struct RolesViewModelTests {
     @Test func loadRolesSetsErrorOnFailure() async {
         let mock = MockRolesAPIService()
         mock.listRolesResult = .failure(URLError(.notConnectedToInternet))
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { nil })
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
         #expect(vm.errorMessage != nil)
         #expect(vm.roles.isEmpty)
@@ -191,7 +202,7 @@ struct RolesViewModelTests {
         mock.listRolesResult = .success(RoleListResponse(roles: [
             makeSystemRole(assignedUserCount: 5.0),
         ]))
-        let vm = RolesViewModel(rolesAPI: mock, cryptoService: CryptoService(), hubIdProvider: { nil })
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
         #expect(vm.roles[0].assignedUserCount == 5)
     }

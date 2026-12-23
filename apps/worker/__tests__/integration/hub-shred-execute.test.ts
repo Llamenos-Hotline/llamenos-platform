@@ -89,16 +89,31 @@ describe('HubShredService.execute', () => {
     expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
   })
 
-  it('marks the hub shredded and advances the key generation', async () => {
+  it('marks the hub shredded and destroys its format-2 key material', async () => {
     const hubId = await createHub()
     await seedReadableNote(fresh.db, hubId)
-    const [before] = await fresh.db.select().from(schema.hubs).where(eq(schema.hubs.id, hubId))
+    const grant = {
+      hubId, groupId: '00'.repeat(16), epoch: 1, rkind: 1, rkeyId: '11'.repeat(32), ownerUser: 'aa'.repeat(32),
+      enc: 'e', ct: 'c', granterUser: 'aa'.repeat(32), granterDevice: '22'.repeat(32), granterHeadSeq: 1,
+      granterHeadHash: '33'.repeat(32), granterUserHeadSeq: 1, granterUserHeadHash: '35'.repeat(32), sig: '44'.repeat(64),
+    }
+    await fresh.db.insert(schema.groupGrants).values(grant)
+    await fresh.db.insert(schema.sealedDocumentHeaders).values({
+      hubId, docId: `doc-${hubId}`, typeRef: 'tag', schemaVersion: 1, tier: 4, rk: 1, rid: '00'.repeat(16),
+      epoch: 1, headSeq: 1, headHash: '33'.repeat(32), enc: 'e', ct: 'c',
+    })
+    await fresh.db.insert(schema.indexKeyWraps).values({ hubId, groupId: '00'.repeat(16), version: 1, epoch: 1, enc: 'e', ct: 'c' })
+    await fresh.db.insert(schema.threadKeyGenerations).values({ hubId, threadId: `thread-${hubId}`, gen: 1, pk: 'p', sealed: {} })
 
     await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
 
     const [after] = await fresh.db.select().from(schema.hubs).where(eq(schema.hubs.id, hubId))
     expect(after!.status).toBe('shredded')
-    expect(after!.hubKeyGeneration).toBe(before!.hubKeyGeneration + 1)
+    expect(await fresh.db.select().from(schema.groupGrants).where(eq(schema.groupGrants.hubId, hubId))).toEqual([])
+    expect(await fresh.db.select().from(schema.sealedDocumentHeaders).where(eq(schema.sealedDocumentHeaders.hubId, hubId))).toEqual([])
+    expect(await fresh.db.select().from(schema.indexKeyWraps).where(eq(schema.indexKeyWraps.hubId, hubId))).toEqual([])
+    expect(await fresh.db.select().from(schema.threadKeyGenerations).where(eq(schema.threadKeyGenerations.hubId, hubId))).toEqual([])
+    expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
   })
 
   it('destroys the message content key reached through its conversation', async () => {
@@ -130,6 +145,32 @@ describe('HubShredService.execute', () => {
       .where(eq(schema.messages.id, message!.id))
     expect(after!.encryptedContent).toBe(sealed.encryptedContent)
     expect(after!.readerEnvelopes).toEqual([])
+  })
+
+  it('destroys a thread message\'s wraps, which are headers on its own row (format 2)', async () => {
+    const hubId = await createHub()
+    const [conversation] = await fresh.db.insert(schema.conversations).values({ hubId }).returning()
+    const header = {
+      tier: 2, rk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '33'.repeat(32) }, enc: 'e', ct: 'c',
+    }
+    const [message] = await fresh.db
+      .insert(schema.messages)
+      .values({
+        conversationId: conversation!.id, direction: 'inbound', encryptedContent: 'sealed blob',
+        cryptoFormat: 2, headers: [header],
+      })
+      .returning()
+    expect(await fresh.shred.verifyShredded(hubId)).toEqual({
+      complete: false,
+      residue: expect.arrayContaining(['messages.headers']),
+    })
+
+    await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+
+    const [after] = await fresh.db.select().from(schema.messages).where(eq(schema.messages.id, message!.id))
+    expect(after!.encryptedContent, 'the ciphertext stays: a shred destroys wraps').toBe('sealed blob')
+    expect(after!.headers).toEqual([])
+    expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
   })
 
   it('destroys the call-record content key', async () => {

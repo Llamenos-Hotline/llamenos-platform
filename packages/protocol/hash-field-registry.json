@@ -88,12 +88,17 @@
       ]
     },
     "headHash": {
-      "derivation": "The hash of the head link of a user's sigchain, as the crate's verifier reports it (SigchainVerifiedState.head_hash).",
+      "derivation": "The hash of the head link of a user's sigchain, as the crate's verifier reports it (SigchainVerifiedState.head_hash); or, in sealed_document_headers, the hub-chain head a format-2 header binds in its AAD (wire spec §2.4), forwarded from the header the crate built (`head.hash`); or, in thread_key_generations, the hub-chain head a client-minted generation record pins and signs (wire spec §2.7), forwarded from the record the crate built (`record.head?.hash`).",
       "producer": {
         "kind": "chain",
         "file": "packages/crypto/src/sigchain.rs",
         "symbol": "compute_entry_hash"
-      }
+      },
+      "accepts": [
+        "^h\\.head\\.hash",
+        "^to\\.head\\.hash",
+        "^record\\.head\\?\\.hash"
+      ]
     },
     "identifierHash": {
       "derivation": "HMAC-SHA256 of the canonical subscriber / signal identifier under the hub's messaging key (messagingContactHash, hashIdentifier) or the signal HMAC key.",

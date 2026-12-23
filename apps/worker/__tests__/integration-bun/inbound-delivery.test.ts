@@ -13,17 +13,16 @@ import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
 import { createHmac, randomBytes } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { x25519 } from '@noble/curves/ed25519.js'
 import '../../db/pg-array-patch'
 import type { MessagingChannelType, MessagingConfig, TelephonyProviderConfig } from '@shared/types'
-import { bytesToHex } from '@shared/encoding'
 import type { AppEnv } from '../../types'
 import { createDatabase } from '../../db'
-import { channelAssignments, conversations, devices, hubs, messages, messagingSuppressions, users, webhookNonces } from '../../db/schema'
+import { channelAssignments, conversations, hubs, messages, messagingSuppressions, sigchainLinks, users, webhookNonces } from '../../db/schema'
 import messaging from '../../messaging/router'
 import { createServices } from '../../services'
 import { replaceAssignedChannels, replaceDeclaredNumbers } from '../../services/hub-numbers'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { foundThreadHub, insertHubFounder } from '../helpers/hub-founder'
 
 const db = createDatabase(requireDatabaseUrl())
 const services = createServices(db, {
@@ -67,19 +66,18 @@ const createdHubs: string[] = []
 const createdUsers: string[] = []
 let counter = 0
 
-async function makeHub(options: { numbers?: string[]; channels?: Record<string, boolean> } = {}): Promise<string> {
-  const pubkey = randomBytes(32).toString('hex')
-  await db.insert(users).values({ pubkey })
-  createdUsers.push(pubkey)
-  await db.insert(devices).values({
-    pubkey, platform: 'desktop', x25519Pubkey: bytesToHex(x25519.getPublicKey(x25519.utils.randomSecretKey())),
-  })
+/** A hub with the reader groups a thread is sealed to, or without them (`readers: false`). */
+async function makeHub(options: { numbers?: string[]; channels?: Record<string, boolean>; readers?: boolean } = {}): Promise<string> {
   const id = `hub-3938-${suite}-${counter++}`
   const at = new Date().toISOString()
-  await services.hubs.createHubWithoutChain(
-    { id, name: id, slug: id, status: 'active', timezone: 'UTC', createdBy: pubkey, createdAt: at, updatedAt: at, phoneNumbers: options.numbers },
-    { pubkey, roleIds: ['role-hub-admin'] },
-  )
+  const hub = { id, name: id, slug: id, status: 'active' as const, timezone: 'UTC', createdBy: 'a'.repeat(64), createdAt: at, updatedAt: at, phoneNumbers: options.numbers }
+  if (options.readers === false) {
+    const founder = await insertHubFounder(db)
+    createdUsers.push(founder.pubkey)
+    await services.hubs.createHubWithoutChain(hub, founder)
+  } else {
+    createdUsers.push((await foundThreadHub(db, services.devFixtures, hub)).pubkey)
+  }
   createdHubs.push(id)
   if (options.channels) await services.hubSettings.updateHubSettings(id, { channels: options.channels })
   return id
@@ -231,6 +229,8 @@ beforeEach(async () => {
 afterAll(async () => {
   await failStore(null)
   await removeHubs()
+  // The founders' signed user chains go before their accounts, which they reference.
+  await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
   await db.delete(users).where(inArray(users.pubkey, createdUsers))
 })
 
@@ -251,6 +251,42 @@ describe('a message whose store fails', () => {
 
     expect(await (await send(message, hubId)).text()).toBe('OK')
     expect(await messagesOf(hubId)).toHaveLength(1)
+    await removeHubs()
+  })
+})
+
+describe('a START', () => {
+  /** A sender of `hubId` who has opted out, and their START. */
+  async function optedOut(hubId: string, number: string) {
+    const from = `1555${randomDigits(7)}`
+    await services.messagingSuppression.suppress({ channel: 'whatsapp', identifiers: [from] })
+    return { start: delivery('whatsapp', { hubId, to: number, from, text: 'START' }), suppressed: () => services.messagingSuppression.isSuppressed('whatsapp', [from]) }
+  }
+
+  it('whose store fails lifts nothing, and the retry lifts the opt-out', async () => {
+    const { hubId, number } = await owningHub()
+    const { start, suppressed } = await optedOut(hubId, number)
+
+    await failStore(hubId)
+    expect((await send(start, hubId)).status).toBe(500)
+    expect(await suppressed()).toBe(true)
+
+    await failStore(null)
+    expect((await send(start, hubId)).status).toBe(200)
+    expect(await suppressed()).toBe(false)
+    await removeHubs()
+  })
+
+  it('no reader of the hub can open is refused, lifts nothing, and is processed again when redelivered (#1034)', async () => {
+    const number = uniqueNumber()
+    const hubId = await makeHub({ numbers: [number], channels: { whatsapp: true }, readers: false })
+    const { start, suppressed } = await optedOut(hubId, number)
+
+    for (const attempt of ['first', 'redelivered']) {
+      expect((await send(start, hubId)).status, attempt).toBe(503)
+      expect(await suppressed(), attempt).toBe(true)
+    }
+    expect(await conversationsOf(hubId)).toEqual([])
     await removeHubs()
   })
 })

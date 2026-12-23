@@ -34,6 +34,9 @@ class ContactTimelineSteps : BaseSteps() {
      */
     @When("I tap a contact card")
     fun iTapAContactCard() {
+        // The hub admin's app gives a hub the groups a thread is sealed to on first open;
+        // none runs here, so the harness plays it before the SMS arrives (#2961).
+        SimulationClient.ensureThreadReaders(ScenarioHooks.currentHubId, listOf("sms"))
         val seeded = SimulationClient.simulateIncomingMessage(
             senderNumber = "+15551230${(1000..9999).random()}",
             body = "Contact for the timeline scenarios",

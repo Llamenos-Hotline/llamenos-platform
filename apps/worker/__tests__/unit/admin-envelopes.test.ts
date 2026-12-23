@@ -66,7 +66,7 @@ describe('assertAdminCanRead', () => {
     expect(svc.identity.listAdminEnvelopeRecipients).toHaveBeenCalledWith(ADMIN, HUB)
   })
 
-  it('resolves a record with no hub with no hub (so no hub admins, only the escrow key)', async () => {
+  it('resolves a record with no hub with no hub (so no hub admins)', async () => {
     const svc = services([ADMIN])
     await assertAdminCanRead(svc, {}, undefined, [{ pubkey: ADMIN }], 'A note')
     expect(svc.identity.listAdminEnvelopeRecipients).toHaveBeenCalledWith(undefined, undefined)
@@ -84,7 +84,7 @@ describe('assertAdminCanRead', () => {
       expect(logger.error).toHaveBeenCalledTimes(1)
       const [message, context] = logger.error.mock.calls[0]
       expect(message).toMatch(/REFUSED/)
-      expect(message).toMatch(/hub escrow key/)
+      expect(message).toMatch(/register a device for a hub admin/)
       expect(context).toMatchObject({ hubId: HUB, authorPubkey: 'pk', envelopeCount: envelopes?.length ?? 0 })
     })
 

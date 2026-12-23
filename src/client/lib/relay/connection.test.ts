@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { WS_PROTOCOL_VERSION } from '@protocol/schemas/ws-messages'
-import { KIND_HUB_INCIDENT } from '@shared/event-kinds'
+import { KIND_HUB_INCIDENT, KIND_HUB_KEYS } from '@shared/event-kinds'
 
 const wipeKey = vi.fn(async () => {})
 
@@ -295,6 +295,35 @@ describe('RelayConnection hub incident doorbell (KIND_HUB_INCIDENT)', () => {
 
     expect(delivered).toEqual([])
     expect(errors).toHaveBeenCalledWith('[relay] hub incident event does not match its schema; dropped')
+    errors.mockRestore()
+    connection.close()
+  })
+})
+
+describe('RelayConnection hub keys doorbell (KIND_HUB_KEYS)', () => {
+  it('delivers the type-less {change} payload to KIND_HUB_KEYS subscribers', async () => {
+    const { connection, socket } = await connectAuthenticated()
+    const delivered: Array<{ kind: number; content: unknown; hubId: string }> = []
+    connection.subscribe('hub-1', [KIND_HUB_KEYS], (kind, content, hubId) => delivered.push({ kind, content, hubId }))
+
+    socket.receive(signedHubEvent('hub-1', KIND_HUB_KEYS, { change: 'grants' }))
+    await vi.waitFor(() => expect(delivered).toHaveLength(1))
+
+    expect(delivered[0]).toEqual({ kind: KIND_HUB_KEYS, content: { type: 'hub:keys', change: 'grants' }, hubId: 'hub-1' })
+    connection.close()
+  })
+
+  it('drops a hub keys payload carrying anything beyond {change}', async () => {
+    const { connection, socket } = await connectAuthenticated()
+    const delivered: unknown[] = []
+    connection.subscribe('hub-1', [KIND_HUB_KEYS], (_kind, content) => delivered.push(content))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    socket.receive(signedHubEvent('hub-1', KIND_HUB_KEYS, { change: 'chain', group: 'members', epoch: 2 }))
+    await settle()
+
+    expect(delivered).toEqual([])
+    expect(errors).toHaveBeenCalledWith('[relay] hub keys event does not match its schema; dropped')
     errors.mockRestore()
     connection.close()
   })

@@ -186,7 +186,7 @@ class AdminSettingsRoutesTest {
 
     private fun newViewModel(): AdminViewModel {
         val activeHubState = noActiveHub()
-        return AdminViewModel(apiService(activeHubState), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), activeHubState)
+        return AdminViewModel(apiService(activeHubState), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), mockk(), activeHubState)
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path?.substringBefore('?')}" }

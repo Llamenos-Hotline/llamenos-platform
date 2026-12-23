@@ -11,6 +11,8 @@ import { When, Then, Before, getState, setState } from './fixtures'
 import { getScenarioState } from './common.steps'
 import { setLastResponse } from './shared-state'
 import { apiGet, apiPost } from '../../api-helpers'
+import { ensureThreadReaders } from '../../simulation-helpers'
+import { THREAD_CHANNELS } from '@protocol/schemas/sealed'
 
 interface SimulatedMessageResponse {
   ok?: boolean
@@ -50,6 +52,12 @@ async function simulateMessage(
   seedHex?: string,
 ) {
   const { hubId } = getScenarioState(world)
+  // The hub's admin app has created the thread's reader groups for the
+  // channel (#2961 §2.7); the simulation seals to them like a real webhook.
+  // A channel no thread runs on (the refusal scenario) has no readers to create.
+  if (typeof body.channel === 'string' && (THREAD_CHANNELS as readonly string[]).includes(body.channel)) {
+    await ensureThreadReaders(request, { hubId, channels: [body.channel] })
+  }
   const res = await apiPost<SimulatedMessageResponse>(request, `/hubs/${hubId}/simulated-messaging/simulate/incoming-message`, body, seedHex)
   setLastResponse(world, res)
   if (res.status === 200) {
@@ -92,6 +100,8 @@ When('volunteer {int} claims the simulated conversation', async ({ request, worl
   const vol = volunteers[index]
   const conversationId = s(world).conversationId
   expect(conversationId, 'a simulated conversation to claim').toBeTruthy()
+  // The claimant reads the claimed thread through their own user group, which their app creates (#2961 §2.7).
+  await ensureThreadReaders(request, { hubId, memberSeeds: [vol.deviceKey] })
   const res = await apiPost(request, `/hubs/${hubId}/conversations/${conversationId}/claim`, { pubkey: vol.pubkey }, vol.deviceKey)
   setLastResponse(world, res)
   expect(res.status, `claiming the simulated conversation: ${JSON.stringify(res.data)}`).toBe(200)

@@ -60,6 +60,7 @@ export const NARROW_INPUTS: readonly string[] = [
   'scripts/check-ecies-active.sh',
   'scripts/check-image-trust-sources.sh',
   'scripts/dev-bun.sh',
+  'scripts/lib/dev-server-secret.sh',
   'scripts/verify-build.sh',
   'scripts/ci/mac-ci-work-volume.sh',
   'scripts/ci/mac-runner-disk-guard.sh',

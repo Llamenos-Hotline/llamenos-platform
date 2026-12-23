@@ -40,17 +40,17 @@ Feature: E2EE Roundtrip
     And the encrypted message is stored on the server
     Then the volunteer can decrypt the message to "Help me"
     And the admin can decrypt the message to "Help me"
-    And no reader envelope is addressed to an auth key
+    And the message is sealed to its thread and never to an auth key
 
   @backend
-  Scenario: The server never seals a message to an auth key
+  Scenario: A conversation is never assigned to someone who could not read it
     Given a volunteer with a known keypair
     And an admin with a known keypair
     And the admin has registered a device encryption key
-    When a message "No device key yet" is encrypted for volunteer and admin
-    And the encrypted message is stored on the server
-    Then no reader envelope is addressed to an auth key
+    When a message "No device key yet" arrives and is assigned to the volunteer before their app has opened the hub
+    Then the assignment is refused with code "assignee_has_no_user_group"
     And the admin can decrypt the message to "No device key yet"
+    And the message is sealed to its thread and never to an auth key
 
   @backend
   Scenario: Multi-admin envelope verification

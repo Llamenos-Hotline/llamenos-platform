@@ -18,6 +18,8 @@ import {
 import { TagBadge } from '@/components/tag-badge'
 import { useTags, useCreateTag } from '@/lib/queries/tags'
 import { useAuth } from '@/lib/auth'
+import { writeFailureMessage } from '@/lib/rekeying'
+import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
 interface TagInputProps {
@@ -31,6 +33,7 @@ interface TagInputProps {
 export function TagInput({ value, onChange, placeholder, className }: TagInputProps) {
   const { t } = useTranslation()
   const { hasPermission } = useAuth()
+  const { toast } = useToast()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -84,7 +87,12 @@ export function TagInput({ value, onChange, placeholder, className }: TagInputPr
       const newTag = await createTag.mutateAsync({ name: label, label })
       onChange([...value, newTag.id])
       setSearch('')
-    } catch { /* handled by mutation */ }
+    } catch (err) {
+      // The mutation has no error handler of its own: a refused tag (a hub
+      // re-keying after a removal, among others) is shown here, never dropped.
+      console.error('[tags] creating the tag failed', err)
+      toast(writeFailureMessage(err, t, t('common.error', { defaultValue: 'Failed to create tag' })), 'error')
+    }
   }
 
   return (

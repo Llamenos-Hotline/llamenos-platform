@@ -1,12 +1,13 @@
 import { z } from 'zod'
+import { hubTierSchema, storedSealedTierSchema } from './sealed'
 
 // --- Response schemas ---
 
 export const teamResponseSchema = z.object({
   id: z.string(),
   hubId: z.string(),
-  encryptedName: z.string(),
-  encryptedDescription: z.string().nullable(),
+  /** `{ name, description }` as one `hub`-tier document (type `team`), sealed to `members` (#2961). */
+  sealed: storedSealedTierSchema,
   createdBy: z.string(),
   memberCount: z.number(),
   contactCount: z.number(),
@@ -55,15 +56,15 @@ export type ContactTeamAssignmentListResponse = z.infer<typeof contactTeamAssign
 
 export const createTeamBodySchema = z.object({
   id: z.string().uuid(),
-  encryptedName: z.string().min(1),
-  encryptedDescription: z.string().optional(),
+  /** `{ name, description }`, sealed to `members` at its current epoch (the write guard checks). */
+  sealed: hubTierSchema,
 })
 
 export type CreateTeamBody = z.infer<typeof createTeamBodySchema>
 
 export const updateTeamBodySchema = z.object({
-  encryptedName: z.string().min(1).optional(),
-  encryptedDescription: z.string().nullable().optional(),
+  /** The whole `{ name, description }` value, re-sealed under a fresh DEK (D5). */
+  sealed: hubTierSchema,
 })
 
 export type UpdateTeamBody = z.infer<typeof updateTeamBodySchema>

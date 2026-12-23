@@ -273,5 +273,5 @@ Feature: Messaging Flow
     Given a conversation exists for an SMS contact
     When a volunteer sends an outbound message with plaintext "Help is on the way"
     Then the stored message encryptedContent should not contain "Help is on the way"
-    And the stored message should have reader envelopes with HPKE fields
-    And the stored message should have an envelope for the admin decryption pubkey
+    And the stored message is sealed to its thread at format 2
+    And the admin opens the stored message to what was sent

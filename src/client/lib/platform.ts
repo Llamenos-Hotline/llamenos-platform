@@ -27,6 +27,7 @@ import type {
   SigchainVerifiedState,
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
+import type { GroupGrant, SealedTier, V2ClientOps, V2OpenTierRequest, V2SealTierRequest } from '@protocol/schemas/sealed'
 import type { KeyEnvelope, RelayEventKey } from '@protocol/schemas'
 
 export type { KeyEnvelope, RelayEventKey, Shape }
@@ -89,18 +90,14 @@ export type TauriIpcCommand =
   | 'sigchain_verify_link'
   | 'hub_chain_call'
   | 'hub_chain_sign_from_state'
+  | 'v2_call'
+  | 'v2_seal_tier'
+  | 'v2_open_tier'
   | 'recovery_approval_sign_from_state'
   | 'hub_invite_sign_from_state'
   | 'sframe_derive_key'
-  | 'hpke_unwrap_and_set_hub_key'
-  | 'generate_hub_key_in_state'
-  | 'has_hub_key'
-  | 'forget_hub_key'
-  | 'wrap_hub_key_for_member'
   | 'set_server_event_keys'
   | 'open_server_event'
-  | 'encrypt_hub_field'
-  | 'decrypt_hub_field'
   | 'seal_device_local_from_state'
   | 'open_device_local_from_state'
   | 'derive_sas'
@@ -581,6 +578,38 @@ export async function hubInviteSign(intent: HubInviteIntent): Promise<SignedHubI
   return JSON.parse(signed) as SignedHubInvite
 }
 
+// ── Format 2: group keys, sealed documents, thread keys (#2961) ──────
+
+/**
+ * One format-2 operation on this device's keyring in Rust (`group_keys::call`):
+ * load and verify a hub's chain, adopt grants, seal and open tiers, rotate
+ * groups, make pending grants, mint and adopt thread keys. Epoch and thread
+ * secrets never enter the webview. A refusal rejects with an Error whose
+ * message starts with the crate's closed rejection code (`grant_pk_mismatch: …`).
+ */
+export async function v2Call<Op extends keyof V2ClientOps>(
+  user: string,
+  op: Op,
+  request: V2ClientOps[Op]['request'],
+): Promise<V2ClientOps[Op]['answer']> {
+  const answer = await tauriInvoke<string>('v2_call', { user, requestJson: JSON.stringify({ op, ...request }) })
+  return JSON.parse(answer) as V2ClientOps[Op]['answer']
+}
+
+/**
+ * Seal one tier of a document with this device's keyring (`v2_seal_tier`). The
+ * record content crosses as bytes, never hex inside the JSON (#3247).
+ */
+export async function v2SealTier(request: V2SealTierRequest, plaintext: Uint8Array): Promise<SealedTier> {
+  const answer = await tauriInvoke<string>('v2_seal_tier', { requestJson: JSON.stringify(request), plaintext: Array.from(plaintext) })
+  return JSON.parse(answer) as SealedTier
+}
+
+/** Open one tier of a document with this device's keyring (`v2_open_tier`): the record content, as bytes. */
+export async function v2OpenTier(request: V2OpenTierRequest): Promise<Uint8Array> {
+  return Uint8Array.from(await tauriInvoke<number[]>('v2_open_tier', { requestJson: JSON.stringify(request) }))
+}
+
 /** Sign a recovery approval with this holder device's key, held in Rust (D14). */
 export async function recoveryApprovalSign(approval: UnsignedRecoveryApproval): Promise<RecoveryApproval> {
   const signed = await tauriInvoke<string>('recovery_approval_sign_from_state', { approvalJson: JSON.stringify(approval) })
@@ -603,71 +632,6 @@ export async function sigchainVerifyLink(
 
 // ── Hub event decryption (H2 hardening) ────────────────────────────
 
-// Every hub key operation names its hub. CryptoState holds one key per hub the
-// device belongs to — never a single "current" key, which would seal one hub's
-// data under another hub's key whenever the UI had moved on (multi-hub axiom).
-
-/** A hub-key wrap as the server stores it: hex `enc`/`ct` (PROTOCOL.md §2.7). */
-export interface HubKeyWrap {
-  enc: string
-  ct: string
-}
-
-/**
- * Open this device's wrap of `hubId`'s key into Rust CryptoState. The label and
- * AAD are fixed by the crate (`Shape::HubKey`); the webview passes the wire form
- * only.
- * The hub key NEVER enters JavaScript.
- */
-export async function hpkeUnwrapAndSetHubKey(hubId: string, wrap: HubKeyWrap): Promise<void> {
-  if (useTauri) {
-    await tauriInvoke<void>('hpke_unwrap_and_set_hub_key', { hubId, enc: wrap.enc, ct: wrap.ct })
-    return
-  }
-  throw new Error('WASM hpke_unwrap_and_set_hub_key not yet implemented')
-}
-
-/**
- * Generate a random 32-byte key for `hubId` and store it in Rust CryptoState.
- * The key NEVER enters JavaScript — only wrapped envelopes leave Rust.
- */
-export async function generateHubKeyInState(hubId: string): Promise<void> {
-  if (useTauri) {
-    await tauriInvoke<void>('generate_hub_key_in_state', { hubId })
-    return
-  }
-  throw new Error('WASM generate_hub_key_in_state not yet implemented')
-}
-
-/** Whether Rust CryptoState holds a key for `hubId`. */
-export async function hasHubKey(hubId: string): Promise<boolean> {
-  if (useTauri) {
-    return tauriInvoke<boolean>('has_hub_key', { hubId })
-  }
-  throw new Error('WASM has_hub_key not yet implemented')
-}
-
-/** Drop the key Rust CryptoState holds for `hubId`, if any. */
-export async function forgetHubKey(hubId: string): Promise<void> {
-  if (useTauri) {
-    await tauriInvoke<void>('forget_hub_key', { hubId })
-    return
-  }
-  throw new Error('WASM forget_hub_key not yet implemented')
-}
-
-/**
- * Wrap `hubId`'s key, held in CryptoState, for one device's X25519 key. Returns
- * the wire form (hex). Label and AAD are the crate's, never the caller's.
- * The hub key NEVER enters JavaScript.
- */
-export async function wrapHubKeyForMember(hubId: string, recipientPubkeyHex: string): Promise<HubKeyWrap> {
-  if (useTauri) {
-    return tauriInvoke<HubKeyWrap>('wrap_hub_key_for_member', { hubId, recipientPubkeyHex })
-  }
-  throw new Error('WASM wrap_hub_key_for_member not yet implemented')
-}
-
 /**
  * Replace the relay-event keys held in Rust CryptoState with the server's list —
  * one per (hub, epoch) for the hubs this user belongs to (`GET /api/auth/me`,
@@ -679,35 +643,6 @@ export async function setServerEventKeys(keys: readonly RelayEventKey[]): Promis
     return
   }
   throw new Error('set_server_event_keys requires the Tauri runtime')
-}
-
-/**
- * Encrypt a plaintext string with `hubId`'s key using label as AAD (domain separation).
- * Returns hex-encoded nonce(12) + ciphertext (AES-256-GCM). Throws `Hub key not
- * loaded` when this device holds no key for the hub — callers that may run before
- * the key is loaded go through `hub-key-manager.ts`'s `encryptForHub`, which loads it.
- */
-export async function encryptHubField(hubId: string, plaintext: string, label: string): Promise<string> {
-  if (useTauri) {
-    return tauriInvoke<string>('encrypt_hub_field', { hubId, plaintext, label })
-  }
-  throw new Error('WASM encrypt_hub_field not yet implemented')
-}
-
-/**
- * Decrypt a field sealed under `hubId`'s key, using label as AAD.
- * Input: hex-encoded nonce(12) + ciphertext (AES-256-GCM).
- * Returns null on failure (hub key not loaded, wrong label, or corrupted data).
- */
-export async function decryptHubField(hubId: string, ciphertextHex: string, label: string): Promise<string | null> {
-  if (useTauri) {
-    try {
-      return await tauriInvoke<string>('decrypt_hub_field', { hubId, ciphertextHex, label })
-    } catch {
-      return null
-    }
-  }
-  throw new Error('WASM decrypt_hub_field not yet implemented')
 }
 
 /**
@@ -956,6 +891,70 @@ export function setHubChainHeld(hubId: string, held: HeldHubChain): Promise<void
   return setPerHubRecord(HUB_CHAINS_HELD_KEY, hubId, held)
 }
 
+const GRANT_OUTBOX_KEY = 'llamenos-group-key-grant-outbox'
+
+/** Grant-outbox writes are one read-modify-write of one record, so they run one at a time. */
+let outboxWrites: Promise<unknown> = Promise.resolve()
+
+/**
+ * This user's own grants in `hubId` that the server has not confirmed storing
+ * (#2961): the durable copy of a fresh epoch's secret, which otherwise lives
+ * only in the Rust keyring (cleared on lock) until its grants upload. Each is
+ * HPKE-sealed to a device key — what the server would store anyway.
+ */
+export async function getGrantOutbox(hubId: string): Promise<GroupGrant[]> {
+  await outboxWrites
+  const store = await getSecureStore()
+  return (await store.get<Record<string, GroupGrant[]>>(GRANT_OUTBOX_KEY))?.[hubId] ?? []
+}
+
+/** Replace `hubId`'s outbox with `change` of it, serialised; returns what was stored. */
+export function updateGrantOutbox(hubId: string, change: (prev: GroupGrant[]) => GroupGrant[]): Promise<GroupGrant[]> {
+  const write = outboxWrites.then(async () => {
+    const store = await getSecureStore()
+    const all = (await store.get<Record<string, GroupGrant[]>>(GRANT_OUTBOX_KEY)) ?? {}
+    const next = change(all[hubId] ?? [])
+    const { [hubId]: _dropped, ...rest } = all
+    await store.set(GRANT_OUTBOX_KEY, next.length > 0 ? { ...rest, [hubId]: next } : rest)
+    return next
+  })
+  outboxWrites = write.catch(() => undefined)
+  return write
+}
+
+const ERASURE_NOTICES_KEY = 'llamenos-erasure-revoked'
+
+/** Per hub, the members an admin's device signed out on the server's report of their erasure. */
+export type ErasureNotices = Record<string, string[]>
+
+/** Erasure-notice writes are one read-modify-write of one record, so they run one at a time. */
+let erasureNoticeWrites: Promise<unknown> = Promise.resolve()
+
+/**
+ * The erasure-revoke notices the admin `by` has not dismissed (#2961 Model 3,
+ * #3247), from the secure store: the notice is the record of a server-driven
+ * revoke a server cannot suppress, so it outlives a lock and a restart.
+ */
+export async function getErasureNotices(by: string): Promise<ErasureNotices> {
+  await erasureNoticeWrites
+  const store = await getSecureStore()
+  return (await store.get<Record<string, ErasureNotices>>(ERASURE_NOTICES_KEY))?.[by] ?? {}
+}
+
+/** Replace `by`'s erasure-revoke notices with `change` of them, serialised; returns what was stored. */
+export function updateErasureNotices(by: string, change: (prev: ErasureNotices) => ErasureNotices): Promise<ErasureNotices> {
+  const write = erasureNoticeWrites.then(async () => {
+    const store = await getSecureStore()
+    const all = (await store.get<Record<string, ErasureNotices>>(ERASURE_NOTICES_KEY)) ?? {}
+    const next = change(all[by] ?? {})
+    const { [by]: _dropped, ...rest } = all
+    await store.set(ERASURE_NOTICES_KEY, Object.keys(next).length > 0 ? { ...rest, [by]: next } : rest)
+    return next
+  })
+  erasureNoticeWrites = write.catch(() => undefined)
+  return write
+}
+
 /** Check if encrypted device keys exist in store. */
 export async function hasStoredKey(): Promise<boolean> {
   const store = await getSecureStore()
@@ -972,6 +971,8 @@ export async function clearStoredKey(): Promise<void> {
   // The held chains name every member of each hub and their roles: they go
   // with the anchors, never left behind by a reset.
   await store.delete(HUB_CHAINS_HELD_KEY)
+  // Sealed to this device's keys, which are gone: nothing could open them.
+  await store.delete(GRANT_OUTBOX_KEY)
   await lockCrypto()
 }
 
@@ -1431,37 +1432,16 @@ async function openMessageKey(envelope: RecipientEnvelope): Promise<string> {
 }
 
 /**
- * Decrypt a message by finding our envelope and HPKE-opening the key.
- */
-export async function decryptMessage(
-  encryptedContent: string,
-  readerEnvelopes: RecipientEnvelope[],
-): Promise<string | null> {
-  const myEnvelope = await findOwnMessageEnvelope(readerEnvelopes)
-  if (!myEnvelope) return null
-
-  try {
-    const keyHex = await openMessageKey(myEnvelope)
-    return await aesGcmDecrypt(encryptedContent, keyHex, await shapeContentAadHex('message-key'))
-  } catch (err) {
-    // An envelope addressed to this device that will not open is a defect, not
-    // a permission boundary: either the writer sealed to the wrong key or the
-    // two sides disagree on the AAD. Returning a bare null made both look like
-    // "not a reader" and rendered as `[Encrypted]` with nothing in the console.
-    reportEnvelopeOpenFailure('message', err)
-    return null
-  }
-}
-
-/**
- * Re-wrap a stored message's content key for additional readers (#1512, #2046).
+ * Re-wrap a format-1 report message's content key for its assignee (#1512,
+ * #2046; PROTOCOL.md §2.4.1).
  *
  * Opens this device's own envelope on the message and seals the same content
  * key to each of `recipients` — the X25519 device keys of a newly assigned
- * volunteer, as listed by `GET /conversations/:id/assignee-envelopes`. The
- * result is in the exact stored-record format of §2.4: HPKE under
- * `LABEL_MESSAGE`, empty AAD, hex `enc`/`ct`. The ciphertext is not touched,
- * so the message stays readable by every existing reader.
+ * reviewer, as listed by `GET /reports/:id/assignee-envelopes`. The result is
+ * in the exact stored-record format of §2.4: HPKE under `LABEL_MESSAGE`, empty
+ * AAD, hex `enc`/`ct`. The ciphertext is not touched, so the message stays
+ * readable by every existing reader. Format-2 records are never re-wrapped to
+ * a new reader; this is for format-1 report messages only.
  *
  * Returns `null` when this device holds no envelope on the message: it is not
  * a reader, so it has nothing to re-wrap. Throws when an envelope addressed to
@@ -1483,6 +1463,29 @@ export async function rewrapMessageKey(
   return Promise.all(recipients.map(async (pubkey) => {
     return { pubkey, ...await shapeSeal('message-key', pubkey, keyHex) }
   }))
+}
+
+/**
+ * Decrypt a message by finding our envelope and HPKE-opening the key.
+ */
+export async function decryptMessage(
+  encryptedContent: string,
+  readerEnvelopes: RecipientEnvelope[],
+): Promise<string | null> {
+  const myEnvelope = await findOwnMessageEnvelope(readerEnvelopes)
+  if (!myEnvelope) return null
+
+  try {
+    const keyHex = await openMessageKey(myEnvelope)
+    return await aesGcmDecrypt(encryptedContent, keyHex, await shapeContentAadHex('message-key'))
+  } catch (err) {
+    // An envelope addressed to this device that will not open is a defect, not
+    // a permission boundary: either the writer sealed to the wrong key or the
+    // two sides disagree on the AAD. Returning a bare null made both look like
+    // "not a reader" and rendered as `[Encrypted]` with nothing in the console.
+    reportEnvelopeOpenFailure('message', err)
+    return null
+  }
 }
 
 /**
@@ -1620,13 +1623,6 @@ export async function rewrapFileKey(
   return hpkeWrapKey(keyHex, newRecipientPubkeyHex, 'file-key')
 }
 
-/** @deprecated Use hpkeUnwrapAndSetHubKey — hub key stays in Rust CryptoState. */
-export async function unwrapHubKey(
-  envelope: KeyEnvelope,
-): Promise<string> {
-  void envelope
-  throw new Error('unwrapHubKey removed — use hpkeUnwrapAndSetHubKey (hub key stays in Rust)')
-}
 
 /**
  * Generate a fresh recovery key to display to the user.

@@ -49,8 +49,22 @@ export interface TestDevice {
   /** X25519 encryption seed — HKDF(signingSeed, LABEL_DEVICE_ENCRYPTION_SEED), as device_import_and_load derives it. */
   encryptionSeed: Uint8Array
   encryptionPubkeyHex: string
-  /** X-Wing public key (crypto_format 2, #2496), from a random seed. */
+  /**
+   * X-Wing seed (crypto_format 2, #2496). The apps draw it at random; a test
+   * device derives it from the signing seed ({@link testKemSeed}) so a step in
+   * any worker process can rebuild the device's format-2 keyring from the seed
+   * alone and open the grants addressed to it.
+   */
+  kemSeed: Uint8Array
   kemPubkeyHex: string
+}
+
+/**
+ * A test device's X-Wing seed, a function of its signing seed. Test fixture
+ * key generation only — not a protocol derivation, so no crypto label.
+ */
+export function testKemSeed(signingSeedHex: string): Uint8Array {
+  return sha256(utf8ToBytes(`llamenos-test-device-kem-seed:${signingSeedHex}`))
 }
 
 /** A device whose keys derive from `signingSeedHex` the way the desktop client imports a seed. */
@@ -63,13 +77,15 @@ export function testDevice(signingSeedHex: string, deviceId?: string): TestDevic
     utf8ToBytes(LABEL_DEVICE_ENCRYPTION_SEED),
     32,
   )
+  const kemSeed = testKemSeed(signingSeedHex)
   return {
     deviceId: deviceId ?? `test-device-${signingPubkeyHex.slice(0, 12)}`,
     signingSeedHex,
     signingPubkeyHex,
     encryptionSeed,
     encryptionPubkeyHex: bytesToHex(x25519.getPublicKey(encryptionSeed)),
-    kemPubkeyHex: bytesToHex(ml_kem768_x25519.keygen(randomBytes(32)).publicKey),
+    kemSeed,
+    kemPubkeyHex: bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
   }
 }
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
+import { writeFailureMessage } from '@/lib/rekeying'
 import { useQuery } from '@tanstack/react-query'
 import { listUsers, type User } from '@/lib/api'
 import {
@@ -223,8 +224,8 @@ export function TeamsSection() {
       setNewName('')
       setCreating(false)
       toast(t('common.saved', { defaultValue: 'Team created' }), 'success')
-    } catch {
-      toast(t('common.error', { defaultValue: 'Failed to create team' }), 'error')
+    } catch (err) {
+      toast(writeFailureMessage(err, t, t('common.error', { defaultValue: 'Failed to create team' })), 'error')
     }
   }
 

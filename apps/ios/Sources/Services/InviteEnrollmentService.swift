@@ -183,15 +183,22 @@ final class InviteEnrollmentService {
                 timestamp: Double(token.timestamp),
                 token: token.token
             )
+            // The link's anchor becomes this device's trusted anchor (#3133, wire spec
+            // §5.7) before the redemption is sent. The device's keys exist by now and the
+            // user can carry on after any answer, a refusal or none included, so the
+            // answer never decides whether the link's hub is left to first use. A bare
+            // code has no anchor and verifies on first use.
+            if let anchor { try await apiService.hubChain?.trustInviteAnchor(anchor) }
             let redeemed: RedeemInviteResponse = try await apiService.publicRequest(
                 method: "POST", path: Self.redeemPath, wireBody: body
             )
-            // A pending member now (#3133). The link's anchor becomes this device's
-            // trusted anchor for its hub; one naming another hub than the one the
-            // server admitted this device to is refused, never downgraded to first use.
-            if let anchor {
-                guard anchor.hub == redeemed.hubID else { throw HubChainService.AnchorFork(description: "invite anchor names another hub") }
-                try await apiService.hubChain?.trustInviteAnchor(anchor)
+            // Admitted to another hub than the link names: refused, and the anchor is
+            // pinned for that hub too. The inviter vouched for one chain only, and the
+            // other hub's chain cannot contain that link, so it stays a fork after the
+            // error screen is gone, never taken on first use.
+            if let anchor, anchor.hub != redeemed.hubID {
+                try await apiService.hubChain?.trustInviteAnchor(InviteAnchor(hash: anchor.hash, hub: redeemed.hubID, seq: anchor.seq))
+                throw HubChainService.AnchorFork(description: "invite anchor names another hub")
             }
             finish()
             return true

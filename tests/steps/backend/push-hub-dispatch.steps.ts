@@ -13,7 +13,6 @@
  * - POST /api/dev/test-simulate/push-dispatch directly invokes the dispatcher
  *   so BDD tests can verify payload structure without a full telephony flow.
  * - GET /api/dev/test-push-log returns the recorded entries (X-Test-Secret auth).
- * - DELETE /api/dev/test-push-log clears the log for test isolation.
  */
 
 import { expect } from '@playwright/test'
@@ -72,20 +71,12 @@ function devHeaders(): Record<string, string> {
 }
 
 /**
- * Clear the in-memory push log on the server for test isolation.
- */
-async function clearPushLog(request: import('@playwright/test').APIRequestContext): Promise<void> {
-  const url = `${BACKEND_BASE_URL}/api/test-push-log`
-  await request.delete(url, { headers: devHeaders() })
-}
-
-/**
- * Fetch the recorded push log entries from the server.
- * Polls up to `maxWaitMs` to account for fire-and-forget dispatch.
+ * Poll the server-global log until an entry satisfying `matches` appears.
+ * Filtering inside the poll keeps another scenario's dispatch from completing the wait.
  */
 async function fetchPushLog(
   request: import('@playwright/test').APIRequestContext,
-  minEntries = 1,
+  matches: (entry: PushLogEntry) => boolean,
   maxWaitMs = 2000,
 ): Promise<PushLogEntry[]> {
   const url = `${BACKEND_BASE_URL}/api/test-push-log`
@@ -95,14 +86,15 @@ async function fetchPushLog(
     const res = await request.get(url, { headers: devHeaders() })
     if (res.ok()) {
       const body = await res.json() as { entries: PushLogEntry[] }
-      if (body.entries.length >= minEntries) return body.entries
+      const matched = body.entries.filter(matches)
+      if (matched.length > 0) return matched
     }
     await new Promise(r => setTimeout(r, 100))
   }
 
   const res = await request.get(url, { headers: devHeaders() })
   const body = await res.json() as { entries: PushLogEntry[] }
-  return body.entries
+  return body.entries.filter(matches)
 }
 
 /**
@@ -158,22 +150,22 @@ When('the backend dispatches a push notification to the volunteer in the hub', a
   // Store the hub ID so Then-steps can assert against it
   state.hubId = testHubId
 
-  // Clear any prior log entries for isolation
-  await clearPushLog(request)
+  const conversationId = `test-conv-${crypto.randomUUID()}`
 
   // Dispatch a synthetic push payload with the test hub ID
   await simulatePushDispatch(
     request,
     testHubId,
     push.volunteerPubkey!,
-    `test-conv-${Date.now()}`,
+    conversationId,
   )
 
-  // Capture log entries for Then-step assertions, filtering to entries from THIS hub
-  // to avoid contamination from background push dispatches (e.g. call simulations
-  // from concurrently-running scenarios in other feature files).
-  const allEntries = await fetchPushLog(request, 1)
-  push.capturedEntries = allEntries.filter(e => e.wakePayload.hubId === testHubId)
+  // The log is shared by concurrently-running scenarios. Wait for this dispatch's
+  // unique hub/conversation pair; another scenario's entry must not complete the poll.
+  push.capturedEntries = await fetchPushLog(
+    request,
+    entry => entry.wakePayload.hubId === testHubId && entry.wakePayload.conversationId === conversationId,
+  )
 })
 
 // ── Then ──────────────────────────────────────────────────────────

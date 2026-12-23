@@ -313,10 +313,12 @@ export class BlastsService {
             ...(suppressed ? { status: 'unsubscribed' } : {}),
           },
         })
-        .returning({ id: subscribers.id, xmax: sql<string>`xmax` })
+        .returning({ id: subscribers.id, inserted: sql<boolean>`(xmax = 0)` })
 
-      // xmax=0 means a fresh insert; non-zero means an update (conflict)
-      if (result.xmax === '0') {
+      // xmax = 0 on the returned row means a fresh insert; non-zero means the
+      // conflict branch updated an existing row. Decided in SQL: the driver's
+      // representation of an `xid` is not the same under Bun SQL and postgres-js.
+      if (result.inserted) {
         imported++
       } else {
         skipped++

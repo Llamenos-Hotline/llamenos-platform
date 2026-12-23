@@ -727,7 +727,7 @@ docker compose --profile signal up -d
 
 ## Next Steps
 
-- **Invite volunteers**: Use the admin panel to generate invite links.
+- **Invite volunteers**: Use the admin panel to generate invite links. When someone has used theirs, check with them and approve them on the users page; nobody joins until you do.
 - **Configure shifts**: Set up recurring shift schedules in the admin panel.
 - **Set up backups**: See [`docs/RUNBOOK.md`](RUNBOOK.md) for automated encrypted backup procedures.
 - **Review security**: Read [`docs/security/DEPLOYMENT_HARDENING.md`](security/DEPLOYMENT_HARDENING.md) for the full security hardening checklist.

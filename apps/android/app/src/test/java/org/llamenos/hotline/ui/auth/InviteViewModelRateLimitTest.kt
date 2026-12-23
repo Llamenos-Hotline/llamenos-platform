@@ -81,7 +81,7 @@ class InviteViewModelRateLimitTest {
         } returns AuthToken("ab".repeat(32), 1_700_000_000_000L, "cd".repeat(64), null)
         val deviceRegistration = mockk<DeviceRegistrationManager>()
         coEvery { deviceRegistration.register() } returns Result.success(Unit)
-        viewModel = InviteViewModel(InviteRepository(apiService, cryptoService), deviceRegistration)
+        viewModel = InviteViewModel(InviteRepository(apiService, cryptoService, mockk()), deviceRegistration)
     }
 
     @After

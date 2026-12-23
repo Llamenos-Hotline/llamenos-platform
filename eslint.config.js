@@ -31,8 +31,8 @@ import noInlineApiShape from './scripts/eslint-rules/no-inline-api-shape.js'
  * branches are all allowed, and empty-string placeholders.
  *
  * Known pre-#1506 violations are downgraded to `warn` in the debt block below —
- * remove each entry as the client lanes adopt `encryptHubField`
- * (src/client/lib/platform.ts) for these fields. Test files are exempt: their
+ * remove each entry as the client lanes seal these fields through the
+ * format-2 keyring (`v2Call` `sealTier`, src/client/lib/platform.ts). Test files are exempt: their
  * fixtures construct fake envelope strings deliberately. Kotlin/Swift writes
  * are out of ESLint's reach entirely — the same class of guard has to come
  * from the mobile lanes' own tooling.
@@ -134,7 +134,7 @@ const noPlaintextInEncryptedField = {
       plaintext:
         "'{{name}}' is assigned a value that is legible right here — it is not an envelope. " +
         'A field named encrypted_* must hold the output of a seal/encrypt path ' +
-        '(e.g. encryptHubField / hpkeSeal, serialised with JSON.stringify), never user ' +
+        '(e.g. a v2Call sealTier / hpkeSeal, serialised with JSON.stringify), never user ' +
         'input. See issue #1506.',
     },
   },
@@ -350,8 +350,8 @@ export default tseslint.config(
   // theirs. Remove each file as it is fixed:
   //   ring-groups-panel.tsx / shifts.tsx — the defect itself: raw user input
   //     into ring_groups.encrypted_name / shifts.encrypted_name. Fixed when the
-  //     desktop lane routes these through encryptHubField (hub-key path, same
-  //     as tags/teams).
+  //     desktop lane seals these to the hub's `members` group through the
+  //     format-2 keyring (`sealTier`), as tags and teams are.
   //   dev.ts — dev-surface BDD seeds (`btoa('BDD Test Shift')`); the backend
   //     lane owns this file and re-seeds through envelopes when the wire fix
   //     lands.

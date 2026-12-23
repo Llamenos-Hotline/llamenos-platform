@@ -195,7 +195,7 @@ afterAll(async () => {
   if (createdHubs.length > 0) {
     await db.delete(shifts).where(inArray(shifts.hubId, createdHubs))
     await db.delete(activeShifts).where(inArray(activeShifts.hubId, createdHubs))
-    // hub_settings, hub_keys etc. cascade from hubs.
+    // hub_settings, group_grants etc. cascade from hubs.
     await db.delete(hubs).where(inArray(hubs.id, createdHubs))
   }
   await db.delete(users).where(inArray(users.pubkey, ALL_PUBKEYS))

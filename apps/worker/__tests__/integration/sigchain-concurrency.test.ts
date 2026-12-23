@@ -425,6 +425,28 @@ describe('revoking a device removes its PUK envelopes and its authorisation (#10
     ).resolves.toHaveLength(1)
   })
 
+  it('deletes them when the client posted the removal link before revoking, and an unsigned revoke of a device still on the chain keeps them', async () => {
+    const genesis = await service.appendSigchainLink(USER_PUBKEY, buildLink(1, null, genesisPayload('dev-1')))
+    const added = await insertStoredLink(buildLink(2, genesis.hash, deviceAddPayload('sig-dev-2')))
+    const device2Pubkey = 'cc'.repeat(32)
+    await testSql`
+      INSERT INTO devices (id, pubkey, platform, ed25519_pubkey)
+      VALUES ('registry-row-2', ${USER_PUBKEY}, 'ios', ${device2Pubkey}), ('registry-row-2b', ${USER_PUBKEY}, 'ios', ${device2Pubkey})
+    `
+    await service.distributePukEnvelopes(USER_PUBKEY, [
+      { deviceId: 'dev-1', generation: 1, envelope: hpke },
+      { deviceId: 'sig-dev-2', generation: 1, envelope: hpke },
+    ])
+    const held = async () => (await testSql`SELECT device_id FROM puk_envelopes ORDER BY device_id`).map((r) => r.device_id)
+
+    await identity.revokeDevice(USER_PUBKEY, 'registry-row-2b')
+    expect(await held()).toEqual(['dev-1', 'sig-dev-2'])
+
+    await insertStoredLink(buildLink(3, added.hash, { type: 'device_remove', deviceId: 'sig-dev-2', devicePubkey: device2Pubkey }))
+    await identity.revokeDevice(USER_PUBKEY, 'registry-row-2')
+    expect(await held()).toEqual(['dev-1'])
+  })
+
   it('keeps the envelopes when the revoke link is rejected (transaction rolls back)', async () => {
     const genesis = await service.appendSigchainLink(USER_PUBKEY, buildLink(1, null, genesisPayload('dev-1')))
     await insertStoredLink(buildLink(2, genesis.hash, deviceAddPayload('sig-dev-2')))

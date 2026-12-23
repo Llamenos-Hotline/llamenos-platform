@@ -96,6 +96,13 @@ pub enum CryptoError {
     #[error("This backup does not contain the device's X-Wing seed, so it cannot restore the device. Recover your account onto a new device instead.")]
     BackupMissingXwingSeed,
 
+    /// A format-2 object (sealed document, header, grant, index key, thread key)
+    /// refused by one of its closed rules (wire spec §2, §6.2): `format_mismatch`,
+    /// `unknown_format`, `grant_pk_mismatch`, `thread_unsigned_seal`, …; see
+    /// [`crate::sealed`], [`crate::grants`], [`crate::thread_key`].
+    #[error("v2 rejected ({code}): {detail}")]
+    V2Rejected { code: &'static str, detail: String },
+
     /// The hub has no admin reader to seal to. See [`crate::readers`].
     #[error("No admin reader: the hub has no admin with a registered device and no escrow key, so nobody could read what is about to be written")]
     NoAdminReader,
@@ -118,6 +125,7 @@ impl CryptoError {
             Self::NoEventKey => "no_event_key",
             Self::SigchainRejected { code, .. } => code,
             Self::HubChainRejected { code, .. } => code,
+            Self::V2Rejected { code, .. } => code,
             Self::BackupMissingXwingSeed => "backup_missing_xwing_seed",
             _ => "invalid_input",
         }

@@ -73,9 +73,8 @@ tags.post('/',
       id: body.id,
       hubId,
       name: body.name,
-      encryptedLabel: body.encryptedLabel,
       color: body.color,
-      encryptedCategory: body.encryptedCategory,
+      sealed: body.sealed,
       createdBy: pubkey,
     })
 

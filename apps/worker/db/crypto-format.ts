@@ -9,20 +9,21 @@
  *
  * Adding a format: append it to `known` in that file and run
  * `bun run db:generate` — every table's CHECK is rebuilt from the list, so the
- * migration widens all of them at once. When writers move to the new format,
- * move `current`, and from then on a writer that means a specific format must
- * say so rather than inherit the default.
+ * migration widens all of them at once. A table's default moves when its
+ * writer is ported.
  *
  * Imported by relative path, not `@protocol/*`: drizzle-kit loads the schema
  * files without the app's path aliases.
  */
 import { type SQL, sql } from 'drizzle-orm'
 import { type AnyPgColumn, check, smallint } from 'drizzle-orm/pg-core'
-import { CRYPTO_FORMAT_CURRENT, CRYPTO_FORMATS_KNOWN } from '@protocol/crypto-format'
+import { CRYPTO_FORMATS_KNOWN, type CryptoFormat } from '@protocol/crypto-format'
 
-/** `crypto_format smallint NOT NULL DEFAULT <current>`. */
-export function cryptoFormatColumn() {
-  return smallint('crypto_format').notNull().default(CRYPTO_FORMAT_CURRENT)
+export { CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
+
+/** `crypto_format smallint NOT NULL DEFAULT <format>`: the format this table's writers produce. */
+export function cryptoFormatColumn(format: CryptoFormat) {
+  return smallint('crypto_format').notNull().default(format)
 }
 
 /** The SQL list of known formats, e.g. `1` or `1, 2`. */

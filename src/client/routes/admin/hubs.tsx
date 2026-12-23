@@ -9,7 +9,7 @@ import {
   type Hub,
 } from '@/lib/api'
 import { useToast } from '@/lib/toast'
-import { ensureHubKey } from '@/lib/hub-key-manager'
+import { runAdminJobs } from '@/lib/admin-jobs'
 import { foundHub } from '@/lib/hub-chain'
 import { useConfig } from '@/lib/config'
 import { Building2, Plus, Pencil, Phone, Trash2 } from 'lucide-react'
@@ -243,16 +243,15 @@ function CreateHubDialog({
         ...(phoneNumber.trim() && { phoneNumber: phoneNumber.trim() }),
         timezone: timezone.trim(),
       })
-      // The creator is the new hub's founding admin, so this device generates
-      // its key now and wraps it for the creator: the hub's tags, teams and
-      // role names are sealed under it from the first write. If this does not
-      // complete (offline, a crash), `useHubKeys` finishes it on the next sync.
-      await ensureHubKey(res.hub.id).catch((err: unknown) => {
-        console.error(`[hub-key] hub ${res.hub.id}: generating its key failed`, err)
-      })
       onCreated(res.hub)
       resetForm()
       toast(t('hubs.hubCreated'), 'success')
+      // Founding created the hub's reader groups, so this device already holds
+      // their first epochs. The rest of the creator's work in the hub
+      // (rotation policies, their own user group, grants to their other
+      // devices) runs after the dialog closes. If it does not complete
+      // (offline, a crash), the admin job runner finishes it on its next run.
+      void runAdminJobs([res.hub.id], publicKey)
     } catch {
       toast(t('common.error'), 'error')
     } finally {

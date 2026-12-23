@@ -35,6 +35,7 @@ import { AuditService } from '../../services/audit'
 import { ConversationsService } from '../../services/conversations'
 import { ErasureService } from '../../services/erasure'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { CRYPTO_FORMAT_V1 } from '@protocol/crypto-format'
 
 const DATABASE_URL = requireDatabaseUrl()
 
@@ -116,27 +117,32 @@ afterAll(async () => {
 })
 
 describe('audited writes on a pool smaller than the number of writers (#1208)', () => {
-  it('concurrent audited re-wraps of one conversation all complete, and the audit chain is unbroken', async () => {
-    // The route's own sequence (POST /conversations/:id/assignee-envelopes):
-    // addAssigneeEnvelopes, then the audit entry. addAssigneeEnvelopes takes the
-    // conversation row FOR UPDATE and then reads the assignee's devices — on the
-    // root pool, before the fix. WRITERS-1 writers queued on that row hold every
-    // other connection, so the holder waits on the pool forever.
-    const db = smallPool('rewrap')
+  it('concurrent audited message writes to one conversation all complete, and the audit chain is unbroken', async () => {
+    // The send route's own sequence: addMessage, then the audit entry.
+    // addMessage takes the conversation row FOR UPDATE and then reads and
+    // writes inside that transaction; any read on the root pool from inside
+    // it is the #1208 shape. WRITERS-1 writers queued on that row hold every
+    // other connection, so a holder reading off-transaction waits forever.
+    const db = smallPool('message')
     const { audit, conversations: convs } = servicesOn(db)
-    const hubId = await makeHub(db, 'rewrap')
-    const assignee = actor()
+    const hubId = await makeHub(db, 'message')
+    const author = actor()
+    // A report: its messages are format 1, so no hub chain is needed to write them.
     const [conv] = await db
       .insert(conversations)
-      .values({ hubId, channelType: 'sms', assignedTo: assignee, status: 'active' })
+      .values({ hubId, channelType: 'web', contactIdentifierHash: author, status: 'waiting', metadata: { type: 'report' } })
       .returning({ id: conversations.id })
-    const admin = actor()
 
     const writes = Array.from({ length: WRITERS }, async (_, n) => {
-      const { added } = await convs.addAssigneeEnvelopes(conv.id, [])
-      return audit.log('conversationAssigneeEnvelopesAdded', admin, { conversationId: conv.id, added, n }, hubId)
+      const msg = await convs.addMessage({
+        conversationId: conv.id,
+        direction: 'inbound',
+        authorPubkey: author,
+        content: { format: CRYPTO_FORMAT_V1, encryptedContent: `00${n}`, readerEnvelopes: [] },
+      })
+      return audit.log('messageSent', author, { conversationId: conv.id, messageId: msg.id, n }, hubId)
     })
-    const entries = await settlesWithin(20_000, `${WRITERS} audited re-wraps on a pool of ${POOL}`, Promise.all(writes))
+    const entries = await settlesWithin(20_000, `${WRITERS} audited message writes on a pool of ${POOL}`, Promise.all(writes))
 
     expect(entries).toHaveLength(WRITERS)
     expect(entries.map((e) => e.seq).sort((a, b) => a - b)).toEqual(Array.from({ length: WRITERS }, (_, i) => i + 1))

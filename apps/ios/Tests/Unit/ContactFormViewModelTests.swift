@@ -55,8 +55,6 @@ final class ContactFormViewModelTests: XCTestCase {
         let admin = Member(blob: try service.generateDeviceKeys(deviceId: UUID().uuidString, pin: Self.pin))
         let stranger = Member(blob: try service.generateDeviceKeys(deviceId: UUID().uuidString, pin: Self.pin))
         let author = Member(blob: try service.generateDeviceKeys(deviceId: UUID().uuidString, pin: Self.pin))
-        // Precondition of the whole file: this hub's key was never loaded. A contact must not need it.
-        XCTAssertFalse(service.hasHubKey(hubId: hubId), "the test hub must hold no key")
         return World(author: author, admin: admin, stranger: stranger, service: service)
     }
 

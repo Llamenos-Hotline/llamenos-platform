@@ -130,6 +130,7 @@ Given('a hub member whose role grants only {string}', async ({ request, world },
   const s = st(world)
   if (s.holders[permission]) return
   const role = await createRoleViaApi(request, {
+    hubId: s.hubId,
     permissions: [permission],
   })
   const member = await createVolunteerViaApi(request, { name: uniqueName('IncidentHolder') })

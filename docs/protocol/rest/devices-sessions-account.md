@@ -36,6 +36,8 @@ Auth: Required
 Body: { "confirm": true, "signature"?: hex128, "sigchainHash"?: hex64, "sigchainSeqNo"?: number, "sigchainPrevHash"?: hex64 }
 Response: { "revoked": true, "deviceId": string, "hubIdsRequiringKeyRotation": string[], "pukRotationNeeded": boolean }
 Rate limit: strict (3/hour)
+// Revocation deletes the device's format-2 group grants in the user's hubs once the user chain carries its
+// `device_remove`. It signs no epoch: the user's own device and then an admin's rotate the groups (§2.7).
 
 POST   /api/devices/:id/verify
 Permission: users:manage-devices
@@ -98,7 +100,7 @@ Response: { "sessionsTerminated": number, "hubIds": string[] }
 
 POST /api/account/lockdown/complete
 Auth: Required
-Body: { "pukRotated": boolean, "hubKeysRotated": string[], "hubKeysFailed": string[] }
+Body: { "pukRotated": boolean, "groupsRotated": string[], "groupsFailed"?: string[] }
 Response: { "ok": true }
 ```
 

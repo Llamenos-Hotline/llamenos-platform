@@ -16,8 +16,7 @@ import { CallsProvider, useCalls } from '@/lib/calls-context'
 import { useShiftHeartbeat } from '@/lib/shift-heartbeat'
 import { useVoiceRegistrationSync } from '@/lib/voice'
 import { IncomingCallAnnouncer } from '@/components/call/incoming-call-announcer'
-import { useAssigneeRewrap } from '@/lib/assignee-rewrap'
-import { useHubKeys } from '@/lib/hub-key-manager'
+import { useReportAssigneeRewrap } from '@/lib/report-assignee-rewrap'
 import { CommandPalette, triggerCommandPalette } from '@/components/command-palette'
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog'
 import { NoteSheet } from '@/components/note-sheet'
@@ -35,6 +34,8 @@ import { OfflineBanner } from '@/components/offline-banner'
 import { CapturePolicyNotice } from '@/components/capture-policy-notice'
 import { IncidentBanner } from '@/components/incident-banner'
 import { HubChainBanner } from '@/components/hub-chain-banner'
+import { GroupKeysBanner } from '@/components/group-keys-banner'
+import { HubKeysDoorbell } from '@/components/hub-keys-doorbell'
 import { PendingAccessNotice } from '@/components/pending-access-notice'
 import { AdminJobRunner } from '@/components/admin-job-runner'
 import { UpdateRequiredScreen } from '@/components/update-required-screen'
@@ -315,13 +316,11 @@ function AuthenticatedLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const { currentCall } = useCalls()
   const { onShift, clockedIn, currentShift, nextShift } = useShiftStatus()
-  // Admin clients re-wrap pre-claim messages for a conversation's new assignee
-  // (#2046). Lives here, not on the conversations page: an assignment must be
-  // served whatever screen the admin is on.
-  useAssigneeRewrap()
-  // Load every member hub's key, and where this user manages a hub, share its
-  // key with members who lack it (#1042). Here for the same reason.
-  useHubKeys()
+  // Admin clients re-wrap a format-1 report's existing messages for its new
+  // assignee (#2046, PROTOCOL.md §2.4.1). Conversation threads need no re-wrap:
+  // their thread keys decide who reads. Lives here, not on the reports page:
+  // an assignment must be served whatever screen the admin is on.
+  useReportAssigneeRewrap()
   useKeyboardShortcuts()
 
   // Close sidebar on navigation
@@ -545,6 +544,8 @@ function AuthenticatedLayout() {
         <NotificationPromptBanner />
         <IncidentBanner />
         <HubChainBanner />
+        <GroupKeysBanner />
+        <HubKeysDoorbell />
         <PendingAccessNotice />
         <AdminJobRunner />
 

@@ -188,7 +188,7 @@ class AdminViewModelShiftsTest {
             it.client = OkHttpClient()
             it.ioDispatcher = io
         }
-        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), activeHubState)
+        return AdminViewModel(apiService, SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), mockk(), activeHubState)
             .also { viewModels += it }
     }
 
