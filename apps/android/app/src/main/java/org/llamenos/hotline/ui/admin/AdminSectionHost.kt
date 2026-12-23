@@ -115,6 +115,7 @@ fun AdminSectionHost(
             "analytics" -> AnalyticsScreen()
             "health" -> SystemHealthTab(viewModel = viewModel)
             "hubs" -> Text(stringResource(R.string.admin_nav_items_hubs))
+            "channel-assignments" -> ChannelAssignmentsSection()
             "platform-roles" -> Text(stringResource(R.string.admin_nav_items_platform_roles))
             "platform-bans" -> BanListTab(viewModel = viewModel)
             "platform-audit" -> AuditLogTab(viewModel = viewModel)

@@ -1,0 +1,268 @@
+package org.llamenos.hotline.ui.admin
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import org.llamenos.hotline.R
+import org.llamenos.hotline.model.ChannelAssignment
+import org.llamenos.hotline.model.ChannelAssignmentStatus
+import org.llamenos.hotline.model.Hub
+import org.llamenos.hotline.model.MessagingChannel
+import org.llamenos.protocol.ChannelAssignmentsResponseNumber
+
+/** The label of each channel, shared with every other place a channel is named. */
+private fun MessagingChannel.labelRes(): Int = when (this) {
+    MessagingChannel.SMS -> R.string.user_profile_channel_sms
+    MessagingChannel.Whatsapp -> R.string.user_profile_channel_whatsapp
+    MessagingChannel.Signal -> R.string.user_profile_channel_signal
+    MessagingChannel.RCS -> R.string.user_profile_channel_rcs
+    MessagingChannel.Telegram -> R.string.user_profile_channel_telegram
+}
+
+/**
+ * The instance administrator's one place to give each messaging channel and receiving number to
+ * its hub (#3954). A channel no hub has been given is shown as Unassigned with the consequence
+ * spelled out: its messages are refused until a hub is assigned.
+ */
+@Composable
+fun ChannelAssignmentsSection(
+    modifier: Modifier = Modifier,
+    viewModel: ChannelAssignmentsViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsState()
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp)
+            .testTag("channel-assignments-section"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.channel_assignments_description),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+
+        state.error?.let { reason ->
+            Text(
+                text = stringResource(R.string.channel_assignments_failed, reason),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("channel-assignments-error"),
+            )
+        }
+
+        if (state.isLoading) {
+            CircularProgressIndicator(modifier = Modifier.testTag("channel-assignments-loading"))
+        }
+
+        Text(
+            text = stringResource(R.string.channel_assignments_channels_heading),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (state.channels.isEmpty() && !state.isLoading) {
+            Text(stringResource(R.string.channel_assignments_no_channels))
+        }
+        state.channels.forEach { channel ->
+            ChannelRow(
+                channel = channel,
+                hubs = state.hubs,
+                hubName = state::hubName,
+                enabled = !state.isSaving,
+                onAssign = { hubId -> viewModel.assign(channel.channel, hubId) },
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.channel_assignments_numbers_heading),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (state.numbers.isEmpty() && !state.isLoading) {
+            Text(stringResource(R.string.channel_assignments_no_numbers))
+        }
+        state.numbers.forEach { number ->
+            NumberRow(
+                number = number,
+                hubs = state.hubs,
+                hubName = state::hubName,
+                enabled = !state.isSaving,
+                onAssign = { hubId -> viewModel.assign(number.number, hubId) },
+            )
+        }
+
+        OutlinedTextField(
+            value = state.newNumber,
+            onValueChange = viewModel::updateNewNumber,
+            label = { Text(stringResource(R.string.channel_assignments_number_placeholder)) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("number-assignment-input"),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HubPicker(
+                selected = state.newNumberHubId?.let(state::hubName),
+                hubs = state.hubs,
+                allowRelease = false,
+                enabled = !state.isSaving,
+                onPick = viewModel::updateNewNumberHub,
+                testTag = "number-assignment-hub",
+            )
+            Button(
+                onClick = viewModel::giveNewNumber,
+                enabled = state.canGiveNewNumber,
+                modifier = Modifier.testTag("number-assignment-add"),
+            ) { Text(stringResource(R.string.channel_assignments_give_number)) }
+        }
+    }
+}
+
+@Composable
+private fun ChannelRow(
+    channel: ChannelAssignment,
+    hubs: List<Hub>,
+    hubName: (String) -> String,
+    enabled: Boolean,
+    onAssign: (String?) -> Unit,
+) {
+    val key = channel.channel.value
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("channel-assignment-row-$key"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(channel.channel.labelRes()), fontWeight = FontWeight.Medium)
+                channel.identity?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            HubPicker(
+                selected = channel.hubID?.let(hubName),
+                hubs = hubs,
+                allowRelease = true,
+                enabled = enabled,
+                onPick = onAssign,
+                testTag = "channel-assignment-select-$key",
+            )
+        }
+        // An assigned channel's hub is the picker's own label; only the other two states need a word.
+        when (channel.status) {
+            ChannelAssignmentStatus.Assigned -> Unit
+            ChannelAssignmentStatus.OnlyHub -> StatusLabel(R.string.channel_assignments_only_hub, key, MaterialTheme.colorScheme.onSurfaceVariant)
+            ChannelAssignmentStatus.Unassigned -> StatusLabel(R.string.channel_assignments_unassigned, key, MaterialTheme.colorScheme.error)
+        }
+        if (channel.status == ChannelAssignmentStatus.Unassigned) {
+            Text(
+                text = stringResource(R.string.channel_assignments_unassigned_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("channel-assignment-warning-$key"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusLabel(textRes: Int, key: String, color: androidx.compose.ui.graphics.Color) {
+    Text(
+        text = stringResource(textRes),
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        modifier = Modifier.testTag("channel-assignment-status-$key"),
+    )
+}
+
+@Composable
+private fun NumberRow(
+    number: ChannelAssignmentsResponseNumber,
+    hubs: List<Hub>,
+    hubName: (String) -> String,
+    enabled: Boolean,
+    onAssign: (String?) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("number-assignment-row-${number.number}"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(number.number, modifier = Modifier.weight(1f))
+        HubPicker(
+            selected = hubName(number.hubID),
+            hubs = hubs,
+            allowRelease = true,
+            enabled = enabled,
+            onPick = onAssign,
+            testTag = "number-assignment-select-${number.number}",
+        )
+    }
+}
+
+/**
+ * The hub a channel or number is given to. [allowRelease] adds the Unassigned choice, which
+ * sends no hub id: that is how a release is written on the wire.
+ */
+@Composable
+private fun HubPicker(
+    selected: String?,
+    hubs: List<Hub>,
+    allowRelease: Boolean,
+    enabled: Boolean,
+    onPick: (String?) -> Unit,
+    testTag: String,
+) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(
+        onClick = { open = true },
+        enabled = enabled,
+        modifier = Modifier.testTag(testTag),
+    ) { Text(selected ?: stringResource(R.string.channel_assignments_unassigned)) }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        if (allowRelease) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.channel_assignments_unassigned)) },
+                onClick = { open = false; onPick(null) },
+            )
+        }
+        hubs.forEach { hub ->
+            DropdownMenuItem(
+                text = { Text(hub.name) },
+                onClick = { open = false; onPick(hub.id) },
+            )
+        }
+    }
+}
