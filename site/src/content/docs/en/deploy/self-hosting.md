@@ -108,11 +108,25 @@ Self-hosting gives you more control but also more responsibility:
 A restore puts your server back to the moment the backup was taken. Everything written after that moment is **lost from the server**:
 
 - **Content is gone for good.** Notes, call records, messages, reports, files and audit entries written after the backup cannot be recovered. The server only ever held them encrypted, so nothing on it can rebuild them.
-- **Membership and role changes can be put back.** Each hub's authority record is a signed chain of who belongs to the hub and what roles they hold. Every member device keeps the copy it last checked. A device that saw changes made after the backup finds that the server's copy stops short of its own. It checks that the server is only *behind* (the server's chain is exactly the start of its own, link for link). If so, it shows "The server has lost recent changes to this hub's authority record". It stops encrypting new data in that hub until the server has those changes again, and it offers **Restore them on the server**. The server accepts each re-submitted change only if it extends its chain and verifies. Once one member has done this, every device resumes. Devices that had seen nothing newer than the backup simply follow the restored chain.
+- **Membership and role changes can mostly be put back.** Each hub's authority record is a signed chain of who belongs to the hub and what roles they hold. Every member device keeps the copy it last checked. A device that saw changes made after the backup finds that the server's copy stops short of its own. It checks that the server is only *behind* (the server's chain is exactly the start of its own, link for link). If so, it shows "The server has lost recent changes to this hub's authority record". It stops encrypting new data in that hub until the server has those changes again, and it offers **Restore them on the server**. The server accepts each re-submitted change only if it extends its chain and verifies. Once one member has done this, every device resumes. **Group-key changes are the exception** (see below). Devices that had seen nothing newer than the backup simply follow the restored chain.
+
+**A restore past a group-key change cannot be repaired from members' devices yet.** Each hub's chain also records its group-key changes, and the server only stores one together with the key grants that make it readable, and only from the member who signed it. A change re-submitted after a restore is refused: with `epoch_unheld` when its signer sends it, and with `403` when anyone else does. The app writes group-key changes when a hub is founded, when each member first launches it, weekly, and whenever a member is removed, so almost every restore of a hub that has been in use since the backup crosses one. On this version, do not put such an instance back into service. Keep it off traffic until a fix release.
+
+To see what your backup holds, query the restored database for each hub's newest group-key change. Anything newer is lost, and the server cannot list it.
+
+```sql
+SELECT hub_id,
+       max(appended_at) FILTER (WHERE link_json->'body'->>'type' = 'group_epoch')
+         AS newest_group_epoch
+FROM hub_chain_links
+GROUP BY hub_id;
+```
+
+If you do not have the pre-incident database to compare against, assume a backup older than a week, or from before any hub founding, member first launch or removal, predates a group-key change.
 
 A device that finds a **different** change where it already checked one still raises the fork alert. A restore cannot cause that, but a server rewriting history can, and the app never treats the two the same.
 
-**After a restore, let members' devices reconnect before anyone changes a role, invites someone or removes a member.** A change made on the restored server first takes a place in the chain that devices have already seen holding a different change, and those devices then see a fork they cannot recover from. Ask an admin who was active since the backup to open the app, restore the lost changes and check that the banner has cleared. Then resume normal administration.
+**After a restore, let members' devices reconnect before anyone changes a role, invites someone or removes a member.** A change made on the restored server first takes a place in the chain that devices have already seen holding a different change, and those devices then see a fork they cannot recover from. Ask an admin who was active since the backup to open the app, restore the lost role and membership changes and check that the banner has cleared. Then resume normal administration.
 
 ## Outage fallback
 
