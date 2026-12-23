@@ -1,0 +1,59 @@
+{
+  "description": "Member key fingerprints (#3971). Every platform passes each signingPubkey through its production binding and asserts the fingerprint, or the closed rejection code for a negative.",
+  "generator": "packages/crypto/src/member_fingerprint.rs (LLAMENOS_WRITE_VECTORS=1 cargo test --lib member_fingerprint)",
+  "label": "llamenos:member-key-fingerprint:v1",
+  "negatives": [
+    {
+      "expect": "invalid_format",
+      "name": "short-key",
+      "signingPubkey": "69c145f315d29c172a18a318f530b389c0ce45eecd95eaa02ad69ca263e26d"
+    },
+    {
+      "expect": "invalid_format",
+      "name": "long-key",
+      "signingPubkey": "69c145f315d29c172a18a318f530b389c0ce45eecd95eaa02ad69ca263e26df400"
+    },
+    {
+      "expect": "invalid_format",
+      "name": "not-hex",
+      "signingPubkey": "zzc145f315d29c172a18a318f530b389c0ce45eecd95eaa02ad69ca263e26df4"
+    },
+    {
+      "expect": "invalid_format",
+      "name": "empty",
+      "signingPubkey": ""
+    },
+    {
+      "expect": "invalid_format",
+      "name": "not-on-curve",
+      "signingPubkey": "0200000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "positives": [
+    {
+      "fingerprint": "52845 21697 42724 04151 80552 18124",
+      "name": "alice",
+      "signingPubkey": "69c145f315d29c172a18a318f530b389c0ce45eecd95eaa02ad69ca263e26df4"
+    },
+    {
+      "fingerprint": "52340 30877 90328 28701 06333 06633",
+      "name": "bob",
+      "signingPubkey": "10f2ff0d9503c394e889892933333c1f55428fc57feb4f7a60eab0fd78019d1d"
+    },
+    {
+      "fingerprint": "35337 75483 27559 48876 69631 79981",
+      "name": "carol",
+      "signingPubkey": "e0b9bde6bd280c3bcfcfd99ffb86f9e1c7938f27850ad549182990a8bcd35a20"
+    },
+    {
+      "fingerprint": "42753 87138 32606 18255 92380 59393",
+      "name": "dana",
+      "signingPubkey": "11f8c66c40b256ecf49941cf0be6bf84c288d8fee47c8e10e4cfafe5ce23ae89"
+    },
+    {
+      "fingerprint": "52845 21697 42724 04151 80552 18124",
+      "name": "alice-upper-case-hex",
+      "signingPubkey": "69C145F315D29C172A18A318F530B389C0CE45EECD95EAA02AD69CA263E26DF4"
+    }
+  ]
+}
