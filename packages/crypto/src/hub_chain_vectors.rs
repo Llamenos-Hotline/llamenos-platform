@@ -775,13 +775,83 @@ pub(crate) fn generate_hub_chain() -> Value {
     upgraded
         .push(&alice, ca.head(), catalog(3))
         .push(&alice, ca.head(), recovery_bundle)
-        .push(&alice, ca.head(), members_epoch);
+        .push(&alice, ca.head(), members_epoch.clone());
     let v = verify(&upgraded.links, &users, None).unwrap();
     assert_eq!(v.state.catalog_version, 3);
     positives.push(json!({
         "name": "catalog-3-members-and-recovery",
         "prefix": 7,
         "append": upgraded.links[7..],
+        "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+    }));
+
+    // #3949: from version 2 on, `escrow_set` needs `shifts:read-availability`
+    // too (the `shift-availability` purpose). Carol is granted the version-1
+    // admin set, which lacks it, so her escrow_set is refused at version 2 —
+    // the same bundle's escrow_set is a positive at version 1 (`catalog-1-escrow_set`).
+    let mut no_availability = Builder {
+        hub: HUB.into(),
+        links: prefix(5),
+    };
+    no_availability
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-keys", PRE_GROWTH_ADMIN_PERMS),
+        )
+        .push(
+            &alice,
+            ca.head(),
+            json!({"type": "role_grant", "user": pk(&carol), "bundle": "role-keys"}),
+        );
+    let mut u = no_availability.unsigned(
+        &carol2,
+        cc.head(),
+        json!({"type": "escrow_set", "format": 2, "pk": escrow_pk}),
+    );
+    u.signer_user = pk(&carol);
+    let mut links = no_availability.links.clone();
+    links.push(sign_hub_link(&carol2, &u).unwrap());
+    neg(
+        "escrow-set-without-availability-permission",
+        links,
+        None,
+        "chain_unauthorised_signer",
+    );
+
+    // #3949: a chain at version 2 has the `shift-availability` purpose group;
+    // its members are the holders of `shifts:read-availability`.
+    let mut availability = Builder {
+        hub: HUB.into(),
+        links: prefix(7),
+    };
+    let mut availability_epoch = members_epoch.clone();
+    availability_epoch["subject"] = json!("shift-availability");
+    availability.push(&alice, ca.head(), availability_epoch);
+    let v = verify(&availability.links, &users, None).unwrap();
+    assert_eq!(v.state.catalog_version, VECTOR_CATALOG);
+    positives.push(json!({
+        "name": "shift-availability-purpose-group",
+        "prefix": 7,
+        "append": availability.links[7..],
+        "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+    }));
+
+    // #3949: the mixed state a catalogue upgrade leaves. The version-1 chain
+    // adopts version 2 with a signed `policy {kind: catalog}`; its admin bundle
+    // is still the version-1 one until an admin re-signs it.
+    let mut mixed = Builder {
+        hub: HUB.into(),
+        links: v1.links.clone(),
+    };
+    mixed.push(&alice, ca.head(), catalog(2));
+    let v = verify(&mixed.links, &users, None).unwrap();
+    assert_eq!(v.state.catalog_version, 2);
+    assert!(v.state.bundles.iter().all(|b| b.catalog_version == 1));
+    positives.push(json!({
+        "name": "catalog-1-upgraded-to-2-bundle-still-at-1",
+        "prefix": 0,
+        "append": mixed.links,
         "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
     }));
 
