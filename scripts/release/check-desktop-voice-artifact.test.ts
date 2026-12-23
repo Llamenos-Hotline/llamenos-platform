@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { parseElf, parsePe } from './binary-deps'
 import { BINARY, checkInstaller, findInstallers, probeMediaFilter, PRODUCT } from './check-desktop-voice-artifact'
 import { APPIMAGE_NESTED_RUNPATH, MANIFEST, parseManifest, PLUGIN_MANIFEST, stageAppImageNestedPlugin } from './stage-linphone-runtime'
@@ -462,6 +462,31 @@ describe('check-desktop-voice-artifact: judges the installer, not the build (#17
     expect(findInstallers(join(scratch, 'find'), 'linux')).toHaveLength(3)
     expect(() => findInstallers(join(scratch, 'find'), 'win32')).toThrow(/msi/)
     expect(() => findInstallers(join(scratch, 'find'), 'darwin')).toThrow(/no release leg/)
+  })
+
+  // Tauri 2.13 leaves the linuxdeploy tools it downloaded in bundle/appimage/tools/ (#4003). They
+  // are AppImages, but not installers: the check must not judge them, nor skip a real installer.
+  test('--find takes installers from release/bundle/<kind>/ only, never the bundler tools or an unpacked AppDir', () => {
+    const root = join(scratch, 'find-tools')
+    const bundle = join(root, 'release', 'bundle')
+    for (const sub of ['deb', 'rpm', 'appimage', 'appimage/tools', 'appimage/Hotline.AppDir/usr/bin']) mkdirSync(join(bundle, sub), { recursive: true })
+    writeFileSync(join(bundle, 'deb', 'Hotline_1_amd64.deb'), '')
+    writeFileSync(join(bundle, 'rpm', 'Hotline-1.x86_64.rpm'), '')
+    writeFileSync(join(bundle, 'appimage', 'Hotline_1_amd64.AppImage'), '')
+    writeFileSync(join(bundle, 'appimage', 'tools', 'linuxdeploy-07333c6-x86_64.AppImage'), '')
+    writeFileSync(join(bundle, 'appimage', 'tools', 'linuxdeploy-plugin-appimage.AppImage'), '')
+    writeFileSync(join(bundle, 'appimage', 'Hotline.AppDir', 'usr', 'bin', 'nested.AppImage'), '')
+    expect(findInstallers(root, 'linux').map((p) => basename(p)).sort()).toEqual(['Hotline-1.x86_64.rpm', 'Hotline_1_amd64.AppImage', 'Hotline_1_amd64.deb'])
+  })
+
+  test('--find does not count a tool AppImage as the AppImage installer a leg must produce', () => {
+    const root = join(scratch, 'find-tools-only')
+    const bundle = join(root, 'release', 'bundle')
+    for (const sub of ['deb', 'rpm', 'appimage/tools']) mkdirSync(join(bundle, sub), { recursive: true })
+    writeFileSync(join(bundle, 'deb', 'x.deb'), '')
+    writeFileSync(join(bundle, 'rpm', 'x.rpm'), '')
+    writeFileSync(join(bundle, 'appimage', 'tools', 'linuxdeploy-x86_64.AppImage'), '')
+    expect(() => findInstallers(root, 'linux')).toThrow(/AppImage/)
   })
 })
 

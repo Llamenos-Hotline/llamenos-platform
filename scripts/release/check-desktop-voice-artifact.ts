@@ -7,7 +7,7 @@
  * Accepts .AppImage, .deb, .rpm (on Linux) and .msi, -setup.exe (on Windows). Each
  * installer is unpacked the way a user's machine would install it, and the checks
  * below run against the unpacked files. Exits 1 if any check fails for any installer.
- * `--find <dir>` checks every installer under a `release/bundle/` directory in `<dir>` that this
+ * `--find <dir>` checks every installer (a file directly in `release/bundle/<kind>/`) in `<dir>` that this
  * host's release leg produces, and fails if any of those installer TYPES is absent:
  * an installer that was never built is not one that passed.
  *
@@ -498,11 +498,19 @@ export const LEG_INSTALLERS: Record<'linux' | 'win32', RegExp[]> = {
   win32: [/\.msi$/, /-setup\.exe$/],
 }
 
+/**
+ * An installer is a file directly inside `release/bundle/<kind>/` — where the bundler writes what it
+ * ships. Anything deeper is not one: Tauri 2.13 leaves the linuxdeploy tools it downloaded in
+ * `bundle/appimage/tools/` (they are AppImages that carry no app), and the unpacked `<Product>.AppDir`
+ * sits beside the installer (#4003).
+ */
+const INSTALLER_LOCATION = /[\\/]release[\\/]bundle[\\/][^\\/]+[\\/][^\\/]+$/
+
 /** Every installer under a `release/bundle/` directory in `dir` for this host; throws if a type is missing. */
 export function findInstallers(dir: string, platform: NodeJS.Platform = process.platform): string[] {
   const types = platform === 'win32' ? LEG_INSTALLERS.win32 : platform === 'linux' ? LEG_INSTALLERS.linux : undefined
   if (!types) throw new Error(`no release leg builds in-app audio on ${platform}`)
-  const all = walk(dir).filter((p) => /[\\/]release[\\/]bundle[\\/]/.test(p))
+  const all = walk(dir).filter((p) => INSTALLER_LOCATION.test(p))
   const out: string[] = []
   for (const t of types) {
     const hits = all.filter((p) => t.test(basename(p))).sort()

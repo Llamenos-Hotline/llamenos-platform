@@ -414,6 +414,14 @@ jobs:
           VOICE_TARGET: ${{ matrix.voice_target }}
         run: bun run tauri:build -- --features voice --config "apps/desktop/tauri.voice.${VOICE_TARGET}.conf.json"
 
+      # Tauri 2.13 leaves the linuxdeploy tools it downloaded (two more .AppImage files) in
+      # bundle/appimage/tools/. They are not installers: the checks below judge only what sits
+      # directly in bundle/<kind>/, but the signing, upload and flatten globs match every
+      # `*.AppImage` under bundle/, so a tool would be uploaded as a release asset (#4003).
+      - name: Drop the AppImage bundler's tools from the bundle directory
+        if: matrix.platform == 'ubuntu-22.04'
+        run: find apps/desktop/target -type d -path '*/release/bundle/appimage/tools' -prune -exec rm -rf {} +
+
       # Tauri's bundler copies a GStreamer plugin prebuilt by the Tauri project into the
       # .deb and .rpm, with no option to leave it out (#3976). It is never loaded. Prove,
       # before anything is signed, that it is the pinned upstream file the SBOM records
