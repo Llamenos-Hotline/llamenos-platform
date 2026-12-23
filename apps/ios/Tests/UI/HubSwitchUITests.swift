@@ -54,8 +54,13 @@ final class HubSwitchUITests: BaseUITest {
         }
         submitButton.tap()
 
-        // Wait for sheet to dismiss and list to reload
-        _ = find("hubs-list").waitForExistence(timeout: 10)
+        // The sheet closes once founding is done, the reader groups included: the hub
+        // list is in the hierarchy behind an open sheet, so its existence proves nothing.
+        XCTAssertTrue(
+            submitButton.waitForNonExistence(timeout: 30),
+            "The create hub sheet must close once the hub is founded"
+        )
+        XCTAssertTrue(find("hubs-list").waitForExistence(timeout: 10), "The hub list must show after the sheet closes")
         return slug
     }
 

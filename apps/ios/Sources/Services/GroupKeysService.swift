@@ -495,6 +495,28 @@ final class GroupKeysService: @unchecked Sendable {
         readerPurposes.sorted() + SealedConstants.threadChannels.map(SealedConstants.respondersSubject)
     }
 
+    /// The `create` epoch of the first purpose group the hub's chain lacks, or nil once
+    /// every purpose group exists: the first step of
+    /// ``nextGroupEpochLink(hubId:state:signerUserHead:readerPurposes:now:)``, and all that
+    /// founding a hub signs after its bundle policies (``HubChainService/foundHub(fields:)``),
+    /// so a hub's founder holds every purpose group's first epoch from the moment the hub
+    /// exists. Desktop's `nextPurposeGroupLink`.
+    func nextPurposeGroupLink(
+        hubId: String,
+        state: HubChainState,
+        signerUserHead: HubChainService.Head,
+        readerPurposes: some Collection<String>
+    ) throws -> Any? {
+        let missing = Self.hubPurposeSubjects(readerPurposes: readerPurposes).first { subject in
+            !state.groups.contains { $0.kind.rawValue == SealedConstants.purposeKind && $0.subject == subject }
+        }
+        guard let missing else { return nil }
+        return try rotate(
+            hubId: hubId, signerUserHead: signerUserHead,
+            target: ["kind": SealedConstants.purposeKind, "subject": missing], reason: "create"
+        )
+    }
+
     /// The next `group_epoch` link this device should sign in a hub whose chain it has
     /// just verified, or nil — desktop's `nextGroupEpochLink`, in the same order: first a
     /// missing purpose group (reason `create`), then a group a departed member, a replaced
@@ -511,14 +533,10 @@ final class GroupKeysService: @unchecked Sendable {
         readerPurposes: some Collection<String>,
         now: Date = Date()
     ) throws -> Any? {
-        let missing = Self.hubPurposeSubjects(readerPurposes: readerPurposes).first { subject in
-            !state.groups.contains { $0.kind.rawValue == SealedConstants.purposeKind && $0.subject == subject }
-        }
-        if let missing {
-            return try rotate(
-                hubId: hubId, signerUserHead: signerUserHead,
-                target: ["kind": SealedConstants.purposeKind, "subject": missing], reason: "create"
-            )
+        if let created = try nextPurposeGroupLink(
+            hubId: hubId, state: state, signerUserHead: signerUserHead, readerPurposes: readerPurposes
+        ) {
+            return created
         }
         if let removal = try nextRemovalEpochLink(hubId: hubId, signerUserHead: signerUserHead) { return removal }
         guard let scheduled = scheduledRotationDue(hubId: hubId, state: state, now: now) else { return nil }
