@@ -242,8 +242,10 @@ export const maintainOwnUserGroup: AdminJob = {
 
 /**
  * Resolves once `signer`'s own user group in `hubId` exists at an epoch that
- * is not rotation pending: created or rotated here if it is not, or waited for
- * if this device is already doing it (the hub's queue holds the job's run).
+ * is not rotation pending: created or rotated here if it is not. Each step
+ * decides on a fresh verification in the hub's queue, so a creation this
+ * device's job already has in flight lands first and is then found, never
+ * made twice.
  *
  * Whatever is assigned to a user is sealed to their user group (a claimed
  * conversation, #3247), and the server refuses to assign to a member who has
