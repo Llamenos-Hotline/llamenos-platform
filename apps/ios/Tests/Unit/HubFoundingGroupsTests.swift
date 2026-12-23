@@ -4,7 +4,7 @@ import XCTest
 /// A hub server for founding: it serves the founder bundles, stores a created hub's
 /// genesis, extends the chain with each append whose seq is the next one (anything else
 /// loses the head race, 409), stores the grants sent with an append, and serves the
-/// chain, the grants and the fixture's user chains back. Registered per-session.
+/// chain, the grants and the founder's user chain back. Registered per-session.
 private final class FoundingStubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var userChains: [String: [Any]] = [:]
@@ -108,21 +108,11 @@ private final class FoundingStubURLProtocol: URLProtocol {
 /// signed the genesis and the bundle policies and stopped, so the founder's device held no
 /// epoch in the hub it had just created, and the group-keys banner said "waiting for an
 /// admin to finish setup" — over the hub list HubSwitchUITests taps. Founding now creates
-/// each purpose group. Run through the real crate, as the fixture's device and user.
+/// each purpose group. Run through the real crate, as a fresh device that is its own user.
 final class HubFoundingGroupsTests: XCTestCase {
-
-    private var userChains: [String: [Any]] = [:]
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        var dir = URL(fileURLWithPath: #filePath)
-        for _ in 0..<5 { dir.deleteLastPathComponent() }   // Unit, Tests, ios, apps, <repo>
-        let url = dir.appendingPathComponent("packages/crypto/tests/fixtures/v2/group-grant.json")
-        let fixture = try XCTUnwrap(try JSONSerialization.jsonObject(with: try Data(contentsOf: url)) as? [String: Any])
-        let chain = try XCTUnwrap(fixture["chain"] as? [String: Any])
-        for c in try XCTUnwrap(chain["userChains"] as? [[[String: Any]]]) {
-            if let signer = c.first?["signerPubkey"] as? String { userChains[signer] = c }
-        }
         clearKeychain()
     }
 
@@ -140,15 +130,27 @@ final class HubFoundingGroupsTests: XCTestCase {
         keychain.delete(key: KeychainKey.groupKeyGrantOutbox)
     }
 
-    private func makeService() throws -> (service: HubChainService, api: APIService, signer: String) {
+    /// A fresh device that is its own user: it signs its user chain's genesis in the crate,
+    /// as onboarding does (`DeviceIdentityService`), and the stub serves that chain.
+    private func makeService() throws -> (service: HubChainService, api: APIService, signer: String, userChains: [String: [Any]]) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FoundingStubURLProtocol.self]
         let crypto = CryptoService()
-        try unlockAsKeyringFixtureDevice(crypto, fixture: "group-grant")
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString.lowercased(), pin: "12345678")
+        let signer = try XCTUnwrap(crypto.signingPubkeyHex)
+        let id = UUID().uuidString.lowercased()
+        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let payload = try crypto.userInitPayload()
+        let genesis = try crypto.createSigchainLink(id: id, seq: 1, prevHash: nil, timestamp: timestamp, payloadJson: payload)
+        let link: [String: Any] = [
+            "id": id, "seq": 1, "prevHash": NSNull(), "timestamp": timestamp, "payloadJson": payload,
+            "entryHash": genesis.entryHash, "signature": genesis.signature,
+            "signerPubkey": genesis.signerPubkey, "signerDeviceId": genesis.signerDeviceId,
+        ]
         let api = APIService(cryptoService: crypto, hubContext: HubContext(), sessionConfiguration: config)
         try api.configure(hubURLString: "https://hub-founding-groups.test")
         let service = HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService())
-        return (service, api, try XCTUnwrap(crypto.signingPubkeyHex))
+        return (service, api, signer, [signer: [link]])
     }
 
     /// The founder role: role management, the permission that authorises a purpose group.
@@ -176,7 +178,7 @@ final class HubFoundingGroupsTests: XCTestCase {
     }
 
     func testTheFoundersDeviceHoldsEveryPurposeGroupsFirstEpochOnceTheHubExists() async throws {
-        let (service, _, _) = try makeService()
+        let (service, _, _, userChains) = try makeService()
         FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service))
 
         _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
@@ -195,7 +197,7 @@ final class HubFoundingGroupsTests: XCTestCase {
     }
 
     func testAFoundingWhoseGroupsCouldNotBeMadeStillFoundsTheHubAndSaysTheSetupIsUnfinished() async throws {
-        let (service, api, signer) = try makeService()
+        let (service, api, signer, userChains) = try makeService()
         FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), refuseKeyringAppends: 1)
 
         // The founding does not fail: the hub exists, and its admin jobs retry the groups.
