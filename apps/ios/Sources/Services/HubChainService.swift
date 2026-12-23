@@ -607,7 +607,9 @@ final class HubChainService: @unchecked Sendable {
             guard case .behind(let servedSeq, let missing) = after else { return after }
             // The crate's `resubmit` is the held chain past the served head.
             let stalled = ResubmitStalled(hubId: hubId, servedSeq: servedSeq, heldSeq: servedSeq + missing)
+            #if DEBUG
             print("[hub-chain] \(stalled)")
+            #endif
             throw stalled
         }
     }

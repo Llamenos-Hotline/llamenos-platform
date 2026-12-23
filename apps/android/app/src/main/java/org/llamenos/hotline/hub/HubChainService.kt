@@ -611,7 +611,7 @@ class HubChainService @Inject constructor(
         if (after !is Status.Behind) return@serialised after
         // The crate's `resubmit` is the held chain past the served head.
         val stalled = ResubmitStalledException(hubId, after.servedSeq, after.servedSeq + after.resubmit.size)
-        AppLog.e("HubChainService", stalled.message ?: "re-submitting stalled", detail = "hub=$hubId")
+        AppLog.e("HubChainService", "the server is not keeping re-submitted chain links", detail = stalled.message)
         throw stalled
     }
 
