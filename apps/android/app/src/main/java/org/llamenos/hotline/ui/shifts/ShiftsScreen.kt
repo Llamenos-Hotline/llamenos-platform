@@ -50,6 +50,8 @@ import org.llamenos.hotline.model.displayStatus
 import org.llamenos.hotline.util.DateFormatUtils
 import org.llamenos.hotline.model.ShiftResponse
 import org.llamenos.protocol.SharedCreateShiftJoinRequestBodyType
+import androidx.compose.foundation.lazy.rememberLazyListState
+import org.llamenos.hotline.ui.components.HoldScrollAcrossBanners
 
 /**
  * Shifts screen showing clock in/out toggle and available shifts.
@@ -66,6 +68,8 @@ fun ShiftsScreen(
     viewModel: ShiftsViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    HoldScrollAcrossBanners(listState)
     val uiState by viewModel.uiState.collectAsState()
     val requestMicrophone = rememberMicrophoneRequest()
 
@@ -124,6 +128,7 @@ fun ShiftsScreen(
 
                 else -> {
                     LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier

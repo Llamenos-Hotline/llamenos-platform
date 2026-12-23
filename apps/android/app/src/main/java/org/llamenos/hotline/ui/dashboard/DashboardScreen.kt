@@ -65,6 +65,7 @@ import org.llamenos.hotline.ui.auth.DestructionConfirmed
 import org.llamenos.hotline.ui.auth.IdentityDestruction
 import org.llamenos.hotline.ui.notes.DecryptedNote
 import org.llamenos.hotline.ui.notes.NotesViewModel
+import org.llamenos.hotline.ui.components.HoldScrollAcrossBanners
 
 /**
  * Enhanced dashboard screen showing shift status, connection state, active calls,
@@ -115,6 +116,8 @@ fun DashboardScreen(
     banners: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    HoldScrollAcrossBanners(scrollState)
     val uiState by viewModel.uiState.collectAsState()
     val notesUiState by notesViewModel.uiState.collectAsState()
     val requestMicrophone = rememberMicrophoneRequest()
@@ -216,7 +219,7 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // Error card (dismissible). First, so a failed action is seen even when the active

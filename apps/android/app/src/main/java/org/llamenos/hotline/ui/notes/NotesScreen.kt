@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
 import org.llamenos.hotline.model.CustomFieldDef
 import org.llamenos.hotline.util.DateFormatUtils
+import org.llamenos.hotline.ui.components.HoldScrollAcrossBanners
 
 /**
  * Notes list screen showing all decrypted notes with pull-to-refresh.
@@ -73,6 +74,7 @@ fun NotesScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
+    HoldScrollAcrossBanners(listState)
     val filteredNotes = uiState.filteredNotes
 
     // Paginate when reaching the end of the list
