@@ -184,16 +184,17 @@ final class HubFoundingGroupsTests: XCTestCase {
         _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         let hubId = FoundingStubURLProtocol.hubId
 
-        // The founding links, then one `group_epoch` per purpose group, each landed.
-        let types = FoundingStubURLProtocol.linkTypes
-        XCTAssertEqual(Array(types.prefix(2)), ["genesis", "policy"])
-        XCTAssertEqual(types.filter { $0 == "group_epoch" }.count, try purposeGroupCount(service, hubId))
-        // Switching to the hub verifies its chain and loads its keyring.
+        // Switching to the hub verifies its chain and loads its keyring, as the hub list does.
         guard case .verified = try await service.load(hubId: hubId) else { return XCTFail("The founder's chain must verify") }
         let keys = service.groupKeys
         XCTAssertTrue(keys.isLoaded(hubId: hubId))
-        XCTAssertEqual(keys.heldEpochs(hubId: hubId).count, try purposeGroupCount(service, hubId))
         XCTAssertNil(notice(keys, hubId), "A hub's creator must not be told they wait for an admin")
+
+        // The founding links, then one `group_epoch` per purpose group, each landed and held here.
+        let types = FoundingStubURLProtocol.linkTypes
+        XCTAssertEqual(Array(types.prefix(2)), ["genesis", "policy"])
+        XCTAssertEqual(types.filter { $0 == "group_epoch" }.count, try purposeGroupCount(service, hubId))
+        XCTAssertEqual(keys.heldEpochs(hubId: hubId).count, try purposeGroupCount(service, hubId))
     }
 
     func testAFoundingWhoseGroupsCouldNotBeMadeStillFoundsTheHubAndSaysTheSetupIsUnfinished() async throws {
