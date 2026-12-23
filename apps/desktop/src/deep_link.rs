@@ -81,12 +81,17 @@ fn well_formed_anchor(value: &str) -> bool {
         return false;
     };
     let hub_ok = (1..=64).contains(&hub.len())
-        && hub.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-')
+        && hub
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-')
         && !hub.starts_with('-');
     let seq_ok = (1..=16).contains(&seq.len())
         && seq.bytes().all(|b| b.is_ascii_digit())
         && !seq.starts_with('0');
-    let hash_ok = hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let hash_ok = hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     hub_ok && seq_ok && hash_ok
 }
 
@@ -104,7 +109,10 @@ pub fn parse_invite_url(url: &Url) -> Option<InviteLink> {
         .query_pairs()
         .find(|(name, _)| name == "code" || name == "token")
         .and_then(|(_, value)| canonical_invite_code(&value))?;
-    let mut anchors = url.query_pairs().filter(|(name, _)| name == "anchor").map(|(_, value)| value);
+    let mut anchors = url
+        .query_pairs()
+        .filter(|(name, _)| name == "anchor")
+        .map(|(_, value)| value);
     let anchor = match (anchors.next(), anchors.next()) {
         (None, _) => None,
         (Some(only), None) if well_formed_anchor(&only) => Some(only.into_owned()),
@@ -159,11 +167,17 @@ mod tests {
         let a = anchor();
         assert_eq!(
             parse_link(&format!("llamenos://hub-invite?code={CODE}&anchor={a}")),
-            Some(InviteLink { code: CODE.to_string(), anchor: Some(a.clone()) })
+            Some(InviteLink {
+                code: CODE.to_string(),
+                anchor: Some(a.clone())
+            })
         );
         assert_eq!(
             parse_link(&format!("llamenos://hub-invite?code={CODE}")),
-            Some(InviteLink { code: CODE.to_string(), anchor: None })
+            Some(InviteLink {
+                code: CODE.to_string(),
+                anchor: None
+            })
         );
     }
 
@@ -190,7 +204,10 @@ mod tests {
         for url in [
             format!("llamenos://hub-invite?code={CODE}&anchor={a}&anchor={a}"),
             format!("llamenos://hub-invite?code={CODE}&anchor={a}&anchor=junk"),
-            format!("llamenos://hub-invite?anchor={a}&code={CODE}&anchor=hub-2.9.{}", "d".repeat(64)),
+            format!(
+                "llamenos://hub-invite?anchor={a}&code={CODE}&anchor=hub-2.9.{}",
+                "d".repeat(64)
+            ),
         ] {
             assert_eq!(parse_link(&url), None, "{url} must be refused");
         }
@@ -237,7 +254,10 @@ mod tests {
     #[test]
     fn the_code_is_handed_over_once() {
         let pending = PendingInvite::default();
-        let invite = InviteLink { code: CODE.to_string(), anchor: Some(anchor()) };
+        let invite = InviteLink {
+            code: CODE.to_string(),
+            anchor: Some(anchor()),
+        };
         pending.set(invite.clone());
         assert_eq!(pending.take(), Some(invite));
         assert_eq!(pending.take(), None);
