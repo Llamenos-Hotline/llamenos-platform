@@ -171,13 +171,9 @@ class BaseUITest: XCTestCase {
     /// `hubId` launches into a hub other than the class's shared one — for a scenario that
     /// needs a hub in a state no other test in the class has touched.
     ///
-    /// The device holds no epoch of the hub's `members` group at launch: a hub-vocabulary
-    /// write refuses (`error_no_hub_key`) until it does. ``grantMembersGroup(hubId:)`` after
-    /// the launch plays the hub admin's app granting it. This user is a hub admin, though,
-    /// so in a hub with no `members` group its own app creates one once the session is
-    /// established (`AdminJobRunner.maintainGroups`) and holds that epoch. A scenario that
-    /// needs a device without the epoch creates the group with
-    /// ``grantMembersGroup(hubId:)`` BEFORE launching, so the grant misses this user.
+    /// The device holds no epoch of the hub's `members` group at launch, exactly like a member
+    /// no admin has granted one yet: a hub-vocabulary write refuses (`error_no_hub_key`).
+    /// ``grantMembersGroup(hubId:)`` plays the hub admin's app granting it.
     func launchAsAdminWithAPI(hubId: String? = nil) {
         launchConnected(["--test-admin"], hubId: hubId)
     }

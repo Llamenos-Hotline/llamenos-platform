@@ -139,30 +139,18 @@ final class TagsUITests: BaseUITest {
     /// The other half of the same instrument: a device no admin has granted the hub's
     /// `members` group must say so and store nothing, rather than succeed or fall silent.
     ///
-    /// The member a real hub has in this state: another admin created the `members` group
-    /// before this user joined, and no device holding its epoch has granted it to them yet.
-    /// The hub is this test's own, and its `members` group is created — by the test admin,
-    /// who plays that other admin — BEFORE this launch's user is signed in. Both halves are
-    /// needed:
-    ///   - The group must exist. This launch's user is a hub admin, and an admin's app
-    ///     creates every purpose group the hub lacks (`maintain-groups`, run on every
-    ///     member hub once the session is established), so in a hub with no `members`
-    ///     group the app makes one, holds its first epoch, and the save succeeds.
-    ///   - It must be made before this user joins. An epoch made while the group had a
-    ///     member (the founder) is not rotation pending when another joins, so this
-    ///     device's own jobs neither rotate it nor grant it: only a device that holds the
-    ///     epoch can grant it, and only the test admin's does.
+    /// The hub is this test's own. A grant is addressed to the member's per-user key, which
+    /// every device of that user opens, so once any test in the class has granted `members`
+    /// (`testAdminCreatesATagWithLabelAndColor` does) a later launch of the same admin holds
+    /// the epoch and the save succeeds. Only a hub no grant has touched has none to hold.
     func testCreatingATagWithoutTheHubKeyIsRefusedAndStoresNothing() {
         let label = "nokey\(Int(Date().timeIntervalSince1970))"
         var hubId = ""
-        given("I am authenticated as admin on a device of a hub whose members group another admin made and nobody has granted me") {
+        given("I am authenticated as admin on a device of a hub whose members group nobody has granted") {
             guard let fresh = TestAdminAPI.createHub(
                 name: "ios-tags-nokey-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
             ) else { return }
             hubId = fresh
-            // Before the launch: the grant reaches only the hub's members at this moment,
-            // the founder, and this launch's user is not one yet.
-            grantMembersGroup(hubId: hubId)
             launchAsAdminWithAPI(hubId: hubId)
         }
         when("I try to create a tag") {
