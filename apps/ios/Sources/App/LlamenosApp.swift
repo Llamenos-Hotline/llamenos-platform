@@ -60,51 +60,35 @@ struct LlamenosApp: App {
                 } else if appState.isDeviceWiped {
                     DeviceWipeReceiptView(reason: appState.deviceWipeReason)
                 } else {
-                    ContentView()
-                        .environment(appState)
-                        .environment(router)
-                        .environment(hubContext)
-                        // The banners inset the content's safe area instead of sitting above
-                        // it in a stack. A banner can appear at any moment — the group-keys
-                        // one does when the user switches to a hub this device holds no keys
-                        // in yet — and in a stack it shrank the content from the top, so a
-                        // scrolled list moved down under the user's finger and the row they
-                        // had just tapped went off-screen. An inset grows the scroll view's
-                        // content inset instead: what is on screen stays where it is, and the
-                        // banner covers the top of the content, which still scrolls into view.
-                        .safeAreaInset(edge: .top, spacing: 0) {
-                            VStack(spacing: 0) {
-                                // Soft-update banner (dismissible)
-                                if appState.showUpdateBanner {
-                                    UpdateBanner(onDismiss: {
-                                        appState.showUpdateBanner = false
-                                    })
-                                }
-
-                                if let failure = appState.wakeKeyService.registrationError {
-                                    DeviceRegistrationBanner(message: failure)
-                                }
-
-                                if let failure = appState.permissionService.refreshFailure {
-                                    PermissionsRefreshBanner(failure: failure)
-                                }
-
-                                HubChainBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
-
-                                GroupKeysBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
-
-                                if appState.authStatus == .unlocked {
-                                    PendingAccessBanner(apiService: appState.apiService)
-                                }
-                            }
-                            // Content scrolls under the inset, and the banners' tints are
-                            // translucent: an opaque ground keeps them legible. The ground
-                            // stays inside the stack's own frame (`ignoresSafeAreaEdges: []`):
-                            // left to its default it reaches into every safe area, the
-                            // keyboard's included, and a text field in a sheet over this view
-                            // then got a caret but never a keyboard.
-                            .background(Color.brandBackground, ignoresSafeAreaEdges: [])
+                    VStack(spacing: 0) {
+                        // Soft-update banner (dismissible)
+                        if appState.showUpdateBanner {
+                            UpdateBanner(onDismiss: {
+                                appState.showUpdateBanner = false
+                            })
                         }
+
+                        if let failure = appState.wakeKeyService.registrationError {
+                            DeviceRegistrationBanner(message: failure)
+                        }
+
+                        if let failure = appState.permissionService.refreshFailure {
+                            PermissionsRefreshBanner(failure: failure)
+                        }
+
+                        HubChainBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
+
+                        GroupKeysBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
+
+                        if appState.authStatus == .unlocked {
+                            PendingAccessBanner(apiService: appState.apiService)
+                        }
+
+                        ContentView()
+                            .environment(appState)
+                            .environment(router)
+                            .environment(hubContext)
+                    }
                 }
             }
             .onAppear {

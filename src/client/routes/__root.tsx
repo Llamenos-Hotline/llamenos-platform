@@ -5,7 +5,7 @@ import { queryClient } from '@/lib/query-client'
 import { useAuth } from '@/lib/auth'
 import { useConfig, useHasMessaging } from '@/lib/config'
 import { useTheme } from '@/lib/theme'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { setServerEventKeys } from '@/lib/platform'
 import { needsServerAddress } from '@/lib/api-config'
 import { useInviteDeepLink } from '@/lib/use-invite-deep-link'
@@ -20,7 +20,6 @@ import { useReportAssigneeRewrap } from '@/lib/report-assignee-rewrap'
 import { CommandPalette, triggerCommandPalette } from '@/components/command-palette'
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog'
 import { NoteSheet } from '@/components/note-sheet'
-import { useHoldScrollPosition } from '@/lib/use-hold-scroll-position'
 import { useKeyboardShortcuts } from '@/lib/use-keyboard-shortcuts'
 import { LanguageSelect } from '@/components/language-select'
 import { LogoMark } from '@/components/logo-mark'
@@ -323,11 +322,6 @@ function AuthenticatedLayout() {
   // an assignment must be served whatever screen the admin is on.
   useReportAssigneeRewrap()
   useKeyboardShortcuts()
-  // A banner appearing or going must not move the page under the user's
-  // pointer (#2961: the group-keys banner appears after a hub switch).
-  const bannersRef = useRef<HTMLDivElement>(null)
-  const mainRef = useRef<HTMLElement>(null)
-  useHoldScrollPosition(bannersRef, mainRef)
 
   // Close sidebar on navigation
   useEffect(() => {
@@ -545,17 +539,15 @@ function AuthenticatedLayout() {
 
       {/* Main content */}
       <div className="flex flex-1 flex-col overflow-hidden">
-        <div ref={bannersRef} className="shrink-0">
-          <UpdateChecker />
-          <TextInputPrivacyNotice />
-          <NotificationPromptBanner />
-          <IncidentBanner />
-          <HubChainBanner />
-          <GroupKeysBanner />
-          <HubKeysDoorbell />
-          <PendingAccessNotice />
-          <AdminJobRunner />
-        </div>
+        <UpdateChecker />
+        <TextInputPrivacyNotice />
+        <NotificationPromptBanner />
+        <IncidentBanner />
+        <HubChainBanner />
+        <GroupKeysBanner />
+        <HubKeysDoorbell />
+        <PendingAccessNotice />
+        <AdminJobRunner />
 
         {/* Mobile top bar */}
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-background px-4 py-3 md:hidden">
@@ -568,7 +560,7 @@ function AuthenticatedLayout() {
           </div>
         </header>
 
-        <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto bg-background p-4 md:p-6" key={currentHubId}>
+        <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto bg-background p-4 md:p-6" key={currentHubId}>
           <ErrorBoundary scope="page">
             <Outlet />
           </ErrorBoundary>

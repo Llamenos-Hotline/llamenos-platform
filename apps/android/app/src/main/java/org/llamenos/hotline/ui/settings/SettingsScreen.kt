@@ -91,7 +91,6 @@ import org.llamenos.hotline.ui.auth.DestructionConfirmed
 import org.llamenos.hotline.ui.auth.IdentityDestruction
 import org.llamenos.hotline.ui.auth.PIN_MAX_LENGTH
 import org.llamenos.hotline.ui.components.PINPad
-import org.llamenos.hotline.ui.components.HoldScrollAcrossBanners
 
 /**
  * Supported language with ISO code and native label.
@@ -199,8 +198,6 @@ fun SettingsScreen(
     onCallPreferenceEvent: (CallPreferenceEvent) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val scrollState = rememberScrollState()
-    HoldScrollAcrossBanners(scrollState)
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showPanicWipeDialog by remember { mutableStateOf(false) }
     val sensitiveCopy = rememberSensitiveCopy()
@@ -433,7 +430,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .verticalScroll(scrollState)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

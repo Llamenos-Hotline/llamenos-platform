@@ -46,8 +46,6 @@ import org.llamenos.hotline.R
 import org.llamenos.hotline.util.DateFormatUtils
 import org.llamenos.protocol.SharedConversation
 import org.llamenos.protocol.SharedReportResponseStatus
-import androidx.compose.foundation.lazy.rememberLazyListState
-import org.llamenos.hotline.ui.components.HoldScrollAcrossBanners
 
 /**
  * Conversations list screen showing all E2EE messaging conversations.
@@ -66,8 +64,6 @@ fun ConversationsScreen(
     onNavigateToDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
-    HoldScrollAcrossBanners(listState)
     val uiState by viewModel.uiState.collectAsState()
 
     Scaffold(
@@ -177,7 +173,6 @@ fun ConversationsScreen(
 
                     else -> {
                         LazyColumn(
-                            state = listState,
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
