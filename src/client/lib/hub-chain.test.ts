@@ -1415,9 +1415,10 @@ describe('founding a hub (#3247 review)', () => {
     return CATALOG_VERSION
   }
 
-  it("the founder holds every purpose group's first epoch as soon as the hub exists, so no banner says it waits for an admin", async () => {
+  it("the founder holds every purpose group's first epoch once the founding's group step ends, so no banner says it waits for an admin", async () => {
     const catalogVersion = await serveNewHubs()
-    const { hub } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+    const { hub, groups } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+    await groups
     // The founding links, then a `create` epoch for every purpose group, each stored with its grants.
     const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
     const rotations = (mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate)
@@ -1432,6 +1433,25 @@ describe('founding a hub (#3247 review)', () => {
     expect(document.querySelector('[data-alert-kind="waiting-for-admin"]')).toBeNull()
   })
 
+  // The create-hub dialog waits on foundHub. It used to wait for every group
+  // link too, about a dozen round trips, so on a slow link it hung (#4000).
+  it('answers once the hub and its policies are committed, before any group link, and reports the groups as they land', async () => {
+    const catalogVersion = await serveNewHubs()
+    let release!: () => void
+    mocks.epochGate = new Promise<void>(resolve => { release = resolve })
+    const { hub, groups } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+    const total = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).length
+    // The hub and its bundle policy are on the server; no group link has landed.
+    expect((mocks.appended as { rotate?: string }[]).filter(l => l.rotate)).toEqual([])
+    await vi.waitFor(() => expect(groupKeysPendingWork(hub.id)?.foundingGroups).toEqual({ created: 0, total }))
+
+    release()
+    await groups
+    expect((mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate && l.reason === 'create')).toHaveLength(total)
+    // The step has ended: no progress is left behind for the hub's row.
+    expect(groupKeysPendingWork(hub.id)?.foundingGroups).toBeNull()
+  })
+
   it("the setup wizard's founding of the first hub creates the purpose groups too", async () => {
     const catalogVersion = await serveNewHubs()
     // As SetupWizard founds the first hub: it signs the genesis, the server stores it
@@ -1439,7 +1459,7 @@ describe('founding a hub (#3247 review)', () => {
     const id = crypto.randomUUID()
     const { genesis, policies } = await signGenesis(id, SIGNER)
     await createHub({ id, name: 'First hub', genesis })
-    await completeFounding(id, genesis, policies)
+    await (await completeFounding(id, genesis, policies)).groups
     const subjects = (await import('@shared/permissions')).hubPurposeGroups(catalogVersion).map(g => g.subject)
     expect((mocks.appended as { rotate?: string; reason?: string }[]).filter(l => l.rotate).map(l => `${l.reason}:${l.rotate}`))
       .toEqual(subjects.map(s => `create:${s}`))
@@ -1451,7 +1471,9 @@ describe('founding a hub (#3247 review)', () => {
     mocks.appendFails = [undefined, new ApiError(503, '{"error":"unavailable"}')]
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      const { hub } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+      const { hub, groups } = await foundHub(SIGNER, { name: 'New hub', timezone: 'UTC' })
+      await groups
+      expect(groupKeysPendingWork(hub.id)?.foundingGroups ?? null).toBeNull()
       expect(logged).toHaveBeenCalledWith(expect.stringContaining('founding could not create the reader groups'), expect.any(ApiError))
       // Until a job run makes the groups, the founder is told the setup is unfinished.
       await loadHubChain(hub.id)

@@ -99,6 +99,20 @@ export interface GroupKeysPendingWork {
    * the member could read as rotation pending (derived, never a stale flag).
    */
   rekeyFailures: RekeyFailure[]
+  /**
+   * While this device creates the reader groups of a hub it has just founded
+   * (#4000): how many of the purpose groups the founding creates the verified
+   * chain carries, of how many. Read from the chain before each group's link,
+   * and cleared when the step ends — landed, or stopped and left to
+   * `maintain-groups` — so it is never a stale flag.
+   */
+  foundingGroups: FoundingGroupsProgress | null
+}
+
+/** {@link GroupKeysPendingWork.foundingGroups}: `created` of the `total` purpose groups a founding creates. */
+export interface FoundingGroupsProgress {
+  created: number
+  total: number
 }
 
 /** A removal re-key that did not finish: whose removal, and the error that stopped it. */
@@ -239,7 +253,7 @@ export async function dismissErasureRevocations(hubId: string): Promise<void> {
 }
 
 function notePending(hubId: string, patch: Partial<GroupKeysPendingWork>): void {
-  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [] }
+  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [], foundingGroups: null }
   pendingWork.set(hubId, { ...prev, ...patch })
   changed(hubId)
 }
@@ -258,6 +272,23 @@ export function noteRekey(hubId: string, removed: string, outcome: 'running' | '
   if (outcome === 'running') rekeying.push(removed)
   else if (outcome !== 'landed') rekeyFailures.push({ user: removed, error: describeError(outcome.failed) })
   notePending(hubId, { rekeying, rekeyFailures })
+}
+
+/**
+ * Record how far this device's founding of `hubId` has got with its reader
+ * groups, as the verified `state` shows it, or `null` when the step has ended
+ * (#4000). Not recorded while locked: locking dropped this state, and the
+ * founding's group step stops with the keyring.
+ */
+export function noteFoundingGroups(hubId: string, state: HubChainState | null): void {
+  if (state === null) {
+    if (pendingWork.get(hubId)?.foundingGroups) notePending(hubId, { foundingGroups: null })
+    return
+  }
+  if (keyringUser() === null) return
+  const wanted = hubPurposeGroups(catalogVersionOf(state))
+  const created = wanted.filter(target => state.groups.some(g => g.kind === target.kind && g.subject === target.subject)).length
+  notePending(hubId, { foundingGroups: { created, total: wanted.length } })
 }
 
 function describeError(err: unknown): string {
