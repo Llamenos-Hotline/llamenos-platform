@@ -2590,10 +2590,18 @@ mod v2_vector_tests {
                 .unwrap()
                 .try_into()
                 .unwrap();
+            // The signing and KEM seeds are drawn from a seeded stream under a
+            // public label: no vector reads them, and no literal stands in for a key.
+            let mut stream = crate::vectors::rng("hpke-wrap test-kdf recipient device");
+            let mut draw = || {
+                let mut seed = [0u8; 32];
+                rand_chacha::rand_core::Rng::fill_bytes(&mut stream, &mut seed);
+                seed
+            };
             let secrets = DeviceSecrets {
-                signing_seed: [0; 32],
+                signing_seed: draw(),
                 encryption_seed,
-                kem_seed: [0; 32],
+                kem_seed: draw(),
             };
             let state_of = DeviceKeyState::of("v2-vectors", &secrets);
             let mut guard = state().lock().unwrap();
