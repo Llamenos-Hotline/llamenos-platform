@@ -5049,5 +5049,11 @@
     },
     "rekeyingRefusal": "Hub yo'o nchiñu llave tándi'i nxiko iin miembro. Ña ki'in nda'a: ndukú tuku iin xiin.",
     "adminMemberlessRefusal": "Hub yo'o koo administrador, ña kuu chuva'a ni iin tutu ña tee ní (tu'un ña sá'a ñayuu ña káná nu tu'un ña íyo xa, chuva'a va). Iin miembro ña kuu kunda'a roles kuni kuni ta'u iin rol administrador nda'a iin miembro ña íyo."
+  },
+  "oneTap": {
+    "notLocked": "Not locked. Tap Lock again.",
+    "logoutNotStarted": "Log out did not start. Tap Log Out again.",
+    "panicWipeNotStarted": "Emergency wipe did not start. Tap it again.",
+    "callNotEnded": "Call not ended. Tap Hang Up again."
   }
 }

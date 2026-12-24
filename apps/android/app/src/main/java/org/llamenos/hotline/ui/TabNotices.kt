@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import org.llamenos.hotline.ui.components.holdHeightWhilePressed
 
 /**
  * The hub notices above a tab other than the dashboard, and the tab below them.
@@ -20,6 +21,9 @@ import androidx.compose.ui.platform.testTag
  * own list. On CI's 320x640dp emulator, the Shifts tab then had room for the clock card and
  * one day header, and the volunteer's seeded shift was never drawn. So the notices get at
  * most [TAB_NOTICES_MAX_SHARE] of the height and scroll inside it. The tab keeps the rest.
+ *
+ * The notices are held at their height while a finger is down (#4065): one that lands
+ * mid-tap would otherwise move the tab's controls out from under the finger.
  *
  * The dashboard does not use this: its notices scroll with the page (#4025).
  */
@@ -34,6 +38,9 @@ internal fun NoticesAboveTab(
         Column(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
+                    // A notice landing while a finger is down waits for the finger to lift, so it
+                    // cannot move the tab (Settings → Lock among it) under a tap (#4065).
+                    .holdHeightWhilePressed()
                     .heightIn(max = noticesMax)
                     .verticalScroll(rememberScrollState())
                     .testTag("tab-hub-notices"),

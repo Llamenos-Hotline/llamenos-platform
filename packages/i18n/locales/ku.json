@@ -5043,5 +5043,11 @@
     },
     "rekeyingRefusal": "Ev hub piştî rakirina endamekî kilîtên xwe diguherîne. Tiştek nehat şandin: piştî demekê dîsa biceribîne.",
     "adminMemberlessRefusal": "Ev hub ti rêvebir tune ye, ji ber vê yekê tiştê ku tu dinivîsî nayê tomarkirin (peyamên bangkeran di axaftinên heyî de hê jî tên tomarkirin). Endamekî ku dikare rolan birêve bibe divê roleke rêvebir bide endamekî heyî."
+  },
+  "oneTap": {
+    "notLocked": "Nehat kilîtkirin. Dîsa li Kilît Bike bitikîne.",
+    "logoutNotStarted": "Derketin dest pê nekir. Dîsa li Derkeve bitikîne.",
+    "panicWipeNotStarted": "Paqijkirina acîl dest pê nekir. Dîsa lê bitikîne.",
+    "callNotEnded": "Bang neqediya. Dîsa li Biqede bitikîne."
   }
 }

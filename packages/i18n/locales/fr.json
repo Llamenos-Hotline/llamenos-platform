@@ -5045,5 +5045,11 @@
     },
     "rekeyingRefusal": "Ce hub change ses clés après le retrait d'un membre. Rien n'a été envoyé : réessayez dans un instant.",
     "adminMemberlessRefusal": "Ce hub n'a pas d'administrateur : rien de ce que vous écrivez ne peut être enregistré (les messages des appelants dans les conversations existantes le sont toujours). Un membre qui peut gérer les rôles doit donner un rôle d'administrateur à un membre existant."
+  },
+  "oneTap": {
+    "notLocked": "Non verrouillé. Appuyez à nouveau sur Verrouiller.",
+    "logoutNotStarted": "La déconnexion n'a pas démarré. Appuyez à nouveau sur Déconnexion.",
+    "panicWipeNotStarted": "L'effacement d'urgence n'a pas démarré. Appuyez à nouveau.",
+    "callNotEnded": "Appel non terminé. Appuyez à nouveau sur Raccrocher."
   }
 }

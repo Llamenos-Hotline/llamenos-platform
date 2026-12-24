@@ -5044,5 +5044,11 @@
     },
     "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin.",
     "adminMemberlessRefusal": "Bu hub'ın yöneticisi yok, bu yüzden yazdığınız hiçbir şey kaydedilemez (arayanların mevcut konuşmalardaki mesajları ise kaydedilmeye devam eder). Rolleri yönetebilen bir üye, mevcut bir üyeye yönetici rolü vermelidir."
+  },
+  "oneTap": {
+    "notLocked": "Kilitlenmedi. Kilitle'ye yeniden dokunun.",
+    "logoutNotStarted": "Çıkış başlamadı. Çıkış yap'a yeniden dokunun.",
+    "panicWipeNotStarted": "Acil silme başlamadı. Yeniden dokunun.",
+    "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun."
   }
 }

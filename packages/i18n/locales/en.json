@@ -5039,5 +5039,11 @@
     },
     "rekeyingRefusal": "This hub is re-keying after a member was removed. Nothing was sent: try again in a moment.",
     "adminMemberlessRefusal": "This hub has no admin, so nothing you write can be saved (a caller's messages on existing threads still are). A member who can manage roles must give an existing member an admin role."
+  },
+  "oneTap": {
+    "notLocked": "Not locked. Tap Lock again.",
+    "logoutNotStarted": "Log out did not start. Tap Log Out again.",
+    "panicWipeNotStarted": "Emergency wipe did not start. Tap it again.",
+    "callNotEnded": "Call not ended. Tap Hang Up again."
   }
 }

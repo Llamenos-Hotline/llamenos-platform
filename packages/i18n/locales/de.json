@@ -5045,5 +5045,11 @@
     },
     "rekeyingRefusal": "Dieser Hub wechselt nach dem Entfernen eines Mitglieds seine Schlüssel. Es wurde nichts gesendet: Versuche es gleich noch einmal.",
     "adminMemberlessRefusal": "Dieser Hub hat keinen Admin, daher kann nichts gespeichert werden, was du schreibst (Nachrichten von Anrufenden in bestehenden Unterhaltungen werden weiterhin gespeichert). Ein Mitglied, das Rollen verwalten darf, muss einem bestehenden Mitglied eine Admin-Rolle geben."
+  },
+  "oneTap": {
+    "notLocked": "Nicht gesperrt. Tippen Sie erneut auf Sperren.",
+    "logoutNotStarted": "Die Abmeldung wurde nicht gestartet. Tippen Sie erneut auf Abmelden.",
+    "panicWipeNotStarted": "Die Notfalllöschung wurde nicht gestartet. Tippen Sie erneut darauf.",
+    "callNotEnded": "Anruf nicht beendet. Tippen Sie erneut auf Auflegen."
   }
 }
