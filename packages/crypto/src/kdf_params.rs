@@ -324,6 +324,21 @@ mod tests {
         }
     }
 
+    /// The committed file is what the generator produces from its public inputs
+    /// (credential, a public rng label per case, the parameters). `.gitleaks.toml`
+    /// allows each `keyHex` / `keyMaterial` value in it by exact value, on the
+    /// strength of that: a value that did not come from these inputs would be a
+    /// secret hiding behind the allowance. The generator never overwrites the file
+    /// here — it only has to reproduce the pinned values.
+    #[test]
+    fn committed_file_is_what_the_generator_produces() {
+        assert_eq!(
+            load(),
+            generate(),
+            "the fixture is not what the generator produces from its public inputs"
+        );
+    }
+
     #[test]
     fn every_parameter_set_derives_its_pinned_key() {
         let f = load();
