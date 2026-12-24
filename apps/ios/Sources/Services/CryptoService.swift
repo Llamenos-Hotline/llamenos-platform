@@ -518,24 +518,41 @@ final class CryptoService: @unchecked Sendable {
     }
 
     // MARK: - PUK Operations
+    //
+    // The PUK seed never reaches Swift (#4041): create and unwrap load it into the
+    // Rust session, rotate takes it from there. Every call takes the crate's PUK chain
+    // request — the user chain as served plus `heldHead`, the head this device
+    // persisted (`DeviceIdentityService.pukChainRequestJson`) — and Rust refuses a
+    // served chain that does not extend it (`puk_head_not_extended`, #4042).
 
     /// Create the initial PUK (generation 1), sealed to this device at the address
-    /// its user's chain names for its keys. `chainJson` is the crate's user-chain
-    /// request (`{links}`); the answer's `deviceId` is the address to store the
-    /// envelope under — the chain's id for this device, not its local one, which
-    /// differs on a device restored from a backup (#4036).
+    /// its user's chain names for its keys, and load its seed into the Rust session.
+    /// `chainJson` is the crate's PUK chain request (`{links, heldHead}`); the answer
+    /// (`{pukState, envelope, deviceId}`) carries no seed, and its `deviceId` is the
+    /// address to store the envelope under — the chain's id for this device, not its
+    /// local one, which differs on a device restored from a backup (#4036).
     func createInitialPuk(chainJson: String) throws -> String {
         guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
         return try ffiMobilePukCreate(chainJson: chainJson)
     }
 
-    /// Unwrap a PUK seed sealed to this device. The puk-seed shape binds the
-    /// sigchain device id the user's chain (`chainJson`, the crate's `{links}`
-    /// request) names for this device's keys, which Rust reads from the verified
-    /// chain — never the local device id (#4036).
-    func unwrapPukSeed(envelope: HpkeEnvelope, chainJson: String) throws -> String {
+    /// Unwrap a PUK seed sealed to this device into the Rust session; the seed is not
+    /// returned. The puk-seed shape binds the sigchain device id the user's chain
+    /// (`chainJson`, the crate's PUK chain request) names for this device's keys,
+    /// which Rust reads from the verified chain — never the local device id (#4036).
+    func unwrapPukSeed(envelope: HpkeEnvelope, chainJson: String) throws {
         guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
-        return try mobilePukUnwrapSeed(envelope: envelope, chainJson: chainJson)
+        try mobilePukUnwrapSeed(envelope: envelope, chainJson: chainJson)
+    }
+
+    /// Rotate the PUK from the seed loaded in the Rust session (generation `oldGen`),
+    /// sealed to every active device of the user's chain at the address that chain
+    /// names for it. Rust picks the recipients from the verified chain, never this
+    /// app, and clears the loaded seed afterwards: unwrap this device's own new
+    /// envelope to load the new generation.
+    func rotatePuk(oldGen: UInt32, chainJson: String) throws -> RotatePukResult {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        return try mobilePukRotate(oldGen: oldGen, chainJson: chainJson)
     }
 
     // MARK: - Sigchain Operations

@@ -25,7 +25,7 @@ import type {
   SignedIntent,
   RecoveryApproval,
   SigchainVerifiedState,
-  SigchainVerifyRequest,
+  PukChainRequest,
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, SealedTier, V2ClientOps, V2OpenTierRequest, V2SealTierRequest } from '@protocol/schemas/sealed'
@@ -111,7 +111,7 @@ export type TauriIpcCommand =
   | 'recovery_share_contribute_from_state'
   | 'recovery_share_liveness_proof_from_state'
   | 'recovery_group_reconstruct_from_shares'
-  | 'recovery_group_decrypt'
+  | 'recovery_group_load_puk_seed'
   | 'device_import_and_load'
   | 'generate_backup_from_state'
   | 'generate_recovery_key'
@@ -453,12 +453,18 @@ export function shapeContentAadHex(shape: Shape): Promise<string> {
 }
 
 // ── PUK (Per-User Key) ─────────────────────────────────────────────
+//
+// The PUK seed never enters JavaScript (#4041): create and open load it into
+// Rust CryptoState, rotate takes it from there. Every call takes a
+// `PukChainRequest` — the user chain as served and `heldHead`, the head this
+// device persisted (`user-identity.ts` `pukChainRequest`) — and Rust refuses a
+// served chain that does not extend it (`puk_head_not_extended`, #4042).
 
 /**
  * Create the initial PUK (generation 1), sealed to this device's X25519 key at
  * the address its user's chain (`chain`, verified in Rust) names for its keys.
  */
-export async function pukCreateFromState(chain: SigchainVerifyRequest): Promise<PukCreateResult> {
+export async function pukCreateFromState(chain: PukChainRequest): Promise<PukCreateResult> {
   if (useTauri) {
     return tauriInvoke<PukCreateResult>('puk_create_from_state', { chain })
   }
@@ -467,13 +473,12 @@ export async function pukCreateFromState(chain: SigchainVerifyRequest): Promise<
 
 /**
  * Rotate the PUK to a new generation using the seed stored in CryptoState,
- * sealed to every active device of the user chain `chain` (the
- * `verifySigchain` request) at the address that chain names for it. Rust
- * picks the recipients from the verified chain — the webview never names
- * them — and refuses unless this device is an active device of that chain.
- * The PUK seed NEVER enters JavaScript — it stays in Rust throughout the rotation.
+ * sealed to every active device of the user chain `chain` at the address that
+ * chain names for it. Rust picks the recipients from the verified chain — the
+ * webview never names them — and refuses unless this device is an active
+ * device of that chain.
  */
-export async function pukRotateFromState(oldGen: number, chain: SigchainVerifyRequest): Promise<PukRotateResult> {
+export async function pukRotateFromState(oldGen: number, chain: PukChainRequest): Promise<PukRotateResult> {
   if (useTauri) {
     return tauriInvoke<PukRotateResult>('puk_rotate_from_state', { oldGen, chain })
   }
@@ -481,10 +486,10 @@ export async function pukRotateFromState(oldGen: number, chain: SigchainVerifyRe
 }
 
 /**
- * Unwrap a PUK seed from an HPKE envelope and store it in CryptoState.
- * The PUK seed NEVER enters JavaScript — it goes from HPKE decryption straight to state.
+ * Unwrap a PUK seed from an HPKE envelope and store it in CryptoState: it goes
+ * from HPKE decryption straight to state.
  */
-export async function pukUnwrapSeedFromState(envelope: KeyEnvelope, chain: SigchainVerifyRequest): Promise<void> {
+export async function pukUnwrapSeedFromState(envelope: KeyEnvelope, chain: PukChainRequest): Promise<void> {
   if (useTauri) {
     // The puk-seed shape binds the ID the user's chain names for this device;
     // Rust verifies `chain` and reads it from there, never the local id (#4036).
@@ -1983,15 +1988,16 @@ export async function recoveryGroupReconstructFromShares(
 }
 
 /**
- * Decrypt a payload using the recovery group key stored in CryptoState.
- * The key is zeroized after use (one-shot).
- * Returns only the decrypted plaintext hex — key material never enters JS.
+ * Load the PUK seed sealed to the recovery group (an HPKE envelope as JSON)
+ * into CryptoState, opened with the recovery group key reconstructed from
+ * shares. The key is one-shot, and the seed never enters JS (#4041): Rust holds
+ * it for `pukRotateFromState`.
  */
-export async function recoveryGroupDecrypt(ciphertextJson: string): Promise<string> {
+export async function recoveryGroupLoadPukSeed(envelopeJson: string): Promise<void> {
   if (useTauri) {
-    return tauriInvoke<string>('recovery_group_decrypt', { ciphertextHex: ciphertextJson })
+    return tauriInvoke<void>('recovery_group_load_puk_seed', { envelopeJson })
   }
-  throw new Error('WASM recovery group decrypt not yet implemented')
+  throw new Error('WASM recovery group PUK seed load not yet implemented')
 }
 
 // ── Updater platform support ─────────────────────────────────────────

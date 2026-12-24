@@ -68,11 +68,27 @@ describe('v2 hpke-wrap vectors through the server binding', () => {
     expect(f.negatives.length).toBe(10)
   })
 
+  // A PUK seed never crosses the C ABI (#4041): the server binding refuses the
+  // seed shapes before HPKE runs, even with the right key and AAD. The crate
+  // opens those vectors itself (packages/crypto ffi_server.rs, ffi_v3.rs), and
+  // the JS mirror opens them in unit/v2-vectors-mock.test.ts.
+  const SEED_SHAPES: readonly Shape[] = ['puk-seed', 'recovery-puk-seed']
+
   for (const p of f.positives) {
+    if (SEED_SHAPES.includes(p.shape)) {
+      it(`refuses to open ${p.shape}: the seed never crosses the C ABI`, () => {
+        expect(reasonOf(() => shapeOpen(p.shape, secret, p.aadFields, p.envelope))).toBe('invalid_input')
+      })
+      continue
+    }
     it(`opens ${p.shape}`, () => {
       expect(bytesToHex(shapeOpen(p.shape, secret, p.aadFields, p.envelope))).toBe(p.plaintextHex)
     })
   }
+
+  it('refuses exactly the seed shapes', () => {
+    expect(f.positives.filter(p => SEED_SHAPES.includes(p.shape)).map(p => p.shape)).toEqual([...SEED_SHAPES])
+  })
 
   for (const n of f.negatives) {
     it(`refuses ${n.name} with ${n.expect}`, () => {

@@ -21,18 +21,27 @@ mod common;
 
 use std::hint::black_box;
 
-use criterion::{criterion_group, BenchmarkId, Criterion, Throughput};
+use criterion::{criterion_group, BatchSize, BenchmarkId, Criterion, Throughput};
 use llamenos_core::case_record::{self, CasePurpose};
 use llamenos_core::device_keys::{
     sign_bytes, unlock_device_keys, verify_signature, xwing_decapsulation_key, xwing_public_key,
 };
-use llamenos_core::hub_chain::verify_hub_chain;
+use llamenos_core::grants;
+use llamenos_core::group_keys::{GroupRef, Keyring};
+use llamenos_core::hub_chain::{verify_hub_chain, ChainHead, HubChainInput};
+use llamenos_core::index_key;
+use llamenos_core::sealed::{self, DocRef, ReaderSecret, Recipient, SealedTier, Tier};
 use llamenos_core::shape::{self, Shape};
 use llamenos_core::sigchain::verify_sigchain;
+use llamenos_core::thread_key;
 use llamenos_core::{padding, sframe};
 use sha2::{Digest, Sha256};
 use x_wing::{Decapsulate, EncapsulationKey};
 
+use common::v2::{
+    device_n, epoch_secret, v2_hub, V2Hub, FORMAT, HUB, SUBJECT_ADMIN, SUBJECT_MEMBERS,
+    SUBJECT_RESPONDERS,
+};
 use common::{
     assert_production_kdf, bytes, device, encrypted_device, hub_chain, readers, sealed_summaries,
     sigchain, signing_pubkey_hex, text, x25519_pubkey_hex, BENCH_PIN,
@@ -204,7 +213,7 @@ fn chains(c: &mut Criterion) {
 
     let mut g = c.benchmark_group("hub_chain_verify");
     g.sample_size(20);
-    for n in [100usize, 470] {
+    for n in [100usize, 470, 1000, 2500, 5000] {
         let input = hub_chain(n);
         g.bench_with_input(BenchmarkId::from_parameter(n), &input, |b, i| {
             b.iter(|| verify_hub_chain(black_box(i)).expect("verify"))
@@ -241,7 +250,316 @@ fn records(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, hpke, xwing, aead, argon2id, signatures, hashing, chains, records);
+// ── Format 2: reader groups (#3386) ──────────────────────────────────
+//
+// The operations `instructions.rs` counts (group `v2`), at the sizes it runs, and
+// at the larger ones the gate does not: a year of history per hub for
+// `adopt_grants` (300 grants), 200 members of 2 devices for `pending_grants`, 300
+// held epochs for `load_hub`, and 500 and 2,000 records for the list. Operations
+// that consume their fixture (adopting, minting, rotating) take a fresh one per
+// iteration.
+
+fn fixed_recipients(n: usize) -> Vec<Recipient> {
+    (0..n)
+        .map(|i| {
+            let rid = format!("{i:032x}");
+            Recipient {
+                hk: sealed::HeaderKind::Group as u8,
+                pk: llamenos_core::kem::pk_hex_from_sk(FORMAT, &epoch_secret(&rid, 1)).expect("pk"),
+                rid,
+                epoch: 1,
+                format: FORMAT,
+            }
+        })
+        .collect()
+}
+
+fn fixed_head() -> ChainHead {
+    ChainHead {
+        seq: 40,
+        hash: "ab".repeat(32),
+    }
+}
+
+fn working(hub: &V2Hub) -> Keyring {
+    hub.keyring(&hub.working_set())
+}
+
+fn v2_tiers(c: &mut Criterion) {
+    let doc = DocRef {
+        hub: HUB.into(),
+        type_ref: "case".into(),
+        doc: "doc-1".into(),
+        schema_version: 1,
+        thread: None,
+    };
+    let pt = bytes(180);
+    let mut g = c.benchmark_group("v2_seal_tier_180B");
+    for n in [1usize, 4, 8] {
+        let recipients = fixed_recipients(n);
+        g.bench_with_input(BenchmarkId::from_parameter(n), &recipients, |b, r| {
+            b.iter(|| sealed::seal_tier(FORMAT, &doc, Tier::Summary, &pt, r, &fixed_head()))
+        });
+    }
+    g.finish();
+
+    let recipients = fixed_recipients(1);
+    let sealed_one =
+        sealed::seal_tier(FORMAT, &doc, Tier::Summary, &pt, &recipients, &fixed_head())
+            .expect("seal");
+    let sk = epoch_secret(&recipients[0].rid, 1);
+    c.bench_function("v2_open_tier_180B", |b| {
+        b.iter(|| {
+            sealed::open_tier(
+                FORMAT,
+                &doc,
+                Tier::Summary,
+                &sealed_one.blob,
+                &sealed_one.headers[0],
+                &ReaderSecret {
+                    format: FORMAT,
+                    sk: &sk,
+                },
+            )
+        })
+    });
+
+    let hub = v2_hub(10, 2, 40, false);
+    let kr = working(&hub);
+    let groups = [hub.purpose(SUBJECT_ADMIN), hub.purpose(SUBJECT_MEMBERS)];
+    let doc = hub.doc("doc-1");
+    let sealed_two = kr
+        .seal_tier(&doc, Tier::Summary, &pt, &groups, &[])
+        .expect("seal");
+    c.bench_function("v2_keyring_open_tier_180B", |b| {
+        b.iter(|| {
+            kr.open_tier(
+                FORMAT,
+                &doc,
+                Tier::Summary,
+                &sealed_two.blob,
+                &sealed_two.headers,
+            )
+        })
+    });
+
+    let mut g = c.benchmark_group("v2_keyring_open_list");
+    g.sample_size(10);
+    for n in [50usize, 100, 500, 2000] {
+        let tiers: Vec<(DocRef, SealedTier)> = (0..n)
+            .map(|i| {
+                let d = hub.doc(&format!("doc-{i}"));
+                let s = kr
+                    .seal_tier(&d, Tier::Summary, &pt, &groups, &[])
+                    .expect("seal");
+                (d, s)
+            })
+            .collect();
+        g.bench_with_input(BenchmarkId::from_parameter(n), &tiers, |b, tiers| {
+            b.iter(|| {
+                for (d, s) in tiers {
+                    kr.open_tier(FORMAT, d, Tier::Summary, &s.blob, &s.headers)
+                        .expect("open");
+                }
+            })
+        });
+    }
+    g.finish();
+
+    let admin = hub.purpose(SUBJECT_ADMIN);
+    let one = kr
+        .seal_tier(&doc, Tier::Summary, &pt, std::slice::from_ref(&admin), &[])
+        .expect("seal");
+    c.bench_function("v2_rewrap_header_one", |b| {
+        b.iter(|| kr.rewrap(FORMAT, &doc, Tier::Summary, &one.headers[0], &admin))
+    });
+}
+
+fn v2_grants(c: &mut Criterion) {
+    let hub = v2_hub(10, 2, 40, false);
+    let ctx = hub.context();
+    let group = V2Hub::group_id(SUBJECT_MEMBERS);
+    let epoch = hub.current_epoch(SUBJECT_MEMBERS);
+    let rkey = hub.admin.first().kem_pubkey();
+    let grant = hub.grant(&ctx, group, epoch, &rkey);
+    let device = device_n(1);
+    let mut g = c.benchmark_group("v2_grant");
+    g.bench_function("seal", |b| b.iter(|| hub.grant(&ctx, group, epoch, &rkey)));
+    g.bench_function("verify", |b| {
+        b.iter_batched(
+            || hub.context(),
+            |ctx| grants::verify_grant(&ctx, &grant),
+            BatchSize::SmallInput,
+        )
+    });
+    g.bench_function("open", |b| {
+        b.iter_batched(
+            || hub.context(),
+            |ctx| grants::open_grant(&ctx, &grant, &device.kem_seed),
+            BatchSize::SmallInput,
+        )
+    });
+    g.finish();
+
+    // One year of history per hub: about 300 epochs of the `members` group.
+    let big = v2_hub(10, 2, 470, false);
+    let mut g = c.benchmark_group("v2_adopt_grants");
+    g.sample_size(10);
+    for n in [1u64, 50, 300] {
+        let grants = big.grants_for_admin(&big.newest_member_epochs(n));
+        g.bench_with_input(BenchmarkId::from_parameter(n), &grants, |b, grants| {
+            b.iter_batched(
+                || {
+                    let mut kr = Keyring::new();
+                    kr.load_hub(&big.input).expect("load");
+                    kr
+                },
+                |mut kr| kr.adopt_grants(&device, HUB, grants),
+                BatchSize::LargeInput,
+            )
+        });
+    }
+    g.finish();
+
+    let mut g = c.benchmark_group("v2_pending_grants");
+    g.sample_size(10);
+    for members in [10usize, 50, 200] {
+        let hub = v2_hub(members, 2, 4 + members + 3, false);
+        let kr = working(&hub);
+        g.bench_with_input(BenchmarkId::from_parameter(members), &hub, |b, hub| {
+            b.iter(|| kr.pending_grants(hub.admin.first(), &hub.admin.user, HUB, &[]))
+        });
+    }
+    g.finish();
+
+    let hub = v2_hub(10, 2, 40, false);
+    let mut g = c.benchmark_group("v2_rotate_group");
+    g.sample_size(10);
+    g.bench_function("purpose", |b| {
+        b.iter_batched(
+            || working(&hub),
+            |mut kr| {
+                kr.rotate_group(
+                    hub.admin.first(),
+                    &hub.admin.user,
+                    &hub.admin.head(),
+                    HUB,
+                    &hub.purpose(SUBJECT_MEMBERS),
+                    &hub.rotation_reason,
+                    None,
+                )
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    g.finish();
+}
+
+fn v2_threads(c: &mut Criterion) {
+    let hub = v2_hub(10, 2, 40, false);
+    let ctx = hub.context();
+    let readers: Vec<GroupRef> = vec![hub.purpose(SUBJECT_RESPONDERS), hub.purpose(SUBJECT_ADMIN)];
+    let recipients: Vec<Recipient> = [SUBJECT_RESPONDERS, SUBJECT_ADMIN]
+        .iter()
+        .map(|s| {
+            ctx.current_recipient(V2Hub::group_id(s))
+                .expect("recipient")
+        })
+        .collect();
+    let mut g = c.benchmark_group("v2_thread");
+    g.bench_function("mint_generation_1_server", |b| {
+        b.iter(|| thread_key::mint_generation_1(&ctx, "conv-1", FORMAT, &recipients))
+    });
+    g.bench_function("mint_gen_2", |b| {
+        b.iter_batched(
+            || working(&hub),
+            |mut kr| {
+                kr.mint_thread(
+                    hub.admin.first(),
+                    &hub.admin.user,
+                    HUB,
+                    "conv-1",
+                    2,
+                    &readers,
+                )
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    let generation = working(&hub)
+        .mint_thread(
+            hub.admin.first(),
+            &hub.admin.user,
+            HUB,
+            "conv-1",
+            2,
+            &readers,
+        )
+        .expect("mint");
+    g.bench_function("adopt_gen_2", |b| {
+        b.iter_batched(
+            || working(&hub),
+            |mut kr| kr.adopt_thread(HUB, &generation),
+            BatchSize::LargeInput,
+        )
+    });
+    g.bench_function("verify_record_gen_2", |b| {
+        b.iter(|| thread_key::verify_record(&ctx, &generation.record, FORMAT))
+    });
+    g.bench_function("check_reader_set_gen_2", |b| {
+        b.iter(|| thread_key::check_reader_set(&generation))
+    });
+    g.bench_function("check_signer_reads_gen_2", |b| {
+        b.iter(|| thread_key::check_signer_reads(&ctx, &generation))
+    });
+    g.finish();
+
+    let hub = v2_hub(10, 2, 40, true);
+    let ctx = hub.context();
+    let group = V2Hub::group_id(SUBJECT_MEMBERS);
+    let key = hub.index_key.expect("index key");
+    let wrap = index_key::wrap_index_key(&ctx, group, 1, 1, &key).expect("wrap");
+    let sk = epoch_secret(group, 1);
+    let mut g = c.benchmark_group("v2_index_key");
+    g.bench_function("wrap_v1", |b| {
+        b.iter(|| index_key::wrap_index_key(&ctx, group, 1, 1, &key))
+    });
+    g.bench_function("open_v1", |b| {
+        b.iter(|| index_key::open_index_key(&ctx, &wrap, &sk))
+    });
+    g.finish();
+}
+
+fn v2_load_hub(c: &mut Criterion) {
+    let hub = v2_hub(10, 2, 470, false);
+    let mut g = c.benchmark_group("v2_load_hub_links_470");
+    g.sample_size(10);
+    for held in [1u64, 30, 300] {
+        let kr_chain: (Keyring, &HubChainInput) =
+            (hub.keyring(&hub.newest_member_epochs(held)), &hub.input);
+        let (mut kr, input) = kr_chain;
+        g.bench_function(BenchmarkId::new("epochs", held), |b| {
+            b.iter(|| kr.load_hub(input))
+        });
+    }
+    g.finish();
+}
+
+criterion_group!(
+    benches,
+    hpke,
+    xwing,
+    aead,
+    argon2id,
+    signatures,
+    hashing,
+    chains,
+    records,
+    v2_tiers,
+    v2_grants,
+    v2_threads,
+    v2_load_hub
+);
 
 /// Refuses to measure at anything but production KDF cost, and prints the host
 /// conditions, before a single fixture is built.

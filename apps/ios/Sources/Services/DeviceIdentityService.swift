@@ -44,6 +44,7 @@ final class DeviceIdentityService {
         case kemMismatch
         case chainRolledBack
         case unreadableHead
+        case noHeldHead
 
         var errorDescription: String? {
             switch self {
@@ -52,6 +53,7 @@ final class DeviceIdentityService {
             case .kemMismatch: return "The verified sigchain names a different X-Wing key for this device than the one it holds"
             case .chainRolledBack: return "The server's sigchain does not extend the head this device verified"
             case .unreadableHead: return "The sigchain head this device recorded cannot be read"
+            case .noHeldHead: return "No verified sigchain head is held for this user: a PUK operation needs one"
             }
         }
     }
@@ -90,11 +92,9 @@ final class DeviceIdentityService {
         if try await own.resubmitLost(user: user, served: try rawLinks(links)) {
             links = try await sigchain(of: user)
         }
-        if let known = try verifiedHead(of: user) {
-            guard known.seq >= 1, known.seq <= links.count, links[known.seq - 1].hash == known.hash else {
-                throw IdentityError.chainRolledBack
-            }
-        }
+        // Never take a server's word that the chain shrank: a chain that does not
+        // extend the head this device verified is a rollback or a fork.
+        try assertExtendsVerifiedHead(user: user, links)
         // Initialised means a puk_epoch: an empty chain, or a genesis-only one an
         // earlier attempt left when the envelope POST or the epoch append failed,
         // is finished here rather than verified as if it were done.
@@ -102,7 +102,7 @@ final class DeviceIdentityService {
             links = try await initialiseIdentity(user: user, kem: kem, from: links)
         }
         let verified = try verifyAuthorises(user: user, links)
-        try recordHead(user: user, verified)
+        try recordHead(user: user, verified, links: links)
         if verified.headSeq == links.count { try own.store(user: user, links: try rawLinks(links)) }
         try assertNamesHeldKemKey(verified, user: user, kem: kem)
         verifiedKemKey = kem
@@ -146,10 +146,20 @@ final class DeviceIdentityService {
             try await appendSigned(user: user, type: .genesis, payloadJson: genesis, head: nil)
             chain = try await sigchain(of: user)
         }
-        try assertNamesHeldKemKey(try verifyAuthorises(user: user, chain), user: user, kem: kem)
+        let verified = try verifyAuthorises(user: user, chain)
+        try assertNamesHeldKemKey(verified, user: user, kem: kem)
+        // The PUK is bound to the head this device holds (#4042): the chain just
+        // verified is recorded first — only if it extends any head held, which
+        // recordHead checks again, since `chain` may be a re-fetch — and Rust
+        // refuses to create over a served chain that does not extend it.
+        try recordHead(user: user, verified, links: chain)
+        if verified.headSeq == chain.count {
+            try OwnUserChain(keychainService: keychainService, apiService: apiService, cryptoService: cryptoService)
+                .store(user: user, links: try rawLinks(chain))
+        }
 
         // The envelope is stored BEFORE the chain claims the PUK, so a chain never
-        // names a PUK whose seed was lost.
+        // names a PUK whose seed was lost. The seed stays in Rust (#4041).
         struct PukCreated: Decodable {
             struct State: Decodable { let generation: Int; let signPubkeyHex: String; let dhPubkeyHex: String }
             let pukState: State
@@ -158,7 +168,7 @@ final class DeviceIdentityService {
             let deviceId: String
         }
         let puk = try JSONDecoder().decode(
-            PukCreated.self, from: Data(try cryptoService.createInitialPuk(chainJson: try chainRequestJson(chain)).utf8)
+            PukCreated.self, from: Data(try cryptoService.createInitialPuk(chainJson: try pukChainRequestJson(user: user, links: chain)).utf8)
         )
         let body = DistributePukEnvelopesBody(envelopes: [
             DistributePukEnvelopesBodyEnvelope(
@@ -228,10 +238,18 @@ final class DeviceIdentityService {
         String(decoding: try JSONEncoder().encode(links), as: UTF8.self)
     }
 
-    /// The crate's user-chain request (`{links}`) for `links`, as the server served them.
-    private func chainRequestJson(_ links: [SigchainResponseLink]) throws -> String {
-        let json = try cryptoLinksJson(links)
-        return "{\"links\":\(json)}"
+    /// The crate's PUK chain request for `links`, `user`'s chain as the server serves
+    /// it: `{links, heldHead}`, where `heldHead` is the head this device recorded for
+    /// `user` (`KeychainKey.sigchainHead`). Every PUK operation (create, unwrap,
+    /// rotate, `pukAddresses`) takes it, and Rust refuses a served chain that is not
+    /// that head or a strict extension of it (`puk_head_not_extended`, #4042), so a
+    /// chain cut short before a `device_remove` never re-admits the removed device.
+    /// With no head held for `user` there is nothing to bind to: it throws
+    /// `IdentityError.noHeldHead`.
+    func pukChainRequestJson(user: String, links: [SigchainResponseLink]) throws -> String {
+        guard let held = try verifiedHead(of: user) else { throw IdentityError.noHeldHead }
+        let head = try json(["userPubkey": user, "seq": held.seq, "hash": held.hash])
+        return "{\"links\":\(try cryptoLinksJson(links)),\"heldHead\":\(head)}"
     }
 
     /// The server's links as the JSON objects it served — the shape `OwnUserChain` holds
@@ -272,7 +290,27 @@ final class DeviceIdentityService {
         return parts[0]
     }
 
-    private func recordHead(user: String, _ verified: SigchainVerifiedState) throws {
+    /// Refuse `links` unless they carry the head this device verified for `user` at
+    /// its seq — the held head itself or a strict extension of it (#2496, #3729).
+    /// With no head held there is nothing to extend. An unreadable or another
+    /// user's head throws (`verifiedHead(of:)`).
+    private func assertExtendsVerifiedHead(user: String, _ links: [SigchainResponseLink]) throws {
+        guard let known = try verifiedHead(of: user) else { return }
+        guard known.seq >= 1, known.seq <= links.count,
+              links[known.seq - 1].seqNo == known.seq, links[known.seq - 1].hash == known.hash
+        else {
+            throw IdentityError.chainRolledBack
+        }
+    }
+
+    /// Record `verified`, the state of `links` just verified in Rust, as the head
+    /// this device holds for `user`. Monotonic (#4047): `links` must extend the head
+    /// already held (`assertExtendsVerifiedHead`), or nothing is recorded and it
+    /// throws — every chain recorded here, including one re-fetched after this
+    /// device's own append, is checked, so a server cannot move the held head to a
+    /// fork or back below it between two fetches.
+    private func recordHead(user: String, _ verified: SigchainVerifiedState, links: [SigchainResponseLink]) throws {
+        try assertExtendsVerifiedHead(user: user, links)
         try keychainService.storeString("\(user):\(verified.headSeq):\(verified.headHash)", key: KeychainKey.sigchainHead)
     }
 }
