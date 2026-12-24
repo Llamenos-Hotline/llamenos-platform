@@ -545,7 +545,11 @@ export class GroupKeysService {
   }
 
   private async documentWork(tx: Tx, ctx: WorkContext, after: string | null, limit: number): Promise<HeaderWorkResponse> {
-    const stale = ctx.view.groups.map(g => and(eq(sealedDocumentHeaders.rid, g.group), lt(sealedDocumentHeaders.epoch, g.epoch)))
+    // A tier needs the pass when a header is below its group's current epoch,
+    // or names a lapsed group, whose header never is but stays pending (F2a).
+    const stale = ctx.view.groups.map(g => ctx.view.lapsed.has(g.group)
+      ? eq(sealedDocumentHeaders.rid, g.group)
+      : and(eq(sealedDocumentHeaders.rid, g.group), lt(sealedDocumentHeaders.epoch, g.epoch)))
     // One key per tier, in a byte order: `typeRef ␟ docId ␟ tier` (US is outside the id profile).
     const key = sql<string>`(${sealedDocumentHeaders.typeRef} || chr(31) || ${sealedDocumentHeaders.docId} || chr(31) || ${sealedDocumentHeaders.tier}::text) COLLATE "C"`
     const tiers = stale.length === 0 ? [] : await tx.selectDistinct({ key, typeRef: sealedDocumentHeaders.typeRef, docId: sealedDocumentHeaders.docId, tier: sealedDocumentHeaders.tier })
