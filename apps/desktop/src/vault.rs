@@ -520,10 +520,7 @@ mod tests {
             "hub-1": { "head": { "seq": 2, "hash": "22" }, "links": [{ "seq": 1 }, { "seq": 2 }] },
         });
         vault.set(HUB_CHAIN_LINKS_RECORD, held.clone()).unwrap();
-        assert_eq!(
-            vault.get(HUB_CHAIN_LINKS_RECORD).unwrap(),
-            Some(held.clone())
-        );
+        assert_eq!(vault.get(HUB_CHAIN_LINKS_RECORD).unwrap(), Some(held.clone()));
 
         vault.delete(HUB_CHAIN_LINKS_RECORD).unwrap();
         assert_eq!(vault.get(HUB_CHAIN_LINKS_RECORD).unwrap(), None);

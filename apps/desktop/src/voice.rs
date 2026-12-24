@@ -907,11 +907,9 @@ mod tests {
         );
         let requests = server.requests.lock().unwrap();
         assert!(requests[0].starts_with("GET /api/telephony/sip-token "));
-        assert!(
-            requests[0]
-                .to_lowercase()
-                .contains("authorization: bearer tok")
-        );
+        assert!(requests[0]
+            .to_lowercase()
+            .contains("authorization: bearer tok"));
     }
 
     #[test]
