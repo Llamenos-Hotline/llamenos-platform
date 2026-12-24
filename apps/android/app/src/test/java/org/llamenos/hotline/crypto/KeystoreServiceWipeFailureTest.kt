@@ -69,6 +69,8 @@ class KeystoreServiceWipeFailureTest {
         every { editor.clear() } returns editor
         every { editor.putInt(any(), any()) } returns editor
         every { editor.putLong(any(), any()) } returns editor
+        every { editor.putString(any(), any()) } returns editor
+        every { prefs.contains(any()) } returns false
         every { editor.apply() } just runs
         mockkConstructor(MasterKey.Builder::class)
         every { anyConstructed<MasterKey.Builder>().build() } returns mockk()
@@ -81,6 +83,11 @@ class KeystoreServiceWipeFailureTest {
 
     @After
     fun tearDown() = unmockkAll()
+
+    /** Opens the store, as the first read of a launch does. */
+    private fun open(service: KeystoreService) {
+        service.contains(KeystoreService.KEY_ENCRYPTED_KEYS)
+    }
 
     @Test
     fun `a remote wipe that never reaches the disk is retried once, reported, and the user is told`() {
@@ -141,14 +148,13 @@ class KeystoreServiceWipeFailureTest {
         // The next launch, on a disk that writes again.
         commits = 0
         commitsSucceedOn(1)
-        val nextLaunch = KeystoreService(context)
-        nextLaunch.finishPendingWipe()
+        val nextLaunch = KeystoreService(context).also(::open)
 
-        assertEquals("the interrupted wipe is run again", 1, commits)
+        assertEquals("the interrupted wipe is run again as the store opens", 1, commits)
         assertFalse(nextLaunch.wipeIncomplete.value)
 
         // And once it is done, it is never run again.
-        KeystoreService(context).finishPendingWipe()
+        open(KeystoreService(context))
         assertEquals(1, commits)
     }
 
@@ -157,8 +163,7 @@ class KeystoreServiceWipeFailureTest {
         commitsSucceedOn(null)
         assertFalse(service.wipeAll())
 
-        val nextLaunch = KeystoreService(context)
-        nextLaunch.finishPendingWipe()
+        val nextLaunch = KeystoreService(context).also(::open)
 
         assertEquals("two attempts per run", 4, commits)
         assertTrue(nextLaunch.wipeIncomplete.value)
@@ -168,9 +173,27 @@ class KeystoreServiceWipeFailureTest {
     fun `nothing is wiped at launch when no wipe was interrupted`() {
         commitsSucceedOn(1)
 
-        service.finishPendingWipe()
+        open(service)
 
         assertEquals(0, commits)
+    }
+
+    @Test
+    fun `a wipe still pending in this run is retried before anything new is stored, and then forgotten`() {
+        commitsSucceedOn(null)
+        assertFalse("a logout whose clear failed", service.clear())
+
+        // The user enrolls again in the same run, on a disk that writes again.
+        commits = 0
+        commitsSucceedOn(1)
+        service.store(KeystoreService.KEY_ENCRYPTED_KEYS, "the new identity")
+
+        assertEquals("the pending wipe went first", 1, commits)
+        verify { editor.putString(KeystoreService.KEY_ENCRYPTED_KEYS, "the new identity") }
+
+        // The next launch must not wipe the new identity.
+        open(KeystoreService(context))
+        assertEquals(1, commits)
     }
 
     @Test

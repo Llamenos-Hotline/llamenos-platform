@@ -113,7 +113,7 @@ class KeystoreService @Inject constructor(
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        ).also(::finishPendingWipe)
     }
 
     private val _wipeIncomplete = MutableStateFlow(false)
@@ -137,41 +137,48 @@ class KeystoreService @Inject constructor(
      * keys are still on the device. Synchronous because a lock that follows may end the
      * process (#4065), and a write still queued then never reaches the disk.
      */
-    private fun clearToDisk(what: String): Boolean {
-        if (prefs.edit().clear().commit() || prefs.edit().clear().commit()) {
-            if (pendingWipe.contains(KEY_WIPE_PENDING)) pendingWipe.edit().remove(KEY_WIPE_PENDING).commit()
+    private fun clearToDisk(what: String, target: SharedPreferences = prefs): Boolean {
+        // Written ahead of the clear, apart from the store, so a clear that fails, or a process
+        // that dies part-way through it, is finished the next time the store opens.
+        pendingWipe.edit().putBoolean(KEY_WIPE_PENDING, true).commit()
+        if (target.edit().clear().commit() || target.edit().clear().commit()) {
+            pendingWipe.edit().remove(KEY_WIPE_PENDING).commit()
             return true
         }
         AppLog.e(TAG, "$what did not reach the disk; the stored keys remain")
-        // Kept outside the store whose write failed, so the next launch still finishes it.
-        pendingWipe.edit().putBoolean(KEY_WIPE_PENDING, true).commit()
         _wipeIncomplete.value = true
         return false
     }
 
     /**
-     * Records a clear that did not reach the disk ([clearToDisk]). Plain preferences, apart
-     * from the store, and holding nothing but the flag: a wipe the user or an admin asked for
+     * Whether a clear has not yet reached the disk ([clearToDisk]). Plain preferences, apart
+     * from the store, holding nothing but the flag: a wipe the user or an admin asked for
      * stays asked for until it is done.
      */
     private val pendingWipe: SharedPreferences by lazy {
         context.getSharedPreferences(PENDING_WIPE_PREFS, Context.MODE_PRIVATE)
     }
 
+    private fun wipePending(): Boolean = pendingWipe.getBoolean(KEY_WIPE_PENDING, false)
+
     /**
-     * Finishes a clear an earlier run could not get to the disk. Called at launch, before
-     * anything reads the store: the keys left behind are ones someone asked to destroy, so
-     * the app must not offer to unlock them. A clear that fails again tells the user
-     * ([wipeIncomplete]).
+     * Finishes a clear an earlier run did not get to the disk, as the store opens (once per
+     * process, before anything reads it): the keys left behind are ones someone asked to
+     * destroy, so the app must never offer to unlock them. A clear that fails again tells the
+     * user ([wipeIncomplete]).
      */
-    fun finishPendingWipe() {
-        if (pendingWipe.getBoolean(KEY_WIPE_PENDING, false)) clearToDisk("Finishing an interrupted wipe")
+    private fun finishPendingWipe(store: SharedPreferences) {
+        if (wipePending()) clearToDisk("Finishing an interrupted wipe", store)
     }
 
     /**
      * Store a string value under the given key. The value is encrypted at rest.
      */
     override fun store(key: String, value: String) {
+        // A wipe still pending in this run (its clear failed) is retried before anything new
+        // goes in. Done, it no longer threatens what is stored next; failed again, the user
+        // has been told, and the next launch wipes again.
+        if (wipePending()) clearToDisk("Finishing a wipe before storing")
         prefs.edit().putString(key, value).apply()
     }
 
