@@ -931,6 +931,15 @@ pub(crate) fn generate_hub_chain() -> Value {
         None,
         "chain_invalid_body",
     );
+    // #3729 F1: the link is itself a `device` cause, so `restore` — the
+    // reason that says nothing on the chain made the rotation due — may not
+    // stand for it, even though no earlier link pinned the removal.
+    neg(
+        "reason-restore-acknowledging-a-removal",
+        carol_epoch2("restore"),
+        None,
+        "chain_invalid_body",
+    );
 
     // #3725 round 2: one rotation answers several causes, and the reason it
     // signs is the first that applies (device, then removal, then
@@ -1647,7 +1656,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 47);
+    assert_eq!(negatives.len(), 48);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());
@@ -1734,8 +1743,15 @@ fn rotation_pending_reason_is_the_reason_the_verifier_accepts() {
             })
             .collect();
         let scheduled = verified.state.rotations.iter().any(|p| p.group == group);
+        // The verifier takes `device` beyond the derived cause only at a link
+        // that is the first to pin its signer's own device removal, by a
+        // signer who could hold the epoch: such a link is itself a `device`
+        // cause, so a reason that says no cause applies — `restore`,
+        // `schedule` — is refused there (#3729 F1).
+        let acknowledges = accepted.contains("device") && derived != Some("device");
         let mut allowed: BTreeSet<&str> = match derived {
             Some(reason) => [reason].into(),
+            None if acknowledges => ["device"].into(),
             None if scheduled => ["restore", "schedule"].into(),
             None => ["restore"].into(),
         };
@@ -1743,6 +1759,12 @@ fn rotation_pending_reason_is_the_reason_the_verifier_accepts() {
             accepted.is_superset(&allowed),
             "{name}: derived {derived:?}, accepted {accepted:?}"
         );
+        if acknowledges {
+            assert!(
+                !accepted.contains("restore") && !accepted.contains("schedule"),
+                "{name}: a link pinning its signer's device removal accepted a no-cause reason: {accepted:?}"
+            );
+        }
         allowed.insert("device");
         assert!(
             accepted.is_subset(&allowed),
@@ -1752,7 +1774,7 @@ fn rotation_pending_reason_is_the_reason_the_verifier_accepts() {
     }
     // Every reason-* rotation case above: if a case stops being found, this
     // count says so.
-    assert_eq!(checked, 25, "rotations checked");
+    assert_eq!(checked, 26, "rotations checked");
 }
 
 /// #3725: an epoch made at the very link that first pins its signer's device

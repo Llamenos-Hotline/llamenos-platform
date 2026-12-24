@@ -503,11 +503,22 @@ export async function nextGroupEpochLink(hubId: string, state: HubChainState, si
 }
 
 /**
+ * The crate's rotation-pending list for `hubId`, judged against the server's
+ * grant index: an epoch whose grants a restore lost is unheld, listed with
+ * reason `restore` unless the chain derives a cause, and sealed to by nothing
+ * until it is rotated (#3729). The crate decides; this only fetches the index.
+ */
+async function rotationPendingNow(signer: string, hubId: string): Promise<V2RotationPending[]> {
+  const { existing } = await getGrantIndex(hubId)
+  return (await v2Call(signer, 'rotationPending', { hub: hubId, existing })).pending
+}
+
+/**
  * The groups the crate calls rotation pending in `hubId` now (the one
- * departed-holder computation), kept for the admin view.
+ * departed-holder computation, and every unheld epoch), kept for the admin view.
  */
 export async function refreshRotationPending(hubId: string): Promise<V2RotationPending[]> {
-  const { pending } = await v2Call(user(), 'rotationPending', { hub: hubId })
+  const pending = await rotationPendingNow(user(), hubId)
   // A failed re-key is shown until the crate no longer calls any group its
   // member could read rotation pending: someone else's device, or this one's
   // job run, has rotated it since.
@@ -521,8 +532,9 @@ export async function refreshRotationPending(hubId: string): Promise<V2RotationP
  * The next rotation this device may sign among the pending groups `due`
  * accepts, or `null`. A user group is left to its subject's device. The
  * rotation signs the reason the crate derived for it (`device`, `removal` or
- * `first_member`, #3725): the verifier refuses any other, so the audit trail
- * records a join as a join and a removal as a removal.
+ * `first_member`, #3725; `restore` for an epoch the grant index leaves unheld
+ * with no other cause, #3729): the verifier refuses any other, so the audit
+ * trail records a join as a join and a removal as a removal.
  */
 export async function nextRemovalEpochLink(
   hubId: string,
@@ -587,7 +599,8 @@ export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, 
   if (!state.groups.some(g => g.kind === 'user' && g.subject === signer)) {
     return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { kind: 'user', subject: signer }, reason: 'create' })
   }
-  const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
+  // An unheld own user group is due too (#3729 rule 9): only this device may rotate it.
+  const pending = await rotationPendingNow(signer, hubId)
   const own = pending.find(p => p.kind === 'user' && p.subject === signer)
   if (!own) return null
   return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: own.group }, reason: own.reason })

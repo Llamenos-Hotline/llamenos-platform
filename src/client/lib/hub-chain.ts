@@ -46,7 +46,7 @@ import type { V2Rotation, V2RotationPending } from '@protocol/schemas/sealed'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain, redeemInvite } from './api'
 import { getDevicePubkeys, getHubChainAnchor, getHubChainHeld, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor, setHubChainHeld } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
-import { heldOwnUserChain, initializeUserIdentity, recordVerifiedHead, resubmitLostOwnLinks, servedOwnChain, toCryptoSigchainLink } from './user-identity'
+import { heldOwnUserChain, initializeUserIdentity, recordVerifiedHead, replayLostUserLinks, resubmitLostOwnLinks, servedOwnChain, toCryptoSigchainLink } from './user-identity'
 import type { HubWriteResponse } from '@protocol/schemas/provider-setup'
 import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
@@ -375,7 +375,8 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
   // HubChainService and Android HubChainService do): a timed-out, 5xx or 429
   // sigchain request is "could not check", and must reject — never be
   // reported as a change nobody authorised.
-  const { chains: userChains, diverged } = await knownUserChains(hubId, await userChainsFor(links))
+  const servedUserChains = await userChainsFor(links)
+  const { chains: userChains, diverged } = await knownUserChains(hubId, servedUserChains)
   let verified: HubChainVerified
   // Only the crate's own answer is classified as a verdict. Storing what it
   // verified happens after, outside this classification: a vault error
@@ -424,6 +425,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
   // commit between the two reads. The chain is read and verified once more, now
   // after the grants, and the refusal — if it stands — is that chain's.
   if (unjudged) return loadHubChainNow(hubId, fetchPage, unjudged)
+  await replayTruncatedUserChains(hubId, servedUserChains, userChains)
   return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
 }
 
@@ -505,12 +507,23 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
     // without keeping the links must not hold this hub's queue in a loop.
     for (let attempt = 1; attempt <= RESUBMIT_ATTEMPTS; attempt++) {
       const status = await loadHubChainNow(hubId)
-      if (status.kind !== 'behind') return status
+      if (status.kind !== 'behind') {
+        return status
+      }
       // This user's own lost user-chain links go in first: the hub links
       // re-submitted next may pin them (#3729).
       await resubmitLostOwnLinks()
+      const heldUsers = (await getHubChainHeld(hubId))?.userChains ?? []
       try {
-        for (const link of status.behind.resubmit) await appendHubChainLink(hubId, link)
+        for (const link of status.behind.resubmit) {
+          // Then, link by link, the signer's lost user-chain links up to the
+          // head this link pins — another member's too, whose own device may
+          // be gone (#3729) — so no hub link waits on a user chain for good.
+          const signer = link.signerUser.toLowerCase()
+          const held = heldUsers.find(c => c[0]?.signerPubkey.toLowerCase() === signer)
+          if (held) await replayLostUserLinks(link.signerUser, held, link.signerUserHead.seq)
+          await appendHubChainLink(hubId, link, undefined, true)
+        }
       } catch (err) {
         if (isHeadMoved(err) && attempt < RESUBMIT_ATTEMPTS) continue
         throw err
@@ -522,6 +535,30 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
     console.error(`[hub-chain] ${stalled.message}`)
     throw stalled
   })
+}
+
+/**
+ * Every user chain this device verified `hubId` with that the server serves
+ * a strict prefix of, replayed in full (#3729): a lost link past every pinned
+ * head — a device removal above all — goes back too, or the server and every
+ * device that never held it would treat a removed device as active again.
+ * Run on every verification, so it never waits on the banner's re-submit,
+ * which is gone once the hub links are back. A refused or failed replay is
+ * logged and tried again on the next verification; it never turns a verified
+ * chain — which this device checked against the held user chain — into a
+ * refused one.
+ */
+async function replayTruncatedUserChains(hubId: string, served: CrateSigchainLink[][], known: CrateSigchainLink[][]): Promise<void> {
+  const servedLength = new Map(served.filter(c => c.length > 0).map(c => [c[0].signerPubkey.toLowerCase(), c.length]))
+  for (const chain of known) {
+    if (chain.length === 0) continue
+    const user = chain[0].signerPubkey.toLowerCase()
+    const have = servedLength.get(user)
+    if (have === undefined || have >= chain.length) continue
+    await replayLostUserLinks(chain[0].signerPubkey, chain, chain.length).catch((err: unknown) => {
+      console.error(`[hub-chain] hub ${hubId}: the lost links of user ${user}'s chain could not be put back`, err)
+    })
+  }
 }
 
 /**

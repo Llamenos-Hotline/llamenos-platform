@@ -3,9 +3,10 @@
  *
  * GET  /api/users/:targetPubkey/sigchain — Fetch full sigchain (self, super-admin, or a
  *      user the caller's hubs' authority chains name — what a member device verifies).
- * POST /api/users/:targetPubkey/sigchain — Append a signed link (self only).
+ * POST /api/users/:targetPubkey/sigchain — Append a signed link (self only), or
+ *      replay a lost link of a user the caller's hubs' chains name (#3729).
  */
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
@@ -18,6 +19,21 @@ import {
   sigchainLinkRecordSchema,
   sigchainResponseSchema,
 } from '@protocol/schemas/sigchain'
+
+/**
+ * Whether a hub the caller is a member (or pending member) of names `target`
+ * as a user its verifier needs the chain of ({@link HubChainService.namesUserForVerifier}).
+ */
+async function callersHubsName(c: Context<AppEnv>, target: string): Promise<boolean> {
+  const user = c.get('user')
+  const allRoles = c.get('allRoles')
+  const hubRoles = user?.hubRoles ?? []
+  // A member is who `hubContext` admits: someone holding a permission in the hub.
+  const memberHubIds = hubRoles
+    .map(hr => hr.hubId)
+    .filter(hubId => resolveHubPermissions(user.roles, hubRoles, allRoles, hubId).length > 0)
+  return c.get('services').hubChain.namesUserForVerifier(c.get('pubkey'), memberHubIds, target)
+}
 
 const sigchainRoutes = new Hono<AppEnv>()
 
@@ -59,14 +75,7 @@ sigchainRoutes.get('/',
     // non-super-admin left every volunteer unable to verify, so unable to write
     // a note at all. Nothing outside the caller's own hubs is served.
     if (!checkPermission(permissions, '*') && callerPubkey !== targetPubkey) {
-      const user = c.get('user')
-      const allRoles = c.get('allRoles')
-      const hubRoles = user?.hubRoles ?? []
-      // A member is who `hubContext` admits: someone holding a permission in the hub.
-      const memberHubIds = hubRoles
-        .map(hr => hr.hubId)
-        .filter(hubId => resolveHubPermissions(user.roles, hubRoles, allRoles, hubId).length > 0)
-      if (!(await services.hubChain.namesUserForVerifier(callerPubkey, memberHubIds, targetPubkey))) {
+      if (!(await callersHubsName(c, targetPubkey))) {
         return c.json({ error: 'Forbidden' }, 403)
       }
     }
@@ -85,7 +94,7 @@ sigchainRoutes.post('/',
   describeRoute({
     tags: ['Sigchain'],
     summary: 'Append a signed sigchain link',
-    description: 'Users may only append to their own sigchain. The server validates link semantics (genesis only at seq 1, payload.type matches linkType), hash-chain continuity (seqNo, prevHash), the recomputed entry hash and the Ed25519 signature before persisting. A genesis or device_add is verified with the whole chain by packages/crypto (the X-Wing key and its possession signature, a device added once), and every device key a link names is claimed for this user: one another user holds is refused (#2496).',
+    description: 'Users append new links only to their own sigchain. A member of a hub whose authority chain names another user may replay a link of that user\'s chain that a server restored from a backup lost (`replay: true`, #3729): it is verified exactly like a new link, signature against that user\'s key. The server validates link semantics (genesis only at seq 1, payload.type matches linkType), hash-chain continuity (seqNo, prevHash), the recomputed entry hash and the Ed25519 signature before persisting. A genesis or device_add is verified with the whole chain by packages/crypto (the X-Wing key and its possession signature, a device added once), and every device key a link names is claimed for this user: one another user holds is refused (#2496).',
     responses: {
       201: {
         description: 'Link appended',
@@ -107,13 +116,19 @@ sigchainRoutes.post('/',
 
     if (!targetPubkey) return c.json({ error: 'Missing targetPubkey' }, 400)
 
-    // Users may only append to their own sigchain
-    if (callerPubkey !== targetPubkey) {
+    const { replay, ...body } = c.req.valid('json')
+    const services = c.get('services')
+
+    // Users append new links only to their own sigchain. A link of another
+    // user's chain is accepted only as a replay of one a server restored from
+    // a backup lost (#3729), by a member of a hub whose chain names that user:
+    // the user's own device may be gone, and without it every hub link that
+    // pins the lost link stays refused for good. A replay is checked exactly
+    // as a new link is — continuity, entry hash, and the signature, against
+    // the TARGET user's key — so the uploader decides nothing.
+    if (callerPubkey !== targetPubkey && !(replay === true && await callersHubsName(c, targetPubkey))) {
       return c.json({ error: 'Forbidden: cannot write to another user\'s sigchain' }, 403)
     }
-
-    const body = c.req.valid('json')
-    const services = c.get('services')
 
     try {
       const link = await services.cryptoKeys.appendSigchainLink(targetPubkey, body)

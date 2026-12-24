@@ -177,6 +177,42 @@ describe('sigchain routes', () => {
       expect(body.error).toContain("another user's sigchain")
     })
 
+    // #3729: a restore lost a link of another member's chain, whose own device may be gone.
+    describe('a replay of another user\'s lost link', () => {
+      const post = (app: Hono<AppEnv>, body: object) => app.request('/users/user2/sigchain', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }, defaultEnv)
+
+      it('is appended to that user\'s chain, without the flag, when a hub the caller is a member of names them', async () => {
+        const { app, services } = createApp('user1', ['users:read'], [{ hubId: 'hub-a', roleIds: ['role-volunteer'] }])
+        services.hubChain.namesUserForVerifier.mockResolvedValue(true)
+        services.cryptoKeys.appendSigchainLink.mockResolvedValue({ id: 'link-1', userPubkey: 'user2', ...validLink, createdAt: '2026-01-01' })
+
+        const res = await post(app, { ...validLink, replay: true })
+        expect(res.status).toBe(201)
+        expect(services.hubChain.namesUserForVerifier).toHaveBeenCalledWith('user1', ['hub-a'], 'user2')
+        // Checked exactly like a new link, as the TARGET's chain.
+        expect(services.cryptoKeys.appendSigchainLink).toHaveBeenCalledWith('user2', validLink)
+      })
+
+      it('is refused when no hub the caller is a member of names that user', async () => {
+        const { app, services } = createApp('user1', ['users:read'], [{ hubId: 'hub-a', roleIds: ['role-volunteer'] }])
+        const res = await post(app, { ...validLink, replay: true })
+        expect(res.status).toBe(403)
+        expect(services.cryptoKeys.appendSigchainLink).not.toHaveBeenCalled()
+      })
+
+      it('a link of another user\'s chain that is not a replay is refused, even where a hub names them', async () => {
+        const { app, services } = createApp('user1', ['users:read'], [{ hubId: 'hub-a', roleIds: ['role-volunteer'] }])
+        services.hubChain.namesUserForVerifier.mockResolvedValue(true)
+        const res = await post(app, validLink)
+        expect(res.status).toBe(403)
+        expect(services.cryptoKeys.appendSigchainLink).not.toHaveBeenCalled()
+      })
+    })
+
     it('returns 409 on hash-chain continuity violation', async () => {
       const { app, services } = createApp('user1')
       services.cryptoKeys.appendSigchainLink.mockRejectedValue(

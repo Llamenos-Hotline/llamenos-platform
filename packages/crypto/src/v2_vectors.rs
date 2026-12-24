@@ -681,6 +681,70 @@ pub(crate) fn generate_sealed_document() -> Value {
         "epoch_memberless",
     )];
 
+    // #3729 rules 2 and 3: a restore lost the `members` epoch's grants (its
+    // link came back through a replay without them). Judged against the
+    // server's grant index, that epoch is unheld: its group is rotation
+    // pending with reason `restore` (nothing on the chain makes it due), and
+    // nothing is sealed to it — not by a client, not by the server.
+    let members = f2.group_id("members");
+    let user = pk(&f2.admin);
+    // Every grant the admin's keyring would make: the index of a hub where
+    // every epoch is held, less the lost one's. Only ids, so no randomness
+    // reaches the fixture.
+    let (everything, _) = f2.kr.pending_grants(&f2.admin, &user, HUB, &[]).unwrap();
+    let restored: Vec<Value> = everything
+        .iter()
+        .filter(|g| g.group != members)
+        .map(|g| json!({"group": g.group, "epoch": g.epoch, "rkeyId": g.rkey_id}))
+        .collect();
+    let mut replica = Keyring::new();
+    call(
+        &mut replica,
+        &f2.reader,
+        &user,
+        "loadHub",
+        json!({"chain": f2.input()}),
+    )
+    .unwrap();
+    let unheld_req = json!({"hub": HUB, "existing": restored});
+    let pending = call(
+        &mut replica,
+        &f2.reader,
+        &user,
+        "rotationPending",
+        unheld_req.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        pending["pending"].as_array().map(Vec::len),
+        Some(1),
+        "{pending}"
+    );
+    assert_eq!(pending["pending"][0]["group"], json!(members));
+    assert_eq!(pending["pending"][0]["reason"], json!("restore"));
+    steps.push(named(
+        ok("rotationPending", unheld_req, pending),
+        "an epoch the grant index leaves unheld is rotation pending with reason restore",
+    ));
+    steps.push(bad(
+        "a tier whose reader is an unheld epoch",
+        "sealTier",
+        json!({"doc": d, "tier": "summary", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "members"}]}),
+        "epoch_unheld",
+    ));
+    steps.push(bad(
+        "a header re-wrapped to an unheld epoch",
+        "rewrap",
+        json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": {"group": members}}),
+        "epoch_unheld",
+    ));
+    server.push(bad(
+        "a server seal to an epoch the grant index leaves unheld",
+        "sealFor",
+        json!({"chain": "$chain3", "doc": d, "tier": "summary", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "members"}], "existing": restored}),
+        "epoch_unheld",
+    ));
+
     // #3725: admins read every tier, so while the `admin` group's current
     // epoch is memberless nothing is sealed in the hub, whichever groups a
     // seal names. A second hub whose admin bundle holds role management only:
@@ -773,7 +837,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     out["chain2"] = serde_json::to_value(chain2).unwrap();
     out["chain3"] = serde_json::to_value(f2.input()).unwrap();
     out["chain4"] = serde_json::to_value(chain4).unwrap();
-    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), and a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket. Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
+    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), an epoch the grant index (`existing`) leaves unheld listed rotation pending with reason restore and sealed to by nothing (epoch_unheld, #3729), and a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket. Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
     out

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -67,6 +68,10 @@ class HubChainRemovalRotationTest {
     private var completedByOtherDevice: List<String>? = null
 
     private var stale = listOf<Stale>()
+    /** Groups the crate judges unheld from the grant index it is given (#3729): pending with `restore`. */
+    private var unheld = listOf<String>()
+    /** The `existing` grant index each `rotationPending` request carried. */
+    private val pendingAskedWith = mutableListOf<JsonElement?>()
     private var memberBundles = listOf<String>()
     private var signerPermissions = listOf("hubs:manage-members")
 
@@ -246,11 +251,14 @@ class HubChainRemovalRotationTest {
                 }
                 "heldEpochs" -> """{"held":${array(heldGroups.filter { it in landed() }.map { """{"group":"$it","epoch":2}""" })}}"""
                 "rotationPending" -> {
+                    pendingAskedWith += request["existing"]
                     // As the crate derives it from the chain: a memberless group is pending
                     // for its first members only once a grant to one of them has landed.
                     val pending = stale.filter { it.group !in landed() && (it.departed.isNotEmpty() || it.firstMembers.any { u -> u in grantedUsers }) }
                         .map {
                             """{"group":"${it.group}","kind":"${it.kind}","subject":"${it.subject}","epoch":1,"departed":${strings(it.departed)},"firstMembers":${strings(it.firstMembers)},"reason":"${if (it.departed.isNotEmpty()) "removal" else "first_member"}"}"""
+                        } + unheld.filter { it !in landed() }.map {
+                            """{"group":"$it","kind":"purpose","subject":"$it","epoch":1,"departed":[],"firstMembers":[],"reason":"restore"}"""
                         }
                     """{"pending":${array(pending)}}"""
                 }
@@ -722,6 +730,22 @@ class HubChainRemovalRotationTest {
         rotations["g-admin"] = 7
         runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
         assertEquals(emptyList<String>(), appended)
+    }
+
+    // #3729 rules 2 and 3: the crate judges an epoch no current member's device holds
+    // from the server's grant index, and that rotation signs `restore`, never a reason
+    // this app picks.
+    @Test
+    fun `a group a restore left unheld is judged from the grant index and rotated with restore`() {
+        granted += "members"
+        unheld = listOf("members")
+        val link = runBlocking { service.groupKeys.nextRemovalEpochLink(hub, org.llamenos.protocol.ChainHead("h", 1)) }
+        assertEquals("restore", link?.jsonObject?.getValue("link")?.jsonObject?.string("reason"))
+        assertEquals(
+            "the crate is given the server's grant index",
+            listOf("""[{"group":"members","epoch":2,"rkeyId":"rk-members"}]"""),
+            pendingAskedWith.map { it.toString() },
+        )
     }
 
     @Test

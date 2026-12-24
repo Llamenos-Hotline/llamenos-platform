@@ -92,18 +92,40 @@ struct OwnUserChain {
         return !lost.isEmpty
     }
 
+    /// Replay the links of ANY member's chain the server lost (#3729), up to `upTo`:
+    /// `held` is the chain this device verified the hub with, `served` the server's copy.
+    /// Only a strict prefix is replayed — a server that reaches `upTo` is not behind, and
+    /// one that differs is rewriting, which the hub verification refuses. Each link goes
+    /// up as a replay (`replay: true`), exactly as this device verified it: the server
+    /// accepts it from a member whose hub names `user`, and re-checks it as it checks any
+    /// link. A member's device may be gone after a restore, and a hub link that pins its
+    /// lost head would otherwise wait on it for good. Returns how many were replayed.
+    @discardableResult
+    func replayLost(user: String, held: [Any], upTo: Int, served: [Any]) async throws -> Int {
+        let want = min(upTo, held.count)
+        guard served.count < want, Self.isPrefix(served, of: held) else { return 0 }
+        for link in held[served.count..<want] {
+            let (status, reply) = try await apiService.rawRequest(
+                method: "POST", path: "/api/users/\(user)/sigchain", body: try resubmission(link, replay: true)
+            )
+            guard status == 201 || status == 200 else { throw APIError.requestFailed(statusCode: status, body: reply) }
+        }
+        return want - served.count
+    }
+
     /// The append body that re-submits a held link, as the crate makes it
     /// (`sigchainAppendBody`): every signed field exactly as this device verified it. This
     /// device never reads or assembles a signed field (#3133). A link that does not carry
     /// its own hash and signature, or one the append route cannot take, is refused by the
     /// crate and throws — it is never re-built or re-signed.
-    private func resubmission(_ link: Any) throws -> String {
+    private func resubmission(_ link: Any, replay: Bool = false) throws -> String {
         let request: [String: Any] = ["op": "sigchainAppendBody", "link": link]
         let answer = try cryptoService.hubChainCall(
             requestJson: String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
         )
         guard let object = try JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any],
-              let body = object["body"] as? [String: Any] else { throw NoAppendBody() }
+              var body = object["body"] as? [String: Any] else { throw NoAppendBody() }
+        if replay { body["replay"] = true }
         return String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
     }
 

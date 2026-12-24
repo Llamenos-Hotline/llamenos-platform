@@ -449,6 +449,70 @@ describe('a rotation is appended with its grants (#3247)', () => {
   })
 })
 
+describe('a restore that lost a group_epoch and its grants (#3729 rules 1–3)', () => {
+  /** Rotate `members` (no cause on the chain: `restore`), append it with its grants, then lose both as a restore would. */
+  async function lostRotation(hubId: string, admin: Client): Promise<{ rotation: V2Rotation; members: string; before: ChainHead }> {
+    const before = (await chain.head(db, hubId))!
+    await admin.load(hubId)
+    const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
+    const rotation = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: members }, reason: 'restore' })
+    await chain.append(hubId, rotation.link, { caller: admin.pubkey, grants: rotation.grants })
+    // The restore: the link above the backup and the grants it came with are gone.
+    await db.execute(sql`DELETE FROM hub_chain_links WHERE hub_id = ${hubId} AND seq > ${before.seq}`)
+    await db.delete(groupGrants).where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.groupId, members), eq(groupGrants.epoch, 2)))
+    return { rotation, members, before }
+  }
+
+  it('a member who did not sign it replays it without grants; nothing is sealed to the unheld epoch; an admin pass rotates it with restore and members read', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId, grants } = await hubWithMembers(admin, vol)
+    await keys.putGrants(hubId, admin.pubkey, grants)
+    const { rotation, members, before } = await lostRotation(hubId, admin)
+
+    // Rule 1: a new link is its signer's; the volunteer may only REPLAY it.
+    expect(await chain.append(hubId, rotation.link, { caller: vol.pubkey }).catch(e => e)).toMatchObject({ status: 403, code: 'chain_not_signer' })
+    // A replay carries no grants: they were lost with it.
+    expect(await chain.append(hubId, rotation.link, { caller: vol.pubkey, replay: true, grants: rotation.grants }).catch(e => e))
+      .toBeInstanceOf(HubChainRejectedError)
+    expect(await chain.head(db, hubId)).toEqual(before)
+    await chain.append(hubId, rotation.link, { caller: vol.pubkey, replay: true })
+    expect((await chain.head(db, hubId))!.seq).toBe(before.seq + 1)
+
+    // Rule 2: the epoch is unheld, judged from the grant index now.
+    const view = await keys.chainView(hubId)
+    expect([...view.unheld]).toEqual([members])
+    // A header to it is refused, and so is a server seal to it.
+    await admin.load(hubId)
+    const written = admin.call<SealedTier>('sealTier', { doc: doc(hubId, 'to-unheld'), tier: 'hub', groups: [{ group: members }], plaintextHex: hex('x') })
+    expect(written.headers[0]!.epoch).toBe(2)
+    const guard = await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: written.headers }], [{ tier: 'hub', groups: [{ group: members }] }]).catch(e => e)
+    expect((guard as V2RejectedError).reason).toBe('epoch_unheld')
+    const sealed = await keys.sealFor(hubId, doc(hubId, 'server'), 'hub', new TextEncoder().encode('x'), { groups: [{ group: members }] }).catch(e => e)
+    expect((sealed as V2RejectedError).reason).toBe('epoch_unheld')
+
+    // Rule 3: the admin's pending-rotation job, given the index, finds it due
+    // with reason `restore` and its keyring seals nothing to it meanwhile.
+    const { pending } = admin.call<{ pending: { group: string; reason: string }[] }>('rotationPending', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    expect(pending).toEqual([expect.objectContaining({ group: members, reason: 'restore' })])
+    expect(() => admin.call('sealTier', { doc: doc(hubId, 'refused'), tier: 'hub', groups: [{ group: members }], plaintextHex: hex('x') })).toThrow(/^epoch_unheld/)
+    const next = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: members }, reason: pending[0]!.reason })
+    await chain.append(hubId, next.link, withRotationGrants(admin.pubkey, next))
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([])
+
+    // Every client resumes sealing; the members read what is written now.
+    await admin.load(hubId)
+    const after = admin.call<SealedTier>('sealTier', { doc: doc(hubId, 'after'), tier: 'hub', groups: [{ group: members }], plaintextHex: hex('after the restore') })
+    await keys.assertHeadersCurrent(hubId, [{ tier: 'hub', headers: after.headers }], [{ tier: 'hub', groups: [{ group: members }] }])
+    await vol.load(hubId)
+    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
+    const opened = vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: doc(hubId, 'after'), tier: 'hub', blob: after.blob, headers: after.headers })
+    expect(text(opened.plaintextHex)).toBe('after the restore')
+  })
+})
+
+const withRotationGrants = (caller: string, r: V2Rotation) => ({ caller, grants: r.grants })
+
 describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
   it('accepts headers at every declared group’s current epoch and refuses a stale one after rotation', async () => {
     const admin = await makeClient('admin')

@@ -464,7 +464,8 @@ final class HubChainService: @unchecked Sendable {
         if links.isEmpty {
             return record(hubId, anchor.map { .fork("the server serves no chain, but this device verified seq \($0.seq)") } ?? .none)
         }
-        let known = try knownUserChains(hubId: hubId, served: try await userChains(for: links))
+        let servedUserChains = try await userChains(for: links)
+        let known = try knownUserChains(hubId: hubId, served: servedUserChains)
         var chain: [String: Any] = ["links": links, "userChains": known.chains]
         if let anchor { chain["anchor"] = ["seq": anchor.seq, "hash": anchor.hash] }
         var request = chain
@@ -493,7 +494,10 @@ final class HubChainService: @unchecked Sendable {
                 print("[group-keys] hub \(hubId): the keyring did not load this verification: \(error)")
                 #endif
             }
-            if unjudged == nil { return record(hubId, .verified(head: head, staleSigners: verified.alerts.count)) }
+            if unjudged == nil {
+                await replayTruncatedUserChains(hubId: hubId, served: servedUserChains, known: known.chains)
+                return record(hubId, .verified(head: head, staleSigners: verified.alerts.count))
+            }
         } catch let fork as AnchorFork {
             return record(hubId, .fork(fork.description))
         } catch is DecodingError {
@@ -591,11 +595,18 @@ final class HubChainService: @unchecked Sendable {
                 // re-submitted next may pin them (#3729).
                 try await self.resubmitLostOwnLinks()
                 let lost = self.lock.withLock { self.resubmits[hubId] ?? [] }
+                let heldUsers = try self.held(hubId: hubId)?.userChains ?? []
                 do {
                     for link in lost {
+                        // Then, link by link, the signer's lost user-chain links up to the
+                        // head this link pins — another member's too, whose own device may
+                        // be gone (#3729) — so no hub link waits on a user chain for good.
+                        // Every hub link goes up as a replay: the server accepts one from
+                        // any member.
+                        try await self.replayPinnedUserLinks(link, heldUsers: heldUsers)
                         let (code, body) = try await self.apiService.rawRequest(
                             method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
-                            body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link]), as: UTF8.self)
+                            body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link, "replay": true]), as: UTF8.self)
                         )
                         guard code == 201 else { throw APIError.requestFailed(statusCode: code, body: body) }
                     }
@@ -611,6 +622,46 @@ final class HubChainService: @unchecked Sendable {
             print("[hub-chain] \(stalled)")
             #endif
             throw stalled
+        }
+    }
+
+    /// The lost links of `link`'s signer's user chain, up to the head it pins, replayed
+    /// from `heldUsers`.
+    private func replayPinnedUserLinks(_ link: Any, heldUsers: [Any]) async throws {
+        guard let obj = link as? [String: Any],
+              let signer = (obj["signerUser"] as? String)?.lowercased(),
+              let upTo = (obj["signerUserHead"] as? [String: Any])?["seq"] as? Int,
+              let held = heldUsers.lazy.compactMap({ $0 as? [Any] }).first(where: { Self.chainUser($0) == signer }) else { return }
+        let served: [Any]
+        do {
+            served = try await userChain(of: signer)
+        } catch APIError.requestFailed(let status, _) where status == 403 {
+            // A server that will not show this user's chain to this member: nothing to replay from here.
+            return
+        }
+        try await ownChain.replayLost(user: signer, held: held, upTo: upTo, served: served)
+    }
+
+    /// Every user chain this device verified `hubId` with that the server serves a strict
+    /// prefix of, replayed in full (#3729): a lost link past every pinned head — a device
+    /// removal above all — goes back too, or the server and every device that never held
+    /// it would treat a removed device as active again. Run on every verification, so it
+    /// never waits on the banner's re-submit, which is gone once the hub links are back.
+    /// A refused or failed replay is logged and tried again on the next verification; it
+    /// never turns a verified chain — which this device checked against the held user
+    /// chain — into a refused one. Desktop's `replayTruncatedUserChains`.
+    private func replayTruncatedUserChains(hubId: String, served: [Any], known: [Any]) async {
+        var servedByUser: [String: [Any]] = [:]
+        for case let chain as [Any] in served { if let user = Self.chainUser(chain) { servedByUser[user] = chain } }
+        for case let chain as [Any] in known {
+            guard let user = Self.chainUser(chain), let have = servedByUser[user], have.count < chain.count else { continue }
+            do {
+                try await ownChain.replayLost(user: user, held: chain, upTo: chain.count, served: have)
+            } catch {
+                #if DEBUG
+                print("[hub-chain] hub \(hubId): the lost links of user \(user)'s chain could not be put back: \(error)")
+                #endif
+            }
         }
     }
 
@@ -1039,7 +1090,7 @@ final class HubChainService: @unchecked Sendable {
         do {
             _ = try await appendKeyringLinksNow(hubId: hubId, signer: signer) { verified, head in
                 guard try self.managesRoles(verified.state, user: signer) else { return nil }
-                return try keys.nextRemovalEpochLink(hubId: hubId, signerUserHead: head, due: due)
+                return try await keys.nextRemovalEpochLink(hubId: hubId, signerUserHead: head, due: due)
             }
         } catch {
             #if DEBUG
@@ -1055,7 +1106,7 @@ final class HubChainService: @unchecked Sendable {
             print("[hub-chain] hub \(hubId): some grants of the new epochs are not yet stored: \(error)")
             #endif
         }
-        let rotations = try keys.refreshRotationPending(hubId: hubId).filter(due).map(\.group)
+        let rotations = try await keys.refreshRotationPending(hubId: hubId).filter(due).map(\.group)
         return Set(rotations).union(keys.awaitingGrants(hubId: hubId)).count
     }
 

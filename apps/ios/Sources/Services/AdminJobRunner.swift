@@ -252,7 +252,7 @@ final class AdminJobRunner: @unchecked Sendable {
                 guard try hubChain.managesRoles(verified.state, user: signer) else { return nil }
                 // Only the purposes this chain has adopted (absent: version 1, #3949).
                 let readerPurposes = Array(try hubChain.vocabulary(catalogVersion: verified.state.catalogVersion ?? 1).readerPurposes.keys)
-                return try keys.nextGroupEpochLink(hubId: hubId, state: verified.state, signerUserHead: head, readerPurposes: readerPurposes)
+                return try await keys.nextGroupEpochLink(hubId: hubId, state: verified.state, signerUserHead: head, readerPurposes: readerPurposes)
             }
             try await hubChain.appendIntents(hubId: hubId) { verified in
                 guard try hubChain.managesRoles(verified.state, user: signer) else { return [] }
@@ -279,7 +279,7 @@ final class AdminJobRunner: @unchecked Sendable {
         run: { hubChain, _, hubId, _, _ in
             let keys = hubChain.groupKeys
             try await hubChain.appendKeyringLinks(hubId: hubId) { verified, head in
-                try keys.nextOwnUserGroupLink(hubId: hubId, state: verified.state, signerUserHead: head)
+                try await keys.nextOwnUserGroupLink(hubId: hubId, state: verified.state, signerUserHead: head)
             }
         }
     )

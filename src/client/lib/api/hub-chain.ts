@@ -22,8 +22,13 @@ export async function getHubChainPage(hubId: string, from: number) {
  * re-sign). A `group_epoch` link goes with its epoch's `grants` (`rotateGroup`'s
  * answer): the server stores both or neither.
  */
-export async function appendHubChainLink(hubId: string, link: HubChainLink, grants?: GroupGrant[]) {
-  const body: AppendHubChainLinkBody = grants && grants.length > 0 ? { link, grants } : { link }
+/**
+ * Append one link. `replay`: a faithful re-submission of a link a server
+ * restored from a backup lost (#3729 rule 1), whoever signed it; it carries no
+ * grants. Every new link is this device's own.
+ */
+export async function appendHubChainLink(hubId: string, link: HubChainLink, grants?: GroupGrant[], replay = false) {
+  const body: AppendHubChainLinkBody = replay ? { link, replay } : grants && grants.length > 0 ? { link, grants } : { link }
   return request<AppendHubChainLinkResponse>(`/hubs/${encodeURIComponent(hubId)}/chain`, {
     method: 'POST',
     body: JSON.stringify(body),

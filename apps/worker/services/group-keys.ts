@@ -114,8 +114,11 @@ export class GroupKeysService {
    */
   async chainView(hubId: string, db: Reader = this.db): Promise<ChainView> {
     const chain = await this.chainInput(db, hubId)
-    const { head, groups, pendingRotation, memberless, lapsed } = crate(() => v2ServerCall('currentEpochs', { chain }))
-    return { chain, head, groups, pendingRotation: new Set(pendingRotation), memberless: new Set(memberless), lapsed: new Set(lapsed) }
+    // The grant index, read with the chain: the crate judges from it which
+    // current epochs are unheld (#3729 rule 2) — never a mark stored at replay.
+    const existing = await this.grantIndex(hubId, db)
+    const { head, groups, pendingRotation, memberless, lapsed, unheld } = crate(() => v2ServerCall('currentEpochs', { chain, existing }))
+    return { chain, existing, head, groups, pendingRotation: new Set(pendingRotation), memberless: new Set(memberless), lapsed: new Set(lapsed), unheld: new Set(unheld) }
   }
 
   /** Whether a thread of `hubId` may be assigned to `user`, as the crate reads the chain. */
@@ -242,8 +245,8 @@ export class GroupKeysService {
   }
 
   /** Every grant's index — what the pending-grant job diffs against. Reveals no key. */
-  async grantIndex(hubId: string): Promise<GroupGrantIndex[]> {
-    const rows = await this.db
+  async grantIndex(hubId: string, db: Reader = this.db): Promise<GroupGrantIndex[]> {
+    const rows = await db
       .select({ group: groupGrants.groupId, epoch: groupGrants.epoch, rkeyId: groupGrants.rkeyId })
       .from(groupGrants)
       .where(eq(groupGrants.hubId, hubId))
@@ -380,6 +383,9 @@ export class GroupKeysService {
         if (view.memberless.has(to.rid)) {
           throw new V2RejectedError('epoch_memberless', `Group ${to.rid}'s current epoch was made while it had no members: no header may name it`)
         }
+        if (view.unheld.has(to.rid)) {
+          throw new V2RejectedError('epoch_unheld', `Group ${to.rid}'s current epoch is unheld (a restore lost its grants): no header may name it until it is rotated`)
+        }
         this.refuseRotationPending(view, [to.rid])
         const holders = await grantHolders(tx, doc.hub, view)
         const holds = (user: string, h: Pick<SealedHeader, 'hk' | 'rid' | 'epoch'>) => h.hk === 1 && holders.get(epochKey(h.rid, h.epoch))?.has(user) === true
@@ -489,9 +495,11 @@ export class GroupKeysService {
 
   /** Headers at an epoch older than their group's current one in the generic table: the iOS and Android jobs' queue until #3654 moves them to {@link headerWork}. */
   async staleHeaders(hubId: string, limit = 200): Promise<{ doc: DocRef; header: SealedHeader }[]> {
-    const { groups } = await this.currentEpochs(hubId)
+    const { groups, unheld } = await this.chainView(hubId)
     const out: { doc: DocRef; header: SealedHeader }[] = []
-    for (const g of groups) {
+    // A group whose current epoch is unheld (#3729) takes no re-wrap until it
+    // is rotated: every one would be refused (`epoch_unheld`).
+    for (const g of groups.filter(x => !unheld.has(x.group))) {
       const rows = await this.db
         .select()
         .from(sealedDocumentHeaders)
@@ -733,9 +741,12 @@ export class GroupKeysService {
    */
   async sealFor(hubId: string, doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView, inbound = false): Promise<SealedTier> {
     const chain = view?.chain ?? await this.chainInput(db, hubId)
+    // Nothing is sealed to an epoch the grant index leaves unheld (#3729).
+    const existing = view?.existing ?? await this.grantIndex(hubId, db)
     // The plaintext crosses the FFI as bytes, never as a hex string (#3247).
     return crate(() => v2ServerSealFor({
       chain,
+      existing,
       doc,
       tier,
       groups: readers.groups ?? [],
@@ -883,7 +894,8 @@ export class GroupKeysService {
   async mintGeneration1(tx: Tx, hubId: string, threadId: string, readers: GroupRef[]): Promise<ThreadGenerationRecord> {
     await holdHubForKeyWrite(tx, hubId)
     const chain = await this.chainInput(tx, hubId)
-    const minted: MintedGeneration1 = crate(() => v2ServerCall('mintThreadGen1', { chain, thread: threadId, readers }))
+    const existing = await this.grantIndex(hubId, tx)
+    const minted: MintedGeneration1 = crate(() => v2ServerCall('mintThreadGen1', { chain, thread: threadId, readers, existing }))
     await tx.insert(threadKeyGenerations).values({
       hubId,
       threadId,
@@ -967,6 +979,8 @@ export interface PendingRule {
 /** A hub's verified chain and its groups' current epochs, as one operation reads them. */
 export interface ChainView {
   chain: HubChainInput
+  /** The grant index read with the chain: what `unheld` was judged from, and what a seal in the same operation judges again. */
+  existing: GroupGrantIndex[]
   head: { seq: number; hash: string }
   groups: CurrentEpochGroup[]
   /** The groups awaiting a rotation (`rotation_pending`), from the same verification. */
@@ -975,6 +989,12 @@ export interface ChainView {
   memberless: ReadonlySet<string>
   /** The groups whose subject has left the hub: nobody can rotate them, and nobody current reads them (#4034 review F2a). */
   lapsed: ReadonlySet<string>
+  /**
+   * The groups whose current epoch the grant index leaves unheld (#3729 rule
+   * 2: a restore lost its grants): no header may name one, and a write that
+   * declares one as a reader is refused (`epoch_unheld`) until it is rotated.
+   */
+  unheld: ReadonlySet<string>
 }
 
 /**
@@ -986,11 +1006,18 @@ export interface ChainView {
  * write is refused (`epoch_memberless`), whichever groups it names: admins
  * read every tier, and the crate seals nothing in such a hub (#3725), so a
  * tier that arrives anyway came from a client that skipped the crate's rule.
+ * An unheld current epoch (#3729 rule 2) is refused the same way
+ * (`epoch_unheld`) — but a write declaring one as a reader is refused rather
+ * than written without its header: the group has members, who would never be
+ * given one.
  */
-function checkHeadersCurrent(view: Pick<ChainView, 'groups' | 'memberless'>, tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[]): void {
+function checkHeadersCurrent(view: Pick<ChainView, 'groups' | 'memberless' | 'unheld'>, tiers: { tier: SealedTierName; headers: SealedHeader[] }[], declared: DeclaredReaders[]): void {
   const admins = resolveGroup(view.groups, ADMINS_GROUP)
   if (admins && view.memberless.has(admins.group)) {
     throw new V2RejectedError('epoch_memberless', `The admin group ${admins.group} has a memberless current epoch: no tier is written until it is rotated`)
+  }
+  if (admins && view.unheld.has(admins.group)) {
+    throw new V2RejectedError('epoch_unheld', `The admin group ${admins.group}'s current epoch is unheld (a restore lost its grants): no tier is written until it is rotated`)
   }
   for (const d of declared) {
     const t = tiers.find(x => x.tier === d.tier)
@@ -999,10 +1026,17 @@ function checkHeadersCurrent(view: Pick<ChainView, 'groups' | 'memberless'>, tie
     if (memberless) {
       throw new V2RejectedError('epoch_memberless', `The ${d.tier} tier has a header for group ${memberless.rid}, whose current epoch was made while it had no members`)
     }
+    const unheld = t.headers.find(h => h.hk === 1 && view.unheld.has(h.rid))
+    if (unheld) {
+      throw new V2RejectedError('epoch_unheld', `The ${d.tier} tier has a header for group ${unheld.rid}, whose current epoch is unheld`)
+    }
     let readers = 0
     for (const ref of d.groups) {
       const g = resolveGroup(view.groups, ref)
       if (!g) throw new V2RejectedError('unknown_group', `The chain declares no group for ${JSON.stringify(ref)}`)
+      if (view.unheld.has(g.group)) {
+        throw new V2RejectedError('epoch_unheld', `Group ${g.group}'s current epoch is unheld (a restore lost its grants): nothing is written to it until it is rotated`)
+      }
       if (view.memberless.has(g.group)) continue
       readers++
       const ok = t.headers.some(h => h.hk === 1 && h.rid === g.group && h.epoch === g.epoch && h.tier === SEALED_TIER_NUMBER[d.tier])
@@ -1017,7 +1051,7 @@ function checkHeadersCurrent(view: Pick<ChainView, 'groups' | 'memberless'>, tie
 }
 
 /** {@link checkHeadersCurrent}, and exactly one header per declared group at its current epoch. */
-function checkHeadersExactly(view: Pick<ChainView, 'groups' | 'memberless'>, tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[]): void {
+function checkHeadersExactly(view: Pick<ChainView, 'groups' | 'memberless' | 'unheld'>, tier: SealedTierName, headers: SealedHeader[], groups: GroupRef[]): void {
   // A reader outside the set is the graver fault, and named first: a stale
   // epoch is a client one rotation behind; an extra reader is a wider audience.
   // A memberless group's epoch is no reader at all.
@@ -1145,6 +1179,11 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
   const admin = resolveGroup(view.groups, ADMINS_GROUP)
   const anyHolder = (h: SealedHeader) => (ctx.holders.get(epochKey(h.rid, h.epoch))?.size ?? 0) > 0
   const threadContent = source !== 'document'
+  // A group awaiting a rotation takes no header until it is rotated: one a
+  // departed party can still hold (`rotation_pending`), or one whose current
+  // epoch the grant index leaves unheld (#3729: `epoch_unheld`, which the
+  // `restore` rotation clears). Its work waits, like `staleHeaders` skips it.
+  const awaitsRotation = (group: string) => view.pendingRotation.has(group) || view.unheld.has(group)
   const unmovable: SealedHeader[] = []
   const movable: SealedHeader[] = []
   const stale: SealedHeader[] = []
@@ -1163,7 +1202,7 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
     if (view.memberless.has(g.group) || !anyHolder(h)) {
       if (!threadContent && g.group === admin?.group) continue
       unmovable.push(h)
-    } else if (view.pendingRotation.has(g.group)) blocked = true
+    } else if (awaitsRotation(g.group)) blocked = true
     else movable.push(h)
   }
   // #4034 review F4: an `admin` header a non-manager added is provisional —
@@ -1186,14 +1225,14 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
     if (callerHolds(h)) items.push({ kind: 'rewrap', header: h, headers: kept, to: { group: h.rid } })
   }
   if (replace) {
-    if (view.pendingRotation.has(admin!.group)) blocked = true
+    if (awaitsRotation(admin!.group)) blocked = true
     else items.push({ kind: 'add', headers: kept.filter(h => h !== provisionalHeader), replaces: provisionalHeader, to: { group: admin!.group } })
   }
   // The mirror of ruling 4: a thread tier with no `admin` header, which every
   // thread's reader rule names. No other reader is added until #4035.
   if (threadContent && adminWritable && kept.every(h => h.hk === 1) && !kept.some(h => h.rid === admin!.group)
     && readers.some(r => resolveGroup(view.groups, r)?.group === admin!.group)) {
-    if (view.pendingRotation.has(admin!.group)) blocked = true
+    if (awaitsRotation(admin!.group)) blocked = true
     else if (kept.some(callerHolds)) items.push({ kind: 'add', headers: kept, to: { group: admin!.group } })
   }
   // #4034 review F3: a stale header this pass neither deletes nor serves to

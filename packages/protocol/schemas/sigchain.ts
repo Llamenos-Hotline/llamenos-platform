@@ -161,6 +161,14 @@ export const appendSigchainLinkBodySchema = z.object({
   signerPubkey: z.string().regex(/^[0-9a-f]{64}$/i, 'Must be 32-byte Ed25519 pubkey in hex'),
   /** ISO-8601 timestamp of link creation — part of the hashed canonical form. */
   timestamp: z.string().min(1),
+  /**
+   * A faithful replay of a link of ANOTHER user's chain that a server restored
+   * from a backup lost (#3729): a member of a hub whose chain names that user
+   * may re-submit it, and the server verifies it exactly as it verifies a new
+   * link — continuity, entry hash, the user's signature. A user's own device
+   * appends its own links without it; nobody else appends a new one.
+   */
+  replay: z.boolean().optional(),
 })
 export type AppendSigchainLinkBody = z.infer<typeof appendSigchainLinkBodySchema>
 

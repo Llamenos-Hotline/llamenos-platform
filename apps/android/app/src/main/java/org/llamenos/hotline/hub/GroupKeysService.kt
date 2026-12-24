@@ -103,8 +103,9 @@ class GroupKeysService @Inject constructor(
         val device: Boolean = false,
         /**
          * The reason its rotation signs: the cause the crate derived (`device`,
-         * `removal` or `first_member`, #3725). The verifier refuses any other, so this
-         * app never chooses one itself.
+         * `removal` or `first_member`, #3725), or `restore` for an epoch no current
+         * member's device holds and the chain derives no cause for (#3729). The verifier
+         * refuses any other, so this app never chooses one itself.
          */
         val reason: String,
     ) {
@@ -436,11 +437,26 @@ class GroupKeysService @Inject constructor(
             ),
         )
 
-    /** The groups due a rotation in [hubId], per the crate's one departed-holder rule. */
-    suspend fun rotationPending(hubId: String): List<RotationPending> =
-        json.decodeFromString<Pending>(
-            cryptoService.v2Call(buildJsonObject { put("op", "rotationPending"); put("hub", hubId) }.toString()),
+    /**
+     * The groups due a rotation in [hubId]: the reason the chain derives (#3725), or
+     * `restore` for a group none of whose current members' devices holds its current
+     * epoch any more — a restore from backup lost the grants (#3729). The crate judges
+     * that from the grant index, which only names what the server holds: a server
+     * hiding a grant can make a rotation due, never stop one.
+     */
+    suspend fun rotationPending(hubId: String): List<RotationPending> {
+        val index = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/keys/grants/index"))
+        val existing = index["existing"] as? JsonArray ?: JsonArray(emptyList())
+        return json.decodeFromString<Pending>(
+            cryptoService.v2Call(
+                buildJsonObject {
+                    put("op", "rotationPending")
+                    put("hub", hubId)
+                    put("existing", existing)
+                }.toString(),
+            ),
         ).pending
+    }
 
     /**
      * [rotationPending], kept for the admin view ([pendingWork]): run on the admin paths
