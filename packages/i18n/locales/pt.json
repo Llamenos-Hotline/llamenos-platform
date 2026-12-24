@@ -5033,6 +5033,7 @@
       "grantsPending": "As novas chaves de {{count}} grupo(s) ainda não foram compartilhadas: este dispositivo as guarda com segurança e tenta distribuí-las novamente.",
       "erasureRevoked": "Este dispositivo removeu {{count}} membro(s) porque o servidor informou que foram apagados ou desativados: {{members}}. Se algum deles não foi, conceda o acesso novamente.",
       "rewrapPending": "Reembalagem pendente para {{count}} item(ns): eles passarão para as chaves atuais na próxima vez que o dispositivo de um administrador for executado.",
+      "rewrapLapsed": "Headers naming {{count}} departed reader(s) remain: nobody can rotate those keys or act on them, so they are not pending work.",
       "rekeying": "Trocando as chaves após remover {{count}} membro(s): o envio para os grupos que podiam ler está pausado até terminar.",
       "rekeyFailedTitle": "A troca de chaves após uma remoção não terminou ({{count}})",
       "rekeyFailedBody": "Removendo {{member}}: {{error}}. Nada novo é enviado aos grupos que a pessoa podia ler até as chaves serem rotacionadas; este dispositivo tenta de novo automaticamente."

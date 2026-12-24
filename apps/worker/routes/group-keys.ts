@@ -176,7 +176,7 @@ routes.post('/headers/rewrap',
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
-    const { source, doc, from, to } = c.req.valid('json')
+    const { source, doc, from, via, to } = c.req.valid('json')
     if (doc.hub !== hubId) {
       return c.json({ error: 'A re-wrap names a document of the hub it is posted to', code: 'invalid_rewrap' }, 400)
     }
@@ -191,7 +191,8 @@ routes.post('/headers/rewrap',
     // hub's key-write lock (#3716): a member of the header's group holding the
     // epoch it replaces; a member holding one of the tier's epochs adding the
     // `admin` header to thread content; or a role manager reading the tier
-    // through another header, replacing a provisional `admin` header.
+    // through another header, replacing a provisional `admin` header or
+    // re-wrapping a header to a group the crate proves a reader (`via`, #4035).
     //
     // What no check here can establish: that `to` wraps the SAME DEK as the
     // tier. The server holds no secret that opens either. A wrap of another
@@ -200,7 +201,7 @@ routes.post('/headers/rewrap',
     // So only a reader of the tier writes one, and every write is audited with
     // who made it, so a destructive re-wrap is attributable
     // (docs/protocol/rest/hubs-setup-and-audit.md).
-    const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc, schemaVersion: doc.schemaVersion, thread: doc.thread }, from, to, source, { manager })
+    const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc, schemaVersion: doc.schemaVersion, thread: doc.thread }, from, to, source, { manager, via })
     if (replaced) {
       await audit(services.audit, 'sealedHeaderRewrapped', c.get('pubkey'), {
         source, typeRef: doc.typeRef, doc: doc.doc, tier: to.tier, hk: to.hk, rid: to.rid, fromEpoch: from?.epoch ?? null, toEpoch: to.epoch,

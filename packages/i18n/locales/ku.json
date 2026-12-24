@@ -5031,6 +5031,7 @@
       "grantsPending": "Mifteyên nû yên {{count}} komê hîn nehatine parvekirin: ev amûr wan bi ewlehî diparêze û dîsa hewl dide wan belav bike.",
       "erasureRevoked": "Vê amûrê {{count}} endam derxistin ji ber ku server ragihand ku ew hatine jêbirin an neçalakkirin: {{members}}. Heke yek ji wan ne wisa be, dîsa destûra gihîştinê bide wî.",
       "rewrapPending": "Ji nû ve pêçandin ji bo {{count}} hêmanê li bendê ye: cara din ku amûra rêveberekî bixebite, ew ê derbasî mifteyên niha bibin.",
+      "rewrapLapsed": "Headers naming {{count}} departed reader(s) remain: nobody can rotate those keys or act on them, so they are not pending work.",
       "rekeying": "Piştî rakirina {{count}} endaman kilît têne guhertin: şandina ji bo komên ku wan dikarîn bixwînin heta ku biqede hatiye rawestandin.",
       "rekeyFailedTitle": "Guhertina kilîtan piştî rakirinê bi dawî nebû ({{count}})",
       "rekeyFailedBody": "Rakirina {{member}}: {{error}}. Heta ku kilît neyên zivirandin, tiştekî nû ji komên ku wî/wê dikarî bixwîne re nayê şandin; ev amûr bixweber dîsa hewl dide."
