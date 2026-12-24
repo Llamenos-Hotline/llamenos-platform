@@ -48,7 +48,8 @@ class CryptoServiceLockTest {
         kemPubkeyHex = "cc".repeat(1216),
     )
 
-    private fun unlockedService(clear: () -> Unit) = CryptoService(hardLock).apply {
+    private fun unlockedService(clear: () -> Unit) = CryptoService().apply {
+        hardLock = this@CryptoServiceLockTest.hardLock
         clearNativeSession = clear
         adopt(unlocked)
         assertTrue("the service starts unlocked", unlockedState.value)

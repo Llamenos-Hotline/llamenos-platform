@@ -29,7 +29,7 @@ import javax.inject.Singleton
  *
  * Automatically-bound singletons (via @Inject constructor + @Singleton):
  *
- *   CryptoService       (HardLock -> ProcessHardLock)
+ *   CryptoService       (no constructor deps; HardLock -> ProcessHardLock field-injected)
  *   KeystoreService     (@ApplicationContext Context) -> KeyValueStore
  *   WakeKeyService      (KeystoreService)
  *   AuthInterceptor     (CryptoService)

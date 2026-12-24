@@ -248,10 +248,14 @@ class BackupMissingXwingSeedException(cause: Throwable) : Exception(cause.messag
  * blocking the main thread (Android ANR after 5s on main thread).
  */
 @Singleton
-class CryptoService @Inject constructor(
-    /** What [lock] does when the native session will not clear (see [HardLock]). */
-    private val hardLock: HardLock = HardLock { error("No HardLock was provided, and the native session did not clear") },
-) {
+class CryptoService @Inject constructor() {
+
+    /**
+     * What [lock] does when the native session will not clear (see [HardLock]). Injected by
+     * Hilt; a test that makes the clear fail sets its own.
+     */
+    @Inject
+    lateinit var hardLock: HardLock
 
     private val json = Json { ignoreUnknownKeys = true }
 
