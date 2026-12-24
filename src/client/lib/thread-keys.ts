@@ -119,15 +119,22 @@ async function verifiedState(hubId: string): Promise<HubChainState> {
 
 /**
  * Whether `generation` is sealed to `conv`'s readers now: signed (generation 1
- * is the server's, and clients seal nothing to it), and its thread-key tier
- * sealed to exactly the rule's groups, each at its current epoch. Whether its
- * signer is still current is the crate's to say ({@link servesReaders}).
+ * is the server's, and clients seal nothing to it), its SIGNED reader set
+ * (`record.readers`, #4035) exactly the rule's groups, and its thread-key tier
+ * sealed to each of them at its current epoch. The reader set is compared from
+ * the signed record, never from the headers alone — the crate refuses, on
+ * adoption, any header outside it. Whether its signer is still current — an
+ * active device, a hub permission, and a member of one of the signed groups —
+ * is the crate's to say ({@link servesReaders}).
  */
 export function generationIsFresh(generation: ThreadGeneration, conv: ThreadConversation, state: HubChainState): boolean {
   if (generation.record.signer === null) return false
   const want = threadReadersFor(conv.channelType, conv.assignedTo).map(ref =>
     state.groups.find(g => g.kind === ref.kind && g.subject === ref.subject))
   if (want.some(g => g === undefined)) return false
+  const signed = generation.record.readers ?? []
+  const wantIds = [...new Set(want.map(g => g!.group))].sort()
+  if (signed.length !== wantIds.length || signed.some((g, i) => g !== wantIds[i])) return false
   const headers = generation.sealed.headers
   return headers.length === want.length && want.every(g => headers.some(h => h.hk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
 }
@@ -135,8 +142,9 @@ export function generationIsFresh(generation: ThreadGeneration, conv: ThreadConv
 /**
  * Whether `generation` serves `conv`'s readers now: {@link generationIsFresh},
  * and its signer may still have something new sealed to it — the signing
- * device is active and the signer holds a hub permission (the crate's
- * `threadSignerCurrent`, the rule the server's freshness check shares, #3247).
+ * device is active, the signer holds a hub permission and is a member of one
+ * of the signed reader groups (the crate's `threadSignerCurrent`, the rule the
+ * server's freshness check shares, #3247, #4035).
  * A generation whose signer left is stale, so this device mints the next.
  */
 async function servesReaders(hubId: string, generation: ThreadGeneration, conv: ThreadConversation, state: HubChainState): Promise<boolean> {
