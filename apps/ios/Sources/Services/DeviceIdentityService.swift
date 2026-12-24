@@ -205,6 +205,7 @@ final class DeviceIdentityService {
             linkType: type,
             payload: try JSONDecoder().decode([String: JSONAny].self, from: Data(payloadJson.utf8)),
             prevHash: head?.hash,
+            replay: nil,
             seqNo: seq,
             signature: link.signature,
             signerDeviceID: link.signerDeviceId,
