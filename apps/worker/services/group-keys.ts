@@ -344,6 +344,9 @@ export class GroupKeysService {
       if (view.memberless.has(to.rid)) {
         throw new V2RejectedError('epoch_memberless', `Group ${to.rid}'s current epoch was made while it had no members: no header may name it`)
       }
+      if (view.unheld.has(to.rid)) {
+        throw new V2RejectedError('epoch_unheld', `Group ${to.rid}'s current epoch is unheld (a restore lost its grants): no header may name it until it is rotated`)
+      }
       this.refuseRotationPending(view, [to.rid])
       const deleted = await tx
         .delete(sealedDocumentHeaders)
@@ -369,9 +372,11 @@ export class GroupKeysService {
 
   /** Headers at an epoch older than their group's current one: the re-wrap job's queue, each with the document it seals. */
   async staleHeaders(hubId: string, limit = 200): Promise<{ doc: DocRef; header: SealedHeader }[]> {
-    const { groups } = await this.currentEpochs(hubId)
+    const { groups, unheld } = await this.chainView(hubId)
     const out: { doc: DocRef; header: SealedHeader }[] = []
-    for (const g of groups) {
+    // A group whose current epoch is unheld (#3729) takes no re-wrap until it
+    // is rotated: every one would be refused (`epoch_unheld`).
+    for (const g of groups.filter(x => !unheld.has(x.group))) {
       const rows = await this.db
         .select()
         .from(sealedDocumentHeaders)

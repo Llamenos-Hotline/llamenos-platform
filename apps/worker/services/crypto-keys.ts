@@ -440,10 +440,14 @@ export async function appendValidatedSigchainLink(
       seqNo: link.seqNo,
       linkType: link.linkType,
       payload: link.payload,
-      signature: link.signature,
       // DB column is NOT NULL; genesis (null) is stored as ''.
       prevHash: normalizedPrevHash ?? '',
-      hash: link.hash,
+      // The canonical (lowercase) hash and signature, never the uploader's
+      // spelling of them: hex case is not signed, and a link a member replays
+      // for another user (#3729) must store exactly what that user's own
+      // device would have.
+      hash: recomputedHash,
+      signature: link.signature.toLowerCase(),
       signerDeviceId,
       signerPubkey,
       linkTimestamp: timestamp,

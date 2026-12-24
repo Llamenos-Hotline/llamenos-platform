@@ -132,11 +132,17 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
 }
 
 /// The `(group, epoch)` pairs whose current epoch the grant index `existing`
-/// leaves unheld (#3729 rule 2): the rule the server enforces at every append
-/// ([`missing_epoch_holders`]: a grant to an active device of the epoch's
-/// signer — of a member, for a signer outside the group — and to the escrow
-/// key it names) fails for it. A memberless epoch is left out: nothing is
-/// sealed to one anyway, and its first member's rotation replaces it.
+/// leaves unheld (#3729 rule 2): no grant in it reaches an active device of
+/// any current member of the group. That is what a restore leaves behind
+/// when it loses a `group_epoch`'s grants with its link and the link comes
+/// back through a replay: nobody the chain lists can be given the epoch, so
+/// nothing new may be sealed to it. It is deliberately looser than the rule a
+/// new link must meet at append ([`missing_epoch_holders`]): an epoch whose
+/// signer has since removed the device it was granted to is still held by
+/// the other members, and sealing to it stays open. A memberless epoch, and a
+/// group none of whose members has an active device of the epoch's format,
+/// is left out: there is nobody to hold it either way, and nothing is sealed
+/// to a memberless one anyway.
 ///
 /// Computed from the index whenever it is asked, never stored as a mark at
 /// replay time (#3729 item 10): the server cannot tell a faithful replay of a
@@ -156,12 +162,28 @@ pub fn unheld_epochs(
         let Ok(e32) = u32::try_from(g.epoch) else {
             continue;
         };
-        let granted: BTreeSet<String> = existing
+        let format = u32::try_from(ctx.epoch(&g.group, g.epoch)?.format)
+            .map_err(|_| rej("unknown_format", "format > u32"))?;
+        let mut devices = Vec::new();
+        for m in &g.members {
+            if !ctx.is_member(&g.group, m)? {
+                continue;
+            }
+            let keys = ctx
+                .user_state(m)
+                .map(|s| s.active_device_keys)
+                .unwrap_or_default();
+            devices.extend(
+                keys.into_iter()
+                    .filter(|k| u32::from(k.format) == format)
+                    .filter_map(|k| grants::rkey_id(format, &k.encryption_pubkey).ok()),
+            );
+        }
+        let held = existing
             .iter()
             .filter(|i| i.group == g.group && i.epoch == e32)
-            .map(|i| i.rkey_id.clone())
-            .collect();
-        if !missing_epoch_holders(ctx, &g.group, g.epoch, &granted)?.is_empty() {
+            .any(|i| devices.iter().any(|d| crate::ct_hex_eq(d, &i.rkey_id)));
+        if !devices.is_empty() && !held {
             out.insert((g.group.clone(), g.epoch));
         }
     }
@@ -1520,6 +1542,9 @@ struct SnapshotHub {
     /// The reader groups and mint-time epochs of each held generation this device minted, by `(thread, gen)`.
     #[serde(default)]
     thread_readers: Vec<SnapshotThreadReaders>,
+    /// The `(group, epoch)` pairs the last grant index left unheld (#3729).
+    #[serde(default)]
+    unheld: Vec<(String, u64)>,
 }
 
 /// `(thread, gen, readers)`, each reader a group and the epoch it stood at when the generation was minted.
@@ -1552,6 +1577,11 @@ impl Keyring {
                             held.readers.clone().map(|r| (t.clone(), *g, r))
                         })
                         .collect(),
+                    unheld: k
+                        .ctx
+                        .as_ref()
+                        .map(|c| c.unheld_pairs().iter().cloned().collect())
+                        .unwrap_or_default(),
                 })
                 .collect(),
         }
@@ -1575,7 +1605,9 @@ impl Keyring {
                 ..HubKeys::default()
             };
             if let Some(input) = h.chain {
-                entry.ctx = Some(HubContext::verify(&input)?);
+                let mut ctx = HubContext::verify(&input)?;
+                ctx.set_unheld(h.unheld.into_iter().collect());
+                entry.ctx = Some(ctx);
                 entry.input = Some(input);
             }
             for (g, e, sk) in h.epochs {
@@ -6042,6 +6074,17 @@ mod tests {
 
         // Held: nothing pending, the seal is written.
         j.kr.judge_grant_index(HUB, &held).unwrap();
+        assert!(j.kr.rotation_pending(HUB).unwrap().is_empty());
+        // Held by any current member is held: the volunteer's grant alone —
+        // the signer's lost, say a device it removed — keeps it sealable.
+        let vol_rkey = grants::rkey_id(2, &hex::encode(vol.kem_pubkey())).unwrap();
+        let vol_only: Vec<GrantIndex> = held
+            .iter()
+            .filter(|i| i.rkey_id == vol_rkey)
+            .cloned()
+            .collect();
+        assert_eq!(vol_only.len(), 1);
+        j.kr.judge_grant_index(HUB, &vol_only).unwrap();
         assert!(j.kr.rotation_pending(HUB).unwrap().is_empty());
         j.kr.seal_tier(&doc("t0"), Tier::Hub, b"x", &[purpose("members")], &[])
             .unwrap();
