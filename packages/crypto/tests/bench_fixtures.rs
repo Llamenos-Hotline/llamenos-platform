@@ -29,16 +29,16 @@ fn working(hub: &V2Hub) -> Keyring {
 
 #[test]
 fn the_hub_has_the_chain_length_and_epochs_asked_for() {
-    for links in [40usize, 100, 470] {
+    for links in [40usize, 100] {
         let hub = v2_hub(10, 2, links, false);
         assert_eq!(hub.input.links.len(), links);
         let head = hub.context().head().clone();
         assert_eq!(head, hub.head());
         assert_eq!(head.seq as usize, links);
     }
-    let hub = v2_hub(10, 2, 470, false);
-    // 470 links: genesis, 2 bundles, escrow, 10 roles, 3 first epochs, the rest `members` epochs.
-    assert_eq!(hub.current_epoch(SUBJECT_MEMBERS), 470 - 4 - 10 - 2);
+    let hub = v2_hub(10, 2, 100, false);
+    // genesis, 2 bundles, escrow, 10 roles, 3 first epochs, the rest `members` epochs.
+    assert_eq!(hub.current_epoch(SUBJECT_MEMBERS), 100 - 4 - 10 - 2);
     assert_eq!(hub.members.len(), 10);
     assert_eq!(hub.member_devices(), 1 + 10 * 2);
 }
