@@ -583,11 +583,12 @@ pub(crate) fn generate_sealed_document() -> Value {
         json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
         "rewrap_new_reader",
     ));
-    // #3716 ruling 2, deferred (#4034 review F1): a re-wrap opens the tier
-    // only through the header it replaces. A server-served header naming a
-    // group (here `members`, at an epoch nobody holds) on a thread tier whose
-    // admin header this device holds is refused: nothing signed proves that
-    // group read the thread, so no other header stands in for it (#4035).
+    // #3716 ruling 2 (#4035): without `via`, a re-wrap opens the tier only
+    // through the header it replaces. A server-served header naming a group
+    // (here `members`, at an epoch nobody holds) on a thread tier whose admin
+    // header this device holds is refused. With `via`, through the admin
+    // header, it is refused too: a message sealed straight to groups has no
+    // signed reader set, so only `admin` is a target another header reaches.
     let message = json!({"hub": HUB, "typeRef": "message", "doc": "m-1", "schemaVersion": 1, "thread": "conv-1"});
     let mut fabricated = rewrapped.clone();
     fabricated.rid = f2.group_id("members");
@@ -599,10 +600,10 @@ pub(crate) fn generate_sealed_document() -> Value {
         "no_held_epoch",
     ));
     steps.push(bad(
-        "a re-wrap naming other headers to open through (`via`), which the op no longer takes",
+        "a re-wrap through another header (`via`) to a group no signed reader set proves",
         "rewrap",
-        json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "via": [rewrapped], "to": {"kind": "purpose", "subject": "members"}}),
-        "invalid_format",
+        json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "via": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
+        "reader_not_declared",
     ));
     // #3716 ruling 3, deferred (#4034 review round 4, F1): moving a message to
     // a later thread generation would wrap its key to readers the server

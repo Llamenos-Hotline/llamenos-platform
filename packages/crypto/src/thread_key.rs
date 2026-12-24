@@ -314,11 +314,19 @@ pub fn verify_record(
 /// the signer's membership are judged on the signed set alone
 /// ([`check_signer_reads`]). The unsigned generation 1 has no signed set.
 pub fn check_reader_set(generation: &Generation) -> Result<(), CryptoError> {
-    let Some(sd) = signed_part(&generation.record)? else {
+    check_reader_set_of(&generation.record, &generation.sealed.headers)
+}
+
+/// [`check_reader_set`] over a record and the headers served with it: what a
+/// re-wrap or an added reader of the generation's tier is judged by
+/// ([`signed_readers`]), where the client holds only the headers the work
+/// item names.
+fn check_reader_set_of(rec: &GenerationRecord, headers: &[Header]) -> Result<(), CryptoError> {
+    let Some(sd) = signed_part(rec)? else {
         return Ok(());
     };
-    let gen = generation.record.gen;
-    for h in &generation.sealed.headers {
+    let gen = rec.gen;
+    for h in headers {
         let named = h.hk == HeaderKind::Group as u8
             && h.tier == Tier::ThreadKey as u8
             && sd.readers.iter().any(|g| crate::ct_hex_eq(g, &h.rid));
@@ -384,11 +392,20 @@ fn reader_groups_in<'s>(
 /// question, asked of the CURRENT state at every seal and store. Call it on a
 /// record [`verify_record`] has accepted.
 pub fn check_signer_reads(ctx: &HubContext, generation: &Generation) -> Result<(), CryptoError> {
-    let Some(sd) = signed_part(&generation.record)? else {
+    check_signer_reads_of(ctx, &generation.record, &generation.sealed.headers)
+}
+
+/// [`check_signer_reads`] over a record and the headers served with it.
+fn check_signer_reads_of(
+    ctx: &HubContext,
+    rec: &GenerationRecord,
+    headers: &[Header],
+) -> Result<(), CryptoError> {
+    let Some(sd) = signed_part(rec)? else {
         return Ok(());
     };
-    check_reader_set(generation)?;
-    let gen = generation.record.gen;
+    check_reader_set_of(rec, headers)?;
+    let gen = rec.gen;
     let unauth = |d: String| rej("thread_unauthorised_signer", d);
     let at = ctx.state_at(sd.head)?;
     let groups = reader_groups_in(&at, &sd, gen, sd.head.seq)?;
@@ -420,6 +437,26 @@ pub fn check_signer_reads(ctx: &HubContext, generation: &Generation) -> Result<(
         )));
     }
     Ok(())
+}
+
+/// The signed reader set of a generation, as a proof (#4035): the record
+/// verifies where it was signed ([`verify_record`]) and passes every reader's
+/// adoption check over the headers served with it ([`check_signer_reads`]:
+/// each inside the signed set, the set's shape, the signer a member of one of
+/// its groups). The groups it returns are the ones the generation's signer
+/// sealed its `thread_key` tier to — a reader a re-wrap or an added header of
+/// THAT tier may prove a target from, never from anything the server names.
+/// `row_format` is the format the tier is opened at, as for adoption.
+/// `None` for the unsigned generation 1: it proves no reader.
+pub fn signed_readers(
+    ctx: &HubContext,
+    rec: &GenerationRecord,
+    row_format: u32,
+    headers: &[Header],
+) -> Result<Option<Vec<String>>, CryptoError> {
+    verify_record(ctx, rec, row_format)?;
+    check_signer_reads_of(ctx, rec, headers)?;
+    Ok(signed_part(rec)?.map(|sd| sd.readers.to_vec()))
 }
 
 /// The signer's standing as a write, judged now: its device is still active
