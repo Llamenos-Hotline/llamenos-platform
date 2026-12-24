@@ -7,8 +7,8 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 415 |
-| N/A | 233 |
+| BOUND | 416 |
+| N/A | 232 |
 | UNRESOLVED | 158 |
 | NO_SERVER_ROUTE | 2 |
 
@@ -196,12 +196,12 @@ Server mount targets that could not be statically resolved: **0**
 | `promoteHubBan` | src/client/lib/api/governance.ts:206 | POST | `/admin/bans/promote` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getPlatformSettings` | src/client/lib/api/governance.ts:219 | GET | `/settings/platform` | N/A | BOUND |  |
 | `updatePlatformSettings` | src/client/lib/api/governance.ts:223 | PATCH | `/settings/platform` | BOUND | BOUND |  |
-| `getCurrentEpochs` | src/client/lib/api/group-keys.ts:16 | GET | `/hubs/:param/keys/epochs` | N/A | BOUND |  |
-| `getMyGrants` | src/client/lib/api/group-keys.ts:21 | GET | `/hubs/:param/keys/grants` | N/A | BOUND |  |
-| `getGrantIndex` | src/client/lib/api/group-keys.ts:26 | GET | `/hubs/:param/keys/grants/index` | N/A | BOUND |  |
-| `postGrants` | src/client/lib/api/group-keys.ts:31 | POST | `/hubs/:param/keys/grants` | BOUND | BOUND |  |
-| `getStaleHeaders` | src/client/lib/api/group-keys.ts:36 | GET | `/hubs/:param/keys/stale-headers` | N/A | BOUND |  |
-| `postRewrap` | src/client/lib/api/group-keys.ts:41 | POST | `/hubs/:param/keys/headers/rewrap` | BOUND | BOUND |  |
+| `getCurrentEpochs` | src/client/lib/api/group-keys.ts:17 | GET | `/hubs/:param/keys/epochs` | N/A | BOUND |  |
+| `getMyGrants` | src/client/lib/api/group-keys.ts:22 | GET | `/hubs/:param/keys/grants` | N/A | BOUND |  |
+| `getGrantIndex` | src/client/lib/api/group-keys.ts:27 | GET | `/hubs/:param/keys/grants/index` | N/A | BOUND |  |
+| `postGrants` | src/client/lib/api/group-keys.ts:32 | POST | `/hubs/:param/keys/grants` | BOUND | BOUND |  |
+| `postHeaderWork` | src/client/lib/api/group-keys.ts:38 | POST | `/hubs/:param/keys/header-work` | BOUND | BOUND |  |
+| `postRewrap` | src/client/lib/api/group-keys.ts:42 | POST | `/hubs/:param/keys/headers/rewrap` | BOUND | BOUND |  |
 | `getHubChainPage` | src/client/lib/api/hub-chain.ts:16 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
 | `appendHubChainLink` | src/client/lib/api/hub-chain.ts:25 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getHubFounding` | src/client/lib/api/hub-chain.ts:34 | GET | `/hubs/founding` | N/A | BOUND |  |
