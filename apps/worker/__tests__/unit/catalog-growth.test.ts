@@ -180,7 +180,25 @@ describe('catalogue growth on the server (#3648)', () => {
         expect(boundToCatalog([wildcard], version), `${wildcard} at version ${version}`).toEqual(expected)
       }
     }
-    // A domain the catalogue does not list: nothing is covered, so nothing grew under it.
-    expect(boundToCatalog(['nope:*'], 1)).toEqual(['nope:*'])
+    // A domain the catalogue does not list: nothing is covered, so it confers nothing (#3949).
+    expect(boundToCatalog(['nope:*'], 1)).toEqual([])
+  })
+
+  // #3949: an empty expansion confers nothing on every path. A role made only of
+  // wildcards over uncatalogued domains expands to no id, so any bundle declares
+  // it vacuously and the hub caches it; resolved, it must still grant nothing.
+  it('a role whose expansion is empty is cached, and confers nothing', () => {
+    const empty = { id: 'role-empty', permissions: ['nope:*'], hubId: HUB }
+    const roles = [...catalog, empty]
+    expect(expandPermissions(empty.permissions, 1)).toEqual([])
+    const state = hubState()
+    state.bundles.push({ bundle: empty.id, permissions: [], permsHash: '3'.repeat(64) })
+    state.members.push({ user: 'd'.repeat(64), bundles: [empty.id], permissions: [] })
+    const derived = chainDerivedHubRoles(state, roles, HUB).get('d'.repeat(64))
+    expect(derived?.roleIds).toEqual([empty.id])
+    const member = { active: true, status: 'active', hubRoles: [{ hubId: HUB, roleIds: derived!.roleIds, catalogVersions: derived!.catalogVersions }] }
+    const allWithEmpty = [...allRoles, { ...empty, name: 'Empty', slug: 'empty', isDefault: false, isSystem: false, description: '', createdAt: '', updatedAt: '' }]
+    expect(resolveHubPermissions([], member.hubRoles, allWithEmpty, HUB)).toEqual([])
+    expect(holdsInHub(member, HUB, ['nope:anything'], roles)).toBe(false)
   })
 })

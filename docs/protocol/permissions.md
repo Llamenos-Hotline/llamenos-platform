@@ -443,7 +443,11 @@ used to break when the catalogue grew:
   such an entry, and only when the caller's own role definition names it too (`grantShortfall`): it
   confers nothing in that hub until the upgrade is signed, and otherwise a new domain would stop a
   hub's admins granting their own role. A wildcard survives in `boundToCatalog` where nothing later
-  was added under it, because some guards name ids the catalogue does not list.
+  was added under it, because some guards name ids the catalogue does not list. A granted wildcard
+  that covers no catalogued id at all, such as one over a domain the catalogue does not list, is
+  dropped (#3949). It expands to no ids, so every bundle declares it vacuously and the hub would
+  cache the role, and a surviving wildcard would then pass guards under that domain that no bundle
+  signed. A role made only of such wildcards confers nothing.
 - What the server tells a client about the **account** (`/auth/me`, the member directory) is bounded
   per hub too (`resolveAccountPermissions`), so it never names an id every hub guard would refuse.
 

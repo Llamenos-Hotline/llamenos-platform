@@ -1692,12 +1692,29 @@ export function trustInviteAnchor(anchor: InviteAnchor): Promise<void> {
   })
 }
 
-/** The server admitted this device to another hub than the one its invite link names. */
+/**
+ * The invite link's anchor names another hub than the invite's: either the
+ * server's validation named another hub (refused before anything is pinned),
+ * or the server admitted this device to another hub than the link names.
+ */
 export class InviteHubMismatchError extends Error {
   constructor() {
     super('the invite link\'s anchor names another hub')
     this.name = 'InviteHubMismatchError'
   }
+}
+
+/**
+ * Whether an invite link's `anchor` may be pinned for the invite the server
+ * validated as admitting into `validatedHubId` (#3975, wire spec §5.7): only
+ * when the anchor names that same hub. A link pairing a valid code with
+ * another hub's anchor would otherwise pin a wrong anchor for that other hub
+ * on a fresh device, which then sees that hub as forked until it is wiped. A
+ * validation naming no hub (a hubless legacy invite, which redemption refuses)
+ * cannot confirm the anchor either. A bare code has no anchor to check.
+ */
+export function inviteAnchorMatchesHub(anchor: InviteAnchor | null, validatedHubId: string | undefined): boolean {
+  return anchor === null || anchor.hub === validatedHubId
 }
 
 /**
@@ -1707,16 +1724,21 @@ export class InviteHubMismatchError extends Error {
  * included: its answer never decides whether the hub the link names is left to
  * first use. A bare code has no anchor and verifies on first use.
  *
- * A server that admits this device to another hub than the link names is
- * refused, and the anchor is pinned for that hub too: the inviter vouched for
- * one chain only, and the other hub's chain cannot contain that link, so it
- * stays a fork after the refusal is off the screen, never taken on first use.
+ * The anchor is pinned only when it names the hub the server's validation of
+ * the code named (`validatedHubId`); otherwise nothing is pinned and nothing
+ * is sent (#3975). A server that then admits this device to another hub than
+ * the link names is refused, and the anchor is pinned for that hub too: the
+ * inviter vouched for one chain only, and the other hub's chain cannot contain
+ * that link, so it stays a fork after the refusal is off the screen, never
+ * taken on first use.
  */
 export async function redeemAnchoredInvite(
   code: string,
   auth: { pubkey: string; timestamp: number; token: string },
   anchor: InviteAnchor | null,
+  validatedHubId: string | undefined,
 ): Promise<void> {
+  if (!inviteAnchorMatchesHub(anchor, validatedHubId)) throw new InviteHubMismatchError()
   if (anchor) await trustInviteAnchor(anchor)
   const { hubId } = await redeemInvite(code, auth.pubkey, auth.timestamp, auth.token)
   if (anchor && hubId !== anchor.hub) {

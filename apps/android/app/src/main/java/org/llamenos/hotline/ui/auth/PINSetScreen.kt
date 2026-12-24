@@ -46,6 +46,7 @@ import org.llamenos.hotline.ui.components.PINPad
 private fun enrollmentErrorMessage(error: EnrollmentError): String = stringResource(
     when (error) {
         EnrollmentError.INVALID_CODE -> R.string.enroll_error_invalid_code
+        EnrollmentError.HUB_MISMATCH -> R.string.onboarding_invite_hub_mismatch
         EnrollmentError.NOT_FOUND -> R.string.enroll_error_not_found
         EnrollmentError.EXPIRED -> R.string.enroll_error_expired
         EnrollmentError.RATE_LIMITED -> R.string.enroll_error_rate_limited

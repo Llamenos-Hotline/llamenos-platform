@@ -2897,6 +2897,7 @@
     "useDifferentServer": "使用其他服务器",
     "malformedCode": "这看起来不像邀请码。请从你的 Signal 消息中复制完整的邀请码，然后重新粘贴。",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "此邀请链接与其邀请码所属的 Hub 不匹配，因此未被使用。请联系邀请你的人重新发送一个链接。",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "ownedNumbersTab": "Owned Numbers",

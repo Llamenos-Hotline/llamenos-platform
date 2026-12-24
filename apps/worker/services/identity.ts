@@ -1402,13 +1402,18 @@ export class IdentityService {
   }
 
   /**
-   * Validate an invite code (check existence, usage, expiry).
+   * Whether `code` can still be redeemed: it exists, is unused and unexpired.
+   * A valid answer names the hub the invite admits its redeemer into, so a
+   * client holding an invite link's anchor can refuse a link whose anchor names another hub BEFORE it pins
+   * anything (#3975, wire spec §5.7). The code is the bearer token for that
+   * hub, so its holder learns nothing it could not learn by redeeming.
    */
   async validateInvite(code: string): Promise<{
     valid: boolean
     error?: string
     name?: string
     roleIds?: string[]
+    hubId?: string
   }> {
     const rows = await this.db
       .select()
@@ -1420,7 +1425,7 @@ export class IdentityService {
     const invite = rows[0]
     if (invite.usedAt) return { valid: false, error: 'already_used' }
     if (invite.expiresAt < new Date()) return { valid: false, error: 'expired' }
-    return { valid: true, name: this.openInvite(invite).name, roleIds: invite.roleIds }
+    return { valid: true, name: this.openInvite(invite).name, roleIds: invite.roleIds, ...(invite.hubId ? { hubId: invite.hubId } : {}) }
   }
 
   /**

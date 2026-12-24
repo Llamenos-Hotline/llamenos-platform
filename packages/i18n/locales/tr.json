@@ -954,6 +954,7 @@
     "useDifferentServer": "Farklı bir sunucu kullan",
     "malformedCode": "Bu bir davet koduna benzemiyor. Kodun tamamını Signal mesajınızdan kopyalayıp yeniden yapıştırın.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "Bu davet bağlantısı, kodunun ait olduğu merkezle eşleşmiyor, bu yüzden kullanılmadı. Sizi davet eden kişiden yeni bir bağlantı göndermesini isteyin.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "panicWipe": {

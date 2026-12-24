@@ -2066,21 +2066,31 @@ export function ipcErrorMessage(err: unknown): string {
 /**
  * Subscribe to the native event raised when a `llamenos://hub-invite` link
  * reaches the app (apps/desktop/src/deep_link.rs). It carries nothing: the
- * code is fetched with `takePendingInviteCode()`. Returns an unlisten function.
+ * invite is fetched with `takePendingInvite()`. Returns an unlisten function.
  */
 export function onInviteDeepLink(handler: () => void): Promise<() => void> {
   return platformListen('invite-deep-link', handler)
 }
 
 /**
- * The invite code a deep link delivered, or `null`. Rust parsed and canonicalised
- * it and hands it over once, so a second call returns `null`.
+ * An invite a deep link delivered (`InviteLink` in deep_link.rs): the canonical
+ * code and the inviter's hub-chain anchor the link carried, if any (#3975,
+ * wire spec §5.7). Rust refuses a link whose anchor is malformed or repeated.
  */
-export async function takePendingInviteCode(): Promise<string | null> {
+export interface PendingInvite {
+  code: string
+  anchor: string | null
+}
+
+/**
+ * The invite a deep link delivered, or `null`. Rust parsed and canonicalised it
+ * and hands it over once, so a second call returns `null`.
+ */
+export async function takePendingInvite(): Promise<PendingInvite | null> {
   if (useTauri) {
-    return tauriInvoke<string | null>('take_pending_invite')
+    return tauriInvoke<PendingInvite | null>('take_pending_invite')
   }
-  throw new Error('takePendingInviteCode: not in Tauri context')
+  throw new Error('takePendingInvite: not in Tauri context')
 }
 
 /**

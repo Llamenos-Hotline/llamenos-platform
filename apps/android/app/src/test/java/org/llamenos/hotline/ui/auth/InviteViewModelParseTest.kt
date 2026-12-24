@@ -60,9 +60,13 @@ class InviteViewModelParseTest {
         val anchor = InviteAnchor(hash = hash, hub = "hub-1", seq = 7)
         for (base in listOf(link, "llamenos://hub-invite?code=$code")) {
             assertEquals(anchor, InviteViewModel.parseInvite("$base&anchor=hub-1.7.$hash")?.anchor)
-            // Not the shape every client writes: read as no anchor, as desktop and iOS do.
-            for (bad in listOf("hub-1.0.$hash", "hub-1.7.${hash.dropLast(1)}", "hub-1.7", "Hub.7.$hash", "")) {
-                assertNull(InviteViewModel.parseInvite("$base&anchor=$bad")?.anchor, "expected no anchor for $bad")
+            // Present but not the shape every client writes, empty or repeated: the link is
+            // refused, never redeemed as a bare code (#3975) — as desktop and iOS do.
+            for (bad in listOf(
+                "anchor=hub-1.0.$hash", "anchor=hub-1.7.${hash.dropLast(1)}", "anchor=hub-1.7", "anchor=Hub.7.$hash",
+                "anchor=", "anchor", "anchor=hub-1.7.$hash&anchor=hub-1.7.$hash",
+            )) {
+                assertNull(InviteViewModel.parseInvite("$base&$bad"), "expected $bad to be refused")
             }
         }
     }

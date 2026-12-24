@@ -239,8 +239,8 @@ Server mount targets that could not be statically resolved: **0**
 | `createInvite` | src/client/lib/api/invites.ts:20 | POST | `/invites` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getInviteDefaultRoles` | src/client/lib/api/invites.ts:29 | GET | `/invites/default-roles` | N/A | BOUND |  |
 | `revokeInvite` | src/client/lib/api/invites.ts:33 | DELETE | `/invites/:param` | N/A | BOUND |  |
-| `validateInvite` | src/client/lib/api/invites.ts:68 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `redeemInvite` | src/client/lib/api/invites.ts:91 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `validateInvite` | src/client/lib/api/invites.ts:74 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `redeemInvite` | src/client/lib/api/invites.ts:95 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `listIvrAudio` | src/client/lib/api/ivr-audio.ts:11 | GET | `/settings/ivr-audio` | N/A | BOUND |  |
 | `uploadIvrAudio` | src/client/lib/api/ivr-audio.ts:46 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `downloadIvrAudio` | src/client/lib/api/ivr-audio.ts:53 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |

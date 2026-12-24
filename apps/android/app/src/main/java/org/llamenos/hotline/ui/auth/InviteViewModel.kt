@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.llamenos.hotline.R
 import org.llamenos.hotline.api.ApiException
+import org.llamenos.hotline.api.InviteHubMismatchException
 import org.llamenos.hotline.api.InviteRepository
+import org.llamenos.hotline.api.ValidatedInvite
 import org.llamenos.hotline.model.InviteCodeParser
 import org.llamenos.hotline.service.DeviceRegistrationManager
 import org.llamenos.protocol.ErrorEnum
@@ -32,6 +34,8 @@ data class InviteUiState(
     val code: String? = null,
     /** The anchor the validated invite's link carried; null for a bare code (wire spec §5.7). */
     val anchor: InviteAnchor? = null,
+    /** The hub the server's validation says the code admits into (#3975); the anchor is pinned only for it. */
+    val hubId: String? = null,
     val stage: InviteStage = InviteStage.NONE,
     @StringRes val errorRes: Int? = null,
 )
@@ -77,9 +81,16 @@ class InviteViewModel @Inject constructor(
         }
         _uiState.update { it.copy(stage = InviteStage.VALIDATING, errorRes = null) }
         viewModelScope.launch {
+            var hubId: String? = null
             val errorRes = try {
                 val result = inviteRepository.validate(invite.code)
+                hubId = result.hubID
                 when {
+                    // A link pairing this code with another hub's anchor is refused before
+                    // anything is pinned (#3975, wire spec §5.7); so is one whose validation
+                    // names no hub, which cannot confirm the anchor.
+                    result.valid && invite.anchor != null && invite.anchor.hub != result.hubID ->
+                        R.string.onboarding_invite_hub_mismatch
                     result.valid -> null
                     result.error == ErrorEnum.Expired -> R.string.onboarding_expired
                     result.error == ErrorEnum.AlreadyUsed -> R.string.onboarding_already_used
@@ -91,7 +102,7 @@ class InviteViewModel @Inject constructor(
                 e.inviteErrorRes(R.string.onboarding_invalid_code)
             }
             _uiState.update {
-                if (errorRes == null) it.copy(code = invite.code, anchor = invite.anchor, stage = InviteStage.VALID)
+                if (errorRes == null) it.copy(code = invite.code, anchor = invite.anchor, hubId = hubId, stage = InviteStage.VALID)
                 else it.copy(stage = InviteStage.NONE, errorRes = errorRes)
             }
         }
@@ -100,12 +111,12 @@ class InviteViewModel @Inject constructor(
     /** Redeem the validated invite with the device keys created at PIN set. */
     fun redeem() {
         val code = _uiState.value.code ?: return
-        val anchor = _uiState.value.anchor
+        val invite = ValidatedInvite(code = code, hubId = _uiState.value.hubId, anchor = _uiState.value.anchor)
         if (_uiState.value.stage == InviteStage.REDEEMING || _uiState.value.stage == InviteStage.REDEEMED) return
         _uiState.update { it.copy(stage = InviteStage.REDEEMING, errorRes = null) }
         viewModelScope.launch {
             val errorRes = try {
-                inviteRepository.redeemInvite(code, anchor).exceptionOrNull()
+                inviteRepository.redeemInvite(invite).exceptionOrNull()
                     ?.inviteErrorRes(R.string.onboarding_redeem_failed)
             } catch (e: CancellationException) {
                 throw e
@@ -147,6 +158,7 @@ class InviteViewModel @Inject constructor(
      */
     @StringRes
     private fun Throwable.inviteErrorRes(@StringRes fallback: Int): Int = when {
+        this is InviteHubMismatchException -> R.string.onboarding_invite_hub_mismatch
         this is IOException -> R.string.connection_failed
         this is ApiException && code == 429 -> R.string.enroll_error_rate_limited
         // 5xx is the hub being unwell, not a judgement on the invite.
@@ -161,7 +173,9 @@ class InviteViewModel @Inject constructor(
          * Accept either a bare invite code or an invite link carrying it as `?code=`
          * (`?token=` on a `llamenos://hub-invite` link).
          * A link also names the hub it came from (its http(s) origin) and carries the
-         * inviter's anchor for that hub's chain.
+         * inviter's anchor for that hub's chain. A link whose `anchor` is present but empty,
+         * repeated or malformed is not an invite: it is refused, never redeemed as a bare
+         * code (#3975).
          *
          * This runs on every keystroke of the invite field (#2120), so it must never
          * throw: a half-typed link (`http:`, `abc:`, `tel:123`) is an *opaque* URI, and
@@ -186,7 +200,13 @@ class InviteViewModel @Inject constructor(
             } else {
                 null
             }
-            return ParsedInvite(code, hubUrl, uri.getQueryParameter("anchor")?.let(InviteCodeParser::parseAnchor))
+            val given = uri.getQueryParameters("anchor")
+            val anchor = when (given.size) {
+                0 -> null
+                1 -> InviteCodeParser.parseAnchor(given[0]) ?: return null
+                else -> return null
+            }
+            return ParsedInvite(code, hubUrl, anchor)
         }
 
         private fun asInviteCode(value: String): String? =

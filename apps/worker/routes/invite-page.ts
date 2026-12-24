@@ -13,9 +13,21 @@
  * Validity is checked server-side before rendering, so an expired link does
  * not send anyone off to install an app for nothing. A link that does not
  * validate — never issued, already used, expired — renders the same neutral
- * page, so the page is no oracle for which of those it was.
- * `inviteValidationResponseSchema` deliberately carries no hub field, and this
- * page reads none: it uses only `valid`.
+ * page, so the page is no oracle for which of those it was. The validation
+ * answer names the hub for a valid code (`hubId`, #3975, so the app can check
+ * the link's anchor against it); this page renders none of it and reads only
+ * `valid`.
+ *
+ * The link may carry the inviter's hub-chain anchor (`&anchor=<hub>.<seq>.<hash>`,
+ * wire spec §5.7). The page passes it through, verbatim and untouched, to the
+ * "Open in app" link, the QR code and the deep link `/open` redirects to, so
+ * a new user who installs the app from here is not left to trust on first use.
+ * The page does not parse or judge it — the app refuses a malformed or
+ * repeated anchor — and it is no new disclosure: whoever fetched this page
+ * already holds the URL it came in. An anchor relayed through this server
+ * could be altered by it, which is why the app trusts the anchor only as the
+ * inviter handed it over (§5.7); this page is a convenience on that path, not
+ * a source of trust.
  *
  * Validation is unauthenticated and token-shaped, so it is rate limited in the
  * SAME bucket as `GET /api/invites/validate/:code` (`invite-validate`): both
@@ -44,6 +56,15 @@ const INVITE_CODE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 /** The app's deep-link scheme and invite host (apps/desktop/src/deep_link.rs). */
 const DEEP_LINK_PREFIX = 'llamenos://hub-invite?code='
+
+/**
+ * `&anchor=…` for every anchor the incoming link carried, in order and
+ * verbatim, so the app sees exactly what the inviter's link held — a repeated
+ * or malformed anchor included, which the app refuses (§5.7 step 1).
+ */
+function anchorQuery(anchors: readonly string[] | undefined): string {
+  return (anchors ?? []).map(a => `&anchor=${encodeURIComponent(a)}`).join('')
+}
 
 /** Scripts that read right to left. */
 const RTL_LOCALES = new Set(['ar', 'fa'])
@@ -96,6 +117,8 @@ export interface InvitePageInput {
   locale: string
   /** The invite code, for the "Open in app" link and the QR code. Only for `valid`. */
   code?: string
+  /** The anchors the incoming link carried, passed through to "Open in app". Only for `valid`. */
+  anchors?: readonly string[]
   /** This page's own URL, which the QR code carries so a phone can scan it from a desktop screen. */
   pageUrl?: string
   /** Where the client can be installed from, when the operator configured one. */
@@ -103,12 +126,13 @@ export interface InvitePageInput {
 }
 
 /** The whole document. Nothing in it comes from the hub, the invite row, or the product's name. */
-export function renderInvitePage({ kind, locale, code, pageUrl, downloadUrl }: InvitePageInput): string {
+export function renderInvitePage({ kind, locale, code, anchors, pageUrl, downloadUrl }: InvitePageInput): string {
   const t = (key: string) => escapeHtml(text(locale, key))
   const parts: string[] = []
   if (kind === 'valid' && code) {
     parts.push(`<h1>${t('validHeading')}</h1><p>${t('validBody')}</p>`)
-    parts.push(`<a class="button" href="/onboarding/open?code=${encodeURIComponent(code)}">${t('openInApp')}</a>`)
+    const openHref = `/onboarding/open?code=${encodeURIComponent(code)}${anchorQuery(anchors)}`
+    parts.push(`<a class="button" href="${escapeHtml(openHref)}">${t('openInApp')}</a>`)
     if (downloadUrl) {
       parts.push(`<a class="button secondary" href="${escapeHtml(downloadUrl)}" rel="noreferrer noopener">${t('downloadApp')}</a>`)
     }
@@ -149,7 +173,7 @@ const invitePage = new Hono<AppEnv>()
 
 invitePage.get('/', async (c) => {
   const locale = pickLocale(c.req.header('Accept-Language'))
-  const respond = (kind: PageKind, status: 200 | 404 | 429, extra?: Pick<InvitePageInput, 'code' | 'pageUrl' | 'downloadUrl'>) =>
+  const respond = (kind: PageKind, status: 200 | 404 | 429, extra?: Pick<InvitePageInput, 'code' | 'anchors' | 'pageUrl' | 'downloadUrl'>) =>
     c.body(renderInvitePage({ kind, locale, ...extra }), status, PAGE_HEADERS)
 
   // A malformed code can never have been issued: say so without spending a lookup.
@@ -165,23 +189,26 @@ invitePage.get('/', async (c) => {
   if (!valid) return respond('invalid', 404)
 
   const url = new URL(c.req.url)
+  const anchors = c.req.queries('anchor')
   return respond('valid', 200, {
     code,
-    pageUrl: `${url.origin}${url.pathname}?code=${encodeURIComponent(code)}`,
+    anchors,
+    pageUrl: `${url.origin}${url.pathname}?code=${encodeURIComponent(code)}${anchorQuery(anchors)}`,
     // Unset: no download link. Malformed never reaches here — startup refuses it.
     downloadUrl: parseAppDownloadUrl(c.env.APP_DOWNLOAD_URL),
   })
 })
 
 // The "Open in app" target. Any well-formed code gets the same redirect — the
-// app validates the invite itself — so this answers nothing about a token.
+// app validates the invite itself — so this answers nothing about a token. The
+// link's anchors ride along unjudged; the app parses them.
 invitePage.get('/open', (c) => {
   const code = (c.req.query('code') ?? '').toLowerCase()
   if (!INVITE_CODE.test(code)) {
     const locale = pickLocale(c.req.header('Accept-Language'))
     return c.body(renderInvitePage({ kind: 'invalid', locale }), 404, PAGE_HEADERS)
   }
-  return c.redirect(`${DEEP_LINK_PREFIX}${encodeURIComponent(code)}`, 302)
+  return c.redirect(`${DEEP_LINK_PREFIX}${encodeURIComponent(code)}${anchorQuery(c.req.queries('anchor'))}`, 302)
 })
 
 export default invitePage

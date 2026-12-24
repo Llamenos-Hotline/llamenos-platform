@@ -954,6 +954,7 @@
     "useDifferentServer": "استفاده از سرور دیگر",
     "malformedCode": "این به نظر کد دعوت نیست. کل کد را از پیام Signal خود کپی کنید و دوباره جای‌گذاری کنید.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "این پیوند دعوت با هابی که کدش برای آن است مطابقت ندارد، بنابراین استفاده نشد. از فردی که شما را دعوت کرده بخواهید پیوند جدیدی برایتان بفرستد.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "panicWipe": {

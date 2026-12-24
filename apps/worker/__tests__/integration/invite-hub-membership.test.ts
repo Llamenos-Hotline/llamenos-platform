@@ -151,6 +151,36 @@ describe('redeemInvite makes a pending member, never a member', () => {
     expect(await pendingOf(pubkey)).toEqual([{ hubId, bundles: ['role-volunteer'] }])
   })
 
+  it('names the invite\'s hub when validating it, so a client can check an anchored link before pinning (#3975)', async () => {
+    const hubId = await createHub()
+    await createHub()
+    const code = await invite(hubId, ['role-volunteer'])
+
+    const result = await identity.validateInvite(code)
+    expect(result.valid).toBe(true)
+    expect(result.hubId).toBe(hubId)
+  })
+
+  // #3975: only a redeemable code names its hub. A refused one is no oracle for
+  // which hub a stale, spent or guessed code belonged to.
+  it('names no hub when the code is not found, already used or expired', async () => {
+    const hubId = await createHub()
+    const used = await invite(hubId, ['role-volunteer'])
+    await identity.redeemInvite({ code: used, pubkey: freshPubkey() })
+    const expired = await invite(hubId, ['role-volunteer'])
+    await sql`UPDATE invite_codes SET expires_at = now() - interval '1 minute' WHERE code = ${expired}`
+
+    const answers = {
+      not_found: await identity.validateInvite(crypto.randomUUID()),
+      already_used: await identity.validateInvite(used),
+      expired: await identity.validateInvite(expired),
+    }
+    for (const [reason, answer] of Object.entries(answers)) {
+      expect(answer, reason).toEqual({ valid: false, error: reason })
+      expect(answer, reason).not.toHaveProperty('hubId')
+    }
+  })
+
   it('is pending only in the hub they were invited to', async () => {
     const invitedHub = await createHub()
     const otherHub = await createHub()

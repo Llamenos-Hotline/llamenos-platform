@@ -3773,7 +3773,7 @@
     {
       "functionName": "validateInvite",
       "file": "src/client/lib/api/invites.ts",
-      "line": 68,
+      "line": 74,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -3787,7 +3787,7 @@
     {
       "functionName": "redeemInvite",
       "file": "src/client/lib/api/invites.ts",
-      "line": 91,
+      "line": 95,
       "method": "GET",
       "pathPattern": "",
       "body": {
